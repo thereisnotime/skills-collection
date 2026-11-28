@@ -877,6 +877,12 @@
   ],
   "Imbad0202--academic-research-skills": [
     {
+      "sha": "ecb16f0",
+      "message": "fix(pipeline): Stage 5 PDF fallback and CJK fonts follow the formatter (#1184 items 16-18) (#1206)",
+      "date": "2026-11-27",
+      "author": "pinjun99"
+    },
+    {
       "sha": "62f5c2a",
       "message": "fix(resolvers): report unusable HTTP 200 bodies as unavailable (#1184 items 2\u20134) (#1203)",
       "date": "2026-11-27",
@@ -929,12 +935,6 @@
       "message": "Towards #1025: prefer a non-WindowsApps Python interpreter in run_guard.sh (#1130)",
       "date": "2026-11-26",
       "author": "Siddhardha Nanda"
-    },
-    {
-      "sha": "74453f8",
-      "message": "docs(release): v3.24.5 (#1179)",
-      "date": "2026-11-26",
-      "author": "Edward Cheng-I Wu"
     }
   ],
   "K-Dense-AI--claude-scientific-skills": [
@@ -3273,6 +3273,12 @@
   ],
   "robertguss--claude-skills": [
     {
+      "sha": "b50ba3c",
+      "message": "chore: add GitHub Sponsors FUNDING.yml",
+      "date": "2026-11-28",
+      "author": "Robert Guss"
+    },
+    {
       "sha": "f7fd35e",
       "message": "Changelog: keep the skill connections line under Added",
       "date": "2026-09-16",
@@ -3323,12 +3329,6 @@
     {
       "sha": "7756350",
       "message": "Add 5 mobile app development skills",
-      "date": "2026-03-13",
-      "author": "Robert Guss"
-    },
-    {
-      "sha": "077526b",
-      "message": "Add Google Play Store support to app opportunity research skill",
       "date": "2026-03-13",
       "author": "Robert Guss"
     }
@@ -4465,63 +4465,63 @@
   ],
   "asklokesh--claudeskill-loki-mode": [
     {
-      "sha": "1613544",
-      "message": "release: v11.187.0",
-      "date": "2026-11-27",
+      "sha": "139e3d8",
+      "message": "release: v11.192.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "65f7c76",
-      "message": "Empty Unreleased for 11.187.0",
-      "date": "2026-11-27",
+      "sha": "537fc06",
+      "message": "Empty Unreleased for 11.192.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "927c042",
-      "message": "Calibration on hc2 for the 11.187.0 tree: n 32, right 28, verifier right 29, false VERIFIED 0 (no change)",
-      "date": "2026-11-27",
+      "sha": "64616f1",
+      "message": "CHANGELOG for 11.192.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "94381fa",
-      "message": "CHANGELOG: dependency bump, hygiene allowlist and the #713 platform limit for 11.187.0",
-      "date": "2026-11-27",
+      "sha": "8cee39d",
+      "message": "Merge #727 merge rate on the dashboard into 11.192.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "c9612bb",
-      "message": "hygiene: allow packages/control-plane/ui/dist, built at publish time like loki-ts/dist",
-      "date": "2026-11-27",
+      "sha": "0459d1e",
+      "message": "Control Plane: a VERIFIED run whose PR is merged or closed leaves Needs you (#727)",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "edd10e0",
-      "message": "Merge fix/713-proof-procgroup (66c2e4ae1) for 11.187.0",
-      "date": "2026-11-27",
+      "sha": "ecac783",
+      "message": "Control Plane: merge rate per week on Spend and a PR state mark on Delivered rows (#727)",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "daa7d9e",
-      "message": "Merge r187/deps (2957097b0) for 11.187.0",
-      "date": "2026-11-27",
+      "sha": "25f77d0",
+      "message": "release: v11.191.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "66c2e4a",
-      "message": "Keep an outside temp directory another live process still uses (#713)",
-      "date": "2026-11-27",
+      "sha": "5dda443",
+      "message": "Empty Unreleased for 11.191.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "4bffba1",
-      "message": "CHANGELOG: state the reach of the #713 marker rule",
-      "date": "2026-11-27",
+      "sha": "5f89674",
+      "message": "CHANGELOG for 11.191.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     },
     {
-      "sha": "61f0dca",
-      "message": "Open the run marker in the child, not the parent (#713)",
-      "date": "2026-11-27",
+      "sha": "6022f89",
+      "message": "Merge #726 New work models per role and Check first into 11.191.0",
+      "date": "2026-11-28",
       "author": "asklokesh"
     }
   ],
@@ -5141,6 +5141,12 @@
   ],
   "jeremylongshore--claude-code-plugins-plus-skills": [
     {
+      "sha": "7f120f9",
+      "message": "content(blog): dual-publish claude-code-stop-hook-skill-compliance-gate to tonsofskills.com/blog",
+      "date": "2026-11-28",
+      "author": "Jeremy Longshore"
+    },
+    {
       "sha": "6d948ec",
       "message": "content(blog): dual-publish crap-score-gate-prove-denominator to tonsofskills.com/blog",
       "date": "2026-11-27",
@@ -5191,12 +5197,6 @@
     {
       "sha": "820dfc8",
       "message": "content(blog): dual-publish promoted-is-not-findable to tonsofskills.com/blog",
-      "date": "2026-11-19",
-      "author": "Jeremy Longshore"
-    },
-    {
-      "sha": "73e9de2",
-      "message": "content(blog): dual-publish publish-derived-data-from-an-allow-list to tonsofskills.com/blog",
       "date": "2026-11-19",
       "author": "Jeremy Longshore"
     }
@@ -5265,63 +5265,63 @@
   ],
   "daymade--claude-code-skills": [
     {
-      "sha": "7399b9b",
-      "message": "fix(macos-cleaner): use native multi-mount volume batches and per-object rm in Step 2C (#1775)",
+      "sha": "c70d3b7",
+      "message": "docs(local-codex): document standalone prerelease upgrade and single-run doctor (v2.4.25) (#1789)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "e96b666",
+      "message": "feat(skill-creator): v1.84.8 release_readiness review-template scaffold & public release trio docs (#1788)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "922fba0",
+      "message": "docs(frontend-visual-qa): add remote Electron CDP, macOS locale, and fixed-dialog copy overflow traps (v1.22.12) (#1787)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "648e628",
+      "message": "docs(lark-cli-router): resolve internal scope/fallback contradictions and align CLAUDE.md (v1.0.8) (#1786)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "500b27e",
+      "message": "Isolate transcript previews and preserve correction evidence (#1785)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "4f09bf7",
+      "message": "docs(daymade-skill): clarify release_readiness multiline/merge rules and consumer symlink drift check (v1.84.7) (#1784)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "7dd7e8c",
+      "message": "docs(developing-ios-apps,frontend-visual-qa): drop drifted error count and add mobile nav check pointer (#1783)",
+      "date": "2026-11-28",
+      "author": "daymade"
+    },
+    {
+      "sha": "639195c",
+      "message": "docs(lark-cli-router): document cross-tenant grants, Drive v2 copy_entity parity, 99991679 scope triage, and canonical m",
       "date": "2026-11-27",
       "author": "daymade"
     },
     {
-      "sha": "5623618",
-      "message": "docs(frontend-visual-qa): add composable undo, interruptible motion, MPA CSS, and macOS proxy checks (#1774)",
+      "sha": "054e0ea",
+      "message": "docs(developing-ios-apps,frontend-visual-qa): add Apple notary 403 agreement triage, full ASAR dotfile cleanup, and mobi",
       "date": "2026-11-27",
       "author": "daymade"
     },
     {
-      "sha": "b00b6fe",
-      "message": "fix(transcript-fixer): gate native history flush and document clip/media SOP (#1773)",
+      "sha": "9a1ccd2",
+      "message": "docs(frontend-visual-qa): add core-loop gate, Tailwind v4 transforms, reversible exits, and transient state isolation (#",
       "date": "2026-11-27",
-      "author": "daymade"
-    },
-    {
-      "sha": "4dfd876",
-      "message": "docs(audio-router): document isolated acoustics runtime ABI and PCM duration parity (#1772)",
-      "date": "2026-11-27",
-      "author": "daymade"
-    },
-    {
-      "sha": "84f68d0",
-      "message": "docs(skill-creator): add read-only CLI live review, regression preservation, and symlink safety rules (#1771)",
-      "date": "2026-11-27",
-      "author": "daymade"
-    },
-    {
-      "sha": "a91cc7f",
-      "message": "docs(macos-cleaner): add bounded batch inspection for large anonymous dangling volume cohorts (#1770)",
-      "date": "2026-11-26",
-      "author": "daymade"
-    },
-    {
-      "sha": "1f004f5",
-      "message": "docs(macos-cleaner): verify relocated OrbStack images before retirement (#1769)",
-      "date": "2026-11-26",
-      "author": "daymade"
-    },
-    {
-      "sha": "3c7963b",
-      "message": "docs(github-ops,git-safety-net): add worktree merge, watch triage, and non-cone sparse notes (#1768)",
-      "date": "2026-11-26",
-      "author": "daymade"
-    },
-    {
-      "sha": "ee47019",
-      "message": "feat(transcript-fixer): add --defer-shared-publish for batched CLI operations (#1767)",
-      "date": "2026-11-26",
-      "author": "daymade"
-    },
-    {
-      "sha": "4396512",
-      "message": "chore(ghostty-use,capture-screen): document AXValue TTL, AXTabGroup drift, remote TCC modal, and CJK IME preedit (#1766)",
-      "date": "2026-11-26",
       "author": "daymade"
     }
   ],
@@ -5513,63 +5513,63 @@
   ],
   "shanraisshan--claude-code-best-practice": [
     {
-      "sha": "fdbaf7a",
-      "message": "chore(badge): update Last Updated badge to Nov 27, 2026 11:33 AM PKT",
-      "date": "2026-11-27",
+      "sha": "8baffc5",
+      "message": "chore(badge): update Last Updated to Nov 28, 2026 11:33 AM PKT (v2.1.332)",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "04573cc",
-      "message": "chore(changelog): append 2026-11-27 subagents drift entry (v2.1.332)",
-      "date": "2026-11-27",
+      "sha": "5b58695",
+      "message": "chore(changelog): append 2026-11-28 subagents drift entry (v2.1.332)",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "de7d420",
-      "message": "append 2026-11-27 drift-check entry for v2.1.332",
-      "date": "2026-11-27",
+      "sha": "e225e88",
+      "message": "docs(commands): bump Last Updated badge to Nov 28, 2026 11:04 AM PKT",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "65a83ab",
-      "message": "sync 5 command descriptions to official docs (v2.1.332)",
-      "date": "2026-11-27",
+      "sha": "e866708",
+      "message": "chore(changelog): append 2026-11-28 no-drift run entry for commands report",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "4750956",
-      "message": "chore(changelog): append skills drift entry 2026-11-27 \u2014 3 new skills added",
-      "date": "2026-11-27",
+      "sha": "033c993",
+      "message": "docs(claude-skills): update Last Updated badge to Nov 28, 2026 10:04 AM PKT",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "5c3a472",
-      "message": "feat(skills): add claude-approvals, motion, whiteboard bundled skills; update count 27\u219230",
-      "date": "2026-11-27",
+      "sha": "afeab4c",
+      "message": "changelog(claude-skills): append 2026-11-28 no-drift entry for v2.1.332",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "01555d4",
-      "message": "Update Last Updated badge \u2014 Nov 27, 2026 9:38 AM PKT",
-      "date": "2026-11-27",
+      "sha": "c935201",
+      "message": "chore(readme): bump Last Updated badge to Nov 28, 2026 9:41 AM PKT",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "803a4f0",
-      "message": "Append changelog entry \u2014 Nov 27, 2026 9:37 AM PKT",
-      "date": "2026-11-27",
+      "sha": "0f208fd",
+      "message": "chore(changelog): append 2026-11-28 concepts drift-check entry (v2.1.332)",
+      "date": "2026-11-28",
       "author": "Claude"
     },
     {
-      "sha": "863aede",
-      "message": "Append changelog entry \u2014 Nov 27, 2026 9:15 AM PKT",
-      "date": "2026-11-27",
+      "sha": "8394c04",
+      "message": "chore(changelog): append Agent 2 addendum to 2026-11-28 dev-workflows entry",
+      "date": "2026-11-28",
       "author": "Claude Routine"
     },
     {
-      "sha": "820331b",
-      "message": "Update development workflows table: 5 star increases (Nov 27 2026)",
-      "date": "2026-11-27",
+      "sha": "94056b9",
+      "message": "chore(changelog): append 2026-11-28 development workflows update entry",
+      "date": "2026-11-28",
       "author": "Claude Routine"
     }
   ],
@@ -5637,6 +5637,48 @@
   ],
   "hesreallyhim--awesome-claude-code": [
     {
+      "sha": "46fd2d2",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-28",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "ce333c5",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-28",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "5476d83",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-28",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "b9bc613",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-28",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "a42cf91",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-28",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "557e654",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-27",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "16180c9",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-11-27",
+      "author": "github-actions[bot]"
+    },
+    {
       "sha": "0642ad6",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-11-27",
@@ -5652,48 +5694,6 @@
       "sha": "1d940e0",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-11-27",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "f51ff52",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-27",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "15038da",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-27",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "e188afd",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-27",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "bfeb3e0",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-26",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "81828e3",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-26",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "1cf1596",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-26",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "4dcc0b6",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-11-26",
       "author": "github-actions[bot]"
     }
   ],

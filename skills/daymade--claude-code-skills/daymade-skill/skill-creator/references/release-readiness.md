@@ -46,6 +46,11 @@ an actual version-counter collision or changed source requires reconciliation
 and a binding for the resulting exact candidate. Review only the changed delta
 and reuse unaffected evidence.
 
+When assigning parallel work for a public Skill release, cover the three paths
+typically required by the repository's version-progression checker in the
+workers' `owned_paths`: the Skill directory, `.claude-plugin/marketplace.json`,
+and root `CHANGELOG.md` when the checker requires a changelog entry.
+
 ### Case: two releases share a plugin version
 
 The release executor checks the owning plugin, not just the edited Skill name,
@@ -146,7 +151,7 @@ required only when local availability is part of the authorized delivery.
 |---|---|---|
 | Candidate and base | Full candidate SHA, full fetched base SHA, clean or declared WIP state | Base moved into a version collision or conflict |
 | Version progression | Repository checker passes for the exact index/commit and projected merge | Any regression, missing bump or stale suite version |
-| Review block | Private review contains `<!-- skill-release-review ... -->` with the exact candidate and every shipped Skill root | Missing, malformed, stale or narrowed block |
+| Review block | Private review contains the [multiline JSON comment](#commit-the-current-review-first) with the exact candidate and every shipped Skill root | Missing, malformed, stale or narrowed block |
 | Review source | Review path is committed and unchanged at the recorded review commit; a temporary review worktree is clean | Dirty, replaced, uncommitted or ambiguous review path |
 | Receipt binding | `release_readiness.py attest` succeeds for the exact candidate and review commit | Missing receipt, wrong scope or candidate changed after attestation |
 | Sparse hook closure | Materialize every repository-managed pre-commit/pre-push dependency before invoking hooks | Missing module, validator or helper; never bypass the hook |
@@ -208,13 +213,31 @@ or review-evidence change.
 
 Keep the review in the private knowledge repository's permitted directory. Preserve
 the reviewer prompt verbatim, findings/dispositions and limits required by
-[independent review](independent-review-protocol.md). Add one JSON comment block:
+[independent review](independent-review-protocol.md). Add exactly one JSON comment
+block with each delimiter on its own line. A single-line comment yields
+`0 parseable block(s)`.
 
 ```text
 <!-- skill-release-review
 {"schema":1,"candidate":"<full 40-hex reviewed commit>","skill_paths":["<repository-relative Skill root>"],"result":"passed"}
 -->
 ```
+
+Generate a draft for the selected candidate and review base:
+
+```bash
+python3 <skill-creator-path>/scripts/release_readiness.py review-template \
+  --repo <source-worktree> --candidate <candidate-revision> \
+  --base <base-revision> --skill-path <skill-root> \
+  --output <new-private-review-path>
+```
+
+Repeat `--skill-path` for each root and `--rebind-dependency` for each dependency
+in an [opt-in rebind scope](#rebind-an-unchanged-distribution-after-main-integration).
+Supply `--reviewer` to replace the reviewer placeholder, or omit `--output` to
+print the draft. Fill in the verbatim prompt, reviewer findings and limits, and
+record author checks in their own section. Replace `pending` with the review's
+actual `passed` or `failed` result. `attest` accepts only `passed`.
 
 List every changed shipped Skill root. Include the exact commit under review;
 resolve it with `git rev-parse HEAD`. Commit the archive and inspect that command's
@@ -338,7 +361,9 @@ The machine check prevents a later caller from narrowing or expanding the
 original exact Skill/dependency scope; it does not certify the original
 declaration's semantic completeness.
 
-After fetching and integrating `origin/main`, run:
+Fetch current `origin/main` and integrate it with `git merge origin/main` so the
+original reviewed commit remains an ancestor of the candidate. A rebase or rewrite
+that drops that ancestry requires a new review. Then run:
 
 ```bash
 python3 <skill-creator-path>/scripts/release_readiness.py rebind \
@@ -350,9 +375,7 @@ python3 <skill-creator-path>/scripts/release_readiness.py verify \
   --skill-path <same-skill-root>
 ```
 
-Repeat every original `--skill-path`; changed or omitted scope fails. The original
-candidate must remain an ancestor and the new candidate must include current
-fetched main. Rebased or rewritten ancestry needs a normal reviewed binding.
+Repeat every original `--skill-path`; changed or omitted scope fails.
 Rebind writes a schema-2 local receipt and leaves both the original receipt and
 committed review untouched. The verifier reopens the original archive, checks its
 current committed clean path, original receipt digest, source identity, complete

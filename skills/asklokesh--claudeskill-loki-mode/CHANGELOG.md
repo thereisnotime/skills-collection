@@ -7,6 +7,65 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## v11.192.0 (2026-11-27)
+
+### Added
+
+- Control Plane merge rate (#727; loki dashboard): Spend now has Merged, Open, Closed unmerged, No PR and Merge rate columns per week, and Delivered rows show PR merged, PR open, PR closed or PR state unknown. The state is what GitHub reports for each run's pull request, read by the new GET /v1/pr-state (loopback only): one `gh pr list` per repo with a fixed argv and no shell, cached in the new pr_state table (open PRs recheck after 10 minutes, closed after 24 hours, merged never), refreshed in the background so the page answers from the cache and shows checking until GitHub answers. The rate is merged over merged, open and closed unmerged; a run with no pull request link is under No PR and is not in it, and a PR whose lookup failed is unknown and left out, never counted as not merged. A VERIFIED run whose PR is known merged or closed unmerged now leaves Needs you for Delivered without a dismiss; open, unknown and checking stay in Needs you.
+
+### Release checks
+
+- No label file changed, so no new calibration file was needed (release.sh --check-calibration exit 0). Full gate on the #727 branch tree (log ~/loki-ci-logs/cp-727-gate.log): 30 suites PASS, 2 FAIL, matching the base reds (scope-and-fix: 1036 passed, 4 failed; h2h-harness: 166 passed, 2 failed). The follow-up bucketing commit ran control-ui (30 passed) and hygiene (11 passed); the full gate was not rerun on the merged release tree.
+
+## v11.191.0 (2026-11-27)
+
+### Changed
+
+- Control Plane New work (#726; loki dashboard): the dialog now picks a model per role (Plan, Build, Tests, Review, Advisor: haiku, sonnet or opus, or a free text model id on opencode) and has a Check first button. 11.190.0 dropped both and said loki start had no command for them; that was wrong, loki start already takes --plan-model, --dev-model, --test-model, --review-model and --advisor-model and --dry-run. Each chosen role is sent as roles and becomes one fixed --<role>-model argv pair after the same model check the single model field used (an unknown role or a bad value is a 400, and a workspace run refuses roles). Check first posts the same request to the new POST /v1/start/check, which runs loki start with --dry-run (no shell, 60 second limit, output capped at 16 KB, same loopback, origin and token guards as Start) and shows what loki printed under the form; Start stays a separate click. No model call is made by a check. For an owner/repo#N target the dry run prints the route only, so the dialog says the models are validated when the run starts; the engine refuses a bad role value before any call.
+
+### Fixed
+
+- Issue intake (#723): `fetch_issue` no longer sets `closed_by_merged_pr`, which read a `merged` key that gh 2.105.0 does not return and so was always false; the early exit rests on the issue state, and the preflight stop checks the merged pull request itself. No extra network call.
+- Issue preflight (#724): when intake overturns a recorded stop because the run's real base differs from HEAD, it now prints a `loki: correction:` line, so the terminal no longer ends on a false "already covered" claim.
+
+### Release checks
+
+- No label file changed, so no new calibration file was needed (release.sh --check-calibration exit 0). Full gate on the merged 11.191.0 tree (log ~/loki-ci-logs/r191-integ-gate.log): 30 suites PASS, 2 FAIL; the two red suites match the base reds (scope-and-fix: 1036 passed, 4 failed; h2h-harness: 166 passed, 2 failed).
+
+## v11.190.0 (2026-11-27)
+
+### Changed
+
+- Control Plane UI replaced (#725; loki dashboard, port 47821): the dashboard now shows Needs you, Running, Delivered, All work, Spend and Defaults on real backend data only. A run opens to what it promised (proven, unmet or not checked lines with their reasons), why it carries its label (stop reason and integrity reasons), its stage bar, and its change and cost; an unpriced run reads unpriced, never $0, and the label is always the effective verdict. Actions are Answer for a blocked run, Stop for a running one, Open pull request (merging stays on GitHub), Mark as seen, and Delete run with an inline confirm. New work posts to the existing POST /v1/start route (issue ref or link, or a one-line brief, repository, provider, model and spend cap; no new route was added). Light and dark themes, three panes at 1180 pixels and wider, a drawer under 860, no horizontal scroll at 400. The old Account, Project, Repo and Run pages, Tailwind and lucide-react are removed; the CLI run link #runs/<source>/<run> still opens the run. tests/min/control-ui.sh covers the view logic, the Start route with a spawn stub, and a scratch build.
+
+- Release checks: no label file changed, so no new calibration file was needed (release.sh --check-calibration exits 0). Full gate on the merged tree 63f34ec04: 30 suites PASS and 2 FAIL (32 suites, counted by grep of the gate log); the two red suites match the base reds (scope-and-fix: 1036 passed, 4 failed; h2h-harness: 166 passed, 2 failed, the 2 learning arm on the stub cells).
+
+## v11.189.0 (2026-11-27)
+
+### Changed
+
+- Issue intake preflight (#722): before any model call, a GitHub issue run reads the issue timeline, searches pull requests and issues in every state for an error string, file path or identifier quoted from the issue (secrets removed first), reads up to 8 candidates with gh, and checks cited paths and versions against the base with git. No model call and nothing written to GitHub. The facts reach the plan and implement briefs after the task block as data labelled VERIFIED, REPORTED or UNKNOWN, with fixed preflight rules, never in the cache-stable prefix; the receipt gets issue_preflight and the pull request body an Issue preflight section. A lookup that fails reads UNKNOWN with the page named, never "none found". A pull request title is quoted only for OWNER, MEMBER or COLLABORATOR authors, and only such a pull request or an APPROVED one may narrow the work. The preflight stops a run (PARTIAL, exit code 6) only on a merged pull request that closes the issue, merged after the issue was filed into the default branch, an ancestor of the run's base with no revert after it, with the issue closed and not reopened since; an open pull request never stops a run. LOKI_ISSUE_PREFLIGHT=0 opts out; LOKI_ISSUE_PREFLIGHT_BUDGET_S (default 60) bounds the whole read; an issue.preflight event says it fired. The older intake exit for a closed issue is unchanged (#723 tracks its closed_by_merged_pr half).
+
+- Project knowledge (#721): a Claude issue run adds passages from README, CONTRIBUTING, docs/, decision records and the new loki.yaml knowledge_sources entries (paths, globs, or workspace owner/repo names with a local path), chosen by keyword overlap with the task, with no model call. Each file is redacted whole before it is cut into passages, each passage is cited as path:first-last inside an untrusted-data fence, and the pack is capped at LOKI_KNOWLEDGE_BUDGET_CHARS (default 6000). The pack sits in the per-task part of the brief, after the cache-stable prefix, never in it; on the thin route it follows the quoted task. A workspace sibling is read only when named in knowledge_sources and only under the repository's parent directory or ~/.loki/repos (the whole home directory only with LOKI_KNOWLEDGE_HOME=1; LOKI_WORKSPACES=0 skips it). The receipt context.knowledge lists the cited sources and characters spent, and every such run emits a knowledge.pack event, also when nothing matched. New command: loki ask "<question>" prints the same selection with citations. LOKI_KNOWLEDGE=0 opts out.
+
+- Release checks: calibration on hc2 (merged tree 795948e41): n 32, right 28, verifier right 29, false VERIFIED 0, invalid 0. Full gate on 795948e41: 29 of 31 suites passed; scope-and-fix had one new red (a private regex-escape copy in issue_preflight.ts), fixed in 9e4973f55 to use util/regex_escape.ts, after which scope-and-fix is 1036 passed with the 4 base reds (quick verify outcome PARTIAL and PROOF-TEST-SIDE unit, mutationProof and proofSupport) and typecheck passes; h2h-harness: 166 passed, the 2 base learning arm on the stub cells. No pinned brief hash moved in the gate. Not measured: no real model run on this build yet.
+
+## v11.188.0 (2026-11-27)
+
+### Changed
+
+- A review reason tagged LIMIT or INFO, or an untagged reason that has a failure word, names an already-red test file (by path, or by a file name of 5 or more characters) and names no file the change touches, is no longer listed in the receipt's held_by; it stays in not_proven with a 'disclosed, does not cap' tail. DEFECT, UNMET, untagged and unknown reasons stay listed, and a block lists every note. A hygiene note and a reason with a lower-case, colon-less or unknown tag stay listed. The label itself is unchanged by this (LOKI_E10_REVIEW_KINDS=0 opts out; the count shows in the seal.steps label_rules field). The reviewer prompt now asks for a kind at the start of each reason, only when the opt-out is not set.
+
+- The 'no fail-then-pass test' hold is no longer listed in held_by when Loki's own run of the kept proof script fails without the change and passes with it (own proof ok); it is still listed when that run did not happen or did not show the change (seal.ts ftpHoldListed; LOKI_E10_FTP_LISTING=0 opts out; fire marker in the seal.steps label_rules field). Listing only: the label is unchanged, and a closure round no longer spends a session on that hold.
+
+- Contract-first first session: when the issue lists acceptance lines, the first implement session gets them numbered after the task block, marked as untrusted quoted text with control characters stripped and secrets redacted, and is asked to close with a table of line number, evidence and status plus a "Decided on my own" list. LOKI_E10_CONTRACT=0 opts out; a contract.frozen event (lines listed, total) says it fired.
+
+- Drift report: report-only lists of what the session decided on its own, did differently than asked, or left out, built from the closing table, the acceptance rows and the scope notes, with secrets redacted. Closing keywords and @mentions are broken in the drift lists and in the reviewer findings of the pull request text. The no-closing-table sentence prints only when a contract was sent. LOKI_E10_DRIFT=0 opts out of the drift report; a drift.report event says it fired.
+
+- Test weakening check: reports per finding the file, line and kind (deleted case, skip marker, dropped assertion, always-true assertion) of weakened existing tests in the pull request section. It adds no hold of its own beyond the existing testFileWeakened check. LOKI_E10_TEST_WEAKENING=0 opts out; a test.weakening event says it fired.
+
+- Release checks: calibration on hc2 (merged tree 099b5aac9): n 32, right 28, verifier right 29, false VERIFIED 0, invalid 0. Full gate: 29 of 31 suites passed; the two red suites match the base reds (scope-and-fix: 4 cells, quick verify outcome PARTIAL and PROOF-TEST-SIDE unit, mutationProof and proofSupport, 1036 passed; h2h-harness: the 2 learning arm on the stub cells, 166 passed). Not measured: no real model run on this build yet, so the effect of the new reviewer prompt sentence on what a reviewer returns is not measured.
+
 ## v11.187.0 (2026-11-26)
 
 ### Changed
