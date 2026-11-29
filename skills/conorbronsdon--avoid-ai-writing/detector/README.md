@@ -206,7 +206,9 @@ lead term of at most five words, followed by the dash, in HTML. Minified
 HTML with several `<li>` items on one line gets the same check. A longer
 bold span is a clause, and its dash counts. Text copied out of a rendered page has
 lost that structure, so `Term — gloss` lines count as prose dashes; score the
-Markdown or HTML source instead.
+Markdown or HTML source instead. Dashes inside fenced blocks and inline code
+spans on a single line do not count; indented code blocks are not masked, and a fence that never
+closes runs to the end of the text.
 
 Sentence-length `uniformity` leaves out Markdown glossary entries, since they
 are parallel by convention. A glossary is three or more bold-lead definitions
@@ -214,6 +216,18 @@ are parallel by convention. A glossary is three or more bold-lead definitions
 wrapped lines go with it. A label repeated as a lead, such as `**Note:**` on
 every line, is prose and stays in the sample. The five-sentence gate and
 threshold are unchanged.
+
+The bold-overuse count (`formatting: N bold phrases`) skips the bold lead
+terms of a plain glossary, and nothing else. It accepts one shape: a block of
+three or more lines bounded by blank lines, each a single-line
+`**Term:** gloss`, `**Term**: gloss` or `**Term** — gloss` entry with a
+distinct term and a gloss holding a letter or digit, either all list items or
+none. Bold anywhere else still counts; bold inside a gloss refuses the block. Anything outside
+that shape is counted as before: a wrapped or continuation line, a tab, a
+backtick or a backslash in the block, any `**` inside a gloss, or a fence,
+blockquote, HTML or a line end other than LF or CRLF (NEL, vertical tab and form feed included) anywhere in the text,
+or a block that the detector's masking changed (a quoted span in a gloss, for
+example).
 
 ### Typography findings
 
@@ -239,7 +253,7 @@ in `patterns.js` maps them to P-labels:
 |---|---|---|
 | `critical` | P0 | `chatbot`, `sycophantic`, `reasoning-artifact`, `vague-attribution`, `cutoff-disclaimer`, `ai-placeholder`, `ai-citation-markup`, `ai-utm-source`, `normalization-flag` (zero-width or homoglyph characters) |
 | `high` | P1 | `tier1`, `significance-inflation`, `template-phrase`, `hedge-stack`, `future-narrative`, `social-cta-closer`, `negation-chain`, `negative-parallelism`, `formulaic-opener`, `speculative-opener`, `launch-intro`, `fake-casual-prop`, `tier3-phrase-cluster`, `bullet-np-list`, `normalization-flag` (roleplay markers), `fnword-trigram-entropy` (one trigram repeated across the document) |
-| `medium` | P2 | `tier1-clarity`, `tier2`, `transition`, `filler`, `generic-conclusion`, `lets-construction`, `hollow-intensifier`, `lingering-attention`, `novelty-inflation`, `false-concession`, `rhetorical-question`, `real-actual-inflation`, `performed-insight`, `dev-blog-boilerplate`, `crowd-contrast`, `parenthetical-hedge`, `title-case-header`, `unnecessary-hyphenation`, `tier3-phrase`, `hashtag-stuff`, `em-dash`, `formatting`, `punct-distribution`, `cross-para-burstiness`, `uniformity` (sentence length), `fnword-trigram-entropy` (low entropy) |
+| `medium` | P2 | `tier1-clarity`, `tier2`, `transition`, `filler`, `generic-conclusion`, `lets-construction`, `hollow-intensifier`, `lingering-attention`, `novelty-inflation`, `false-concession`, `rhetorical-question`, `real-actual-inflation`, `performed-insight`, `dev-blog-boilerplate`, `tradeoff-free-promise`, `less-more-reframe`, `crowd-contrast`, `parenthetical-hedge`, `title-case-header`, `unnecessary-hyphenation`, `tier3-phrase`, `hashtag-stuff`, `em-dash`, `formatting`, `punct-distribution`, `cross-para-burstiness`, `uniformity` (sentence length), `fnword-trigram-entropy` (low entropy) |
 | `low` | P3 | `smart-punct-signature`, `tier3`, `emotional-flatline`, `confidence-calibration`, `low-ttr`, `uniformity` (paragraph length) |
 
 The skill's writing rules define only P0 to P2, so `low` / P3 has no

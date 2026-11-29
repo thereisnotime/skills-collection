@@ -618,6 +618,14 @@ const AIDetector = (() => {
     // negation chain; the per-piece gate in analyzeText does the rest.
     'negative-parallelism': 4,
     'dev-blog-boilerplate': 3,
+    // Tradeoff-free promise ("without sacrificing quality"). Human marketing
+    // copy makes the same promise, and the measured model lift is small
+    // (2.6x to 7.8x), so it is an edit, not authorship evidence (#506).
+    'tradeoff-free-promise': 0,
+    // "Less like X, more like Y" reframe. It rests on one study of one model
+    // family, and human technical, legal and philosophical prose uses the
+    // frame, so it is style guidance with no authorship weight (#507, #520).
+    'less-more-reframe': 0,
     'formulaic-opener': 8,
     // Speculative scenario opener ("Imagine a world where…"). Weighted like
     // formulaic-opener: a single strong opener tell the length divisor would
@@ -1197,21 +1205,64 @@ const AIDetector = (() => {
     // Split-sentence reveal: the restatement opens the next sentence.
     new RegExp(NP_NEG + "\\s+" + NP_MINIMIZER + "\\s+" + NP_BODY + "[.!]\\s+" + NP_RESTATE, 'gi'),
   ];
+  // Minimizer contrasts (#505): "rather than merely / simply / just" and the
+  // copular "is not simply". Each can dismiss a weaker reading nobody
+  // proposed, but technical, legal and philosophical prose uses one for a real
+  // contrast ("the compiler emits a warning rather than simply aborting"), so
+  // a minimizer is gated like a contrast: it flags only when another frame
+  // starts nearby or when the text holds two or more minimizers. A single one
+  // passes. Bare "rather than" and "X, not Y" are not matched at all. A "not
+  // simply" that starts a full reveal or contrast frame is that frame.
+  //
+  // The copular form skips:
+  //   correlatives  "is not simply X but / nor / yet / though Y", ", rather Y" or a
+  //                 semicolon later in the clause (within 160 characters; one
+  //                 line break, a dot inside a token such as "U.S", and a
+  //                 dot after a listed abbreviation such as "Sec." do not end
+  //                 the clause). The human
+  //                 control corpus holds "The luxuriously rich are not simply
+  //                 kept comfortably warm, but unnaturally hot" (Thoreau, 1854).
+  //   idioms        "simply connected / typed / supported / transitive ...",
+  //                 where "simply" is a technical term, not a minimizer.
+  const NP_SIMPLY_IDIOM = "(?:connected|typed|supported|transitive|transitively|ordered|closed|normal|solvable|laced|reducible|graded|periodic|generated|convergent)";
+  const NP_ABBREV = "(?:u\\.s\\.c|u\\.s|u\\.k|e\\.g|i\\.e|etc|vs|v|sec|secs|art|no|nos|cf|inc|ltd|co|corp|mr|mrs|ms|dr|prof|st|ch|para|fig|al|approx|dept|ed|eds|vol|pp|p)";
+  // A clause character: anything but sentence or clause punctuation and line
+  // ends; a dot before a letter or digit ("U.S", "v1.2", not ".)" or ".**");
+  // a dot after a listed abbreviation; a colon between digits ("10:30");
+  // and one line break in LF, CRLF or CR-only text, but not a blank line.
+  const NP_CLAUSE_CHAR = "(?:[^.!?;:\\r\\n]|\\.(?=[a-z0-9])|(?<=\\b" + NP_ABBREV + ")\\.|(?<=\\d):(?=\\d)|(?:\\r\\n|\\r|\\n)(?![ \\t]*(?:\\r\\n|\\r|\\n)))";
+  // "rather" is a correlative only at the head of a clause and never in
+  // "rather than", which is the other minimizer form.
+  const NP_CORRELATIVE = "(?:\\b(?:but|nor|though|yet)\\b|;|[,\\u2014\\u2013]\\s*rather\\b(?!\\s+than\\b))";
+  const NEGATIVE_PARALLELISM_MINIMIZER = [
+    /\brather\s+than\s+(?:merely|simply|just)\b/gi,
+    new RegExp(
+      NP_NEG + "\\s+simply\\b(?![\\s-]+" + NP_SIMPLY_IDIOM + "\\b)" +
+      "(?!" + NP_CLAUSE_CHAR + "{0,160}" + NP_CORRELATIVE + ")",
+      'gi'
+    ),
+  ];
   // Two frames pair when their starting sentences are at most this many
   // sentences apart: the same sentence, the next, or the one after.
   const NP_WINDOW_SENTENCES = 2;
   // A blank line in LF, CRLF, or CR-only text.
   const NP_PARAGRAPH_BREAK = /(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n|\r|\n)/;
 
-  // Reveals always flag. A contrast flags only when some other frame, reveal
-  // or contrast, starts nearby. Sentence indexes come from the same coarse
-  // splitter the highlight regions use.
-  function negativeParallelismIssues(text, reveals, contrasts) {
-    // Apply the proximity gate to the same distinct frames the caller reports.
-    const distinctReveals = deduplicateIssues(reveals);
-    const distinctContrasts = deduplicateIssues(contrasts);
-    if (distinctContrasts.length === 0 || distinctReveals.length + distinctContrasts.length < 2) return distinctReveals;
-    const frames = [...distinctReveals, ...distinctContrasts];
+  // Reveals always flag. A contrast or a minimizer flags only when another
+  // frame with different text (a distinct finding) starts nearby; minimizers
+  // also flag when the text holds two or more of them. Pairing runs on every
+  // raw match position, and only the output is deduplicated, so a repeated
+  // frame earlier in the text cannot hide a later pair (#520). Every kept
+  // position is recorded in highlightAt, so highlights use the matched spans
+  // rather than every later occurrence of a short string. Sentence indexes come
+  // from the same coarse splitter the highlight regions use.
+  function negativeParallelismIssues(text, reveals, contrasts, minimizers = [], highlightAt = null) {
+    const frames = [
+      ...reveals.map((issue) => ({ issue, kind: 'reveal' })),
+      ...contrasts.map((issue) => ({ issue, kind: 'contrast' })),
+      ...minimizers.map((issue) => ({ issue, kind: 'minimizer' })),
+    ];
+    if (frames.length === 0) return [];
     const starts = splitSentenceSpans(text).map(([start]) => start);
     const sentenceOf = (index) => {
       let lo = 0;
@@ -1223,19 +1274,80 @@ const AIDetector = (() => {
       }
       return lo;
     };
-    const sentences = frames.map((frame) => sentenceOf(frame.index));
+    const sentences = frames.map((frame) => sentenceOf(frame.issue.index));
     // Paired frames must also share a paragraph: no blank line between them.
     const sameParagraph = (a, b) => !NP_PARAGRAPH_BREAK.test(text.slice(Math.min(a, b), Math.max(a, b)));
-    const paired = distinctContrasts.filter((contrast, c) => {
-      const i = distinctReveals.length + c;
-      return sentences.some((other, j) =>
-        j !== i
-        && frames[j].index !== contrast.index
-        && Math.abs(other - sentences[i]) <= NP_WINDOW_SENTENCES
-        && sameParagraph(frames[j].index, contrast.index));
-    });
-    return [...distinctReveals, ...paired].sort((a, b) => a.index - b.index);
+    const key = (issue) => issue.text.toLowerCase();
+    const paired = (i) => frames.some((other, j) =>
+      j !== i
+      && key(other.issue) !== key(frames[i].issue)
+      && Math.abs(sentences[j] - sentences[i]) <= NP_WINDOW_SENTENCES
+      && sameParagraph(other.issue.index, frames[i].issue.index));
+    const repeatedMinimizers = minimizers.length >= 2;
+    const kept = frames
+      .filter((frame, i) => frame.kind === 'reveal'
+        || (frame.kind === 'minimizer' && repeatedMinimizers)
+        || paired(i))
+      .map((frame) => frame.issue)
+      .sort((a, b) => a.index - b.index);
+    const out = [];
+    const firstByKey = new Map();
+    for (const issue of kept) {
+      const k = key(issue);
+      const first = firstByKey.get(k);
+      if (first) {
+        if (highlightAt) highlightAt.get(first).push(issue.index);
+        continue;
+      }
+      firstByKey.set(k, issue);
+      if (highlightAt) highlightAt.set(issue, [issue.index]);
+      out.push(issue);
+    }
+    return out;
   }
+
+  // ─── Tradeoff-free promises (#506) ─────────────────────────────────
+  // "Ship faster without sacrificing quality." A benefit with a denial of
+  // cost that never says what the cost was or how it was avoided. Only
+  // "sacrificing" and "compromising" are matched, and only before one of a
+  // closed list of abstract qualities, so a concrete object ("without
+  // compromising the confidentiality obligations in section 4") stays clean.
+  // The quality noun must end its phrase: a following word has to be a
+  // conjunction or preposition, so a listed noun that modifies a concrete
+  // head ("security deposit", "control panel") does not match. "without
+  // losing" and "without requiring" have too many literal uses (data,
+  // downtime) and stay judgment-only.
+  const TFP_QUALITY = "(?:quality|performance|security|flexibility|speed|control|accuracy|reliability)";
+  const TFP_NEXT_OK = "(?:and|or|nor|of|for|in|on|at|as|to|by|from|with|while|when|whether|even|across|under|over|during|through|so|because|since)";
+  // One line break counts as a space, so a hard-wrapped "security\ndeposit"
+  // stays clean; a blank line ends the paragraph and the phrase.
+  const TFP_GAP = "(?:[ \\t]+|[ \\t]*(?:\\r\\n|\\r|\\n)[ \\t]*)";
+  const TRADEOFF_FREE_PROMISE = [
+    new RegExp(
+      "\\bwithout\\s+(?:sacrificing|compromising)\\s+(?:on\\s+)?(?:(?:the|its|your|their|our|any)\\s+)?" +
+      TFP_QUALITY + "(?![\\w'\\u2019-])(?!" + TFP_GAP + "(?!" + TFP_NEXT_OK + "\\b)[a-z])",
+      'gi'
+    ),
+  ];
+
+  // ─── "Less like X, more like Y" reframes (#507) ────────────────────
+  // "Onboarding now feels less like a checklist and more like a guided tour."
+  // The joined frame moves a thing from a plain category into a flattering
+  // one without saying what changed. X is capped at 40 characters with no
+  // clause punctuation or line break: the stock frame swaps two short
+  // categories, and a longer X is usually a real argument. Both halves use
+  // the same preposition (like / like, about / about, as / as), so "less
+  // about the score and more like fans" is not the frame. Each gap is at most
+  // three whitespace characters, so a long space run cannot make the scan
+  // quadratic. Quoted speech is masked before matching. A real comparison
+  // followed by its concrete difference ("less like teaching and more like
+  // crowd control: forty students, one room, no aide") still matches; that
+  // residue is accepted and left to the skill's judgment. No backreference:
+  // the Vale port joins tokens, which would renumber a capture group.
+  const LMR_X = "\\s{1,3}[^,.;:!?\\n]{1,40}?,?\\s{1,3}(?:and|but)\\s{1,3}more\\s{1,3}";
+  const LESS_MORE_REFRAME = [
+    new RegExp("\\bless\\s{1,3}(?:like" + LMR_X + "like|about" + LMR_X + "about|as" + LMR_X + "as)\\b", 'gi'),
+  ];
 
   // ─── Dev-blog boilerplate ──────────────────────────────────────────
   // Stock simplicity slogans from developer marketing. Adapted from
@@ -1286,6 +1398,9 @@ const AIDetector = (() => {
     while ((m = re.exec(text)) !== null) {
       const marker = m[1];
       if (!open) {
+        // A backtick fence's info string cannot contain a backtick
+        // (CommonMark 4.5), so "```npm install``` is ..." is inline code.
+        if (marker[0] === '`' && m[2].includes('`')) continue;
         open = { char: marker[0], len: marker.length, start: m.index };
       } else if (
         marker[0] === open.char &&
@@ -1325,7 +1440,12 @@ const AIDetector = (() => {
       }
       const start = i;
       while (i < text.length && text[i] === '`') i += 1;
-      runs.push({ start, end: i, length: i - start });
+      // CommonMark 2.4/6.1: a backslash escapes the run's first backtick, so it
+      // cannot open a span (the rest of the run still can). Inside a span a
+      // backslash is literal, so an escaped run still closes one.
+      let slashes = 0;
+      for (let j = start - 1; j >= 0 && text[j] === '\\'; j -= 1) slashes += 1;
+      runs.push({ start, end: i, length: i - start, escaped: slashes % 2 === 1 });
     }
 
     const ranges = [];
@@ -1335,17 +1455,26 @@ const AIDetector = (() => {
       if (lineEnd === -1) lineEnd = runs.length;
       const nextByLength = new Map();
       const nextSame = new Array(lineEnd - lineStart);
+      // An escaped opener looks for a run one backtick shorter; index it in the
+      // same backward pass so the scan stays linear.
+      const nextShorter = new Array(lineEnd - lineStart);
       for (let i = lineEnd - 1; i >= lineStart; i -= 1) {
         nextSame[i - lineStart] = nextByLength.get(runs[i].length);
+        if (runs[i].escaped) nextShorter[i - lineStart] = nextByLength.get(runs[i].length - 1);
         nextByLength.set(runs[i].length, i);
       }
       for (let i = lineStart; i < lineEnd;) {
-        const close = nextSame[i - lineStart];
+        let open = runs[i].start;
+        let close = nextSame[i - lineStart];
+        if (runs[i].escaped) {
+          open += 1;
+          close = nextShorter[i - lineStart];
+        }
         if (close === undefined) {
           i += 1;
           continue;
         }
-        ranges.push([runs[i].start, runs[close].end]);
+        ranges.push([open, runs[close].end]);
         i = close + 1;
       }
       lineStart = lineEnd + 1;
@@ -2263,6 +2392,83 @@ const AIDetector = (() => {
     return out + text.slice(last);
   }
 
+  // Glossary lead terms in the bold-overuse count (#351). The exemption
+  // accepts one shape and fails closed: when anything about a block is
+  // ambiguous, it exempts nothing there and the count is the plain one.
+  //
+  // Accepted: a block of three or more consecutive lines, each one entry
+  // with a distinct term. An entry is up to three spaces, an optional list
+  // marker and one space, a bold lead ("**Term:**", "**Term**:" or
+  // "**Term** —"), a space, and a gloss with a letter or digit. Every line
+  // of the block has a list marker or none does. A block is a maximal run of
+  // non-blank lines, so blank lines or the ends of the text bound it; blank
+  // means empty or spaces only, so a whitespace line holding a tab joins the
+  // block and refuses it.
+  //
+  // Refused for the whole input, judged before any masking: a fence marker
+  // or blockquote marker at the start of any line, after any whitespace the
+  // maskers accept (a no-break space included), anything that opens an HTML
+  // tag or comment ("<" before a letter, "/", "!" or "?"; ignore markers
+  // included), a bare CR, NEL (U+0085), U+2028, U+2029, vertical tab or form
+  // feed (CRLF is read as LF),
+  // and any preprocessing other than masking: every character of the masked
+  // text must equal the input's (or its CRLF-as-LF form's) at the same
+  // offset, or be a space a mask wrote there. Refused for a block: any
+  // difference between the masked text and the input inside it, a tab,
+  // backtick or backslash in a line, any "**" in a gloss, and a line that is
+  // not an entry. Every block check reads the input, not the masked text.
+  //
+  // Check 25 skips only a plain-count span that starts at an accepted lead.
+  // A stray "**" earlier in the text shifts every later span off its lead,
+  // so nothing is skipped and the count is the plain one; a shift that
+  // starts inside a block would need an odd "**" in one of its lines.
+  const GLOSSARY_LINE_RE = /^ {0,3}((?:[-*+]|\d{1,9}[.)]) )?\*\*([^\s*](?:[^*\n]*[^\s*])?)(?::\*\*|\*\*:|\*\* —) +(\S.*)$/;
+  const GLOSSARY_REFUSE_RE = /\r(?!\n)|[\u0085\u000b\u000c\u2028\u2029]|<[A-Za-z!?/]|^[^\S\r\n]*>|^[^\S\r\n]*(?:(?:[-*+>]|\d{1,9}[.)])[^\S\r\n]*)*(?:`{3,}|~{3,})/m;
+  const isPlainBlank = (line) => line === undefined || /^ *$/.test(line);
+
+  // Start offsets of the glossary lead spans the bold count may skip.
+  // `input` is the text as given; `text` is what check 25 counts in. Plain
+  // mode reads CRLF as LF, so the input is compared in that form when its
+  // own length does not match.
+  function glossaryLeadStarts(input, text) {
+    const starts = new Set();
+    if (!text.includes('**') || GLOSSARY_REFUSE_RE.test(input)) return starts;
+    const lf = input.replace(/\r\n/g, '\n');
+    // Masks overwrite characters with spaces and keep every offset. Any other
+    // change (a removed zero-width character, a kept CR) shows up as a
+    // mismatch that is not a space, and refuses the text.
+    const maskedFrom = (candidate) => {
+      if (candidate.length !== text.length) return false;
+      for (let k = 0; k < text.length; k++) {
+        if (text[k] !== candidate[k] && text[k] !== ' ') return false;
+      }
+      return true;
+    };
+    const source = maskedFrom(input) ? input : maskedFrom(lf) ? lf : null;
+    if (source === null) return starts;
+    const raw = source.split('\n');
+    const offsets = [];
+    for (let i = 0, at = 0; i < raw.length; i++) { offsets.push(at); at += raw[i].length + 1; }
+    const lines = raw.map((line) => line.replace(/\r$/, ''));
+    for (let i = 0; i < lines.length;) {
+      if (isPlainBlank(lines[i])) { i++; continue; }
+      let j = i;
+      while (j < lines.length && !isPlainBlank(lines[j])) j++;
+      const block = lines.slice(i, j).map((line, k) => ({ line, at: offsets[i + k], m: GLOSSARY_LINE_RE.exec(line) }));
+      const from = offsets[i];
+      const to = offsets[j - 1] + raw[j - 1].length;
+      const ok = block.length >= GLOSSARY_MIN_ENTRIES
+        && text.slice(from, to) === source.slice(from, to)
+        && block.every(({ line, m }) => m && !/[\t`\\]/.test(line)
+          && /[\p{L}\p{N}]/u.test(m[3]) && !m[3].includes('**'))
+        && new Set(block.map(({ m }) => !!m[1])).size === 1
+        && new Set(block.map(({ m }) => m[2])).size === block.length;
+      if (ok) for (const { line, at } of block) starts.add(at + line.indexOf('**'));
+      i = j;
+    }
+    return starts;
+  }
+
   function getSentences(text) {
     return text.split(/[.!?]+/).filter(s => s.trim().length > 5);
   }
@@ -2324,6 +2530,9 @@ const AIDetector = (() => {
     if (typeof text !== 'string') {
       throw new TypeError('analyzeText(text): argument must be a string');
     }
+    // The input as given, before any masking; the glossary exemption in
+    // check 25 refuses on what this contains (#351).
+    const inputText = text;
 
     const VALID_CONTEXT_MODES = new Set(CONTEXT_MODES);
     const requestedMode = options.contextMode === undefined ? 'general' : options.contextMode;
@@ -2600,12 +2809,21 @@ const AIDetector = (() => {
     const stagedDiscoveryIssues = matchPatterns(text, STAGED_DISCOVERY, 'performed-insight', 'medium');
     issues.push(...stagedDiscoveryIssues);
     issues.push(...matchPatterns(text, NEGATION_CHAIN, 'negation-chain', 'high'));
-    // Reveals flag alone; contrasts need a nearby frame. See NEGATIVE_PARALLELISM_*.
-    issues.push(...negativeParallelismIssues(
-      text,
-      matchPatterns(text, NEGATIVE_PARALLELISM_REVEAL, 'negative-parallelism', 'high'),
-      matchPatterns(text, NEGATIVE_PARALLELISM_CONTRAST, 'negative-parallelism', 'high'),
-    ));
+    // Reveals flag alone; contrasts and minimizers need a nearby frame. See
+    // NEGATIVE_PARALLELISM_*. highlightAt maps a reported issue to the match
+    // positions buildSentenceRegions should highlight instead of a text search.
+    const highlightAt = new Map();
+    // A minimizer that starts a full frame is that frame, not a second one. One
+    // nested later inside a frame stays a minimizer of its own, so a frame that
+    // fails its gate cannot take an independent minimizer down with it.
+    const npReveals = matchPatterns(text, NEGATIVE_PARALLELISM_REVEAL, 'negative-parallelism', 'high');
+    const npContrasts = matchPatterns(text, NEGATIVE_PARALLELISM_CONTRAST, 'negative-parallelism', 'high');
+    const npFrames = [...npReveals, ...npContrasts];
+    const npMinimizers = matchPatterns(text, NEGATIVE_PARALLELISM_MINIMIZER, 'negative-parallelism', 'high')
+      .filter((m) => !npFrames.some((f) => m.index === f.index));
+    issues.push(...negativeParallelismIssues(text, npReveals, npContrasts, npMinimizers, highlightAt));
+    issues.push(...matchPatterns(text, TRADEOFF_FREE_PROMISE, 'tradeoff-free-promise', 'medium'));
+    issues.push(...matchPatterns(text, LESS_MORE_REFRAME, 'less-more-reframe', 'medium'));
     issues.push(...matchPatterns(text, DEV_BLOG_BOILERPLATE, 'dev-blog-boilerplate', 'medium'));
     issues.push(...findUnnecessaryHyphenation(text));
 
@@ -2702,8 +2920,9 @@ const AIDetector = (() => {
     // the regex above is line-anchored. Starting each <li> that directly
     // follows a closing `>` (`<ul><li>`, `</li> <li>`) on its own line gives
     // every item the same check; each scan then ends at the next item, so it
-    // stays linear. An `<li>` quoted mid-sentence, as in inline code, is not
-    // split off, so its dash still counts. This copy is used only for the count.
+    // stays linear. An `<li>` quoted mid-sentence is not split off, so its dash
+    // still counts; inline code is masked before the count, so an `<li>` quoted
+    // there adds no dash at all. This copy is used only for the count.
     const LI_AFTER_TAG_RE = /(>[ \t]*)(<li\b)/gi;
     function countSeparatorDashes(value) {
       const html = /<li\b/i.test(value) ? value.replace(LI_AFTER_TAG_RE, '$1\n$2') : value;
@@ -3080,8 +3299,15 @@ const AIDetector = (() => {
     // "**Bold lead** — full sentence" outside a list is itself an AI tell
     // and still counts, as does a mid-sentence "**bold** — like this"
     // splice. Em dash only — the `--` substitute is never carved out.
-    const rawEmDashCount = (text.match(/—|(?<=\s)--(?=\s|$)|(?<=^|\s)--(?=\s)/gm) || []).length;
-    const separatorDashCount = countSeparatorDashes(text);
+    // Dashes inside fenced and inline code do not count (see maskCode): a
+    // `--` in a shell command such as `git checkout -- file` is an argument
+    // separator, and a dash inside a quoted sample is not the author's
+    // punctuation. The `--` boundaries are read from the original text, since
+    // masked code turns into spaces and would make `8000`--`8080` look spaced.
+    const emDashText = maskCode(text);
+    const rawEmDashCount = [...text.matchAll(/—|(?<=\s)--(?=\s|$)|(?<=^|\s)--(?=\s)/gm)]
+      .filter((m) => emDashText[m.index] !== ' ').length;
+    const separatorDashCount = countSeparatorDashes(emDashText);
     const emDashCount = rawEmDashCount - separatorDashCount;
     const emDashRate = emDashCount / (wordCount / 1000);
     if (emDashRate > 1) {
@@ -3172,11 +3398,15 @@ const AIDetector = (() => {
     }
 
     // ── 25. Bold overuse ─────────────────────────────────────────
-    const boldMatches = text.match(/\*\*[^*]+\*\*/g) || [];
-    if (boldMatches.length > 3) {
+    // A glossary's bold lead terms are its layout, not emphasis, and do not
+    // count; see glossaryLeadStarts() for the one accepted shape (#351).
+    const boldMatches = [...text.matchAll(/\*\*[^*]+\*\*/g)];
+    const leads = glossaryLeadStarts(inputText, text);
+    const boldCount = boldMatches.filter((m) => !leads.has(m.index)).length;
+    if (boldCount > 3) {
       issues.push({
         type: 'formatting',
-        text: `${boldMatches.length} bold phrases`,
+        text: `${boldCount} bold phrases`,
         severity: 'medium',
         suggestion: 'Strip bold from most; restructure to lead with key info',
       });
@@ -3219,7 +3449,7 @@ const AIDetector = (() => {
     // merge adjacent flagged sentences into contiguous regions for UI
     // highlighting. Borrowed from GPTZero's sentence-highlighting model
     // — gives users "this paragraph is AI" rather than scattered hits.
-    const regions = buildSentenceRegions(text, deduped, sourceMode === 'rendered-markdown');
+    const regions = buildSentenceRegions(text, deduped, sourceMode === 'rendered-markdown', highlightAt);
 
     // Stats derived from the same deduped list so tier counts + patternCount
     // sum to `deduped.length`. Previously patternCount subtracted
@@ -3343,7 +3573,7 @@ const AIDetector = (() => {
     return spans;
   }
 
-  function buildSentenceRegions(text, issues, trimBoundaryWhitespace = false) {
+  function buildSentenceRegions(text, issues, trimBoundaryWhitespace = false, highlightAt = null) {
     // Split text into sentences with source offsets preserved so the UI
     // can highlight spans accurately. Sentence boundaries are coarse
     // (.!?) — fine for highlighting, not for linguistic correctness.
@@ -3398,6 +3628,22 @@ const AIDetector = (() => {
       if (NON_HIGHLIGHT_TYPES.has(issue.type)) continue;
       if ((ISSUE_WEIGHTS[issue.type] ?? 2) === 0) continue;
       const needle = issue.text.toLowerCase();
+      // A gated finding highlights only the positions that passed its gate.
+      // A text search would also hit exempted matches of the same short
+      // string ("is not simply X, but Y").
+      const fixed = highlightAt && highlightAt.get(issue);
+      if (fixed) {
+        for (const at of fixed) {
+          for (let i = 0; i < sentences.length; i++) {
+            if (at >= sentences[i].start && at < sentences[i].end) {
+              hits[i].count++;
+              hits[i].weight += ISSUE_WEIGHTS[issue.type] ?? 2;
+              break;
+            }
+          }
+        }
+        continue;
+      }
       let idx = 0;
       let matched = false;
       while ((idx = lowerText.indexOf(needle, idx)) !== -1) {
@@ -3644,6 +3890,8 @@ const AIDetector = (() => {
     'negation-chain': 'Negation chain',
     'negative-parallelism': 'Negative parallelism',
     'dev-blog-boilerplate': 'Dev-blog boilerplate',
+    'tradeoff-free-promise': 'Tradeoff-free promise',
+    'less-more-reframe': '"Less like X, more like Y" reframe',
   };
 
   // The pattern tables as plain data, keyed by issue type, for tooling that
@@ -3666,6 +3914,7 @@ const AIDetector = (() => {
       return value;
     };
     const NP_GATE = 'Reported only when another negative-parallelism frame starts within two sentences in the same paragraph.';
+    const NP_MINIMIZER_GATE = 'Reported only when another negative-parallelism frame starts within two sentences in the same paragraph, or when the text holds two or more minimizers.';
     return freeze({
       schemaVersion: '0.1.0',
       types: {
@@ -3727,9 +3976,12 @@ const AIDetector = (() => {
         'negative-parallelism': {
           patterns: [
             ...list(NEGATIVE_PARALLELISM_REVEAL),
+            ...NEGATIVE_PARALLELISM_MINIMIZER.map((r) => ({ ...re(r), gate: NP_MINIMIZER_GATE })),
             ...NEGATIVE_PARALLELISM_CONTRAST.map((r) => ({ ...re(r), gate: NP_GATE })),
           ],
         },
+        'tradeoff-free-promise': { patterns: list(TRADEOFF_FREE_PROMISE) },
+        'less-more-reframe': { patterns: list(LESS_MORE_REFRAME) },
         'dev-blog-boilerplate': { patterns: list(DEV_BLOG_BOILERPLATE) },
         'unnecessary-hyphenation': {
           patterns: UNNECESSARY_HYPHENATION.map((e) => ({

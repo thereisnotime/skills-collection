@@ -11029,7 +11029,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-simplify-code/SKILL.md",
       "remote_path": "skills/ce-simplify-code/SKILL.md",
       "lines": 75,
-      "words": 1188,
+      "words": 1191,
       "code_blocks": 0,
       "languages": []
     },
@@ -11059,7 +11059,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-code-review/SKILL.md",
       "remote_path": "skills/ce-code-review/SKILL.md",
       "lines": 42,
-      "words": 1198,
+      "words": 1215,
       "code_blocks": 0,
       "languages": []
     },
@@ -11141,7 +11141,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-test-browser/SKILL.md",
       "remote_path": "skills/ce-test-browser/SKILL.md",
       "lines": 51,
-      "words": 979,
+      "words": 1204,
       "code_blocks": 0,
       "languages": []
     },
@@ -22573,13 +22573,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1180,
-      "words": 24032,
+      "lines": 1348,
+      "words": 27967,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22587,13 +22587,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 318,
-      "words": 4945,
+      "lines": 333,
+      "words": 5408,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22601,11 +22601,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1177,
-      "words": 23902,
+      "lines": 1345,
+      "words": 27712,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22613,13 +22613,27 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
-      "lines": 318,
-      "words": 4945,
+      "lines": 333,
+      "words": 5408,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
+      "license": "MIT"
+    },
+    {
+      "name": "avoid-ai-writing",
+      "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
+      "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
+      "remote_path": "plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
+      "lines": 333,
+      "words": 5408,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22631,7 +22645,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22639,13 +22653,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "skills/avoid-ai-writing/SKILL.md",
-      "lines": 311,
-      "words": 4929,
+      "lines": 326,
+      "words": 5392,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22657,7 +22671,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22671,7 +22685,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22686,19 +22700,19 @@
         "bash",
         "js"
       ],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
       "name": "avoid-ai-writing-router",
-      "description": "Use when a request combines AI-writing audit, rewrite, file editing, voice preservation, false-positive interpretation, verification, or when the user invokes Avoid AI Writing without naming a mode.",
+      "description": "Use when a request combines AI-writing audit, structure audit, rewrite, file editing, voice preservation, false-positive interpretation, verification, or when the user invokes Avoid AI Writing without",
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing-router/SKILL.md",
       "remote_path": "skills/avoid-ai-writing-router/SKILL.md",
-      "lines": 121,
-      "words": 997,
+      "lines": 124,
+      "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     },
     {
@@ -22710,7 +22724,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.39.1",
+      "version": "3.40.0",
       "license": "MIT"
     }
   ],
@@ -148092,8 +148106,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 348,
-      "words": 3226,
+      "lines": 352,
+      "words": 3272,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -149943,8 +149957,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/local-codex/SKILL.md",
       "remote_path": "daymade-codex/local-codex/SKILL.md",
-      "lines": 206,
-      "words": 1535,
+      "lines": 209,
+      "words": 1547,
       "code_blocks": 8,
       "languages": [
         "bash"

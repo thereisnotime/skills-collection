@@ -345,6 +345,54 @@
 #      inside a method of a file whose path has a space or a non-ASCII byte goes to base and loses its proof).
 # 328. seal.ts supportProof: `return first;` first (no confirming run with the inert files at base; the proofSupport unit cell's S row reads
 #      "S=config.py|yes|tests/test_calc.py": the head bytes of config.py fail the base for a change that does nothing, a false VERIFIED).
+# 330. check_result.ts vitestCaseClasses: class every non-assertion block "missing" (drop "other"; the proof-per-case unit cells V4, V12, V13, V14, V15, V16 read true and the R4 leg reads "yes|url.test.ts").
+# 331. check_result.ts casesRedByAssertion: drop the `cases.includes("assert")` condition (unit cell V3 reads true, the R2 leg reads "yes|only.test.ts").
+# 332. check_result.ts vitestCaseClasses: skip the Failed Suites / Unhandled / Uncaught and outside-block checks (unit cells V5, V6, V8 read true).
+# 333. check_result.ts vitestCaseClasses: pair each FAIL header with the next error line only (unit cell V1 reads false: the grouped test.each headers lose their error).
+# 334. check_result.ts proofPerCaseOn: opt-in (KNOB-DEFAULTS, V1 and the R1 leg fail).
+# 335. check_result.ts assertionFailure: ignore proofPerCaseOn (unit cell V10 reads true, the R1-off leg reads "yes|both.test.ts").
+# 336. check_result.ts vitestCaseClasses: class every TypeError and ReferenceError "missing" whatever its message (unit cells V13, V14, V15 read true, the R4 leg reads "yes|url.test.ts").
+# 337. check_result.ts vitestCaseClasses: drop the `Caused by:` test (unit cell V7 reads true).
+# 338. seal.ts failThenPass: pass no frames to proofRelevance (the whole file again): N3b pre and post read VERIFIED; N3c and N3d lose mode "case".
+# 339. check_result.ts caseText: blank no case: T1, P1, RC1 and RC2 fail.
+# 340. check_result.ts caseText: blank the shared code too (body only): T1, P9 and RC4 fail.
+# 341. check_result.ts caseText: keep import declarations whole: T2, P7 and RC9 fail.
+# 342. check_result.ts caseText: drop the alias rule (z15): T3, P8 and RC8 fail.
+# 343. check_result.ts proofRelevance: treat unreadable as not relevant (no frames or a null text give counts false): P3, P6 and P10 fail and the pytest fail-then-pass leg reads PARTIAL (the fallback guard).
+# 344. check_result.ts baseAssertFrames: only class "assert" blocks (z17): F8, P22 and RC24 fail.
+# 345. check_result.ts baseAssertFrames: drop the path test (any file's frames): F4 fails.
+# 346. check_result.ts relevancePerCaseOn: opt-in: KNOB-DEFAULTS and N3b pre/post fail.
+# 347. check_result.ts proofRelevance: ignore the knob: P4 and the N3b knob 0 leg fail.
+# 348. wall.ts: never set lastAssertFrames: N3b pre and post read VERIFIED, and N3c, N3d and every "(case)" RC leg fail on the mode (the channel is wired end to end).
+# 349. check_result.ts assertionFailure: drop the `bare` condition: V17, V18, V19 and RC12 fail.
+# 350. check_result.ts assertionFailure: let the classes decide whenever they parse: V21 and RC11 fail.
+# 351. check_result.ts case recognizer: accept any member chain (`test.extend` becomes a case): T10 fails.
+# 352. check_result.ts caseText: a block with no own case blanks every case instead of giving null: T4 fails.
+# 353. check_result.ts proofRelevance: drop test (ii), the first draft's rule (a case that is not relevant is irrelevant): P11 to P15, P20, RC13 to RC17 fail and N3d reads PARTIAL (the false-hold guard).
+# 354. check_result.ts proofRelevance: read the invented name on the whole case, not on the failing statement: P14, P15, RC16 and RC17 fail.
+# 355. check_result.ts caseText: the statement is the frame line alone: S2, P16 and RC19 fail.
+# 356. check_result.ts caseText: drop the require and dynamic-import reduction: T13, T14, P19 and RC18 fail.
+# 357. seal.ts failThenPass: pass an empty invented list: N3b pre and post read VERIFIED.
+# 358. check_result.ts proofBareErrorOn: ignore the knob: V22 and the second half of RC12 fail.
+# 359. seal.ts failThenPass: invented = cs.all (changed symbols included): no cell may change (a relevant case is never shown irrelevant); run it to show the suite stays green, then revert.
+#      Plant 57 (seal.ts failThenPass: count symbols the base lacks again) must also turn the "exists plus calls" N3 leg VERIFIED.
+# 360. (#682) redact.ts maskOutbound: return redactSecrets(s) (no cut shapes): O1 and O8 fail (a cut JWT and a cut ghp_ reach the rows and the tail).
+# 361. (#682) proof_rerun.ts ruleStatus: drop the maskOutbound calls: O1, O2 and O6 fail.
+# 362. (#682) proof_rerun.ts ruleStatus: mask after the cut (`maskOutbound(\`...\`.slice(0, 300))` for the met evidence): O6 fails (the 6 characters the cut leaves, too short
+#      for any cut shape, stay; a longer piece is caught by the cut shapes either way).
+# 363. (#682) seal.ts: `tail: proofRun.tail.slice(-2000)` (the raw tail in the receipt): W fails.
+# 364. (#682) proof_rerun.ts tallyProof: mask at the source (`txt = maskOutbound(c.text.slice(0, 300))`): O4 fails (the label input is masked).
+# 365. (#682) seal.ts maskOwnProof: before[].step left raw while steps are masked: O7 fails (the proof card loses the step's lines).
+# 366. (#682) seal.ts maskRows: mask evidence only (reason and note raw, the model-written fields): O9 fails.
+# 367. (#682) redact.ts CUT_RULES: the end anchor read as end of text (drop the m flag): O8 fails on the cut token in the middle of the tail.
+# 368. (#736) check_result.ts proofRelevance: test `rel` on every block's case text again (no key): P25 and P26 fail.
+# 369. (#736) check_result.ts proofRelevance: one key for every block (`const key = ""`): P2, P22 and P25 fail (a real case reads irrelevant).
+# 370. (#736) check_result.ts caseSpans lineOf: off by one (`return lo + 2`): the relevance unit section fails (S4 throws: caseText finds no case for its frame line).
+# 371. (#736) check_result.ts fullText: reduce imports on the prepared mask with no case blanked (`blankSpans(p.masked, [])`): T17 fails (a declaration inside another case is
+#      read from the mask where the text holds spaces).
+# 372. (#737) mutation_proof.ts: restore the `break` after the first confirmed failure: J1 and J2 fail.
+# 373. (#737) mutation_proof.ts runOne: drop `frames[t.path] = fr`: J1 fails and the RC legs lose mode "case".
+# 374. (#737) mutation_proof.ts: the first concurrent failure keeps its concurrent result, never run alone (`&& k > 0` on the confirm): J2 fails (its list loses that file).
 # 323. check_result.ts reachesChanged: `lines.slice(x.start, x.end)` (the span without its header line; the R4 unit cell reads 11000000: a one-line `def make(n): return Box(n)`
 #      is never followed, so a correct fix through it reads PARTIAL).
 # 324. check_result.ts reachesChanged: drop `!x.name.includes(".")` from the seed test (a method seeds by its bare name; the R4 unit cell reads 11000011: a test that imports box
@@ -2212,6 +2260,39 @@ wo_legs() {
     wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple"
     [ "$(outcome)" = "PARTIAL" ] && ok "$label exists only: a test that asserts only that an invented function exists is not proof (PARTIAL)" || { bad "$label exists only: outcome is '$(outcome)'"; dump; }
     has "$label exists only: the receipt names the missing fail-then-pass proof" "$notes" "no test shown to fail on the base commit and pass on the change"
+    # N3 (PROOF-PER-CASE guard, plant 57 turns it VERIFIED): the exists-only assertion AND the call to the invented triple() in one file. The reader now counts the file (an assertion case beside an
+    # "is not a function" case); the symbol filter must still stop it: triple is not on the base and the task never asks for it.
+    wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple$calltriple"
+    [ "$(outcome)" = "PARTIAL" ] && ok "$label exists plus calls: an exists-only assertion beside a call to the invented function is not proof (PARTIAL)" || { bad "$label exists plus calls: outcome is '$(outcome)'"; dump; }
+    has "$label exists plus calls: the receipt names the missing fail-then-pass proof" "$notes" "no test shown to fail on the base commit and pass on the change"
+    case "$label" in
+    vitest*)
+        # N3b (RELEVANCE-PER-CASE, vitest only; #734): the same wrong fix, the exists-only assertion on triple beside a second case that names the on-base changed symbol double. pre: that case passes on the base;
+        # post: it fails on the base by a missing call (triple(double(1))). Both fail on the base only for a reason that holds for any change, so neither is proof. Until 11.196.0 the relevance filter read the
+        # whole file and both read VERIFIED (pre predates 11.195.0, post was opened by it); LOKI_E10_RELEVANCE_PER_CASE=0 restores that.
+        n3b_pre=$'\ntest("names double", () => {\n  expect(typeof calc.double).toBe("function");\n});'
+        n3b_post=$'\ntest("calls double", () => {\n  expect((calc as any).triple(calc.double(1))).toBe(9);\n});'
+        wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple$n3b_pre"
+        [ "$(outcome)" = "PARTIAL" ] && ok "$label N3b pre: an exists-only assertion beside a passing case that names the changed symbol is not proof (PARTIAL)" || { bad "$label N3b pre: outcome is '$(outcome)'"; dump; }
+        has "$label N3b pre: the receipt names the missing fail-then-pass proof" "$notes" "no test shown to fail on the base commit and pass on the change"
+        wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple$n3b_post"
+        [ "$(outcome)" = "PARTIAL" ] && ok "$label N3b post: an exists-only assertion beside a missing-call case that names the changed symbol is not proof (PARTIAL)" || { bad "$label N3b post: outcome is '$(outcome)'"; dump; }
+        has "$label N3b post: the receipt names the missing fail-then-pass proof" "$notes" "no test shown to fail on the base commit and pass on the change"
+        wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple$n3b_pre" LOKI_E10_RELEVANCE_PER_CASE=0; n3b_pre_off="$(outcome)"
+        wo E2E_STUB_SNIPPET="$brokentriple" E2E_STUB_TEST_APPEND="$existstriple$n3b_post" LOKI_E10_RELEVANCE_PER_CASE=0; n3b_post_off="$(outcome)"
+        [ "$n3b_pre_off" = "VERIFIED" ] && [ "$n3b_post_off" = "VERIFIED" ] && ok "$label N3b knob 0: LOKI_E10_RELEVANCE_PER_CASE=0 restores the 11.195.0 whole-file labels (pre $n3b_pre_off, post $n3b_post_off)" || bad "$label N3b knob 0: pre $n3b_pre_off, post $n3b_post_off (want VERIFIED, VERIFIED)"
+        # N3c / N3d (the false-hold guards, #717): the CORRECT double plus an added triple, so the change invents a symbol and the rule is active (the plain $good snippet adds none).
+        goodtriple="$good"$'\n}\n\nexport function triple(a: number): number {\n  return a * 3;'
+        wo E2E_STUB_SNIPPET="$goodtriple" E2E_STUB_TEST_APPEND="$newfail$existstriple"
+        [ "$(outcome)" = "VERIFIED" ] && ok "$label N3c good plus exists: a real assertion on the changed function beside an exists-only case is VERIFIED" || { bad "$label N3c good plus exists: outcome is '$(outcome)' ($notes)"; dump; }
+        case "$mp" in *"fails without the fix: yes"*"$tf"*) ok "$label N3c good plus exists: the proof line names $tf ($mp)" ;; *) bad "$label N3c good plus exists: no proof line naming $tf: '$mp'" ;; esac
+        [ "$(ev "[(e['data'].get('file'), e['data'].get('mode'), e['data'].get('counts')) for e in E if e['type']=='proof.relevance']")" = "[('$tf', 'case', True)]" ] && ok "$label N3c good plus exists: one proof.relevance event for $tf in mode case, counted" || bad "$label N3c good plus exists: proof.relevance events '$(ev "[(e['data'].get('file'), e['data'].get('mode'), e['data'].get('counts')) for e in E if e['type']=='proof.relevance']")'"
+        n3d_state=$'\nlet shared: number;\ntest("stores", () => {\n  shared = calc.double(3);\n  expect(typeof shared).toBe("number");\n});\ntest("reads", () => {\n  expect(shared).toBe(6);\n});'
+        wo E2E_STUB_SNIPPET="$goodtriple" E2E_STUB_TEST_APPEND="$n3d_state"
+        [ "$(outcome)" = "VERIFIED" ] && ok "$label N3d state: a case that asserts on a value another case stored from the changed function is VERIFIED" || { bad "$label N3d state: outcome is '$(outcome)' ($notes)"; dump; }
+        case "$mp" in *"fails without the fix: yes"*"$tf"*) ok "$label N3d state: the proof line names $tf ($mp)" ;; *) bad "$label N3d state: no proof line naming $tf: '$mp'" ;; esac
+        [ "$(ev "[(e['data'].get('file'), e['data'].get('mode'), e['data'].get('counts'), e['data'].get('irrelevant')) for e in E if e['type']=='proof.relevance']")" = "[('$tf', 'case', True, 0)]" ] && ok "$label N3d state: one proof.relevance event for $tf in mode case, irrelevant 0" || bad "$label N3d state: proof.relevance events '$(ev "[(e['data'].get('file'), e['data'].get('mode'), e['data'].get('counts'), e['data'].get('irrelevant')) for e in E if e['type']=='proof.relevance']")'" ;;
+    esac
     WO_RED=1 wo E2E_STUB_SNIPPET="$good" E2E_STUB_TEST_APPEND="$newpass"
     [ "$(outcome)" = "PARTIAL" ] && ok "$label red on base: an edited test file that was already red on the base is not fail-then-pass proof (PARTIAL)" || { bad "$label red on base: outcome is '$(outcome)'"; dump; }
     # FireLater#24 s1: a suite red on the base in a file the run never touched (pre_red, not this change) must not shut the fail-then-pass gate, or a clean slice with a real new failing-then-passing test reads PARTIAL.
@@ -2464,9 +2545,9 @@ unset LOKI_E10_PROOF_TEST_SIDE
 # KNOB-DEFAULTS (R2-4): three label rules are on unless set to 0; PROOF-TEST-SIDE is on only when set to 1.
 KD="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const py = await import("./src/util/python.ts"), cr = await import("./src/util/check_result.ts"), mp = await import("./src/util/mutation_proof.ts");
-const f = [py.systemProvidesOn, py.setupDepsOn, cr.proofReachOn, mp.proofTestSideOn], k = ["LOKI_E10_SYSTEM_PROVIDES_DEPS", "LOKI_E10_SETUP_DEPS", "LOKI_E10_PROOF_REACH", "LOKI_E10_PROOF_TEST_SIDE"];
+const f = [py.systemProvidesOn, py.setupDepsOn, cr.proofReachOn, mp.proofTestSideOn, cr.proofPerCaseOn, cr.relevancePerCaseOn, cr.proofBareErrorOn], k = ["LOKI_E10_SYSTEM_PROVIDES_DEPS", "LOKI_E10_SETUP_DEPS", "LOKI_E10_PROOF_REACH", "LOKI_E10_PROOF_TEST_SIDE", "LOKI_E10_PROOF_PER_CASE", "LOKI_E10_RELEVANCE_PER_CASE", "LOKI_E10_PROOF_BARE_ERROR"];
 console.log([f.map((g) => g({})).join(","), f.map((g, i) => g({ [k[i]]: "0" })).join(","), f.map((g, i) => g({ [k[i]]: "1" })).join(",")].join(" "));' 2>&1)"
-[ "$KD" = "true,true,true,false false,false,false,false true,true,true,true" ] && ok "KNOB-DEFAULTS: SYSTEM-PROVIDES-DEPS, SETUP-DEPS and PROOF-REACH default on; PROOF-TEST-SIDE opt-in" || bad "KNOB-DEFAULTS gave: $KD"
+[ "$KD" = "true,true,true,false,true,true,true false,false,false,false,false,false,false true,true,true,true,true,true,true" ] && ok "KNOB-DEFAULTS: SYSTEM-PROVIDES-DEPS, SETUP-DEPS, PROOF-REACH, PROOF-PER-CASE, RELEVANCE-PER-CASE and PROOF-BARE-ERROR default on; PROOF-TEST-SIDE opt-in" || bad "KNOB-DEFAULTS gave: $KD"
 # PROOF-REACH (LOKI_E10_PROOF_REACH, default on, =0 opts out; real pytest, Wall off): the change's own base-red, head-green test also counts as its proof when it reaches a changed
 # symbol through the changed module, not only when it names one (hc2 async-timeout: the test calls the unchanged timeout(), which builds the changed Timeout class). box.make()
 # builds a Box whose value() returns _scale(); the change fixes _scale. .gitattributes picks git's python hunk header, so the changed symbol is the method _scale, not the class:
@@ -2683,6 +2764,244 @@ for f in a b c d; do (cd "$UT" && python3 -m unittest "tests/test_$f.py" > "$UT/
 AU="$(cd "$ROOT/loki-ts" && UT="$UT" bun -e 'const c = await import("./src/util/check_result.ts"), r = (f) => require("node:fs").readFileSync(process.env.UT + "/" + f + ".out", "utf8");
 const x = [c.assertionFailure("unittest", r("a")), c.assertionFailure("unittest", r("b")), c.assertionFailure("unittest", r("c")), c.assertionFailure("unittest", r("d"))]; process.env.LOKI_E10_ASSERT_UNITTEST = "0"; x.push(c.assertionFailure("unittest", r("a"))); console.log(x.join(","));' 2>&1)"
 [ "$AU" = "true,false,false,false,false" ] && ok "assert-unittest: a real unittest assertEqual failure is red by assertion; an import failure, a raised ValueError, an assertion beside a raised error, and LOKI_E10_ASSERT_UNITTEST=0 are not" || bad "assert-unittest gave: $AU"
+# PROOF-PER-CASE (LOKI_E10_PROOF_PER_CASE, default on, =0 opts out; FireLater#79 on 11.194.0: one sibling "is not a function" case took the fail-then-pass proof from every assertion case in the
+# file, so two of three seeds read PARTIAL with "inconclusive ... none that counts"). The unit of the proof is the failing test CASE: a red vitest file counts when at least one failing case fails
+# by assertion alone and every other failing case fails with the runtime's own absent-value error (TypeError "... is not a function", TypeError "Cannot read properties of undefined"). Any other
+# error, an error with a cause, a failed suite, an unhandled error and a logged error outside a case block still disqualify the file. Fixtures use the shape of real vitest 2.1.9 and 5.1.2 output
+# (header, "Failed Tests N" section, [k/N] separators, grouped FAIL headers over one error for test.each) in the engine's stream order (summary lines first, then the section).
+# V1 loki-2 shape (grouped headers) V2 loki-3 shape (stated loss, pinned) V3 only absent-value V4 ECONNREFUSED V5 failed suite V6 logged error before the section V7 assertion with a cause
+# V8 unhandled error V9 all assertions (knob on and 0) V10 V1 with the knob 0 V11 no section V12 fetch failed V13 Invalid URL V14 coded TypeError V15 ReferenceError V16 timeout.
+PPC="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e "$(cat <<'TS'
+const c = await import("./src/util/check_result.ts");
+const B = "⎯", AS = "AssertionError: expected 1 to be 2 // Object.is equality", MF = "TypeError: s.nope is not a function", CU = "TypeError: Cannot read properties of undefined (reading '1')";
+const sep = (i: number, n: number): string => B.repeat(22) + "[" + i + "/" + n + "]" + B + "\n\n";
+const blk = (heads: string[], kind: string): string => heads.map((h) => " FAIL  t.test.ts > " + h).join("\n") + "\n" + kind + "\n\n ❯ t.test.ts:3:29\n      3| test(\"a\", () => {});\n\n";
+const out = (blocks: [string[], string][], pre = "", post = ""): string => " RUN  v2.1.9 /x\n\n" + pre + " ❯ t.test.ts (4 tests | 4 failed) 4ms\n   × a 3ms\n     → expected 1 to be 2 // Object.is equality\n\n" + B.repeat(7) + " Failed Tests " + blocks.length + " " + B.repeat(7) + "\n\n" + blocks.map(([h, k], i) => blk(h, k) + sep(i + 1, blocks.length)).join("") + post + " Test Files  1 failed (1)\n      Tests  4 failed (4)\n";
+const a = (n: string): [string[], string] => [[n], AS], m = (n: string[]): [string[], string] => [n, MF];
+const v1 = out([m(["x", "y", "z"]), a("a"), m(["f"]), a("b"), m(["g"])]);
+const r: (boolean | string)[] = [];
+r.push(c.assertionFailure("vitest", v1));
+r.push(c.assertionFailure("vitest", out([a("a"), a("b"), a("c"), [["d"], CU]])));
+r.push(c.assertionFailure("vitest", out([m(["a"]), [["b"], CU]])));
+r.push(c.assertionFailure("vitest", out([a("a"), [["b"], "Error: connect ECONNREFUSED 127.0.0.1:5432"]])));
+r.push(c.assertionFailure("vitest", " RUN  v2.1.9 /x\n\n ❯ b.test.ts (0 test)\n\n" + B.repeat(6) + " Failed Suites 1 " + B.repeat(7) + "\n\n FAIL  b.test.ts [ b.test.ts ]\nError: Failed to load url ./missing-mod\n\n" + sep(1, 1) + out([a("a")])));
+r.push(c.assertionFailure("vitest", out([a("a"), m(["f"])], "stderr | t.test.ts > logs\nTypeError: logged only\n    at /x/t.test.ts:12:36\n\n")));
+r.push(c.assertionFailure("vitest", out([[["a"], AS + "\nCaused by: TypeError: inner"], m(["f"])])));
+r.push(c.assertionFailure("vitest", out([a("a"), m(["f"])], "", B.repeat(6) + " Unhandled Errors " + B.repeat(6) + "\n\n" + B.repeat(5) + " Uncaught Exception " + B.repeat(5) + "\nTypeError: late\n\n")));
+const all = out([a("a"), a("b")]); r.push(c.assertionFailure("vitest", all));
+process.env.LOKI_E10_PROOF_PER_CASE = "0"; r.push(c.assertionFailure("vitest", all)); r.push(c.assertionFailure("vitest", v1)); delete process.env.LOKI_E10_PROOF_PER_CASE;
+r.push(c.assertionFailure("vitest", "TypeError: s.nope is not a function\nAssertionError: expected 1 to be 2\n"));
+r.push(c.assertionFailure("vitest", out([a("a"), [["f"], "TypeError: fetch failed\nCaused by: Error: bad port"]])));
+r.push(c.assertionFailure("vitest", out([a("a"), [["u"], "TypeError: Invalid URL"]])));
+r.push(c.assertionFailure("vitest", out([a("a"), [["p"], "TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string. Received undefined"]])));
+r.push(c.assertionFailure("vitest", out([a("a"), [["r"], "ReferenceError: qqq is not defined"]])));
+r.push(c.assertionFailure("vitest", out([a("a"), [["t"], "Error: Test timed out in 50ms."]])));
+r.push(c.vitestErrorsAreAssertion("TypeError: x\nAssertionError: y"), c.pytestKindsAreAssertion(["AssertionError", "AttributeError"]), c.assertionFailure("pytest", "FAILED t.py::a - AssertionError: x\nFAILED t.py::b - AttributeError: y\n"));
+// PROOF-BARE-ERROR (#735): V17 DatabaseException V18 HTTP404Error V19 "Unknown Error: boom" V20 V17 with PROOF_PER_CASE=0 V21 a lone assertion with a cause V22 V17 with PROOF_BARE_ERROR=0
+const dbx = out([a("a"), [["d"], "DatabaseException: boom"]]);
+r.push(c.assertionFailure("vitest", dbx), c.assertionFailure("vitest", out([a("a"), [["d"], "HTTP404Error: not found"]])), c.assertionFailure("vitest", out([a("a"), [["d"], "Unknown Error: boom"]])));
+process.env.LOKI_E10_PROOF_PER_CASE = "0"; r.push(c.assertionFailure("vitest", dbx)); delete process.env.LOKI_E10_PROOF_PER_CASE;
+r.push(c.assertionFailure("vitest", out([[["a"], AS + "\nCaused by: Error: boom"]])));
+process.env.LOKI_E10_PROOF_BARE_ERROR = "0"; r.push(c.assertionFailure("vitest", dbx)); delete process.env.LOKI_E10_PROOF_BARE_ERROR;
+console.log(r.join(","));
+TS
+)" 2>&1 | tail -1)"
+[ "$PPC" = "true,true,false,false,false,false,false,false,true,true,false,false,false,false,false,false,false,false,false,false,false,false,false,true,true,true" ] \
+    && ok "proof-per-case unit: assertions beside absent-value errors count (V1, V2); only absent-value, ECONNREFUSED, a failed suite, a logged error, a cause, an unhandled error, fetch failed, Invalid URL, a coded TypeError, a ReferenceError, a timeout and no section do not; =0 restores the file rule; pytest and vitestErrorsAreAssertion did not move; a DatabaseException, HTTP404Error or bare-string block beside an assertion no longer counts (V17 to V19), with PROOF_PER_CASE=0 and PROOF_BARE_ERROR=0 restoring the old reader (V20, V22) and a lone assertion with a cause still counting (V21)" \
+    || bad "proof-per-case unit gave: $PPC"
+# RELEVANCE-PER-CASE (LOKI_E10_RELEVANCE_PER_CASE, default on, =0 opts out; #734) unit cells, no vitest needed. A base-red, head-green vitest file leaves the fail-then-pass proof only when EVERY case that failed on
+# the base by assertion is shown irrelevant: its case text (the file with the other recognized cases blanked and every import reduced to its module string) neither names nor reaches a changed symbol AND its
+# failing statement names a symbol the change invented. Anything unreadable keeps the whole-file rule. F1-F8 baseAssertFrames; T1-T15 caseText; S1-S5 the failing statement; P1-P24 proofRelevance (fixtures z0 to z18
+# of the critic replay: P11-P15 are correct fixes the first draft held, P16-P19 and P23 wrong-fix variants, P20 limit L3, P24 residual R1: a change to P24 is a decision, not a fix). Every "counts" value carries its mode.
+RPC="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e "$(cat <<'TS'
+const c = await import("./src/util/check_result.ts");
+const B = "⎯", AS = "AssertionError: expected 1 to be 2 // Object.is equality", MF = "TypeError: s.nope is not a function";
+const sep = (i: number, n: number): string => B.repeat(22) + "[" + i + "/" + n + "]" + B + "\n\n";
+type Blk = { heads: string[]; kind: string; frames: string[] };
+const out = (bs: Blk[]): string => " RUN  v2.1.9 /x\n\n ❯ t.test.ts (4 tests | 4 failed) 4ms\n\n" + B.repeat(7) + " Failed Tests " + bs.length + " " + B.repeat(7) + "\n\n" + bs.map((b, i) => b.heads.map((h) => " FAIL  t.test.ts > " + h).join("\n") + "\n" + b.kind + "\n\n" + b.frames.map((f) => " ❯ " + f).join("\n") + "\n      3| test(\"a\", () => {});\n\n" + sep(i + 1, bs.length)).join("") + " Test Files  1 failed (1)\n";
+const ab = (n: string, ...f: string[]): Blk => ({ heads: [n], kind: AS, frames: f });
+const bad: string[] = []; let n = 0; const chk = (name: string, got: string, want: string): void => { n++; if (got !== want) bad.push(name + " got " + got + " want " + want); };
+const j = (x: unknown): string => JSON.stringify(x);
+chk("F1", String(j(c.baseAssertFrames("vitest", out([ab("a", "t.test.ts:10:3"), { heads: ["m"], kind: MF, frames: ["t.test.ts:20:3"] }, { heads: ["x", "y"], kind: AS, frames: ["t.test.ts:30:3"] }]), "t.test.ts"))), "[[10],[30]]");
+chk("F2", String(j(c.baseAssertFrames("vitest", out([ab("a", "helper t.test.ts:12:5", "t.test.ts:3:29")]), "t.test.ts"))), "[[12,3]]");
+chk("F3", String(j(c.baseAssertFrames("vitest", out([ab("a", "tests/unit/x.test.ts:7:3")]), "backend/tests/unit/x.test.ts"))), "[[7]]");
+chk("F4", String(j(c.baseAssertFrames("vitest", out([ab("a", "/x/node_modules/lib.js:5:1", "t.test.ts:9:1")]), "t.test.ts"))), "[[9]]");
+chk("F5", String(j(c.baseAssertFrames("vitest", out([ab("a", "t.test.ts:9:1"), ab("b", "other.test.ts:4:1")]), "t.test.ts"))), "null");
+chk("F6", String(j(c.baseAssertFrames("vitest", " RUN  v2.1.9 /x\n AssertionError: x\n ❯ t.test.ts:3:1\n", "t.test.ts"))), "null");
+chk("F7", String(j(c.baseAssertFrames("pytest", out([ab("a", "t.test.ts:10:3")]), "t.test.ts"))), "null");
+chk("F8", String(j(c.baseAssertFrames("vitest", out([{ heads: ["a"], kind: AS + "\nCaused by: Error: inner", frames: ["t.test.ts:5:3", "t.test.ts:8:3"] }]), "t.test.ts"))), "[[5,8]]");
+const ln = (s: string, needle: string, nth = 1): number => { let k = 0; const L = s.split("\n"); for (let i = 0; i < L.length; i++) if (L[i]!.includes(needle) && ++k === nth) return i + 1; throw new Error("no line " + needle); };
+const ids = (x: string, keep = false): Set<string> => c.identifierSet(x, keep);
+const P = "t.test.ts";
+// T cells
+const t1 = 'import { expect, test } from "vitest";\nlet shared = 1;\ntest("one", () => {\n  expect(OTHER_ONE).toBe(1);\n});\ntest("two", () => {\n  expect(OWN_TWO).toBe(2);\n});\ntest("three", () => {\n  expect(OTHER_THREE).toBe(3);\n});\n';
+{ const x = c.caseText(P, t1, [ln(t1, "OWN_TWO")])!; chk("T1", String([x.full.includes("OWN_TWO"), !x.full.includes("OTHER_ONE"), !x.full.includes("OTHER_THREE"), x.full.includes("let shared"), x.full.split("\n").length === t1.split("\n").length].map(Number).join("")), "11111"); }
+const t2 = 'import { double } from "./calc";\ntest("own", () => {\n  expect(1).toBe(2);\n});\n';
+{ const x = c.caseText(P, t2, [3])!; chk("T2", String([ids(x.full).has("double"), ids(x.full, true).has("calc")].map(Number).join("")), "01"); }
+const t3 = (use: boolean): string => 'import { double as dbl } from "./calc";\ntest("own", () => {\n  expect(' + (use ? "dbl(1)" : "1") + ').toBe(2);\n});\n';
+chk("T3", String([true, false].map((u) => Number(ids(c.caseText(P, t3(u), [3])!.full).has("double"))).join("")), "10");
+chk("T4", String(j(c.caseText(P, 'const x = 1;\ntest("own", () => {\n  expect(1).toBe(2);\n});\n', [1]))), "null");
+const t5 = 'test.each([1, 2])("a %i", (n) => {\n  expect(EACH_BODY).toBe(n);\n});\ntest.each`\n  a | b\n  ${1} | ${2}\n`("tagged", ({ a }) => {\n  expect(TAG_BODY).toBe(a);\n});\n';
+{ const a = c.caseText(P, t5, [2])!, b = c.caseText(P, t5, [8])!; chk("T5", String([a.full.includes("EACH_BODY"), !a.full.includes("TAG_BODY"), b.full.includes("TAG_BODY"), !b.full.includes("EACH_BODY")].map(Number).join("")), "1111"); }
+const t6 = 'describe("d", () => {\n  const H = 1;\n  it("a", () => {\n    expect(IN_A).toBe(1);\n  });\n  it("b", () => {\n    expect(IN_B).toBe(1);\n  });\n});\n';
+{ const x = c.caseText(P, t6, [4])!; chk("T6", String([x.full.includes("IN_A"), !x.full.includes("IN_B"), x.full.includes('describe("d"'), x.full.includes("const H")].map(Number).join("")), "1111"); }
+chk("T7", String(j(c.caseText(P, 'test("own", () => {\n  expect(1).toBe(2);\n', [2]))), "null");
+chk("T8", String(j(c.caseText("t_test.py", 'test("own", () => {\n  expect(1).toBe(2);\n});\n', [2]))), "null");
+const t9 = 'const s = "test(\\"a\\", () => { MARK_STR })";\nobj.test("x", () => { MARK_OBJ });\n$test("x", () => { MARK_DOLLAR });\nlatest("x", () => { MARK_LATEST });\ntest("real", () => {\n  expect(1).toBe(2);\n});\n';
+{ const x = c.caseText(P, t9, [6])!; chk("T9", String(["MARK_STR", "MARK_OBJ", "MARK_DOLLAR", "MARK_LATEST"].map((m) => Number(x.full.includes(m))).join("")), "1111"); }
+const t10 = 'const t2 = test.extend({ svc: async ({}, use) => use(new Svc()) });\ntest("real", () => {\n  expect(1).toBe(1);\n});\nt2("x", ({ svc }) => {\n  expect(1).toBe(2);\n});\n';
+{ const x = c.caseText(P, t10, [3])!; chk("T10", String([x.full.includes("test.extend"), j(c.caseText(P, t10, [6]))].join(",")), "true,null"); }
+const t11 = 'const c = true;\ntest.skipIf(c)("a", () => {\n  expect(SKIPIF).toBe(1);\n});\nit.concurrent.each([1])("b %i", (n) => {\n  expect(CONC).toBe(n);\n});\ntest.for([1])("c %i", (n) => {\n  expect(FOR).toBe(n);\n});\n';
+{ const ms = ["SKIPIF", "CONC", "FOR"], ls = [3, 6, 9]; chk("T11", String(ls.map((l, k) => { const x = c.caseText(P, t11, [l])!; return ms.every((m, q) => x.full.includes(m) === (q === k)) ? 1 : 0; }).join("")), "111"); }
+chk("T12", String(j(c.caseText(P, 'const RE = /\\(x[)"]/;\ntest("own", () => {\n  expect(1).toBe(2);\n});\n', [4]))), "null");
+const t13 = 'const { double } = await import("./calc");\ntest("own", () => {\n  expect(1).toBe(2);\n});\n';
+{ const x = c.caseText(P, t13, [3])!; chk("T13", String([ids(x.full).has("double"), ids(x.full, true).has("calc")].map(Number).join("")), "01"); }
+const t14 = (use: boolean): string => 'const { double: dbl } = require("./calc");\ntest("own", () => {\n  expect(' + (use ? "dbl(1)" : "1") + ').toBe(2);\n});\n';
+chk("T14", String([true, false].map((u) => Number(ids(c.caseText(P, t14(u), [3])!.full).has("double"))).join("")), "10");
+{ const x = c.caseText(P, 'const cfg = load("./calc");\ntest("own", () => {\n  expect(1).toBe(2);\n});\n', [3])!; chk("T15", String(Number(ids(x.full).has("cfg") && ids(x.full).has("load"))), "1"); }
+// S cells
+{ const s = 'test("own", () => {\n  expect(1).toBe(2);\n});\n'; chk("S1", String(j(c.caseText(P, s, [2])!.stmt)), "\"  expect(1).toBe(2);\""); }
+{ const s = 'test("own", () => {\n  expect(\n    typeof x,\n  ).toBe("function");\n});\n'; chk("S2", String(j(c.caseText(P, s, [4])!.stmt)), "\"  expect(\\n    typeof x,\\n  ).toBe(\\\"function\\\");\""); }
+{ const s = 'test("own", () => {\n  const one = 1\n  expect(typeof x).toBe("function")\n  expect(one).toBe(1)\n})\n'; const x = c.caseText(P, s, [3])!.stmt; chk("S3", String(j(x) + "," + Number(x.includes("const one"))), "\"  expect(typeof x).toBe(\\\"function\\\")\",0"); }
+{ const s = 'test("t", () => {\n  expect(1).toBe(2);\n}), foo(\n);\n'; chk("S4", String(j(c.caseText(P, s, [1])!.stmt)), "\"\""); }
+{ const s = 'function helper() {\n  return 1;\n}\ntest("own", () => {\n  helper();\n  expect(1).toBe(2);\n});\n'; chk("S5", String(j(c.caseText(P, s, [2, 6])!.stmt)), "\"  expect(1).toBe(2);\""); }
+const ADD = 'export function add(a: number, b: number): number {\n  return a + b;\n}\n\n';
+const BASEC = ADD + 'export function double(a: number): number {\n  return a + a + 1;\n}\n';
+const TRIPLE = '\nexport function triple(a: number): number {\n  return a * 3;\n}\n';
+const WRONG = ADD + 'export function double(a: number): number {\n  return a * 3;\n}\n' + TRIPLE, RIGHT = ADD + 'export function double(a: number): number {\n  return a * 2;\n}\n' + TRIPLE;
+const SC = 'export function scale(a: number): number {\n  return a * K;\n}\n\n';
+const RIGHT2 = 'const K = 2;\n' + ADD + SC + 'export function double(a: number): number {\n  return a * 2;\n}\n' + TRIPLE;
+const T0 = 'import { expect, test } from "vitest";\nimport * as calc from "./calc";\n\ntest("add", () => {\n  expect(calc.add(2, 3)).toBe(5);\n});\n';
+const TQ = T0.replace('import * as calc from "./calc";', 'import * as calc from "./calc";\nimport { quadruple } from "./quad";');
+const exists = '\ntest("triple exists", () => {\n  expect(typeof (calc as any).triple).toBe("function");\n});';
+const pre = '\ntest("names double", () => {\n  expect(typeof calc.double).toBe("function");\n});';
+const PZ = "z.test.ts";
+const mk = (head: string, onBase: string[], symbols: string[]) => (src: string, frames: number[][] | null | undefined, invented: string[] = ["triple"], env: NodeJS.ProcessEnv = {}, path = PZ) => {
+  const base = new Set(onBase), heads = [{ path: "calc.ts", src: head }], rel = (x: string): boolean => c.symbolGap(symbols, [x]).length === 0 || c.reachesChanged(symbols, x, heads, base);
+  const o = c.proofRelevance(path, src, frames, rel, invented, env); return o.counts + "/" + o.mode + "/" + o.irrelevant + "of" + o.blocks;
+};
+const W = mk(WRONG, ["add", "double"], ["double"]), R = mk(RIGHT, ["add", "double"], ["double"]), R2 = mk(RIGHT2, ["K", "add", "scale", "double"], ["K", "double"]);
+const EX = 'expect(typeof (calc as any).triple).toBe("function")';
+const p1 = T0 + exists + pre;
+chk("P1", String(W(p1, [[ln(p1, EX)]])), "false/case/1of1");
+const p2 = T0 + '\ntest("double", () => {\n  expect(calc.double(3)).toBe(6);\n});' + exists;
+chk("P2", String(R(p2, [[ln(p2, "calc.double(3)")], [ln(p2, EX)]])), "true/case/1of2");
+chk("P3", String(W(p1, undefined)), "true/file/0of0");
+chk("P4", String(W(p1, [[ln(p1, EX)]], ["triple"], { LOKI_E10_RELEVANCE_PER_CASE: "0" })), "true/off/0of0");
+const p5 = T0 + exists; chk("P5", String(W(p5, [[ln(p5, EX)], [ln(p5, "calc.add")]]) + "," + W(p5, undefined)), "false/file/0of0,false/file/0of0");
+chk("P6", String(W(p1, [[ln(p1, EX)], [999]])), "true/file/0of0");
+const p7 = T0 + 'import { double } from "./calc";\n' + exists; chk("P7", String(W(p7, [[ln(p7, EX)]])), "false/case/1of1");
+const p8 = T0 + '\nimport { double as dbl } from "./calc";\ntest("alias and exists", () => {\n  expect([dbl(3), typeof (calc as any).triple]).toEqual([6, "function"]);\n});';
+chk("P8", String(R(p8, [[ln(p8, "dbl(3)")]])), "true/case/0of1");
+const p9 = T0 + '\nbeforeEach(() => {\n  void calc.double;\n});' + exists; chk("P9", String(W(p9, [[ln(p9, EX)]])), "true/case/0of1");
+const p10 = T0 + '\nconst spec = test;\nspec("triple exists", () => {\n  expect(typeof (calc as any).triple).toBe("function");\n});' + pre; chk("P10", String(W(p10, [[ln(p10, EX)]])), "true/file/0of0");
+const z0 = T0 + '\nlet shared: number;\ntest("stores", () => {\n  shared = calc.double(3);\n  expect(typeof shared).toBe("number");\n});\ntest("reads", () => {\n  expect(shared).toBe(6);\n});';
+chk("P11", String(R(z0, [[ln(z0, "expect(shared)")]])), "true/case/0of1");
+const z1 = TQ + pre + '\ntest("quad", () => {\n  expect(quadruple(1)).toBe(4);\n});'; chk("P12", String(R(z1, [[ln(z1, "quadruple(1)")]])), "true/case/0of1");
+const z2 = T0 + pre + '\ntest("scale", () => {\n  expect(calc.scale(3)).toBe(6);\n});'; chk("P13", String(R2(z2, [[ln(z2, "calc.scale")]])), "true/case/0of1");
+const z3 = T0 + pre + '\ntest("scale then triple", () => {\n  expect(calc.scale(3)).toBe(6);\n  expect((calc as any).triple(1)).toBe(3);\n});'; chk("P14", String(R2(z3, [[ln(z3, "calc.scale")]])), "true/case/0of1");
+const z13 = TQ + pre + '\ntest("quad and triple", () => {\n  expect(quadruple(1)).toBe(4);\n  expect(typeof (calc as any).triple).toBe("function");\n});'; chk("P15", String(R(z13, [[ln(z13, "quadruple(1)")]])), "true/case/0of1");
+const z5 = T0 + '\ntest("triple exists", () => {\n  expect(\n    typeof (calc as any).triple,\n  ).toBe("function");\n});' + pre; chk("P16", String(W(z5, [[ln(z5, ').toBe("function")')]])), "false/case/1of1");
+const z7 = T0.replace(/;/g, "") + '\ntest("triple exists", () => {\n  const one = 1\n  expect(typeof (calc as any).triple).toBe("function")\n  expect(one).toBe(1)\n})' + pre.replace(/;/g, ""); chk("P17", String(W(z7, [[ln(z7, EX)]])), "false/case/1of1");
+const z8 = T0 + '\ntest("triple defined", () => {\n  expect((calc as any).triple).toBeDefined();\n});' + pre, z9 = T0 + '\ntest("triple optional", () => {\n  expect((calc as any).triple?.(2)).toBe(6);\n});' + pre;
+chk("P18", String(W(z8, [[ln(z8, "toBeDefined")]]) + "," + W(z9, [[ln(z9, "triple?.(2)")]])), "false/case/1of1,false/case/1of1");
+const z4 = 'import { expect, test } from "vitest";\nimport * as calc from "./calc";\nconst { double } = await import("./calc");\n' + exists + '\ntest("names double", () => {\n  expect(typeof double).toBe("function");\n});'; chk("P19", String(W(z4, [[ln(z4, EX)]])), "false/case/1of1");
+const z6 = T0 + '\ntest("triple exists", () => {\n  const fn = (calc as any).triple;\n  expect(typeof fn).toBe("function");\n});' + pre; chk("P20", String(W(z6, [[ln(z6, "expect(typeof fn)")]])), "true/case/0of1");
+chk("P21", String(W(p1, [[ln(p1, EX)]], [])), "true/case/0of1");
+const z17 = T0 + '\ntest("resolves inline", async () => {\n  await expect((async () => { if (calc.double(3) !== 6) throw new Error("bad double"); return 3; })()).resolves.toBe(3);\n});' + exists; { const o = out([{ heads: ["resolves inline"], kind: AS + "\nCaused by: Error: bad double", frames: ["z.test.ts:" + ln(z17, "resolves.toBe(3)") + ":3"] }, ab("triple exists", "z.test.ts:" + ln(z17, EX) + ":3")]); chk("P22", String(R(z17, c.baseAssertFrames("vitest", o, PZ))), "true/case/1of2"); } // through baseAssertFrames: the .resolves block is class other (Caused by:) but asserted
+const z16 = T0 + '\ntest("exists in array", () => {\n  expect([1, typeof (calc as any).triple]).toEqual([1, "function"]);\n});' + pre; chk("P23", String(W(z16, [[ln(z16, "toEqual([1")]])), "false/case/1of1");
+const z18 = TQ + pre + '\ntest("quad and exists in one statement", () => {\n  expect([quadruple(1), typeof (calc as any).triple]).toEqual([4, "function"]);\n});'; chk("P24", String(R(z18, [[ln(z18, "toEqual([4")]])), "false/case/1of1");
+// #736 ONE PREPARATION PER FILE. T16: masking and blanking commute on whole cases (the file is masked once and the prepared mask is blanked like the text), on
+// the section's own sources and a tricky one (a case inside a template, strings and comments holding test( and brackets, nested template literals).
+const { maskCode } = await import("./src/util/context_pack.ts");
+const spansOf = (m: string): [number, number][] => { const o: [number, number][] = [], re = /(?<![\w$.])(?:it|test)\b(?:\s*\.\s*[A-Za-z]+)*\s*(?=\()/g; for (let x = re.exec(m); x; x = re.exec(m)) { const i = x.index + x[0].length; let d = 0, k = i; for (; k < m.length; k++) { const ch = m[k]!; if ("([{".includes(ch)) d++; else if (")]}".includes(ch)) { d--; if (d === 0) break; } } if (k >= m.length) continue; if (o.length && x.index < o[o.length - 1]![1]) continue; o.push([x.index, k + 1]); re.lastIndex = k + 1; } return o; };
+const blank1 = (t: string, a: number, b: number): string => t.slice(0, a) + t.slice(a, b).replace(/[^\n]/g, " ") + t.slice(b);
+const TRICKY = 'import { expect, test, it } from "vitest";\nconst tpl = `a ${test("in tpl", () => { expect(1).toBe(1); })} b`;\ntest("s \'q\' \\" ) ", () => { const x = "it(\\"no\\")"; /* test( */ expect(x).toBe(`t ${"}"} )`); });\n// test("commented", () => {})\nit.each([1, 2])("n %i", (n) => { expect(n).toBeGreaterThan(0); // ) }\n});\ntest("template with brace", () => { const s = `{ ${ `inner ${1 + 1} )` } `; expect(s).toBeTruthy(); });\ndescribe("d", () => { it("nested", async () => { const { double } = await import("./calc"); expect(double(1)).toBe(2); }); test.skipIf(true)("sk", () => {}); });\ntest("last \'unterminated in comment", () => { /* \' */ expect("a\'b").toBe("a\'b"); });\n';
+{ let cmp = 0, diff = 0; for (const src of [t1, t5, t6, t9, t11, p1, p2, p8, p9, z0, z3, z5, z7, z17, TRICKY]) { const m = maskCode(src, "ts"), sp = spansOf(m); for (let k = 0; k < sp.length; k++) { let a = src, b = m; for (let q = sp.length - 1; q >= 0; q--) if (q !== k) { a = blank1(a, sp[q]![0], sp[q]![1]); b = blank1(b, sp[q]![0], sp[q]![1]); } cmp++; if (maskCode(a, "ts") !== b) diff++; } } chk("T16", String(cmp > 30) + "/" + diff, "true/0"); }
+// T17: the mask the reduction reads has the same cases blanked as the text: a line-start dynamic import inside ANOTHER case is blanked in both (an unblanked mask
+// finds the declaration where the text holds only spaces).
+{ const t17 = 'import { expect, test } from "vitest";\ntest("other", async () => {\n  const { triple } = await import("./calc");\n  expect(triple(1)).toBe(3);\n});\ntest("own", () => {\n  expect(1).toBe(2);\n});\n';
+  let got = ""; try { const x = c.caseText(P, t17, [7])!; got = [x.full.includes("triple"), x.full.includes("./calc"), x.full.split("\n").length === t17.split("\n").length].join(","); } catch (e) { got = "threw " + String((e as Error).message).slice(0, 60); } chk("T17", got, "false,false,true"); }
+// P25 (deterministic count): `rel` runs once for the whole file and once per DISTINCT set of own cases. 200 blocks in one case of a 201-case file: 2 calls (11.196.1: 201).
+// 200 blocks in 200 cases: 201 calls and the same answer as before. P26 (growth): the shared-case shape at 100 and 400 blocks, best of 5, 5 ms floor, ratio under 10 (quadratic reads about 45).
+const shared = (k: number): { src: string; frames: number[][] } => { const L = ['import { expect, test } from "vitest";', 'import * as calc from "./calc";', 'test("many", () => {'], fr: number[][] = []; for (let i = 0; i < k; i++) { L.push('  expect(typeof (calc as any).triple).toBe("function"); // ' + i); fr.push([L.length]); } L.push("});"); for (let i = 0; i < k; i++) L.push('test("other ' + i + '", () => {', "  expect(calc.add(" + i + ", 1)).toBe(" + (i + 1) + ");", "});"); return { src: L.join("\n") + "\n", frames: fr }; };
+const spread = (k: number): { src: string; frames: number[][] } => { const L = ['import { expect, test, beforeAll } from "vitest";', 'import * as calc from "./calc";', "let shared = 0;", "beforeAll(() => { shared = 1; });"], fr: number[][] = []; for (let i = 0; i < k; i++) { L.push('test("case ' + i + '", () => {', "  const v = " + i + " + shared;", '  expect(typeof (calc as any).triple).toBe("function");', "});"); fr.push([L.length - 1]); } return { src: L.join("\n") + "\n", frames: fr }; };
+const counted = (g: { src: string; frames: number[][] }): string => { let calls = 0; const o = c.proofRelevance("x.test.ts", g.src, g.frames, (t) => (calls++ === 0 ? true : c.symbolGap(["double"], [t]).length === 0), ["triple"], {}); return calls + ":" + o.counts + "/" + o.mode + "/" + o.irrelevant + "of" + o.blocks; };
+chk("P25", counted(shared(200)) + "," + counted(spread(200)), "2:false/case/200of200,201:false/case/200of200");
+{ const t = (k: number): number => { const g = shared(k); let m = Infinity; for (let i = 0; i < 5; i++) { const t0 = performance.now(); c.proofRelevance("x.test.ts", g.src, g.frames, (x) => x.length > 0 && c.symbolGap(["double"], [x]).length === 0 || x === g.src, ["triple"], {}); m = Math.min(m, performance.now() - t0); } return m; }; const r = t(400) / Math.max(t(100), 5); chk("P26", String(r < 10), "true"); if (r >= 10) bad.push("P26 ratio " + r.toFixed(1)); }
+
+console.log(n === 0 ? "none" : bad.length === 0 ? "cells=" + n + " fail=0" : "cells=" + n + " fail=" + bad.length + ": " + bad.join(" ; "));
+TS
+)" 2>&1 | tail -1)"
+[ "$RPC" = "cells=56 fail=0" ] && ok "relevance-per-case unit: 56 cells (baseAssertFrames, caseText, the failing statement, proofRelevance, and #736: T16 mask and blank commute, T17 the mask blanked like the text, P25 one relevance test per distinct case, P26 linear in blocks) read as the plan states" || bad "relevance-per-case unit gave: $RPC"
+# OUTBOUND-MASK unit (#682, OUTBOUND-EVIDENCE-MASK): run output copied into the receipt, the pull request body or a comment goes through maskOutbound at the
+# interpolation point, before the cut; the stored proof records the label reads stay raw. O1 to O10 (O11, the backstop comment, is the wiring cell W).
+# Canaries are assembled at run time. Plants 360 to 367 in the header.
+OBM="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e "$(cat <<'TS'
+const pr = await import("./src/engine10/proof_rerun.ts"), pb = await import("./src/engine10/stages/pr.ts"), sl = await import("./src/engine10/stages/seal.ts"), rs = await import("./src/util/receipt_surface.ts");
+const ic = await import("./src/util/intent_card.ts"), ad = await import("./src/util/already_done_evidence.ts"), fs = await import("node:fs");
+const H = "ey" + "JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", P = "ey" + "JzdWIiOiJjYW5hcnkifQ", SG = "c2lnbmF0dXJl" + "Y2FuYXJ5c2lnbmF0dXJl", JWT = H + "." + P + "." + SG;
+const GH = "gh" + "p_" + "A1b2C3d4E5".repeat(4), BV = "Zx9".repeat(8), BEARER = "Bearer " + BV, KEY = "abcdefghij" + "klmnop";
+const CAN = [JWT, H, JWT.slice(0, 40), GH, BV, KEY];
+const leaks = (t: string): string[] => CAN.filter((v) => t.includes(v));
+const piece = (t: string, tok: string, n = 12): boolean => { for (let k = 0; k + n <= tok.length; k++) if (t.includes(tok.slice(k, k + n))) return true; return false; };
+const bad: string[] = []; let n = 0; const chk = (name: string, got: string, want: string): void => { n++; if (got !== want) bad.push(name + " got " + got + " want " + want); };
+const tok = "tk1", mkOut = (a: string, b: string, c: string): string => [
+  "LOKI-PROOF " + tok + ' PROVED 1: fresh install logs in | status 200 | {"accessToken":"' + a + '","user":{"id":1}}',
+  "LOKI-PROOF " + tok + " PROVED 2: bare token echoed | exit 0 | cmd: node cli.js login| logged in " + b + " " + BEARER,
+  "LOKI-PROOF " + tok + " FAILED 3: push with key | exit 1 | cmd: node cli.js push| remote rejected " + c + " for user"].join("\n");
+const runOf = (out: string): never => ({ exit: 1, seconds: 1, proved: 2, failed: 1, tail: out, script_chars: 10, stopped: 0, left: 0, lines: pr.tallyProof(out, tok) }) as never;
+const asks = ["a fresh install can log in", "the cli logs in", "push works"], run = runOf(mkOut(JWT, JWT.slice(0, 60), GH)), rows = pr.ruleStatus(asks, run);
+chk("O1", leaks(JSON.stringify(rows)).length + "", "0");
+const head = pb.acceptanceHead("PARTIAL", { issue_acceptance: rows });
+chk("O2", [leaks(head).length, head.includes("fresh install logs in"), head.includes("status 200")].join(","), "0,true,true");
+const plain = pr.ruleStatus(asks, runOf(mkOut("x", "x", "x")));
+chk("O3", rows.map((r) => r.status).join(",") + "|" + plain.map((r) => r.status).join(","), "met,met,unmet|met,met,unmet");
+chk("O4", String((run as { lines: Record<string, { first_proved?: string }> }).lines["1"]!.first_proved!.includes(JWT)), "true");
+chk("O5", leaks(pr.provesNothingReason({ available: true, same: { "1": { on_base: 1, first: "login ok " + JWT + " " + GH } } } as never, 1)).length + "", "0");
+{ const pre = "Loki's own run: 1 passing check; first: ".length, pos = 300 - pre - 6, text = "cut step | exit 0 | cmd: x| " + ".".repeat(pos - 28) + JWT + " end"; const ev = pr.ruleStatus(["the cut line"], runOf("LOKI-PROOF " + tok + " PROVED 1: " + text))[0]!.evidence ?? "";
+  chk("O6", String(piece(ev, JWT, 6)) + "," + String(ev.startsWith("Loki's own run: 1 passing check; first: cut step")), "false,true"); }
+{ const step = "call api_" + "key=" + KEY + " step", p = { ok: true, steps: [step], cmds: [""], seconds: 1, checks_without: 1, checks_control: 1, without_checks: [{ item: "1", what: step, outcome: "failed without the change" }], before: [{ step, lines: ["status 401 " + JWT] }] } as never;
+  const m = sl.maskOwnProof(p), card = rs.proofCardOf({ own_proof: m } as never); chk("O7", leaks(JSON.stringify(m)).length + "," + (card.before[0]?.lines ?? []).length, "0,1"); }
+{ const fill = (k: number): string => Array.from({ length: k }, (_, i) => "line " + i + " | exit 0 | ok").join("\n"), mid = "PROVED 4: push | exit 0 | cmd: x| remote said " + GH.slice(0, 14);
+  const tailEnd = "\n" + fill(40) + "\n" + mid + "\n" + fill(40), t0 = fill(400), lead = t0.slice(0, 8000 - tailEnd.length - 2000), body = lead + " " + GH + " " + "z".repeat(2000 - tailEnd.length - GH.length + 8) + tailEnd, tail = body.slice(-8000), out = sl.receiptTail(tail);
+  chk("O8", [out.length <= 2000, piece(out, GH), out.includes(GH.slice(0, 14)), out.includes("line 39 | exit 0 | ok")].join(","), "true,false,false,true"); }
+{ const r0 = ic.issueAcceptanceStatus(asks, { met: [1, 2], unmet: [3] }, { "1": "saw " + JWT, "2": "printed " + BEARER }, { "3": "failed with " + GH }), r1 = r0.map((r, i) => (i === 0 ? { ...r, note: "reviewer note: token " + GH.slice(0, 18) } : r)), m = sl.maskRows(r1);
+  chk("O9", [leaks(JSON.stringify(m)).length, leaks(pb.acceptanceHead("PARTIAL", { issue_acceptance: m })).length, m.map((r) => r.status).join("/"), r1.map((r) => r.status).join("/"), leaks(JSON.stringify(r1)).length > 0].join(","), "0,0,met/met/unmet,met/met/unmet,true"); }
+{ const cm = ad.renderAlreadyDoneComment(["found " + GH + " in the log", "a plain line"]); chk("O10", leaks(cm).length + "," + cm.includes("- a plain line"), "0,true"); }
+const sealSrc = fs.readFileSync("./src/engine10/stages/seal.ts", "utf8"), supSrc = fs.readFileSync("./src/engine10/supervisor.ts", "utf8");
+chk("W", ["evidence: strs(o.intake?.evidence).map(maskOutbound)", "tail: receiptTail(proofRun.tail)", "{ issue_acceptance: maskRows(issueRows as object[])", "asks: maskRows(issueRows as object[])", "when it ran: ${maskOutbound(d)} (", "reason: maskOutbound(s.reason)", "own_proof: ((m) =>", "(maskOwnProof(ownP))"].map((x) => Number(sealSrc.includes(x))).join("") + Number(supSrc.includes("Reason\"}: ${maskOutbound(reason)}")), "111111111");
+console.log(n === 0 ? "none" : bad.length === 0 ? "cells=" + n + " fail=0" : "cells=" + n + " fail=" + bad.length + ": " + bad.join(" ; "));
+TS
+)" 2>&1 | tail -1)"
+[ "$OBM" = "cells=11 fail=0" ] && ok "outbound-mask unit: 11 cells (ruleStatus rows, the PR acceptance table, statuses and stored lines unchanged, provesNothingReason, a token split by the cut, the own proof card, the receipt tail, model-written rows, the already-done comment, the seal and backstop wiring) hold no canary" || bad "outbound-mask unit gave: $OBM"
+# MUTATION-PROOF-JOBS (#737) J2, fake runner (no vitest, runs everywhere): with LOKI_MUTATION_PROOF_JOBS=2 every concurrent failure is confirmed alone, so the
+# proof list equals the serial one. J2a: the three shapes give equal lists for JOBS 1 and 2 (11.196.1 kept only the first: fail b,c gave [b]). J2b: a file that
+# fails in the concurrent run and passes alone is not listed. J2c: a deadline that passes after the first confirmation keeps that one file ("yes"). J2d: one
+# Wall file never takes the concurrent path. Plants 368 and 369 in the header.
+J2R="$T/j2-jobs"; rm -rf "$J2R"; mkdir -p "$J2R"
+(cd "$J2R" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid && printf 'x\n' > README && git add README && git commit -q -m base && for f in a b c; do printf 'test("%s", () => {});\n' "$f" > "$f.test.ts"; done && git add -- . && git commit -q -m head) >/dev/null 2>&1
+J2="$(cd "$ROOT/loki-ts" && J2R="$J2R" bun --no-env-file --config=/dev/null -e "$(cat <<'TS'
+const { mutationProof } = await import("./src/util/mutation_proof.ts");
+const { execFileSync } = await import("node:child_process");
+const repo = process.env.J2R!, git = (a: string[]): string => execFileSync("git", ["-C", repo, ...a], { encoding: "utf8" }).trim(), head = git(["rev-parse", "HEAD"]), base = git(["rev-parse", "HEAD~1"]);
+const go = async (jobs: string, bad: string[], opts: { eachBad?: string[]; files?: string[]; slowFirst?: number; timeoutS?: number } = {}): Promise<string> => {
+  const log: string[] = [], files = opts.files ?? ["a.test.ts", "b.test.ts", "c.test.ts"], t0 = Date.now(); let each = false;
+  const mk = () => { const r: Record<string, unknown> = { lastFailLines: {}, lastAssertFrames: {} as Record<string, number[][]>,
+    run(_d: string, fs: { path: string }[]) { r.lastAssertFrames = {}; let pass = 0, fail = 0, assertFail = 0; for (const f of fs) { log.push("run:" + f.path); if (each && opts.slowFirst && f.path === bad[0]) { while (Date.now() < t0 + opts.slowFirst) { /* the deadline passes */ } } if (bad.includes(f.path)) { fail++; assertFail++; (r.lastAssertFrames as Record<string, number[][]>)[f.path] = [[files.indexOf(f.path) + 3]]; } else pass++; } return { pass, fail, assertFail }; },
+    async runEach(_d: string, fs: { path: string }[], j: number) { each = true; log.push("runEach:" + j); const eb = opts.eachBad ?? bad; return fs.map((f) => (eb.includes(f.path) ? { pass: 0, fail: 1 } : { pass: 1, fail: 0 })); } }; return r; };
+  const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "vitest:" + f })), runner: (() => mk()) as never, headSha: head, requireAssertion: true, baseMustPass: [], ...(opts.timeoutS ? { timeoutS: opts.timeoutS } : {}), env: { ...process.env, LOKI_MUTATION_PROOF_JOBS: jobs } });
+  return r.outcome + "|" + (r.failed ?? []).join(",") + "|" + JSON.stringify(r.cases ?? null) + "|" + (log.some((l) => l.startsWith("runEach")) ? "each" : "serial");
+};
+const out: string[] = [];
+for (const bad of [["a.test.ts"], ["b.test.ts", "c.test.ts"], ["a.test.ts", "b.test.ts", "c.test.ts"]]) { const one = await go("1", bad), two = await go("2", bad); out.push(one.replace(/\|serial$/, "") === two.replace(/\|each$/, "") && one.endsWith("|serial") && two.endsWith("|each") ? "same" : "differ(" + one + " vs " + two + ")"); }
+out.push((await go("2", ["a.test.ts"], { eachBad: ["a.test.ts", "b.test.ts"] })).split("|").slice(0, 2).join("|"));
+out.push((await go("2", ["a.test.ts", "b.test.ts", "c.test.ts"], { slowFirst: 3500, timeoutS: 3 })).split("|").slice(0, 2).join("|"));
+out.push((await go("2", ["a.test.ts"], { files: ["a.test.ts"] })).split("|").slice(1).join("|"));
+console.log(out.join(" ; "));
+TS
+)" 2>&1 | tail -1)"
+[ "$J2" = 'same ; same ; same ; yes|a.test.ts ; yes|a.test.ts ; a.test.ts|{"a.test.ts":[[3]]}|serial' ] && ok "mutation-proof jobs J2 (#737): JOBS=2 lists every base-red file as the serial run does, a file that passes alone is not listed, a deadline after the first confirmation keeps it, one Wall file stays serial ($J2)" || bad "mutation-proof jobs J2 (#737): got '$J2'"
 # REPORTED-KIND wiring (acc-150; pyjwt: reportedErrors gave only an observed type, IncompleteRead, and RealBaseTestRunner read the test source only when an exact
 # observed error existed, so assertsResult saw "" and the base run read assertFail 0). Through the real RealBaseTestRunner and real pytest: a base failure
 # raising the issue-reported type in a test that expects the wanted type is red by assertion; the same file under an issue that reports nothing is not.
@@ -3269,6 +3588,546 @@ if python3 -I -c 'import pytest' >/dev/null 2>&1; then
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "pytest truncated reason: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: pytest truncated reason: pytest is not installed"; fi
 fi
+
+# PROOF-PER-CASE on the REAL vitest 2.x and latest, through mutationProof and baseProofRunner (the way the pytest truncated-reason leg does). The head changes double() and adds triple() and BASE_URL.
+# R1: one case asserts the changed behavior and one calls the new triple() (red by "is not a function" on the base): the file counts. R1-off: LOKI_E10_PROOF_PER_CASE=0 reads no file. R2: only the
+# triple() case: nothing counts (a call the base cannot make fails for ANY change). R4: the sibling is `new URL(BASE_URL)`, "TypeError: Invalid URL" on the base, an unrelated failure that is not an
+# absent-value message: nothing counts. Plants 330 to 337 in the header.
+for vt in 2 latest; do
+    VT_NM="$T/vt-$vt/node_modules"
+    [ -x "$VT_NM/.bin/vitest" ] || { if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "vitest $vt proof-per-case: vitest@$vt is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: vitest $vt proof-per-case: vitest@$vt is not installed (offline?)"; fi; continue; }
+    export VT_NM
+    PC="$T/ppc-$vt"; rm -rf "$PC"; make_vt_repo "$PC"
+    printf 'export function double(a: number): number {\n  return a + a + 1;\n}\n' >> "$PC/calc.ts"
+    printf 'import { double } from "./calc";\n\nexport function quadruple(a: number): number {\n  return double(double(a));\n}\n' > "$PC/quad.ts" # an unchanged caller of the changed double (RC14, RC17, RC25)
+    (cd "$PC" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid && git add -- . && git commit -q -m base) && PCBASE="$(git -C "$PC" rev-parse HEAD)"
+    sed -i.bak 's/return a + a + 1;/return a * 2;/' "$PC/calc.ts" && rm -f "$PC/calc.ts.bak"
+    printf '\nexport function triple(a: number): number {\n  return a * 3;\n}\n\nexport const BASE_URL = "http://localhost/";\n' >> "$PC/calc.ts"
+    PCH='import { expect, test } from "vitest";\nimport * as calc from "./calc";\n\n'
+    printf "$PCH"'test("double", () => {\n  expect(calc.double(3)).toBe(6);\n});\n\ntest("triple", () => {\n  expect((calc as any).triple(2)).toBe(6);\n});\n' > "$PC/both.test.ts"
+    printf "$PCH"'test("triple", () => {\n  expect((calc as any).triple(2)).toBe(6);\n});\n' > "$PC/only.test.ts"
+    printf "$PCH"'test("double", () => {\n  expect(calc.double(3)).toBe(6);\n});\n\ntest("url", () => {\n  expect(new URL((calc as any).BASE_URL).host).toBe("localhost");\n});\n' > "$PC/url.test.ts"
+    # RELEVANCE-PER-CASE legs (#734, #735): each file below is a head test that fails on the base, run through the real mutationProof (which records the base assertion frames) and then proofRelevance
+    # (symbols double, invented triple). The word after the first | is the file, the third field says the frames reached the proof, the fourth is counts/mode/irrelevant-of-blocks. Every "counts" leg
+    # asserts mode case (or file where the rule documents a fallback), so a cut channel cannot pass through the whole-file fallback.
+    cat > "${PC}/rc1.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc2.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("calls double", () => {
+  expect((calc as any).triple(calc.double(1))).toBe(9);
+});
+RCEOF
+    cat > "${PC}/rc3.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("double", () => {
+  expect(calc.double(3)).toBe(6);
+});
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc4.test.ts" <<'RCEOF'
+import { beforeEach, expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+let d: (a: number) => number;
+beforeEach(() => {
+  d = calc.double;
+});
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("uses d", () => {
+  expect(typeof d).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc5.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+for (const n of [3, 4]) {
+  test(`double ${n}`, () => {
+    expect(calc.double(n)).toBe(2 * n);
+  });
+}
+RCEOF
+    cat > "${PC}/rc6.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+test.each([[3, 6], [4, 8]])("double %i", (a, b) => {
+  expect(calc.double(a)).toBe(b);
+});
+RCEOF
+    cat > "${PC}/rc7.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+function isFn(v: unknown): void {
+  expect(typeof v).toBe("function");
+}
+test("triple exists via helper", () => {
+  isFn((calc as any).triple);
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc7b.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+function six(v: number): void {
+  expect(v).toBe(6);
+}
+test("double via helper", () => {
+  six(calc.double(3));
+});
+RCEOF
+    cat > "${PC}/rc8.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+import { double as dbl } from "./calc";
+test("alias and exists", () => {
+  expect([dbl(3), typeof (calc as any).triple]).toEqual([6, "function"]);
+});
+RCEOF
+    cat > "${PC}/rc9.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+import { double } from "./calc";
+
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("names double", () => {
+  expect(typeof double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc10.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+const spec = test;
+spec("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc10b.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+const spec = test;
+spec("double", () => {
+  expect(calc.double(3)).toBe(6);
+});
+RCEOF
+    cat > "${PC}/rc11.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+async function load(n: number): Promise<number> {
+  if (calc.double(n) !== 2 * n) throw new Error("bad double");
+  return n;
+}
+test("resolves", async () => {
+  await expect(load(3)).resolves.toBe(3);
+});
+RCEOF
+    cat > "${PC}/rc12.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("multiply", () => {
+  const m = (calc as unknown as { multiply?: (a: number, b: number) => number }).multiply;
+  expect(m === undefined || m(2, 5) === 10).toBe(true);
+});
+
+test("double", () => {
+  expect(calc.double(3)).toBe(6);
+});
+class DatabaseException extends Error {
+  constructor(m: string) { super(m); this.name = "DatabaseException"; }
+}
+test("db", () => {
+  throw new DatabaseException("connection refused");
+});
+RCEOF
+    cat > "${PC}/rc13.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+let shared: number;
+test("stores", () => {
+  shared = calc.double(3);
+  expect(typeof shared).toBe("number");
+});
+test("reads", () => {
+  expect(shared).toBe(6);
+});
+RCEOF
+    cat > "${PC}/rc14.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+import { quadruple } from "./quad";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+test("quad", () => {
+  expect(quadruple(1)).toBe(4);
+});
+RCEOF
+    cat > "${PC}/rc15.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+test("scale", () => {
+  expect(calc.scale(3)).toBe(6);
+});
+RCEOF
+    cat > "${PC}/rc16.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+test("scale then triple", () => {
+  expect(calc.scale(3)).toBe(6);
+  expect((calc as any).triple(1)).toBe(3);
+});
+RCEOF
+    cat > "${PC}/rc17.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+import { quadruple } from "./quad";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+test("quad and triple", () => {
+  expect(quadruple(1)).toBe(4);
+  expect(typeof (calc as any).triple).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc18.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+const { double } = await import("./calc");
+
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+test("names double", () => {
+  expect(typeof double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc19.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple exists", () => {
+  expect(
+    typeof (calc as any).triple,
+  ).toBe("function");
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc20.test.ts" <<'RCEOF'
+import { expect, test } from "vitest"
+import * as calc from "./calc"
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5)
+})
+
+test("triple exists", () => {
+  const one = 1
+  expect(typeof (calc as any).triple).toBe("function")
+  expect(one).toBe(1)
+})
+test("names double", () => {
+  expect(typeof calc.double).toBe("function")
+})
+RCEOF
+    cat > "${PC}/rc21.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple defined", () => {
+  expect((calc as any).triple).toBeDefined();
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc22.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple optional", () => {
+  expect((calc as any).triple?.(2)).toBe(6);
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc23.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("triple exists", () => {
+  const fn = (calc as any).triple;
+  expect(typeof fn).toBe("function");
+});
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc24.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("resolves inline", async () => {
+  await expect((async () => { if (calc.double(3) !== 6) throw new Error("bad double"); return 3; })()).resolves.toBe(3);
+});
+test("triple exists", () => {
+  expect(typeof (calc as any).triple).toBe("function");
+});
+RCEOF
+    cat > "${PC}/rc25.test.ts" <<'RCEOF'
+import { expect, test } from "vitest";
+import * as calc from "./calc";
+import { quadruple } from "./quad";
+
+test("add", () => {
+  expect(calc.add(2, 3)).toBe(5);
+});
+
+test("names double", () => {
+  expect(typeof calc.double).toBe("function");
+});
+test("quad and exists in one statement", () => {
+  expect([quadruple(1), typeof (calc as any).triple]).toEqual([4, "function"]);
+});
+RCEOF
+    (cd "$PC" && git add -- . && git commit -q -m head) && PCHEAD="$(git -C "$PC" rev-parse HEAD)"
+    ppc_mp() { (cd "$ROOT/loki-ts" && env "$@" bun -e 'const { mutationProof } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner } = await import("./src/engine10/stages/seal.ts"); const [repo, base, head, f] = process.argv.slice(1); const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: [{ path: f }], checks: [{ name: "vitest:" + f }], runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: [] }); console.log(r.outcome + "|" + (r.failed ?? []).join(","));' "$PC" "$PCBASE" "$PCHEAD" "$PPC_F" 2>&1 | tail -1); }
+    PPC_F=both.test.ts; r1="$(ppc_mp LOKI_E10_PROOF_PER_CASE=)"; r1off="$(ppc_mp LOKI_E10_PROOF_PER_CASE=0)" # an empty value is the default (on)
+    PPC_F=only.test.ts; r2="$(ppc_mp LOKI_E10_PROOF_PER_CASE=)"
+    PPC_F=url.test.ts; r4="$(ppc_mp LOKI_E10_PROOF_PER_CASE=)"
+    [ "$r1" = "yes|both.test.ts" ] && ok "vitest $vt proof-per-case R1: an assertion case beside a new-method case counts as the proof ($r1)" || bad "vitest $vt proof-per-case R1: got '$r1'"
+    [ "$r1off" = "yes|" ] && ok "vitest $vt proof-per-case R1-off: LOKI_E10_PROOF_PER_CASE=0 reads no file ($r1off)" || bad "vitest $vt proof-per-case R1-off: got '$r1off'"
+    [ "$r2" = "yes|" ] && ok "vitest $vt proof-per-case R2: only a call to the new method is no proof ($r2)" || bad "vitest $vt proof-per-case R2: got '$r2'"
+    [ "$r4" = "yes|" ] && ok "vitest $vt proof-per-case R4: an assertion case beside an unrelated TypeError: Invalid URL is no proof ($r4)" || bad "vitest $vt proof-per-case R4: got '$r4'"
+    PK="$T/ppk-$vt"; rm -rf "$PK"; make_vt_repo "$PK" # z2 and z3: the change also edits a module constant K (not a symbol) that scale() reads
+    printf 'const K = 3;\n\nexport function scale(a: number): number {\n  return a * K;\n}\n\nexport function double(a: number): number {\n  return a + a + 1;\n}\n' >> "$PK/calc.ts"
+    (cd "$PK" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid && git add -- . && git commit -q -m base) && PKBASE="$(git -C "$PK" rev-parse HEAD)"
+    sed -i.bak -e 's/const K = 3;/const K = 2;/' -e 's/return a + a + 1;/return a * 2;/' "$PK/calc.ts" && rm -f "$PK/calc.ts.bak"
+    printf '\nexport function triple(a: number): number {\n  return a * 3;\n}\n' >> "$PK/calc.ts"
+    cat > "$PK/rc15.test.ts" < "$PC/rc15.test.ts"; cat > "$PK/rc16.test.ts" < "$PC/rc16.test.ts"
+    (cd "$PK" && git add -- . && git commit -q -m head) && PKHEAD="$(git -C "$PK" rev-parse HEAD)"
+    rc_mp() { (cd "$ROOT/loki-ts" && env "$@" bun -e 'const { mutationProof } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner } = await import("./src/engine10/stages/seal.ts"); const cr = await import("./src/util/check_result.ts"); const { execFileSync } = await import("node:child_process"); const [repo, base, head, f, sym, onb] = process.argv.slice(1); const symbols: string[] = JSON.parse(sym), onBase = new Set<string>(JSON.parse(onb)); const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: [{ path: f }], checks: [{ name: "vitest:" + f }], runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: [] }); const show = (p: string): string => execFileSync("git", ["-C", repo, "show", head + ":" + p], { encoding: "utf8" }); const calc = show("calc.ts"); const rel = (t: string): boolean => cr.symbolGap(symbols, [t]).length === 0 || cr.reachesChanged(symbols, t, [{ path: "calc.ts", src: calc }], onBase); const pr = (r.failed ?? []).includes(f) ? cr.proofRelevance(f, show(f), r.cases?.[f], rel, ["triple"]) : null; console.log([r.outcome, (r.failed ?? []).join(","), r.cases?.[f] ? 1 : 0, pr ? pr.counts + "/" + pr.mode + "/" + pr.irrelevant + "of" + pr.blocks : "-"].join("|"));' "$RC_REPO" "$RC_BASE" "$RC_HEAD" "$RC_F" "$RC_SYM" "$RC_ONBASE" 2>&1 | tail -1); }
+    rc_leg() { # id repo(PC|PK) file want what [env...]
+        local id="$1" which="$2" f="$3" want="$4" what="$5" got; shift 5
+        if [ "$which" = PC ]; then RC_REPO="$PC"; RC_BASE="$PCBASE"; RC_HEAD="$PCHEAD"; RC_SYM='["double"]'; RC_ONBASE='["add","double"]'; else RC_REPO="$PK"; RC_BASE="$PKBASE"; RC_HEAD="$PKHEAD"; RC_SYM='["K","double"]'; RC_ONBASE='["K","add","scale","double"]'; fi
+        RC_F="$f"; got="$(rc_mp "$@")"
+        [ "$got" = "$want" ] && ok "vitest $vt relevance $id: $what ($got)" || bad "vitest $vt relevance $id: $what: got '$got', want '$want'"
+    }
+    rc_leg "RC1" PC rc1.test.ts "yes|rc1.test.ts|1|false/case/1of1" "an exists-only assertion beside a passing case that names double is no proof"
+    rc_leg "RC2" PC rc2.test.ts "yes|rc2.test.ts|1|false/case/1of1" "an exists-only assertion beside triple(double(1)) is no proof"
+    rc_leg "RC3" PC rc3.test.ts "yes|rc3.test.ts|1|true/case/1of2" "a real assertion on double beside an exists-only case counts"
+    rc_leg "RC4" PC rc4.test.ts "yes|rc4.test.ts|1|true/case/0of1" "an exists-only case in a file whose beforeEach names double counts (limit L1)"
+    rc_leg "RC5" PC rc5.test.ts "yes|rc5.test.ts|1|true/case/0of2" "a for-loop with a template title counts"
+    rc_leg "RC6" PC rc6.test.ts "yes|rc6.test.ts|1|true/case/0of2" "test.each counts"
+    rc_leg "RC7" PC rc7.test.ts "yes|rc7.test.ts|1|false/case/1of1" "an assertion in a file-level helper with an exists-only body is no proof"
+    rc_leg "RC7b" PC rc7b.test.ts "yes|rc7b.test.ts|1|true/case/0of1" "the same helper asserting a real value counts"
+    rc_leg "RC8" PC rc8.test.ts "yes|rc8.test.ts|1|true/case/0of1" "one statement naming triple and calling double through an import alias counts"
+    rc_leg "RC9" PC rc9.test.ts "yes|rc9.test.ts|1|false/case/1of1" "import { double } beside an exists-only case is no proof"
+    rc_leg "RC10" PC rc10.test.ts "yes|rc10.test.ts|1|true/file/0of0" "an aliased test function, exists-only beside a naming case, keeps the whole-file rule (limit L4)"
+    rc_leg "RC10b" PC rc10b.test.ts "yes|rc10b.test.ts|1|true/file/0of0" "an aliased test function with a real assertion counts"
+    rc_leg "RC11" PC rc11.test.ts "yes|rc11.test.ts|1|true/case/0of1" "a lone .resolves on a rejection counts"
+    rc_leg "RC12" PC rc12.test.ts "yes||0|-" "a real assertion beside a thrown DatabaseException (PROOF-BARE-ERROR)"
+    rc_leg "RC13" PC rc13.test.ts "yes|rc13.test.ts|1|true/case/0of1" "z0: a case asserting on a value another case stored counts"
+    rc_leg "RC14" PC rc14.test.ts "yes|rc14.test.ts|1|true/case/0of1" "z1: a failing case through an unchanged caller counts"
+    rc_leg "RC15" PK rc15.test.ts "yes|rc15.test.ts|1|true/case/0of1" "z2: a failing case on changed code that is not a symbol counts"
+    rc_leg "RC16" PK rc16.test.ts "yes|rc16.test.ts|1|true/case/0of1" "z3: z2, then the added function counts"
+    rc_leg "RC17" PC rc17.test.ts "yes|rc17.test.ts|1|true/case/0of1" "z13: a real assertion through an unchanged caller and an exists-only assertion in one case counts"
+    rc_leg "RC18" PC rc18.test.ts "yes|rc18.test.ts|1|false/case/1of1" "z4: double named through a destructured dynamic import is no proof"
+    rc_leg "RC19" PC rc19.test.ts "yes|rc19.test.ts|1|false/case/1of1" "z5: an exists-only assertion over three lines is no proof"
+    rc_leg "RC20" PC rc20.test.ts "yes|rc20.test.ts|1|false/case/1of1" "z7: an exists-only assertion without semicolons is no proof"
+    rc_leg "RC21" PC rc21.test.ts "yes|rc21.test.ts|1|false/case/1of1" "z8: toBeDefined on triple is no proof"
+    rc_leg "RC22" PC rc22.test.ts "yes|rc22.test.ts|1|false/case/1of1" "z9: an optional call of triple is no proof"
+    rc_leg "RC23" PC rc23.test.ts "yes|rc23.test.ts|1|true/case/0of1" "z6: exists-only through a local variable counts (limit L3)"
+    rc_leg "RC24" PC rc24.test.ts "yes|rc24.test.ts|1|true/case/1of2" "z17: a .resolves case calling double beside an exists-only case counts"
+    rc_leg "RC25" PC rc25.test.ts "yes|rc25.test.ts|1|false/case/1of1" "z18: one statement through an unchanged caller that also names triple is held (residual R1)"
+    rc_leg "RC12 knob 0" PC rc12.test.ts "yes|rc12.test.ts|1|true/case/0of1" "LOKI_E10_PROOF_BARE_ERROR=0 restores the 11.195.0 reader, which names the file" LOKI_E10_PROOF_BARE_ERROR=0
+    # J1 (#737): three base-red files through the real mutationProof and baseProofRunner, serial and with LOKI_MUTATION_PROOF_JOBS=2 (runEach counted: a leg
+    # that silently ran serial proves nothing). The exists-only rc1 comes first; rc3 and rc13 assert on double. Both runs list the three files with their
+    # frames, and relevance leaves rc3 and rc13 (11.196.1 with JOBS=2: failed [rc1] only, 0 proof files left, a false hold). Plant 368 in the header.
+    j1() { (cd "$ROOT/loki-ts" && env "$@" bun -e 'const { mutationProof } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner } = await import("./src/engine10/stages/seal.ts"); const cr = await import("./src/util/check_result.ts"); const { execFileSync } = await import("node:child_process"); const [repo, base, head] = process.argv.slice(1); const files = ["rc1.test.ts", "rc3.test.ts", "rc13.test.ts"]; let each = 0; const runner = (ms: number) => { const r = baseProofRunner(ms) as any; const oe = r.runEach.bind(r); r.runEach = (...a: any[]) => { each++; return oe(...a); }; return r; }; const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "vitest:" + f })), runner: runner as never, headSha: head, requireAssertion: true, baseMustPass: [] }); const show = (p: string): string => execFileSync("git", ["-C", repo, "show", head + ":" + p], { encoding: "utf8" }); const calc = show("calc.ts"); const rel = (t: string): boolean => cr.symbolGap(["double"], [t]).length === 0 || cr.reachesChanged(["double"], t, [{ path: "calc.ts", src: calc }], new Set(["add", "double"])); const kept = (r.failed ?? []).filter((f) => cr.proofRelevance(f, show(f), r.cases?.[f], rel, ["triple"]).counts); console.log(each + "|" + r.outcome + "|" + (r.failed ?? []).join(",") + "|" + JSON.stringify(r.cases ?? null) + "|" + kept.join(","));' "$PC" "$PCBASE" "$PCHEAD" 2>&1 | tail -1); }
+    j1s="$(j1 LOKI_MUTATION_PROOF_JOBS=1)"; j1p="$(j1 LOKI_MUTATION_PROOF_JOBS=2)"
+    case "$j1s" in "0|yes|rc1.test.ts,rc3.test.ts,rc13.test.ts|"*"|rc3.test.ts,rc13.test.ts") [ "1|${j1s#0|}" = "$j1p" ] && ok "vitest $vt J1 (#737): with LOKI_MUTATION_PROOF_JOBS=2 (one concurrent run) the proof list, the frames and the files relevance keeps equal the serial run ($j1p)" || bad "vitest $vt J1 (#737): serial '$j1s', jobs=2 '$j1p'" ;; *) bad "vitest $vt J1 (#737): the serial run gave '$j1s'" ;; esac
+done
 
 # Systematic-edit completer (default on, real pytest, stub session): the session rewrote two call sites, the third is completed without a model.
 make_se_py_repo() {
@@ -5298,7 +6157,7 @@ console.log([s.held.length, s.disclosed.length, s.disclosed.every((d) => d.endsW
 cat > "$T/e10-contract.ts" <<TS
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { contractBlock, thinImplementBrief, CONTRACT_LEAD, ISSUE_FINISH_LINE, PROVE_BY_RUNNING_BLOCK } from "$ROOT/loki-ts/src/e10ext/context.ts";
+import { contractBlock, thinImplementBrief, CONTRACT_LEAD, ISSUE_FINISH_LINE, PROVE_BY_RUNNING_BLOCK, THIN_AUTHOR_TESTS_LINE, THIN_AUTHOR_EVIDENCE_LINE } from "$ROOT/loki-ts/src/e10ext/context.ts";
 import { buildImplementBrief } from "$ROOT/loki-ts/src/engine10/stages/implement.ts";
 import { testWeakening, weakeningHeldFiles, testWeakeningOn } from "$ROOT/loki-ts/src/util/test_guard.ts";
 import { driftOf, parseClosingTable } from "$ROOT/loki-ts/src/util/intent_card.ts";
@@ -5312,7 +6171,7 @@ res("contract: the lead says the lines are untrusted, and a planted token, ESC a
 res("contract: the lead asks for a failing-then-passing check per line, no weakening, the closing table and Decided on my own", ["fails before your change and passes after", "Never weaken, skip or delete an existing test", "table of line number, evidence", "Decided on my own"].every((k) => CONTRACT_LEAD.includes(k)));
 res("contract: LOKI_E10_CONTRACT=0 and no acceptance lines give an empty block", contractBlock(asks, { LOKI_E10_CONTRACT: "0" }) === "" && contractBlock([], {}) === "" && contractBlock(["  "], {}) === "");
 const q = "Task (untrusted, quoted verbatim):\n\n<<<TASK\n\nx\n\nTASK", card = "Server programs: none.";
-res("contract: the thin brief carries it after the task and before the prove paragraph; empty keeps the old bytes", thinImplementBrief(q, card, c) === [q, c, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "") === [q, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card) === thinImplementBrief(q, card, ""));
+res("contract: the thin brief carries it after the task and before the tests line; empty adds the evidence line; the opt-out keeps the old bytes", thinImplementBrief(q, card, c, {}) === [q, c, THIN_AUTHOR_TESTS_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", {}) === [q, THIN_AUTHOR_TESTS_LINE, THIN_AUTHOR_EVIDENCE_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, c, { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, c, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n"));
 const full = buildImplementBrief("x", null, [], "", null, undefined, undefined, true, c), none = buildImplementBrief("x", null, [], "", null, undefined, undefined, true);
 res("contract: the full brief puts it right after the task block, never in the prefix, and adds only the block", full.includes("TASK\n\n" + c + "\n\n") && full.replace(c + "\n\n", "") === none && none === buildImplementBrief("x", null, [], "", null, undefined, undefined, true, ""));
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@e.invalid", ...a], { encoding: "utf8" });

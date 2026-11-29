@@ -21,7 +21,7 @@ import { UNITTEST_DISCOVER_ARGS } from "./python_build_check.ts";
 import { safeGit, safeGitSpawn, tokenFreeEnv } from "./safe_git.ts";
 import { redactSecrets, UNSAFE_TERMINAL_CHARS_RE } from "./redact.ts";
 import { clauseGapOf, extractClauses, weakAssertionNote } from "./spec_file.ts";
-import { langOf, symbolSpans } from "./context_pack.ts";
+import { langOf, maskCode, symbolSpans } from "./context_pack.ts";
 import { escapeRegex } from "./regex_escape.ts";
 
 /** FC-69: the ONE child env for every harness-run test or verify command. A user's FORCE_COLOR=3 makes node:test, pytest, jest and
@@ -2050,7 +2050,7 @@ export function assertsResult(src: string, output: string, rep: ReportedErrors):
   });
 }
 const MISSING_API = /^(?:Import|ModuleNotFound|Attribute|Name|UnboundLocal|Syntax|Indentation)Error\b|^TypeError: .*(?:unexpected keyword argument|positional argument|required (?:positional|keyword-only) argument|is not callable|takes no arguments)/; // a call the base cannot make, even when the issue quotes it
-/** True only when a red test file failed on assertions: every reported failure is an assertion, and none is an import, collection, attribute, type or reference error (a test that calls code the base lacks fails that way for ANY change, so it proves nothing about the fix). Only pytest and vitest output is read; every other runner is false (fail-closed: the run reads PARTIAL).
+/** True only when a red test file failed on assertions: every reported failure is an assertion (vitest also counts a file whose failing cases are assertions beside absent-value errors, see PROOF-PER-CASE), and none is an import, collection, attribute, type or reference error (a test that calls code the base lacks fails that way for ANY change, so it proves nothing about the fix). Only pytest and vitest output is read; every other runner is false (fail-closed: the run reads PARTIAL).
  *  `reported` (pytest; reportedErrors of the issue) and `src` (the test file): a failure that is not an assertion still counts when its exception type and message are exactly an error the issue shows as observed, the failed test asserts a result (assertsResult) (more-itertools#1277: the issue quotes "RuntimeError: input already opened" and the base raises exactly that), every other failure is an assertion or a reported error, and none is a missing-API error. An exception the issue does not report stays not-proof. */
 export function assertionFailure(runner: string, output: string, reported: ReportedErrors = { observed: [], wanted: [] }, src = ""): boolean {
   const out = stripAnsi(output);
@@ -2069,7 +2069,7 @@ export function assertionFailure(runner: string, output: string, reported: Repor
     const types = [...out.matchAll(/^E\s+((?:[A-Za-z_]\w*\.)*([A-Z]\w*))(?::|\s*$)/gm)].map((m) => m[2]!), ot = new Set(oTypes); // REPORTED-KIND: by type alone, the qualified name's last segment
     return types.some((t) => ot.has(t)) && types.every((t) => ot.has(t) || t === "AssertionError") && !types.some((t) => MISSING_API.test(`${t}: `)) && !kinds.some((k) => MISSING_API.test(k) || MISSING_API.test(k.replace(/^(?:[a-z_]\w*\.)+/, "")));
   }
-  if (runner === "vitest") return vitestErrorsAreAssertion(out);
+  if (runner === "vitest") { const c = proofPerCaseOn() ? vitestCases(out) : null, bare = proofBareErrorOn() && (c?.some((x) => x.bare) ?? false); return (vitestErrorsAreAssertion(out) && !bare) || (c !== null && casesRedByAssertion(c.map((x) => x.cls))); } // PROOF-BARE-ERROR: a failure block with no error-kind line disqualifies the file when the section parses
   if (runner === "go") return goAssertionFailure(out) || (reportedKindOn() && goReportedPanic(out, reported.panics ?? []));
   if ((runner === "node" || runner === "jest" || runner === "mocha") && assertJsOn()) return jsAssertionFailure(out);
   if (runner === "unittest" && assertUnittestOn()) return unittestAssertionFailure(out);
@@ -2108,6 +2108,156 @@ export function jsAssertionFailure(out: string): boolean { const t = stripAnsi(o
 export const pytestKindsAreAssertion = (kinds: string[]): boolean => kinds.some((k) => /^(?:assert\b|AssertionError\b)/.test(k)) && !kinds.some((k) => /^(?:Import|ModuleNotFound|Attribute|Name|UnboundLocal|Type|Syntax|Indentation)Error\b/.test(k));
 /** The one vitest red-by-assertion rule (assertionFailure per file, features/exec_spec.ts per case): every reported error is an AssertionError. */
 export const vitestErrorsAreAssertion = (text: string): boolean => { const e = [...stripAnsi(text).matchAll(/^\s*((?:[A-Za-z]*Error))(?:\s*\[[^\]]*\])?:/gm)].map((m) => m[1]!); return e.length > 0 && e.every((k) => k === "AssertionError"); };
+/** PROOF-PER-CASE (LOKI_E10_PROOF_PER_CASE, default on, =0 opts out): the unit of a fail-then-pass proof is the failing test CASE, not the file. A red file counts as red by
+ *  assertion when at least one failing case fails by assertion alone and every other failing case fails with the runtime's own absent-value error (a call or read of
+ *  something the base lacks). Any other kind of error, an error with a cause, and any failure outside a case (suite load, unhandled error, logged error) still
+ *  disqualifies the file. FireLater#79: one sibling "is not a function" case took the proof from every assertion case in the file. */
+export const proofPerCaseOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_PROOF_PER_CASE"] ?? "").trim());
+export type CaseClass = "assert" | "missing" | "other";
+/** Runner-agnostic: at least one case fails by assertion and no case fails for any other reason than an absent value. */
+export const casesRedByAssertion = (cases: readonly CaseClass[]): boolean => cases.length > 0 && !cases.includes("other") && cases.includes("assert");
+const VT_KIND = /^\s*((?:[A-Za-z]*Error))(?:\s*\[[^\]]*\])?:.*$/gm;
+const VT_ABSENT = /^\s*TypeError: .*(?:\bis not a function\b|\bCannot read properties of undefined\b)/; // the two shapes measured on FireLater#79 (loki-2, loki-3); every other TypeError ("fetch failed", "Invalid URL") stays "other"
+/** PROOF-BARE-ERROR (LOKI_E10_PROOF_BARE_ERROR, default on, =0 opts out; #735): a vitest failure block with no error-kind line at all (a thrown DatabaseException, HTTP404Error or a bare string, printed
+ *  "Unknown Error: boom") disqualifies the file when the "Failed Tests" section parses, as a sibling named DatabaseError already does. The old whole-file reader only sees names matching [A-Za-z]*Error, so it read
+ *  an assertion case beside such a block as red by assertion. =0 restores the 11.195.0 reader exactly; LOKI_E10_PROOF_PER_CASE=0 still restores 11.194.0. */
+export const proofBareErrorOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_PROOF_BARE_ERROR"] ?? "").trim());
+/** RELEVANCE-PER-CASE (LOKI_E10_RELEVANCE_PER_CASE, default on, =0 opts out; #734): a base-red, head-green vitest file leaves the fail-then-pass proof only when EVERY case that failed on the base by assertion is
+ *  shown to be about something the change invented: its case text neither names nor reaches a changed symbol, and its failing statement names a symbol the change invented. Any case that cannot be read, or fails either
+ *  test, keeps the whole-file rule for the file, so the rule only removes a file (it can never make a run VERIFIED that the whole-file rule does not). =0 restores the 11.195.0 relevance exactly. */
+export const relevancePerCaseOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_RELEVANCE_PER_CASE"] ?? "").trim());
+export interface VitestCase { cls: CaseClass; asserted: boolean; bare: boolean; frames: { path: string; line: number }[] }
+/** vitest's default reporter, engine stream order (stdout then stderr): one record per failure block of the "Failed Tests" section, or null when the output is not that shape. asserted: a FAIL block whose error-kind lines are all AssertionError (with or without "Caused by:"); bare: no error-kind line at all; frames: its stack-frame lines. */
+export function vitestCases(text: string): VitestCase[] | null {
+  const lines = stripAnsi(text).split("\n"), at = lines.findIndex((l) => /^\s*\u23af+\s*Failed Tests \d+\s*\u23af+\s*$/.test(l));
+  if (at < 0) return null;
+  if (lines.some((l) => /^\s*\u23af+\s*(?:Failed Suites|Unhandled (?:Errors?|Rejections?)|Uncaught Exception)\b/.test(l))) return null;
+  if (lines.slice(0, at).join("\n").match(VT_KIND)) return null;
+  const blocks: string[][] = [[]];
+  for (const l of lines.slice(at + 1)) { if (/^\s*\u23af+\[\d+\/\d+\]\u23af+\s*$/.test(l)) blocks.push([]); else blocks[blocks.length - 1]!.push(l); }
+  const tail = blocks.pop()!; if (tail.join("\n").match(VT_KIND)) return null;
+  return blocks.map((b) => {
+    const first = b.find((l) => l.trim() !== "") ?? "", k = b.join("\n").match(VT_KIND) ?? [], fail = /^\s*FAIL\s/.test(first), allAssert = k.every((l) => /^\s*AssertionError:/.test(l));
+    const cls: CaseClass = !fail || k.length === 0 || b.some((l) => /^\s*Caused by:/.test(l)) ? "other" : allAssert ? "assert" : k.every((l) => VT_ABSENT.test(l)) ? "missing" : "other";
+    const frames = b.flatMap((l) => { const f = /^\s*\u276f\s+(?:\S.*\s)?(\S+?):(\d+):\d+\s*$/.exec(l); return f ? [{ path: f[1]!, line: Number(f[2]) }] : []; });
+    return { cls, asserted: fail && k.length > 0 && allAssert, bare: k.length === 0, frames };
+  });
+}
+export const vitestCaseClasses = (text: string): CaseClass[] | null => vitestCases(text)?.map((c) => c.cls) ?? null;
+const samePath = (a: string, b: string): boolean => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`); // a frame's path is relative to the package dir; the repo path may carry the package prefix
+/** The stack-frame line numbers inside `relPath` of every base failure block that failed by assertion, one array per block; null when the runner is not vitest, the output does not parse, there is no such block, or one has no frame in the file (a verdict input: seal.ts proofRelevance). */
+export function baseAssertFrames(runner: string, output: string, relPath: string): number[][] | null {
+  if (runner !== "vitest") return null;
+  const c = vitestCases(output); if (!c) return null;
+  const a = c.filter((x) => x.asserted); if (a.length === 0) return null;
+  const out = a.map((x) => x.frames.filter((f) => samePath(f.path, relPath)).map((f) => f.line));
+  return out.some((l) => l.length === 0) ? null : out;
+}
+const CASE_CHAIN = new Set(["only", "skip", "todo", "each", "for", "concurrent", "sequential", "fails", "runIf", "skipIf"]); // test.extend is NOT a case: it returns a test function
+interface CaseSpan { start: number; end: number; l0: number; l1: number }
+const bracketsBalance = (m: string): boolean => { let d = 0; for (const ch of m) { if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") { d--; if (d < 0) return false; } } return d === 0; };
+/** The recognized test cases of a JS/TS source (outermost it/test calls, member chain from CASE_CHAIN only), on the offset-preserving masked source `m`; null when the source does not split cleanly.
+ *  #736: line numbers come from one index of the source's newline offsets (a binary search per case), not a rescan of the source from offset 0 per case. */
+function caseSpans(src: string, m: string): CaseSpan[] | null {
+  const spans: CaseSpan[] = [], re = /(?<![\w$.])(?:it|test)\b((?:\s*\.\s*[A-Za-z]+)*)\s*(?=[(`])/g;
+  if (!bracketsBalance(m)) return null; // the masker does not know regex literals, so one holding a quote or a bracket lands here
+  const nl: number[] = []; for (let k = src.indexOf("\n"); k >= 0; k = src.indexOf("\n", k + 1)) nl.push(k);
+  const lineOf = (off: number): number => { let lo = 0, hi = nl.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (nl[mid]! < off) lo = mid + 1; else hi = mid; } return lo + 1; };
+  for (let x = re.exec(m); x; x = re.exec(m)) {
+    if (!(x[1] ?? "").split(".").map((s) => s.trim()).filter(Boolean).every((c) => CASE_CHAIN.has(c))) continue;
+    let i = x.index + x[0].length, calls = 0;
+    for (;;) {
+      while (i < m.length && /\s/.test(m[i]!)) i++;
+      if (m[i] === "`") { const j = m.indexOf("`", i + 1); if (j < 0) return null; i = j + 1; calls++; continue; }
+      if (m[i] !== "(") break;
+      let depth = 0, j = i; for (; j < m.length; j++) { const ch = m[j]!; if (ch === "(" || ch === "[" || ch === "{") depth++; else if (ch === ")" || ch === "]" || ch === "}") { depth--; if (depth === 0) break; } }
+      if (j >= m.length) return null; i = j + 1; calls++;
+    }
+    if (calls === 0 || (spans.length > 0 && x.index < spans[spans.length - 1]!.end)) continue;
+    spans.push({ start: x.index, end: i, l0: lineOf(x.index), l1: lineOf(i - 1) }); re.lastIndex = i;
+  }
+  return spans;
+}
+/** #736 ONE PREPARATION PER FILE: the masked source, its lines, the source lines and the recognized cases, computed once per file and read by every failing block (before, each block masked and split the
+ *  whole file again: about 7x per doubling, 10 s at 400 failing cases). null: not JS/TS, or the source does not split cleanly. */
+interface CasePrep { src: string; masked: string; maskedLines: string[]; srcLines: string[]; spans: CaseSpan[] }
+function casePrep(path: string, src: string): CasePrep | null {
+  if (langOf(path) !== "ts") return null;
+  const masked = maskCode(src, "ts"), spans = caseSpans(src, masked); if (!spans) return null;
+  return { src, masked, maskedLines: masked.split("\n"), srcLines: src.split("\n"), spans };
+}
+/** The first span whose last line is at or after `l` (spans are in source order and do not overlap, so l0 and l1 both only grow); the spans holding `l` start there. */
+const firstFrom = (spans: readonly CaseSpan[], l: number): number => { let lo = 0, hi = spans.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (spans[mid]!.l1 < l) lo = mid + 1; else hi = mid; } return lo; };
+/** The indexes (ascending) of the recognized cases that hold one of `lines`. */
+function ownCases(p: CasePrep, lines: readonly number[]): number[] {
+  const own = new Set<number>();
+  for (const l of lines) for (let k = firstFrom(p.spans, l); k < p.spans.length && p.spans[k]!.l0 <= l; k++) own.add(k);
+  return [...own].sort((a, b) => a - b);
+}
+/** Each span's text with every character but a newline blanked, in one pass over the spans (in source order). */
+const blankSpans = (s: string, spans: readonly CaseSpan[]): string => { const parts: string[] = []; let k = 0; for (const x of spans) { parts.push(s.slice(k, x.start), s.slice(x.start, x.end).replace(/[^\n]/g, " ")); k = x.end; } parts.push(s.slice(k)); return parts.join(""); };
+const QSTR = `(?:"[^"\\n]*"|'[^'\\n]*')`;
+const IMPORT_DECL = new RegExp(`^[ \\t]*import\\b(?:\\s+type\\b)?\\s*(?:[\\w$*{},\\s]+?\\bfrom\\s*)?${QSTR}[ \\t]*;?`, "gm");
+const REQUIRE_DECL = new RegExp(`^[ \\t]*(?:export\\s+)?(?:const|let|var)\\s+(?:\\{[^}=]*\\}|[\\w$]+)\\s*=\\s*(?:await\\s+)?(?:require|import)\\s*\\(\\s*${QSTR}\\s*\\)[ \\t]*;?`, "gm");
+/** Every import declaration (and every `const x = require("m")` / `await import("m")` declaration) reduced to its module string, so a binding name is not a mention; an aliased binding contributes its original name when the rest of the text uses the alias.
+ *  `m` is the masked text of `src`: the caller passes the file's one mask with the same cases blanked (masking and blanking commute on whole cases; unit cell T16), so the file is masked once. */
+function reduceImports(src: string, m: string): string {
+  const cuts: [number, number][] = [], alias: [string, string][] = [];
+  for (const re of [IMPORT_DECL, REQUIRE_DECL]) {
+    re.lastIndex = 0;
+    for (let x = re.exec(m); x; x = re.exec(m)) {
+      cuts.push([x.index, x.index + x[0].length]);
+      for (const a of src.slice(x.index, x.index + x[0].length).matchAll(re === IMPORT_DECL ? /([\w$]+)\s+as\s+([\w$]+)/g : /([\w$]+)\s*:\s*([\w$]+)/g)) if (a[1] !== "*") alias.push([a[1]!, a[2]!]);
+    }
+  }
+  let out = src;
+  for (const [a, b] of cuts.sort((p, q) => q[0] - p[0])) { const st = out.slice(a, b), q = new RegExp(`${QSTR}[\\s);]*$`).exec(st)!; out = out.slice(0, a) + st.slice(0, q.index).replace(/[^\n]/g, " ") + st.slice(q.index) + out.slice(b); }
+  const used = identifierSet(out);
+  return out + alias.filter(([, l]) => used.has(l)).map(([o]) => `\n${o};`).join("");
+}
+/** The smallest run of whole lines around `line`, inside [lo, hi], whose brackets balance on the masked source: "a-b", or "" when none does. */
+function statementRange(masked: string[], line: number, lo: number, hi: number): string {
+  let a = line, b = line;
+  for (let guard = 0; guard < 400; guard++) {
+    let d = 0, neg = false; for (const ch of masked.slice(a - 1, b).join("\n")) { if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") { d--; if (d < 0) { neg = true; break; } } }
+    if (!neg && d === 0) return `${a}-${b}`;
+    if (neg) { if (a <= lo) return ""; a--; } else { if (b >= hi) return ""; b++; }
+  }
+  return "";
+}
+/** The case text for a set of own cases: the file with every OTHER recognized case blanked and its imports reduced. */
+function fullText(p: CasePrep, own: readonly number[]): string {
+  const ownSet = new Set(own), others = p.spans.filter((_, k) => !ownSet.has(k));
+  return reduceImports(blankSpans(p.src, others), blankSpans(p.masked, others));
+}
+/** The failing statements: the smallest balanced whole-line run around each frame line inside the first own case that holds it. */
+function stmtText(p: CasePrep, lines: readonly number[]): string {
+  return lines.flatMap((l) => { const k = firstFrom(p.spans, l), o = p.spans[k]; if (!o || o.l0 > l) return []; const r = statementRange(p.maskedLines, l, o.l0, o.l1); if (r === "") return []; const [a, b] = r.split("-").map(Number) as [number, number]; return [p.srcLines.slice(a - 1, b).join("\n")]; }).join("\n");
+}
+/** The text a failing case runs against: the file with every OTHER recognized case blanked and every import reduced to its module string (hooks, helpers and module-level code stay), and the failing statements (full = text, stmt = the smallest balanced whole-line run around each frame line inside its own case). null: not JS/TS, the source does not split cleanly, or no recognized case holds one of `lines`. */
+export function caseText(path: string, src: string, lines: readonly number[]): { full: string; stmt: string } | null {
+  const p = casePrep(path, src); if (!p) return null;
+  const own = ownCases(p, lines); if (own.length === 0) return null;
+  return { full: fullText(p, own), stmt: stmtText(p, lines) };
+}
+export type RelevanceMode = "off" | "file" | "case";
+/** Whether a base-red, head-green test file still counts as the fail-then-pass proof (pure; seal.ts failThenPass, the unit cells). `rel` is today's whole-file test (symbolGap or reach) and runs first, so this can only remove a
+ *  file. `frames` (baseAssertFrames, via the base runner) places each base assertion failure in a case; `invented` is the changed symbols the base lacks and the task does not name. A file is removed only when every such case is
+ *  irrelevant: its case text fails `rel` and its failing statement names an invented symbol. Anything unreadable keeps the file (mode "file").
+ *  #736: the file is prepared once, and the case text and `rel` run once per distinct set of own cases (blocks in one case share both); per block only its failing statement is read. Same answers. */
+export function proofRelevance(path: string, src: string, frames: number[][] | null | undefined, rel: (t: string) => boolean, invented: readonly string[], env: NodeJS.ProcessEnv = process.env): { counts: boolean; whole: boolean; mode: RelevanceMode; blocks: number; irrelevant: number } {
+  const whole = rel(src);
+  if (!whole) return { counts: false, whole, mode: "file", blocks: 0, irrelevant: 0 };
+  if (!relevancePerCaseOn(env)) return { counts: true, whole, mode: "off", blocks: 0, irrelevant: 0 };
+  if (!frames || frames.length === 0) return { counts: true, whole, mode: "file", blocks: 0, irrelevant: 0 };
+  const p = casePrep(path, src), owns = p ? frames.map((l) => ownCases(p, l)) : [];
+  if (!p || owns.some((o) => o.length === 0)) return { counts: true, whole, mode: "file", blocks: 0, irrelevant: 0 };
+  const relOf = new Map<string, boolean>();
+  const irrelevant = frames.filter((l, k) => { const key = owns[k]!.join(","); let r = relOf.get(key); if (r === undefined) { r = rel(fullText(p, owns[k]!)); relOf.set(key, r); } if (r) return false; const ids = identifierSet(stmtText(p, l)); return invented.some((s) => ids.has(s)); }).length;
+  return { counts: irrelevant < frames.length, whole, mode: "case", blocks: frames.length, irrelevant };
+}
+export const relevantProof = (...a: Parameters<typeof proofRelevance>): boolean => proofRelevance(...a).counts;
+export const vitestCasesRedByAssertion = (text: string): boolean => { const c = vitestCaseClasses(text); return c !== null && casesRedByAssertion(c); };
 /** TEN-SPEED-18: LOKI_E10_VERIFY_JOBS, an integer 1..8; unset, invalid or below 1 means 1. */
 export const verifyJobs = (): number => { const n = Number.parseInt(process.env["LOKI_E10_VERIFY_JOBS"] ?? "", 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, 8) : 1; };
 /** TEN-SPEED-19: map items through an async fn with at most `jobs` in flight; results keep input order. */
