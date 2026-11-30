@@ -71,8 +71,8 @@ if [ -f "$_LOKI_SCRIPT_DIR/lib/lock.sh" ]; then
     source "$_LOKI_SCRIPT_DIR/lib/lock.sh"
 fi
 
-# Default per-run spend cap (single source: default_max_cost_usd in loki-ts/data/model-pricing.json,
-# also read by loki-ts/src/e10ext/budget_cap.ts and autonomy/run.sh). Prints a plain number; 100 only if the file is unreadable.
+# The legacy loop's default per-run spend cap (single source: default_max_cost_usd in loki-ts/data/model-pricing.json,
+# also read by autonomy/run.sh; the Loki 10 engine sets no default cap, loki-ts/src/e10ext/budget_cap.ts). Prints a plain number; 100 only if the file is unreadable.
 loki_budget_default_usd() {
     local f="${1:-$_LOKI_SCRIPT_DIR/../loki-ts/data/model-pricing.json}" v=""
     if [ -e "$f" ]; then
@@ -1927,7 +1927,7 @@ show_help_all() {
     echo "  --spec FILE      Run against an edited spec (written by 'loki plan <task> --spec'; see also --spec-first)"
     echo "  --fresh-prd      Regenerate the PRD from the codebase (no-PRD runs; ignores the reusable generated PRD)"
     echo "  --compliance PRESET  Enable compliance mode (default|healthcare|fintech|government)"
-    echo "  --budget USD     Per-run cost cap in USD (default $(loki_budget_default_usd); auto-pause when exceeded; see docs/cost-controls.md)"
+    echo "  --budget USD     Per-run cost cap in USD (default: none, the run stops when done or making no progress; --engine legacy defaults to $(loki_budget_default_usd) and auto-pauses; see docs/cost-controls.md)"
     echo "  --bmad-project PATH  Use BMAD Method project artifacts as input"
     echo "  --openspec PATH      Use OpenSpec change directory as input"
     echo "  --config PATH    Load settings from a config file (.yaml/.json/.env). Alias: --env-file, --vars"
@@ -2921,9 +2921,9 @@ cmd_start() {
                 echo "                        (ignores the reusable generated PRD; aliases: --regen-prd,"
                 echo "                        --regenerate-prd, --regen, or LOKI_PRD_REGEN=1)"
                 echo "  --compliance PRESET   Enable compliance mode (default|healthcare|fintech|government)"
-                echo "  --budget USD          Per-run cost cap (default $(loki_budget_default_usd); auto-pause when exceeded)"
+                echo "  --budget USD          Per-run cost cap (default: none, the run stops when done or making no progress; --engine legacy defaults to $(loki_budget_default_usd) and auto-pauses)"
                 echo "  --cost PROFILE        Opt-in cost profile: lean (LOKI_ROUTER=auto, LOKI_E10_TRIM=1, LOKI_E10_SMALL_NO_RUNNER=1, LOKI_E10_SMALL_MAX_CHARS=1200 unless already set) or off"
-                echo "  --haiku                Opt in to Haiku for implement and fix (LOKI_ROUTER=auto, the --cost lean levers, plus LOKI_COST_FIRST=1). A failed check climbs to Sonnet, then Opus. An explicit LOKI_ROUTER wins. Default is the provider model"
+                echo "  --haiku                Opt in to Haiku for implement and fix (LOKI_ROUTER=auto, the --cost lean levers, plus LOKI_COST_FIRST=1). A failed check climbs to Sonnet, then Opus. An explicit LOKI_ROUTER wins. Without it a Claude run uses Sonnet (--session-model sets another; LOKI_DEFAULT_SESSION_MODEL=provider keeps the Claude CLI default)"
                 echo "  Proof                 Default LOKI_MUTATION_STRICT=1 and LOKI_E10_TRIM=1. A change to code is not VERIFIED when its own tests also pass on the old code. Tool logs are trimmed before the next turn; a command's tail is kept. Opt out: LOKI_MUTATION_STRICT=0, LOKI_E10_TRIM=0"
                 echo "  --bmad-project PATH   Use BMAD Method project artifacts as input"
                 echo "  --openspec PATH       Use OpenSpec change directory as input"
@@ -2977,7 +2977,7 @@ cmd_start() {
                 echo "  LOKI_AUTO_CONFIRM     Set to 'true'/'false' to control prompts (takes precedence over CI)"
                 echo "  CI                    Fallback: auto-confirms when 'true' and LOKI_AUTO_CONFIRM is unset"
                 echo "  LOKI_MAX_ITERATIONS   Max iteration count"
-                echo "  LOKI_BUDGET_LIMIT     Cost cap in USD (default $(loki_budget_default_usd); empty means unlimited)"
+                echo "  LOKI_BUDGET_LIMIT     Cost cap in USD (default: none; --engine legacy defaults to $(loki_budget_default_usd), empty means unlimited)"
                 echo ""
                 echo "Examples:"
                 echo "  loki start                              # Interactive, analyze current dir (no git repo: offline sample)"
@@ -8095,6 +8095,14 @@ cmd_dashboard() {
             cmd_dashboard_start "$@"
             ;;
         stop)
+            # #743: the Control Plane first (its stop is recorded, so nothing automatic brings it back until the next
+            # loki start), then the classic server when its PID file exists. LOKI_CONTROL=0 skips the Control Plane.
+            if [ "${LOKI_CONTROL:-}" != "0" ] && command -v bun >/dev/null 2>&1; then
+                local _cp_cli="$SKILL_DIR/loki-ts/dist/loki.js"
+                [ -f "$_cp_cli" ] || _cp_cli="$SKILL_DIR/loki-ts/src/cli.ts"
+                bun --no-env-file --config=/dev/null "$_cp_cli" control stop </dev/null || true
+                [ -f "$DASHBOARD_PID_FILE" ] || return 0
+            fi
             cmd_dashboard_stop
             ;;
         status)
@@ -8130,7 +8138,7 @@ cmd_dashboard_help() {
     echo ""
     echo "Commands:"
     echo "  start    Open the Control Plane (or start the classic API server with the flags below)"
-    echo "  stop     Stop the dashboard server"
+    echo "  stop     Stop the Control Plane (it stays down until the next loki start) and the classic server"
     echo "  status   Show server status and URL"
     echo "  url      Get the dashboard URL"
     echo "  open     Open dashboard in browser"
@@ -11856,7 +11864,7 @@ cmd_run() {
                 echo "  --no-dashboard     Disable web dashboard"
                 echo "  --sandbox          Run in Docker sandbox (default: off; requires Docker)"
                 echo "  --no-plan          Skip auto-shown PRD analysis at startup"
-                echo "  --budget USD       Per-run cost cap (default $(loki_budget_default_usd))"
+                echo "  --budget USD       Per-run cost cap (default: none; --engine legacy defaults to $(loki_budget_default_usd))"
                 echo "  --brief-text TEXT  (internal) set by 'loki start --brief'; not for direct use"
                 echo ""
                 echo "Progressive Isolation:"
@@ -16701,7 +16709,7 @@ cmd_factory() {
         echo "When the contract cannot be satisfied the run stops with one question (BLOCKED)."
         echo "The summary still prints outcome, receipt, cost and the next command."
         echo ""
-        echo "loki start keeps the provider model. Pass --haiku (or --cost lean) to run implement and"
+        echo "loki start runs Claude on Sonnet by default. Pass --haiku (or --cost lean) to run implement and"
         echo "fix on Haiku (LOKI_ROUTER=auto); a failed check climbs to Sonnet. --max-cost stays the hard cap."
         return 0
     fi
@@ -35799,8 +35807,11 @@ cmd_control() {
             echo "  backfill [DIR]                 Ship DIR/.loki/runs to the control plane"
             echo "  prune --repo OWNER/NAME | --before ISO_DATE [--dry-run] [--db PATH]"
             echo "                                 Delete matching runs, their events and orphaned sources"
-            echo "  stop                           Stop the running control plane"
-            echo "  status [--json]                Show whether the control plane is reachable (--json: one JSON object)"
+            echo "  stop                           Stop the running control plane; it stays down until the next loki start or loki dashboard"
+            echo "  status [--json]                Show whether the control plane is reachable, a stop or a give-up, and recent restarts (--json: one JSON object)"
+            echo ""
+            echo "loki start brings the dashboard up when none is running and restarts it after a crash (5 tries in 10 minutes)."
+            echo "LOKI_CONTROL_AUTOSTART=0 leaves it alone; LOKI_CONTROL_RESTART_MAX=0 never restarts it."
             return 0
             ;;
     esac

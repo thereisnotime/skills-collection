@@ -12,7 +12,7 @@ import { removeRun } from "../db/prune.ts";
 import type { runCheck, spawnStart } from "./spawn.ts";
 import { reconcileDeadRuns } from "./reconcile.ts";
 import { syncLocalRepos, type GhRunner } from "./repos.ts";
-import { registerRoutes } from "./routes/index.ts";
+import { registerRoutes, type ServiceCtl } from "./routes/index.ts";
 import { legacyShim } from "./legacy/shim.ts";
 
 const MAX_BODY = 1_000_000;
@@ -21,7 +21,7 @@ const MAX_BODY = 1_000_000;
 const defaultUiDir = () => [join(import.meta.dir, "../../ui/dist"), join(import.meta.dir, "../ui/dist")].find((d) => existsSync(join(d, "index.html")));
 
 /** dbPath ":memory:" for tests. Migrations run here, so /ready is true as soon as this returns. uiDir overrides the built-UI location. */
-export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: string; token?: string; loopbackOnly?: boolean; repoDir?: string; startBin?: string; spawnImpl?: typeof spawnStart; checkImpl?: typeof runCheck; ghImpl?: GhRunner; /** this server's own install directory (serve.ts passes it): once it is gone the page says so and onInstallGone runs */ installDir?: string; onInstallGone?: () => void }) {
+export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: string; token?: string; loopbackOnly?: boolean; repoDir?: string; startBin?: string; spawnImpl?: typeof spawnStart; checkImpl?: typeof runCheck; ghImpl?: GhRunner; /** this server's own install directory (serve.ts passes it): once it is gone the page says so and onInstallGone runs */ installDir?: string; onInstallGone?: () => void; /** #743: the wrapper that keeps this server up, and how the server exits for a restart or a stop (serve.ts passes the real one, tests a recorder) */ service?: ServiceCtl }) {
   const uiDir = opts.uiDir ?? defaultUiDir();
   const { db, sqlite } = openDb(opts.dbPath);
   cleanupLeakedFixtures(sqlite);
@@ -45,7 +45,8 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
   const readInstalled = (): string => { for (const f of [process.env.LOKI_VERSION_FILE, join(import.meta.dir, "../../../../VERSION")]) { try { if (f) return readFileSync(f, "utf8").trim() || "unknown"; } catch { /* next */ } } return "unknown"; };
   const startVersion = process.env.LOKI_CONTROL_VERSION || readInstalled();
   // ui: whether the dashboard page this server answers "/" with is on disk now (false once the install it was started from was removed).
-  app.get("/health", (c) => c.json({ service: "loki-control", pid: process.pid, install_path: import.meta.dir, version: startVersion, installed_version: readInstalled(), ui: !!uiDir && existsSync(join(uiDir, "index.html")) }));
+  // keeper_pid: the `loki control serve` wrapper that owns this server (null when not started by loki); a stop checks it equals the recorded PID.
+  app.get("/health", (c) => c.json({ service: "loki-control", pid: process.pid, install_path: import.meta.dir, version: startVersion, installed_version: readInstalled(), ui: !!uiDir && existsSync(join(uiDir, "index.html")), keeper_pid: opts.service?.keeperPid ?? null, supervised: typeof opts.service?.keeperPid === "number" }));
   app.get("/ready", (c) => {
     try { sqlite.query("select 1").get(); } catch { ready = false; }
     return ready ? c.json({ ready: true }) : c.json({ ready: false }, 503);
@@ -66,7 +67,7 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
   });
   const detail = (c: { json: (b: unknown, s?: 404) => Response }, source: string, run: string) => {
     const d = runDetail(db, source, run);
-    return d ? c.json(d) : c.json({ error: "run not found" }, 404);
+    return d ? c.json(d) : c.json({ error: "run not found", code: "run_not_found" }, 404); // code: the UI names what is missing, never "older version"
   };
   app.get("/v1/runs/:source/:run", (c) => detail(c, c.req.param("source"), c.req.param("run")));
   // BLOCKED answer: only for a run blocked on a question; JSON content type required (blocks cross-site form posts).
@@ -75,12 +76,14 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     if (!(c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json")) return c.json({ error: "content-type must be application/json" }, 400);
     const text = await c.req.text();
     if (text.length > 20_000) return c.json({ error: "body too large" }, 413);
-    let body: { answer?: unknown } | null;
-    try { body = JSON.parse(text) as { answer?: unknown } | null; } catch { return c.json({ error: "invalid JSON" }, 400); }
+    let body: { answer?: unknown; decide?: unknown } | null;
+    try { body = JSON.parse(text) as { answer?: unknown; decide?: unknown } | null; } catch { return c.json({ error: "invalid JSON" }, 400); }
     const d = runDetail(db, source, run);
-    if (!d) return c.json({ error: "run not found" }, 404);
+    if (!d) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     if (!d.blocked_question) return c.json({ error: "run is not blocked on a question" }, 409);
-    const r = writeAnswer(answerDir, source, run, body?.answer);
+    const decide = body?.decide === true; // #746 Let Loki decide: a structured flag, never answer text
+    if (decide && d.question?.decidable === false) return c.json({ error: "Loki will not decide this one by itself; please answer it" }, 409);
+    const r = writeAnswer(answerDir, source, run, body?.answer, decide);
     return c.json(r.body, r.status);
   });
   // Machine-touching actions exist ONLY on a loopback-bound server (otherwise they are never registered: 404).
@@ -110,13 +113,13 @@ export function createApp(opts: { dbPath: string; uiDir?: string; answerDir?: st
     }
     const source = c.req.param("source"), run = c.req.param("run");
     const r = removeRun(sqlite, source, run);
-    if (!r) return c.json({ error: "run not found" }, 404);
+    if (!r) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     const left = (sqlite.query("select count(*) n from runs").get() as { n: number }).n;
     return c.json({ ok: true, removed: r, remaining_runs: left });
   });
   // Local discovery fills local_repos (never /v1/ingest). GET /v1/repos (names only, loopback guard) is mounted by routes/index.ts.
   syncLocalRepos(db, repoDir);
-  registerRoutes({ app, act, db, repoDir, token: opts.token, peerIsLoopback, local, startBin: opts.startBin, spawnImpl: opts.spawnImpl, checkImpl: opts.checkImpl, ghImpl: opts.ghImpl, answerDir });
+  registerRoutes({ app, act, db, repoDir, token: opts.token, peerIsLoopback, local, startBin: opts.startBin, spawnImpl: opts.spawnImpl, checkImpl: opts.checkImpl, ghImpl: opts.ghImpl, answerDir, service: opts.service, versions: () => ({ version: startVersion, installed_version: readInstalled() }) });
   // :id is `source:run` (run ids never contain a colon)
   app.get("/v1/runs/:id", (c) => {
     const id = c.req.param("id");

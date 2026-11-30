@@ -15,9 +15,27 @@
  */
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const AIDetector = require('./patterns.js');
 
 let failed = 0;
+
+// Snapshots of the whole detector result for the #351 and #481 corpora,
+// in detector/fixtures/differential-snapshots.json (see
+// detector/fixtures/snapshots.js). They replace comparing with
+// origin/main, so the coverage does not depend on git history and runs in
+// shallow CI clones too. scripts/regenerate-detector-snapshots.js rewrites
+// the file; doing so is a deliberate change that the PR must explain, and
+// it is refused under CI.
+const { createSnapshotChecker } = require('./fixtures/snapshots.js');
+const SNAPSHOT_PATH = path.join(__dirname, 'fixtures', 'differential-snapshots.json');
+const snapshotChecker = createSnapshotChecker(SNAPSHOT_PATH, process.env);
+if (snapshotChecker.refusedUnderCi) {
+  console.log('    REGENERATE_DETECTOR_SNAPSHOTS is set under CI: refused; checking the committed snapshots instead');
+}
+const checkSnapshot = (...args) => snapshotChecker.check(...args);
+const SNAPSHOT_HINT = 'differs from detector/fixtures/differential-snapshots.json; if the change is intended, regenerate deliberately (scripts/regenerate-detector-snapshots.js) and explain it in the PR';
 
 function test(name, fn) {
   try {
@@ -354,7 +372,7 @@ test('#123: multiline blockquote masking preserves later source offsets', () => 
 
 test('#123: plain mode preserves legacy blockquote paragraph scoring', () => {
   const text = [
-    'We harness practical tools for ordinary work each morning.',
+    'We harness plain tools for ordinary work each morning.',
     '> This quoted material should not count against the author.',
     '> It contains another quoted line for the detector.',
     'We navigate routine problems with care before the daily review.',
@@ -1373,6 +1391,49 @@ test('"deeply" joins a tier2 cluster only in significance collocations', () => {
   const lone = AIDetector.analyzeText('The billing module is deeply integrated with the ledger, so invoice edits show up in both places.');
   const loneTypes = new Set(lone.issues.map((i) => i.type));
   assert.ok(!loneTypes.has('tier2'), 'lone "deeply integrated" must not fire tier2 by itself');
+});
+
+test('#547: evaluative adjectives cluster as Tier 2 but never fire alone', () => {
+  const tier2Words = (r) => r.issues.filter((i) => i.type === 'tier2').map((i) => i.text.toLowerCase());
+
+  // Two or more of dependable / clearer / practical / steady in one paragraph flag.
+  const clusters = [
+    ['The new release gives teams a dependable, practical way to ship. Deploys feel steady, and reviews get clearer from day one.', ['dependable', 'practical', 'steady', 'clearer']],
+    ['A practical plan matters here. It keeps the rollout steady and the handoffs dependable for every team.', ['practical', 'steady', 'dependable']],
+    // Two hits is the threshold: exactly one new word plus one existing entry.
+    ['The new dashboard is practical, and it helps us streamline the weekly review for every team.', ['practical', 'streamline']],
+  ];
+  for (const [text, expected] of clusters) {
+    const r = AIDetector.analyzeText(text);
+    assert.ok(!r.tooShort, `fixture must be scored: ${text}`);
+    assert.deepEqual(tier2Words(r).sort(), [...expected].sort(), `expected a tier2 cluster: ${text}`);
+  }
+
+  // One listed word used for a stated property, ordinary technical prose,
+  // and unlisted variants ("practically" meaning almost, bare "clear") stay clean.
+  const clean = [
+    'The fix is practical because it needs no schema change and no downtime.',
+    'Rainfall was steady at two millimeters an hour through the night.',
+    'The new font makes the axis labels clearer on small screens.',
+    'This section walks through a practical example of retrying a request with exponential backoff.',
+    'The old pump was dependable for eleven years before the seal finally failed.',
+    'The disk is practically full, and the logs are clear about which job wrote the files.',
+  ];
+  for (const text of clean) {
+    const r = AIDetector.analyzeText(text);
+    assert.ok(!r.tooShort, `fixture must be scored: ${text}`);
+    assert.deepEqual(tier2Words(r), [], `must not fire tier2: ${text}`);
+  }
+
+  // Exact forms only: each unlisted variant beside a known Tier 2 word stays
+  // below the threshold, so a variant that started counting would fail here.
+  const variants = ['practically', 'clear', 'clearly', 'steadier', 'steadily', 'dependably'];
+  for (const variant of variants) {
+    const text = `We harness the old scheduler, and the result is ${variant} what the team wanted last spring.`;
+    const r = AIDetector.analyzeText(text);
+    assert.ok(!r.tooShort, `fixture must be scored: ${text}`);
+    assert.deepEqual(tier2Words(r), [], `variant "${variant}" must not join a tier2 cluster`);
+  }
 });
 
 test('bullet-np-list does not fire on prose containing short verb-form bullets', () => {
@@ -3611,6 +3672,30 @@ test('negative-parallelism: a repeated frame does not hide a later pair (#520)',
   assert.deepEqual(npHits("It isn't raining, it's snowing. It isn't raining, it's snowing."), []);
 });
 
+test('negative-parallelism: "just" with no X after it is a plain contrast frame (#532)', () => {
+  const snowing = "It isn't raining, it's snowing.";
+  // Lexical "just" ("fair") and the hyphenated compound used to be dropped as minimizers.
+  assert.deepEqual(
+    npHits(`This isn't just, it's a betrayal. ${snowing}`).map((i) => i.text),
+    ["isn't just, it's", "isn't raining, it's"]);
+  assert.deepEqual(
+    npHits(`This isn't just-in-time tutoring, it's a lifeline. ${snowing}`).map((i) => i.text),
+    ["isn't just-in-time tutoring, it's", "isn't raining, it's"]);
+  // Controls: a lone contrast still needs a partner, and "just" before an X is still a reveal.
+  assert.deepEqual(npHits("This isn't just, it's a betrayal." + NP_TAIL).map((i) => i.text), []);
+  assert.deepEqual(npHits("It isn't just raining, it's pouring." + NP_TAIL).map((i) => i.text), ["isn't just raining, it's"]);
+});
+
+test('negative-parallelism: a comment-only X is not a minimizer frame (#532)', () => {
+  const masked = 'It is not simply <!-- wording pending --> , it\'s a complete change.';
+  // Without the guard this paired with the unrelated contrast and flagged both.
+  assert.deepEqual(npHits(`${masked} It isn't raining, it's snowing.`).map((i) => i.text), []);
+  // Control: the same sentence with a real X is still a reveal.
+  assert.deepEqual(
+    npHits('It is not simply wording pending , it\'s a complete change.').map((i) => i.text),
+    ['is not simply wording pending , it\'s']);
+});
+
 test('negative-parallelism: highlights cover only the frames that passed the gate (#520)', () => {
   const regionSentences = (text) => {
     const r = AIDetector.analyzeText(text);
@@ -3893,11 +3978,20 @@ test('#505-#507: the new frames stay linear on adversarial input', () => {
     ['repeated "less as X but"', (n) => `${ordinary} ${'less as a tool but '.repeat(n)}`, 400],
     ['repeated "without sacrificing"', (n) => `${ordinary} ${'without sacrificing '.repeat(n)}`, 1000],
     ['"without compromising" before a space run', (n) => `${ordinary} without compromising quality${' '.repeat(n)}panel`, 20000],
+    ['"is not" before a space run', (n) => `${ordinary} it is not${' '.repeat(n)}x`, 1000],
+    ['"is not just" before a space run', (n) => `${ordinary} it is not just${' '.repeat(n)}x`, 1000],
   ];
   for (const [name, build, base] of attacks) {
     const { small, large } = timeScaling(build, base);
     assert.ok(large < small * 8, `${name}: 4x input took ${(large / small).toFixed(1)}x time (${small.toFixed(1)}ms vs ${large.toFixed(1)}ms)`);
   }
+});
+
+test('#521: a long masked comment before X keeps the frame', () => {
+  const comment = `<!-- ${'editor note '.repeat(10)}-->`;
+  const text = `It isn't just ${comment} a tool, it's a platform. The team shipped it on Tuesday after a long review.`;
+  const hits = npHits(text, { sourceMode: 'rendered-markdown' });
+  assert.deepEqual(hits.map((i) => i.text.replace(/\s+/g, ' ')), ["isn't just a tool, it's"]);
 });
 
 const SPECIMEN = "In today's ever-evolving landscape, we delve into the intricate tapestry of innovation. It's not just a tool, it's a paradigm.";
@@ -4885,7 +4979,7 @@ test('#351: bold outside the glossary leads still counts', () => {
 });
 
 // Inputs the exemption must refuse. For each, the bold finding has to be
-// exactly what origin/main reports. They cover the shapes review found
+// what the detector reported before #351, as pinned by the snapshot. They cover the shapes review found
 // across rounds 2 to 10: labels without a gloss, Setext headings and rules,
 // list and lazy continuation lines, tabs, fences, HTML, CR line ends,
 // repeated labels and unbalanced bold.
@@ -4948,7 +5042,7 @@ const REFUSED_351 = {
 test('#351: refused inputs give the same bold count as the plain count', () => {
   // Plain mode does not mask bold, so here the plain count is the number of
   // "**...**" spans in the input. Fixtures with HTML comments are left to the
-  // origin/main differential below, since comment masking changes the text.
+  // snapshot test below, since comment masking changes the text.
   for (const [name, text] of Object.entries(REFUSED_351)) {
     if (text.includes('<!--')) continue;
     const spans = (text.match(/\*\*[^*]+\*\*/g) || []).length;
@@ -4956,38 +5050,18 @@ test('#351: refused inputs give the same bold count as the plain count', () => {
   }
 });
 
-// The same fixtures, run through origin/main's detector when git can show
-// it. CI checkouts are shallow and have no origin/main, so there the test
-// says it is skipped rather than passing silently.
-test('#351: refused inputs match origin/main exactly (differential)', () => {
-  const { execFileSync } = require('node:child_process');
-  const vm = require('node:vm');
-  let source;
-  try {
-    source = execFileSync('git', ['show', 'origin/main:detector/patterns.js'],
-      { cwd: __dirname, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
-  } catch (err) {
-    // Git ran and exited non-zero: the ref is absent (a shallow clone). Any
-    // other failure, such as EPERM or a missing git binary, is an error.
-    if (typeof err.status !== 'number' || err.code) throw err;
-    console.log('    SKIP #351 differential: origin/main:detector/patterns.js is not available in this checkout (shallow CI clone); the plain-count test above still ran');
-    return;
-  }
-  // Load main's detector in this realm from the git blob, without writing a
-  // file. It has no requires of its own.
-  const mod = { exports: {} };
-  vm.runInThisContext(`(function (module, exports) {${source}\n})`, { filename: 'origin-main/detector/patterns.js' })(mod, mod.exports);
-  const main = mod.exports;
-  let compared = 0;
+// The same fixtures against their committed snapshot, whole verdict and
+// every finding, in both source modes (#351). The fixed bold-count test
+// above skips the HTML-comment and ignore-region fixtures; this pins them.
+test('#351: refused inputs match their snapshot', () => {
+  const mismatches = [];
   for (const [name, text] of Object.entries(REFUSED_351)) {
     for (const sourceMode of ['plain', 'rendered-markdown']) {
-      // The whole result must match: score, label, every issue with all its
-      // fields (the bold finding's suggestion and severity included), stats.
-      assert.deepEqual(AIDetector.analyzeText(text, { sourceMode }), main.analyzeText(text, { sourceMode }), `${name} (${sourceMode})`);
-      compared += 1;
+      const key = checkSnapshot('351', name, sourceMode, AIDetector.analyzeText(text, { sourceMode }));
+      if (key) mismatches.push(key);
     }
   }
-  assert.equal(compared, Object.keys(REFUSED_351).length * 2);
+  assert.deepEqual(mismatches, [], SNAPSHOT_HINT);
 });
 
 test('confidence-calibration: three raw matches fire, two stay clean', () => {
@@ -5274,6 +5348,359 @@ test('#212: template-phrase stays clean on concrete adjectives before step', () 
   }
 });
 
+
+// #481: a fenced code block opened on a list item's own line ("- ~~~md",
+// "1. ```js"). fenceRanges(), the HTML-comment masker and the ignore-marker
+// scan missed the opener and read its closer as a new fence that never
+// closed, hiding the rest of the document from every check that skips code.
+// The fix is fail-closed (simpleListFences in patterns.js): it recognizes one
+// simple shape, and refuses any input with a construct that could change how
+// that shape renders, reading such input exactly as before.
+const DASH_PROSE = 'We moved — slowly — to the new host. Then the disks failed — twice — in one week.';
+const dashCount = (text, sourceMode) => AIDetector.analyzeText(text, { sourceMode }).issues
+  .filter((i) => i.type === 'em-dash').map((i) => Number(i.text.match(/^\d+/)[0]));
+
+// Simple shapes. Each fence closes, so the four prose dashes after it count
+// and the dashes inside it do not.
+const SIMPLE_481 = [
+  ['a bullet with a tilde fence', '- ~~~markdown\n  code — x\n  ~~~'],
+  ['a star with a backtick fence', '* ```js\n  code — x\n  ```'],
+  ['an ordered item', '1. ~~~\n   code — x\n   ~~~'],
+  ['a two-digit ordered item', '10. ```md\n    code — x\n    ```'],
+  ['a closer three columns past the content', '+ ~~~\n  code — x\n     ~~~'],
+  ['a closer-shaped line four columns past the content', '- ~~~\n  a\n      ~~~\n  b — c\n  ~~~'],
+  ['a longer closer', '- ~~~\n  code — x\n  ~~~~~'],
+  ['a fence after a blank line', 'Intro.\n\n- ~~~\n  code — x\n  ~~~'],
+  ['a sibling of an earlier item', '1. a\n2. ~~~\n   code — x\n   ~~~'],
+  ['two sibling fences', '- ~~~\n  a — b\n  ~~~\n- ~~~\n  c — d\n  ~~~'],
+  ['a blank line in the body', '- ~~~\n  a — b\n\n  c — d\n  ~~~'],
+  ['a "<!--" in the body', '- ~~~html\n  <!-- c — x\n  ~~~'],
+  // Refusals apply outside accepted bodies: a "<" or an underline-only
+  // line inside one is code (Codex review of the fail-closed head).
+  ['a "<" in the body', '- ~~~\n  x < y\n  ~~~'],
+  ['an underline-only line in the body', '- ~~~\n  ---\n  ~~~'],
+  ['an ignore marker in the body', '- ~~~md\n  <!-- avoid-ai-writing:ignore-start -->\n  ~~~'],
+  ['a list-marker line in the body', '- ~~~md\n  - ```\n  code — x\n  ~~~'],
+];
+
+test('#481: a simple list-item fence closes, so the prose after it is read', () => {
+  for (const [name, fence] of SIMPLE_481) {
+    for (const sourceMode of ['plain', 'rendered-markdown']) {
+      const eol = fence.includes('\r\n') ? '\r\n' : '\n';
+      assert.deepEqual(dashCount(fence + eol + eol + DASH_PROSE, sourceMode), [4], `${name} (${sourceMode})`);
+    }
+  }
+});
+
+test('#481: prose that shares a document with a simple list-item fence is still detected', () => {
+  // Must still fire: dashes before the fence, and in an item after it.
+  const text = 'We moved — slowly — on.\n\n- ~~~\n  code — x\n  ~~~\n- then — twice — it failed.\n\n' + DASH_PROSE;
+  for (const sourceMode of ['plain', 'rendered-markdown']) assert.deepEqual(dashCount(text, sourceMode), [8], sourceMode);
+});
+
+// Each input refuses (or is not the simple shape), so the result must be
+// what the detector reported before #481, as pinned by the snapshot. The second group carries a simple fence next to
+// one refusing construct.
+const UNCHANGED_481 = [
+  ['a top-level backtick fence', '```js\nx — y\n```\n\n' + DASH_PROSE],
+  ['a top-level tilde fence, unclosed', '~~~\nx — y\n\n' + DASH_PROSE],
+  ['a longer closer and a nested shorter run', '````md\n```\nx — y\n```\n````\n\n' + DASH_PROSE],
+  ['an info string with a backtick', '```npm install``` is the first step — then the build.\n\n' + DASH_PROSE],
+  ['a tab-indented fence (one column)', '\t```md\n## Heading\n\t```\n\n' + DASH_PROSE],
+  ['a four-space fence line', 'Intro paragraph.\n\n    ```\n    x — y\n    ```\n\n' + DASH_PROSE],
+  ['a closer followed by a no-break space', '~~~\nx — y\n~~~\u00a0\n\n' + DASH_PROSE],
+  ['bare CR line ends', ['Intro.', '~~~', 'x — y', '~~~', DASH_PROSE].join('\r')],
+  ['U+2028 line ends', ['Intro.', '~~~', 'x — y', '~~~', DASH_PROSE].join('\u2028')],
+  ['CRLF line ends', ['Intro.', '~~~', 'x — y', '~~~', DASH_PROSE].join('\r\n')],
+  ['a list item with an indented fence below it', '- item\n\n  ```\n  x — y\n  ```\n\n' + DASH_PROSE],
+  ['list items without fences', '- one — a\n- two — b\n1. three — c\n\n' + DASH_PROSE],
+  ['a list fence with a backtick in its info string', '- ```npm``` install\n  x — y\n\n' + DASH_PROSE],
+  ['a list marker inside a top-level fence', '```markdown\n- ```\n  x — y\n```\n\n' + DASH_PROSE],
+  ['an opener after paragraph text', 'Some paragraph text here.\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['an opener after a heading', '# Notes\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['five spaces after the marker', '-     ~~~\n      x — y\n      ~~~\n\n' + DASH_PROSE],
+  ['an opener indented four spaces', '    - ~~~\n      x — y\n      ~~~\n\n' + DASH_PROSE],
+  ['an unclosed list-item fence', '- ~~~\n  x — y\n\n' + DASH_PROSE],
+  ['a body line left of the content column', '- ~~~\n x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a tab in a body line', '- ~~~\n\tx — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a tab before a later line', '- ~~~\n  x — y\n  ~~~\n\n\tcode\n\n' + DASH_PROSE],
+  ['refused: a comment at a line start', '- ~~~\n  x — y\n  ~~~\n\n<!-- note -->\n\n' + DASH_PROSE],
+  ['refused: an inline comment', '- ~~~\n  x — y\n  ~~~\n\nSee <!-- note --> this.\n\n' + DASH_PROSE],
+  ['refused: an HTML block', '<div>\nhi\n</div>\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: an ignore region', '<!-- avoid-ai-writing:ignore-start -->\nx — y\n<!-- avoid-ai-writing:ignore-end -->\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a blockquote', '> quoted — here\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a thematic break', '---\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a Setext underline', 'Title\n=====\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: an empty item', '-\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: CRLF line ends', '- ~~~\r\n  code — x\r\n  ~~~\r\n\r\n' + DASH_PROSE],
+  ['refused: a bare CR inside a body line', '- ~~~\n  x — y\r~~~\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: an item that ends before its closer, beside a simple fence', '- ~~~\n  a — b\nPara\n\n- ~~~\n  c — d\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: an opener never closed, after a simple fence', '- ~~~\n  c — d\n  ~~~\n\n' + DASH_PROSE + '\n\n- ~~~\n  a — b'],
+  ['refused: a tab after spaces in a body line', '- ~~~\n  \tx — y\n  ~~~\n\n' + DASH_PROSE],
+  ['a list opener whose info string holds a backtick', '- ```a`\n  x — y\n  ```\n\n' + DASH_PROSE],
+  ['refused: a closer with a trailing tab', '- ~~~\n  code — x\n  ~~~\t\n\n' + DASH_PROSE],
+  ['refused: a tab after a list marker (Codex 982fa45)', '-\t~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a tab after an outer marker before a later list fence', '-\tx\n\n- ~~~\n  code — x\n  ~~~\n\n' + DASH_PROSE],
+  ['refused: a thematic break with a trailing tab', '- ~~~\n  x — y\n  ~~~\n\n---\t\n\n' + DASH_PROSE],
+  ['refused: a quote line indented four spaces', '- ~~~\n  code — x\n  ~~~\n\n    > note\n\n' + DASH_PROSE],
+  ['refused: a bare CR', '- ~~~\r  x — y\r  ~~~\r\r' + DASH_PROSE],
+  ['refused: U+2029', '- ~~~\n  x — y\n  ~~~\n\n\u2029' + DASH_PROSE],
+  ['refused: NEL', '- ~~~\n  x — y\n  ~~~\n\n\u0085' + DASH_PROSE],
+  ['refused: a zero-width space', '- ~~~\n  x — y\n  ~~~\n\n\u200b' + DASH_PROSE],
+  ['refused: a top-level fence with a backtick info string', '- ~~~\n  x — y\n  ~~~\n\n```a``` b\n\n' + DASH_PROSE],
+];
+
+// Every reproduction from the #483 reviews (Codex rounds 1 to 3, the Codex
+// confirm, Gemini). Each must match its snapshot (taken where it equals the
+// pre-#481 result), and a simple shape listed in ACCEPTED_481 must also
+// give its CommonMark result.
+const REVIEW_481 = [
+  ['r1 heading then 2. with ignore marker', '# Notes\n2. ~~~\n   <!-- avoid-ai-writing:ignore-start -->\n   ~~~\n\n' + DASH_PROSE],
+  ['r1 wrapped item then 2.', '1. One\n   wraps here.\n2. ~~~\n   ' + DASH_PROSE],
+  ['r1 bullet then 2.', '- First item\n2. ~~~\n   ' + DASH_PROSE],
+  ['r1 fence line in a comment (plain)', '<!--\n- ~~~\n  -->\n  ' + DASH_PROSE],
+  ['r1 five spaces after marker', '-     ~~~\n      ' + DASH_PROSE],
+  ['r1 CR list fence with comment', '- ~~~\r  <!--\r  ~~~\r' + DASH_PROSE],
+  ['r1 comment later in item', '10. ~~~\n    ~~~\n\n    <!-- ' + DASH_PROSE + ' -->\n\n' + DASH_PROSE],
+  ['r1 U+2028 in info', '- ~~~a\u2028b\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['r2 paragraph continued by 2.', 'There were\n2. items left.\n3. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['r2 nested 2. in parent paragraph', '1. Parent\n   2. ~~~\n      x — y\n      ~~~\n\n' + DASH_PROSE],
+  ['r2 Setext dash then 2.', 'Title\n-\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['r2 other delimiter', '1. First\n2) ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['r2 bare CR opener after intro', 'Intro\r- ~~~\r  <!--\r  ~~~\r' + DASH_PROSE],
+  ['r2 indented code then list fence', '    old code\n\n10. ~~~\n    ~~~\n\n    <!-- x — y -->\n\n' + DASH_PROSE],
+  ['r2 raw HTML div', '<div>\n- ~~~\n  x — y\n  ~~~\n</div>\n\n' + DASH_PROSE],
+  ['r2 U+200B line', '- ~~~\n  a — b\n\u200b\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['r3 hanging indent', 'Intro\n    1. text\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['r3 literal inside 4-space fence', '- Notes\n\n    ~~~~\n  - ~~~\n    x — y\n    ~~~~\n\n' + DASH_PROSE],
+  ['r3 ordered after indented code', '    echo hi\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['r3 marker in comment after list fence', '- ~~~\n    ~~~\n\n    <!--\n  <!-- avoid-ai-writing:ignore-start -->\n\n' + DASH_PROSE],
+  ['r3 bare CR closer then comment', '- ~~~\r  ~~~\r<!-- x — y -->\n\n' + DASH_PROSE],
+  ['r3 refused openers', 'Examples start here.\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n2. ~~~\n' + DASH_PROSE],
+  ['c1 nested item before 11.', '10. First item\n    - Nested item\n11. ~~~\n    x — y\n    ~~~\n\n' + DASH_PROSE],
+  ['c3 lone =', 'Intro\n=\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['c3 empty +', 'Intro\n+\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['c4 indented comment after item', '100. ~~~\n     ~~~\n\n    <!--\n<!-- avoid-ai-writing:ignore-start -->\n\n' + DASH_PROSE + '\n\n<!-- avoid-ai-writing:ignore-end -->'],
+  ['c5 opener inside comment', '<!--\n- ~~~\n  x — y\n  ~~~\n-->\n\n' + DASH_PROSE],
+  ['g1 over-indented nested', '- a\n      - b\n  2. ~~~\n     x — y\n     ~~~\n\n' + DASH_PROSE],
+  ['g2a ===', '===\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g2a =', '=\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g2a heading ===', '# Heading\n===\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g2a - then =', '-\n  =\n  2. ~~~\n     x — y\n     ~~~\n\n' + DASH_PROSE],
+  ['g2b --', '--\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g3 inline triple backtick', '```npm``` is a tool.\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g4 blockquote', '> quoted para\n2. ~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g5 pre block', '<pre>\n- ~~~\n  x — y\n</pre>\n\n' + DASH_PROSE],
+  ['g6a tab-indented', '\t- ~~~\n\t  x — y\n\n' + DASH_PROSE],
+  ['g6b tabs after marker', '-\t\t~~~\n   x — y\n   ~~~\n\n' + DASH_PROSE],
+  ['g7a top fence after list fence, ignore', '- ~~~\n  ~~~\n\n```\ncode\n```\n\n    <!--\n<!-- avoid-ai-writing:ignore-start -->\n\n' + DASH_PROSE + '\n\n<!-- avoid-ai-writing:ignore-end -->'],
+  ['g7b top fence after list fence, comment', '- ~~~\n  ~~~\n\n```\ncode\n```\n\n    <!-- ' + DASH_PROSE],
+  ['g8 nested item comment', '- ~~~\n  ~~~\n\n  - nested item\n\n      <!--\n<!-- avoid-ai-writing:ignore-start -->\n-->\n\n' + DASH_PROSE],
+  ['g9 6-space code in item', '- ~~~\n  ~~~\n\n      <!-- literal comment in 6-space indented code inside item\n\n' + DASH_PROSE],
+  ['g10a end-item then indented comment', '100. ~~~\n     code\n\n    <!--\n<!-- avoid-ai-writing:ignore-start -->\n\n' + DASH_PROSE + '\n\n<!-- avoid-ai-writing:ignore-end -->'],
+  ['g10b 6-space after closer', '- ~~~\n  code\n  ~~~\n      <!--\n<!-- avoid-ai-writing:ignore-start -->\n\n' + DASH_PROSE + '\n\n<!-- avoid-ai-writing:ignore-end -->'],
+  ['g11a comment in a prior fence', '```html\n<!--\n```\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['g11a comment in inline code', '`<!--`\n\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['g11b closed <!-->', '<!-->\n- ~~~\n  x — y\n  ~~~\n\n' + DASH_PROSE],
+  ['g12a empty + then nested 2.', '+\n  2. ~~~\n     x — y\n     ~~~\n\n' + DASH_PROSE],
+  ['g12b deep closer then 2.', '- ~~~\n  code\n    ~~~\n  2. ~~~\n     x — y\n     ~~~\n\n' + DASH_PROSE],
+  ['g12c comment block then 2.', '<!-- comment -->\n2. ~~~\n   <!--\n   ~~~\n\n' + DASH_PROSE],
+  ['g13 tab body', '- ~~~\n\tx — y\n\t~~~\n\n' + DASH_PROSE],
+  ['g13 third-level nested fence', '- outer\n  - inner\n    - ~~~\n      x — y\n      ~~~\n\n' + DASH_PROSE],
+  ['g13 bare CR rendered', 'intro\r- ~~~\r  <!--\r  ~~~\r\r' + DASH_PROSE],
+  ['f1 closer with a trailing tab', 'The team checked the server logs yesterday morning and wrote a short report.\n\n10. ```\n    code\n    ```\t\n    Prose after closer — one — two — three.\n    ```\n'],
+  ['f2 tab closer inside a top fence', '```\n\t```\n```\n\n- ```\n  code\n  ```\n\n' + DASH_PROSE],
+  ['f3a indented > after a paragraph', 'Some prose paragraph here.\n    > quoted line\n2.  ```\n    code — one — two — three\n    ```\n\nThe team checked the server logs yesterday morning and wrote a short report.'],
+  ['f3b no-break space before >', 'Some prose paragraph here.\n\n\u00a0> quoted line\n2.  ```\n    code — one — two — three\n    ```\n\nThe team checked the server logs yesterday morning and wrote a short report.'],
+  ['f4a roleplay marker before an item', 'The team checked the server logs yesterday morning and wrote a short report.\n\n*nods*   - ```\n     code — one — two — three\n     ```\n'],
+  ['f4a roleplay line before 2.', 'Some prose paragraph here.\n*nods*\n2.  ```\n    code — one — two — three\n    ```\n\nThe team checked the server logs yesterday morning and wrote a short report.'],
+  ['f4b roleplay marker in a body', '- ```\n  *nods*```\n  code — one\n  ```\n\n' + DASH_PROSE],
+  ['f4c roleplay before a break', '*nods*---\n\n- ~~~\n  <!-- comment\n  ~~~\n\n' + DASH_PROSE],
+  ['f5a frontmatter with tabs', '---\t\ntitle: test\n---\t\n2.  ```\n    code — one — two — three\n    ```\n\nThe team checked the server logs yesterday morning and wrote a short report.'],
+  ['f5b frontmatter hiding a quote', '---\t\ntitle: test\n```\n---\t\n\nSome prose paragraph here.\n> quoted line\n2.  ```\n    code — one — two — three\n    ```\n\nThe team checked the server logs yesterday morning and wrote a short report.'],
+  ['f6 item paragraph right after the closer', '10. ```\n    code\n    ```\n    The code-base is ready and we checked the server logs yesterday morning.'],
+  ['f7a inline <code> before a fence', 'Use the <code> tag carefully.\n\n- ```html\n  </code>\n  <!-- avoid-ai-writing:ignore-start -->\n  ```\n\n' + DASH_PROSE],
+  ['f7b inline <code> with paired markers', 'Use the <code> tag carefully.\n\n- ```html\n  </code>\n  <!-- avoid-ai-writing:ignore-start -->\n  x\n  <!-- avoid-ai-writing:ignore-end -->\n  ```\n\n' + DASH_PROSE],
+  ['f8 code span into a body', 'Use `x\n\n- ~~~\n  y`z\n  <!-- avoid-ai-writing:ignore-start -->\n  ~~~\n\n' + DASH_PROSE],
+  ['k1 indented fence in an item, then a top-level fence', '- x\n\n  ~~~\n~~~\n\n- ```\n  x\n  ```\n\n' + DASH_PROSE],
+  ['k2 four-space fence inside an item, then a nested list fence', '- x\n\n    ~~~\n\n  - ~~~\n    code — x\n    ~~~\n\n' + DASH_PROSE],
+  ['k2 five-space backtick fence inside an item', '- x\n\n     ```\n\n  - ```\n    code — x\n    ```\n\n' + DASH_PROSE],
+  ['k2 six-space fence line in an item', '1. x\n\n      ~~~\n\n   - ~~~\n     code — x\n     ~~~\n\n' + DASH_PROSE],
+  ['k2 fence line in top-level indented code', 'Intro.\n\n    ~~~\n    code\n\n- ~~~\n  code — x\n  ~~~\n\n' + DASH_PROSE],
+  ['k2 deep fence line after a list fence', '- ~~~\n  a\n  ~~~\n\n        ~~~\n\n- ~~~\n  code — x\n  ~~~\n\n' + DASH_PROSE],
+  ['c693 nested', 'Intro\n- ~~~~\n\n  - ~~~\n    code — x\n    ~~~\n\n' + DASH_PROSE],
+  ['c693 nestedExtra', 'Intro\n- ~~~~\n  first — line\n\n  - ~~~\n    code — x\n    ~~~\n\n' + DASH_PROSE],
+  ['c693 secondItem', '1. First item\n   continued here.\n2. ~~~~\n\n   - ~~~\n     code — x\n     ~~~\n\n' + DASH_PROSE],
+];
+// Simple shapes among the reproductions, with the dash counts CommonMark
+// gives (checked against markdown-it 14).
+const ACCEPTED_481 = {
+  'g11a comment in a prior fence': [4],
+  'f8 code span into a body': [4],
+};
+
+// The class the Codex confirm of 693232e found in 140 variants: an opener
+// the scan declines (no blank line before it, or another declined shape)
+// still opens a fence in CommonMark, and its body holds what looks like an
+// opener. Every combination must read exactly as on main.
+function declinedOpenerCases() {
+  const contexts = [
+    ['after a paragraph', 'Intro\n'],
+    ['after a heading', '# Heading\n'],
+    ['after an item continuation', '- a\n  more here.\n'],
+    ['after a wrapped ordered item', '1. First item\n   continued here.\n'],
+  ];
+  const markers = ['- ', '* ', '+ ', '1. ', '2. ', '10) '];
+  const outers = ['~~~~', '````'];
+  const cases = [];
+  for (const [where, before] of contexts) {
+    for (const marker of markers) {
+      const pad = ' '.repeat(marker.length);
+      for (const outer of outers) {
+        const inner = outer[0] === '~' ? '~~~' : '```';
+        for (const [form, nested] of [['bullet', '- '], ['ordered', '1. ']]) {
+          const npad = pad + ' '.repeat(nested.length);
+          for (const [gap, mid] of [['blank', '\n'], ['text', pad + 'first — line\n\n']]) {
+            const text = before + marker + outer + '\n' + mid + pad + nested + inner + '\n'
+              + npad + 'code — x\n' + npad + inner + '\n\n' + DASH_PROSE;
+            cases.push([`declined ${marker.trim()} ${outer} ${where}, nested ${form}, ${gap}`, text]);
+          }
+        }
+      }
+    }
+  }
+  return cases;
+}
+
+test('#481: the declined-opener class has at least 140 variants', () => {
+  assert.ok(declinedOpenerCases().length >= 140);
+});
+test('#481: inputs outside the simple shape match their snapshot', () => {
+  const mismatches = [];
+  let compared = 0;
+  let accepted = 0;
+  const declined = declinedOpenerCases();
+  for (const [name, text] of [...UNCHANGED_481, ...REVIEW_481, ...declined]) {
+    for (const sourceMode of ['plain', 'rendered-markdown']) {
+      // The simple shapes among the reproductions keep their fixed
+      // CommonMark dash counts as well.
+      if (ACCEPTED_481[name]) {
+        assert.deepEqual(dashCount(text, sourceMode), ACCEPTED_481[name], `${name} (${sourceMode})`);
+        accepted += 1;
+      }
+      const key = checkSnapshot('481', name, sourceMode, AIDetector.analyzeText(text, { sourceMode }));
+      if (key) mismatches.push(key);
+      compared += 1;
+    }
+  }
+  assert.deepEqual(mismatches, [], SNAPSHOT_HINT);
+  assert.equal(compared, (UNCHANGED_481.length + REVIEW_481.length + declined.length) * 2);
+  assert.equal(accepted, Object.keys(ACCEPTED_481).length * 2, 'every accepted case is in the corpus');
+});
+
+test('#481: the list-item fence scan is linear', () => {
+  const runs = [
+    ['simple fences', (n) => '- ~~~\n  x\n  ~~~\n'.repeat(n) + '\n' + DASH_PROSE],
+    ['refused openers', (n) => 'Examples start here.\n' + '2. ~~~\n'.repeat(n) + DASH_PROSE],
+  ];
+  for (const [name, build] of runs) {
+    const { small, large } = timeScaling(build, 1000, { sourceMode: 'rendered-markdown' });
+    assert.ok(large < small * 8, `${name}: 4x input took ${(large / small).toFixed(1)}x time (${small.toFixed(1)}ms vs ${large.toFixed(1)}ms)`);
+  }
+});
+
+test('normalization-flag: ordinary zero-width characters in human text do not fire (#528)', () => {
+  const filler = ' We shipped the release on Monday and the team reviewed the logs together afterwards.';
+  const cases = [
+    ['emoji ZWJ sequence', 'My favorite reply was \u{1F469}\u200D\u{1F4BB} and a thumbs up.' + filler],
+    ['leading BOM', '\uFEFFHow to save modern media starts with paying writers.' + filler],
+    ['stray BOM between words', 'The plan worked. \uFEFFThen the budget ran out.' + filler],
+    ['ZWNJ inside a Persian word', 'The word \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 means I want.' + filler],
+    ['ZWSP before a line break', 'The plan worked\u200B\nThen the budget ran out.' + filler],
+  ];
+  for (const [name, text] of cases) {
+    const r = AIDetector.analyzeText(text);
+    assert.ok(!r.issues.some((i) => i.type === 'normalization-flag'), name);
+  }
+});
+
+test('normalization-flag: long runs, lookalike neighbours and combining marks still count (#530 review)', () => {
+  const filler = ' We shipped the release on Monday and the team reviewed the logs together afterwards.';
+  const flagText = (word) => (AIDetector.analyzeText(`We must ${word} into the details.` + filler).issues
+    .find((i) => i.type === 'normalization-flag') || {}).text;
+  assert.equal(flagText('del' + '\u200B'.repeat(18) + 've'), '18 zero-width + 0 homoglyph swaps');
+  assert.equal(flagText('del' + '\u200B'.repeat(40) + 've'), '40 zero-width + 0 homoglyph swaps');
+  assert.equal(flagText('d\u200D\u0435lve'), '1 zero-width + 1 homoglyph swap');
+  assert.equal(flagText('d\u200C\u0435lve'), '1 zero-width + 1 homoglyph swap');
+  assert.equal(flagText('cafe\u0301\u200Bs'), '1 zero-width + 0 homoglyph swaps');
+  assert.equal(flagText('caf\u00E9\u200Bs'), '1 zero-width + 0 homoglyph swaps');
+});
+
+test('normalization-flag: zero-width characters inside a Latin word still fire (#528)', () => {
+  const filler = ' We shipped the release on Monday and the team reviewed the logs together afterwards.';
+  for (const [name, word] of [['ZWSP', 'del\u200Bve'], ['ZWJ', 'del\u200Dve'], ['ZWNJ', 'del\u200Cve'], ['BOM', 'del\uFEFFve']]) {
+    const r = AIDetector.analyzeText(`We must ${word} into the details.` + filler);
+    const flag = r.issues.find((i) => i.type === 'normalization-flag');
+    assert.ok(flag, name);
+    assert.equal(flag.text, '1 zero-width + 0 homoglyph swaps', name);
+  }
+});
+
+test('differential snapshots: every stored entry is still checked', () => {
+  if (snapshotChecker.regenerate) {
+    snapshotChecker.write();
+    console.log(`    wrote ${SNAPSHOT_PATH}`);
+    return;
+  }
+  assert.deepEqual(snapshotChecker.unchecked(), [], 'snapshot entries that no test checks');
+});
+
+test('differential snapshots: under CI, a regenerate request still checks, and a mismatch fails', () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'detector-snapshots-'));
+  try {
+    const file = path.join(dir, 'snapshots.json');
+    const result = AIDetector.analyzeText('We moved — slowly — to the new host. Then the disks failed — twice — in one week.');
+    const wrong = JSON.parse(JSON.stringify(result));
+    wrong.score += 1;
+    const stored = `{\n  "g": {\n    "case (plain)": ${JSON.stringify(wrong)}\n  }\n}\n`;
+    fs.writeFileSync(file, stored);
+    const checker = createSnapshotChecker(file, { CI: 'true', REGENERATE_DETECTOR_SNAPSHOTS: '1' });
+    assert.equal(checker.regenerate, false);
+    assert.equal(checker.refusedUnderCi, true);
+    assert.equal(checker.check('g', 'case', 'plain', result), 'case (plain)', 'the wrong stored score must not be accepted');
+    assert.throws(() => checker.write(), /never under CI/);
+    assert.equal(fs.readFileSync(file, 'utf8'), stored, 'the fixture is not rewritten');
+    // Must still pass: without CI the same request regenerates.
+    assert.equal(createSnapshotChecker(file, { REGENERATE_DETECTOR_SNAPSHOTS: '1' }).regenerate, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('differential snapshots: a missing property differs from one set to undefined', () => {
+  const os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'detector-snapshots-'));
+  try {
+    const file = path.join(dir, 'snapshots.json');
+    const text = 'We moved slowly to the new host. Then the disks failed twice in one week.';
+    const result = AIDetector.analyzeText(text);
+    assert.ok('sourceModeFallback' in result.stats, 'precondition: the stats carry sourceModeFallback');
+    const writer = createSnapshotChecker(file, { REGENERATE_DETECTOR_SNAPSHOTS: '1' });
+    writer.check('g', 'case', 'plain', result);
+    writer.write();
+    const checker = createSnapshotChecker(file, {});
+    assert.equal(checker.check('g', 'case', 'plain', AIDetector.analyzeText(text)), null);
+    const missing = AIDetector.analyzeText(text);
+    delete missing.stats.sourceModeFallback;
+    assert.equal(checker.check('g', 'case', 'plain', missing), 'case (plain)', 'a dropped property must not match');
+    const lookalike = AIDetector.analyzeText(text);
+    lookalike.stats.sourceModeFallback = { $undefined: true };
+    assert.equal(checker.check('g', 'case', 'plain', lookalike), 'case (plain)', 'a literal marker-shaped object must not match undefined');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 if (failed > 0) {
   console.error(`\n${failed} test(s) failed`);

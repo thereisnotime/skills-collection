@@ -224,5 +224,219 @@ await leg("pr-state: a failing gh stores nothing, so the page reads unknown not 
   eq(model.prKind(row({ pr_url: "https://github.com/o/r/pull/9" }), { states: r.states as never, checking: r.checking }), "unknown", "the view says unknown");
 });
 
+// #744: a missing run or an unknown repository is named, and "out of date" appears only when /health shows a version mismatch.
+await leg("missing: a run not found and an unknown repository carry a code and name what is missing", async () => {
+  const api = await import(join(ui, "api.ts"));
+  const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true });
+  const at = (path: string) => t.app.request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1" } }, peer);
+  const said = async (r: Response) => { try { await api.failIfNotOk(r); return "ok"; } catch (e) { return (e as Error).message; } };
+  const run = await at("/v1/runs/s/no-such-run");
+  eq([run.status, ((await run.clone().json()) as { code?: string }).code], [404, "run_not_found"], "run 404 code");
+  eq(await said(run), "No run with this id on this machine.", "run sentence");
+  const kn = await at("/v1/repo/knowledge?repo=asklokesh%2FFireLater");
+  eq([kn.status, ((await kn.clone().json()) as { code?: string; repo?: string }).code], [404, "repo_unknown"], "knowledge 404 code");
+  eq(await said(kn), "Loki has no record of asklokesh/FireLater on this machine yet: run `loki start` on it once.", "repo sentence");
+});
+// The Defaults page asks for "owner/repo" (the run's name) while discovery stores the folder name: the folder whose
+// origin is that owner/repo is found, and a same-named folder with another owner is not.
+await leg("knowledge: owner/repo finds the discovered folder by its origin remote, never another owner's", async () => {
+  const { localRepos: lrT } = await import(join(ROOT, "packages/control-plane/src/db/schema.ts"));
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const base = mkdtempSync(join(tmpdir(), "kn-")), mine = join(base, "a", "FireLater"), other = join(base, "b", "FireLater");
+  try {
+    for (const [d, url] of [[mine, "git@github.com:asklokesh/FireLater.git"], [other, "https://github.com/someone/FireLater"]] as const) {
+      mkdirSync(join(d, ".git"), { recursive: true }); writeFileSync(join(d, ".git/config"), `[remote "origin"]\n\turl = ${url}\n`); writeFileSync(join(d, "CLAUDE.md"), `notes for ${url}`);
+    }
+    const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true });
+    t.db.insert(lrT).values({ sourceId: "o", realpath: other, name: "FireLater", discoveredAt: "2026-11-29T00:00:00Z" }).run();
+    t.db.insert(lrT).values({ sourceId: "m", realpath: mine, name: "FireLater", discoveredAt: "2026-11-29T00:00:00Z" }).run();
+    const at = (path: string) => t.app.request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1" } }, peer);
+    const kn = await at("/v1/repo/knowledge?repo=asklokesh%2FFireLater"), j = (await kn.json()) as { instructions?: { text: string }[] };
+    eq([kn.status, j.instructions?.[0]?.text], [200, "notes for git@github.com:asklokesh/FireLater.git"], "owner/repo reads its own checkout");
+    eq((await at("/v1/repo/knowledge?repo=nobody%2FFireLater")).status, 404, "another owner's name is not matched");
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+await leg("missing: an uncoded 404 says out of date only when /health shows a different running version", async () => {
+  const api = await import(join(ui, "api.ts"));
+  const real = globalThis.fetch;
+  const health = (h: Record<string, string>) => { globalThis.fetch = (async () => new Response(JSON.stringify(h))) as never; };
+  try {
+    health({ version: "11.197.0", installed_version: "11.197.0" });
+    const same = await api.explainHttp(404, "not found");
+    if (/older version|out of date/i.test(same)) throw new Error(`same version blamed an old process: ${same}`);
+    health({ version: "11.190.0", installed_version: "11.197.0" });
+    const old = await api.explainHttp(404, "not found");
+    if (!/out of date \(running 11\.190\.0, installed 11\.197\.0\)/.test(old)) throw new Error(`mismatch not named: ${old}`);
+    eq(await api.explainHttp(404, "run not found", "run_not_found"), "No run with this id on this machine.", "a coded 404 never asks /health");
+  } finally { globalThis.fetch = real; }
+});
+
+// #746: the question in plain words, Let Loki decide, and plain not-proven lines. The runs go in through the real ingest route, so a card the
+// engine stored is what the detail route serves (a trimmed field would read as source "fallback").
+{
+  const { mkdtempSync, readFileSync, existsSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { createHash } = await import("node:crypto");
+  const qc = await import(join(ui, "components/QuestionCard.tsx"));
+  const { readAnswerFile } = await import(join(ROOT, "loki-ts/src/features/blocked_answer.ts"));
+  const { DECIDE_ANSWER } = await import(join(ROOT, "loki-ts/src/engine10/events.ts"));
+  const adir = mkdtempSync(join(tmpdir(), "q746-"));
+  const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true, answerDir: adir });
+  const ts = (i: number) => `2026-11-29T10:00:0${i}Z`;
+  const env = (run: string, i: number, type: string, stage: string | null, data: Record<string, unknown>) => ({ v: 1, seq: i, ts: ts(i), run, type, stage, data });
+  const seed = async (run: string, implement: Record<string, unknown>, done: Record<string, unknown>) => {
+    const evs = [env(run, 0, "run.started", null, { provider: "claude", model: "haiku" }), env(run, 1, "stage.completed", "intake", { task: "add multiply", base_sha: "a".repeat(40) }), env(run, 2, "stage.completed", "implement", implement), env(run, 3, "run.completed", null, done)];
+    const r = await t.app.request("http://127.0.0.1/v1/ingest", { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1" }, body: JSON.stringify({ source: "q", run_id: run, events: evs }) }, peer);
+    if (r.status !== 200) throw new Error(`ingest ${run}: ${r.status} ${await r.text()}`);
+  };
+  const detail = async (run: string) => (await (await t.app.request(`http://127.0.0.1/v1/runs/q/${run}`, { headers: { host: "127.0.0.1" } }, peer)).json()) as Record<string, any>;
+  const answer = (run: string, body: unknown) => t.app.request(`http://127.0.0.1/v1/runs/q/${run}/answer`, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1" }, body: JSON.stringify(body) }, peer);
+  const CALC = "calc.test.ts:7 expects multiply(3, 4) to be 12 in v1.2 of the API. The task asks for 13.";
+  const LONG = Array.from({ length: 160 }, (_, i) => `word${i}`).join(" ").slice(0, 900);
+  try {
+    await seed("e10-q746model", { exit: "spec_conflict", spec_conflict_reason: CALC, spec_conflict_question: { summary: "The task and an existing test disagree on what multiply(3, 4) returns. Which one should win?", choices: ["Follow the task (13)", "Keep the test (12)", "Stop here"] } }, { verdict: "SPEC_CONFLICT" });
+    await seed("e10-q746old", { exit: "spec_conflict", spec_conflict_reason: CALC }, { verdict: "SPEC_CONFLICT" });
+    await seed("e10-q746long", { exit: "spec_conflict", spec_conflict_reason: LONG }, { verdict: "SPEC_CONFLICT" });
+    const NP = ["one reviewer", "no passing check references a changed symbol in this change: alpha, beta, gamma", "pre red: 2 tests already failing on base", "a thing no rule knows about. It has a second sentence."];
+    await seed("e10-q746partial", { exit: "done" }, { verdict: "PARTIAL", not_proven: NP });
+    await seed("e10-q746verified", { exit: "done" }, { verdict: "VERIFIED", not_proven: ["one reviewer", "full suite", "security scan", "a thing no rule knows about."] });
+
+    await leg("question card (#746 C1): a stored model card is served through ingest; an old run gets its first sentence whole, never cut at calc.test.ts:7 or v1.2", async () => {
+      const m = await detail("e10-q746model"), o = await detail("e10-q746old");
+      eq([m.question?.source, m.question?.choices?.length, m.question?.decidable, m.blocked_question], ["model", 3, true, "The task and an existing test disagree on what multiply(3, 4) returns. Which one should win?"], "model card");
+      eq([o.question?.source, o.question?.summary, o.question?.details], ["fallback", "calc.test.ts:7 expects multiply(3, 4) to be 12 in v1.2 of the API.", CALC], "fallback card");
+    });
+    await leg("question card (#746 C2): a 900-character reason with no sentence end is cut at a whole word, and Details holds all of it", async () => {
+      const l = await detail("e10-q746long"), s = String(l.question?.summary ?? "");
+      const words = new Set(LONG.split(" ")), last = s.replace(/\.\.\.$/, "").split(" ").pop() ?? "";
+      if (!s.endsWith("...") || !words.has(last) || s.length > 200) throw new Error(`summary not cut at a word: ${JSON.stringify(s.slice(-30))} (${s.length})`);
+      eq(l.question?.details, LONG, "details");
+    });
+    await leg("Let Loki decide (#746 C3): decide writes the answer and a marker holding its sha; a typed answer writes none and removes one; both at once is refused; a foreign marker is a typed answer", async () => {
+      const both = await answer("e10-q746model", { answer: "x", decide: true });
+      eq(both.status, 400, "both refused");
+      const d = await answer("e10-q746model", { decide: true });
+      const dir = join(adir, "q"), file = join(dir, "e10-q746model.answer.txt"), mark = join(dir, "e10-q746model.decide");
+      eq([d.status, readFileSync(file, "utf8"), readFileSync(mark, "utf8")], [200, `${DECIDE_ANSWER}\n`, createHash("sha256").update(`${DECIDE_ANSWER}\n`).digest("hex")], "decide write");
+      eq(readAnswerFile(adir, "e10-q746model")?.decide, true, "decide read");
+      const typed = await answer("e10-q746model", { answer: "Follow the task (13)" });
+      eq([typed.status, existsSync(mark), readAnswerFile(adir, "e10-q746model")?.decide, readAnswerFile(adir, "e10-q746model")?.text], [200, false, false, "Follow the task (13)"], "typed after decide");
+      writeFileSync(mark, createHash("sha256").update("another answer\n").digest("hex"));
+      eq(readAnswerFile(adir, "e10-q746model")?.decide, false, "foreign marker");
+    });
+    await leg("plain not-proven lines (#746 C4): each line keeps its raw text; a hold is tagged, a disclosure is information, an unknown line keeps its own first sentence; on VERIFIED nothing holds", async () => {
+      const p = (await detail("e10-q746partial")).not_proven_plain as { plain: string; holds: string; raw: string }[];
+      eq(p.map((x) => [x.plain, x.holds]), [["No second reviewer looked at this change.", "no"], ["None of the checks that passed touch the code this change edited.", "yes"], ["pre red: 2 tests already failing on base", "no"], ["a thing no rule knows about.", "unknown"]], "partial");
+      eq(p.map((x) => x.raw), NP, "raw kept");
+      const v = (await detail("e10-q746verified")).not_proven_plain as { holds: string }[];
+      eq(v.map((x) => x.holds), ["no", "no", "no", "no"], "verified");
+    });
+    await leg("question card markup (#746 C5): the summary shows, the raw text is only inside Details, Let Loki decide shows only when decidable", async () => {
+      const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+      const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+      const card = (await detail("e10-q746old")).question;
+      const html: string = renderToStaticMarkup(createElement(qc.QuestionCard, { card, source: "q", run: "e10-q746old" }));
+      const outside = html.replace(/<details[\s\S]*?<\/details>/g, "");
+      if (!html.includes("calc.test.ts:7 expects multiply(3, 4) to be 12 in v1.2 of the API.")) throw new Error("summary missing");
+      if (outside.includes("The task asks for 13.") || !/<details[^>]*>[\s\S]*The task asks for 13\.[\s\S]*<\/details>/.test(html)) throw new Error("raw text outside Details");
+      if (!html.includes("Let Loki decide")) throw new Error("decide button missing when decidable");
+      const no: string = renderToStaticMarkup(createElement(qc.QuestionCard, { card: { ...card, decidable: false }, source: "q", run: "e10-q746old" }));
+      if (no.includes("Let Loki decide")) throw new Error("decide button shown when not decidable");
+    });
+    await leg("status line (#746 C6): a started resume and a refused one say different things, and the refusal names the command with the real run id", () => {
+      eq(qc.sentLine({ ok: true, status: 200 }, "e10-x", false).t, "Answer sent. The run is starting again.", "started");
+      eq(qc.sentLine({ ok: false, status: 409 }, "e10-x", false).t, "Answer saved. To continue, run: loki answer e10-x", "refused");
+    });
+  } finally { rmSync(adir, { recursive: true, force: true }); }
+// #743: the service's own routes. createApp gets an exit recorder, so no test process ever exits; nothing is signalled.
+{
+  const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const sdir = mkdtempSync(join(tmpdir(), "loki-ui-service.")), stateFile = join(sdir, "service.json");
+  const mk = (o: { keeperPid?: number | null; age?: number; loopbackOnly?: boolean } = {}) => {
+    const exits: { code: number; at: number }[] = [];
+    const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: o.loopbackOnly ?? true, service: { keeperPid: o.keeperPid === undefined ? 4242 : o.keeperPid, stateFile, startedAt: Date.now() - (o.age ?? 60_000), exit: (code: number) => { exits.push({ code, at: Date.now() }); } } });
+    const post = (path: string, headers: Record<string, string> = {}, body = "{}") => t.app.request(`http://127.0.0.1:47999${path}`, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1:47999", ...headers }, body }, peer);
+    return { t, exits, post };
+  };
+  const rows = (t: { db: unknown }) => {
+    const sq = (t as { db: { $client?: { query: (q: string) => { all: () => { kind: string; result: string }[] } } } }).db.$client;
+    return sq ? sq.query("select kind, result from actions where kind like 'service.%'").all() : null;
+  };
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  await leg("service: restart answers 200 and asks for exit 75 only after the reply", async () => {
+    const s = mk(), r = await s.post("/v1/service/restart");
+    eq(r.status, 200, "status");
+    eq(s.exits.length, 0, "no exit before the reply has gone");
+    await wait(400);
+    eq(s.exits.map((e) => e.code), [75], "exit code");
+    const again = await s.post("/v1/service/restart");
+    eq(again.status, 429, "a second restart while leaving");
+  });
+  await leg("service: each guard refuses in order and nothing exits", async () => {
+    const s = mk();
+    eq((await s.t.app.request("http://127.0.0.1:47999/v1/service/restart", { method: "POST", headers: { host: "127.0.0.1:47999" }, body: "{}" }, peer)).status, 403, "no JSON content type");
+    eq((await s.post("/v1/service/restart", { origin: "http://evil.example" })).status, 403, "a foreign origin");
+    eq((await s.post("/v1/service/restart", { origin: "http://127.0.0.1:5173" })).status, 403, "a page on another loopback port");
+    eq((await s.post("/v1/service/restart", { host: "evil.example" })).status, 403, "a foreign Host");
+    eq((await s.t.app.request("http://127.0.0.1:47999/v1/service/restart", { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1:47999" }, body: "{}" }, { requestIP: () => ({ address: "10.0.0.5" }) })).status, 403, "a non-loopback peer");
+    eq((await s.post("/v1/service/restart", {}, "x".repeat(1001))).status, 413, "a body over 1000 characters");
+    eq((await s.post("/v1/service/restart", {}, "{not json")).status, 400, "invalid JSON");
+    eq((await mk({ keeperPid: null }).post("/v1/service/restart")).status, 409, "a server loki did not start");
+    eq((await mk({ age: 1000 }).post("/v1/service/restart")).status, 429, "a server up for under 10 s");
+    eq((await s.post("/v1/service/restart", { origin: "http://127.0.0.1:47999" })).status, 200, "its own origin");
+    await wait(400);
+    eq(s.exits.map((e) => e.code), [75], "only the accepted request exits");
+    const a = rows(s.t);
+    // the foreign Host never reaches the route (hostGuard answers it first), so six refusals and the accepted request are audited here
+    if (!a) throw new Error("no audit table reachable");
+    eq(a.filter((x) => x.kind === "service.restart").map((x) => x.result), ["refused", "refused", "refused", "refused", "refused", "refused", "accepted"], "an audit row per outcome on this server");
+  });
+  await leg("service: stop writes the stop record before it exits 0", async () => {
+    rmSync(stateFile, { force: true });
+    const s = mk(), r = await s.post("/v1/service/stop");
+    eq(r.status, 200, "status");
+    const st = JSON.parse(readFileSync(stateFile, "utf8")) as { stopped?: { by?: string } };
+    eq([st.stopped?.by, s.exits.length], ["ui", 0], "recorded before any exit");
+    await wait(400);
+    eq(s.exits.map((e) => e.code), [0], "exit 0");
+  });
+  await leg("service: the POST routes do not exist on a non-loopback bind", async () => {
+    const s = mk({ loopbackOnly: false });
+    eq((await s.post("/v1/service/restart")).status, 404, "restart");
+    eq((await s.post("/v1/service/stop")).status, 404, "stop");
+    eq(s.exits.length, 0, "no exit");
+  });
+  await leg("service: GET /v1/service and /health name the wrapper", async () => {
+    const s = mk();
+    const j = await (await s.t.app.request("http://127.0.0.1:47999/v1/service", { headers: { host: "127.0.0.1:47999" } }, peer)).json() as Record<string, unknown>;
+    eq(Object.keys(j).sort(), ["failed", "installed_version", "keeper_pid", "pid", "restarts", "started_at", "stopped", "supervised", "version"], "fields");
+    eq([j.keeper_pid, j.supervised, j.pid], [4242, true, process.pid], "values");
+    const h = await (await s.t.app.request("http://127.0.0.1:47999/health", { headers: { host: "127.0.0.1:47999" } }, peer)).json() as Record<string, unknown>;
+    eq([h.keeper_pid, h.supervised], [4242, true], "health");
+    const u = await (await createApp({ dbPath: ":memory:", repoDir: ROOT }).app.request("http://127.0.0.1/health")).json() as Record<string, unknown>;
+    eq([u.keeper_pid, u.supervised], [null, false], "a server with no wrapper");
+  });
+  await leg("service: the Settings sentences", () => {
+    eq(model.TITLES.setup, "Settings", "title");
+    eq(model.serviceText("idle"), "", "idle");
+    eq(model.serviceText("restarting"), "Restarting...", "restarting");
+    if (!/^Restarted\. Running 11\.0\.0 since /.test(model.serviceText("back", { version: "11.0.0", since: "2026-11-29T10:00:00Z" }))) throw new Error(`back: ${model.serviceText("back", { version: "11.0.0", since: "2026-11-29T10:00:00Z" })}`);
+    eq(model.serviceText("timeout"), "It did not come back at this address within 30 seconds. Run `loki dashboard` in a terminal.", "timed out");
+    eq(model.serviceText("unsupervised"), "This dashboard was not started by loki, so it cannot restart itself. Run `loki dashboard` in a terminal.", "unsupervised");
+    eq(model.serviceText("stopped"), "Stopped. It stays down until the next `loki start` or `loki dashboard`.", "stopped");
+    const now = Date.parse("2026-11-29T10:10:00Z");
+    eq(model.restartsLine([{ at: "2026-11-29T09:00:00Z", exit: 1, signal: null }], now), "", "an old restart is not shown");
+    if (!/^Restarted 2 times in the last 10 minutes, last at .+ \(signal SIGKILL\)\.$/.test(model.restartsLine([{ at: "2026-11-29T10:05:00Z", exit: 1, signal: null }, { at: "2026-11-29T10:06:00Z", exit: null, signal: "SIGKILL" }], now))) throw new Error("two recent restarts");
+  });
+  await leg("service: #settings opens the Settings page", async () => {
+    const router = await import(join(ui, "lib/router.ts"));
+    eq(router.parse("#settings").view, "setup", "#settings");
+    eq(router.parse("#setup").view, "setup", "#setup");
+  });
+  rmSync(sdir, { recursive: true, force: true });
+}
+
 console.log(out.join("\n"));
 process.exit(out.some((l) => l.startsWith("FAIL")) ? 1 : 0);

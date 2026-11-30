@@ -380,7 +380,7 @@ const mkrepo = (name: string): { dir: string; h0: string } => {
   g(dir, ["checkout", "-q", "-b", "loki/e10-orig"]); writeFileSync(`${dir}/b.ts`, "export const x = 2;\n"); g(dir, ["add", "b.ts"]); g(dir, ["commit", "-q", "-m", "run"]); g(dir, ["remote", "add", "origin", "https://github.com/acme/calc.git"]);
   return { dir, h0: g(dir, ["rev-parse", "HEAD"]) };
 };
-type Mode = "ok" | "wrongbase" | "partial" | "nullreview" | "otherrun" | "unsigned" | "outcome" | "sha" | "refused" | "offbranch" | "empty" | "dirty2" | "moved2";
+type Mode = "ok" | "wrongbase" | "partial" | "nullreview" | "otherrun" | "unsigned" | "outcome" | "sha" | "refused" | "offbranch" | "empty" | "dirty2" | "moved2" | "rulefile";
 type O = { ref?: string; receiptBy?: string | null; mode?: Mode; heldAt?: (h0: string) => string; prHead?: () => string; headMovesAfter?: boolean; failPost?: number; originFlip?: boolean };
 async function scenario(name: string, o: O, post: boolean, repo?: { dir: string; h0: string }) {
   const r = repo ?? mkrepo(name), calls: string[] = [], posts: string[] = [], pushes: string[] = []; let fixes = 0, reads = 0, nPost = 0, origins = 0;
@@ -403,6 +403,7 @@ async function scenario(name: string, o: O, post: boolean, repo?: { dir: string;
     const moved = o.mode === "moved2" && second, dirty = o.mode === "dirty2" && second; // moved2: commits on the PR branch itself; dirty2: leaves an untracked file on its run branch
     if (!moved) g(r.dir, ["checkout", "-q", "-b", o.mode === "offbranch" ? `loki/side${fixes}` : `loki/${id}`]);
     if (o.mode === "empty") g(r.dir, ["commit", "-q", "--allow-empty", "-m", `fix ${fixes}`]);
+    else if (o.mode === "rulefile") { mkdirSync(`${r.dir}/.github/workflows`, { recursive: true }); writeFileSync(`${r.dir}/.github/workflows/ci.yml`, `on: push # ${fixes}\n`); g(r.dir, ["add", ".github/workflows/ci.yml"]); g(r.dir, ["commit", "-q", "-m", `fix ${fixes}`]); } // RULE-FILE: the fix edits CI, which neither comment names
     else { writeFileSync(`${r.dir}/f${fixes}.ts`, `export const f${fixes} = ${fixes};\n`); g(r.dir, ["add", `f${fixes}.ts`]); g(r.dir, ["commit", "-q", "-m", `fix ${fixes}`]); }
     const head = g(r.dir, ["rev-parse", "HEAD"]);
     if (dirty) writeFileSync(`${r.dir}/junk.txt`, "left behind\n"); else if (!moved) g(r.dir, ["checkout", "-q", headRef]);
@@ -459,6 +460,39 @@ out.a19 = await held("a19", "empty", /^the run changed nothing against the branc
 { const a = await scenario("a25", { mode: "ok", failPost: 2 }, true), tip = String(a.state?.head ?? "");
   const b = await scenario("a25b", { mode: "ok", prHead: () => tip }, true, a.r);
   out.a25 = [/HTTP 502/.test(a.err), a.pushes.length, a.posts.length, b.err, b.fixes, b.pushes.length, b.posts.length, b.posts.every((x) => x.includes("repos/acme/calc/issues/5/comments")), b.state?.posted].join(","); }
+out.a26 = await held("a26", "rulefile", /^the fix changed \.github\/workflows\/ci\.yml, a rule file a follow-up never changes on its own/);
+{ // RULE-FILE matrix on acceptAddressRun itself: a real repository whose origin/main moved past the PR's base, one run branch per cell
+  const dir = `${root}/rf`; mkdirSync(`${dir}/.github/workflows`, { recursive: true }); g(dir, ["init", "-q", "-b", "main"]);
+  writeFileSync(`${dir}/a.ts`, "export const a = 1;\n"); writeFileSync(`${dir}/.github/workflows/ci.yml`, "on: push # v1\n"); g(dir, ["add", "."]); g(dir, ["commit", "-q", "-m", "base"]);
+  g(dir, ["checkout", "-q", "-b", "loki/e10-orig"]); writeFileSync(`${dir}/b.ts`, "export const b = 2;\n"); g(dir, ["add", "b.ts"]); g(dir, ["commit", "-q", "-m", "run"]); const pre = g(dir, ["rev-parse", "HEAD"]);
+  g(dir, ["checkout", "-q", "main"]); writeFileSync(`${dir}/.github/workflows/ci.yml`, "on: push # v2\n"); writeFileSync(`${dir}/.env.example`, "PORT=1\n"); g(dir, ["add", "."]); g(dir, ["commit", "-q", "-m", "base moves"]);
+  g(dir, ["update-ref", "refs/remotes/origin/main", g(dir, ["rev-parse", "HEAD"])]); g(dir, ["checkout", "-q", "loki/e10-orig"]);
+  let k = 0; const vcs = (a: string[]) => g(dir, a), verify = async (p: string) => ({ verdict: "VERIFIED", reasons: [], receiptSha256: (JSON.parse(readFileSync(p, "utf8")) as { receipt_sha256: string }).receipt_sha256 });
+  const cell = async (item: { kind: string; body: string; path: string; baseRef?: string }, change: () => void) => {
+    const id = `e10-rf${++k}`, rs = `${"c".repeat(62)}${String(k).padStart(2, "0")}`; g(dir, ["checkout", "-q", "-b", `loki/${id}`, pre]); change();
+    const head = g(dir, ["rev-parse", "HEAD"]); g(dir, ["checkout", "-q", "loki/e10-orig"]); mkdirSync(`${dir}/.loki/runs/${id}`, { recursive: true });
+    writeFileSync(`${dir}/.loki/runs/${id}/receipt.json`, JSON.stringify({ schema: "loki.v10.receipt/1", run_id: id, base_sha: pre, head_sha: head, receipt_sha256: rs, verdict: "VERIFIED" }));
+    const r = await m.acceptAddressRun(dir, { runId: id, outcome: "VERIFIED", receiptSha256: rs }, pre, vcs, verify, item);
+    return r.ok ? "ok" : /secret-named/.test(r.reason) ? "held:secret" : /rule file/.test(r.reason) ? "held:rule" : `held:${r.reason.slice(0, 40)}`;
+  };
+  const edit = (f: string, body: string) => () => { mkdirSync(`${dir}/${f}`.replace(/\/[^/]+$/, ""), { recursive: true }); writeFileSync(`${dir}/${f}`, body); g(dir, ["add", f]); g(dir, ["commit", "-q", "-m", `edit ${f}`]); };
+  const merge = () => g(dir, ["merge", "-q", "--no-edit", "refs/remotes/origin/main"]);
+  const check = { kind: "check", body: "ci failed", path: "" }, conflict = { kind: "conflict", body: "cannot be merged", path: "", baseRef: "main" };
+  out.rf = [
+    await cell(check, edit(".github/workflows/ci.yml", "on: push # v3\n")),
+    await cell(conflict, merge),
+    await cell(conflict, edit(".github/workflows/ci.yml", "on: push # v3\n")),
+    await cell({ kind: "comment", body: "please pin the node version in ci.yml", path: "" }, edit(".github/workflows/ci.yml", "on: push # v3\n")),
+    await cell({ kind: "thread", body: "pin it here", path: ".github/workflows/ci.yml" }, edit(".github/workflows/ci.yml", "on: push # v3\n")),
+    await cell(check, edit(".env.local", "KEY=x\n")),
+    await cell(check, edit("c.ts", "export const c = 3;\n")),
+    await (async () => { process.env.LOKI_ADDRESS_RULE_FILES = "0"; try { return await cell(check, edit(".github/workflows/ci.yml", "on: push # v3\n")); } finally { delete process.env.LOKI_ADDRESS_RULE_FILES; } })(),
+    await cell({ kind: "comment", body: "add a line to CLAUDE.md about the build", path: "" }, edit("CLAUDE.md", "build: make\n")),
+    await cell({ kind: "comment", body: "add a line about the build", path: "" }, edit("CLAUDE.md", "build: make\n")),
+    await cell({ kind: "thread", body: "add the key here", path: "deploy/key.pem" }, edit("deploy/key.pem", "x\n")),
+    await cell(check, edit(".claude/skills/verify/SKILL.md", "run make test\n")),
+  ].join(",");
+}
 console.log(JSON.stringify(out));
 TS
 AD="$(cd "$ROOT/loki-ts" && AD_SRC="$ROOT/loki-ts/src" bun "$T/address.ts" "$T/address" 2>&1 | tail -1)"
@@ -488,6 +522,9 @@ adv() { python3 -I -c 'import json,sys; print(json.loads(sys.argv[1]).get(sys.ar
 [ "$(adv a23)" = ",1,2,thread:addressed+review:held,true,2,true" ] && ok "R1 address A23: a fix run that leaves the tree dirty holds its item and stops; the accepted item is saved and --post publishes it" || bad "R1 A23: got $(adv a23)"
 [ "$(adv a24)" = "true,0,0,thread:addressed+review:held,true" ] && ok "R1 address A24: a fix run that moves the PR branch is held, and --post refuses a tip no receipt accepted" || bad "R1 A24: got $(adv a24)"
 [ "$(adv a25)" = "true,1,1,,0,0,1,true,true" ] && ok "R1 address A25: after a reply POST fails past the push, the rerun posts only the missing reply, with no run and no push" || bad "R1 A25: got $(adv a25)"
+[ "$(adv a26)" = "0,2,true,true" ] && ok "R1 address A26 (rule-file hold, through respondToReview): a fix that edits .github/workflows/ci.yml for comments that never name it is held and the branch does not move" || bad "R1 A26: got $(adv a26)"
+RF_WANT="held:rule,ok,held:rule,ok,ok,held:secret,ok,ok,ok,held:rule,held:secret,held:rule"
+[ "$(adv rf)" = "$RF_WANT" ] && ok "R1 address rule-file matrix: a check fix that edits CI is held; a conflict merge that takes the base's CI file passes, its own CI edit is held; a comment naming ci.yml or a thread on it may edit it; .env.local and a .pem are held for every kind; an ordinary source fix passes; LOKI_ADDRESS_RULE_FILES=0 turns the hold off; CLAUDE.md only when the comment names it; .claude/ is a rule file" || bad "R1 rule-file matrix: got $(adv rf) want $RF_WANT"
 
 echo "TEST: engine10 end to end on the stub provider"
 
@@ -1217,6 +1254,23 @@ console.log(cell4 + " | " + [o.brief.includes(MARK), o.stage, o.iterationId, o.c
 ' 2>&1)"
 [ "$TW4" = 'true true true true true true | false prove r1-prv true true true | true ["a.ts"] ["new.ts"] true false | true true false | true true true true true true true' ] \
     && ok "THIN-WRAP unit 4 and 4b: the prover brief carries the proof-script line, the old-record line, the expectation and no-edit rules and PRODUCT FAILS; the fresh session (stage prove, r1-prv, cwd the repository, the author's scratch) never gets the author's reply; its edit to a tracked file is restored and its new file removed, each named; a later round carries what changed and the rule for changing a check; the entry-path line sits after the old-record line and before the proves-nothing line, is gone with LOKI_E10_PROOF_ENTRY_PATH=0 or with no author session, never rides a later round, and the switch reads 1 on and 0/off/false/no off" || bad "THIN-WRAP unit 4 gave: $TW4"
+# PROOF-WRITE (speed, LOKI_E10_PROOF_WRITE_LINE) cell 4c: the first-round prover brief carries the write-with-Write line right after the proof-script line, and
+# never a later round; with the knob at 0 the brief is the 11.197 text. Plant: the line removed from proofAuthorBrief (this cell goes red).
+# REVIEW-BESIDE-PROOF and VERIFY-STEPS pure cells: earlyReadUsable keeps the early read only for the same tree with nothing put back; stepClock's laps are
+# consecutive and sum to its total. Plant: the tree-equality term dropped from earlyReadUsable (this cell and stub leg 16 go red).
+TW4C="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const p = await import("./src/engine10/stages/prove.ts"), cx = await import("./src/e10ext/context.ts"), im = await import("./src/engine10/stages/implement.ts"), v = await import("./src/engine10/stages/verify.ts");
+const W = p.PROOF_WRITE_LINE, b = p.proofAuthorBrief("Add b", null, null, true, ""), off = p.proofAuthorBrief("Add b", null, null, true, "", { ...process.env, LOKI_E10_PROOF_WRITE_LINE: "0" });
+const again = p.proofAuthorBrief("Add b", null, null, false, "x"), noAuth = p.proofAuthorBrief("Add b", null, null, true, "", process.env, false);
+const s1 = [b.includes(cx.PROOF_SCRIPT_LINE + "\n\n" + W), !off.includes(W), off === b.replace("\n\n" + W, ""), !again.includes(W), noAuth.includes(W), /Write tool/.test(W) && /cp is fine/.test(W), p.proofWriteLineOn({}), ["0", "off", "false", "no"].every((x) => !p.proofWriteLineOn({ LOKI_E10_PROOF_WRITE_LINE: x }))].join(" ");
+const u = (o) => im.earlyReadUsable({ tree0: "t", tree: "t", restored: [], created: [], runRestored: [], ...o });
+const s2 = [u({}), u({ tree: "u" }), u({ tree: null }), u({ tree0: null, tree: null }), u({ restored: ["a.ts"] }), u({ created: ["n.txt"] }), u({ runRestored: ["a.ts"] }), im.reviewBesideProofOn({}), im.reviewBesideProofOn({ LOKI_E10_REVIEW_BESIDE_PROOF: "0" })].join(" ");
+let t = 1000; const c = v.stepClock(() => t); t = 1500; c.lap("a"); t = 4000; c.lap("b"); t = 4000; c.lap("c");
+const s4 = [JSON.stringify(c.steps), c.total(), v.verifyStepsOn({}), v.verifyStepsOn({ LOKI_E10_VERIFY_STEPS: "0" })].join(" ");
+console.log(s1 + " | " + s2 + " | " + s4);
+' 2>&1)"
+[ "$TW4C" = 'true true true true true true true true | true false false false false false false true false | [{"step":"a","at_s":0,"seconds":0.5},{"step":"b","at_s":0.5,"seconds":2.5},{"step":"c","at_s":3,"seconds":0}] 3 true false' ] \
+    && ok "THIN-WRAP unit 4c (speed): the first-round prover brief carries the PROOF-WRITE line right after the proof-script line, a later round never does, LOKI_E10_PROOF_WRITE_LINE=0 gives the 11.197 brief; the early review is usable only for the same tree with nothing put back by the prover or Loki's run; verify's laps are consecutive and sum to the total" || bad "THIN-WRAP unit 4c gave: $TW4C"
 TW5="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const x = await import("./src/engine10/stages/implement.ts"), c = (item, what, ok) => ({ item, what, ok }), j = JSON.stringify, g = x.regressedChecks;
 console.log([j(g([c("1", "a", true)], [c("1", "a", false)])), j(g([c("1", "a", false)], [c("1", "a", false)])), j(g([c("1", "a", true)], [])), j(g([], [c("2", "b", false)])), j(g([], [])), j(g(undefined, undefined)), j(g([c("1", "a", true), c("1", "a", true)], [c("1", "a", true), c("1", "a", false)]))].join(" "));
@@ -2553,7 +2607,13 @@ E1_H="ey""JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"; E1_P="ey""JzdWIiOiJjYW5hcnkifQ"; 
 E1_GH="gh""p_$(printf 'A1b2C3d4E5%.0s' 1 2 3 4)"; E1_BV="$(printf 'Zx9%.0s' 1 2 3 4 5 6 7 8)"
 printf 'export function multiply token {"accessToken":"%s"} key %s Bearer %s\n' "$E1_JWT" "$E1_GH" "$E1_BV" > "$RWD/canary1.txt"
 printf 'export function multiply %s %s\n' "$(printf 'p%.0s' $(seq 1 140))" "$E1_JWT" > "$RWD/canary2.txt"
-rw_proof "grep -h \"export function multiply\" calc.ts $RWD/canary1.txt" "grep -h \"export function multiply\" calc.ts $RWD/canary2.txt"
+# HIDDEN-START (#742) on the same leg: item 2's second check runs bun on a script outside the repository. It passes on the change; without the change it prints a
+# JWT (assembled at run time, read from a file so it is never in the command), then ten more lines, the last of them a start failure, so the helper's three-line
+# cut does not hold the JWT and the 40-line MORE line in the result file does. That text is kept in memory for the seal only: none of receipt.json, receipt.md,
+# events.jsonl or proof-rerun.json holds a piece of it (--no-pr writes no pull request body or comment), and the receipt's own proof records the step as a start failure.
+E1_P2="ey""JzdWIiOiJoaWRkZW4ifQ"; E1_S2="aGlkZGVu""c2lnbmF0dXJlaGlkZGVuc2ln"; printf '%s.%s.%s\n' "$E1_H" "$E1_P2" "$E1_S2" > "$RWD/e1tok.txt"
+printf 'import { readFileSync } from "node:fs";\nif (/export function multiply/.test(readFileSync("calc.ts", "utf8"))) { console.log("multiply is there"); process.exit(0); }\nconsole.log("session token " + readFileSync("%s", "utf8").trim());\nfor (let i = 1; i <= 10; i++) console.log("detail " + i);\nconsole.log("ReferenceError: multiply is not defined");\nprocess.exit(1);\n' "$RWD/e1tok.txt" > "$RWD/e1fail.ts"
+rw_proof "grep -h \"export function multiply\" calc.ts $RWD/canary1.txt" "grep -h \"export function multiply\" calc.ts $RWD/canary2.txt" "bun $RWD/e1fail.ts"
 rw_engine canary "$RWD/list.md"; RWF_E1="$(rw_facts)"
 E1C="$(python3 -I - "$RWRUN" "$RWDIR/repo" "${E1_H:0:12}" "$E1_P" "${E1_S:0:16}" "${E1_GH:4:14}" "$E1_BV" <<'E1PY'
 import json, os, subprocess, sys
@@ -2576,6 +2636,43 @@ E1PY
 )"
 [ "$RWF_E1" = "$RWF" ] && ok "E1 canary (#682): the label and acceptance facts equal the proved leg's ($RWF_E1)" || bad "E1 canary (#682): facts '$RWF_E1', the proved leg gave '$RWF'"
 case "$E1C" in "receipt=0 md=0 events=0 cache="[1-9]*" committed=0/"[1-9]*) ok "E1 canary (#682): no canary piece in receipt.json, receipt.md or events.jsonl; the local proof cache holds them; no .loki file on the run branch ($E1C)" ;; *) bad "E1 canary (#682): got '$E1C'" ;; esac
+E1H="$(python3 -I - "$RWRUN" "$RWDIR/repo" "$E1_P2" "${E1_S2:0:16}" <<'E1HPY'
+import json, os, sys
+rd, repo, *can = sys.argv[1:]
+def hits(t): return sum(1 for c in can if c in t)
+out = []
+try: r = json.load(open(os.path.join(rd, "receipt.json"))); r.pop("verification", None); out.append("receipt=%d" % hits(json.dumps(r)))
+except Exception: r = {}; out.append("receipt=error")
+for k, n in (("md", "receipt.md"), ("events", "events.jsonl")):
+    try: out.append("%s=%d" % (k, hits(open(os.path.join(rd, n)).read())))
+    except Exception: out.append(k + "=missing")
+pr = [os.path.join(dp, f) for dp, _, fs in os.walk(os.path.join(repo, ".loki")) for f in fs if f == "proof-rerun.json"]
+out.append("cache=" + ("%d" % max(hits(open(p).read()) for p in pr) if pr else "missing"))
+w = [x.get("outcome") for x in ((r.get("own_proof") or {}).get("without_checks") or []) if x.get("what") == "item two, second check"]
+out.append("without=" + (",".join(w) if w else "none"))
+print(" ".join(out))
+E1HPY
+)"
+case "$E1H" in "receipt=0 md=0 events=0 cache=0 without=start failure") ok "E1 hidden start (#742): a JWT 11 lines above the end of a step that fails without the change is in none of receipt.json, receipt.md, events.jsonl or proof-rerun.json, and the own proof saw that step fail there ($E1H)" ;; *) bad "E1 hidden start (#742): got '$E1H'" ;; esac
+# FN-STEPS (#714) on the stub run: the same two bun checks once written as direct loki_cmd steps and once moved into functions of the proof script. Both runs have an
+# own proof on the receipt, with the same label, acceptance facts and own-proof outcomes: a wrapped step counts exactly as the direct one. (With
+# LOKI_E10_FN_STEPS=0 the wrapped run has no counted step, so no own proof: that is the 11.197.0 reading the leg guards against.) Without the change bun prints
+# "SyntaxError: Export named 'multiply' not found" above its last three lines, so both counted steps are hidden start failures (#742): the receipt carries
+# hidden_start 2 and its one NOT PROVEN line, and the label does not move for it.
+FN_M1="bun -e 'import { multiply } from \"./calc.ts\"; if (multiply(2, 3) !== 6) process.exit(1);'"; FN_M2="bun -e 'import { multiply } from \"./calc.ts\"; if (multiply(-2, 3) !== -6) process.exit(1);'"
+fn_own() { python3 -I -c 'import json, os, sys
+try: r = json.load(open(os.path.join(sys.argv[1], "receipt.json")))
+except Exception: print("no receipt"); sys.exit(0)
+o = r.get("own_proof")
+hs = sum(1 for x in r.get("not_proven", []) if "steps of the own proof fail without the change only where something the change adds is missing (disclosed, does not cap)" in x)
+print("own=none" if not o else "own=%s steps=%d without=%s hidden_start=%s hidden_line=%d" % (o.get("ok"), len(o.get("steps") or []), ",".join(str(x.get("outcome")) for x in (o.get("without_checks") or [])), o.get("hidden_start", 0), hs))' "$RWRUN"; }
+printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\nloki_cmd 1 "item one" %s\nloki_cmd 2 "item two" %s\n' "$FN_M1" "$FN_M2" > "$RWD/cfg/proof.sh"
+rw_engine fndirect "$RWD/list.md"; FN_D="$(rw_facts) $(fn_own)"
+printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\nm1() { %s; }\nm2() { %s; }\nloki_cmd 1 "item one" m1\nloki_cmd 2 "item two" m2\n' "$FN_M1" "$FN_M2" > "$RWD/cfg/proof.sh"
+rw_engine fnwrapped "$RWD/list.md"; FN_W="$(rw_facts) $(fn_own)"
+rm -f "$RWD/cfg/proof.sh"
+case "$FN_D" in *" own=none"*|"no "*) bad "FN-STEPS stub run: the direct leg has no own proof ($FN_D)" ;; *" hidden_start=2 hidden_line=1") ;; *) bad "HIDDEN-START stub run: the direct leg's receipt does not carry hidden_start 2 and its NOT PROVEN line ($FN_D)" ;; esac
+case "$FN_D" in *" own=none"*|"no "*) ;; *) [ "$FN_W" = "$FN_D" ] && ok "FN-STEPS stub run: checks moved into functions of the proof script give the direct steps' label, facts and own proof ($FN_W)" || bad "FN-STEPS stub run: wrapped '$FN_W', direct '$FN_D'" ;; esac
 # REVIEW-FIRST stub-run leg (written, not run by its author; the lead runs it after the bundle is rebuilt on the merged tree): with a review that flags something, the independent review
 # finishes (review.early) before the first hand-back session (an iteration id ending in -pf) starts, and no -pf session ran before it.
 rw_proof 'grep -q "export function multiply" calc.ts' 'grep -q "export function multiply" calc.ts'
@@ -2842,6 +2939,87 @@ tw_engine sealexisting -- --seal-existing "$TWD/seal.patch"; TWF="$(tw_facts)"
 case "$TWF" in *" thin=true exit=external pa=script rounds=1 "*" rerun=yes "*" ids=1 "*)
     ! grep -q ' author' "$TWDIR/tw.log" && ! grep -qF 'find in the repository'"'"'s own client or caller code the existing page' "$TWDIR/prompts/$(ls "$TWDIR/prompts" | grep -- '-prv$' | head -1)" && ok "THIN-WRAP stub run 13: --seal-existing on an issue run sends the patch through the prover and Loki's own run; no author session exists and the prover brief has no entry-path line" || bad "THIN-WRAP stub run 13: an author session ran ($TWSESS)" ;;
     *) bad "THIN-WRAP stub run 13 gave: $TWF (sessions '$TWSESS'; $(grep -E '^(Outcome|Reason|engine10:)' <<< "$TWOUT" | tr '\n' ' ' | cut -c1-300))" ;; esac
+# ---- REVIEW-BESIDE-PROOF and VERIFY-STEPS legs (speed; LOKI_E10_REVIEW_BESIDE_PROOF, LOKI_E10_VERIFY_STEPS) -------------------------------------------------
+# The first review's model call starts when the author ends and runs beside the prover (the stub prover sleeps 4 s, the stub reviewer 2 s, both log start and
+# end in ms to $TW_LOG.t). It is recorded at T3 (review.early after proof.rerun round 1, beside true) only when the tree is the one it read and neither the
+# prover nor Loki's own run put anything back; otherwise it is discarded (its cost kept) and read again in the 11.197 order under its own cost id.
+# Plants: the tree-equality term dropped from earlyReadUsable (cell 4c and leg 16 red); the early read awaited before the prover starts (leg 14 red);
+# review.early emitted when the read starts (leg 14 red on order); the reread given the same cost id (leg 16 red); the runRestored term dropped (leg 16b red).
+tw_speed() { python3 -I - "$TWRUN" "$TWDIR/tw.log.t" <<'TWSPY'
+import hashlib, json, os, sys
+rd, tl = sys.argv[1], sys.argv[2]
+try: ev = [json.loads(l) for l in open(os.path.join(rd, "events.jsonl"))]
+except Exception: print("no events"); sys.exit(0)
+try: r = json.load(open(os.path.join(rd, "receipt.json")))
+except Exception: r = {}
+impl = next((e["data"] for e in ev if e["type"] == "stage.completed" and e.get("stage") == "implement"), {})
+ver = next((e["data"] for e in ev if e["type"] == "stage.completed" and e.get("stage") == "verify"), {})
+idx = lambda t: next((i for i, e in enumerate(ev) if e["type"] == t), -1)
+re1 = next((e["data"] for e in ev if e["type"] == "review.early"), {})
+t = [l.split() for l in open(tl)] if os.path.exists(tl) else []
+first = lambda who, what: next((int(x[2]) for x in t if x[0] == who and x[1] == what), None)
+rs, pe, re_, ps = first("reviewer", "start"), first("prover", "end"), first("reviewer", "end"), first("prover", "start")
+ids = [str(i) for i in impl.get("iteration_ids") or []]
+vs = [e["data"] for e in ev if e["type"] == "verify.steps"]
+vsum = round(sum(s["seconds"] for s in vs[0]["steps"]), 1) if vs else None
+vdur = next((e["data"].get("duration_s") for e in ev if e["type"] == "stage.completed" and e.get("stage") == "verify"), None)
+rv = {k: v for k, v in r.items() if "review" in k and k not in ("cost", "cost_preview")} # cost_preview holds the wall time
+print(" ".join([str(r.get("verdict")), "beside=" + str(re1.get("beside", "none")).lower(), "order=" + ("rerun-first" if -1 < idx("proof.rerun") < idx("review.early") else "review-first"),
+    "overlap=" + ("none" if None in (rs, pe, re_, ps) else "beside" if rs < pe and re_ > ps else "after" if rs >= pe else "before"), "nrev=" + str(sum(1 for x in t if x[0] == "reviewer" and x[1] == "start")),
+    "discarded=" + str(impl.get("review_discarded", 0)), "early_ids=" + ",".join(sorted(i.split("-xreview-")[1] for i in ids if "-xreview-" in i)),
+    "vsteps=" + str(len(vs)), "vsum=" + ("none" if vsum is None or vdur is None else "ok" if abs(vsum - vdur) <= 2 else "off:%s/%s" % (vsum, vdur)),
+    "vdata=" + ("yes" if ver.get("verify_steps") else "no"), "review_block=" + hashlib.sha256(json.dumps(rv, sort_keys=True).encode()).hexdigest()[:10]]))
+TWSPY
+}
+# Leg 14, default: the first reviewer call overlaps the prover (it starts before the prover ends and ends after the prover starts), one early read, review.early after proof.rerun round 1 with beside true, one cost id; the label and
+# the receipt's review fields equal the knob-off run's (leg 15). Leg 18 rides on it: one verify.steps event whose laps sum to verify's duration_s.
+tw_cfg; tw_script proof.sh 'grep -q "return a \\* b" calc.ts' 'grep -q "export function multiply" calc.ts'; : > "$TWD/cfg/timing"
+tw_engine beside LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=PASS; TWS14="$(tw_speed)"; TWF14="$(tw_facts)"
+tw_engine beside-off LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=PASS LOKI_E10_REVIEW_BESIDE_PROOF=0; TWS15="$(tw_speed)"; TWF15="$(tw_facts)"
+case "$TWS14" in *" beside=true order=rerun-first overlap=beside "*" discarded=0 early_ids=claude-early vsteps=1 vsum=ok vdata=yes "*)
+    [ "${TWS14%% *}" = "${TWS15%% *}" ] && [ "${TWS14##* }" = "${TWS15##* }" ] && [ "$TWF14" = "$TWF15" ] && [ "$(sed 's/.* nrev=\([0-9]*\).*/\1/' <<< "$TWS14")" = "$(sed 's/.* nrev=\([0-9]*\).*/\1/' <<< "$TWS15")" ] \
+        && ok "REVIEW-BESIDE-PROOF stub run 14 and VERIFY-STEPS 18: the first review starts before the prover ends, is recorded once after proof.rerun round 1 with beside true under one cost id, and the label, the receipt's review fields, the route facts and the reviewer count equal the knob-off run; verify emits one verify.steps whose laps sum to its duration_s ($TWS14)" \
+        || bad "REVIEW-BESIDE-PROOF stub run 14 differs from the knob-off run: on '$TWS14' [$TWF14] off '$TWS15' [$TWF15]" ;;
+    *) bad "REVIEW-BESIDE-PROOF stub run 14 gave: $TWS14 ($(grep -E '^(Outcome|Reason|engine10:)' <<< "$TWOUT" | tr '\n' ' ' | cut -c1-300))" ;; esac
+# Leg 15: LOKI_E10_REVIEW_BESIDE_PROOF=0 is the 11.197 order: the reviewer starts after the prover ends and the event has no beside field.
+case "$TWS15" in *" beside=none order=rerun-first overlap=after "*" discarded=0 early_ids=claude-early "*) ok "REVIEW-BESIDE-PROOF stub run 15: LOKI_E10_REVIEW_BESIDE_PROOF=0 reads after the prover ends and records no beside field ($TWS15)" ;;
+    *) bad "REVIEW-BESIDE-PROOF stub run 15 gave: $TWS15" ;; esac
+# Leg 16: the prover edits calc.ts and creates a file (put back): the early read is discarded and read again; both cost ids reach the stage's cost list.
+tw_cfg; tw_script proof.sh 'grep -q "return a \\* b" calc.ts' 'grep -q "export function multiply" calc.ts'; : > "$TWD/cfg/timing"; : > "$TWD/cfg/prover_edit"
+tw_engine beside-edit LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=PASS; TWS="$(tw_speed)"; TWF="$(tw_facts)"
+case "$TWS" in *" beside=none order=rerun-first overlap=beside "*" discarded=1 early_ids=claude-early,claude-early-2 "*)
+    case "$TWF" in *" restored=calc.ts created=prover-made.txt "*" early=1 "*) ok "REVIEW-BESIDE-PROOF stub run 16: a prover that touched the repository discards the early read; the review runs again in today's order, one review.early event, and both reads' cost ids are kept ($TWS)" ;;
+        *) bad "REVIEW-BESIDE-PROOF stub run 16 route: $TWF" ;; esac ;;
+    *) bad "REVIEW-BESIDE-PROOF stub run 16 gave: $TWS" ;; esac
+# Leg 16b: the prover leaves the tree alone but its script edits calc.ts when Loki runs it; Loki's run puts it back, so the early read is discarded.
+tw_cfg; tw_script proof.sh 'grep -q "return a \\* b" calc.ts' 'grep -q "export function multiply" calc.ts' 'printf "// the script was here\n" >> calc.ts'; : > "$TWD/cfg/timing"
+tw_engine beside-runedit LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=PASS; TWS="$(tw_speed)"
+RUNREST="$(python3 -I -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1])]; print(",".join(next((e["data"].get("restored") or [] for e in ev if e["type"]=="proof.rerun"), [])))' "$TWRUN/events.jsonl" 2>/dev/null)"
+case "$TWS" in *" beside=none "*" discarded=1 early_ids=claude-early,claude-early-2 "*) [ "$RUNREST" = calc.ts ] && ok "REVIEW-BESIDE-PROOF stub run 16b: an edit Loki's own run put back (calc.ts) discards the early read too ($TWS)" || bad "REVIEW-BESIDE-PROOF stub run 16b: Loki's run restored '$RUNREST', not calc.ts" ;;
+    *) bad "REVIEW-BESIDE-PROOF stub run 16b gave: $TWS (run restored '$RUNREST')" ;; esac
+# Leg 17: SIGTERM while the prover works and the early reviewer is still reading (it sleeps 20 s): the run ends, no unhandled rejection is printed, and the
+# reviewer process the stub recorded is gone. Only the PIDs this leg started or the stub wrote are signalled or checked.
+tw_cfg; tw_script proof.sh 'grep -q "return a \\* b" calc.ts' 'grep -q "export function multiply" calc.ts'; : > "$TWD/cfg/timing"; echo 20 > "$TWD/cfg/review_sleep"
+TW17="$(mktemp -d "$T/tw.abort.XXXXXX")"; cp -R "$FIX/repo" "$TW17/repo"
+git -C "$TW17/repo" init -q -b main; git -C "$TW17/repo" config user.name e2e; git -C "$TW17/repo" config user.email e2e@example.invalid; git -C "$TW17/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$TW17/repo" commit -q -m base
+(cd "$TW17/repo" && exec env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_WORK_ROAD -u LOKI_E10_THIN_WRAP LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$ROOT/tests/min/fixtures/thin-wrap/claude" PATH="$FIX/bin:$PATH" \
+    E2E_STUB_MODE=done E2E_STUB_LOG="$TW17/stub.log" E2E_STUB_LINECHECK_FILE="$RWD/met.txt" LOKI_RECEIPT_SIGNING_KEY_FILE="$TW17/k.pem" LOKI_E10_ISSUE_JSON="$RWD/issue.json" \
+    TW_CFG="$TWD/cfg" TW_LOG="$TW17/tw.log" TW_PROMPTS="$TW17/prompts" bash "$ROOT/bin/loki" start "$RWD/prose.md" --no-pr </dev/null >"$TW17/out" 2>&1) &
+TW17PID=$!
+for i in $(seq 1 600); do grep -q '^prover start' "$TW17/tw.log.t" 2>/dev/null && grep -q '^reviewer start' "$TW17/tw.log.t" 2>/dev/null && break; sleep 0.1; done
+TW17RPID="$(cat "$TW17/tw.log.rpid" 2>/dev/null)"; kill -TERM "$TW17PID" 2>/dev/null
+for i in $(seq 1 300); do kill -0 "$TW17PID" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$TW17PID" 2>/dev/null && { kill -KILL "$TW17PID" 2>/dev/null; bad "REVIEW-BESIDE-PROOF stub run 17: the run did not exit within 30 s of SIGTERM"; }
+wait "$TW17PID" 2>/dev/null
+for i in $(seq 1 50); do [ -n "$TW17RPID" ] && kill -0 "$TW17RPID" 2>/dev/null || break; sleep 0.1; done
+if [ -z "$TW17RPID" ]; then bad "REVIEW-BESIDE-PROOF stub run 17: the early reviewer never started ($(tr '\n' ',' < "$TW17/tw.log.t" 2>/dev/null))"
+elif kill -0 "$TW17RPID" 2>/dev/null; then bad "REVIEW-BESIDE-PROOF stub run 17: the reviewer (pid $TW17RPID) is still running after the run ended"; kill -TERM "$TW17RPID" 2>/dev/null
+elif grep -qiE 'unhandled|UnhandledPromiseRejection' "$TW17/out"; then bad "REVIEW-BESIDE-PROOF stub run 17: an unhandled rejection was printed: $(grep -iE 'unhandled' "$TW17/out" | head -2)"
+else ok "REVIEW-BESIDE-PROOF stub run 17: SIGTERM while the prover works and the early read runs ends the run, prints no unhandled rejection and leaves no reviewer process ($(grep -E '^Outcome:' "$TW17/out" | head -1))"; fi
+# Leg 18b: LOKI_E10_VERIFY_STEPS=0 emits no verify.steps event and no verify_steps record.
+tw_cfg; tw_script proof.sh 'grep -q "return a \\* b" calc.ts' 'grep -q "export function multiply" calc.ts'
+tw_engine steps-off LOKI_E10_VERIFY_STEPS=0; TWS="$(tw_speed)"
+case "$TWS" in *" vsteps=0 vsum=none vdata=no "*) ok "VERIFY-STEPS stub run 18b: LOKI_E10_VERIFY_STEPS=0 records no verify.steps event and no verify_steps field" ;; *) bad "VERIFY-STEPS stub run 18b gave: $TWS" ;; esac
 # ---- end THIN-WRAP stub-run legs ----
 
 # ---------------------------------------------------------------- NO-DEFAULT-BUDGET (founder 2026-11-18): Loki sets no time, round, turn, test-count or dollar budget
@@ -3008,5 +3186,42 @@ NBE="$(cd "$NBD" && bash -c '. "$1/autonomy/route.sh" 2>/dev/null; loki_route_re
 NBM="$(cd "$NBD" && bash -c '. "$1/autonomy/route.sh" 2>/dev/null; loki_route_resolve start "add a multiply function" --max-duration 3h >/dev/null 2>&1; printf "%s|%s" "${R_E10_CAP_S:-}" "${R_NOTICE:-}"' _ "$ROOT" 2>/dev/null)"
 [ "$NBM" = "10800|" ] && ok "NO-DEFAULT-BUDGET --max-duration 3h stays 10800 s with no clamp notice" || bad "NO-DEFAULT-BUDGET --max-duration 3h resolved to '$NBM'"
 # ---- end NO-DEFAULT-BUDGET ----
+
+# ---- #743: loki start brings the dashboard up (a scratch HOME, a free port, LOKI_CONTROL_ALLOW_TMP=1 with this temp HOME) ----
+# Every run above used the suite's LOKI_CONTROL=0: none of them may have created a dashboard. The legs below turn it on for themselves only and
+# stop what they started by the PID its own record names (also from the EXIT trap). Plants (each reverted): supervisor.ts no longer calls
+# startKeeping (rebuild dist; the first leg reads no record); keepRefusal drops LOKI_CONTROL_AUTOSTART (the AUTOSTART=0 leg reads a record).
+[ ! -e "$HOME/.loki/control" ] && ok "#743 the suite's default runs (LOKI_CONTROL=0) started no dashboard" || bad "#743 a default run created $HOME/.loki/control: $(ls "$HOME/.loki/control" 2>&1 | head -3)"
+CPREC="$HOME/.loki/control/instance.json"
+cp_pid() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$CPREC" 2>/dev/null; }
+cp_url() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["url"])' "$CPREC" 2>/dev/null; }
+cp_stop() { (cd "$T" && LOKI_CONTROL=1 bash "$ROOT/bin/loki" control stop >/dev/null 2>&1 </dev/null); local p; p="$(cp_pid)"; [ -z "$p" ] || { for _ in $(seq 1 30); do kill -0 "$p" 2>/dev/null || break; sleep 0.2; done; }; }
+cp_wait() { for _ in $(seq 1 75); do [ -n "$(cp_pid)" ] && curl -s --max-time 2 "$(cp_url)/health" 2>/dev/null | grep -q loki-control && return 0; sleep 0.2; done; return 1; }
+_cp_trap_prev="$(trap -p EXIT | sed "s/^trap -- '\(.*\)' EXIT$/\1/")"
+trap 'p="$(cp_pid)"; [ -n "$p" ] && kill "$p" 2>/dev/null; '"${_cp_trap_prev:-:}" EXIT
+cp_on() { export LOKI_CONTROL=1 LOKI_CONTROL_PORT=0 LOKI_CONTROL_ALLOW_TMP=1 LOKI_CONTROL_AUTOINGEST=0 LOKI_CONTROL_START_WAIT_MS=30000; }
+cp_off() { export LOKI_CONTROL=0; unset LOKI_CONTROL_PORT LOKI_CONTROL_ALLOW_TMP LOKI_CONTROL_AUTOINGEST LOKI_CONTROL_START_WAIT_MS LOKI_CONTROL_AUTOSTART; }
+cp_on; run_engine done; cp_off
+cp_wait; CPU="$(cp_url)"; CPP="$(cp_pid)"
+case "$CPU" in *:47821*) bad "#743 loki start used the default port in a test" ;; http://127.0.0.1:*) [ "$RC" = 0 ] && kill -0 "$CPP" 2>/dev/null && [ "$(curl -s --max-time 2 "$CPU/health" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("keeper_pid"))')" = "$CPP" ] && ok "#743 loki start leaves a live dashboard on a free port, recorded and kept by its wrapper" || bad "#743 after loki start: rc $RC, pid '$CPP', url '$CPU'" ;; *) bad "#743 loki start left no dashboard record (rc $RC): $(ls "$HOME/.loki/control" 2>&1 | head -3)"; printf '%s\n' "$OUT" | grep -i dashboard | sed 's/^/    | /' ;; esac
+cp_stop
+[ -n "$CPP" ] && ! kill -0 "$CPP" 2>/dev/null && [ ! -e "$CPREC" ] && ok "#743 control stop stops the dashboard loki start brought up" || bad "#743 control stop left pid '$CPP' or its record"
+cp_on; run_engine done; cp_off
+cp_wait; CPP2="$(cp_pid)"
+[ -n "$CPP2" ] && [ "$CPP2" != "$CPP" ] && kill -0 "$CPP2" 2>/dev/null && ok "#743 after a stop, the next loki start brings the dashboard back" || bad "#743 the next start after a stop: pid '$CPP2'"
+cp_stop
+cp_on; export LOKI_CONTROL_AUTOSTART=0; run_engine done; cp_off; sleep 2
+[ ! -e "$CPREC" ] && [ "$RC" = 0 ] && ok "#743 LOKI_CONTROL_AUTOSTART=0: loki start leaves the dashboard alone" || { bad "#743 LOKI_CONTROL_AUTOSTART=0 started one (rc $RC)"; cp_stop; }
+CPD="$(mktemp -d "$T/cpdry.XXXXXX")"; git -C "$CPD" init -q -b main; git -C "$CPD" commit -q --allow-empty -m base
+cp_on; (cd "$CPD" && ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "add a multiply function" --dry-run </dev/null >/dev/null 2>&1); cp_off; sleep 2
+[ ! -e "$CPREC" ] && ok "#743 loki start --dry-run starts no dashboard" || { bad "#743 --dry-run started one"; cp_stop; }
+rm -rf "$HOME/.loki/control/serve.pid"
+cp_on; E2E_ATT_OUT="$(d="$(mktemp -d "$T/cpatt.XXXXXX")"; cp -R "$FIX/repo" "$d/repo"; cd "$d/repo" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid && git add calc.ts calc.test.ts bunfig.toml && git commit -q -m base && \
+    env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$FIX/bin:$PATH" E2E_STUB_MODE=done E2E_STUB_LOG="$d/stub.log" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" \
+    ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "$TASK" --attempts 2 --no-pr </dev/null 2>&1)"; E2E_ATT_RC=$?; cp_off
+cp_wait; CPA="$(cp_pid)"; CPN="$(ls "$HOME/.loki/control" 2>/dev/null | grep -c '^instance')"
+[ -n "$CPA" ] && kill -0 "$CPA" 2>/dev/null && [ "$CPN" = 1 ] && [ "$(wc -l < "$HOME/.loki/control/serve.pid" 2>/dev/null | tr -d ' ')" = 1 ] && ok "#743 loki start --attempts 2 brings up exactly one dashboard (rc $E2E_ATT_RC)" || { bad "#743 --attempts 2: pid '$CPA', $CPN records, serve.pid '$(cat "$HOME/.loki/control/serve.pid" 2>/dev/null | tr '\n' ' ')' (rc $E2E_ATT_RC)"; printf '%s\n' "$E2E_ATT_OUT" | tail -5 | sed 's/^/    | /'; }
+cp_stop
+# ---- end #743 ----
 
 finish

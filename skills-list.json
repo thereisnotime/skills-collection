@@ -12310,7 +12310,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md",
       "remote_path": "academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md",
       "lines": 457,
-      "words": 6589,
+      "words": 6619,
       "code_blocks": 12,
       "languages": [
         "markdown"
@@ -22573,13 +22573,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1348,
-      "words": 27967,
+      "lines": 1368,
+      "words": 29728,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22588,12 +22588,12 @@
       "path": "conorbronsdon--avoid-ai-writing/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 333,
-      "words": 5408,
+      "words": 5456,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22601,11 +22601,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1345,
-      "words": 27712,
+      "lines": 1365,
+      "words": 29465,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22614,12 +22614,12 @@
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "lines": 333,
-      "words": 5408,
+      "words": 5456,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22628,12 +22628,12 @@
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "lines": 333,
-      "words": 5408,
+      "words": 5456,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22645,7 +22645,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22654,12 +22654,12 @@
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "skills/avoid-ai-writing/SKILL.md",
       "lines": 326,
-      "words": 5392,
+      "words": 5440,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22671,7 +22671,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22685,7 +22685,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22700,7 +22700,7 @@
         "bash",
         "js"
       ],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22712,7 +22712,7 @@
       "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     },
     {
@@ -22724,7 +22724,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.40.0",
+      "version": "3.41.0",
       "license": "MIT"
     }
   ],
@@ -26650,15 +26650,15 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "display-captions",
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-captions/display-captions.md",
-      "lines": 172,
-      "words": 710,
+      "lines": 149,
+      "words": 509,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -26689,20 +26689,20 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-best-practices",
       "description": "Router for all Remotion skills",
       "path": "remotion-dev--skills/skills/remotion-best-practices/SKILL.md",
       "remote_path": "skills/remotion-best-practices/SKILL.md",
-      "lines": 120,
-      "words": 596,
+      "lines": 126,
+      "words": 651,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "transparent-videos",
@@ -26727,7 +26727,7 @@
       "words": 384,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "transitions",
@@ -26785,8 +26785,8 @@
       "description": "Canvas/WebGL visual effects for Remotion using effects arrays and createEffect().",
       "path": "remotion-dev--skills/skills/remotion-markup/effects.md",
       "remote_path": "skills/remotion-markup/effects.md",
-      "lines": 281,
-      "words": 1125,
+      "lines": 287,
+      "words": 1208,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -27018,7 +27018,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-create",
@@ -27031,7 +27031,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "tailwind",
@@ -27052,7 +27052,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "get-video-dimensions",
@@ -27099,7 +27099,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-interactivity",
@@ -27113,7 +27113,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-license",
@@ -27124,7 +27124,7 @@
       "words": 48,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "rendering",
@@ -27169,7 +27169,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-docs",
@@ -27180,7 +27180,7 @@
       "words": 145,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-studio",
@@ -27193,7 +27193,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-upgrade",
@@ -27206,7 +27206,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-elements",
@@ -27219,15 +27219,15 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "display-captions",
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-best-practices/remotion-captions/display-captions.md",
-      "lines": 172,
-      "words": 710,
+      "lines": 149,
+      "words": 504,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -27245,7 +27245,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "import-srt-captions",
@@ -27283,7 +27283,7 @@
       "words": 382,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "transitions",
@@ -27341,8 +27341,8 @@
       "description": "Canvas/WebGL visual effects for Remotion using effects arrays and createEffect().",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/effects.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/effects.md",
-      "lines": 281,
-      "words": 1125,
+      "lines": 287,
+      "words": 1208,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -27374,7 +27374,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "3d",
@@ -27587,7 +27587,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "tailwind",
@@ -27608,7 +27608,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-multimedia",
@@ -27619,7 +27619,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "get-video-dimensions",
@@ -27669,7 +27669,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-license",
@@ -27680,7 +27680,7 @@
       "words": 48,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-saas",
@@ -27691,7 +27691,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "rendering",
@@ -27736,7 +27736,7 @@
       "words": 143,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-studio",
@@ -27749,7 +27749,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-upgrade",
@@ -27762,7 +27762,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "remotion-maps",
@@ -27773,7 +27773,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "maps-mapbox",
@@ -27864,7 +27864,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.547"
+      "version": "4.0.548"
     },
     {
       "name": "maps-mapbox",
@@ -28491,8 +28491,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 96,
-      "words": 910,
+      "lines": 105,
+      "words": 1159,
       "code_blocks": 1,
       "languages": []
     }
@@ -48147,9 +48147,9 @@
       "description": "\"Use when an agent should drive a goal in one of this repo's domains to a verified close, before starting the work. Compiles the goal into a task plan with goal_compiler.py and runs it through loop_co",
       "path": "alirezarezvani--claude-skills/engineering/agent-harness/skills/agent-harness/SKILL.md",
       "remote_path": "engineering/agent-harness/skills/agent-harness/SKILL.md",
-      "lines": 131,
-      "words": 1053,
-      "code_blocks": 3,
+      "lines": 140,
+      "words": 1101,
+      "code_blocks": 4,
       "languages": [
         "bash"
       ]
@@ -52016,7 +52016,7 @@
       "path": "alirezarezvani--claude-skills/finance/skills/passive-deal-screener/SKILL.md",
       "remote_path": "finance/skills/passive-deal-screener/SKILL.md",
       "lines": 124,
-      "words": 1455,
+      "words": 1518,
       "code_blocks": 0,
       "languages": []
     },
@@ -147860,8 +147860,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/setup-notifications-via-wecom/SKILL.md",
       "remote_path": "setup-notifications-via-wecom/SKILL.md",
-      "lines": 304,
-      "words": 1777,
+      "lines": 309,
+      "words": 1809,
       "code_blocks": 15,
       "languages": [
         "bash"
@@ -147996,8 +147996,8 @@
       "description": "Multi-path parallel product analysis with cross-model test-time compute scaling. Spawns parallel agents (Claude Code agent teams + Codex CLI) to explore product from multiple perspectives, then synthe",
       "path": "daymade--claude-code-skills/product-analysis/SKILL.md",
       "remote_path": "product-analysis/SKILL.md",
-      "lines": 297,
-      "words": 2141,
+      "lines": 301,
+      "words": 2168,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -148106,8 +148106,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 352,
-      "words": 3272,
+      "lines": 354,
+      "words": 3315,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148331,8 +148331,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/llm-eval-harness/SKILL.md",
       "remote_path": "llm-eval-harness/SKILL.md",
-      "lines": 337,
-      "words": 2797,
+      "lines": 353,
+      "words": 2909,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -148435,9 +148435,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 945,
-      "words": 11160,
-      "code_blocks": 14,
+      "lines": 1024,
+      "words": 12028,
+      "code_blocks": 15,
       "languages": [
         "bash"
       ]
@@ -148568,9 +148568,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/SKILL.md",
       "remote_path": "github-ops/SKILL.md",
-      "lines": 307,
-      "words": 2502,
-      "code_blocks": 6,
+      "lines": 284,
+      "words": 2350,
+      "code_blocks": 5,
       "languages": [
         "bash",
         "text"
@@ -148581,8 +148581,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tibo-reset-codex/SKILL.md",
       "remote_path": "tibo-reset-codex/SKILL.md",
-      "lines": 986,
-      "words": 3467,
+      "lines": 987,
+      "words": 3472,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -148656,7 +148656,7 @@
       "path": "daymade--claude-code-skills/daymade-macos/macos-cleaner/SKILL.md",
       "remote_path": "daymade-macos/macos-cleaner/SKILL.md",
       "lines": 332,
-      "words": 6569,
+      "words": 6592,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -148988,7 +148988,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/transcript-fixer/SKILL.md",
       "remote_path": "daymade-audio/transcript-fixer/SKILL.md",
       "lines": 223,
-      "words": 2563,
+      "words": 2534,
       "code_blocks": 0,
       "languages": []
     },
@@ -149045,8 +149045,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
-      "lines": 299,
-      "words": 2450,
+      "lines": 300,
+      "words": 2461,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149585,8 +149585,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/read-claude-code-history/SKILL.md",
       "remote_path": "daymade-claude-code/read-claude-code-history/SKILL.md",
-      "lines": 513,
-      "words": 4396,
+      "lines": 521,
+      "words": 4471,
       "code_blocks": 8,
       "languages": [
         "bash",
@@ -149633,8 +149633,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/local-conversation-history/SKILL.md",
       "remote_path": "daymade-claude-code/local-conversation-history/SKILL.md",
-      "lines": 180,
-      "words": 1938,
+      "lines": 181,
+      "words": 1940,
       "code_blocks": 0,
       "languages": []
     },
@@ -149801,8 +149801,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/read-codex-history/SKILL.md",
       "remote_path": "daymade-claude-code/read-codex-history/SKILL.md",
-      "lines": 464,
-      "words": 4071,
+      "lines": 470,
+      "words": 4135,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -149815,8 +149815,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1425,
-      "words": 15566,
+      "lines": 1431,
+      "words": 15596,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -149828,8 +149828,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/prior-work-retrieval/SKILL.md",
       "remote_path": "daymade-claude-code/prior-work-retrieval/SKILL.md",
-      "lines": 514,
-      "words": 4256,
+      "lines": 524,
+      "words": 4352,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -150057,8 +150057,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/ci-demand-and-notifications.md",
       "remote_path": "github-ops/references/ci-demand-and-notifications.md",
-      "lines": 300,
-      "words": 2706,
+      "lines": 313,
+      "words": 2829,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -168987,6 +168987,16 @@
       ]
     },
     {
+      "name": "cognitive-toolkit",
+      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
+      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
+      "remote_path": "cognitive-toolkit/skill.md",
+      "lines": 115,
+      "words": 952,
+      "code_blocks": 1,
+      "languages": []
+    },
+    {
       "name": "palmier-reels",
       "description": "This skill should be used when creating a vertical narrative reel (Instagram/Telegram, 1080\u00d71920) from scratch in Palmier Pro through its local MCP \u2014 turning a script, quotes or lesson notes into a be",
       "path": "glebis--claude-skills/palmier-reels/SKILL.md",
@@ -169007,6 +169017,16 @@
       "languages": [
         "bash"
       ]
+    },
+    {
+      "name": "podcast-briefing",
+      "description": "This skill should be used to turn any text (news digest, notes, article, brief) into a short multi-voice podcast MP3 with intro, stings and outro. Cleans the text for reading aloud (flags URLs, long n",
+      "path": "glebis--claude-skills/podcast-briefing/SKILL.md",
+      "remote_path": "podcast-briefing/SKILL.md",
+      "lines": 98,
+      "words": 1278,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "presentation-generator",
@@ -169352,6 +169372,16 @@
       "languages": [
         "md"
       ]
+    },
+    {
+      "name": "chrome-to-apple-passwords",
+      "description": "This skill should be used when migrating saved passwords from Chrome or another Chromium browser (Chrome Beta, Arc, Brave, Edge, Vivaldi) into Apple Passwords / iCloud Keychain on macOS. It filters ou",
+      "path": "glebis--claude-skills/chrome-to-apple-passwords/SKILL.md",
+      "remote_path": "chrome-to-apple-passwords/SKILL.md",
+      "lines": 83,
+      "words": 1055,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "sessiondex",
@@ -169884,6 +169914,16 @@
         "html",
         "javascript"
       ]
+    },
+    {
+      "name": "audiogram",
+      "description": "This skill should be used to turn podcast or voice audio into a social-media video (MP4) with a waveform per voice and optional word-by-word captions \u2014 vertical 9:16 for Reels / TikTok / Shorts, squar",
+      "path": "glebis--claude-skills/audiogram/SKILL.md",
+      "remote_path": "audiogram/SKILL.md",
+      "lines": 69,
+      "words": 825,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "session-finder",

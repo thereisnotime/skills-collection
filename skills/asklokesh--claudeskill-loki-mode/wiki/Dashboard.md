@@ -1,6 +1,6 @@
 # Dashboard
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.197.0 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.199.0 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Web-based dashboard for monitoring and managing Loki Mode sessions.
 
@@ -36,6 +36,8 @@ loki dashboard open
 ```
 
 Default URL: `http://localhost:57374`
+
+The Control Plane (`loki dashboard` with no flags, port 47821) also comes up with `loki start`, restarts itself after a crash, and stays down after `loki dashboard stop` until the next `loki start`. Its Settings page has Restart and Stop. See [docs/control-plane-migration.md](https://github.com/asklokesh/loki-mode/blob/main/docs/control-plane-migration.md).
 
 ---
 

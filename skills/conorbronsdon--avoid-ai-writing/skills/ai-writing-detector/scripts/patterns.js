@@ -104,6 +104,52 @@ const AIDetector = (() => {
     return LETTER_END_RE.test(chars.slice(Math.max(0, before - 1), before + 1))
       && LETTER_START_RE.test(chars.slice(after, after + 2));
   }
+  // The normalization flag counts only zero-width characters inside a word,
+  // the place humanizers put them to break up "delve". A ZWJ in an emoji
+  // sequence and a stray BOM from copy-paste have no letters on both sides,
+  // and a ZWNJ or ZWJ between non-Latin letters is ordinary Persian or Indic
+  // spelling, so none of those count (per-rule FP audit, #528). The
+  // normalization stats still count every stripped character.
+  // Scans whole zero-width runs, so a long run inside a word counts every
+  // character. The neighbours are the base letters on either side of the
+  // run, skipping combining marks (a decomposed "e\u0301" is a letter).
+  // A ZWNJ or ZWJ counts only when a neighbour is Latin or a Latin
+  // lookalike, so Persian and Indic spelling stays clear.
+  const MARK_RE = /\p{M}/u;
+  const LOOKALIKE_CHARS = new Set([...Object.keys(CYRILLIC_LOOKALIKES), ...Object.keys(GREEK_LOOKALIKES)]);
+  const latinish = (c) => c !== undefined && (LATIN_LETTER_RE.test(c) || LOOKALIKE_CHARS.has(c));
+  function baseLetterBefore(text, i) {
+    let j = i;
+    while (j >= 0 && MARK_RE.test(text[j])) j -= 1;
+    if (j < 0) return undefined;
+    const unit = /[\uDC00-\uDFFF]/.test(text[j]) && j > 0 ? text.slice(j - 1, j + 1) : text[j];
+    return /^\p{L}$/u.test(unit) ? unit : undefined;
+  }
+  function baseLetterAfter(text, i) {
+    if (i >= text.length) return undefined;
+    const unit = /[\uD800-\uDBFF]/.test(text[i]) ? text.slice(i, i + 2) : text[i];
+    return /^\p{L}$/u.test(unit) ? unit : undefined;
+  }
+  function zeroWidthInWordCount(text) {
+    let count = 0;
+    let i = 0;
+    while (i < text.length) {
+      if (!ZERO_WIDTH_RE.test(text[i])) { i += 1; continue; }
+      let end = i;
+      while (end < text.length && ZERO_WIDTH_RE.test(text[end])) end += 1;
+      const left = baseLetterBefore(text, i - 1);
+      const right = baseLetterAfter(text, end);
+      if (left && right) {
+        const latinSide = latinish(left) || latinish(right);
+        for (let k = i; k < end; k += 1) {
+          const joiner = text[k] === '\u200C' || text[k] === '\u200D';
+          if (!joiner || latinSide) count += 1;
+        }
+      }
+      i = end;
+    }
+    return count;
+  }
 
   function normalizeText(text, sourceMap) {
     const flags = { zeroWidth: 0, homoglyph: 0, roleplay: 0 };
@@ -272,7 +318,7 @@ const AIDetector = (() => {
     'daunting': 'hard, difficult',
     'holistic': 'complete, full, whole',
     'holistically': 'completely, fully',
-    'actionable': 'practical, useful, concrete',
+    'actionable': 'concrete, specific, useful',
     'impactful': 'effective, significant',
     'learnings': 'lessons, findings, takeaways',
     'synergy': 'combined effect, benefit of working together',
@@ -494,6 +540,13 @@ const AIDetector = (() => {
     'underpinning': 'basis, foundation',
     'underpinnings': 'basis, foundations',
     'paradigm-shifting': 'changes the basic model, changes how [X] is understood',
+    // Evaluative adjectives (#547): Graphite "AI Tells" (2026, industry study,
+    // not peer reviewed) measured these exact forms in GPT and Claude 2025-2026
+    // models. Exact tokens only: "practically" (almost) and "clear" never count.
+    'dependable': 'reliable, consistent (or name the record)',
+    'clearer': 'easier to read, easier to follow (or say what changed)',
+    'practical': 'workable, usable (or name what makes it work)',
+    'steady': 'constant, even, regular (or give the rate)',
   };
 
   // Conditional Tier 2 entries: everyday words whose AI tell is a specific
@@ -1190,18 +1243,22 @@ const AIDetector = (() => {
   // The restated pronoun is the gate. "not only X but (also) Y" and "not X
   // but Y" are ordinary correlatives and are not matched: on the human
   // control corpus "not only ... but" appeared 16 times in 143k human words
-  // against 5 in 115k machine words. X is capped at 80 characters with no
-  // comma or sentence punctuation, so a frame cannot reach across clauses.
+  // against 5 in 115k machine words. X starts on a non-space, so the gap
+  // before it cannot make the scan quadratic, and is capped at 80 characters
+  // with no comma or sentence punctuation, so a frame cannot reach across
+  // clauses.
   const NP_NEG = "(?:\\b(?:is|are|was|were)(?:n['\\u2019]t|\\s+not)|\\b(?:it|this|that|they|he|she|we|you)['\\u2019](?:s|re)\\s+not)";
   const NP_MINIMIZER = "(?:just|merely|simply)";
-  const NP_BODY = "[^,;:.!?\\n\\u2014\\u2013]{1,80}?";
+  const NP_BODY = "(?=\\S)[^,;:.!?\\n\\u2014\\u2013]{1,80}?";
   const NP_JOIN = "(?:\\s*[,;:]|\\s*[\\u2014\\u2013]|\\s+--)\\s*";
   const NP_RESTATE = "(?:it|this|that|they)(?:['\\u2019](?:s|re)|\\s+(?:is|are|was|were))\\b";
   const NEGATIVE_PARALLELISM_REVEAL = [
     new RegExp(NP_NEG + "\\s+" + NP_MINIMIZER + "\\s+" + NP_BODY + NP_JOIN + NP_RESTATE, 'gi'),
   ];
   const NEGATIVE_PARALLELISM_CONTRAST = [
-    new RegExp(NP_NEG + "\\s+(?!" + NP_MINIMIZER + "\\b)" + NP_BODY + NP_JOIN + NP_RESTATE, 'gi'),
+    // "just" is a minimizer only when an X follows it (#532): the reveal above takes that case.
+    // "isn't just, it's ..." and "isn't just-in-time X, it's ..." are plain contrast frames.
+    new RegExp(NP_NEG + "\\s+(?!" + NP_MINIMIZER + "\\s+[^\\s,;:.!?\\u2014\\u2013])" + NP_BODY + NP_JOIN + NP_RESTATE, 'gi'),
     // Split-sentence reveal: the restatement opens the next sentence.
     new RegExp(NP_NEG + "\\s+" + NP_MINIMIZER + "\\s+" + NP_BODY + "[.!]\\s+" + NP_RESTATE, 'gi'),
   ];
@@ -1238,6 +1295,8 @@ const AIDetector = (() => {
     /\brather\s+than\s+(?:merely|simply|just)\b/gi,
     new RegExp(
       NP_NEG + "\\s+simply\\b(?![\\s-]+" + NP_SIMPLY_IDIOM + "\\b)" +
+      // X must hold a word character (#532): a masked HTML comment leaves only blanks.
+      "(?=[^,;:.!?\\u2014\\u2013]{0,160}?\\w)" +
       "(?!" + NP_CLAUSE_CHAR + "{0,160}" + NP_CORRELATIVE + ")",
       'gi'
     ),
@@ -1373,6 +1432,170 @@ const AIDetector = (() => {
   // into the token count and reintroduces the ##-as-token bug.
   const MD_HEADING_PREFIX = /^#{1,6}[ \t]+/;
 
+  // A fenced code block opened on a list item's own line (#481), read
+  // fail-closed. CommonMark's block structure is not modelled here; only one
+  // unambiguous shape is recognized, and any document with a construct that
+  // could change how that shape renders gets no list-item fences at all, so
+  // every pass reads it exactly as it did before #481.
+  //
+  // The shape: an opener line of 0-3 spaces, a bullet ("-", "*", "+") or
+  // ordered marker ("1." / "1)", up to nine digits), 1-4 spaces, then a
+  // backtick or tilde run (a backtick fence's info string may not hold a
+  // backtick). It is the first line of the text, follows a blank line, or
+  // follows another item line of the same simple list: the same indent and
+  // the same marker (bullet character, or ordered delimiter), in a run of
+  // item lines that itself began at the start of the text or after a blank
+  // line. The item's content column is the end of those spaces. Body lines
+  // are blank or indented to at least that column; the closer is a run of
+  // the same character, at least as long, indented at most three columns
+  // past it, with only spaces and tabs after.
+  //
+  // Refusal (no list-item fences anywhere): any CR (plain mode's
+  // preprocessing does not keep CRLF text's length), NEL, U+2028 or U+2029;
+  // any tab character; and, outside accepted list-item
+  // fence bodies and top-level fences, any "<" (HTML, including inline
+  // tags that the ignore scan skips across lines), a line of only "-",
+  // "=", "*", "_", spaces and tabs (a Setext underline, thematic break,
+  // frontmatter delimiter or empty item), any line that looks like a fence
+  // line, at any indent, other than a top-level fence line at column 0: a
+  // fence run, or one or more list markers and spaces before a fence run
+  // (an opener the scan declines for any reason may still open a fence in
+  // CommonMark, and its body may hold what looks like another opener; an
+  // indented run may sit inside an item or in indented code), and a
+  // top-level
+  // backtick fence line whose info string holds a backtick (the passes read
+  // that line differently). Inside an accepted body these lines are code,
+  // as CommonMark reads them, so they do not refuse. A list-item opener whose closer
+  // does not come before the item ends refuses too, and so does a closer
+  // followed by a line that is neither blank nor a list item's line (later
+  // passes would read that line differently once the fence is blanked).
+  //
+  // analyzeText() runs the scan once, on the input as given, and also
+  // refuses any input that a preprocessing pass would change other than by
+  // same-length masking: a line that starts with ">" after any whitespace
+  // (blockquote masking), or anything normalizeText() rewrites, such as a
+  // zero-width character. (Frontmatter opens with a "---" line, which the
+  // scan already refuses.) Every pass then uses those same ranges, so
+  // the passes cannot disagree about where a list-item fence is.
+  const SIMPLE_LIST_FENCE_RE = /^( {0,3})([-*+]|\d{1,9}[.)])( {1,4})(`{3,}|~{3,})(.*)$/;
+  const SIMPLE_ITEM_RE = /^( {0,3})([-*+]|\d{1,9}[.)])(?: |$)/;
+  const TOP_FENCE_RE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
+  // A line that looks like a fence line: list markers and spaces, if any,
+  // before a fence run, at any indent.
+  const FENCE_LIKE_LINE_RE = /^ *(?:(?:[-*+]|\d{1,9}[.)]) +)*(?:`{3,}|~{3,})/;
+  const COLUMN_ZERO_FENCE_RE = /^(?:`{3,}|~{3,})/;
+  const LIST_FENCE_REFUSE_TEXT_RE = /[\r\t\u0085\u2028\u2029]/;
+  const LIST_FENCE_REFUSE_LINE_RE = /<|^ {0,3}[-=*_](?:[ \t]*[-=*_])*[ \t]*$/;
+  const listFamily = (marker) => (/\d/.test(marker) ? marker[marker.length - 1] : marker);
+  let simpleListCache = { text: null, result: null };
+
+  // The list-item fences of `text` as [{ start, end, closerStart }] (end is
+  // the end of the closer line, before its line break), [] when there are
+  // none, or null when the text is refused.
+  function simpleListFences(text) {
+    if (simpleListCache.text === text) return simpleListCache.result;
+    const result = scanSimpleListFences(text);
+    simpleListCache = { text, result };
+    return result;
+  }
+
+  function scanSimpleListFences(text) {
+    if (LIST_FENCE_REFUSE_TEXT_RE.test(text)) return null;
+    const raw = text.split('\n');
+    const starts = [];
+    for (let i = 0, at = 0; i < raw.length; i += 1) { starts.push(at); at += raw[i].length + 1; }
+    const line = (i) => raw[i].replace(/\r$/, '');
+    const out = [];
+    let top = null;
+    let prevBlank = true;
+    // The simple list the previous line belongs to, while it is a run of
+    // item lines that began at the start of the text or after a blank line.
+    let run = null;
+    for (let i = 0; i < raw.length; i += 1) {
+      const l = line(i);
+      if (top) {
+        const c = TOP_FENCE_RE.exec(l);
+        if (c && c[1][0] === top.char && c[1].length >= top.len && /^[ \t]*$/.test(c[2])) top = null;
+        prevBlank = false;
+        run = null;
+        continue;
+      }
+      const op = SIMPLE_LIST_FENCE_RE.exec(l);
+      if (op && !(op[4][0] === '`' && op[5].includes('`'))) {
+        const [, indent, marker, spaces, fenceRun] = op;
+        const family = listFamily(marker);
+        if (prevBlank || (run && run.indent === indent.length && run.family === family)) {
+          const content = indent.length + marker.length + spaces.length;
+          let close = -1;
+          for (let j = i + 1; j < raw.length; j += 1) {
+            const b = line(j);
+            if (/^ *$/.test(b)) continue;
+            const width = /^ */.exec(b)[0].length;
+            if (width < content) return null;
+            const c = /^ *(`{3,}|~{3,})[ \t]*$/.exec(b);
+            if (c && width <= content + 3 && c[1][0] === fenceRun[0] && c[1].length >= fenceRun.length) { close = j; break; }
+          }
+          if (close === -1) return null;
+          if (close + 1 < raw.length && !/^ *$/.test(line(close + 1)) && !SIMPLE_ITEM_RE.test(line(close + 1))) return null;
+          out.push({ start: starts[i], end: starts[close] + line(close).length, closerStart: starts[close] });
+          run = { indent: indent.length, family };
+          prevBlank = false;
+          i = close;
+          continue;
+        }
+      }
+      if (LIST_FENCE_REFUSE_LINE_RE.test(l)) return null;
+      if (FENCE_LIKE_LINE_RE.test(l) && !COLUMN_ZERO_FENCE_RE.test(l)) return null;
+      const f = TOP_FENCE_RE.exec(l);
+      if (f) {
+        if (f[1][0] === '`' && f[2].includes('`')) return null;
+        top = { char: f[1][0], len: f[1].length };
+        prevBlank = false;
+        run = null;
+        continue;
+      }
+      const blank = /^ *$/.test(l);
+      const item = blank ? null : SIMPLE_ITEM_RE.exec(l);
+      if (item) {
+        const family = listFamily(item[2]);
+        run = prevBlank || (run && run.indent === item[1].length && run.family === family)
+          ? { indent: item[1].length, family } : null;
+      } else {
+        run = null;
+      }
+      prevBlank = blank;
+    }
+    return out;
+  }
+
+  // Set by analyzeText() from the caller's input: the list-item fences every
+  // pass uses, and the length they are valid for. Each pass text keeps that
+  // length (only same-length masking runs on an accepted input); a pass on
+  // text of another length reads no list-item fences.
+  let inputListFences = [];
+  let inputListLength = -1;
+  const listFencesIn = (text) => (text.length === inputListLength ? inputListFences : []);
+  function decideListFences(input) {
+    const lists = simpleListFences(input);
+    const refused = lists === null
+      || /(?:^|\n)[^\S\n]*>/.test(input)
+      || normalizeText(input).text !== input;
+    inputListFences = refused ? [] : lists;
+    inputListLength = input.length;
+  }
+
+  // Main's fence ranges plus the list-item fences: main's pass reads the
+  // text with the list-item fences blanked, so their lines open nothing.
+  function fenceRanges(text) {
+    const lists = listFencesIn(text);
+    if (lists.length === 0) return topLevelFenceRanges(text);
+    const chars = text.split('');
+    for (const r of lists) blankRange(chars, r.start, r.end);
+    return topLevelFenceRanges(chars.join(''))
+      .concat(lists.map((r) => [r.start, r.end]))
+      .sort((a, b) => a[0] - b[0]);
+  }
+
   /** Byte ranges covered by fenced code blocks, computed once per scan.
    *
    * A document that documents Markdown is the normal case for this rule -- a
@@ -1390,7 +1613,7 @@ const AIDetector = (() => {
    * Computed once per scan rather than rescanned per hit: the previous version
    * sliced the whole document for every candidate, which is quadratic on a
    * heading-dense file. */
-  function fenceRanges(text) {
+  function topLevelFenceRanges(text) {
     const re = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/gm;
     const ranges = [];
     let open = null;
@@ -1576,13 +1799,23 @@ const AIDetector = (() => {
       return runs;
     };
 
+    // List-item fences (#481): their lines are code, read as fenced lines.
+    const lists = listFencesIn(source);
+    let listIndex = 0;
+
     for (const originalLine of lines) {
       const lineEnd = offset + originalLine.length;
       let visibleLine = chars.slice(offset, lineEnd).join('');
       const fenceMatch = /^[ \t]{0,3}(`{3,}|~{3,})([^\n]*)$/.exec(visibleLine);
       let fencedLine = false;
+      while (listIndex < lists.length && lists[listIndex].end < offset) listIndex += 1;
+      const list = lists[listIndex];
 
-      if (openFence) {
+      if (list && offset >= list.start && offset <= list.end) {
+        fencedLine = true;
+        // The opener is a list item's line, as main reads it.
+        if (offset === list.start) listContext = true;
+      } else if (openFence) {
         fencedLine = true;
         if (
           fenceMatch
@@ -1757,6 +1990,8 @@ const AIDetector = (() => {
     let prevBlank = true;
     let inIndented = false;
     let listContext = false;
+    const lists = listFencesIn(text);
+    let listIndex = 0;
 
     while (pos < n) {
       if (pos > lineEnd) {
@@ -1765,6 +2000,17 @@ const AIDetector = (() => {
         lineEnd = lineEndAt(pos);
         runs = null;
         if (isLineStart(pos)) {
+          while (listIndex < lists.length && lists[listIndex].end < pos) listIndex += 1;
+          const list = lists[listIndex];
+          if (list && pos === list.start) {
+            // A list-item fence (#481): its lines are code, and the opener
+            // is a list item's line, as main reads it.
+            pos = lineEndAt(list.closerStart);
+            prevBlank = false;
+            inIndented = false;
+            listContext = true;
+            continue;
+          }
           const line = text.slice(pos, lineEnd);
           const blank = line.trim() === '';
           const fence = MARKER_FENCE_RE.exec(line);
@@ -2533,6 +2779,9 @@ const AIDetector = (() => {
     // The input as given, before any masking; the glossary exemption in
     // check 25 refuses on what this contains (#351).
     const inputText = text;
+    // List-item fences (#481) are read only when the input as given has no
+    // construct that could change how they render.
+    decideListFences(inputText);
 
     const VALID_CONTEXT_MODES = new Set(CONTEXT_MODES);
     const requestedMode = options.contextMode === undefined ? 'general' : options.contextMode;
@@ -2629,6 +2878,8 @@ const AIDetector = (() => {
     // Pre-pass: strip bypass-trick chars before pattern matching so
     // "delve" with a Cyrillic 'е' still hits Tier 1. Compose the map while
     // deleting characters so later offsets still address the source.
+    // Counted on the quote-masked text, before normalization strips them.
+    const zeroWidthInWord = zeroWidthInWordCount(text);
     const norm = normalizeText(text, sourceMap);
     text = norm.text;
     sourceMap = norm.sourceMap;
@@ -2877,10 +3128,10 @@ const AIDetector = (() => {
     // don't insert these into their own writing. Single roleplay marker
     // can be a false positive on Markdown emphasis (filtered to multi-
     // word inner already), so requires ≥2.
-    if (norm.flags.zeroWidth > 0 || norm.flags.homoglyph >= 2) {
+    if (zeroWidthInWord > 0 || norm.flags.homoglyph >= 2) {
       issues.push({
         type: 'normalization-flag',
-        text: `${norm.flags.zeroWidth} zero-width + ${norm.flags.homoglyph} homoglyph swap${norm.flags.homoglyph === 1 ? '' : 's'}`,
+        text: `${zeroWidthInWord} zero-width + ${norm.flags.homoglyph} homoglyph swap${norm.flags.homoglyph === 1 ? '' : 's'}`,
         severity: 'critical',
         suggestion: 'Text contains invisible/lookalike chars typical of AI-humanizer bypass tools. Re-type from your own keyboard.',
       });
@@ -3481,7 +3732,7 @@ const AIDetector = (() => {
       score: normalizedScore,
       issues: deduped,
       regions,
-      normFlags: norm.flags,
+      normFlags: { ...norm.flags, zeroWidth: zeroWidthInWord },
       wordCount,
       denseAIVocab,
     });

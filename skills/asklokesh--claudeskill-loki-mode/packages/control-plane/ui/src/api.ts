@@ -99,10 +99,19 @@ export class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-const RESTART = "Run `loki control serve` to restart it, then reload this page.";
+const RESTART = "Run `loki dashboard` to replace it, then reload this page.";
 
-/** The sentence for a failed call. A 404 or 405 with no server message means this control service does not know the route: usually an older process still running, so /health decides which sentence. */
-export async function explainHttp(status: number, serverMessage?: string): Promise<string> {
+/** A 404 the server marks with a code is a known route with a missing record: name what is missing, never blame an old process. */
+export function missingSentence(code: string | undefined, repo?: string): string | null {
+  if (code === "repo_unknown") return `Loki has no record of ${repo || "this repository"} on this machine yet: run \`loki start\` on it once.`;
+  if (code === "run_not_found") return "No run with this id on this machine.";
+  return null;
+}
+
+/** The sentence for a failed call. A coded 404 names what is missing. Any other 404 or 405 asks /health, and only a running version that differs from the installed one is called out of date. */
+export async function explainHttp(status: number, serverMessage?: string, code?: string, repo?: string): Promise<string> {
+  const missing = status === 404 ? missingSentence(code, repo) : null;
+  if (missing) return missing;
   if (serverMessage && status !== 404) return serverMessage;
   if (status === 404 || status === 405) {
     try {
@@ -111,7 +120,7 @@ export async function explainHttp(status: number, serverMessage?: string): Promi
         return `This control service is out of date (running ${h.version}, installed ${h.installed_version}) and does not know this action. ${RESTART}`;
       }
     } catch { /* health unreachable: fall through to the generic sentence */ }
-    return `The control service did not recognise this request${serverMessage ? ` (${serverMessage})` : ""}. It is probably an older version still running. ${RESTART}`;
+    return `The control service could not find this request${serverMessage ? ` (${serverMessage})` : ""}. Reload this page and try again; if it keeps happening, restart it with \`loki control serve\`.`;
   }
   if (status === 401) return "The control service needs a sign-in token. Open the link printed by `loki control serve`.";
   if (status === 403) return "The control service refused this request. Open it from the machine that runs the service.";
@@ -119,11 +128,12 @@ export async function explainHttp(status: number, serverMessage?: string): Promi
   return "The control service could not complete this request. Reload this page and try again.";
 }
 
-/** Throws HttpError for a non-ok response, reading an {error} body when there is one. */
+/** Throws HttpError for a non-ok response, reading an {error, code, repo} body when there is one. */
 export async function failIfNotOk(res: Response): Promise<void> {
   if (res.ok) return;
-  const j = (await res.clone().json().catch(() => ({}))) as { error?: unknown };
-  throw new HttpError(res.status, await explainHttp(res.status, typeof j.error === "string" ? j.error : undefined));
+  const j = (await res.clone().json().catch(() => ({}))) as { error?: unknown; code?: unknown; repo?: unknown };
+  const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+  throw new HttpError(res.status, await explainHttp(res.status, str(j.error), str(j.code), str(j.repo)));
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -132,8 +142,17 @@ async function get<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-export interface Health { service?: string; version?: string; installed_version?: string }
+export interface Health { service?: string; version?: string; installed_version?: string; pid?: number; keeper_pid?: number | null; supervised?: boolean }
 export const getHealth = (): Promise<Health> => get<Health>("/health");
+
+/** #743: the service itself, for Settings. restarts are the wrapper's recent restarts (requested ones flagged), newest last. */
+export interface ServiceRestart { at: string; exit: number | null; signal: string | null; requested?: boolean }
+export interface ServiceInfo { pid: number; keeper_pid: number | null; supervised: boolean; version: string; installed_version: string; started_at: string | null; restarts: ServiceRestart[]; stopped: null; failed: { at: string; reason: string } | null }
+export const getService = (): Promise<ServiceInfo> => get<ServiceInfo>("/v1/service");
+/** Ask the service to restart itself (its wrapper starts a new server on the same port; runs keep going). Resolves with the pid that is leaving. */
+export const restartService = (): Promise<{ ok: true; pid: number }> => postJson("/v1/service/restart", {});
+/** Stop the service; it stays down until the next `loki start` or `loki dashboard`. */
+export const stopService = (): Promise<{ ok: true; pid: number }> => postJson("/v1/service/stop", {});
 
 export function listRuns(f: RunFilters = {}): Promise<RunsResponse> {
   const q = new URLSearchParams();
@@ -147,8 +166,8 @@ export function getRun(source: string, run: string): Promise<RunDetailResponse> 
 }
 
 /** POST the answer to a BLOCKED run; resolves with the file it was written to. */
-export async function postAnswer(source: string, run: string, answer: string): Promise<{ path: string; resume: string }> {
-  const res = await fetch(`${base()}/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/answer`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify({ answer }) });
+export async function postAnswer(source: string, run: string, answer: string | { decide: true }): Promise<{ path: string; resume: string }> { // #746: { decide: true } is Let Loki decide
+  const res = await fetch(`${base()}/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/answer`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(typeof answer === "string" ? { answer } : { decide: true }) });
   await failIfNotOk(res);
   const j = (await res.json()) as { path?: string; resume?: string };
   return { path: j.path ?? "", resume: j.resume ?? "" };
@@ -160,15 +179,21 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   return (await res.json().catch(() => ({}))) as T;
 }
 
-/** Subscribe to the runs-list SSE stream (GET /v1/stream). Uses fetch so the bearer header can be sent; reconnects until stop() is called. */
-export function watchRuns(onChange: () => void, retryMs = 3000): () => void {
+/** Subscribe to the runs-list SSE stream (GET /v1/stream). Uses fetch so the bearer header can be sent; reconnects until stop() is called.
+ *  #743: onDown after two failed connections in a row (the service stopped answering), onUp once it answers again. No extra timer. */
+export function watchRuns(onChange: () => void, retryMs = 3000, health: { onDown?: () => void; onUp?: () => void } = {}): () => void {
   const ctl = new AbortController();
   const wait = (ms: number) => new Promise<void>((res) => { const t = setTimeout(res, ms); ctl.signal.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); });
+  let misses = 0, down = false;
+  const miss = (): void => { if (ctl.signal.aborted) return; misses++; if (misses >= 2 && !down) { down = true; health.onDown?.(); } };
   void (async () => {
     while (!ctl.signal.aborted) {
       try {
         const res = await fetch(`${base()}/v1/stream`, { headers: authHeaders({ accept: "text/event-stream" }), signal: ctl.signal });
+        if (!res.ok) miss();
         if (res.ok && res.body) {
+          misses = 0;
+          if (down) { down = false; health.onUp?.(); onChange(); }
           const reader = res.body.getReader();
           const dec = new TextDecoder();
           let buf = "";
@@ -181,7 +206,7 @@ export function watchRuns(onChange: () => void, retryMs = 3000): () => void {
             if (frames.some((f) => /^event: run$/m.test(f))) onChange();
           }
         }
-      } catch { /* dropped or aborted: retry below */ }
+      } catch { miss(); /* dropped or aborted: retry below */ }
       await wait(retryMs);
     }
   })();
@@ -240,3 +265,16 @@ export const getPrState = (): Promise<PrStates> => get<PrStates>("/v1/pr-state")
 
 /** Stop a run: signals only the pid the run recorded (loopback POST route). */
 export const stopRun = (source: string, run: string): Promise<{ ok?: boolean }> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/stop`, {});
+
+/** #746: a BLOCKED run's question in plain words (loki-ts/src/engine10/events.ts QuestionCard), and each not-proven line with its plain sentence. */
+export interface QuestionCard { summary: string; choices: string[]; details: string; source: "model" | "harness" | "fallback"; decidable: boolean }
+export interface PlainHold { kind: string; plain: string; holds: "yes" | "no" | "unknown"; raw: string }
+export interface RunDetail { question?: QuestionCard | null; not_proven_plain?: PlainHold[] }
+/** #746: start the BLOCKED run again after its answer is saved (loopback route, runs `loki answer <run>`). Never throws: the caller words the outcome from status. */
+export async function resumeRun(source: string, run: string): Promise<{ ok: boolean; status: number; error: string | null }> {
+  try {
+    const res = await fetch(`${base()}/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/resume`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: "{}" });
+    const j = (await res.json().catch(() => ({}))) as { ok?: unknown; error?: unknown };
+    return { ok: res.ok && j.ok === true, status: res.status, error: typeof j.error === "string" ? j.error : null };
+  } catch (e) { return { ok: false, status: 0, error: (e as Error).message }; }
+}

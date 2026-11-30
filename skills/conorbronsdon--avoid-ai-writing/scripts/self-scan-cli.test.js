@@ -66,4 +66,35 @@ assert.strictEqual(check.status, 0, check.stderr);
 assert.ok(check.stdout.includes('self-scan'), 'expected the score table on stdout');
 assert.match(check.stderr, /PASS/);
 
+// --check exits 1 when a document is over its budget. The fixture is dense
+// with tier-1 vocabulary, filler transitions and em-dashes, so the detector
+// scores it far above any ceiling in BUDGETS; the other documents stay short
+// and clean, and the table still lists them.
+const [overFile, ...otherFiles] = Object.keys(BUDGETS);
+fs.writeFileSync(path.join(fixtureRoot, overFile), [
+  "In today's fast-paced digital landscape, it's important to note that leveraging",
+  "cutting-edge, state-of-the-art solutions is not just a game-changer — it's a",
+  "paradigm shift. Let's delve into the ever-evolving tapestry of robust, seamless,",
+  "holistic synergies that unlock unparalleled potential. Moreover, this",
+  "comprehensive, meticulous approach underscores a pivotal, transformative journey.",
+  "Furthermore, it is worth noting that these innovative, dynamic, bustling",
+  "ecosystems foster a vibrant testament to excellence. Additionally, we navigate",
+  "the intricate realm of multifaceted paradigms. In conclusion, embracing this",
+  "revolutionary mindset is crucial, essential and vital — a beacon of hope that",
+  "empowers stakeholders to harness the power of synergy and elevate outcomes.",
+  '',
+].join('\n'));
+
+const over = run(['--check']);
+assert.strictEqual(over.status, 1, `over budget: expected exit status 1, stderr: ${over.stderr}`);
+const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+assert.match(over.stderr, new RegExp(`^FAIL — 1 file\\(s\\) over budget: ${esc(overFile)}\\r?$`, 'm'), `over budget: expected stderr to name only ${overFile}`);
+assert.doesNotMatch(over.stderr, /PASS/, 'over budget: expected no PASS line');
+assert.match(over.stdout, new RegExp(`^  ${esc(overFile)} is over budget \\(`, 'm'), 'over budget: expected the diagnostic line under the table');
+assert.match(over.stdout, new RegExp(`^  ${esc(overFile)}\\s.*  OVER\\r?$`, 'm'), 'over budget: expected the OVER flag on its own row');
+for (const file of otherFiles) {
+  assert.match(over.stdout, new RegExp(`^  ${esc(file)}\\s+\\d`, 'm'), `over budget: expected ${file} to stay in the table`);
+  assert.doesNotMatch(over.stdout, new RegExp(`^  ${esc(file)}\\s.*  OVER\\r?$`, 'm'), `over budget: ${file} must not be flagged`);
+}
+
 console.log('self-scan cli: ok');

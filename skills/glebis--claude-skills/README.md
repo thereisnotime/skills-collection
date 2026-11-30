@@ -29,6 +29,9 @@ Per-skill setup (API keys, Python/Node deps) is documented in each skill's `SKIL
 
 | Added | Skill | What it does |
 | --- | --- | --- |
+| 2026-11 | [chrome-to-apple-passwords](./chrome-to-apple-passwords/) | Chrome / Arc / Brave / Edge passwords → Apple Passwords: filters junk and dead sites (asks before any DNS lookup), keeps router and LAN logins, checks after import that every entry arrived, age-encrypts what Apple skipped, then wipes the browser. Never prints passwords; offline self-test |
+| 2026-11 | [audiogram](./audiogram/) | Podcast audio → social video: a waveform lane per voice, word-by-word captions, 9:16 / 1:1 / 16:9, clip cutting, three themes |
+| 2026-11 | [podcast-briefing](./podcast-briefing/) | Text → two-voice podcast MP3: read-aloud lint (URLs, long numbers, tables, IDs), optional emotion markup tuned per model, ElevenLabs or Canopy Labs Orpheus (Groq / local), three sound packs, −16 LUFS master |
 | 2026-11 | [kinetic-ad](./kinetic-ad/) | Vertical kinetic-type ads in raea: physics letters, elastic chains, board camera, lens cuts on a 100 bpm grid, synthesised kick, ElevenLabs SFX |
 | 2026-11 | [sops-mesh](./sops-mesh/) | Share SOPS + age secrets across macOS, Linux, Windows and CI: one key per machine in Secure Enclave / Keychain / Credential Manager / libsecret, public keys over Syncthing or git with human approval, agent-safe injection, plaintext-secret scan, 25-check self-test |
 | 2026-11 | [research-catalogue](./research-catalogue/) | Research any collection (opportunities, products, studies, sources) against your question and build a standalone catalogue: cards, comparison table, facets, any dates and numbers, per-item verification status, light/dark |
@@ -134,6 +137,8 @@ Per-skill setup (API keys, Python/Node deps) is documented in each skill's `SKIL
 | [nano-banana](./nano-banana/) | Gemini image generation and editing with style and platform presets |
 | [vision-bench](./vision-bench/) | Score and compare images using vision LLMs as judges (11 criteria presets) |
 | [elevenlabs-tts](./elevenlabs-tts/) | Text → audio via ElevenLabs with voice presets and tunable parameters |
+| [audiogram](./audiogram/) | Turn podcast audio into a Reel / TikTok / Short / YouTube video: per-voice waveforms from podcast-briefing stems, captions from the script or Groq Whisper |
+| [podcast-briefing](./podcast-briefing/) | Turn text into a short multi-voice podcast: prep + lint for reading aloud, per-model emotion tags, ElevenLabs or Orpheus, ident/sting/outro packs, cached re-renders and remix |
 | [palmier-reels](./palmier-reels/) | Vertical narrative reels in Palmier Pro via MCP — beat-cut, word-by-word typography, card wipes, film jitter, ElevenLabs SFX; style presets or DTCG design tokens |
 | [kinetic-ad](./kinetic-ad/) | 9:16 kinetic-type promo/ad videos in raea (ink/paper/red, Manrope + Plex Mono): scene table on the bar grid, reusable motion components, BPM-locked kick, levelled ElevenLabs SFX, render-and-check checklist |
 
@@ -208,6 +213,7 @@ Per-skill setup (API keys, Python/Node deps) is documented in each skill's `SKIL
 | [skill-studio](https://github.com/glebis/skill-studio) | Interview-driven skill/automation design; analyze sessions into new skills |
 | [recording](./recording/) | Demo mode — redact PII from outputs in real time while screen-sharing |
 | [skills/disk-cleanup](./skills/disk-cleanup/) | Survey and clean macOS caches, package data, crash dumps |
+| [chrome-to-apple-passwords](./chrome-to-apple-passwords/) | Move Chromium-browser passwords into Apple Passwords with filtering, a check after import, and an encrypted backup of anything skipped |
 | [skills/handoff](./skills/handoff/) | Hand a brief to an ACP agent in its own worktree and herdr workspace, then verify its work |
 | [wispr-fix](./wispr-fix/) | Queue and batch-apply Wispr dictation corrections |
 | [context-builder](./context-builder/) | Generate AI-transformation discovery prompts for consulting clients |
