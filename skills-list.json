@@ -9706,8 +9706,8 @@
       "description": "|-",
       "path": "anthropics--skills/skills/claude-api/SKILL.md",
       "remote_path": "skills/claude-api/SKILL.md",
-      "lines": 617,
-      "words": 14600,
+      "lines": 636,
+      "words": 15902,
       "code_blocks": 3,
       "languages": [
         "python"
@@ -10979,7 +10979,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-brainstorm/SKILL.md",
       "remote_path": "skills/ce-brainstorm/SKILL.md",
       "lines": 70,
-      "words": 1145,
+      "words": 1151,
       "code_blocks": 0,
       "languages": []
     },
@@ -12309,8 +12309,8 @@
       "description": "\"Challenges core arguments and logical coherence as the devils advocate reviewer in the editorial panel\"",
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md",
       "remote_path": "academic-paper-reviewer/agents/devils_advocate_reviewer_agent.md",
-      "lines": 457,
-      "words": 6619,
+      "lines": 459,
+      "words": 6636,
       "code_blocks": 12,
       "languages": [
         "markdown"
@@ -22573,8 +22573,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1368,
-      "words": 29728,
+      "lines": 1372,
+      "words": 30103,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22601,8 +22601,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1365,
-      "words": 29465,
+      "lines": 1369,
+      "words": 29840,
       "code_blocks": 0,
       "languages": [],
       "version": "3.41.0",
@@ -22891,7 +22891,7 @@
       "path": "coreyhaines31--marketingskills/skills/marketing-council/SKILL.md",
       "remote_path": "skills/marketing-council/SKILL.md",
       "lines": 162,
-      "words": 1731,
+      "words": 1744,
       "code_blocks": 1,
       "languages": []
     },
@@ -23487,8 +23487,8 @@
       "description": "Entry point for Expo and EAS tasks. Load first when the request mentions Expo, EAS, Expo Go, or an expo-* package, or the project has an expo dependency. Identify the goal, apply shared SDK and setup ",
       "path": "expo--skills/plugins/expo/skills/expo-overview/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-overview/SKILL.md",
-      "lines": 138,
-      "words": 1685,
+      "lines": 137,
+      "words": 1678,
       "code_blocks": 0,
       "languages": [],
       "license": "MIT"
@@ -23498,8 +23498,8 @@
       "description": "Expo's official example projects - the expo/examples repo of ~70 `with-*` integrations (Stripe, Clerk, Supabase, OpenAI, maps, Reanimated, SQLite, Skia, NativeWind, and more). Use when integrating a t",
       "path": "expo--skills/plugins/expo/skills/expo-examples/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-examples/SKILL.md",
-      "lines": 101,
-      "words": 984,
+      "lines": 103,
+      "words": 1037,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -23584,8 +23584,8 @@
       "description": "Folder structure for a new Expo app. Use when scaffolding or laying out a new Expo project with Expo Router, or deciding where a file should live in one. For new projects only \u2014 never restructure an e",
       "path": "expo--skills/plugins/expo/skills/expo-project-structure/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-project-structure/SKILL.md",
-      "lines": 110,
-      "words": 942,
+      "lines": 111,
+      "words": 982,
       "code_blocks": 2,
       "languages": [
         "tsx"
@@ -23690,7 +23690,7 @@
       "path": "expo--skills/plugins/expo/skills/eas-simulator/SKILL.md",
       "remote_path": "plugins/expo/skills/eas-simulator/SKILL.md",
       "lines": 203,
-      "words": 3693,
+      "words": 3746,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -25053,7 +25053,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
       "lines": 526,
-      "words": 5544,
+      "words": 5498,
       "code_blocks": 25,
       "languages": [
         "bash",
@@ -25146,7 +25146,7 @@
       "path": "neondatabase--agent-skills/skills/neon/SKILL.md",
       "remote_path": "skills/neon/SKILL.md",
       "lines": 526,
-      "words": 5544,
+      "words": 5498,
       "code_blocks": 25,
       "languages": [
         "bash",
@@ -29121,7 +29121,7 @@
       "path": "stripe--ai/skills/stripe-pay/SKILL.md",
       "remote_path": "skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29243,7 +29243,7 @@
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29365,7 +29365,7 @@
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29487,7 +29487,7 @@
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29609,7 +29609,7 @@
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29731,7 +29731,7 @@
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -29863,7 +29863,7 @@
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-pay/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-pay/SKILL.md",
       "lines": 66,
-      "words": 717,
+      "words": 738,
       "code_blocks": 0,
       "languages": []
     },
@@ -57111,13 +57111,13 @@
       "description": "\"Diagnostic-only test suite auditor. Classifies repo type, maps against\\",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/productivity/intent-labs-pack/skills/audit-tests/SKILL.md",
       "remote_path": "plugins/productivity/intent-labs-pack/skills/audit-tests/SKILL.md",
-      "lines": 394,
-      "words": 3143,
+      "lines": 404,
+      "words": 3229,
       "code_blocks": 6,
       "languages": [
         "bash"
       ],
-      "version": "7.2.0",
+      "version": "7.3.0",
       "license": "MIT"
     },
     {
@@ -57132,7 +57132,7 @@
         "bash",
         "text"
       ],
-      "version": "7.2.0",
+      "version": "7.3.0",
       "license": "MIT"
     },
     {
@@ -86335,16 +86335,14 @@
     },
     {
       "name": "sentry-data-handling",
-      "description": "'Configure GDPR-compliant data handling, PII scrubbing, and data",
+      "description": "",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-data-handling/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-data-handling/SKILL.md",
-      "lines": 473,
-      "words": 2001,
-      "code_blocks": 11,
+      "lines": 190,
+      "words": 1237,
+      "code_blocks": 2,
       "languages": [
-        "bash",
-        "python",
-        "typescript"
+        "json"
       ],
       "version": "1.51.0",
       "license": "MIT"
@@ -94976,11 +94974,11 @@
     },
     {
       "name": "validate-auth",
-      "description": "Review declared authentication configuration and explicit local JWT verification profiles",
+      "description": "Review declared authentication settings and local JWT verification profiles",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/security/authentication-validator/commands/validate-auth.md",
       "remote_path": "plugins/security/authentication-validator/commands/validate-auth.md",
       "lines": 21,
-      "words": 118,
+      "words": 117,
       "code_blocks": 0,
       "languages": []
     },
@@ -119151,13 +119149,13 @@
       "description": "\"Diagnostic-only test suite auditor. Classifies repo type, maps against\\",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/audit-tests/SKILL.md",
       "remote_path": "skills/.curated/audit-tests/SKILL.md",
-      "lines": 394,
-      "words": 3143,
+      "lines": 404,
+      "words": 3229,
       "code_blocks": 6,
       "languages": [
         "bash"
       ],
-      "version": "7.2.0",
+      "version": "7.3.0",
       "license": "MIT"
     },
     {
@@ -121120,16 +121118,14 @@
     },
     {
       "name": "sentry-data-handling",
-      "description": "'Configure GDPR-compliant data handling, PII scrubbing, and data",
+      "description": "",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-data-handling/SKILL.md",
       "remote_path": "skills/.curated/sentry-data-handling/SKILL.md",
-      "lines": 473,
-      "words": 2001,
-      "code_blocks": 11,
+      "lines": 190,
+      "words": 1237,
+      "code_blocks": 2,
       "languages": [
-        "bash",
-        "python",
-        "typescript"
+        "json"
       ],
       "version": "1.51.0",
       "license": "MIT"
@@ -141620,7 +141616,7 @@
         "bash",
         "text"
       ],
-      "version": "7.2.0",
+      "version": "7.3.0",
       "license": "MIT"
     },
     {
@@ -147984,8 +147980,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 772,
-      "words": 5940,
+      "lines": 777,
+      "words": 5970,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148106,8 +148102,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 354,
-      "words": 3315,
+      "lines": 361,
+      "words": 3412,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148331,8 +148327,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/llm-eval-harness/SKILL.md",
       "remote_path": "llm-eval-harness/SKILL.md",
-      "lines": 353,
-      "words": 2909,
+      "lines": 345,
+      "words": 2841,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -148435,9 +148431,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1024,
-      "words": 12028,
-      "code_blocks": 15,
+      "lines": 1005,
+      "words": 11861,
+      "code_blocks": 14,
       "languages": [
         "bash"
       ]
@@ -148496,8 +148492,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 212,
-      "words": 1603,
+      "lines": 222,
+      "words": 1678,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148606,8 +148602,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 334,
-      "words": 4775,
+      "lines": 338,
+      "words": 4925,
       "code_blocks": 0,
       "languages": []
     },
@@ -148655,8 +148651,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-cleaner/SKILL.md",
       "remote_path": "daymade-macos/macos-cleaner/SKILL.md",
-      "lines": 332,
-      "words": 6592,
+      "lines": 333,
+      "words": 6614,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -148677,8 +148673,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/native-job-readback.md",
       "remote_path": "daymade-macos/macos-watchdog/references/native-job-readback.md",
-      "lines": 131,
-      "words": 1072,
+      "lines": 164,
+      "words": 1398,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148689,8 +148685,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/event-driven-observers.md",
       "remote_path": "daymade-macos/macos-watchdog/references/event-driven-observers.md",
-      "lines": 271,
-      "words": 2290,
+      "lines": 296,
+      "words": 2584,
       "code_blocks": 0,
       "languages": []
     },
@@ -149045,8 +149041,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
-      "lines": 300,
-      "words": 2461,
+      "lines": 307,
+      "words": 2543,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149121,8 +149117,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/materialization-budget.md",
       "remote_path": "daymade-skill/skill-creator/references/materialization-budget.md",
-      "lines": 460,
-      "words": 3546,
+      "lines": 466,
+      "words": 3600,
       "code_blocks": 6,
       "languages": [
         "bash",
@@ -149223,8 +149219,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/change-verification.md",
       "remote_path": "daymade-skill/skill-creator/references/change-verification.md",
-      "lines": 226,
-      "words": 4589,
+      "lines": 232,
+      "words": 4579,
       "code_blocks": 0,
       "languages": []
     },
@@ -169378,10 +169374,12 @@
       "description": "This skill should be used when migrating saved passwords from Chrome or another Chromium browser (Chrome Beta, Arc, Brave, Edge, Vivaldi) into Apple Passwords / iCloud Keychain on macOS. It filters ou",
       "path": "glebis--claude-skills/chrome-to-apple-passwords/SKILL.md",
       "remote_path": "chrome-to-apple-passwords/SKILL.md",
-      "lines": 83,
-      "words": 1055,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 114,
+      "words": 1521,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "sessiondex",
@@ -169686,8 +169684,8 @@
       "description": "This skill should be used to share SOPS + age secrets across someone's machines (macOS, Linux, Windows, CI), with one private key per machine in the strongest local store (Secure Enclave, Keychain, Cr",
       "path": "glebis--claude-skills/sops-mesh/SKILL.md",
       "remote_path": "sops-mesh/SKILL.md",
-      "lines": 111,
-      "words": 996,
+      "lines": 157,
+      "words": 1446,
       "code_blocks": 4,
       "languages": []
     },
@@ -170193,9 +170191,9 @@
       "description": "This skill should be used when analyzing Wispr Flow voice dictation history for self-reflection, work patterns, mental health insights, or productivity analytics AND when managing the Wispr Flow dicti",
       "path": "glebis--claude-skills/wispr-analytics/SKILL.md",
       "remote_path": "wispr-analytics/SKILL.md",
-      "lines": 325,
-      "words": 2170,
-      "code_blocks": 8,
+      "lines": 335,
+      "words": 2277,
+      "code_blocks": 9,
       "languages": [
         "bash",
         "markdown"

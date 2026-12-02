@@ -5,7 +5,7 @@ import json
 import jsonschema
 import pytest
 
-from conftest import ROOT
+from conftest import ROOT, load_script
 from cyberskill.evidence import artifact_record
 
 
@@ -28,3 +28,18 @@ def test_provenance_schema_and_tampering(tmp_path):
 def test_invalid_mode(tmp_path):
     with pytest.raises(ValueError):
         artifact_record(str(tmp_path), "test", "unrestricted")
+
+
+def test_domain_ioc_modern_and_regional_tlds():
+    extractor = load_script("ioc_extractor").IOCExtractor(defang=False)
+    sample = (
+        "Observed beacons to c2-panel.ai, storage-node.cloud, "
+        "portal.gov.sa, mirror.ps, and xn--mgbh0fb.example.ae"
+    )
+    domains = extractor.extract(sample)["indicators"]["domain"]
+    assert "c2-panel.ai" in domains
+    assert "storage-node.cloud" in domains
+    assert "portal.gov.sa" in domains
+    assert "mirror.ps" in domains
+    assert "xn--mgbh0fb.example.ae" in domains
+

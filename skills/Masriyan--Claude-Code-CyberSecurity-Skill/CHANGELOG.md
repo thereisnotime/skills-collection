@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_Nothing yet._
+### Fixed
+- **Skill 06 `ioc_extractor.py`** expands domain IOC TLD matching to include `.ai`, `.cloud`, `.sh`, institutional TLDs (`.gov`, `.edu`, `.mil`, `.int`), MENA/regional ccTLDs, and IDN punycode (`xn--...`) labels.
 
 ---
 

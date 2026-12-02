@@ -39,7 +39,8 @@ IOC_PATTERNS = {
         r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)"
         r"+(?:com|net|org|io|info|biz|xyz|top|ru|cn|uk|de|fr|jp|br|in|"
         r"au|ca|it|nl|es|se|no|fi|pl|cz|sk|hu|ro|bg|hr|si|ee|lv|lt|"
-        r"me|cc|tv|ws|su|tk|ml|ga|cf|gq|onion|bit)\b"
+        r"me|cc|tv|ws|su|tk|ml|ga|cf|gq|onion|bit|ai|cloud|gov|edu|mil|int|sh|"
+        r"om|qa|sa|ae|tr|ps|eg|jo|kw|bh|ma|dz|tn|lb|iq|sy|ye|xn--[a-zA-Z0-9]{2,63})\b"
     ),
     "url": re.compile(
         r"https?://(?:[-\w.]|(?:%[\da-fA-F]{2}))+[/\w\-.~:/?#\[\]@!$&'()*+,;=%]*"

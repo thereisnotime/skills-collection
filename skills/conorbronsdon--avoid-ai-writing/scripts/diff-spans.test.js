@@ -173,6 +173,42 @@ const CASES = {
     assert.deepStrictEqual(text.map((h) => h.protected), [false]);
   },
 
+  'an indented code block edit is protected; the paragraph above is not'(impl) {
+    const source = 'Moreover, run the tool.\n\n    npm run build --robust\n';
+    const final = 'Run the tool.\n\n    npm run build --fast\n';
+    const marked = hunksOf(impl(source, final));
+    assert.deepStrictEqual(marked.map((h) => [h.before, h.after, h.protected, h.regions]), [
+      ['Moreover, run', 'Run', false, []],
+      ['--robust', '--fast', true, ['indented-code']],
+    ]);
+    assert.strictEqual(marked[1].sourceLine, 3);
+  },
+
+  'an edit on a deeper-indented line of a code block is protected'(impl) {
+    const source = 'Intro.\n\n    def f():\n        return 1\n    x = 2\n';
+    const final = 'Intro.\n\n    def f():\n        return 2\n    x = 3\n';
+    assert.deepStrictEqual(hunksOf(impl(source, final)).map((h) => [h.before, h.after, h.protected, h.regions]), [
+      ['1', '2', true, ['indented-code']],
+      ['2', '3', true, ['indented-code']],
+    ]);
+  },
+
+  'a four-space paragraph under a list item is prose, not indented code'(impl) {
+    const source = '- item\n\n  paragraph\n\n    robust prose under the item\n';
+    const final = '- item\n\n  paragraph\n\n    plain prose under the item\n';
+    assert.deepStrictEqual(hunksOf(impl(source, final)).map((h) => [h.before, h.after, h.protected, h.regions]), [
+      ['robust', 'plain', false, []],
+    ]);
+  },
+
+  'code left of a wide list item\'s content is protected'(impl) {
+    const source = '100. item\n\n     five-space paragraph\n\n    npm run build --robust\n';
+    const final = '100. item\n\n     five-space paragraph\n\n    npm run build --fast\n';
+    assert.deepStrictEqual(hunksOf(impl(source, final)).map((h) => [h.before, h.after, h.protected, h.regions]), [
+      ['--robust', '--fast', true, ['indented-code']],
+    ]);
+  },
+
   'an insertion before an indented quote is not protected'(impl) {
     const source = 'Intro line.\n\n   > quoted words.\n';
     const final = 'Intro line.\n\nNew paragraph.\n\n   > quoted words.\n';
@@ -248,6 +284,40 @@ const CASES = {
     assert.deepStrictEqual(impl(crlf(QUOTE_SOURCE), QUOTE_FINAL), impl(QUOTE_SOURCE, QUOTE_FINAL));
     assert.strictEqual(impl(crlf(QUOTE_SOURCE), QUOTE_SOURCE).hunkCount, 0);
     assert.strictEqual(impl('\uFEFFSame text.\n', 'Same text.\n').hunkCount, 0);
+  },
+
+  'rewrapping a list item after its first line is not a change'(impl) {
+    for (const [source, final] of [
+      ['- One two three four.\n', '- One two\n  three four.\n'],
+      ['1. One two three\n   four five.\n', '1. One two\n   three four five.\n'],
+      ['1) One two three\n   four five.\n', '1) One two\n   three four five.\n'],
+      ['- Parent\n  - Child one two\n    three.\n', '- Parent\n  - Child one\n    two three.\n'],
+      ['- One two\nthree.\n', '- One two three.\n'],
+      ['-\tOne two three.\n', '-\tOne two\n\tthree.\n'],
+    ]) {
+      assert.strictEqual(impl(source, final).hunkCount, 0, JSON.stringify(final));
+      assert.strictEqual(impl(crlf(source), final).hunkCount, 0, JSON.stringify(final));
+    }
+    // Still compared exactly: a nested item joined onto its parent, an item
+    // that opens with a heading, an item that opens with indented code, a
+    // line indented 4 or more columns past the item's text (after spaces or a
+    // tab), and text joined onto a thematic break.
+    for (const [source, final] of [
+      ['- Parent\n  - child\n', '- Parent - child\n'],
+      ['- # Title\n  more\n', '- # Title more\n'],
+      ['-     a b\n  c\n', '-     a b c\n'],
+      ['- One\n      two\n', '- One two\n'],
+      ['-\tOne\n\t\ttwo\n', '-\tOne two\n'],
+      // A thematic break made of list markers is not an item: after the first
+      // marker, `- -` reads as a nested marker.
+      ['- - -\ntext\n', '- - - text\n'],
+      ['* * *\ntext\n', '* * * text\n'],
+      // An item whose text is a thematic break, which only the thematic-break
+      // pattern catches.
+      ['- _ _ _\ntext\n', '- _ _ _ text\n'],
+    ]) {
+      assert.strictEqual(impl(source, final).hunkCount, 1, JSON.stringify(source));
+    }
   },
 
   'Japanese compares by character and sentences end at 。'(impl) {

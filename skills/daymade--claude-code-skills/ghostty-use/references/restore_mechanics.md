@@ -173,6 +173,92 @@ seen, return to the initiating conversation, read back its selection and release
 the keyboard/mouse handoff. If takeover occurs, stop input and yield instead of
 restoring an old focus.
 
+## Attach live terminal sessions
+
+On the Mac hosting the sessions, use the provider's roster to identify the live
+targets. For UU Remote, use `uuyc-cli lterm list --json` and report the names
+from a successful response. Check the installed CLI and service if the call
+fails. For a roster-only request, finish here. When the user asks to view the
+sessions in Ghostty, check its current tabs and reuse verified connections.
+
+For each requested session that still needs a tab:
+
+1. Open a new Ghostty tab with the [authorized interaction channel](../SKILL.md#ghostty-interaction-channel).
+   Refresh the window and tab list after creation, since the window ID can
+   change. Match the current window by its established tabs, then confirm the
+   fresh tab is selected and has a shell prompt. If a post-action observation
+   times out, refresh the window and tab list. Continue in the new tab once its
+   shell is ready. Retry creation only after confirming the first action did
+   not create a tab.
+2. Run the provider's attach command in that shell. For UU Remote, use
+   `uuyc-cli lterm attach 'SESSION_NAME'` with the exact displayed session name.
+   When pasting, verify that the command is in the selected shell before
+   submitting it. If the session is gone, use the entry's recovery route for
+   missing terminals.
+3. Match the current Ghostty tab and terminal content to the intended session.
+   For UU Remote, verify the live connection with `list-clients` on the running
+   `uuyc-mux` socket. Read the socket path from the running server's `-S` argument
+   and use the `uuyc-mux` binary bundled in the installed UU Remote app. Use
+   `list-windows` on that socket to map tmux session names to display names.
+   Match the [Ghostty terminal TTY](#current-native-observation-boundary) to the
+   session's `#{client_tty}` from `list-clients` before counting it as verified.
+   If the TTY match is unavailable, report the visible tab and the unverified
+   connection. The UU roster can still show `detached` with a Ghostty client
+   attached. If this Mac has a UU Remote runbook in `~/.claude/references/this-machine.md`,
+   follow its socket discovery and readback commands.
+
+Report the session names and where the verified tabs are visible in Ghostty.
+Identify any requested session that still lacks a verified tab or connection.
+
+## Move UU sessions to ordinary Ghostty tabs
+
+1. While UU is running, save a UU-only bundle. Take the exact manifest path from
+   the command output. The new local directory contains `restore.json` and up to
+   1,000 lines of scrollback plus the visible screen per pane. It records current
+   UUIDs, cwd, owner and unresolved processes separately. Check the pane count
+   against the live roster and keep unresolved rows and ordinary shells in the
+   accounting. The pane text is saved evidence. Exact-ID resume uses the original
+   local CLI history. When UU has already stopped, use an earlier bundle or the
+   appropriate indexed history reader to recover the original IDs.
+
+   ```bash
+   python3 <skill-dir>/scripts/ghostty_session.py snapshot-uu
+   python3 <skill-dir>/scripts/ghostty_session.py plan-uu-move \
+     --snapshot "$uu_manifest" --window-tab "$target_tab"
+   ```
+
+2. Set `target_tab` to the exact title of one existing tab that identifies the
+   chosen window uniquely across Ghostty. Use `--only` and `--exclude` with exact or unambiguous ID
+   prefixes to carry the user's current selection. The planner distinguishes UU
+   processes from direct Ghostty sessions. Reuse `in_requested_window` rows and
+   report any cwd mismatch. Locate `in_another_window` and
+   `ghostty_window_unverified` rows before considering another launch. When
+   the scripting dictionary cannot capture the window, confirm the anchor tab
+   and current front window through the authorized Ghostty observation channel.
+   If either still cannot be confirmed, keep tab placement unverified and
+   pause window input. The original source process needs a live UU pane match.
+   A terminal can reuse a TTY name after a pane closes.
+3. For each `open_in_requested_window` row, rebind to the anchor immediately
+   before creating the tab. Check the window again after creation, then check
+   the selected tab has a fresh shell prompt. Submit the row's exact command
+   into that shell. On a timeout, look for the new tab and process before
+   retrying. If Claude asks whether to trust the home folder, read the actual
+   path and the scope in the dialog. Select the session-only Yes option only
+   when the user's authorization covers that prompt, then confirm that the
+   dialog is gone. The suggested Claude command leaves permission mode to the
+   installed client's normal configuration. For `command_unavailable`, check the
+   saved argv and rebuild an ordinary resume command with the recorded ID and
+   cwd. Use the same tab and history checks after opening it.
+4. Verify each tab by joining its TTY to the original session UUID and reading
+   its current cwd, then check the prior conversation and the normal client
+   input prompt on screen. Report missing evidence per session. When the old
+   UU process still has work in flight, let it finish. If the user agrees to
+   open a direct tab before then, use it to inspect history and choose one
+   process to send new input from after the in-flight work has settled. A
+   direct resume runs in its Ghostty tab. A separately owned tmux server can
+   keep a process running after its client disconnects. Verify process survival
+   separately when testing UU exit.
+
 ## Locate already-open recovered tabs
 
 When the user cannot find restored sessions, start with a fresh Kimi observation

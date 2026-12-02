@@ -14,7 +14,7 @@
  */
 
 const assert = require('node:assert/strict');
-const { validate, formatResult, maskCode } = require('./validate.js');
+const { validate, formatResult, maskCode, extractIndentedBlocks } = require('./validate.js');
 
 let failed = 0;
 function test(name, fn) {
@@ -477,6 +477,32 @@ test('indented lines in fenced code or paragraph continuations are not indented 
   assert.equal(validate(split, split, { skipResidual: true }).stats.indentedBlocks, 2);
 });
 
+test('an indented block keeps its deeper-indented lines', () => {
+  const nested = 'Intro.\n\n    def f():\n        return 1\n    x = 2\n\nAfter.\n';
+  assert.deepEqual(extractIndentedBlocks(nested), ['    def f():\n        return 1\n    x = 2']);
+  assert.deepEqual(extractIndentedBlocks('Intro.\n\n     five spaces\n'), ['     five spaces']);
+  assert.deepEqual(extractIndentedBlocks('Intro.\n\n\tone\n\t\ttwo\n'), ['\tone\n\t\ttwo']);
+  // Still not code: a deep lazy continuation, and a deep line under a list item.
+  assert.deepEqual(extractIndentedBlocks('A paragraph\n        lazily continued.\n'), []);
+  assert.deepEqual(extractIndentedBlocks('- item\n\n        deep continuation\n'), []);
+});
+
+test('a paragraph at the item\'s content indentation keeps the list open', () => {
+  const list = '- item\n\n  paragraph\n\n    still list prose\n';
+  assert.deepEqual(extractIndentedBlocks(list), []);
+  const ordered = '1. item\n\n   paragraph\n\n    still list prose\n';
+  assert.deepEqual(extractIndentedBlocks(ordered), []);
+  // A line to the left of the content indentation ends the list.
+  const ended = '- item\n\nParagraph.\n\n    npm test\n';
+  assert.deepEqual(extractIndentedBlocks(ended), ['    npm test']);
+  const outdented = '1. item\n\n  two spaces, left of the content\n\n    npm test\n';
+  assert.deepEqual(extractIndentedBlocks(outdented), ['    npm test']);
+  // "100. item" has its content at column five, so four spaces is left of it.
+  const wide = '100. item\n\n     five-space paragraph\n\n    npm test\n';
+  assert.deepEqual(extractIndentedBlocks(wide), ['    npm test']);
+  assert.deepEqual(extractIndentedBlocks('100. item\n\n     five-space paragraph\n\n     still the item\n'), []);
+});
+
 test('a tab-indented fence marker counts as an indented block', () => {
   const tabbed = 'Intro.\n\n\t```\n';
   assert.equal(validate(tabbed, tabbed, { skipResidual: true }).stats.indentedBlocks, 1);
@@ -869,21 +895,30 @@ test('negations and hedges inside protected regions are left to the exact checks
   assert.deepEqual(claimCodes(claim('Run the job. It may not finish.', 'Run the job. It does not finish.')), ['hedge-dropped']);
 });
 
-// Same bound style as patterns.test.js timeScaling(): best of three runs,
-// and 4x the input may take at most 8x the time. Quadratic work takes ~16x.
+// Same bound style as patterns.test.js timeScaling(): best of three runs per
+// size, the sizes alternating and the base input claimed four times a run so
+// both sides share the same load (#526), and 4x the input may take at most 8x
+// the time. If it exceeds that bound, try up to three measurements in total;
+// quadratic work takes ~16x every time.
 function claimScaling(build, base) {
-  const measure = (n) => {
-    const [before, after] = build(n);
-    let best = Infinity;
-    for (let run = 0; run < 3; run += 1) {
-      const started = performance.now();
-      claim(before, after);
-      best = Math.min(best, performance.now() - started);
-    }
-    return best;
+  const inputs = [build(base), build(base * 4)];
+  const time = ([before, after], times = 1) => {
+    const started = performance.now();
+    for (let i = 0; i < times; i += 1) claim(before, after);
+    return (performance.now() - started) / times;
   };
-  const small = Math.max(measure(base), 0.05);
-  return { small, large: measure(base * 4) };
+  let best = null;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    let [small, large] = [Infinity, Infinity];
+    for (let run = 0; run < 3; run += 1) {
+      small = Math.min(small, time(inputs[0], 4));
+      large = Math.min(large, time(inputs[1]));
+    }
+    small = Math.max(small, 0.05);
+    if (!best || large / small < best.large / best.small) best = { small, large };
+    if (best.large < best.small * 8) break;
+  }
+  return best;
 }
 
 test('bounds count only in the same direction on the same figure', () => {
