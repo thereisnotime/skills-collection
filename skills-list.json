@@ -9830,8 +9830,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/agents/blog-translator.md",
       "remote_path": "agents/blog-translator.md",
-      "lines": 196,
-      "words": 1127,
+      "lines": 194,
+      "words": 1116,
       "code_blocks": 1,
       "languages": [
         "yaml"
@@ -9843,7 +9843,7 @@
       "path": "AgriciDaniel--claude-blog/agents/blog-researcher.md",
       "remote_path": "agents/blog-researcher.md",
       "lines": 282,
-      "words": 1996,
+      "words": 2049,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -9854,8 +9854,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/agents/blog-writer.md",
       "remote_path": "agents/blog-writer.md",
-      "lines": 245,
-      "words": 1735,
+      "lines": 241,
+      "words": 1686,
       "code_blocks": 1,
       "languages": []
     },
@@ -9876,8 +9876,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/agents/blog-reviewer.md",
       "remote_path": "agents/blog-reviewer.md",
-      "lines": 279,
-      "words": 2354,
+      "lines": 301,
+      "words": 2470,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -9985,8 +9985,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-persona/SKILL.md",
       "remote_path": "skills/blog-persona/SKILL.md",
-      "lines": 260,
-      "words": 1689,
+      "lines": 262,
+      "words": 1698,
       "code_blocks": 1,
       "languages": [
         "json"
@@ -10048,8 +10048,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-google/SKILL.md",
       "remote_path": "skills/blog-google/SKILL.md",
-      "lines": 412,
-      "words": 2683,
+      "lines": 359,
+      "words": 2390,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -10062,9 +10062,9 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-analyze/SKILL.md",
       "remote_path": "skills/blog-analyze/SKILL.md",
-      "lines": 397,
-      "words": 2713,
-      "code_blocks": 6,
+      "lines": 366,
+      "words": 2669,
+      "code_blocks": 4,
       "languages": [
         "bash",
         "json"
@@ -10076,8 +10076,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-audit/SKILL.md",
       "remote_path": "skills/blog-audit/SKILL.md",
-      "lines": 281,
-      "words": 1658,
+      "lines": 283,
+      "words": 1678,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -10089,8 +10089,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-multilingual/SKILL.md",
       "remote_path": "skills/blog-multilingual/SKILL.md",
-      "lines": 414,
-      "words": 2306,
+      "lines": 415,
+      "words": 2323,
       "code_blocks": 7,
       "languages": [
         "html",
@@ -10104,12 +10104,11 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-rewrite/SKILL.md",
       "remote_path": "skills/blog-rewrite/SKILL.md",
-      "lines": 453,
-      "words": 3493,
-      "code_blocks": 6,
+      "lines": 245,
+      "words": 2323,
+      "code_blocks": 2,
       "languages": [
-        "bash",
-        "markdown"
+        "bash"
       ],
       "license": "MIT"
     },
@@ -10118,8 +10117,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-audio/SKILL.md",
       "remote_path": "skills/blog-audio/SKILL.md",
-      "lines": 319,
-      "words": 2011,
+      "lines": 324,
+      "words": 2053,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -10133,13 +10132,11 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-write/SKILL.md",
       "remote_path": "skills/blog-write/SKILL.md",
-      "lines": 477,
-      "words": 3645,
-      "code_blocks": 9,
+      "lines": 227,
+      "words": 2177,
+      "code_blocks": 3,
       "languages": [
         "bash",
-        "markdown",
-        "mdx",
         "yaml"
       ],
       "license": "MIT"
@@ -10150,7 +10147,7 @@
       "path": "AgriciDaniel--claude-blog/skills/blog-schema/SKILL.md",
       "remote_path": "skills/blog-schema/SKILL.md",
       "lines": 349,
-      "words": 1831,
+      "words": 1857,
       "code_blocks": 8,
       "languages": [
         "html",
@@ -10189,8 +10186,8 @@
       "description": "Compare two Google Search Console page exports (current vs previous period) to flag pages whose clicks or impressions fell by a chosen threshold, with a triage hint (refresh, query shift, consolidate,",
       "path": "AgriciDaniel--claude-blog/skills/blog-decay/SKILL.md",
       "remote_path": "skills/blog-decay/SKILL.md",
-      "lines": 133,
-      "words": 998,
+      "lines": 137,
+      "words": 1027,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -10202,9 +10199,9 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog/SKILL.md",
       "remote_path": "skills/blog/SKILL.md",
-      "lines": 408,
-      "words": 3786,
-      "code_blocks": 4,
+      "lines": 247,
+      "words": 2187,
+      "code_blocks": 2,
       "languages": [
         "bash"
       ],
@@ -10226,9 +10223,9 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-strategy/SKILL.md",
       "remote_path": "skills/blog-strategy/SKILL.md",
-      "lines": 390,
-      "words": 2610,
-      "code_blocks": 8,
+      "lines": 307,
+      "words": 2297,
+      "code_blocks": 7,
       "languages": [],
       "license": "MIT"
     },
@@ -10289,12 +10286,10 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-cluster/SKILL.md",
       "remote_path": "skills/blog-cluster/SKILL.md",
-      "lines": 399,
-      "words": 3347,
-      "code_blocks": 2,
-      "languages": [
-        "json"
-      ],
+      "lines": 255,
+      "words": 2425,
+      "code_blocks": 1,
+      "languages": [],
       "license": "MIT"
     },
     {
@@ -22346,8 +22341,8 @@
       "description": "Cloudflare's official cf CLI (beta) for the public Cloudflare API and Workers projects. Use for finding and running Cloudflare commands from the terminal \u2014 sign-in and profiles, cf cli search, cf sche",
       "path": "cloudflare--skills/skills/cf-cli/SKILL.md",
       "remote_path": "skills/cf-cli/SKILL.md",
-      "lines": 95,
-      "words": 989,
+      "lines": 97,
+      "words": 1015,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -22516,8 +22511,8 @@
       "description": "Discover and choose Cloudflare products for apps, APIs, AI agents, storage, networking, and security. Use for architecture and product selection, including when the user describes a need without namin",
       "path": "cloudflare--skills/skills/cloudflare/SKILL.md",
       "remote_path": "skills/cloudflare/SKILL.md",
-      "lines": 171,
-      "words": 3944,
+      "lines": 177,
+      "words": 4018,
       "code_blocks": 0,
       "languages": []
     },
@@ -24986,9 +24981,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-functions/SKILL.md",
-      "lines": 728,
-      "words": 7385,
-      "code_blocks": 22,
+      "lines": 248,
+      "words": 3019,
+      "code_blocks": 5,
       "languages": [
         "bash",
         "typescript"
@@ -25052,12 +25047,103 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
-      "lines": 526,
-      "words": 5498,
-      "code_blocks": 25,
+      "lines": 265,
+      "words": 3505,
+      "code_blocks": 7,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "neon-ai-gateway",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
+      "lines": 377,
+      "words": 3310,
+      "code_blocks": 14,
+      "languages": [
+        "bash",
+        "jsonc",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon-functions",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-functions/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-functions/SKILL.md",
+      "lines": 248,
+      "words": 3019,
+      "code_blocks": 5,
       "languages": [
         "bash",
         "typescript"
+      ]
+    },
+    {
+      "name": "neon-realtime",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-realtime/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-realtime/SKILL.md",
+      "lines": 208,
+      "words": 2004,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "ts",
+        "tsx"
+      ]
+    },
+    {
+      "name": "neon-postgres",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
+      "lines": 325,
+      "words": 2829,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "sql"
+      ]
+    },
+    {
+      "name": "neon-object-storage",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-object-storage/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-object-storage/SKILL.md",
+      "lines": 229,
+      "words": 2170,
+      "code_blocks": 10,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon-auth",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-auth/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon-auth/SKILL.md",
+      "lines": 167,
+      "words": 2133,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon/SKILL.md",
+      "remote_path": "plugins/antigravity/skills/neon/SKILL.md",
+      "lines": 265,
+      "words": 3505,
+      "code_blocks": 7,
+      "languages": [
+        "bash"
       ]
     },
     {
@@ -25079,9 +25165,9 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-functions/SKILL.md",
       "remote_path": "skills/neon-functions/SKILL.md",
-      "lines": 728,
-      "words": 7385,
-      "code_blocks": 22,
+      "lines": 248,
+      "words": 3019,
+      "code_blocks": 5,
       "languages": [
         "bash",
         "typescript"
@@ -25145,13 +25231,22 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon/SKILL.md",
       "remote_path": "skills/neon/SKILL.md",
-      "lines": 526,
-      "words": 5498,
-      "code_blocks": 25,
+      "lines": 265,
+      "words": 3505,
+      "code_blocks": 7,
       "languages": [
-        "bash",
-        "typescript"
+        "bash"
       ]
+    },
+    {
+      "name": "postgres-best-practices",
+      "description": "Best practices and guidelines for working with Postgres. Covers schema design, indexing strategies, query optimization, migrations, and common pitfalls. Use when writing SQL, designing database schema",
+      "path": "neondatabase--agent-skills/vendor/github.com/neondatabase/postgres-skills/skills/postgres-best-practices/SKILL.md",
+      "remote_path": "vendor/github.com/neondatabase/postgres-skills/skills/postgres-best-practices/SKILL.md",
+      "lines": 43,
+      "words": 361,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "neon-postgres-egress-optimizer",
@@ -29086,10 +29181,12 @@
       "description": ">-",
       "path": "stripe--ai/skills/stripe-directory/SKILL.md",
       "remote_path": "skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29208,10 +29305,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29330,10 +29429,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29452,10 +29553,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29574,10 +29677,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29696,10 +29801,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -29828,10 +29935,12 @@
       "description": ">-",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 151,
-      "words": 1502,
-      "code_blocks": 4,
+      "lines": 230,
+      "words": 2234,
+      "code_blocks": 7,
       "languages": [
+        "bash",
+        "json",
         "sh"
       ]
     },
@@ -48123,6 +48232,20 @@
       ]
     },
     {
+      "name": "figure-view",
+      "description": "\"Use when an agent produces or hands over a diagram, chart, screenshot or other image file: render HTML, SVG, PNG, JPG, GIF or WebP figures to a PNG the agent can look at before claiming the figure is",
+      "path": "alirezarezvani--claude-skills/engineering/figure-view/SKILL.md",
+      "remote_path": "engineering/figure-view/SKILL.md",
+      "lines": 150,
+      "words": 1225,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "markdown"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "\"minimalist\"",
       "description": "\"Write the least code: no over-engineering, fewer dependencies. Use whenever the user wants it simpler; applies a ladder first: YAGNI, reuse, stdlib, native platform, existing deps.\"",
       "path": "alirezarezvani--claude-skills/engineering/minimalist/SKILL.md",
@@ -48147,8 +48270,8 @@
       "description": "\"Use when an agent should drive a goal in one of this repo's domains to a verified close, before starting the work. Compiles the goal into a task plan with goal_compiler.py and runs it through loop_co",
       "path": "alirezarezvani--claude-skills/engineering/agent-harness/skills/agent-harness/SKILL.md",
       "remote_path": "engineering/agent-harness/skills/agent-harness/SKILL.md",
-      "lines": 140,
-      "words": 1101,
+      "lines": 145,
+      "words": 1167,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -147980,8 +148103,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 777,
-      "words": 5970,
+      "lines": 780,
+      "words": 5987,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148102,8 +148225,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 361,
-      "words": 3412,
+      "lines": 343,
+      "words": 3146,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148128,8 +148251,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ai-quota-calibrator/SKILL.md",
       "remote_path": "ai-quota-calibrator/SKILL.md",
-      "lines": 158,
-      "words": 1060,
+      "lines": 160,
+      "words": 1076,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -148364,8 +148487,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/auto-repo-setup/SKILL.md",
       "remote_path": "auto-repo-setup/SKILL.md",
-      "lines": 281,
-      "words": 1925,
+      "lines": 283,
+      "words": 1943,
       "code_blocks": 0,
       "languages": []
     },
@@ -148431,8 +148554,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1005,
-      "words": 11861,
+      "lines": 1021,
+      "words": 11860,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -148492,9 +148615,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 222,
-      "words": 1678,
-      "code_blocks": 3,
+      "lines": 256,
+      "words": 1919,
+      "code_blocks": 5,
       "languages": [
         "bash"
       ]
@@ -148602,8 +148725,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 338,
-      "words": 4925,
+      "lines": 341,
+      "words": 5398,
       "code_blocks": 0,
       "languages": []
     },
@@ -148907,8 +149030,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/references/automatic-snapshots.md",
       "remote_path": "ghostty-use/references/automatic-snapshots.md",
-      "lines": 240,
-      "words": 1924,
+      "lines": 239,
+      "words": 1913,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148993,8 +149116,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-audio/audio-router/SKILL.md",
       "remote_path": "daymade-audio/audio-router/SKILL.md",
-      "lines": 57,
-      "words": 472,
+      "lines": 58,
+      "words": 477,
       "code_blocks": 0,
       "languages": []
     },
@@ -149042,7 +149165,7 @@
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
       "lines": 307,
-      "words": 2543,
+      "words": 2554,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149104,8 +149227,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/paired-evaluation.md",
       "remote_path": "daymade-skill/skill-creator/references/paired-evaluation.md",
-      "lines": 327,
-      "words": 3835,
+      "lines": 330,
+      "words": 3849,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -149117,8 +149240,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/materialization-budget.md",
       "remote_path": "daymade-skill/skill-creator/references/materialization-budget.md",
-      "lines": 466,
-      "words": 3600,
+      "lines": 473,
+      "words": 3646,
       "code_blocks": 6,
       "languages": [
         "bash",
@@ -149195,8 +149318,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/existing-skill-migration.md",
       "remote_path": "daymade-skill/skill-creator/references/existing-skill-migration.md",
-      "lines": 279,
-      "words": 5583,
+      "lines": 303,
+      "words": 5748,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -149324,8 +149447,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 626,
-      "words": 2101,
+      "lines": 631,
+      "words": 2126,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -149811,8 +149934,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1431,
-      "words": 15596,
+      "lines": 1440,
+      "words": 15657,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -149824,8 +149947,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/prior-work-retrieval/SKILL.md",
       "remote_path": "daymade-claude-code/prior-work-retrieval/SKILL.md",
-      "lines": 524,
-      "words": 4352,
+      "lines": 542,
+      "words": 4500,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -149953,8 +150076,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/local-codex/SKILL.md",
       "remote_path": "daymade-codex/local-codex/SKILL.md",
-      "lines": 209,
-      "words": 1547,
+      "lines": 227,
+      "words": 1663,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -168981,16 +169104,6 @@
         "json",
         "sql"
       ]
-    },
-    {
-      "name": "cognitive-toolkit",
-      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
-      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
-      "remote_path": "cognitive-toolkit/skill.md",
-      "lines": 115,
-      "words": 952,
-      "code_blocks": 1,
-      "languages": []
     },
     {
       "name": "palmier-reels",

@@ -4002,6 +4002,13 @@ test('trailing-significance-participle: one line break counts as a space, a blan
   assert.equal(tspHits('The city opened a second rail line in 2019,\r\nhighlighting its commitment to sustainable growth.' + NP_TAIL).length, 1);
   assert.equal(tspHits('The city opened a second rail line in 2019, highlighting\nits commitment to sustainable growth.' + NP_TAIL).length, 1);
   assert.equal(tspHits('The city opened a second rail line in 2019, highlighting\n\nits commitment to sustainable growth.' + NP_TAIL).length, 0);
+  // A hard wrap inside the multiword participle "providing evidence of" also matches; a blank line does not.
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing\nevidence of the social significance of adornment.' + NP_TAIL).length, 1);
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing\r\nevidence of the social significance of adornment.' + NP_TAIL).length, 1);
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing evidence\nof the social significance of adornment.' + NP_TAIL).length, 1);
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing evidence\r\nof the social significance of adornment.' + NP_TAIL).length, 1);
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing\n\nevidence of the social significance of adornment.' + NP_TAIL).length, 0);
+  assert.equal(tspHits('Medieval poets mention ornaments often, providing evidence\n\nof the social significance of adornment.' + NP_TAIL).length, 0);
 });
 
 test('trailing-significance-participle: an edit, not authorship evidence', () => {
@@ -5528,8 +5535,58 @@ test('#122: terminal punctuation and width band break the run', () => {
   assert.equal(hwHits(AIDetector.analyzeText(wideLines, HW_OPTION)).length, 0,
     'lines of 91 columns are above the 90-column band');
   const capitalizedContinuation = [mkLine(70, ''), mkLine(70, ',', 'upper'), mkLine(70)].join('\n');
-  assert.equal(hwHits(AIDetector.analyzeText(capitalizedContinuation, HW_OPTION)).length, 0,
-    'a capitalized continuation with no clause punctuation is not a mid-clause break');
+  assert.equal(hwHits(AIDetector.analyzeText(capitalizedContinuation, HW_OPTION)).length, 1,
+    'an unpunctuated prose line before a capitalized continuation is mid-clause when the run has lowercase continuation (#574)');
+});
+
+test('#571: non-ASCII lowercase continuations count as mid-clause breaks', () => {
+  // A continuation line is read by its first letter: any Unicode lowercase
+  // letter marks the same mid-clause break as a-z. Each run below has no
+  // clause punctuation at its line ends, so the first three lines qualify
+  // only through the next line's lowercase start.
+  const mkStart = (width, startWord) => {
+    let line = startWord;
+    while (line.length + 5 <= width - 8) line += ' word';
+    return line + ' ' + 'x'.repeat(width - line.length - 1);
+  };
+  const runOf = (contStarts) => ['Opening', ...contStarts].map((w) => mkStart(70, w)).join('\n');
+  const positives = [
+    ['Latin-1 lowercase starts', ['était', 'über', 'ökonomisch']],
+    ['Cyrillic lowercase starts', ['было', 'стало', 'около']],
+    ['Greek lowercase starts', ['είναι', 'όμως', 'αυτό']],
+  ];
+  for (const [name, starts] of positives) {
+    const text = runOf(starts);
+    assert.equal(hwHits(AIDetector.analyzeText(text, HW_OPTION)).length, 1,
+      `${name}: expected one hard-wrap-artifact hit`);
+    assert.equal(hwHits(AIDetector.analyzeText(text)).length, 0,
+      `${name}: same text with destination unset must stay silent`);
+  }
+  // An uppercase non-ASCII start is still a capital: not a continuation.
+  const upper = runOf(['Über', 'Öl', 'Ära']);
+  assert.equal(hwHits(AIDetector.analyzeText(upper, HW_OPTION)).length, 0,
+    'an uppercase non-ASCII continuation is not a mid-clause break');
+});
+
+test('#571: astral-plane lowercase continuations count as mid-clause breaks', () => {
+  // An astral letter is a UTF-16 surrogate pair: reading the continuation's
+  // first code unit would hand the lowercase test a lone surrogate, which
+  // never matches. Deseret small letters begin at U+10428, capitals at
+  // U+10400.
+  const mkStart = (width, startWord) => {
+    let line = startWord;
+    while (line.length + 5 <= width - 8) line += ' word';
+    return line + ' ' + 'x'.repeat(width - line.length - 1);
+  };
+  const runOf = (contStarts) => ['Opening', ...contStarts].map((w) => mkStart(70, w)).join('\n');
+  const lower = runOf(['𐐨𐐬𐐮', '𐐨𐐰𐐻', '𐐨𐐲𐐷']);
+  assert.equal(hwHits(AIDetector.analyzeText(lower, HW_OPTION)).length, 1,
+    'astral lowercase starts: expected one hard-wrap-artifact hit');
+  assert.equal(hwHits(AIDetector.analyzeText(lower)).length, 0,
+    'astral lowercase starts: destination unset must stay silent');
+  const upper = runOf(['𐐀𐐬𐐮', '𐐀𐐰𐐻', '𐐀𐐲𐐷']);
+  assert.equal(hwHits(AIDetector.analyzeText(upper, HW_OPTION)).length, 0,
+    'an astral uppercase continuation is not a mid-clause break');
 });
 
 test('#570: clause-per-line blocks stay silent while ordinary wrapped prose still fires', () => {
@@ -6412,6 +6469,156 @@ test('#122: exclamation marks, question marks, and ellipses terminate runs', () 
     'and container images must specify the multi-arch manifest list explicitly.',
   ].join('\n');
   assert.equal(hwHits(AIDetector.analyzeText(tripleDotsRun, HW_OPTION)).length, 0, '... terminates run');
+});
+
+test('#574: wraps before proper nouns, "I", digits, and closing brackets fire', () => {
+  const properNounWrap = [
+    'This series teaches the fetch code to honour the new protocol option when the',
+    'Git server advertises it, and falls back to the old behaviour when the remote does',
+    'not, so that existing setups keep working without any change to their config',
+    'files or to the hooks that some larger installations have come to depend on.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(properNounWrap, HW_OPTION)).length, 1,
+    'wrap before proper noun ("Git") must fire');
+
+  const pronounIWrap = [
+    'This series teaches the fetch code to honour the new protocol option when the',
+    'I noticed the remote advertises it, and falls back to the old behaviour when it',
+    'does not, so that existing setups keep working without any change to config',
+    'files or to the hooks that some larger installations have come to depend on.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(pronounIWrap, HW_OPTION)).length, 1,
+    'wrap before "I" must fire');
+
+  const digitWrap = [
+    'This series teaches the fetch code to honour the new protocol option when the',
+    '42 servers advertise it, and falls back to the old behaviour when the remote',
+    'does not, so that existing setups keep working without any change to config',
+    'files or to the hooks that some larger installations have come to depend on.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(digitWrap, HW_OPTION)).length, 1,
+    'wrap before a digit ("42") must fire');
+
+  const bracketWrap = [
+    'We updated the pipeline to validate incoming tokens (see RFC 7519 for details)',
+    'GitHub Actions workflows now cache the compiled artifacts between consecutive',
+    'runs, which cuts total CI wall time nearly in half across every pull request',
+    'that touches the core engine or the bundled distribution packages in the repo.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(bracketWrap, HW_OPTION)).length, 1,
+    'line ending in closing bracket before capitalized continuation and lowercase follow-up must fire');
+
+  const inlineMarkdownWrap = [
+    'This series teaches the fetch code to honour the new protocol option when the',
+    '*remote* server advertises it, and falls back to the old behaviour when it',
+    '*does* not, so that existing setups keep working without any change to config',
+    'files or to the hooks that some larger installations have come to depend on.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(inlineMarkdownWrap, HW_OPTION)).length, 1,
+    'inline Markdown lowercase continuation (*remote*) must be recognized');
+
+  const unicodeWordEndingWrap = [
+    'This series teaches the fetch code to honour the new protocol option at the café',
+    'GitHub Actions workflows now cache the compiled artifacts between consecutive',
+    'runs, which cuts total CI wall time nearly in half across every pull request',
+    'that touches the core engine or the bundled distribution packages in the repo.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(unicodeWordEndingWrap, HW_OPTION)).length, 1,
+    'Unicode word ending (café) before capitalized continuation must fire');
+
+  const commaPeriodCapitalizedWrap = [
+    'We rebuilt the cache layer for the release branch and its deploy targets,',
+    'GitHub Actions now reuse compiled artifacts across every pull request run.',
+    'The total CI wall time dropped nearly in half for the core engine changes,',
+    'CI dashboards confirm it across the bundled distribution packages as well.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(commaPeriodCapitalizedWrap, HW_OPTION)).length, 1,
+    'comma/period-ended run with capitalized continuations must still fire');
+});
+
+test('#574: all-capitalized unpunctuated verse and address blocks stay clean', () => {
+  const unpunctuatedVerse = [
+    'Around his bed his friends and family but of them he is not aware',
+    'His life journey about to end old Joe the ex footballer player',
+    'On his back his eyes closed to his surroundings the life ebbing away',
+    'Last month he celebrated his eightieth birthday and today his final day.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(unpunctuatedVerse, HW_OPTION)).length, 0,
+    'unpunctuated verse with all-capitalized line starts must not fire');
+
+  const addressBlock = [
+    'Office of the Registrar, Department of Graduate Admissions and Student Records,',
+    'Room 214, Second Floor, North Administration Building, University Campus West,',
+    '1200 Old College Road, Post Office Box 4410, Riverside Station, Springfield,',
+    'Hampden County, Massachusetts 01109, United States of America',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(addressBlock, HW_OPTION)).length, 0,
+    'comma-ended address block without lowercase continuations must not fire');
+
+  const mixedCaseAddressBlock = [
+    'Office of the Registrar, Department of Graduate Admissions and Student Records,',
+    'Room 214, Second Floor, North Administration Building, University Campus West,',
+    'attn: Administrative Office, Post Office Box 4410, Riverside Station, Springfield,',
+    'Hampden County, Massachusetts 01109, United States of America',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(mixedCaseAddressBlock, HW_OPTION)).length, 0,
+    'mixed-case comma-ended address block with lowercase attn: line must not fire');
+
+  const pronounIVerse = [
+    'I stood upon the ancient wall and watched the river running slow',
+    'I felt the morning wind against my face and knew that I had come',
+    'I heard the bells across the valley ringing out a solemn toll',
+    'I turned and walked the long road home beneath the fading light',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(pronounIVerse, HW_OPTION)).length, 0,
+    'unpunctuated verse whose lines start with "I" must not fire');
+
+  const digitStartVerse = [
+    '1000 years before the tower fell the watchers stood on stone',
+    '2000 lanterns burned along the river through the winter night',
+    '3000 riders crossed the northern border by the morning light',
+    '4000 voices rose together in the courtyard as the bells rang',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(digitStartVerse, HW_OPTION)).length, 0,
+    'unpunctuated verse whose lines start with digits must not fire');
+
+  const unpunctuatedAddressBlock = [
+    'Registrar Office Building Room Two Fourteen North Campus West Wing',
+    'Administration Records Department Graduate Admissions Student Office',
+    'Financial Aid Office Suite One Thousand Two Hundred Old College Road',
+    'Springfield Massachusetts Zero One One Zero Nine United States Dept',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(unpunctuatedAddressBlock, HW_OPTION)).length, 0,
+    'unpunctuated capitalized address block without lowercase continuations must not fire');
+
+  const titledLinkRefs = [
+    '[rfc7519]: https://datatracker.ietf.org/doc/html/rfc7519 "JWT Specification"',
+    '[git-v2]: https://git-scm.com/docs/gitprotocol-v2 "Git Wire Protocol v2 Doc"',
+    '[cmark]: https://spec.commonmark.org/0.31.2/#link-reference-definitions',
+    '[ecma262]: https://tc39.es/ecma262/#sec-pattern-semantics "RegExp Spec"',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(titledLinkRefs, HW_OPTION)).length, 0,
+    'titled Markdown link reference definitions in 60-90 col band must not fire');
+
+  const bareLinkRefs = [
+    '[rfc7519]: https://datatracker.ietf.org/doc/html/rfc7519#section-4.1.1',
+    '[git-v2]: https://git-scm.com/docs/gitprotocol-v2#capabilities-advert',
+    '[cmark]: https://spec.commonmark.org/0.31.2/#link-reference-definitions',
+    '[ecma262]: https://tc39.es/ecma262/#sec-pattern-semantics-runtime',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(bareLinkRefs, HW_OPTION)).length, 0,
+    'bare-URL Markdown link reference definitions in 60-90 col band must not fire');
+
+  // Documented known limit (#574): unpunctuated mixed-case enjambed verse with a
+  // lowercase-start line in the 60-90 column band fires.
+  const mixedCaseEnjambedVerse = [
+    'I walked along the grey shore at dawn and watched the cold tide roll',
+    'Over the stones where my father used to stand and cast his line out',
+    'and wondered if the gulls remembered him the way the water seemed to',
+    'Before the morning light came up across the harbour and the boats.',
+  ].join('\n');
+  assert.equal(hwHits(AIDetector.analyzeText(mixedCaseEnjambedVerse, HW_OPTION)).length, 1,
+    'known limit: mixed-case enjambed verse with lowercase line start fires');
 });
 
 

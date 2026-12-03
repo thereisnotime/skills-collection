@@ -74,15 +74,66 @@ class CheckoutDiscoveryTests(unittest.TestCase):
             check=True,
         )
 
-    def run_scanner(self, search_root: Path | str) -> subprocess.CompletedProcess[str]:
+    def run_scanner(
+        self,
+        search_root: Path | str,
+        depth: int | str | None = 3,
+        *,
+        bash: str | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = {**os.environ, "STALE_AFTER": "3600"}
+        if depth is None:
+            env.pop("DEPTH", None)
+        else:
+            env["DEPTH"] = str(depth)
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
-            [str(SCRIPT), str(search_root)],
+            [*([bash] if bash else []), str(SCRIPT), str(search_root)],
             cwd=self.current,
             text=True,
             encoding="utf-8",
             capture_output=True,
-            env={**os.environ, "DEPTH": "3", "STALE_AFTER": "3600"},
+            env=env,
         )
+
+    def test_empty_scope_prints_zero_matches(self) -> None:
+        empty = self.root / "empty"
+        empty.mkdir()
+        for bash in ("/bin/bash", "bash"):
+            with self.subTest(bash=bash):
+                result = self.run_scanner(empty, bash=bash)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn("Checkouts found: 0    At-risk (excluding this one): 0", result.stdout)
+                self.assertIn("No matching checkout was found", result.stdout)
+                self.assertNotIn("unbound variable", result.stderr)
+
+    def test_deep_task_clone_requires_explicit_depth(self) -> None:
+        nested = self.checkouts / "tasks/run/stage/session/arms/arm/output/repo"
+        nested.parent.mkdir(parents=True)
+        self.git("clone", "-q", str(self.seed), str(nested))
+        (nested / "only-copy.txt").write_text("pending work\n", encoding="utf-8")
+
+        shallow = self.run_scanner(self.checkouts, depth=None)
+        self.assertEqual(shallow.returncode, 0, shallow.stdout + shallow.stderr)
+        self.assertIn("Search roots (depth 4)", shallow.stdout)
+        self.assertNotIn(str(nested.resolve()), shallow.stdout)
+
+        for depth in (12, 1000):
+            with self.subTest(depth=depth):
+                deep = self.run_scanner(self.checkouts, depth=depth)
+                self.assertEqual(deep.returncode, 1, deep.stdout + deep.stderr)
+                self.assertIn(f"{nested.resolve()}  <-- AT RISK", deep.stdout)
+                self.assertIn("Checkouts found: 3    At-risk (excluding this one): 1", deep.stdout)
+
+    def test_invalid_depth_is_rejected_before_scanning(self) -> None:
+        for depth in ("invalid", "0", "", "1001", "2147483648", "18446744073709551617"):
+            with self.subTest(depth=depth):
+                result = self.run_scanner(self.checkouts, depth=depth)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("DEPTH must be a positive integer from 1 to 1000", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_clone_without_origin_is_still_found_by_shared_history(self) -> None:
         self.git("-C", str(self.candidate), "remote", "remove", "origin")
@@ -130,6 +181,44 @@ class CheckoutDiscoveryTests(unittest.TestCase):
         )
         self.assertNotIn("AT RISK", candidate_line)
         self.assertIn("unpushed: 0", completed.stdout)
+        self.assertIn("Status counts exclude submodules.", completed.stdout)
+        self.assertIn("after a remote rewind or deletion", completed.stdout)
+        self.assertIn("authority before clearing a retirement target", completed.stdout)
+
+    def test_matched_checkout_prints_warnings_with_unavailable_tmpdir_on_stock_bash(self) -> None:
+        missing_tmpdir = str(self.root / "missing-tmpdir-for-heredoc")
+        self.git("-C", str(self.candidate), "switch", "--detach", "origin/main")
+
+        for bash in ("/bin/bash", "bash"):
+            with self.subTest(case="clean", bash=bash):
+                clean = self.run_scanner(
+                    self.checkouts, bash=bash, extra_env={"TMPDIR": missing_tmpdir}
+                )
+                self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+                self.assertNotIn("here document", clean.stderr)
+                self.assertIn("after a remote rewind or deletion", clean.stdout)
+                self.assertIn("authority before clearing a retirement target", clean.stdout)
+
+        (self.candidate / "untracked.txt").write_text("pending\n", encoding="utf-8")
+        for bash in ("/bin/bash", "bash"):
+            with self.subTest(case="at-risk", bash=bash):
+                risky = self.run_scanner(
+                    self.checkouts, bash=bash, extra_env={"TMPDIR": missing_tmpdir}
+                )
+                self.assertEqual(risky.returncode, 1, risky.stdout + risky.stderr)
+                self.assertNotIn("here document", risky.stderr)
+                self.assertIn("after a remote rewind or deletion", risky.stdout)
+                self.assertIn("Preservation before retirement", risky.stdout)
+
+    def test_status_failure_marks_the_matching_checkout_at_risk(self) -> None:
+        (self.candidate / ".git" / "index").write_bytes(b"invalid fixture index")
+
+        completed = self.run_scanner(self.checkouts)
+
+        self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
+        self.assertIn(f"{self.candidate.resolve()}  <-- AT RISK", completed.stdout)
+        self.assertIn("modified:  unknown   untracked: unknown", completed.stdout)
+        self.assertEqual(completed.stderr, "")
 
     def test_path_alias_is_recognized_as_the_current_checkout(self) -> None:
         raw_root = str(self.checkouts)

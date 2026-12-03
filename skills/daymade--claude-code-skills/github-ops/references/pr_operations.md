@@ -522,9 +522,10 @@ Before a squash merge, follow the existing
 [reviewed-head and commit-message procedure](https://github.com/daymade/claude-code-skills/blob/main/github-review-pr/references/remediation_and_landing.md#merge-with-the-reviewed-head-guard).
 
 Before merging, observe the checks required by the task/repository at the exact
-candidate; use `gh pr checks NUMBER -R OWNER/REPO --watch` and inspect its exit
-status, then perform [fresh-base verification](#fresh-base-verification) and reread
-the exact PR head and mergeability. Read the repository's current merge-method
+candidate. Use `gh pr checks NUMBER -R OWNER/REPO --required --watch --interval 15`
+and inspect its exit status. See [real-time monitoring](workflow_operations.md#real-time-monitoring)
+to watch all checks. Perform [fresh-base verification](#fresh-base-verification)
+and reread the exact PR head and mergeability. Read the repository's current merge-method
 policy before choosing `--merge`, `--squash`, or `--rebase`; a locally clean
 three-way merge does not imply that GitHub permits merge commits. Repository-level
 `mergeCommitAllowed`, `squashMergeAllowed` and `rebaseMergeAllowed` values are not
@@ -579,7 +580,7 @@ the new head, and re-read `HEAD_SHA` before merging:
 
 ```bash
 gh pr update-branch NUMBER -R OWNER/REPO
-gh pr checks NUMBER -R OWNER/REPO --watch --interval 15
+gh pr checks NUMBER -R OWNER/REPO --required --watch --interval 15
 HEAD_SHA=$(gh pr view NUMBER -R OWNER/REPO --json headRefOid --jq .headRefOid)
 ```
 
@@ -645,6 +646,32 @@ without `--admin`. Missing, delayed or inaccessible evidence leaves compliance
 unverified; do not retry the mutation to obtain a cleaner receipt. If there is no
 matching suite in the first page, paginate the bounded query; do not interpret an
 empty page as a pass. This readback is an executor step, not an atomic server lock.
+
+#### Recovering missing PR checks after a GitHub incident
+
+During a GitHub Webhooks or Actions incident, a manual `workflow_dispatch` run
+can show `completed/success` in the Commit Checks API while the PR's
+`statusCheckRollup` is empty (zero checks), and self-hosted runner guards may
+reject non-default-branch `workflow_dispatch` runs outright. A repository ruleset enforcing
+`required_status_checks` can reject even `gh pr merge --admin` with
+`N of N required status checks are expected` unless the actor is on the ruleset's
+bypass list. See [GitHub's required-check event rules](https://docs.github.com/en/pull-requests/how-tos/merge-and-close-pull-requests/troubleshooting-required-status-checks#checks-from-some-workflow-jobs-are-not-evaluated).
+
+Keep the ruleset in force. Inspect a recent PR in the same repository. An open
+PR can serve as the probe. Use the [Actions run query](workflow_operations.md#resolve-missing-checks-and-fork-approval)
+to find runs created after the disruption and gauge webhook lag from `created_at`.
+Match the run's `head_sha` to the probe PR's head and its `event` to the required
+workflow's configured trigger (`pull_request` or an applicable `push`).
+
+Once that trigger is producing runs again, re-trigger `pull_request` checks on the
+affected PR without force-pushing:
+
+- **Same-SHA reopen (preferred when the branch is already current with `origin/main` or an exact-head review should stay valid):** close and reopen the PR (`gh pr close NUMBER -R OWNER/REPO` followed by `gh pr reopen NUMBER -R OWNER/REPO`) when the required workflow listens to default `pull_request` events (`opened`, `synchronize`, `reopened`). Under a webhook backlog, a delayed `opened` run may appear shortly before the `reopened` event cancels and supersedes it via `concurrency.cancel-in-progress`; wait for the latest active run on that exact SHA rather than treating the canceled earlier run as a test failure.
+- **Fresh commit (when `reopened` is not in the workflow's `types` filter or base integration is needed):** push a clean new commit to the affected PR branch without force (for example, integrate the latest `origin/main` if that creates a commit and the branch allows merge commits).
+
+Wait for the configured required checks on the affected PR's exact head, then run
+the guarded [landing preflight](#landing-preflight) on that exact SHA before
+merging through the normal protected path.
 
 ### PR Lifecycle Management
 

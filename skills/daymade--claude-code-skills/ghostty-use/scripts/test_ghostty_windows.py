@@ -117,6 +117,88 @@ class TargetedInputTests(unittest.TestCase):
         self.assertNotIn("input text", script)
 
 
+class NativeRestoreTests(unittest.TestCase):
+    def test_startup_input_and_optional_cwd_are_passed_as_arguments(self):
+        completed = subprocess.CompletedProcess([], 0, stdout="win-1\ntab-a\n/dev/ttys001\n", stderr="")
+        command = 'cd -- "/fixture/project space" && agy'
+        cwd = '/fixture/project space'
+        with mock.patch.object(gw.subprocess, 'run', return_value=completed) as run:
+            self.assertEqual(gw.open_restore_tab(command), ('win-1', 'tab-a', '/dev/ttys001'))
+            self.assertEqual(gw.open_restore_tab(command, cwd=cwd, window_id='win-1',
+                                                 selected_tab_id='previous', timeout=9),
+                             ('win-1', 'tab-a', '/dev/ttys001'))
+        self.assertEqual(run.call_args_list, [
+            mock.call([gw.OSASCRIPT, '-e', gw._RESTORE_TAB_APPLESCRIPT, '--', command, '', '', ''],
+                      capture_output=True, text=True, timeout=12),
+            mock.call([gw.OSASCRIPT, '-e', gw._RESTORE_TAB_APPLESCRIPT, '--', command, 'win-1', 'previous', cwd],
+                      capture_output=True, text=True, timeout=9),
+        ])
+        script = gw._RESTORE_TAB_APPLESCRIPT
+        self.assertIn('set restoreCwd to item 4 of argv', script)
+        self.assertIn('if restoreCwd is "" then\n      set cfg to {initial input:(restoreLine & linefeed)}', script)
+        self.assertIn('new surface configuration from {initial working directory:restoreCwd, '
+                      'initial input:(restoreLine & linefeed)}', script)
+        self.assertIn('new window with configuration cfg', script)
+        self.assertIn('new tab in w with configuration cfg', script)
+
+    def test_native_open_refuses_an_error_or_unusable_binding_with_cwd(self):
+        for code, stdout, stderr, reason in (
+            (1, '', 'automation denied', 'automation denied'),
+            (0, 'win-1\ntab-a\n', '', 'no usable tab/TTY binding'),
+            (0, 'wrong-window\ntab-a\n/dev/ttys001\n', '', 'no usable tab/TTY binding'),
+        ):
+            with self.subTest(reason=reason, stdout=stdout), \
+                    mock.patch.object(gw.subprocess, 'run',
+                                      return_value=subprocess.CompletedProcess([], code, stdout, stderr)):
+                with self.assertRaisesRegex(ValueError, reason):
+                    gw.open_restore_tab('agy', cwd='/fixture/project', window_id='win-1')
+
+    def test_native_focus_return_guards_window_and_tab_in_one_invocation(self):
+        completed = subprocess.CompletedProcess([], 0, stdout='changed\n', stderr='')
+        with mock.patch.object(gw.subprocess, 'run', return_value=completed) as run:
+            result = gw.select_tab('initiating-tab', expected_window_id='win-1',
+                                   expected_selected_tab_id='restored-tab')
+        self.assertEqual(result, {'selected': False, 'unchanged': True,
+                                  'reason': 'selection changed before focus return'})
+        run.assert_called_once_with(
+            [gw.OSASCRIPT, '-e', gw._SELECT_TAB_APPLESCRIPT, '--', 'initiating-tab', 'win-1', 'restored-tab'],
+            capture_output=True, text=True, timeout=15,
+        )
+        script = gw._SELECT_TAB_APPLESCRIPT
+        self.assertEqual(script.count('tell application "Ghostty"'), 1)
+        lookup, final_checks = script.split('if targetRef is missing value then return "missing"', 1)
+        self.assertIn('if (count of windows) is 0 then return "changed"', lookup)
+        self.assertIn('set searchWindow to front window', lookup)
+        self.assertIn('if (id of searchWindow) is not expectedWindow then return "changed"', lookup)
+        self.assertIn('set searchWindows to {searchWindow}', lookup)
+        self.assertIn('set searchWindows to windows', lookup)
+        self.assertIn('set targetRef to contents of t', lookup)
+        self.assertNotIn('select tab ', lookup)
+        guards, receipt = final_checks.split('select tab targetRef', 1)
+        self.assertIn('if (id of front window) is not expectedWindow then return "changed"', guards)
+        self.assertIn('if (id of selected tab of front window) is not expectedTab then return "changed"', guards)
+        self.assertNotIn('repeat', guards)
+        self.assertNotIn('tabs of', guards)
+        self.assertTrue(receipt.lstrip().startswith('return "selected"'))
+
+    def test_native_select_tab_preserves_unguarded_calls_and_legacy_receipts(self):
+        for status, selected in (('selected', True), ('true', True), ('missing', False), ('false', False)):
+            with self.subTest(status=status), mock.patch.object(
+                    gw.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, status + '\n', '')) as run:
+                result = gw.select_tab('target-tab', 5)
+                self.assertEqual(result, {'selected': selected, 'unchanged': False,
+                                          'reason': None if selected else 'tab id not found'})
+                self.assertEqual(run.call_args.args[0][3:], ['--', 'target-tab', '', ''])
+                self.assertEqual(run.call_args.kwargs['timeout'], 5)
+
+    def test_native_focus_return_reports_transport_failure_as_failure(self):
+        denied = subprocess.CompletedProcess([], 1, stdout='', stderr='automation denied')
+        for process_result, reason in ((denied, 'automation denied'), (OSError('unavailable'), 'osascript failed: unavailable')):
+            with self.subTest(reason=reason), mock.patch.object(gw.subprocess, 'run', side_effect=[process_result]):
+                result = gw.select_tab('target-tab', expected_selected_tab_id='restored-tab')
+                self.assertEqual(result, {'selected': False, 'unchanged': False, 'reason': reason})
+
+
 class LayoutProjectionTests(unittest.TestCase):
     def test_projection_ignores_ephemeral_metadata_but_detects_title_and_order(self):
         block = joined_layout()
@@ -138,7 +220,8 @@ class LayoutProjectionTests(unittest.TestCase):
     def test_restore_layout_accepts_only_unambiguous_single_window_tabs(self):
         block = joined_layout()
         self.assertEqual(gw.recorded_single_window_layout(block),
-                         {'order': ['s1', 's2'], 'titles': {'s1': 'Override A'}})
+                         {'order': ['s1', 's2'], 'titles': {'s1': 'Override A'},
+                          'window': block['windows'][0]})
         split = copy.deepcopy(block)
         split['windows'][0]['tabs'][0]['terminals'].append(
             copy.deepcopy(split['windows'][0]['tabs'][1]['terminals'][0]))
@@ -149,6 +232,34 @@ class LayoutProjectionTests(unittest.TestCase):
         malformed = copy.deepcopy(block)
         malformed['windows'][0]['tabs'][0]['title_override'] = 42
         self.assertIsNone(gw.recorded_single_window_layout(malformed))
+
+    def test_layout_uses_the_selected_window_and_refuses_split_targets(self):
+        block = joined_layout()
+        other_tab = copy.deepcopy(block['windows'][0]['tabs'].pop())
+        block['windows'].append({'id': 'other-window', 'tabs': [other_tab]})
+        self.assertEqual(gw.recorded_single_window_layout(block, {'s1'})['order'], ['s1'])
+        self.assertEqual(gw.recorded_single_window_layout(block, {'s2'})['order'], ['s2'])
+        self.assertIsNone(gw.recorded_single_window_layout(block, {'s1', 's2'}))
+        other_tab['terminals'].append({'session': None})
+        self.assertIsNone(gw.recorded_single_window_layout(block, {'s2'}))
+
+    def test_reordering_only_moves_selected_tabs_across_bystanders(self):
+        block = joined_layout()
+        first, second = block['windows'][0]['tabs']
+        second['index'] = 3
+        bystander = {'tab_id': 'plain-shell', 'index': 2, 'terminals': [{'session': None}]}
+        block['windows'][0]['tabs'] = [first, bystander, second]
+        block['windows'].append({'id': 'other-window', 'tabs': [
+            {'tab_id': 'other-shell', 'index': 1, 'terminals': [{'session': None}]}]})
+        with mock.patch.object(gw.subprocess, 'run',
+                               return_value=subprocess.CompletedProcess([], 0, stdout='', stderr='')) as run:
+            result = gw.apply_recorded_tab_order(block, ['s2', 's1'])
+        self.assertEqual(result, {'applied': 2, 'missing': [], 'error': None})
+        script = run.call_args.args[0][-1]
+        self.assertIn('move_tab:-2', script)
+        self.assertIn('move_tab:1', script)
+        self.assertNotIn('plain-shell', script)
+        self.assertNotIn('other-shell', script)
 
     def test_title_writer_targets_tab_override_by_joined_sid(self):
         block = joined_layout()
@@ -209,6 +320,13 @@ class CaptureDegradationTests(unittest.TestCase):
         result = self._capture_with("/nonexistent/osascript")
         self.assertFalse(result["captured"])
         self.assertIn("osascript failed", result["reason"])
+
+    def test_capture_default_and_explicit_timeouts(self):
+        completed = subprocess.CompletedProcess([], 0, stdout=SAMPLE, stderr='')
+        with mock.patch.object(gw.subprocess, 'run', return_value=completed) as run:
+            self.assertTrue(gw.capture_window_structure()['captured'])
+            self.assertTrue(gw.capture_window_structure(timeout=3.5, running_only=True)['captured'])
+        self.assertEqual([call.kwargs['timeout'] for call in run.call_args_list], [30, 3.5])
 
 
 if __name__ == "__main__":
