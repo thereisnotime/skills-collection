@@ -10795,18 +10795,18 @@
       "description": "\"Generate and evaluate grounded ideas. Use when the user wants ideas, improvements, or surprising directions before choosing one to develop. Not for refining an idea they already have (ce-brainstorm) ",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-ideate/SKILL.md",
       "remote_path": "skills/ce-ideate/SKILL.md",
-      "lines": 74,
-      "words": 1137,
+      "lines": 76,
+      "words": 1164,
       "code_blocks": 0,
       "languages": []
     },
     {
       "name": "ce-sweep",
-      "description": "\"Sweep configured feedback sources (Slack, GitHub Issues; email experimental) for new items: acknowledge at source, analyze recordings, verify fixes merged to main, and emit an `lfg`-ready plan. First",
+      "description": "\"Sweep configured feedback sources (Slack, GitHub Issues; email experimental) for new items: acknowledge at source, analyze recordings, verify fixes merged to main, and emit an `lfg`-ready plan. Use o",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-sweep/SKILL.md",
       "remote_path": "skills/ce-sweep/SKILL.md",
-      "lines": 94,
-      "words": 1006,
+      "lines": 93,
+      "words": 1019,
       "code_blocks": 0,
       "languages": []
     },
@@ -10931,8 +10931,8 @@
       "description": "Capture a solved problem's lesson in its cheapest durable form, a test or lint rule, a coding standard, or a repo learning, or refresh existing learnings against the codebase. Use when verified work c",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-compound/SKILL.md",
       "remote_path": "skills/ce-compound/SKILL.md",
-      "lines": 78,
-      "words": 1154,
+      "lines": 77,
+      "words": 1163,
       "code_blocks": 0,
       "languages": []
     },
@@ -10994,7 +10994,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/lfg/SKILL.md",
       "remote_path": "skills/lfg/SKILL.md",
       "lines": 58,
-      "words": 1209,
+      "words": 1212,
       "code_blocks": 0,
       "languages": []
     },
@@ -11125,8 +11125,8 @@
       "description": "\"Optimize a named target with a measured loop: attribute a workload's cost, or score variants and keep winners. Use when a working system's metric should move and the winning change is not already kno",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-optimize/SKILL.md",
       "remote_path": "skills/ce-optimize/SKILL.md",
-      "lines": 65,
-      "words": 1240,
+      "lines": 67,
+      "words": 1238,
       "code_blocks": 0,
       "languages": []
     },
@@ -11169,6 +11169,18 @@
       "words": 1141,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "afg",
+      "description": "\"Autonomous mode for a repository: one scheduled run picks the next enabled job, delegates it, and lands, babysits, closes, or parks the result within saved tolerances. Use only when the user or a sch",
+      "path": "EveryInc--compound-engineering-plugin/skills/afg/SKILL.md",
+      "remote_path": "skills/afg/SKILL.md",
+      "lines": 67,
+      "words": 1297,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "release-notes",
@@ -22568,8 +22580,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1372,
-      "words": 30103,
+      "lines": 1376,
+      "words": 30328,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22596,8 +22608,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1369,
-      "words": 29840,
+      "lines": 1373,
+      "words": 30065,
       "code_blocks": 0,
       "languages": [],
       "version": "3.41.0",
@@ -23455,7 +23467,7 @@
       "path": "expo--skills/plugins/expo/skills/expo-upgrade/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-upgrade/SKILL.md",
       "lines": 146,
-      "words": 1119,
+      "words": 1127,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -23685,24 +23697,10 @@
       "path": "expo--skills/plugins/expo/skills/eas-simulator/SKILL.md",
       "remote_path": "plugins/expo/skills/eas-simulator/SKILL.md",
       "lines": 203,
-      "words": 3746,
+      "words": 3758,
       "code_blocks": 3,
       "languages": [
         "bash"
-      ],
-      "license": "MIT"
-    },
-    {
-      "name": "expo-skill-eval",
-      "description": "Evaluate Expo skills in this repo end-to-end - trigger accuracy, generated code quality, and runtime screenshots on iOS simulator and Android emulator via Expo Go (web optional). Use when the user wan",
-      "path": "expo--skills/.claude/skills/expo-skill-eval/SKILL.md",
-      "remote_path": ".claude/skills/expo-skill-eval/SKILL.md",
-      "lines": 314,
-      "words": 6992,
-      "code_blocks": 7,
-      "languages": [
-        "bash",
-        "json"
       ],
       "license": "MIT"
     }
@@ -28586,8 +28584,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 105,
-      "words": 1159,
+      "lines": 107,
+      "words": 1267,
       "code_blocks": 1,
       "languages": []
     }
@@ -29125,8 +29123,8 @@
       "description": ">",
       "path": "stripe--ai/skills/stripe-projects/SKILL.md",
       "remote_path": "skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29196,7 +29194,7 @@
       "path": "stripe--ai/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29249,8 +29247,8 @@
       "description": ">",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29320,7 +29318,7 @@
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29373,8 +29371,8 @@
       "description": ">",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29444,7 +29442,7 @@
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29497,8 +29495,8 @@
       "description": ">",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29568,7 +29566,7 @@
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29621,8 +29619,8 @@
       "description": ">",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29692,7 +29690,7 @@
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29745,8 +29743,8 @@
       "description": ">",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29816,7 +29814,7 @@
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -29879,8 +29877,8 @@
       "description": ">",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 177,
-      "words": 1304,
+      "lines": 181,
+      "words": 1387,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -29950,7 +29948,7 @@
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-implementation-planner/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-implementation-planner/SKILL.md",
       "lines": 91,
-      "words": 891,
+      "words": 910,
       "code_blocks": 1,
       "languages": [
         "sh"
@@ -45818,341 +45816,669 @@
   "Masriyan--Claude-Code-CyberSecurity-Skill": [
     {
       "name": "22-purple-team",
-      "description": "Collaborative purple-team operations \u2014 threat-informed adversary emulation",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/22-purple-team/SKILL.md",
-      "remote_path": "skills/22-purple-team/SKILL.md",
-      "lines": 250,
-      "words": 1915,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to run purple-team tabletop exercises and validate detection coverage offline.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/22-purple-team/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/22-purple-team/SKILL.md",
+      "lines": 34,
+      "words": 161,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "07-incident-response",
-      "description": "IR playbook execution, evidence collection, forensic timeline analysis,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/07-incident-response/SKILL.md",
-      "remote_path": "skills/07-incident-response/SKILL.md",
-      "lines": 424,
-      "words": 2170,
-      "code_blocks": 10,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "name": "29-secret-rotation-review",
+      "description": "Use to plan credential rotation and verify dependent services migrate safely.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/29-secret-rotation-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/29-secret-rotation-review/SKILL.md",
+      "lines": 32,
+      "words": 120,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "23-telemetry-quality",
+      "description": "Use to audit ingestion lag, schema drift, or missing SIEM events.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/23-telemetry-quality/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/23-telemetry-quality/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "34-incident-retrospective",
+      "description": "Use to turn a resolved incident into a blameless postmortem and tracked improvements.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/34-incident-retrospective/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/34-incident-retrospective/SKILL.md",
+      "lines": 31,
+      "words": 105,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "17-mobile-security",
-      "description": "Android and iOS application security testing \u2014 static and dynamic analysis,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/17-mobile-security/SKILL.md",
-      "remote_path": "skills/17-mobile-security/SKILL.md",
-      "lines": 204,
-      "words": 1261,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to review Android and iOS artifacts against OWASP MASVS.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/17-mobile-security/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/17-mobile-security/SKILL.md",
+      "lines": 32,
+      "words": 154,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "11-csoc-automation",
-      "description": "SOC alert triage, incident playbook automation, escalation workflows,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/11-csoc-automation/SKILL.md",
-      "remote_path": "skills/11-csoc-automation/SKILL.md",
-      "lines": 485,
-      "words": 2360,
-      "code_blocks": 13,
-      "languages": [
-        "bash",
-        "markdown",
-        "yaml"
-      ],
-      "license": "MIT"
+      "name": "32-ci-control-review",
+      "description": "Use to review CI/CD pipeline permissions, release approvals, and provenance policy.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/32-ci-control-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/32-ci-control-review/SKILL.md",
+      "lines": 32,
+      "words": 116,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "21-threat-intelligence",
-      "description": "Cyber threat intelligence production \u2014 the intelligence cycle, IOC extraction/normalization/enrichment,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/21-threat-intelligence/SKILL.md",
-      "remote_path": "skills/21-threat-intelligence/SKILL.md",
-      "lines": 237,
-      "words": 1996,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to produce threat intelligence, normalize IOCs, and prepare STIX/TAXII sharing.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/21-threat-intelligence/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/21-threat-intelligence/SKILL.md",
+      "lines": 34,
+      "words": 151,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "15-blue-team-defense",
-      "description": "System hardening, detection engineering, security baseline monitoring,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/15-blue-team-defense/SKILL.md",
-      "remote_path": "skills/15-blue-team-defense/SKILL.md",
-      "lines": 778,
-      "words": 3530,
-      "code_blocks": 24,
-      "languages": [
-        "bash",
-        "markdown",
-        "powershell",
-        "suricata",
-        "yaml",
-        "yara"
-      ],
-      "license": "MIT"
+      "name": "39-security-report-qa",
+      "description": "Check a draft security assessment report before delivery for unsupported claims, mismatched severity, missing evidence, and sensitive data exposure.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/39-security-report-qa/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/39-security-report-qa/SKILL.md",
+      "lines": 30,
+      "words": 183,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "06-threat-hunting",
-      "description": "IOC extraction, threat intelligence correlation, MITRE ATT&CK mapping,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/06-threat-hunting/SKILL.md",
-      "remote_path": "skills/06-threat-hunting/SKILL.md",
-      "lines": 434,
-      "words": 1926,
-      "code_blocks": 13,
-      "languages": [
-        "bash",
-        "eql",
-        "json",
-        "kql",
-        "markdown",
-        "spl",
-        "yaml"
-      ],
-      "license": "MIT"
+      "name": "25-alert-fatigue-review",
+      "description": "Use to tune noisy detections without losing useful alerts.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/25-alert-fatigue-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/25-alert-fatigue-review/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "14-red-team-ops",
-      "description": "Authorized red team engagement planning, C2 architecture design, attack",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/14-red-team-ops/SKILL.md",
-      "remote_path": "skills/14-red-team-ops/SKILL.md",
-      "lines": 452,
-      "words": 2270,
-      "code_blocks": 14,
-      "languages": [
-        "apache",
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
-    },
-    {
-      "name": "13-crypto-analysis",
-      "description": "SSL/TLS auditing, cipher suite analysis, hash algorithm identification,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/13-crypto-analysis/SKILL.md",
-      "remote_path": "skills/13-crypto-analysis/SKILL.md",
-      "lines": 392,
-      "words": 2102,
-      "code_blocks": 10,
-      "languages": [
-        "bash",
-        "nginx",
-        "python"
-      ],
-      "license": "MIT"
+      "name": "37-ai-agent-control-review",
+      "description": "Use to review defensive AI tool permissions, human approvals, and data boundaries.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/37-ai-agent-control-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/37-ai-agent-control-review/SKILL.md",
+      "lines": 32,
+      "words": 123,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "20-supply-chain-security",
-      "description": "Software supply chain security \u2014 SBOM generation and analysis, dependency",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/20-supply-chain-security/SKILL.md",
-      "remote_path": "skills/20-supply-chain-security/SKILL.md",
-      "lines": 226,
-      "words": 1697,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to review SBOMs, dependency risks, build controls, and artifact provenance.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/20-supply-chain-security/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/20-supply-chain-security/SKILL.md",
+      "lines": 33,
+      "words": 149,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "01-recon-osint",
-      "description": "Passive and active reconnaissance, subdomain enumeration, DNS analysis,",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/01-recon-osint/SKILL.md",
-      "remote_path": "skills/01-recon-osint/SKILL.md",
-      "lines": 317,
-      "words": 1692,
-      "code_blocks": 9,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "name": "27-recovery-readiness",
+      "description": "Use to validate backups, restore drills, RTO, or RPO.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/27-recovery-readiness/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/27-recovery-readiness/SKILL.md",
+      "lines": 31,
+      "words": 114,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "03-exploit-development",
-      "description": "Proof-of-concept development, payload crafting, shellcode analysis, and",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/03-exploit-development/SKILL.md",
-      "remote_path": "skills/03-exploit-development/SKILL.md",
-      "lines": 392,
-      "words": 1804,
-      "code_blocks": 14,
-      "languages": [
-        "bash",
-        "javascript",
-        "python",
-        "sql"
-      ],
-      "license": "MIT"
+      "name": "28-identity-access-review",
+      "description": "Use to review stale IAM roles, access recertification, or privilege drift.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/28-identity-access-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/28-identity-access-review/SKILL.md",
+      "lines": 31,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "19-grc-compliance",
-      "description": "Governance, risk, and compliance \u2014 risk assessment and scoring, control",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/19-grc-compliance/SKILL.md",
-      "remote_path": "skills/19-grc-compliance/SKILL.md",
-      "lines": 206,
-      "words": 1436,
-      "code_blocks": 6,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to map controls, assess risk, and prepare audit evidence.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/19-grc-compliance/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/19-grc-compliance/SKILL.md",
+      "lines": 34,
+      "words": 147,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "36-data-retention-audit",
+      "description": "Use to compare security log or evidence retention against policy and legal holds.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/36-data-retention-audit/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/36-data-retention-audit/SKILL.md",
+      "lines": 31,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "31-sbom-reconciliation",
+      "description": "Use to reconcile SBOM inventory against shipped releases and lockfiles.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/31-sbom-reconciliation/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/31-sbom-reconciliation/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "18-ot-ics-security",
-      "description": "Operational Technology and industrial control system security \u2014 Purdue",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/18-ot-ics-security/SKILL.md",
-      "remote_path": "skills/18-ot-ics-security/SKILL.md",
-      "lines": 195,
-      "words": 1368,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+      "description": "Use to review OT and ICS segmentation, passive telemetry, and IEC 62443 alignment.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/18-ot-ics-security/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/18-ot-ics-security/SKILL.md",
+      "lines": 33,
+      "words": 163,
+      "code_blocks": 0,
+      "languages": []
     },
     {
-      "name": "12-log-analysis",
-      "description": "Security log parsing, anomaly detection, SIEM query building, Sigma rule",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/12-log-analysis/SKILL.md",
-      "remote_path": "skills/12-log-analysis/SKILL.md",
-      "lines": 459,
-      "words": 2172,
-      "code_blocks": 15,
-      "languages": [
-        "bash",
-        "eql",
-        "kql",
-        "markdown",
-        "python",
-        "spl",
-        "yaml"
-      ],
-      "license": "MIT"
+      "name": "24-detection-regression",
+      "description": "Use to verify a SIEM or EDR rule change against labeled fixtures.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/24-detection-regression/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/24-detection-regression/SKILL.md",
+      "lines": 32,
+      "words": 115,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "30-patch-verification",
+      "description": "Use to verify remediation or close a vulnerability ticket after deployment.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/30-patch-verification/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/30-patch-verification/SKILL.md",
+      "lines": 32,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "33-cloud-drift-review",
+      "description": "Use to compare cloud deployment exports against approved IaC or baseline.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/33-cloud-drift-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/33-cloud-drift-review/SKILL.md",
+      "lines": 32,
+      "words": 110,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "35-security-exception-review",
+      "description": "Use to evaluate time-bound risk acceptance and compensating controls.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/35-security-exception-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/35-security-exception-review/SKILL.md",
+      "lines": 32,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "26-evidence-integrity",
+      "description": "Use to verify hashes and chain of custody for collected artifacts.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/26-evidence-integrity/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/26-evidence-integrity/SKILL.md",
+      "lines": 32,
+      "words": 109,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "16-ai-llm-security",
-      "description": "LLM and AI application security testing \u2014 prompt injection, jailbreak",
-      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/16-ai-llm-security/SKILL.md",
-      "remote_path": "skills/16-ai-llm-security/SKILL.md",
-      "lines": 238,
-      "words": 1689,
+      "description": "Use to review LLM trust boundaries, RAG access, tool permissions, and model provenance.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/16-ai-llm-security/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/16-ai-llm-security/SKILL.md",
+      "lines": 33,
+      "words": 160,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "38-threat-model-review",
+      "description": "Review a design or data-flow diagram for missing trust boundaries, ownership, and defensive controls before implementation. Use for architecture reviews, not live testing.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/plugins/defensive-security-review/skills/38-threat-model-review/SKILL.md",
+      "remote_path": "plugins/defensive-security-review/skills/38-threat-model-review/SKILL.md",
+      "lines": 30,
+      "words": 178,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "22-purple-team",
+      "description": "Use to run purple-team tabletop exercises and validate detection coverage offline.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/22-purple-team/SKILL.md",
+      "remote_path": "skills/22-purple-team/SKILL.md",
+      "lines": 34,
+      "words": 161,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "29-secret-rotation-review",
+      "description": "Use to plan credential rotation and verify dependent services migrate safely.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/29-secret-rotation-review/SKILL.md",
+      "remote_path": "skills/29-secret-rotation-review/SKILL.md",
+      "lines": 32,
+      "words": 120,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "07-incident-response",
+      "description": "Use for incident response coordination, evidence preservation, forensic timeline reconstruction, or post-incident review. For routine log parsing without an incident, use 12-log-analysis.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/07-incident-response/SKILL.md",
+      "remote_path": "skills/07-incident-response/SKILL.md",
+      "lines": 160,
+      "words": 736,
       "code_blocks": 4,
       "languages": [
-        "bash",
-        "markdown"
+        "bash"
+      ]
+    },
+    {
+      "name": "23-telemetry-quality",
+      "description": "Use to audit ingestion lag, schema drift, or missing SIEM events.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/23-telemetry-quality/SKILL.md",
+      "remote_path": "skills/23-telemetry-quality/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "34-incident-retrospective",
+      "description": "Use to turn a resolved incident into a blameless postmortem and tracked improvements.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/34-incident-retrospective/SKILL.md",
+      "remote_path": "skills/34-incident-retrospective/SKILL.md",
+      "lines": 31,
+      "words": 105,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "17-mobile-security",
+      "description": "Use to review Android and iOS artifacts against OWASP MASVS.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/17-mobile-security/SKILL.md",
+      "remote_path": "skills/17-mobile-security/SKILL.md",
+      "lines": 32,
+      "words": 154,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "32-ci-control-review",
+      "description": "Use to review CI/CD pipeline permissions, release approvals, and provenance policy.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/32-ci-control-review/SKILL.md",
+      "remote_path": "skills/32-ci-control-review/SKILL.md",
+      "lines": 32,
+      "words": 116,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "11-csoc-automation",
+      "description": "SOC alert triage automation, incident playbook creation, escalation workflows, and shift reporting",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/11-csoc-automation/SKILL.md",
+      "remote_path": "skills/11-csoc-automation/SKILL.md",
+      "lines": 164,
+      "words": 690,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "21-threat-intelligence",
+      "description": "Use to produce threat intelligence, normalize IOCs, and prepare STIX/TAXII sharing.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/21-threat-intelligence/SKILL.md",
+      "remote_path": "skills/21-threat-intelligence/SKILL.md",
+      "lines": 34,
+      "words": 151,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "39-security-report-qa",
+      "description": "Check a draft security assessment report before delivery for unsupported claims, mismatched severity, missing evidence, and sensitive data exposure.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/39-security-report-qa/SKILL.md",
+      "remote_path": "skills/39-security-report-qa/SKILL.md",
+      "lines": 30,
+      "words": 183,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "15-blue-team-defense",
+      "description": "System hardening, detection engineering, baseline monitoring, and patch management",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/15-blue-team-defense/SKILL.md",
+      "remote_path": "skills/15-blue-team-defense/SKILL.md",
+      "lines": 80,
+      "words": 265,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "25-alert-fatigue-review",
+      "description": "Use to tune noisy detections without losing useful alerts.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/25-alert-fatigue-review/SKILL.md",
+      "remote_path": "skills/25-alert-fatigue-review/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "37-ai-agent-control-review",
+      "description": "Use to review defensive AI tool permissions, human approvals, and data boundaries.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/37-ai-agent-control-review/SKILL.md",
+      "remote_path": "skills/37-ai-agent-control-review/SKILL.md",
+      "lines": 32,
+      "words": 123,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "06-threat-hunting",
+      "description": "IOC extraction, threat intelligence correlation, MITRE ATT&CK mapping, and hunt hypothesis generation",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/06-threat-hunting/SKILL.md",
+      "remote_path": "skills/06-threat-hunting/SKILL.md",
+      "lines": 174,
+      "words": 736,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "Red Team Operations & C2 Framework",
+      "description": "Red team engagement planning, C2 infrastructure setup, lateral movement, persistence, and social engineering",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/14-red-team-ops/SKILL.md",
+      "remote_path": "skills/14-red-team-ops/SKILL.md",
+      "lines": 145,
+      "words": 580,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
       ],
-      "license": "MIT"
+      "version": "1.0.0"
+    },
+    {
+      "name": "13-crypto-analysis",
+      "description": "Cipher identification, SSL/TLS auditing, hash analysis, key strength assessment, and crypto implementation review",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/13-crypto-analysis/SKILL.md",
+      "remote_path": "skills/13-crypto-analysis/SKILL.md",
+      "lines": 134,
+      "words": 557,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "20-supply-chain-security",
+      "description": "Use to review SBOMs, dependency risks, build controls, and artifact provenance.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/20-supply-chain-security/SKILL.md",
+      "remote_path": "skills/20-supply-chain-security/SKILL.md",
+      "lines": 33,
+      "words": 149,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "01-recon-osint",
+      "description": "Comprehensive reconnaissance and open-source intelligence gathering for security assessments",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/01-recon-osint/SKILL.md",
+      "remote_path": "skills/01-recon-osint/SKILL.md",
+      "lines": 221,
+      "words": 877,
+      "code_blocks": 6,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "Exploit Development & Payload Engineering",
+      "description": "Proof-of-concept development, payload crafting, shellcode generation, and exploitation techniques",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/03-exploit-development/SKILL.md",
+      "remote_path": "skills/03-exploit-development/SKILL.md",
+      "lines": 211,
+      "words": 800,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "python"
+      ],
+      "version": "1.0.0"
+    },
+    {
+      "name": "27-recovery-readiness",
+      "description": "Use to validate backups, restore drills, RTO, or RPO.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/27-recovery-readiness/SKILL.md",
+      "remote_path": "skills/27-recovery-readiness/SKILL.md",
+      "lines": 31,
+      "words": 114,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "28-identity-access-review",
+      "description": "Use to review stale IAM roles, access recertification, or privilege drift.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/28-identity-access-review/SKILL.md",
+      "remote_path": "skills/28-identity-access-review/SKILL.md",
+      "lines": 31,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "19-grc-compliance",
+      "description": "Use to map controls, assess risk, and prepare audit evidence.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/19-grc-compliance/SKILL.md",
+      "remote_path": "skills/19-grc-compliance/SKILL.md",
+      "lines": 34,
+      "words": 147,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "36-data-retention-audit",
+      "description": "Use to compare security log or evidence retention against policy and legal holds.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/36-data-retention-audit/SKILL.md",
+      "remote_path": "skills/36-data-retention-audit/SKILL.md",
+      "lines": 31,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "31-sbom-reconciliation",
+      "description": "Use to reconcile SBOM inventory against shipped releases and lockfiles.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/31-sbom-reconciliation/SKILL.md",
+      "remote_path": "skills/31-sbom-reconciliation/SKILL.md",
+      "lines": 31,
+      "words": 108,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "18-ot-ics-security",
+      "description": "Use to review OT and ICS segmentation, passive telemetry, and IEC 62443 alignment.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/18-ot-ics-security/SKILL.md",
+      "remote_path": "skills/18-ot-ics-security/SKILL.md",
+      "lines": 33,
+      "words": 163,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "24-detection-regression",
+      "description": "Use to verify a SIEM or EDR rule change against labeled fixtures.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/24-detection-regression/SKILL.md",
+      "remote_path": "skills/24-detection-regression/SKILL.md",
+      "lines": 32,
+      "words": 115,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "30-patch-verification",
+      "description": "Use to verify remediation or close a vulnerability ticket after deployment.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/30-patch-verification/SKILL.md",
+      "remote_path": "skills/30-patch-verification/SKILL.md",
+      "lines": 32,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "33-cloud-drift-review",
+      "description": "Use to compare cloud deployment exports against approved IaC or baseline.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/33-cloud-drift-review/SKILL.md",
+      "remote_path": "skills/33-cloud-drift-review/SKILL.md",
+      "lines": 32,
+      "words": 110,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "35-security-exception-review",
+      "description": "Use to evaluate time-bound risk acceptance and compensating controls.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/35-security-exception-review/SKILL.md",
+      "remote_path": "skills/35-security-exception-review/SKILL.md",
+      "lines": 32,
+      "words": 111,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "26-evidence-integrity",
+      "description": "Use to verify hashes and chain of custody for collected artifacts.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/26-evidence-integrity/SKILL.md",
+      "remote_path": "skills/26-evidence-integrity/SKILL.md",
+      "lines": 32,
+      "words": 109,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "12-log-analysis",
+      "description": "Use to parse and correlate security logs or build SIEM queries and detection rules. For incident coordination and forensic evidence handling, use 07-incident-response.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/12-log-analysis/SKILL.md",
+      "remote_path": "skills/12-log-analysis/SKILL.md",
+      "lines": 152,
+      "words": 550,
+      "code_blocks": 7,
+      "languages": [
+        "bash",
+        "kql",
+        "spl"
+      ]
+    },
+    {
+      "name": "16-ai-llm-security",
+      "description": "Use to review LLM trust boundaries, RAG access, tool permissions, and model provenance.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/16-ai-llm-security/SKILL.md",
+      "remote_path": "skills/16-ai-llm-security/SKILL.md",
+      "lines": 33,
+      "words": 160,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "05-malware-analysis",
-      "description": "Static and dynamic malware analysis, YARA rule generation, sandbox configuration,",
+      "description": "Static/dynamic malware analysis, YARA rule generation, sandbox configuration, and behavioral profiling",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/05-malware-analysis/SKILL.md",
       "remote_path": "skills/05-malware-analysis/SKILL.md",
-      "lines": 421,
-      "words": 1979,
-      "code_blocks": 13,
+      "lines": 207,
+      "words": 841,
+      "code_blocks": 5,
       "languages": [
         "bash",
-        "markdown",
         "yara"
-      ],
-      "license": "MIT"
+      ]
+    },
+    {
+      "name": "38-threat-model-review",
+      "description": "Review a design or data-flow diagram for missing trust boundaries, ownership, and defensive controls before implementation. Use for architecture reviews, not live testing.",
+      "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/38-threat-model-review/SKILL.md",
+      "remote_path": "skills/38-threat-model-review/SKILL.md",
+      "lines": 30,
+      "words": 178,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "04-reverse-engineering",
-      "description": "Binary analysis, assembly interpretation, disassembly, decompilation,",
+      "description": "Binary analysis, disassembly, decompilation, firmware RE, and protocol reverse engineering",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/04-reverse-engineering/SKILL.md",
       "remote_path": "skills/04-reverse-engineering/SKILL.md",
-      "lines": 384,
-      "words": 2022,
-      "code_blocks": 13,
+      "lines": 192,
+      "words": 819,
+      "code_blocks": 4,
       "languages": [
-        "bash",
-        "java",
-        "python"
-      ],
-      "license": "MIT"
+        "bash"
+      ]
     },
     {
       "name": "10-cloud-security",
-      "description": "AWS/Azure/GCP security auditing, container and Kubernetes hardening,",
+      "description": "AWS/Azure/GCP security auditing, container hardening, IaC scanning, and Kubernetes security",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/10-cloud-security/SKILL.md",
       "remote_path": "skills/10-cloud-security/SKILL.md",
-      "lines": 495,
-      "words": 2268,
-      "code_blocks": 15,
+      "lines": 175,
+      "words": 656,
+      "code_blocks": 4,
       "languages": [
-        "bash",
-        "dockerfile",
-        "hcl",
-        "markdown",
-        "yaml"
-      ],
-      "license": "MIT"
+        "bash"
+      ]
     },
     {
       "name": "08-network-security",
-      "description": "Network traffic analysis, PCAP parsing, IDS/IPS rule creation, firewall",
+      "description": "Network traffic analysis, PCAP parsing, IDS/IPS rule creation, and firewall configuration auditing",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/08-network-security/SKILL.md",
       "remote_path": "skills/08-network-security/SKILL.md",
-      "lines": 412,
-      "words": 1845,
-      "code_blocks": 16,
+      "lines": 160,
+      "words": 598,
+      "code_blocks": 4,
       "languages": [
-        "bash",
-        "markdown",
-        "snort",
-        "suricata",
-        "zeek"
-      ],
-      "license": "MIT"
+        "bash"
+      ]
     },
     {
       "name": "02-vulnerability-scanner",
-      "description": "Dependency auditing, CVE detection, configuration security review, CVSS",
+      "description": "Automated vulnerability scanning, CVE detection, dependency auditing, and security configuration assessment",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/02-vulnerability-scanner/SKILL.md",
       "remote_path": "skills/02-vulnerability-scanner/SKILL.md",
-      "lines": 341,
-      "words": 1744,
-      "code_blocks": 12,
+      "lines": 187,
+      "words": 784,
+      "code_blocks": 5,
       "languages": [
-        "bash",
-        "markdown"
-      ],
-      "license": "MIT"
+        "bash"
+      ]
     },
     {
       "name": "09-web-security",
-      "description": "OWASP Top 10 testing, injection vulnerability detection, API security",
+      "description": "OWASP Top 10 testing, XSS/SQLi detection, API security assessment, and authentication testing",
       "path": "Masriyan--Claude-Code-CyberSecurity-Skill/skills/09-web-security/SKILL.md",
       "remote_path": "skills/09-web-security/SKILL.md",
-      "lines": 480,
-      "words": 2082,
-      "code_blocks": 19,
+      "lines": 160,
+      "words": 753,
+      "code_blocks": 4,
       "languages": [
-        "bash",
-        "graphql",
-        "markdown",
-        "python",
-        "sql"
-      ],
-      "license": "MIT"
+        "bash"
+      ]
     }
   ],
   "pitimon--claude-cybersecurity-skill": [
@@ -148103,8 +148429,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 780,
-      "words": 5987,
+      "lines": 789,
+      "words": 6050,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148225,8 +148551,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 343,
-      "words": 3146,
+      "lines": 348,
+      "words": 3076,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148278,8 +148604,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/skill-evolver/SKILL.md",
       "remote_path": "skill-evolver/SKILL.md",
-      "lines": 200,
-      "words": 1653,
+      "lines": 201,
+      "words": 1689,
       "code_blocks": 0,
       "languages": []
     },
@@ -148554,8 +148880,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1021,
-      "words": 11860,
+      "lines": 1052,
+      "words": 12246,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -148579,8 +148905,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/kimi-use/SKILL.md",
       "remote_path": "kimi-use/SKILL.md",
-      "lines": 97,
-      "words": 581,
+      "lines": 94,
+      "words": 453,
       "code_blocks": 0,
       "languages": []
     },
@@ -148683,6 +149009,16 @@
       ]
     },
     {
+      "name": "data-analysis-discipline",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/data-analysis-discipline/SKILL.md",
+      "remote_path": "data-analysis-discipline/SKILL.md",
+      "lines": 298,
+      "words": 2493,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
       "name": "github-ops",
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/SKILL.md",
@@ -148700,8 +149036,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tibo-reset-codex/SKILL.md",
       "remote_path": "tibo-reset-codex/SKILL.md",
-      "lines": 987,
-      "words": 3472,
+      "lines": 992,
+      "words": 3523,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -149030,8 +149366,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/references/automatic-snapshots.md",
       "remote_path": "ghostty-use/references/automatic-snapshots.md",
-      "lines": 239,
-      "words": 1913,
+      "lines": 229,
+      "words": 1799,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149117,7 +149453,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/audio-router/SKILL.md",
       "remote_path": "daymade-audio/audio-router/SKILL.md",
       "lines": 58,
-      "words": 477,
+      "words": 481,
       "code_blocks": 0,
       "languages": []
     },
@@ -149165,7 +149501,7 @@
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
       "lines": 307,
-      "words": 2554,
+      "words": 2607,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149227,8 +149563,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/paired-evaluation.md",
       "remote_path": "daymade-skill/skill-creator/references/paired-evaluation.md",
-      "lines": 330,
-      "words": 3849,
+      "lines": 332,
+      "words": 3911,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -149377,8 +149713,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/publishing-and-packaging.md",
       "remote_path": "daymade-skill/skill-creator/references/publishing-and-packaging.md",
-      "lines": 350,
-      "words": 3857,
+      "lines": 357,
+      "words": 3920,
       "code_blocks": 9,
       "languages": [
         "bash",

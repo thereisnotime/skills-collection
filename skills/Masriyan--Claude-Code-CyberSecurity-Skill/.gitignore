@@ -1,39 +1,59 @@
-# Python bytecode and caches
+# Python
 __pycache__/
 *.py[cod]
+*$py.class
 .pytest_cache/
-.ruff_cache/
 .mypy_cache/
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Local secrets (keep example configuration tracked)
-.env
-.env.*
-!.env.example
-!.env.*.example
-
-# Test, coverage, and benchmark output
+.ruff_cache/
 .coverage
 .coverage.*
 htmlcov/
-coverage.xml
-junit.xml
-benchmark-results/
-/bandit-skills.json
-
-# Python build artifacts
-build/
-dist/
+.tox/
+.nox/
+*.so
 *.egg-info/
+dist/
+build/
+*.egg
+venv/
+.venv/
+env/
 
-# Editor and OS artifacts
+# IDE
+.vscode/
 .idea/
 *.swp
 *.swo
 *~
+.project
+.settings/
+
+# OS
 .DS_Store
 Thumbs.db
+desktop.ini
+*.lnk
+
+# Logs
+*.log
+logs/
+
+# Output
+output/
+results/
+reports/
+
+# Secrets
+.env
+*.pem
+*.key
+credentials.json
+secrets.yaml
+
+# Node (if any tooling)
+node_modules/
+
+# Temporary
+tmp/
+temp/
+*.tmp

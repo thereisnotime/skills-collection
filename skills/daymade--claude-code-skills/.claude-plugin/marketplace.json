@@ -5,8 +5,8 @@
     "email": "daymadev89@gmail.com"
   },
   "metadata": {
-    "description": "Professional Claude Code and Codex skills marketplace — production-ready skills spanning GitHub and git operations (including current-base contributor PR review), document conversion and generation (Markdown, PDF, PPTX, DOCX), diagram and UI-design extraction, the full audio pipeline (ASR transcription, TTS, transcript correction, meeting minutes), financial and investment-research data, web scraping and content capture, security/PII tooling and secure repomix packaging, macOS and iOS development, CLI demo and terminal automation, evidence-backed HTML reports and data-visualization judgment, prompt and skill engineering, product growth diagnosis, deep research and fact-checking, QA and LLM-evaluation infrastructure, internationalization, network/Tailscale and remote-desktop diagnostics, local inter-agent messaging, Claude Code operations and permission triage, technology selection and build-vs-buy decisions, and model-aware Codex workstation setup. Suite plugins bundle related skills under shared namespaces, including the StepFun StepAudio 2.5 audio family. See the Available Skills list in the README for the authoritative per-skill breakdown.",
-    "version": "3.30.6"
+    "description": "Professional Claude Code and Codex skills marketplace — production-ready skills spanning GitHub and git operations (including current-base contributor PR review), document conversion and generation (Markdown, PDF, PPTX, DOCX), diagram and UI-design extraction, the full audio pipeline (ASR transcription, TTS, transcript correction, meeting minutes), financial and investment-research data, web scraping and content capture, security/PII tooling and secure repomix packaging, macOS and iOS development, CLI demo and terminal automation, evidence-backed HTML reports, data-analysis, and data-visualization judgment, prompt and skill engineering, product growth diagnosis, deep research and fact-checking, QA and LLM-evaluation infrastructure, internationalization, network/Tailscale and remote-desktop diagnostics, local inter-agent messaging, Claude Code operations and permission triage, technology selection and build-vs-buy decisions, and model-aware Codex workstation setup. Suite plugins bundle related skills under shared namespaces, including the StepFun StepAudio 2.5 audio family. See the Available Skills list in the README for the authoritative per-skill breakdown.",
+    "version": "3.31.0"
   },
   "plugins": [
     {
@@ -77,7 +77,7 @@
       "description": "Researches and improves a specified existing Skill using successful/failed work and competitor evidence. Use for 优化这个Skill, 从成功和失败经验改进Skill, or 研究竞品后优化指定技能. Routine creation and editing use skill-creator.",
       "source": "./skill-evolver",
       "strict": false,
-      "version": "1.0.4",
+      "version": "1.0.5",
       "category": "developer-tools",
       "keywords": [
         "skill-improvement",
@@ -111,7 +111,7 @@
       "name": "kimi-use",
       "source": "./kimi-use",
       "strict": false,
-      "version": "1.8.7",
+      "version": "1.8.9",
       "category": "developer-tools",
       "keywords": [
         "kimi",
@@ -221,7 +221,7 @@
       "description": "Claude Code operations suite that bundles cross-project prior-work retrieval across code, docs, Skills, meetings, WeChat archives, and conversation history; provider-separated Claude Code and Codex history readers; identity- and lineage-gated continuation workflows; plugin/skill troubleshooting; CLAUDE.md progressive disclosure optimization; statusline configuration; exported .txt repair; full claude.ai conversation extraction with tool-call rendering and file download; plugin marketplace development and suite consolidation; writing/testing/debugging Claude Code hooks; permission-prompt triage for subagents, background workers, and Agent Team teammates; multi-provider profile isolation; personal-memory migration into tool-agnostic AGENTS.md reference docs; one-shot local timers that ping Claude right after subscription quota reset to start a fresh 5-hour usage window; working web search installed on an agent whose relayed model backend cannot execute the built-in one; and terminal-output-to-PNG rendering for visual CLI verification under one shared namespace. Install once to get the full Claude Code power-user toolkit.",
       "source": "./daymade-claude-code",
       "strict": false,
-      "version": "5.3.36",
+      "version": "5.3.37",
       "category": "suite",
       "keywords": [
         "suite",
@@ -410,7 +410,7 @@
       "description": "Audio processing suite covering the full speech pipeline: ASR transcription (Qwen3, StepFun) with batch-mode guards against music-only repetition-loop hallucinations, speaker diarization and CAM++ voiceprint identification for multi-speaker recordings, transcript error correction, structured meeting minutes generation, and TTS voice synthesis (StepFun). Install once for the complete audio workflow.",
       "source": "./daymade-audio",
       "strict": false,
-      "version": "1.65.18",
+      "version": "1.65.20",
       "category": "suite",
       "keywords": [
         "suite",
@@ -437,7 +437,7 @@
       "description": "Daymade skills core suite. Bundles skill creation, quality review, real Claude/Codex Skill-surface governance, suite-migration reconciliation, and marketplace development tooling under one shared namespace. Skill governance separates canonical source, installed inventory, discovery policy, the fresh model-visible catalog, and router-resolved cold resources instead of optimizing cache counts; it preserves Claude's official versioned-cache lifecycle and verifies selected entries in the real host prompt. It distinguishes in-place Marketplace source replacement from destructive remove-and-restore, preserves plugin options/secrets/data, and requires install-ledger commit identity plus declaration-scope and plugin-state readback. Skill verification separates risk classification from evaluation spend: bounded fixes use targeted checks, narrow behavior changes use sampled replays, and paired baselines, graders, benchmarks, or a viewer run only after explicit user authorization or a decision-bearing evidence plan plus opt-in; that authorization does not change the risk tier. Existing-skill edits verify preservation against a frozen baseline. Changes to existing runtime contracts use a full old-vs-new audit, and packaging requires a content-bound attestation. When the official skill-creator plugin is also installed, skill-creator detects the coexistence and offers a consent-based, reversible SessionStart routing hook so the daymade edition wins deterministically; on machines without the official plugin nothing is ever installed.",
       "source": "./daymade-skill",
       "strict": false,
-      "version": "1.84.20",
+      "version": "1.84.22",
       "category": "suite",
       "keywords": [
         "suite",
@@ -563,7 +563,7 @@
       "description": "Operates GitHub via gh CLI and REST/GraphQL — PRs, issues, Actions, self-hosted Runner inventory/capacity, repos, collaborators, org permissions, 2FA — with explicit target, authorization, and independent readback. Use when a write reports success but state didn't change, or choosing gh/REST/GraphQL/UI-only. Not for local Git recovery (use git-safety-net), maintainer PR review (use github-review-pr), or upstream contribution (use github-contributor).",
       "source": "./github-ops",
       "strict": false,
-      "version": "1.20.16",
+      "version": "1.20.17",
       "category": "developer-tools",
       "keywords": [
         "github",
@@ -602,7 +602,7 @@
       "description": "Audits, preserves and recovers local Git state before cleanup: unpushed or wrong-branch commits, dirty worktrees, duplicate clones, stashes, dangling commits, squash-merge uncertainty. Use when the user fears lost work, wants to recover a commit, asks if a branch is actually merged, asks whether a branch, worktree or clone is safe to delete, or wants one clean main (误删分支 / 还有没有丢的东西). Not for GitHub PR operations.",
       "source": "./git-safety-net",
       "strict": false,
-      "version": "1.33.10",
+      "version": "1.33.11",
       "category": "developer-tools",
       "keywords": [
         "git",
@@ -1156,7 +1156,7 @@
       "description": "Audits rendered UI, whole-site route censuses and task/object-link handoffs in web apps, decks, dashboards, design systems, Markdown/Obsidian and Electron. Uses real-browser journeys and Playwright for typography, overflow, responsive, routing, data-viz, browser-output or native-shell defects and reference comparisons. Excludes source-only citation checks, greenfield design (ui-designer) and QA setup (qa-expert).",
       "source": "./frontend-visual-qa",
       "strict": false,
-      "version": "1.22.18",
+      "version": "1.22.21",
       "category": "design",
       "keywords": [
         "frontend",
@@ -1270,7 +1270,7 @@
       "name": "tibo-reset-codex",
       "source": "./tibo-reset-codex",
       "strict": false,
-      "version": "2.8.4",
+      "version": "2.9.0",
       "category": "utilities",
       "keywords": [
         "chatgpt",
@@ -1320,6 +1320,30 @@
         "sticker",
         "avatar",
         "logo"
+      ]
+    },
+    {
+      "name": "data-analysis-discipline",
+      "description": "Analytical judgment SSOT — load before analyzing CSVs, exports, funnels, or diagnosing spikes/drops (\"分析数据/排查异常/复盘数据\"). Enforces North-Star anchoring, raw archival, full baselines, right-censoring/scale controls, unknown-aware rates, and primary-source checks. Not for charts (data-visualization-discipline), HTML reports (report-with-html), or growth audits (product-growth).",
+      "source": "./data-analysis-discipline",
+      "strict": false,
+      "version": "1.0.0",
+      "category": "documentation",
+      "keywords": [
+        "data-analysis",
+        "数据分析",
+        "statistics",
+        "right-censoring",
+        "cohort-analysis",
+        "funnel-diagnosis",
+        "causal-inference",
+        "attribution",
+        "primary-source-evidence",
+        "proxy-metrics",
+        "north-star",
+        "漏斗排查",
+        "归因",
+        "统计陷阱"
       ]
     },
     {
@@ -1385,7 +1409,7 @@
       "description": "Backs up Codex/Claude/agy sessions across terminals, restores IDs in Ghostty and locates open tabs (保存会话/重启前备份/恢复窗口/会话找不到). Lists, attaches, saves and moves UU Remote sessions to ordinary Ghostty tabs (网易 UU). Audits survivors and takes automatic change-only snapshots (定期增量快照). Switches unmanaged Codex accounts (额度耗尽换号). Minions native_runtime uses Account Manager. Targets Ghostty input and background /compact (批量压缩). Use dedicated workflows for --resume help, standalone screenshots and general tmux administration.",
       "source": "./ghostty-use",
       "strict": false,
-      "version": "1.20.2",
+      "version": "1.20.3",
       "category": "developer-tools",
       "keywords": [
         "ghostty",

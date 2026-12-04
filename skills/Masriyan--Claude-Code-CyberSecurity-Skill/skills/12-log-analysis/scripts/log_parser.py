@@ -52,19 +52,6 @@ LOG_PATTERNS = {
     ),
 }
 
-# Sub-patterns for pulling user/src_ip/status out of an auth_log "message"
-# field. anomaly_detector.py's brute-force/after-hours/lateral-movement
-# detectors default to exactly these three field names (this module's own
-# docstring says "Works on JSON output from log_parser.py"), but the
-# syslog/auth_log LOG_PATTERNS above only capture timestamp/hostname/
-# process/pid/message -- without this enrichment those detectors silently
-# find nothing on real auth_log input, no matter how anomalous it is.
-AUTH_LOG_SUBPATTERNS = [
-    (re.compile(r"Failed password for (?:invalid user )?(?P<user>\S+) from (?P<src_ip>[0-9a-fA-F.:]+)"), "failed"),
-    (re.compile(r"Accepted (?:password|publickey) for (?P<user>\S+) from (?P<src_ip>[0-9a-fA-F.:]+)"), "success"),
-    (re.compile(r"Invalid user (?P<user>\S+) from (?P<src_ip>[0-9a-fA-F.:]+)"), "failed"),
-]
-
 # Security-relevant event keywords
 SECURITY_KEYWORDS = {
     "authentication_success": ["accepted", "session opened", "logged in", "authentication success"],
@@ -111,21 +98,12 @@ class LogParser:
                 events = self._parse_json_logs(f)
             elif detected in LOG_PATTERNS:
                 events = self._parse_pattern_logs(f, LOG_PATTERNS[detected], filepath)
-                # syslog and auth_log share one regex, so auto-detection reports
-                # "syslog" for auth lines too. Enrich both: the subpatterns only
-                # add fields when a line actually matches an auth event, so this
-                # is safe for ordinary syslog and fixes auto-mode enrichment.
-                if detected in ("auth_log", "syslog"):
-                    for event in events:
-                        self._enrich_auth_log_event(event)
             else:
                 events = self._parse_raw_logs(f, filepath)
 
-        # Classify security events. Include the process/daemon name (e.g. sshd,
-        # sudo, su) — for syslog that field carries as much signal as the message.
+        # Classify security events
         for event in events:
-            text = f"{event.get('process', '')} {event.get('message', '')}"
-            event["security_category"] = self._classify_event(text)
+            event["security_category"] = self._classify_event(event.get("message", ""))
 
         logger.info("[Parse] Extracted %d events", len(events))
         return events
@@ -174,19 +152,6 @@ class LogParser:
             })
         return events
 
-    def _enrich_auth_log_event(self, event: Dict[str, Any]) -> None:
-        """Pull user/src_ip/status out of an auth_log message in place, for
-        downstream tools (e.g. anomaly_detector.py) that key off those
-        field names rather than re-parsing raw message text themselves."""
-        message = event.get("message", "")
-        for pattern, status in AUTH_LOG_SUBPATTERNS:
-            match = pattern.search(message)
-            if match:
-                event["user"] = match.group("user")
-                event["src_ip"] = match.group("src_ip")
-                event["status"] = status
-                return
-
     def _classify_event(self, message: str) -> str:
         """Classify a log event into security categories."""
         msg_lower = message.lower()
@@ -222,60 +187,20 @@ class LogParser:
         }
 
 
-def _run_demo() -> int:
-    """Offline self-test: auto-detect, auth-log enrichment, and classification."""
-    import tempfile
-    lines = [
-        "Jan  2 10:00:00 host sshd[111]: Failed password for invalid user admin from 10.0.0.9 port 22 ssh2",
-        "Jan  2 10:00:05 host sshd[112]: Accepted password for alice from 192.168.1.5 port 22 ssh2",
-        "Jan  2 10:01:00 host sudo: alice : TTY=pts/0 ; COMMAND=/bin/bash",
-    ]
-    with tempfile.NamedTemporaryFile("w", suffix=".log", delete=False) as fh:
-        fh.write("\n".join(lines) + "\n")
-        path = fh.name
-    try:
-        lp = LogParser(log_format="auto")
-        events = lp.parse_file(path)
-    finally:
-        os.unlink(path)
-    enriched = [e for e in events if e.get("src_ip")]
-    checks = [
-        ("all 3 lines parsed", len(events) == 3),
-        ("auto-mode enriches auth events", len(enriched) >= 2),
-        ("failed login src_ip extracted", any(e.get("src_ip") == "10.0.0.9"
-                                              and e.get("status") == "failed" for e in events)),
-        ("accepted login user extracted", any(e.get("user") == "alice"
-                                              and e.get("status") == "success" for e in events)),
-        ("sudo classified as priv-esc", any(e.get("security_category") == "privilege_escalation"
-                                            for e in events)),
-    ]
-    ok = all(p for _, p in checks)
-    for label, p in checks:
-        print(f"  [{'OK' if p else 'FAIL'}] {label}")
-    print("[+] demo passed" if ok else "[!] demo FAILED")
-    return 0 if ok else 1
-
-
 def main():
     parser = argparse.ArgumentParser(
         description="Security Log Parser",
         epilog="https://github.com/Masriyan/Claude-Code-CyberSecurity-Skill",
     )
-    parser.add_argument("--input", "-i", help="Log file to parse")
+    parser.add_argument("--input", "-i", required=True, help="Log file to parse")
     parser.add_argument("--output", "-o", help="Output file (JSON)")
     parser.add_argument("--format", "-f", choices=["auto", "json", "syslog", "auth_log", "apache_access", "nginx_access", "raw"], default="auto")
     parser.add_argument("--summary", action="store_true", help="Output summary only")
-    parser.add_argument("--demo", action="store_true", help="Run an offline self-test and exit")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
-
-    if args.demo:
-        sys.exit(_run_demo())
-    if not args.input:
-        parser.error("--input/-i is required (or use --demo)")
 
     log_parser = LogParser(log_format=args.format)
     events = log_parser.parse_file(args.input)

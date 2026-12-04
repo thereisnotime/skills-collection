@@ -1,6 +1,6 @@
-# Installation Guide
+# 📦 Installation Guide
 
-Complete installation instructions for the **Claude Code CyberSecurity Skill Collection v3.3**.
+> The catalog contains 39 skills: 22 core skills (01–22) and 17 quality-review extensions (23–39). Install 37 metadata-valid skills as standalone files, or choose the 24-skill curated plugin (16–39).
 
 ---
 
@@ -19,19 +19,31 @@ Complete installation instructions for the **Claude Code CyberSecurity Skill Col
 
 ## Prerequisites
 
-| Tool            | Minimum Version | Check Command        |
-| --------------- | --------------- | -------------------- |
-| **Git**         | 2.x             | `git --version`      |
-| **Python**      | 3.10+           | `python3 --version`  |
-| **pip**         | 22+             | `pip3 --version`     |
-| **Claude Code** | Latest          | `claude --version`   |
+Before installing, ensure you have the following:
+
+| Tool            | Minimum Version | Check Command       |
+| --------------- | --------------- | ------------------- |
+| **Git**         | 2.x             | `git --version`     |
+| **Python**      | 3.8+            | `python3 --version` |
+| **pip**         | Latest          | `pip3 --version`    |
+| **Claude Code** | Latest          | `claude --version`  |
 
 ---
 
 ## Step 1: Clone the Repository
 
 ```bash
+# Clone via HTTPS
 git clone https://github.com/Masriyan/Claude-Code-CyberSecurity-Skill.git
+
+# Navigate into the directory
+cd Claude-Code-CyberSecurity-Skill
+```
+
+**Alternative — Clone via SSH:**
+
+```bash
+git clone git@github.com:Masriyan/Claude-Code-CyberSecurity-Skill.git
 cd Claude-Code-CyberSecurity-Skill
 ```
 
@@ -39,207 +51,238 @@ cd Claude-Code-CyberSecurity-Skill
 
 ## Step 2: Install Python Dependencies
 
-The scripts use mostly standard-library modules. Only a few skills require third-party packages.
+Installing the skill Markdown files does not require Python packages. If you plan to run a bundled helper, check that skill's prerequisites and install only the packages it needs. For repository validation, create a virtual environment and install PyYAML:
 
 ```bash
-# Create and activate a virtual environment (recommended)
+# Create a virtual environment (recommended)
 python3 -m venv venv
-source venv/bin/activate       # Linux/macOS
-# venv\Scripts\activate        # Windows
+source venv/bin/activate  # Linux/macOS
+# venv\Scripts\activate   # Windows
 
-# Install optional dependencies for enhanced script functionality
-pip install requests           # Skills 01, 09, 20, 21 (HTTP requests / IOC enrichment)
-pip install pyyaml             # Skills 02, 09, 11, 20, 22 (YAML specs / plans)
-pip install boto3              # Skill 10 (AWS SDK — alternative to AWS CLI)
-pip install yara-python        # Skill 05 (YARA rule compilation)
-pip install scapy              # Skill 08 (PCAP analysis)
-pip install pyaxmlparser       # Skill 17 (APK manifest parsing)
-pip install pymodbus           # Skill 18 (Modbus lab tooling — optional)
+python -m pip install PyYAML
 ```
-
-Scripts degrade gracefully when optional dependencies are absent — they print a warning and skip the feature that requires the missing package.
 
 ---
 
 ## Step 3: Install Skills into Claude Code
 
+```mermaid
+flowchart TD
+    A[Choose an installation method] --> B[Standalone skill files]
+    A --> C[Curated plugin: 24 skills]
+    B --> D[Claude Code: project or global skills directory]
+    C --> E[Claude Code or Codex: local marketplace]
+    D --> F[Check installed files and metadata]
+    E --> G[Check plugin inventory in the client]
+```
+
 ### Understanding Skill Locations
 
-Claude Code looks for skills in two directories:
+Claude Code looks for skills in **two directories** (checked in this order):
 
-| Priority | Location                     | Scope                     | Best For                            |
-| -------- | ---------------------------- | ------------------------- | ----------------------------------- |
-| 1st      | `<project>/.claude/skills/`  | Current project only      | Project-specific security workflows |
-| 2nd      | `~/.claude/skills/`          | All Claude Code sessions  | General-purpose security skills     |
+| Priority | Location                    | Scope                    | Best For                            |
+| -------- | --------------------------- | ------------------------ | ----------------------------------- |
+| 1st      | `<project>/.claude/skills/` | Current project only     | Project-specific security workflows |
+| 2nd      | `~/.claude/skills/`         | All Claude Code sessions | General-purpose security skills     |
 
-When a session starts, Claude reads each `SKILL.md` file's YAML frontmatter (name, description, tags) and activates the relevant skill when your prompt matches its domain.
+> **How it works**: When you start a Claude Code session, it scans these directories for folders containing `SKILL.md` files. Claude reads the **YAML frontmatter** (name, description, tags) to understand what each skill does, and activates the relevant skill when your prompt matches its domain.
 
-### Option A: Install All Skills Globally (Recommended)
+### Option A: Install Validated Skills Globally
 
 ```bash
+# Create the Claude Code skills directory
 mkdir -p ~/.claude/skills
-cp -r skills/* ~/.claude/skills/
 
-# Verify — should list 22 directories
+# Copy the validated set (37 of 39 skill folders)
+for skill in skills/*/; do
+  case "${skill%/}" in
+    skills/03-exploit-development|skills/14-red-team-ops) continue ;;
+  esac
+  cp -r "$skill" ~/.claude/skills/
+done
+
+# Inspect installed skill folders
 ls ~/.claude/skills/
 ```
 
 ### Option B: Install Individual Skills
 
 ```bash
-# Example: Install only Threat Hunting and CSOC Automation
-cp -r skills/06-threat-hunting/   ~/.claude/skills/
-cp -r skills/11-csoc-automation/  ~/.claude/skills/
+# Example: Install only Threat Hunting + CSOC Automation
+cp -r skills/06-threat-hunting/ ~/.claude/skills/
+cp -r skills/11-csoc-automation/ ~/.claude/skills/
 ```
 
-### Option C: Project-Scoped Installation
+### Option C: Install for a Specific Project Only
 
 ```bash
+# Skills will only be available when Claude Code is opened in this project
 cd /path/to/your/project
 mkdir -p .claude/skills
-cp -r /path/to/Claude-Code-CyberSecurity-Skill/skills/* .claude/skills/
+for skill in /path/to/Claude-Code-CyberSecurity-Skill/skills/*/; do
+  case "$(basename "$skill")" in
+    03-exploit-development|14-red-team-ops) continue ;;
+  esac
+  cp -r "$skill" .claude/skills/
+done
 ```
 
-### Option D: Symlink (for Contributors)
+### Option D: Symlink (Development / Contributing)
+
+For contributors who want to test changes in real-time:
 
 ```bash
-# Changes to the repo immediately reflect in Claude Code
-ln -s "$(pwd)/skills/"* ~/.claude/skills/
+# Changes to the repo automatically apply to Claude Code
+ln -s "$(pwd)/skills/39-security-report-qa" ~/.claude/skills/
 ```
 
 ---
 
+### Option E: Curated plugin (Claude Code and Codex)
+
+The `defensive-security-review` plugin bundles the 24 instruction-only skills numbered 16–39. It does not ship legacy helpers, hooks, or MCP servers. From the repository root, use the Claude Code commands `/plugin marketplace add .` and `/plugin install defensive-security-review@cybersecurity-skills`. For Codex, add the local marketplace with `codex plugin marketplace add .` and install the plugin from the local source in the Plugins Directory. These are installation instructions, not a claim that the clients were smoke-tested.
+
 ## Step 4: Verify Installation
 
-### Check Files Are in Place
+### Check Skill Files Are in Place
 
 ```bash
-# Count SKILL.md files — should output 22
+# List installed skills (may include unrelated skills)
+ls -la ~/.claude/skills/
+
+# Verify each skill has a SKILL.md file
 find ~/.claude/skills/ -name "SKILL.md" | wc -l
+# A clean install of Option A contains 37 skill files.
 
-# Verify YAML frontmatter on a sample skill
-head -5 ~/.claude/skills/06-threat-hunting/SKILL.md
-# Expected: "---" on line 1, then name/description/version/tags
-```
-
-### Test Scripts Directly
-
-```bash
-# CVSS calculator (no external dependencies)
-python3 ~/.claude/skills/02-vulnerability-scanner/scripts/cvss_calculator.py \
-  --vector "AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
-# Expected: Score 9.8 / Critical
-
-# Anomaly detector demo
-python3 ~/.claude/skills/12-log-analysis/scripts/anomaly_detector.py --demo
-# Expected: 5 anomalies detected in sample data (incl. brute-force from 10.0.0.1)
-
-# SOC report demo
-python3 ~/.claude/skills/11-csoc-automation/scripts/report_generator.py \
-  --shift day --date 2024-01-15 --demo
-# Expected: Markdown shift handover report
+# Validate a selected installed skill from the repository root
+python scripts/validate_skills.py ~/.claude/skills/06-threat-hunting/SKILL.md
 ```
 
 ### Test with Claude Code
 
+Open Claude Code in your terminal and try these prompts:
+
 ```bash
+# Start Claude Code
 claude
 ```
 
 ```
-# Ask Claude what skills are loaded:
-> What cybersecurity skills do you have available?
+# Ask Claude what skills are available:
+You: What cybersecurity skills do you have available?
+# Claude should list the installed skills and their capabilities
 
 # Test a specific skill:
-> Use the threat-hunting skill to map T1059.001 to MITRE ATT&CK
+You: Use the recon-osint skill to help me enumerate subdomains for example.com
+# Claude should follow the SKILL.md methodology and offer to run
+# scripts/subdomain_enum.py
 
 # Test script execution:
-> Run the TLS auditor on google.com
+You: Run the TLS auditor on google.com
+# Claude should execute scripts/tls_auditor.py --host google.com
 ```
 
-If Claude does not recognize the skills:
-1. Confirm files exist in `~/.claude/skills/` (or `.claude/skills/` for project scope)
-2. Confirm each directory contains a `SKILL.md` with valid YAML frontmatter
+**If Claude does NOT recognize the skills:**
+
+1. Verify the files are in `~/.claude/skills/` (or your project's `.claude/skills/`)
+2. Ensure each skill directory contains a `SKILL.md` file with valid YAML frontmatter
 3. Restart Claude Code to trigger a fresh skill scan
 
 ---
 
 ## Platform-Specific Notes
 
-### Linux (Ubuntu/Debian)
+### 🐧 Linux (Ubuntu/Debian)
 
 ```bash
+# Install prerequisites
 sudo apt update
 sudo apt install -y git python3 python3-pip python3-venv
 
-# Optional security tools
+# Optional: Install security tools
 sudo apt install -y nmap wireshark tshark ncat netcat-openbsd
 ```
 
-### Linux (RHEL/CentOS/Fedora)
+### 🐧 Linux (RHEL/CentOS/Fedora)
 
 ```bash
+# Install prerequisites
 sudo dnf install -y git python3 python3-pip
 
-# Optional security tools
+# Optional: Install security tools
 sudo dnf install -y nmap wireshark-cli
 ```
 
-### macOS
+### 🍎 macOS
 
 ```bash
+# Install Homebrew (if not already installed)
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+
+# Install prerequisites
 brew install git python3
 
-# Optional security tools
+# Optional: Install security tools
 brew install nmap wireshark
 ```
 
-### Windows
+### 🪟 Windows
 
 ```powershell
+# Using winget
 winget install Git.Git
 winget install Python.Python.3.12
 
-# Note: Some scripts use Linux-specific commands (ss, lsof, etc.)
-# For full compatibility, use WSL2 on Windows
+# Or use Chocolatey
+choco install git python3 -y
+
+# Note: Some scripts may require WSL2 for full compatibility
 ```
 
 ---
 
 ## Optional Tool Installation
 
-These tools extend specific skills but are not required:
+These tools enhance specific skills but are not required:
 
 ### Reverse Engineering (Skill 04)
 
 ```bash
-# radare2
-git clone https://github.com/radareorg/radare2 && cd radare2 && sys/install.sh
+# Ghidra (Free, NSA)
+wget https://github.com/NationalSecurityAgency/ghidra/releases/latest -O ghidra.zip
+unzip ghidra.zip
 
-# Ghidra — download from https://ghidra-sre.org/
+# radare2
+git clone https://github.com/radareorg/radare2
+cd radare2 && sys/install.sh
 ```
 
 ### Malware Analysis (Skill 05)
 
 ```bash
+# YARA
 sudo apt install -y yara
 pip install yara-python
 
-# Docker for isolated sandbox
-sudo apt install -y docker.io && sudo systemctl enable docker
+# Docker for sandboxing
+sudo apt install -y docker.io
+sudo systemctl enable docker
 ```
 
 ### Network Security (Skill 08)
 
 ```bash
-sudo apt install -y wireshark tshark suricata
-pip install scapy
+# Wireshark / tshark
+sudo apt install -y wireshark tshark
+
+# Suricata IDS
+sudo apt install -y suricata
 ```
 
-### Incident Response (Skill 07)
+### Memory Forensics (Skill 07)
 
 ```bash
-# Volatility 3 for memory forensics
+# Volatility 3
 pip install volatility3
 ```
 
@@ -247,13 +290,13 @@ pip install volatility3
 
 ```bash
 # AWS CLI
-pip install awscli    # then: aws configure
+pip install awscli
 
 # Azure CLI
-curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash    # then: az login
+curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
 
-# Google Cloud SDK — https://cloud.google.com/sdk/docs/install
-# then: gcloud auth login
+# Google Cloud SDK
+curl https://sdk.cloud.google.com | bash
 ```
 
 ---
@@ -262,47 +305,58 @@ curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash    # then: az login
 
 ### Skills Not Detected
 
-1. Verify `~/.claude/skills/<skill-dir>/SKILL.md` exists
-2. Check that YAML frontmatter opens with `---` on line 1
+1. Verify the skill files are in `~/.claude/skills/`
+2. Ensure each skill directory contains a `SKILL.md` file
 3. Restart Claude Code
 
 ### Python Script Errors
 
 ```bash
-# Ensure virtual environment is active
+# Ensure you're using the virtual environment
 source venv/bin/activate
 
-# Install a specific missing package
-pip install <package-name>
-
-# Test a script in isolation
-python3 skills/<skill>/scripts/<script>.py --help
+# Reinstall dependencies
+# Install the missing package listed by the skill you are using.
 ```
 
 ### Permission Issues
 
 ```bash
+# Fix permissions on skill files
 chmod -R 755 ~/.claude/skills/
+
+# Fix script permissions
 find ~/.claude/skills/ -name "*.py" -exec chmod +x {} \;
+find ~/.claude/skills/ -name "*.sh" -exec chmod +x {} \;
 ```
+
+### Windows Path Issues
+
+If you're on Windows, ensure paths use forward slashes or escaped backslashes in configuration files.
 
 ---
 
 ## Updating
 
+To update to the latest version:
+
 ```bash
 cd Claude-Code-CyberSecurity-Skill
 git pull origin main
-cp -r skills/* ~/.claude/skills/
-```
 
-## Uninstalling
-
-```bash
-rm -rf ~/.claude/skills/[0-1][0-9]-*/
-rm -rf Claude-Code-CyberSecurity-Skill/
+# Reinstall using the filtered copy loop in Option A.
 ```
 
 ---
 
-[Back to Main Repository](https://github.com/Masriyan/Claude-Code-CyberSecurity-Skill)
+## Uninstalling
+
+For standalone installs, remove only the skill directories you copied or linked. Use the [catalog](README.md) to identify exact names, and check the install location (`~/.claude/skills/` or the project's `.claude/skills/`). Avoid deleting by numeric prefix, which can also match skills from other collections.
+
+For plugin installs, uninstall `defensive-security-review` from the client that installed it. Standalone copies are managed separately.
+
+---
+
+<p align="center">
+  <a href="https://github.com/Masriyan/Claude-Code-CyberSecurity-Skill">← Back to Main Repository</a>
+</p>

@@ -15,10 +15,6 @@ import re
 import sys
 import time
 from typing import Any, Dict, List, Set
-from pathlib import Path
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from cyberskill.indicators import observable_bundle, refang
 
 logging.basicConfig(
     level=logging.INFO,
@@ -39,8 +35,7 @@ IOC_PATTERNS = {
         r"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)"
         r"+(?:com|net|org|io|info|biz|xyz|top|ru|cn|uk|de|fr|jp|br|in|"
         r"au|ca|it|nl|es|se|no|fi|pl|cz|sk|hu|ro|bg|hr|si|ee|lv|lt|"
-        r"me|cc|tv|ws|su|tk|ml|ga|cf|gq|onion|bit|ai|cloud|gov|edu|mil|int|sh|"
-        r"om|qa|sa|ae|tr|ps|eg|jo|kw|bh|ma|dz|tn|lb|iq|sy|ye|xn--[a-zA-Z0-9]{2,63})\b"
+        r"me|cc|tv|ws|su|tk|ml|ga|cf|gq|onion|bit)\b"
     ),
     "url": re.compile(
         r"https?://(?:[-\w.]|(?:%[\da-fA-F]{2}))+[/\w\-.~:/?#\[\]@!$&'()*+,;=%]*"
@@ -87,7 +82,6 @@ class IOCExtractor:
         logger.info("[IOC] Extracting indicators from text (%d chars)", len(text))
 
         results: Dict[str, List[str]] = {}
-        text = refang(text)
 
         for ioc_type, pattern in IOC_PATTERNS.items():
             matches = set(pattern.findall(text))
@@ -165,42 +159,45 @@ class IOCExtractor:
 
     def to_stix(self, results: Dict[str, Any]) -> Dict:
         """Convert results to STIX 2.1 bundle format."""
-        return observable_bundle([
-            {"type": kind, "value": value}
-            for kind, values in results.get("indicators", {}).items() for value in values
-        ])
+        objects = []
+        stix_type_map = {
+            "ipv4": "ipv4-addr",
+            "ipv6": "ipv6-addr",
+            "domain": "domain-name",
+            "url": "url",
+            "email": "email-addr",
+            "md5": "file",
+            "sha1": "file",
+            "sha256": "file",
+        }
 
+        for ioc_type, values in results.get("indicators", {}).items():
+            stix_type = stix_type_map.get(ioc_type)
+            if not stix_type:
+                continue
+            for value in values:
+                if stix_type == "file":
+                    obj = {
+                        "type": "file",
+                        "hashes": {ioc_type.upper(): value},
+                    }
+                elif stix_type == "ipv4-addr":
+                    obj = {"type": "ipv4-addr", "value": value}
+                elif stix_type == "domain-name":
+                    obj = {"type": "domain-name", "value": value}
+                elif stix_type == "url":
+                    obj = {"type": "url", "value": value}
+                elif stix_type == "email-addr":
+                    obj = {"type": "email-addr", "value": value}
+                else:
+                    continue
+                objects.append(obj)
 
-def _run_demo() -> int:
-    """Offline self-test: extraction, refang, private-IP filtering, defang, STIX."""
-    text = ("Beacon to hxxps://evil[.]com/gate 8[.]8[.]8[.]8 and 10.0.0.5 "
-            "hash 44d88612fea8a8f36de82e1278abb02f CVE-2024-3400 T1059.001")
-    ex = IOCExtractor(defang=False)
-    res = ex.extract(text)
-    ind = res["indicators"]
-    checks = [
-        ("public IP kept", "8.8.8.8" in ind.get("ipv4", [])),
-        ("private IP dropped", "10.0.0.5" not in ind.get("ipv4", [])),
-        ("refanged URL extracted", any("evil.com" in u for u in ind.get("url", []))),
-        ("md5 extracted", "44d88612fea8a8f36de82e1278abb02f" in ind.get("md5", [])),
-        ("CVE extracted", "CVE-2024-3400" in ind.get("cve", [])),
-        ("ATT&CK technique extracted", "T1059.001" in ind.get("mitre_technique", [])),
-    ]
-    defanged = IOCExtractor(defang=True).extract(text)["indicators"]
-    checks.append(("defang hides dots", all("[.]" in u for u in defanged.get("url", []))))
-    try:
-        import stix2
-        stix2.parse(ex.to_stix(res), allow_custom=True)
-        checks.append(("STIX bundle parses", True))
-    except ImportError:
-        pass
-    except Exception as exc:  # noqa: BLE001
-        checks.append((f"STIX parse ({exc})", False))
-    ok = all(p for _, p in checks)
-    for label, p in checks:
-        print(f"  [{'OK' if p else 'FAIL'}] {label}")
-    print("[+] demo passed" if ok else "[!] demo FAILED")
-    return 0 if ok else 1
+        return {
+            "type": "bundle",
+            "id": f"bundle--{time.strftime('%Y%m%d%H%M%S')}",
+            "objects": objects,
+        }
 
 
 def main():
@@ -208,30 +205,19 @@ def main():
         description="IOC Extractor — Extract indicators from text",
         epilog="https://github.com/Masriyan/Claude-Code-CyberSecurity-Skill",
     )
-    parser.add_argument("--input", "-i", help="Input file to extract IOCs from")
+    parser.add_argument("--input", "-i", required=True, help="Input file to extract IOCs from")
     parser.add_argument("--output", "-o", help="Output file")
     parser.add_argument("--format", "-f", choices=["json", "csv", "stix"], default="json", help="Output format")
     parser.add_argument("--defang", action="store_true", help="Defang network indicators")
     parser.add_argument("--include-private", action="store_true", help="Include private IP addresses")
-    parser.add_argument("--demo", action="store_true", help="Run an offline self-test and exit")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 
     if args.verbose:
         logging.getLogger().setLevel(logging.DEBUG)
 
-    if args.demo:
-        sys.exit(_run_demo())
-    if not args.input:
-        parser.error("--input/-i is required (or use --demo)")
-
-    try:
-        raw = Path(args.input).read_bytes()
-        if raw.startswith(b"%PDF") or b"\x00" in raw:
-            parser.error("input must be UTF-8 text; extract PDF/document text first")
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        parser.error(str(exc))
+    with open(args.input, "r", errors="ignore") as f:
+        text = f.read()
 
     extractor = IOCExtractor(defang=args.defang, include_private_ips=args.include_private)
     results = extractor.extract(text)
