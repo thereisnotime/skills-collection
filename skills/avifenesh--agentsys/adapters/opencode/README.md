@@ -5,7 +5,7 @@ Professional-grade slash commands adapted for OpenCode.
 ## Quick Install
 
 ```bash
-npm install -g agentsys
+npm install -g @avifen/agentsys
 agentsys --tool opencode
 ```
 
@@ -162,7 +162,8 @@ Node.js · Python · Rust · Go · Java
 To update commands:
 
 ```bash
-npm install -g agentsys@latest
+npm uninstall -g agentsys      # Once, if the old unscoped package is installed
+npm install -g @avifen/agentsys@latest
 agentsys --tool opencode
 ```
 

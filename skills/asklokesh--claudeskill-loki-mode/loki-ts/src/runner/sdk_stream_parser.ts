@@ -25,12 +25,13 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { sessionFilePath } from "./session_resume.ts";
 import { num, routerTelemetryOn } from "../engine10/cost.ts";
 import { modelOutcome } from "../util/run_identity.ts";
 import { partialUsagePath } from "./budget.ts";
 import { recordAdvisorError } from "./router/advisor_probe.ts";
 import { lokiDirFor } from "../util/paths.ts";
-import { neutralizeEngineMarkers } from "./retry_class.ts";
+import { CONTINUED_AFTER_LIMIT_MARKER, neutralizeEngineMarkers } from "./retry_class.ts";
 import { redactSecrets } from "../util/redact.ts";
 
 // A structural subset of the Agent SDK's SDKMessage union -- only the fields the
@@ -89,7 +90,34 @@ export interface StreamMsg {
   retry_delay_ms?: number;
   error_status?: number | null;
   tools?: unknown; // system/init: the tool names the session was given (mcp__server__tool for MCP tools)
+  // RM5: SDKToolProgressMessage (tool_progress) and the system task_started / task_notification frames of a shell command.
+  tool_use_id?: string;
+  tool_name?: string;
+  elapsed_time_seconds?: number;
+  description?: string;
+  task_type?: string;
 }
+
+// RM5: what the session is running right now. The parser runs in the session's child; the engine's heartbeat runs in its parent, so the
+// state travels through one small file beside the session id file. Knob LOKI_E10_RUNNING_LINE=0 turns the writer and the reader off.
+export const runningLineOn = (env: NodeJS.ProcessEnv = process.env): boolean => env["LOKI_E10_RUNNING_LINE"] !== "0";
+export const RUNNING_STALE_S = 75; // tool_progress frames arrive every 30 s (measured on SDK 0.3.330); two missed frames and the tool is no longer called running
+export const runningFilePath = (repoDir: string, iterationId: string): string => join(dirname(sessionFilePath(repoDir, iterationId)), `e10-running-${iterationId}.json`);
+export interface RunningCommand { tool: string; seconds: number; what?: string }
+export interface RunningState { running?: { tool: string; elapsed_s: number; what?: string; at: number }; commands: RunningCommand[] }
+export function readRunning(repoDir: string, iterationId: string): RunningState | null {
+  try {
+    const v = JSON.parse(readFileSync(runningFilePath(repoDir, iterationId), "utf8")) as RunningState;
+    return v && typeof v === "object" && Array.isArray(v.commands) ? v : null;
+  } catch { return null; }
+}
+/** The running tool as the heartbeat reports it (elapsed grown by the time since its last frame), or null when nothing runs or the last frame is stale. */
+export function runningNow(st: RunningState | null, nowMs: number): { tool: string; elapsed_s: number; what?: string } | null {
+  const r = st?.running;
+  if (!r || typeof r.tool !== "string" || typeof r.at !== "number" || nowMs - r.at > RUNNING_STALE_S * 1000) return null;
+  return { tool: r.tool, elapsed_s: Math.max(0, Math.round(Number(r.elapsed_s) + (nowMs - r.at) / 1000)), ...(r.what ? { what: r.what } : {}) };
+}
+const cleanWhat = (raw: string): string => redactSecrets(raw.replace(/\s+/g, " ").trim()).slice(0, 80); // redact before the cut, as input_summary does
 
 export interface ParserContext {
   cwd: string; // repo root under which .loki lives
@@ -225,6 +253,7 @@ export async function consumeSdkStream(
   let refused = false;
   let refusedNoFallback = false;
   let rateLimit: { resetSeconds?: number } | undefined;
+  let limitOpen: "frame" | "event" | null = null; // RETRY-WATCHDOG: a limit was seen (the assistant limit frame, or only a limiting rate_limit event) and the session has not gone on since
   let sawResult = false;
   let maxTurns = false;
   // E-98e: per-message usage, keyed by message.id so a repeated streamed
@@ -269,9 +298,38 @@ export async function consumeSdkStream(
     };
   };
 
+  // RM5: tool_progress frames never write to stdout, so they never move the byte counter the watchdog reads (the heartbeat's stall rules are untouched).
+  const runOn = runningLineOn(), runFile = runningFilePath(ctx.cwd, ctx.iteration), whatById = new Map<string, string>(), shells = new Set<string>(), cmds = new Map<string, RunningCommand>();
+  let runNow: (NonNullable<RunningState["running"]> & { id: string }) | undefined;
+  const saveRunning = (): void => {
+    try {
+      const commands = [...cmds.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 5), tmp = `${runFile}.tmp`;
+      mkdirSync(dirname(runFile), { recursive: true });
+      writeFileSync(tmp, JSON.stringify({ ...(runNow ? { running: { tool: runNow.tool, elapsed_s: runNow.elapsed_s, at: runNow.at, ...(runNow.what ? { what: runNow.what } : {}) } } : {}), commands }));
+      renameSync(tmp, runFile);
+    } catch { /* best-effort: a status file never breaks the loop */ }
+  };
+  const endRunning = (id: string): void => { if (runNow?.id === id) { runNow = undefined; saveRunning(); } };
   const guard = { truncated: false };
   for await (const data of asAsync(messages, guard)) {
     const msgType = data.type ?? "";
+    if (runOn) {
+      const rid = typeof data.tool_use_id === "string" ? data.tool_use_id : "";
+      if (msgType === "tool_progress" && rid && typeof data.tool_name === "string" && typeof data.elapsed_time_seconds === "number") {
+        const what = whatById.get(rid) ?? (typeof data.description === "string" && data.description ? cleanWhat(data.description) : undefined);
+        runNow = { id: rid, tool: data.tool_name, elapsed_s: data.elapsed_time_seconds, at: Date.now(), ...(what ? { what } : {}) };
+        cmds.set(rid, { tool: data.tool_name, seconds: Math.max(cmds.get(rid)?.seconds ?? 0, data.elapsed_time_seconds), ...(what ? { what } : {}) });
+        saveRunning();
+      }
+      else if (msgType === "system" && rid && data.subtype === "task_started") { if (data.task_type === "local_bash") shells.add(rid); if (typeof data.description === "string" && data.description) whatById.set(rid, cleanWhat(data.description)); }
+      else if (msgType === "system" && rid && data.subtype === "task_notification") {
+        const ms = typeof data.duration_ms === "number" ? data.duration_ms : typeof data.usage?.["duration_ms"] === "number" ? data.usage["duration_ms"] as number : undefined; // SDK 0.3.334 on a shell command; absent on 0.3.330
+        const seen = cmds.get(rid), record = ms !== undefined && (seen !== undefined || shells.has(rid)), was = runNow?.id === rid;
+        if (record) cmds.set(rid, { tool: seen?.tool ?? "Bash", seconds: Math.max(seen?.seconds ?? 0, Math.round((ms as number) / 1000)), ...(whatById.get(rid) ? { what: whatById.get(rid) } : {}) });
+        if (was) runNow = undefined;
+        if (record || was) saveRunning();
+      }
+    }
     if (typeof data.session_id === "string" && data.session_id) { if (!seenSessionId) { try { ctx.onSessionId?.(data.session_id); } catch { /* best-effort */ } } seenSessionId = data.session_id; } // a truncated turn has no result frame but its session is still resumable
 
     // --- stream_event: live incremental delta text (--include-partial-messages)
@@ -300,7 +358,14 @@ export async function consumeSdkStream(
         if (err === "rate_limit") { // USAGE-LIMIT: the structural frame, never prose; retry_class usageLimitOf reads this exact line ("You've hit your weekly limit · resets ...")
           const said = neutralizeEngineMarkers((data.message?.content ?? []).map((c) => (c["type"] === "text" ? String(c["text"] ?? "") : "")).join(" ")).replace(/\s+/g, " ").trim().slice(0, 200);
           captured += `[sdk-loop error: usage limit${said ? `: ${said}` : ""}]\n`;
+          limitOpen = "frame";
         }
+      }
+      // RETRY-WATCHDOG: the session went on after the limit. Read from the frames, never from the limit's wording: a tool call always counts; plain text counts only after the limit frame itself
+      // (which carried the limit's text), since after a bare rate_limit event the provider's limit text can still arrive as an ordinary text frame.
+      if (limitOpen && !err && (data.message?.content ?? []).some((c) => c["type"] === "tool_use" || (limitOpen === "frame" && c["type"] === "text" && String(c["text"] ?? "").trim() !== ""))) {
+        captured += `\n${CONTINUED_AFTER_LIMIT_MARKER}\n`;
+        limitOpen = null;
       }
       if (err === "authentication_failed") { // FC-AUTH-CAUSE-ONLY-IN-IMPL-LOG: the structural frame, never prose; retry_class SDK_ERR classifies this exact wording
         const said = neutralizeEngineMarkers((data.message?.content ?? []).map((c) => (c["type"] === "text" ? String(c["text"] ?? "") : "")).join(" ")).replace(/\s+/g, " ").trim().slice(0, 200);
@@ -408,6 +473,7 @@ export async function consumeSdkStream(
         if (item["type"] === "tool_result") {
           toolResults++; if (item["is_error"] === true) toolErrors++;
           const toolId = (item["tool_use_id"] as string) ?? "";
+          if (runOn) endRunning(toolId); // RM5
           const a = agents[toolId];
           if (a) {
             a.status = "completed";
@@ -502,6 +568,7 @@ export async function consumeSdkStream(
       captured += "\n[rate_limit]\n";
       const resetIso = typeof resetsAt === "number" && resetsAt > 1_000_000 ? new Date(resetsAt * 1000).toISOString() : null; // USAGE-LIMIT: the window reset, when the event names one
       captured += `[sdk-loop error: usage limit (rate_limit_event)${resetIso ? `: resets ${resetIso}` : ""}]\n`;
+      limitOpen = limitOpen ?? "event";
       continue;
     }
 

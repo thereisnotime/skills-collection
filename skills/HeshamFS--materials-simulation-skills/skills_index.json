@@ -26,7 +26,10 @@
       "description": "Perform spatial and temporal convergence analysis for solution verification — compute observed convergence orders from grid or timestep refinement studies, apply Richardson extrapolation to estimate discretization error, and calculate the Grid Convergence Index (GCI) per ASME V&V 20 standards. Use when verifying that a numerical solution converges at the expected rate, estimating the error on the finest mesh, checking whether grids are in the asymptotic range, or preparing formal verification reports, even if the user only asks \"is my mesh fine enough\" or \"how accurate is my solution.\"",
       "version": "1.2.3",
       "security_tier": "high",
-      "allowed_tools": [],
+      "allowed_tools": [
+        "Bash",
+        "Read"
+      ],
       "scripts": 4,
       "eval_cases": 8,
       "deterministic_checks": 8,
@@ -40,7 +43,8 @@
         "Richardson extrapolation for discretization error estimation",
         "Method of Manufactured Solutions (MMS) for code verification",
         "AIAA verification and validation guidelines"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "differentiation-schemes",
@@ -69,7 +73,8 @@
         "Lele (1992), Compact finite difference schemes with spectral-like resolution",
         "Richardson extrapolation and grid-convergence (observed-order) verification",
         "Jiang & Shu (1996), ENO/WENO essentially non-oscillatory schemes"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "linear-solvers",
@@ -77,9 +82,10 @@
       "path": "skills/core-numerical/linear-solvers",
       "description": "Select and configure linear solvers for Ax=b systems arising in numerical simulations — choose between direct (LU, Cholesky) and iterative (CG, GMRES, BiCGSTAB, MINRES) methods, analyze sparsity patterns and matrix conditioning, recommend preconditioners (AMG, ILU, IC), apply row/column scaling, and diagnose convergence stagnation from residual histories. Use when setting up a linear solve for FEM/FVM assembly, debugging slow or stalled Krylov iterations, choosing a preconditioner for SPD or nonsymmetric systems, or investigating ill-conditioning, even if the user only says \"my solver is slow\" or \"GMRES won't converge.\"",
       "version": "1.2.3",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -97,7 +103,8 @@
         "Saad & Schultz (1986), GMRES restarted Krylov method",
         "Ruge & Stüben (1987), Algebraic Multigrid (AMG) classical coarsening",
         "Ruiz (2001) equilibration; Sinkhorn & Knopp (1967) doubly-stochastic scaling"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "mesh-generation",
@@ -105,9 +112,10 @@
       "path": "skills/core-numerical/mesh-generation",
       "description": "Plan and evaluate mesh generation for numerical simulations — estimate grid resolution from physics scales (interface width, boundary layers, wavelengths), check aspect ratios and skewness against quality thresholds, choose between structured, unstructured, and adaptive mesh refinement strategies, and compute grid sizing for 1D/2D/3D domains. Use when setting up a new mesh, diagnosing poor solver convergence caused by mesh quality, deciding how many points to place across a phase-field interface or boundary layer, or preparing a mesh convergence study, even if the user only asks \"what resolution do I need\" or \"why is my solver failing.\"",
       "version": "1.2.2",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -125,7 +133,8 @@
         "Shewchuk (2002), What Is a Good Linear Finite Element? (triangle radius-ratio and minimum-angle quality, Delaunay)",
         "Jasak (1996) / OpenFOAM finite-volume non-orthogonality correction",
         "Roache (1998), Verification and Validation in Computational Science (grid/mesh convergence study)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "nonlinear-solvers",
@@ -154,7 +163,8 @@
         "Kelley (1995), Iterative Methods for Linear and Nonlinear Equations (inexact Newton, Newton-Krylov); Eisenstat & Walker (1996) forcing sequence",
         "Walker & Ni (2011), Anderson acceleration for fixed-point iterations (Anderson 1965)",
         "Levenberg (1944) / Marquardt (1963), Levenberg-Marquardt method for nonlinear least-squares"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "numerical-integration",
@@ -162,9 +172,10 @@
       "path": "skills/core-numerical/numerical-integration",
       "description": "Select and configure time integration methods for ODE and PDE simulations — choose among explicit Runge-Kutta, BDF, Rosenbrock, and Adams families, set relative and absolute error tolerances, implement adaptive step-size control with P/PI step-size controllers, plan IMEX operator splitting for mixed stiff and non-stiff terms, and estimate splitting errors. Use when picking an integrator for a new simulation, diagnosing step rejections or tolerance failures, setting up operator splitting for phase-field or reaction-diffusion problems, or deciding between explicit and implicit time marching, even if the user only says \"my solver keeps rejecting steps\" or \"which ODE method should I use.\"",
       "version": "1.2.3",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -182,7 +193,8 @@
         "Gustafsson (1991/1994), control-theoretic PI step-size control",
         "Strang (1968), operator splitting; with Lie-Trotter and Marchuk-Strang variants",
         "Eyre (1998), unconditionally gradient-stable convex splitting for phase-field (Allen-Cahn / Cahn-Hilliard)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "numerical-stability",
@@ -211,7 +223,8 @@
         "Dahlquist A-stability / L-stability theory for time integrators",
         "BDF (Gear) and Radau IIA / Rosenbrock methods for stiff systems",
         "IEEE 754 double precision (conditioning thresholds, κ ≈ 1/eps)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "time-stepping",
@@ -239,7 +252,8 @@
         "von Neumann stability analysis (Fourier/diffusion and Courant number limits)",
         "Daly (2006), optimal checkpoint interval formula",
         "Young (1974), first-order checkpoint interval refinement"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "fair-simulation-packager",
@@ -267,7 +281,8 @@
         "OPTIMADE API specification",
         "NOMAD Metainfo / Materials Project metadata schema",
         "FIPS 180-4 Secure Hash Standard (SHA-256)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "hpc-runtime-doctor",
@@ -295,7 +310,8 @@
         "MPI Standard (MPI Forum) process/rank model",
         "OpenMP API specification (OMP_NUM_THREADS thread/task affinity)",
         "NVIDIA CUDA programming model and Kokkos performance-portability backend"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "slurm-job-script-generator",
@@ -322,7 +338,8 @@
         "SchedMD SLURM sbatch specification (#SBATCH directives, directive-ordering rule, --mem units, --time formats)",
         "SchedMD SLURM srun task-launch model (srun --ntasks/--cpus-per-task placement, --gpu-bind/--ntasks-per-gpu)",
         "MPI standard (MPI Forum) and OpenMP API for hybrid MPI+OpenMP layout (OMP_NUM_THREADS = cpus-per-task)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "skill-evaluator",
@@ -351,7 +368,8 @@
         "von Neumann stability analysis (FTCS Fourier-number example used in the grading rubric)",
         "Held-out / with-vs-without baseline (A/B delta) evaluation methodology",
         "Per-CLI vendor headless specifications (claude -p, codex exec, cursor-agent, copilot, amp, opencode, grok)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "ontology-explorer",
@@ -377,7 +395,8 @@
         "OCDO ontologies: CMSO and ASMO (plus CDCO/PODO/PLDO/LDO ecosystem), Helmholtz Metadata Collaboration PURL IRIs",
         "QUDT (Quantities, Units, Dimensions and Types) vocabulary for physical units (ASMO has unit)",
         "International Tables for Crystallography: space group numbers 1-230 (Hermann-Mauguin symbols) and the 14 Bravais lattices"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "ontology-mapper",
@@ -385,9 +404,10 @@
       "path": "skills/ontology/ontology-mapper",
       "description": "Map materials science terms, crystal structures, and sample descriptions to standardized ontology classes and properties — resolve natural-language concepts to ontology entries with confidence scores, translate Bravais lattice types, space groups, and lattice constants into ontology-compliant annotations, and produce full sample metadata from structured descriptions. Supports any ontology in ontology_registry.json (CMSO, ASMO, etc.). Use when annotating simulation inputs with FAIR metadata, translating \"BCC iron\" or \"FCC copper\" into formal ontology terms, preparing machine- readable sample descriptions, or bridging between lab vocabulary and ontology vocabulary, even if the user only says \"what CMSO terms describe my material\" or \"annotate this sample for me.\"",
       "version": "1.2.3",
-      "security_tier": "low",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Grep",
         "Glob"
       ],
@@ -403,6 +423,9 @@
         "ASMO (Atomistic Simulation Methods Ontology)",
         "International Tables for Crystallography (7 crystal systems, 14 Bravais lattices via Pearson symbols, 230 space groups)",
         "FAIR data principles (Wilkinson et al. 2016)"
+      ],
+      "depends_on": [
+        "ontology-explorer"
       ]
     },
     {
@@ -428,6 +451,9 @@
         "ASMO — Atomistic Simulation Methods Ontology (OCDO)",
         "W3C OWL 2 / RDFS domain, range, and rdfs:subClassOf semantics",
         "FAIR Guiding Principles (Wilkinson et al. 2016)"
+      ],
+      "depends_on": [
+        "ontology-explorer"
       ]
     },
     {
@@ -457,7 +483,8 @@
         "GNU GDB, Valgrind, and AddressSanitizer (ASan) memory-fault debugging tools",
         "LAMMPS / VASP / Quantum ESPRESSO / MOOSE solver error diagnostics (e.g. 'Lost atoms', ZBRENT nonconvergence)",
         "Zeller (2009), Why Programs Fail: delta debugging / one-change-at-a-time minimal reproducing case"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "md-analysis-planner",
@@ -485,7 +512,8 @@
         "Einstein relation for self-diffusion, D = lim MSD/(2*d*t)",
         "Allen & Tildesley, Computer Simulation of Liquids (RDF, coordination, VACF/VDOS, block averaging)",
         "Flyvbjerg & Petersen (1989), block-averaging error estimation"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "parameter-optimization",
@@ -493,9 +521,10 @@
       "path": "skills/simulation-workflow/parameter-optimization",
       "description": "Explore and optimize simulation parameters via design of experiments (DOE), sensitivity analysis, and optimizer selection — generate Latin Hypercube, quasi-random, or factorial sample plans, rank parameter influence with sensitivity scores, recommend Bayesian optimization, CMA-ES, or gradient- based methods based on dimension and budget, and fit surrogate models for expensive evaluations. Use when calibrating material properties against experimental data, planning a parameter sweep, performing uncertainty quantification, or choosing an optimization strategy for a simulation with a limited evaluation budget, even if the user only says \"which parameters matter most\" or \"how do I calibrate my model.\"",
       "version": "1.2.3",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -513,7 +542,8 @@
         "Morris (1991) Elementary Effects screening method",
         "Saltelli et al. (2008), Global Sensitivity Analysis: The Primer (Sobol indices / Saltelli estimator)",
         "CMA-ES (Hansen & Ostermeier 2001)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "performance-profiling",
@@ -521,9 +551,10 @@
       "path": "skills/simulation-workflow/performance-profiling",
       "description": "Identify computational bottlenecks, analyze parallel scaling, estimate memory requirements, and generate optimization recommendations for materials simulations — parse timing logs to find dominant phases (solver, assembly, I/O), evaluate strong and weak scaling efficiency, profile memory from mesh and field parameters, and detect bottlenecks with actionable fix suggestions. Use when a simulation is running slower than expected, investigating MPI scaling efficiency, planning HPC resource allocation, deciding whether to tune the preconditioner or reduce I/O frequency, or estimating if a problem fits in available RAM, even if the user only says \"my simulation is too slow\" or \"how many nodes do I need.\"",
       "version": "1.2.2",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -541,7 +572,8 @@
         "Gropp, Lusk & Skjellum (1999), Using MPI (parallel scaling and communication)",
         "Saad (2003), Iterative Methods for Sparse Linear Systems (solver/preconditioner choice)",
         "Karypis & Kumar (1998), METIS multilevel graph partitioning (load balancing)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "post-processing",
@@ -549,9 +581,10 @@
       "path": "skills/simulation-workflow/post-processing",
       "description": "Extract, analyze, and summarize simulation output data — pull spatial fields at specific timesteps, compute time-series trends and detect steady state, extract line profiles through the domain, generate statistical summaries and distributions, calculate derived quantities (gradients, fluxes, volume fractions, interface area), compare results against analytical solutions or experimental data, and produce automated analysis reports. Use when interpreting finished simulation results, checking mass or energy conservation, comparing two runs or meshes, extracting interface profiles from phase-field output, or preparing publication-quality analysis, even if the user only says \"what do my results look like\" or \"did my simulation reach steady state.\"",
       "version": "1.1.4",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -569,7 +602,8 @@
         "Marching squares/cubes iso-surface extraction (Lorensen & Cline, 1987)",
         "Central finite differences for gradient computation",
         "Cahn-Hilliard (conserved) and Allen-Cahn (non-conserved) phase-field dynamics"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "simulation-orchestrator",
@@ -577,9 +611,10 @@
       "path": "skills/simulation-workflow/simulation-orchestrator",
       "description": "Orchestrate multi-simulation campaigns — generate parameter sweep configurations (grid, linspace, or Latin Hypercube sampling), initialize and track batch job campaigns, monitor job completion status, and aggregate results with summary statistics across all runs. Use when running a parameter study across dt, kappa, or other simulation inputs, managing dozens or hundreds of simulation configurations, combining outputs from completed batch runs to find the best result, or automating the generate-run-collect workflow for systematic studies, even if the user only says \"I need to try many parameter combinations\" or \"how do I organize a sweep.\"",
       "version": "1.1.4",
-      "security_tier": "medium",
+      "security_tier": "high",
       "allowed_tools": [
         "Read",
+        "Bash",
         "Write",
         "Grep",
         "Glob"
@@ -597,7 +632,8 @@
         "Sobol (2001) variance-based global sensitivity indices",
         "Morris (1991) elementary-effects screening",
         "Tukey (1977) 1.5x IQR outlier rule"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "simulation-validator",
@@ -626,7 +662,8 @@
         "IEEE 754 floating-point arithmetic (NaN / Inf / overflow detection)",
         "Variational / gradient-flow energy dissipation for Allen-Cahn and Cahn-Hilliard phase-field models",
         "Conservation laws (mass / energy / momentum drift checks)"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "workflow-engine-mapper",
@@ -655,7 +692,8 @@
         "Huber et al. (2020), AiiDA 1.0 provenance/workflow framework",
         "Janssen et al. (2019), pyiron integrated development environment",
         "Jain et al. (2013), The Materials Project / input sets"
-      ]
+      ],
+      "depends_on": []
     },
     {
       "name": "benchmark-and-mms-planner",
@@ -683,7 +721,8 @@
         "Roache (1998), Verification and Validation in Computational Science and Engineering",
         "Salari & Knupp (2000), Code Verification by the Method of Manufactured Solutions",
         "Celik et al. (2008), GCI procedure (Richardson-extrapolation grid-convergence index)"
-      ]
+      ],
+      "depends_on": []
     }
   ],
   "bundles": [

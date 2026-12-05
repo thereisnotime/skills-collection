@@ -220,6 +220,7 @@ throughput investigations, use [debugging-network-issues](debugging-network-issu
 For Tailscale online/DERP with ordinary SSH/TCP timeout, use
 [DERP userspace recovery](tunnel-doctor/SKILL.md#step-2b-1-tailscale-onlinederp-but-ordinary-ssh-tcp-times-out);
 its Step 6 DERP-userspace acceptance branch is the authority for that recovery.
+For a self-hosted checkout stall, use [GitHub Actions route diagnosis](tunnel-doctor/SKILL.md#github-api-and-actions-under-tun).
 For a container healthcheck or internal RPC failure while the host probe succeeds,
 use tunnel-doctor's [container consumer path](tunnel-doctor/SKILL.md#2g-4-deploy-scripts-and-container-healthchecks-probe-localhost-through-proxy).
 For named Peer Relay trials or network speed claims, use
@@ -319,8 +320,8 @@ when verifying an existing baseline; consult
 [source snapshot archives](daymade-skill/skill-creator/references/source-snapshot-archives.md)
 before archiving or restoring it.
 
-Before remote bulk SSH copies, enter
-[tunnel-doctor's transfer preflight](tunnel-doctor/references/transfer-path-preflight.md).
+For remote bulk SSH copies or questions about the transfer gate's scope,
+use [tunnel-doctor's transfer preflight](tunnel-doctor/references/transfer-path-preflight.md).
 
 For hook creation, consolidation, Skill-entry enforcement, registration or recovery, load
 [`daymade-claude-code:claude-code-hooks`](daymade-claude-code/claude-code-hooks/SKILL.md)
@@ -964,13 +965,11 @@ When renaming a Skill while keeping a compatibility shim, follow
 [marketplace-dev's compatibility-shim checklist](daymade-claude-code/marketplace-dev/references/suite_consolidation_workflow.md#renaming-a-skill-while-keeping-a-compatibility-shim)
 for source, README, and cross-repo drift, then reconcile multi-host hook deduplication via
 [skill-governance §8](daymade-skill/skill-governance/references/skill-surface-governance.md#reconcile-a-compatibility-alias-skill-rename).
-For a daemon using a pinned plugin copy, follow the
+Before upgrading a profile launcher or source-sync daemon linked to a pinned
+plugin copy, follow the
 [pin-update workflow](daymade-claude-code/claude-switch-models-setup/references/troubleshooting.md#advance-the-pin).
 For a named-target availability verdict, use the
 [target-verdict procedure](daymade-skill/skill-governance/references/skill-surface-governance.md#named-target-verdict).
-Keep its invocation and result contract in that owner.
-For recorder deployment, follow that workflow's ordinary-copy migration and
-link readback; retaining a LaunchAgent wrapper does not update its files.
 
 The syncer's managed marketplace identities, conventional checkout candidates,
 and generated watch paths are owned by `sync-local-skill-sources.py`; derive them

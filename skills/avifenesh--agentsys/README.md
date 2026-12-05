@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/agentsys"><img src="https://img.shields.io/npm/v/agentsys.svg" alt="npm version"></a>
-  <a href="https://www.npmjs.com/package/agentsys"><img src="https://img.shields.io/npm/dm/agentsys.svg" alt="npm downloads"></a>
+  <a href="https://www.npmjs.com/package/@avifen/agentsys"><img src="https://img.shields.io/npm/v/@avifen/agentsys.svg" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/@avifen/agentsys"><img src="https://img.shields.io/npm/dm/@avifen/agentsys.svg" alt="npm downloads"></a>
   <a href="https://github.com/agent-sh/agentsys/actions/workflows/ci.yml"><img src="https://github.com/agent-sh/agentsys/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/agent-sh/agentsys/stargazers"><img src="https://img.shields.io/github/stars/agent-sh/agentsys.svg" alt="GitHub stars"></a>
   <a href="https://opensource.org/licenses/MIT"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
@@ -302,12 +302,14 @@ agnix outputs SARIF format for GitHub Code Scanning. Add it to your workflow:
 **External tool:** Requires [agnix CLI](https://github.com/agent-sh/agnix)
 
 ```bash
-npm install -g agnix         # Install via npm
+npm install -g @avifen/agnix  # Install via npm
 # or
 cargo install agnix-cli      # Install via Cargo
 # or
 brew tap agent-sh/agnix && brew install agnix  # Install via Homebrew
 ```
+
+If the unscoped `agnix` npm package is installed globally, run `npm uninstall -g agnix` first - both install the `agnix` command.
 
 **Why use agnix:**
 - Catch config errors before they cause agent failures
@@ -586,8 +588,10 @@ Every command works standalone. [`/deslop`](#deslop) cleans code without needing
 ### All Platforms (npm)
 
 ```bash
-npm install -g agentsys && agentsys
+npm install -g @avifen/agentsys && agentsys
 ```
+
+The npm package is `@avifen/agentsys`. It was `agentsys` up to 6.1.1; that name gets no further releases for now. Both install the `agentsys` command, so remove the old one before you switch: `npm uninstall -g agentsys`.
 
 Interactive installer for Claude Code, OpenCode, Codex CLI, Cursor, and Kiro.
 
@@ -624,7 +628,7 @@ agentsys install deslop             # One plugin, or plugin:component for one ag
 - Node.js 22+, `gh` authenticated, and `waitfor` on `PATH`
 
 **For /agnix:**
-- [agnix CLI](https://github.com/agent-sh/agnix) installed (`npm install -g agnix`, `cargo install agnix-cli`, or `brew tap agent-sh/agnix && brew install agnix`)
+- [agnix CLI](https://github.com/agent-sh/agnix) installed (`npm install -g @avifen/agnix`, `cargo install agnix-cli`, or `brew tap agent-sh/agnix && brew install agnix`). Remove a global unscoped `agnix` npm package first: `npm uninstall -g agnix`
 
 **Local diagnostics (optional):**
 ```bash

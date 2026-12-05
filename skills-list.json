@@ -9706,8 +9706,8 @@
       "description": "|-",
       "path": "anthropics--skills/skills/claude-api/SKILL.md",
       "remote_path": "skills/claude-api/SKILL.md",
-      "lines": 636,
-      "words": 15902,
+      "lines": 641,
+      "words": 16215,
       "code_blocks": 3,
       "languages": [
         "python"
@@ -11499,7 +11499,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/post-processing/SKILL.md",
       "remote_path": "skills/simulation-workflow/post-processing/SKILL.md",
       "lines": 501,
-      "words": 2726,
+      "words": 2725,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -11512,7 +11512,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/parameter-optimization/SKILL.md",
       "remote_path": "skills/simulation-workflow/parameter-optimization/SKILL.md",
       "lines": 240,
-      "words": 1926,
+      "words": 1924,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -11524,7 +11524,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/performance-profiling/SKILL.md",
       "remote_path": "skills/simulation-workflow/performance-profiling/SKILL.md",
       "lines": 345,
-      "words": 2189,
+      "words": 2186,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -11536,7 +11536,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/simulation-orchestrator/SKILL.md",
       "remote_path": "skills/simulation-workflow/simulation-orchestrator/SKILL.md",
       "lines": 354,
-      "words": 2314,
+      "words": 2320,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -11644,7 +11644,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/linear-solvers/SKILL.md",
       "remote_path": "skills/core-numerical/linear-solvers/SKILL.md",
       "lines": 253,
-      "words": 1737,
+      "words": 1734,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11656,7 +11656,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/numerical-integration/SKILL.md",
       "remote_path": "skills/core-numerical/numerical-integration/SKILL.md",
       "lines": 248,
-      "words": 1818,
+      "words": 1819,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11680,7 +11680,7 @@
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/mesh-generation/SKILL.md",
       "remote_path": "skills/core-numerical/mesh-generation/SKILL.md",
       "lines": 248,
-      "words": 1947,
+      "words": 1934,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11752,8 +11752,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-validator/SKILL.md",
       "remote_path": "skills/ontology/ontology-validator/SKILL.md",
-      "lines": 219,
-      "words": 1739,
+      "lines": 221,
+      "words": 1742,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11764,8 +11764,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-explorer/SKILL.md",
       "remote_path": "skills/ontology/ontology-explorer/SKILL.md",
-      "lines": 263,
-      "words": 2214,
+      "lines": 262,
+      "words": 2233,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11776,8 +11776,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-mapper/SKILL.md",
       "remote_path": "skills/ontology/ontology-mapper/SKILL.md",
-      "lines": 292,
-      "words": 2533,
+      "lines": 294,
+      "words": 2536,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -23019,8 +23019,8 @@
       "description": "\"When the user wants to plan, run, sponsor, or speak at events, or asks whether an event or booth is worth the money: webinars, conferences, booths, meetups, show-up rates, and follow-up into pipeline",
       "path": "coreyhaines31--marketingskills/skills/events/SKILL.md",
       "remote_path": "skills/events/SKILL.md",
-      "lines": 132,
-      "words": 1733,
+      "lines": 138,
+      "words": 1761,
       "code_blocks": 0,
       "languages": []
     },
@@ -23039,8 +23039,8 @@
       "description": "\"When the user wants to create or improve automated email sequences, or asks what to send, when, or whether an email or flow is working: welcome, onboarding, nurture, and win-back flows. No AI tells l",
       "path": "coreyhaines31--marketingskills/skills/emails/SKILL.md",
       "remote_path": "skills/emails/SKILL.md",
-      "lines": 343,
-      "words": 1610,
+      "lines": 344,
+      "words": 1627,
       "code_blocks": 2,
       "languages": []
     },
@@ -23089,8 +23089,8 @@
       "description": "\"When the user wants to design revenue operations, or asks when a lead is ready for sales or why sales and marketing disagree on lead quality: lifecycle stages, MQL and SQL, scoring, routing, handoff,",
       "path": "coreyhaines31--marketingskills/skills/revops/SKILL.md",
       "remote_path": "skills/revops/SKILL.md",
-      "lines": 350,
-      "words": 2300,
+      "lines": 351,
+      "words": 2319,
       "code_blocks": 0,
       "languages": []
     },
@@ -25006,8 +25006,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
-      "lines": 325,
-      "words": 2829,
+      "lines": 329,
+      "words": 2885,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25045,6 +25045,98 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
+      "lines": 265,
+      "words": 3505,
+      "code_blocks": 7,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "neon-ai-gateway",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-ai-gateway/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-ai-gateway/SKILL.md",
+      "lines": 377,
+      "words": 3310,
+      "code_blocks": 14,
+      "languages": [
+        "bash",
+        "jsonc",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon-functions",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-functions/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-functions/SKILL.md",
+      "lines": 248,
+      "words": 3019,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon-realtime",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-realtime/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-realtime/SKILL.md",
+      "lines": 208,
+      "words": 2004,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "ts",
+        "tsx"
+      ]
+    },
+    {
+      "name": "neon-postgres",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
+      "lines": 329,
+      "words": 2885,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "sql"
+      ]
+    },
+    {
+      "name": "neon-object-storage",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-object-storage/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-object-storage/SKILL.md",
+      "lines": 229,
+      "words": 2170,
+      "code_blocks": 10,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon-auth",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-auth/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon-auth/SKILL.md",
+      "lines": 167,
+      "words": 2133,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "neon",
+      "description": ">-",
+      "path": "neondatabase--agent-skills/plugins/minimax/skills/neon/SKILL.md",
+      "remote_path": "plugins/minimax/skills/neon/SKILL.md",
       "lines": 265,
       "words": 3505,
       "code_blocks": 7,
@@ -25098,8 +25190,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
-      "lines": 325,
-      "words": 2829,
+      "lines": 329,
+      "words": 2885,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25190,8 +25282,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
-      "lines": 325,
-      "words": 2829,
+      "lines": 329,
+      "words": 2885,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -28449,8 +28541,8 @@
       "description": "Lists available Sanity skills and help topics.",
       "path": "sanity-io--agent-toolkit/commands/sanity.md",
       "remote_path": "commands/sanity.md",
-      "lines": 32,
-      "words": 192,
+      "lines": 33,
+      "words": 207,
       "code_blocks": 0,
       "languages": []
     },
@@ -28584,8 +28676,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 107,
-      "words": 1267,
+      "lines": 115,
+      "words": 1480,
       "code_blocks": 1,
       "languages": []
     }
@@ -29123,12 +29215,10 @@
       "description": ">",
       "path": "stripe--ai/skills/stripe-projects/SKILL.md",
       "remote_path": "skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29247,12 +29337,10 @@
       "description": ">",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29371,12 +29459,10 @@
       "description": ">",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29495,12 +29581,10 @@
       "description": ">",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29619,12 +29703,10 @@
       "description": ">",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29743,12 +29825,10 @@
       "description": ">",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -29877,12 +29957,10 @@
       "description": ">",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 181,
-      "words": 1387,
-      "code_blocks": 11,
-      "languages": [
-        "bash"
-      ]
+      "lines": 58,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "metronome",
@@ -148712,8 +148790,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1474,
-      "words": 15454,
+      "lines": 1485,
+      "words": 15555,
       "code_blocks": 73,
       "languages": [
         "bash",
@@ -148855,8 +148933,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/feishu-doc-scraper/SKILL.md",
       "remote_path": "feishu-doc-scraper/SKILL.md",
-      "lines": 269,
-      "words": 4280,
+      "lines": 271,
+      "words": 4298,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -148941,8 +149019,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 256,
-      "words": 1919,
+      "lines": 259,
+      "words": 1949,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -149061,8 +149139,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 341,
-      "words": 5398,
+      "lines": 344,
+      "words": 5655,
       "code_blocks": 0,
       "languages": []
     },
@@ -149474,8 +149552,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-governance/SKILL.md",
       "remote_path": "daymade-skill/skill-governance/SKILL.md",
-      "lines": 202,
-      "words": 1380,
+      "lines": 210,
+      "words": 1459,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150283,8 +150361,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/prior-work-retrieval/SKILL.md",
       "remote_path": "daymade-claude-code/prior-work-retrieval/SKILL.md",
-      "lines": 542,
-      "words": 4500,
+      "lines": 552,
+      "words": 4603,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -169440,6 +169518,16 @@
         "json",
         "sql"
       ]
+    },
+    {
+      "name": "cognitive-toolkit",
+      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
+      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
+      "remote_path": "cognitive-toolkit/skill.md",
+      "lines": 115,
+      "words": 952,
+      "code_blocks": 1,
+      "languages": []
     },
     {
       "name": "palmier-reels",

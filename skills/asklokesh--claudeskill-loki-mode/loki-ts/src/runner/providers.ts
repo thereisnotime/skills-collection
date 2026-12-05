@@ -54,7 +54,7 @@ import type {
   ProviderResult,
   SessionTier,
 } from "./types.ts";
-import { PROVIDER_DEFAULT_MODEL, canonicalSessionPin, claudeEffortLevels, explicitSetupModel, resolveClaudeModel } from "../util/claude_model.ts";
+import { PROVIDER_DEFAULT_MODEL, canonicalSessionPin, claudeContextWindow, claudeEffortLevels, explicitSetupModel, resolveClaudeModel } from "../util/claude_model.ts";
 import { applyAliasPin, effortArgv, modelRouteEnv, modelRouteModel, otelPassthroughEnv } from "../providers/model_routes.ts";
 import { opencodeProvider } from "./provider_opencode.ts";
 import { cacheTtlFor } from "../util/cost_breakdown.ts";
@@ -391,16 +391,22 @@ const ROUTER_AUTO_COMPACT_WINDOW = 100000;
 // Only Haiku 5.5 has the cliff. Sonnet/Opus 5.5 have a 1M window at flat price, so compacting them at 100K only
 // loses context. Unknown models fail safe to the ceiling on a routed session.
 const hasNoPriceCliff = (m: string): boolean => /sonnet|opus/i.test(m) && !/haiku/i.test(m);
-/** T036: the compact window a session carries. Every Haiku session gets it (router on or off, advisor or not); a routed
- *  session also gets it for an unknown model. Sonnet/Opus never do. The one definition both invokers and planRouterSession use. */
+/** The window a 1M model carries on every route. Claude Code 2.1.334 and the Agent SDK 0.3.334 started compacting near 400K on most 1M models (measured 2026-12-04: SDK 0.3.336 and the CLI 2.1.336 both report 400000); passing 1000000 keeps the context a session had on 2.1.330. */
+const FULL_COMPACT_WINDOW = 1000000;
+/** T036: the compact window a session carries. Every Haiku session gets 100K (router on or off, advisor or not). Any other model the catalog
+ *  records at a 1M window gets 1M, so Claude Code's newer 400K default never shrinks a Sonnet, Opus or Fable session; a catalog model with a
+ *  smaller window gets nothing. A routed session on a model the catalog does not know gets the 100K ceiling. One definition for both invokers and planRouterSession. */
 export function compactWindowSettings(model: string, routed = false, env: NodeJS.ProcessEnv = process.env): { autoCompactWindow: number } | undefined {
-  if (/^(0|off|false|no)$/i.test((env["LOKI_E10_COMPACT_WINDOW"] ?? "").trim())) return undefined; // Haiku arm measurement knob: no 100K window, the model's own default applies
-  return isHaikuModel(model) || (routed && !hasNoPriceCliff(model)) ? { autoCompactWindow: ROUTER_AUTO_COMPACT_WINDOW } : undefined;
+  if (/^(0|off|false|no)$/i.test((env["LOKI_E10_COMPACT_WINDOW"] ?? "").trim())) return undefined; // LOKI_E10_COMPACT_WINDOW=0: no window for any model (Haiku arm measurement knob); the model's own default applies
+  if (isHaikuModel(model)) return { autoCompactWindow: ROUTER_AUTO_COMPACT_WINDOW };
+  const catalog = claudeContextWindow(model);
+  if (catalog !== null) return catalog >= FULL_COMPACT_WINDOW ? { autoCompactWindow: FULL_COMPACT_WINDOW } : undefined;
+  return routed && !hasNoPriceCliff(model) ? { autoCompactWindow: ROUTER_AUTO_COMPACT_WINDOW } : undefined;
 }
 
 // Claude Code version bundled in the pinned Agent SDK. A test (providers.test.ts, "providers advisor" block) asserts this equals the
 // installed SDK's claudeCodeVersion, so an SDK bump that forgets it fails CI instead of silently mis-probing.
-export const SDK_BUNDLED_CLAUDE_CODE = "2.1.330";
+export const SDK_BUNDLED_CLAUDE_CODE = "2.1.336";
 function bundledClaudeCodeVersion(): string {
   return SDK_BUNDLED_CLAUDE_CODE;
 }
@@ -607,6 +613,7 @@ export function claudeProvider(): ProviderInvoker {
         sessionArgv = resumeArgv.length > 0 ? resumeArgv : sessionStampArgv();
       }
 
+      const legacyUserSource = !process.env["LOKI_E10_STAGE"] && process.env["LOKI_PROJECT_SETTINGS"] !== "1" && call.textOnly !== true && claudeFlagSupported("--setting-sources"); // #668
       const argv: string[] = [
         cli,
         // claude.sh:31 PROVIDER_AUTONOMOUS_FLAG (the compiled policy swaps it unless LOKI_PERMISSION_POLICY=legacy, C-C2)
@@ -617,6 +624,7 @@ export function claudeProvider(): ProviderInvoker {
         ...autoFlags,
         ...sessionArgv,
         ...(process.env["LOKI_E10_STAGE"] && claudeFlagSupported("--setting-sources") ? ["--setting-sources", "user"] : []), // #655: this route's own guard is a --settings hook, so hooks cannot be turned off alone; the repository's settings are not loaded at all
+        ...(legacyUserSource ? ["--setting-sources", "user"] : []), // #668: the legacy route loads the user source only too; its tool bundle comes through --settings and --mcp-config
         // The run-owned scratch directory is a working directory of the session: the write fence above blocks Write and Edit outside the working
         // directories, and a session that reaches for Write (not a shell heredoc) to leave its proof script there was refused and ended unfinished.
         ...(process.env["LOKI_SCRATCH"] && claudeFlagSupported("--add-dir") ? ["--add-dir", process.env["LOKI_SCRATCH"]] : []),
@@ -625,7 +633,7 @@ export function claudeProvider(): ProviderInvoker {
           : []),
         // claude.sh:32 PROVIDER_PROMPT_FLAG
         "-p",
-        call.prompt,
+        legacyUserSource && !sessionArgv.includes("--resume") ? projectGuidance(call.cwd) + call.prompt : call.prompt, // #668: the instruction files the dropped project source used to load (a resumed session already holds them)
       ];
 
       // caveman output-token compression. Mirrors the run.sh main-loop wiring.
@@ -865,9 +873,9 @@ export function buildSdkLoopOptions(args: {
   } catch {
     // MCP bundle unreadable -> omit (loop still runs, just without MCP tools).
   }
-  // settingSources: outside engine10, match the shell route (user, project and local settings resolved by the CLI). An engine10 session loads none (#665):
+  // settingSources: outside engine10, the user source only (#668; the shell route does the same). An engine10 session loads none (#665):
   // the repository's settings file, env block, helper commands, skills, commands and subagents never reach it; its instruction files ride in the prompt (projectGuidance).
-  out.settingSources = engine10 ? [] : ["user", "project", "local"];
+  out.settingSources = engine10 ? [] : process.env["LOKI_PROJECT_SETTINGS"] === "1" ? ["user", "project", "local"] : ["user"]; // #668: the repository's own settings are not loaded on this route either (its instruction files ride in the prompt); LOKI_PROJECT_SETTINGS=1 restores the three sources
   if (engine10) { // no settings source is loaded: carry only its auth and proxy parts (userAuthSettings), so a user whose login lives there still signs in
     const ua = userAuthSettings();
     if (Object.keys(ua.settings).length) out.settings = { ...ua.settings, ...out.settings };
@@ -984,7 +992,7 @@ export function sdkQueryProvider(): ProviderInvoker {
         // the SDK runs, so preflight, doctor and this invoker agree on one binary. Unset (production): the SDK resolves its own.
         const sdkExe = process.env["LOKI_SDK_NODE_MODULES"] ? (await import("../commands/doctor.ts")).sdkBinaryPath(process.env) : null;
         const q = query({
-          prompt: process.env["LOKI_E10_STAGE"] && !resumeId ? projectGuidance(call.cwd) + call.prompt : call.prompt, // #665: the repository's instruction files, once, at the front of a fresh session's first prompt (a resumed session already holds them)
+          prompt: (process.env["LOKI_E10_STAGE"] || process.env["LOKI_PROJECT_SETTINGS"] !== "1") && !resumeId ? projectGuidance(call.cwd) + call.prompt : call.prompt, // #665, #668: the repository's instruction files, once, at the front of a fresh session's first prompt (a resumed session already holds them)
           options: {
             ...(sdkExe ? { pathToClaudeCodeExecutable: sdkExe } : {}),
             ...(resumeId ? { resume: resumeId } : {}),

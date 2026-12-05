@@ -10,7 +10,7 @@ readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.10"
 authors = [
-    {name = "Materials Simulation Skills Contributors"}
+    {name = "Hesham Salama", email = "info@heshamsalama.dev"}
 ]
 keywords = [
     "materials-science",
@@ -64,14 +64,26 @@ mss = "materials_simulation_skills.cli:main"
 
 [tool.setuptools]
 include-package-data = false
-packages = ["materials_simulation_skills", "skills"]
-package-dir = {"" = "."}
+packages = ["materials_simulation_skills", "materials_simulation_skills._bundled.skills"]
+package-dir = {"" = ".", "materials_simulation_skills._bundled.skills" = "skills"}
 
 [tool.setuptools.package-data]
-skills = ["**/*.md", "**/*.json", "**/*.txt", "**/*.py", "**/evals/files/*", "**/evals/files/**/*"]
+"materials_simulation_skills._bundled.skills" = [
+    "**/*.md",
+    "**/*.json",
+    "**/*.txt",
+    "**/*.py",
+    "**/evals/files/*",
+    "**/evals/files/**/*",
+]
 
 [tool.setuptools.exclude-package-data]
-skills = ["**/evals/scratch/*", "**/evals/scratch/**/*", "**/evals/files/case3_init/campaign.json", "**/evals/files/mini_summary_out.json"]
+"materials_simulation_skills._bundled.skills" = [
+    "**/evals/scratch/*",
+    "**/evals/scratch/**/*",
+    "**/evals/files/case3_init/campaign.json",
+    "**/evals/files/mini_summary_out.json",
+]
 
 [tool.pytest.ini_options]
 minversion = "7.0"
@@ -89,7 +101,7 @@ filterwarnings = [
 ]
 
 [tool.coverage.run]
-source = ["skills"]
+source = ["materials_simulation_skills", "skills"]
 omit = ["tests/*", "*/__pycache__/*"]
 
 [tool.coverage.report]
@@ -98,3 +110,9 @@ exclude_lines = [
     "if __name__ == .__main__.:",
     "raise NotImplementedError",
 ]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
