@@ -99396,8 +99396,8 @@
       "description": "Generate Prisma schema from natural language descriptions",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/packages/fullstack-starter-pack/commands/prisma-schema-gen.md",
       "remote_path": "plugins/packages/fullstack-starter-pack/commands/prisma-schema-gen.md",
-      "lines": 595,
-      "words": 1316,
+      "lines": 605,
+      "words": 1393,
       "code_blocks": 17,
       "languages": [
         "bash",
@@ -99598,8 +99598,8 @@
       "description": "Generate Prisma schema from natural language descriptions",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/packages/fullstack-starter-pack/plugins/03-database/commands/prisma-schema-gen.md",
       "remote_path": "plugins/packages/fullstack-starter-pack/plugins/03-database/commands/prisma-schema-gen.md",
-      "lines": 595,
-      "words": 1316,
+      "lines": 605,
+      "words": 1393,
       "code_blocks": 17,
       "languages": [
         "bash",
@@ -103712,11 +103712,11 @@
     },
     {
       "name": "demo-skills",
-      "description": "Demonstrates the 5 plugin management Skills for creating, validating,...",
+      "description": "Demonstrates the 4 plugin management Skills for creating, validating,...",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/examples/jeremy-plugin-tool/commands/demo-skills.md",
       "remote_path": "plugins/examples/jeremy-plugin-tool/commands/demo-skills.md",
-      "lines": 312,
-      "words": 1017,
+      "lines": 250,
+      "words": 845,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -103728,7 +103728,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/examples/jeremy-plugin-tool/commands/create-plugin.md",
       "remote_path": "plugins/examples/jeremy-plugin-tool/commands/create-plugin.md",
       "lines": 287,
-      "words": 849,
+      "words": 862,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -103743,7 +103743,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/examples/jeremy-plugin-tool/skills/plugin-creator/SKILL.md",
       "remote_path": "plugins/examples/jeremy-plugin-tool/skills/plugin-creator/SKILL.md",
       "lines": 99,
-      "words": 668,
+      "words": 672,
       "code_blocks": 1,
       "languages": [],
       "version": "2.21.0",
@@ -103767,7 +103767,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/examples/jeremy-plugin-tool/skills/plugin-validator/SKILL.md",
       "remote_path": "plugins/examples/jeremy-plugin-tool/skills/plugin-validator/SKILL.md",
       "lines": 100,
-      "words": 774,
+      "words": 776,
       "code_blocks": 0,
       "languages": [],
       "version": "2.21.0",
@@ -115681,7 +115681,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/plugin-creator/SKILL.md",
       "remote_path": "skills/.curated/plugin-creator/SKILL.md",
       "lines": 99,
-      "words": 668,
+      "words": 672,
       "code_blocks": 1,
       "languages": [],
       "version": "2.21.0",
@@ -125664,7 +125664,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/plugin-validator/SKILL.md",
       "remote_path": "skills/.curated/plugin-validator/SKILL.md",
       "lines": 100,
-      "words": 774,
+      "words": 776,
       "code_blocks": 0,
       "languages": [],
       "version": "2.21.0",
@@ -148480,8 +148480,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 744,
-      "words": 7693,
+      "lines": 759,
+      "words": 7840,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148507,8 +148507,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 789,
-      "words": 6050,
+      "lines": 794,
+      "words": 6090,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148625,12 +148625,24 @@
       ]
     },
     {
+      "name": "varun-reset-antigravity",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/varun-reset-antigravity/SKILL.md",
+      "remote_path": "varun-reset-antigravity/SKILL.md",
+      "lines": 148,
+      "words": 736,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
       "name": "ghostty-use",
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 348,
-      "words": 3076,
+      "lines": 349,
+      "words": 3084,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148717,7 +148729,7 @@
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
       "lines": 64,
-      "words": 529,
+      "words": 555,
       "code_blocks": 0,
       "languages": []
     },
@@ -148790,8 +148802,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1485,
-      "words": 15555,
+      "lines": 1487,
+      "words": 15590,
       "code_blocks": 73,
       "languages": [
         "bash",
@@ -149087,6 +149099,20 @@
       ]
     },
     {
+      "name": "sol-orchestrator",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/sol-orchestrator/SKILL.md",
+      "remote_path": "sol-orchestrator/SKILL.md",
+      "lines": 245,
+      "words": 1678,
+      "code_blocks": 6,
+      "languages": [
+        "bash",
+        "json",
+        "text"
+      ]
+    },
+    {
       "name": "data-analysis-discipline",
       "description": ">-",
       "path": "daymade--claude-code-skills/data-analysis-discipline/SKILL.md",
@@ -149161,8 +149187,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-permissions/SKILL.md",
       "remote_path": "daymade-macos/macos-permissions/SKILL.md",
-      "lines": 141,
-      "words": 1518,
+      "lines": 143,
+      "words": 1579,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -149188,8 +149214,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-cleaner/SKILL.md",
       "remote_path": "daymade-macos/macos-cleaner/SKILL.md",
-      "lines": 333,
-      "words": 6614,
+      "lines": 337,
+      "words": 6797,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -149552,8 +149578,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-governance/SKILL.md",
       "remote_path": "daymade-skill/skill-governance/SKILL.md",
-      "lines": 210,
-      "words": 1459,
+      "lines": 211,
+      "words": 1469,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -149756,8 +149782,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/change-verification.md",
       "remote_path": "daymade-skill/skill-creator/references/change-verification.md",
-      "lines": 232,
-      "words": 4579,
+      "lines": 236,
+      "words": 4761,
       "code_blocks": 0,
       "languages": []
     },
@@ -149861,8 +149887,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 631,
-      "words": 2126,
+      "lines": 637,
+      "words": 2160,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -149974,8 +150000,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-docs/photo-to-scanned-pdf/SKILL.md",
       "remote_path": "daymade-docs/photo-to-scanned-pdf/SKILL.md",
-      "lines": 191,
-      "words": 1466,
+      "lines": 192,
+      "words": 1498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -150225,7 +150251,7 @@
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "remote_path": "daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "lines": 587,
-      "words": 6485,
+      "words": 6534,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -150348,8 +150374,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1440,
-      "words": 15657,
+      "lines": 1442,
+      "words": 15674,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -169668,11 +169694,11 @@
     },
     {
       "name": "google-image-search",
-      "description": "Search and download images via Google Custom Search API with LLM-powered selection. This skill should be used when finding images for articles, presentations, research documents, or enriching Obsidian",
+      "description": "Search and download images via SerpApi Google Images with LLM-powered selection. This skill should be used when finding images for articles, presentations, research documents, or enriching Obsidian no",
       "path": "glebis--claude-skills/google-image-search/SKILL.md",
       "remote_path": "google-image-search/SKILL.md",
-      "lines": 174,
-      "words": 765,
+      "lines": 175,
+      "words": 816,
       "code_blocks": 7,
       "languages": [
         "bash",

@@ -203,6 +203,8 @@ codex plugin add daymade-codex@daymade-skills
 
 这些技能仅作为 `daymade-codex` 套件成员发布。
 
+[Sol Orchestrator 安装说明](./sol-orchestrator/SKILL.md#check-the-host-first)
+
 **Claude Code 操作套件**（为 Claude Code 本体扩展工作流提供统一命名空间）：
 ```bash
 claude plugin install daymade-claude-code@daymade-skills
@@ -3434,6 +3436,20 @@ ChatGPT 什么时候重置额度
 banked reset 到了吗
 ```
 
+### **varun-reset-antigravity** - Google Antigravity 额度重置速查与信号监测
+
+> **安装**：`claude plugin install varun-reset-antigravity@daymade-skills`
+
+追踪 Google Antigravity 负责人 Varun Mohan（`@_mohansolo`）、`@antigravity`、`@kevinhou22` 的额度重置公告与预告，调用本机 `agy -p /usage --output-format json` 区分 Gemini 与 3P（Claude/GPT）双池状态，通过归因过闸防越级断言，并在即时重置前辅助判断剩余额度利用与预测复盘。
+
+[操作说明](varun-reset-antigravity/SKILL.md)
+
+```text
+Antigravity 昨天剩 10% 今天怎么满了，是谁重置的
+这次 Antigravity 重置只涵盖 Gemini 还是连 3P（Claude/GPT）一起重置了
+最近有 Antigravity 重置预告吗，下一次大概什么时候
+```
+
 ### **prior-work-retrieval** - 产出前检索并核实已有成功工作
 
 > **安装**：`claude plugin install daymade-claude-code@daymade-skills`
@@ -3787,11 +3803,24 @@ Daymade Skill Evolver 组装已有 Skills，为指定现有 Skill 完成一轮�
 
 ---
 
+### **sol-orchestrator** - 并行调度本机 Codex CLI
+
+```text
+用 sol-orchestrator 把两个修复分给不同的本机 Codex worker，每个 worker 只修改自己负责的文件。完成后核对 Git diff。
+```
+
+[Sol Orchestrator 安装说明](./sol-orchestrator/SKILL.md#check-the-host-first)
+
+---
+
 ## 🎬 交互式演示画廊
 
 想要在一个地方查看所有演示并具有点击放大功能？访问我们的[交互式演示画廊](./demos/index.html)或浏览[演示目录](./demos/)。
 
 ## 🎯 使用场景
+
+### 本机 Codex 并行开发
+使用 **sol-orchestrator** 为每个 Codex CLI worker 指定负责的文件，核对 Git diff，并在需要返工时续用原会话。
 
 ### GitHub 工作流
 使用 **github-ops** 完成可验证的 PR、问题、Actions、仓库、组织访问和 API 操作。维护者要对一个现有

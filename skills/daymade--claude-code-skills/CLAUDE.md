@@ -227,12 +227,13 @@ For named Peer Relay trials or network speed claims, use
 [business-path acceptance](tunnel-doctor/references/tailscale_peer_relay_acceptance.md).
 For content-encoding-dependent HTTP failures, use its
 [same-byte compression comparison](debugging-network-issues/references/compressed-request-comparison.md).
-Proxy-selection and disruptive VPN changes follow tunnel-doctor's
-[proxy-conflict procedure](tunnel-doctor/references/proxy_conflict_reference.md) and
-[network-change recovery](tunnel-doctor/references/network_change_recovery.md). For Shadowrocket rapid toggle loops or Network Extension startup assertions, read its
+For macOS system proxy exceptions, start with the
+[read-only settings comparison](tunnel-doctor/references/proxy_conflict_reference.md#check-a-macos-proxy-exception-without-changing-settings).
+Shadowrocket module activation and saved rule order follow the
+[proxy-conflict procedure](tunnel-doctor/references/proxy_conflict_reference.md).
+Before a disruptive VPN change, read [network-change recovery](tunnel-doctor/references/network_change_recovery.md).
+For Shadowrocket rapid toggle loops or Network Extension startup assertions, read its
 [Network Extension recovery section](tunnel-doctor/references/network_change_recovery.md#network-extension-state-and-stale-listener-recovery).
-For Shadowrocket module activation or database rule-order claims, use the same
-proxy-conflict reference; keep its dated build observations separate from current write acceptance.
 When a watchdog is suspected, a scheduled job stops completing, or a running
 LaunchAgent misses initial HTTP readiness or times out, use
 [macos-watchdog troubleshooting](daymade-macos/macos-watchdog/SKILL.md#troubleshooting-quick-map).
@@ -262,6 +263,9 @@ as the route rather than a second copy of those procedures.
 
 For customer-approved report forms, follow
 [skill-creator's report-template contract](daymade-skill/skill-creator/references/authoring-and-reuse.md#show-the-result-not-just-the-work).
+
+For installing or verifying Sol Orchestrator, start at its
+[host check](sol-orchestrator/SKILL.md#check-the-host-first).
 
 For Codex login, account switching, credential recovery or session recovery after login changes,
 quota-query ownership or quota-driven continuation, enter
@@ -351,6 +355,7 @@ For raw-JSON fast-path filters or PATH-preceding OS command wrappers, read
 For duplicate hook firing across a compatibility-alias Skill rename, read
 [hook_pitfalls.md #74](daymade-claude-code/claude-code-hooks/references/hook_pitfalls.md#74-renaming-a-hook-bearing-plugin-while-keeping-a-compatibility-alias-plugin-fires-the-same-hook-twice).
 To verify which hook a consolidated dispatcher actually runs, read [hook_pitfalls.md #78](daymade-claude-code/claude-code-hooks/references/hook_pitfalls.md#78-a-consolidated-dispatcher-hides-the-hook-target-from-top-level-settings).
+When porting Claude write or Stop hooks to Codex (`apply_patch` / rollout JSONL), read [hook_pitfalls.md #79](daymade-claude-code/claude-code-hooks/references/hook_pitfalls.md#79-porting-a-claude-hook-matcher-and-transcript-parser-verbatim-to-codex-leaves-a-trusted-dead-hook).
 
 Python entry points registered as synchronous Claude Code/Codex lifecycle hooks or
 background services (LaunchAgents included) must call a fixed direct interpreter

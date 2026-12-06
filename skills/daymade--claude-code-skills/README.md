@@ -209,6 +209,8 @@ codex plugin add daymade-codex@daymade-skills
 
 These skills are bundle-only under `daymade-codex`.
 
+[Sol Orchestrator setup](./sol-orchestrator/SKILL.md#check-the-host-first)
+
 **Claude Code Operations Suite** (shared namespace for Claude Code power-user workflows):
 ```bash
 claude plugin install daymade-claude-code@daymade-skills
@@ -3446,6 +3448,20 @@ ChatGPT 什么时候重置额度
 banked reset 到了吗
 ```
 
+### **varun-reset-antigravity** - Google Antigravity Quota Reset Tracker
+
+> **Install**: `claude plugin install varun-reset-antigravity@daymade-skills`
+
+Track Google Antigravity quota reset announcements and advance teasers from Varun Mohan (`@_mohansolo`), `@antigravity`, and `@kevinhou22`; inspect live Gemini vs 3P (Claude/GPT) buckets via `agy -p /usage --output-format json`; enforce mechanical attribution claim gates; and record falsifiable forecasts before use-or-lose resets.
+
+[Instructions](varun-reset-antigravity/SKILL.md)
+
+```text
+Who resets Antigravity quota, and did Varun announce a reset today?
+Antigravity 昨天剩 10% 今天怎么满了，只重置了 Gemini 还是 3P 也重置了
+现在有 Antigravity 重置预告吗，要不要赶紧把剩余额度用完
+```
+
 ### **prior-work-retrieval** - Retrieve Proven Work Before Producing
 
 > **Install**: `claude plugin install daymade-claude-code@daymade-skills`
@@ -3823,11 +3839,26 @@ Use ai-quota-calibrator to calibrate my current Antigravity Gemini and Claude qu
 
 ---
 
+### **sol-orchestrator** - Parallel Local Codex CLI Workers
+
+**When to use:**
+- Split implementation and testing across workers with disjoint write scopes.
+- Verify Git changes independently and send review feedback into an existing Codex session.
+- Use local Codex workers from the Antigravity Swarm board.
+
+[Sol Orchestrator setup](./sol-orchestrator/SKILL.md#check-the-host-first)
+
+---
+
 ## 🎬 Interactive Demo Gallery
 
 Want to see all demos in one place with click-to-enlarge functionality? Check out our [interactive demo gallery](./demos/index.html) or browse the [demos directory](./demos/).
 
 ## 🎯 Use Cases
+
+### For Parallel Local Codex Work
+Use **sol-orchestrator** to assign each Codex CLI worker an explicit file scope,
+verify the Git diff, and resume the same session when changes need rework.
 
 ### For GitHub Workflows
 Use **github-ops** for verified PR, issue, Actions, repository, organization-access, and API
