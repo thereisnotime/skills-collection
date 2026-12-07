@@ -22788,8 +22788,8 @@
       "description": "\"When the user wants better onboarding and activation, or asks why new users don't stick or what the first session should do: first-run experience, aha moments, checklists, empty states, time to value",
       "path": "coreyhaines31--marketingskills/skills/onboarding/SKILL.md",
       "remote_path": "skills/onboarding/SKILL.md",
-      "lines": 268,
-      "words": 1649,
+      "lines": 274,
+      "words": 1822,
       "code_blocks": 1,
       "languages": []
     },
@@ -22798,8 +22798,8 @@
       "description": "\"When the user wants to audit or diagnose SEO, or asks why traffic dropped, a page won't rank, or whether a setup like canonicals, hreflang, or redirects is right: technical SEO, indexing, Google upda",
       "path": "coreyhaines31--marketingskills/skills/seo-audit/SKILL.md",
       "remote_path": "skills/seo-audit/SKILL.md",
-      "lines": 499,
-      "words": 2811,
+      "lines": 500,
+      "words": 3041,
       "code_blocks": 0,
       "languages": []
     },
@@ -22818,8 +22818,8 @@
       "description": "\"When the user wants to get cited and recommended in AI answers (ChatGPT, Perplexity, AI Overviews), or asks why AI cites a competitor, which content gets cited, or whether llms.txt or a page format i",
       "path": "coreyhaines31--marketingskills/skills/ai-seo/SKILL.md",
       "remote_path": "skills/ai-seo/SKILL.md",
-      "lines": 501,
-      "words": 5488,
+      "lines": 500,
+      "words": 5564,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -22830,8 +22830,8 @@
       "description": "\"When the user wants to set up or audit analytics, or asks whether a metric or number is calculated right, what to track, or how to name events: tracking plans, GA4, GTM, Mixpanel, PostHog, UTMs. Rate",
       "path": "coreyhaines31--marketingskills/skills/analytics/SKILL.md",
       "remote_path": "skills/analytics/SKILL.md",
-      "lines": 373,
-      "words": 2090,
+      "lines": 394,
+      "words": 2429,
       "code_blocks": 5,
       "languages": [
         "javascript",
@@ -22907,8 +22907,8 @@
       "description": "\"When the user wants to set pricing and packaging, or asks what to charge, whether to raise prices, or how to move existing customers: tiers, value metrics, per-seat vs usage, freemium and trials, wil",
       "path": "coreyhaines31--marketingskills/skills/pricing/SKILL.md",
       "remote_path": "skills/pricing/SKILL.md",
-      "lines": 296,
-      "words": 1966,
+      "lines": 298,
+      "words": 1998,
       "code_blocks": 0,
       "languages": []
     },
@@ -22999,8 +22999,8 @@
       "description": "\"When the user wants to write or run B2B cold outbound, or asks whether an opener, reason to reach out, or email works or why nobody replies: cold emails, follow-ups, sending domains, deliverability, ",
       "path": "coreyhaines31--marketingskills/skills/cold-email/SKILL.md",
       "remote_path": "skills/cold-email/SKILL.md",
-      "lines": 216,
-      "words": 1699,
+      "lines": 226,
+      "words": 1860,
       "code_blocks": 0,
       "languages": []
     },
@@ -23009,8 +23009,8 @@
       "description": "\"When the user wants to plan a product or feature launch, or asks whether it's ready, when to announce, or how to get noticed: Product Hunt, beta and early access, waitlists, release go-to-market, lau",
       "path": "coreyhaines31--marketingskills/skills/launch/SKILL.md",
       "remote_path": "skills/launch/SKILL.md",
-      "lines": 386,
-      "words": 2294,
+      "lines": 388,
+      "words": 2319,
       "code_blocks": 0,
       "languages": []
     },
@@ -23039,8 +23039,8 @@
       "description": "\"When the user wants to create or improve automated email sequences, or asks what to send, when, or whether an email or flow is working: welcome, onboarding, nurture, and win-back flows. No AI tells l",
       "path": "coreyhaines31--marketingskills/skills/emails/SKILL.md",
       "remote_path": "skills/emails/SKILL.md",
-      "lines": 344,
-      "words": 1627,
+      "lines": 353,
+      "words": 1813,
       "code_blocks": 2,
       "languages": []
     },
@@ -23069,8 +23069,8 @@
       "description": "\"When the user wants organic social content for LinkedIn, X, Instagram, TikTok, or Facebook, or asks what to post, which format to favor, or from which account: posts, threads, carousels, short-form v",
       "path": "coreyhaines31--marketingskills/skills/social/SKILL.md",
       "remote_path": "skills/social/SKILL.md",
-      "lines": 470,
-      "words": 2924,
+      "lines": 480,
+      "words": 3203,
       "code_blocks": 4,
       "languages": []
     },
@@ -23089,10 +23089,12 @@
       "description": "\"When the user wants to design revenue operations, or asks when a lead is ready for sales or why sales and marketing disagree on lead quality: lifecycle stages, MQL and SQL, scoring, routing, handoff,",
       "path": "coreyhaines31--marketingskills/skills/revops/SKILL.md",
       "remote_path": "skills/revops/SKILL.md",
-      "lines": 351,
-      "words": 2319,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 360,
+      "words": 2369,
+      "code_blocks": 1,
+      "languages": [
+        "sql"
+      ]
     },
     {
       "name": "image",
@@ -23228,8 +23230,8 @@
       "description": "\"When the user wants to plan, run, or fix paid ads on Google, Meta, and LinkedIn, or asks a judgement call on them: are ads worth it, which channel or budget split, why CPA rose, kill or keep a campai",
       "path": "coreyhaines31--marketingskills/skills/ads/SKILL.md",
       "remote_path": "skills/ads/SKILL.md",
-      "lines": 480,
-      "words": 4254,
+      "lines": 482,
+      "words": 4307,
       "code_blocks": 2,
       "languages": []
     },
@@ -23302,8 +23304,8 @@
       "description": "\"When the user wants to work out which marketing drives revenue, or asks whether a channel is really working, which numbers to trust, or how to credit podcasts and dark social: attribution models, pla",
       "path": "coreyhaines31--marketingskills/skills/attribution/SKILL.md",
       "remote_path": "skills/attribution/SKILL.md",
-      "lines": 228,
-      "words": 3308,
+      "lines": 230,
+      "words": 3343,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -25334,7 +25336,7 @@
       "path": "neondatabase--agent-skills/vendor/github.com/neondatabase/postgres-skills/skills/postgres-best-practices/SKILL.md",
       "remote_path": "vendor/github.com/neondatabase/postgres-skills/skills/postgres-best-practices/SKILL.md",
       "lines": 43,
-      "words": 361,
+      "words": 362,
       "code_blocks": 0,
       "languages": []
     },
@@ -25415,13 +25417,15 @@
     },
     {
       "name": "netlify-blobs",
-      "description": "Store and retrieve unstructured objects, files, and cache-like state on Netlify with the @netlify/blobs module. Use when persisting user file uploads (images/documents), caching computed output from f",
+      "description": "Store and serve unstructured objects with Netlify Blobs (the @netlify/blobs key/value store) from Netlify Functions, Edge Functions, build plugins, or file-based uploads at build time. Activate whenev",
       "path": "netlify--context-and-tools/codex/skills/netlify-blobs/SKILL.md",
       "remote_path": "codex/skills/netlify-blobs/SKILL.md",
-      "lines": 265,
-      "words": 1904,
-      "code_blocks": 16,
+      "lines": 259,
+      "words": 1859,
+      "code_blocks": 11,
       "languages": [
+        "bash",
+        "js",
         "sh",
         "ts"
       ]
@@ -25475,8 +25479,8 @@
       "description": "Add user authentication to a Netlify site with @netlify/identity, covering signup/login/logout, Google/GitHub/GitLab/Bitbucket OAuth, server-side getUser() checks, role-based access control, and Ident",
       "path": "netlify--context-and-tools/codex/skills/netlify-identity/SKILL.md",
       "remote_path": "codex/skills/netlify-identity/SKILL.md",
-      "lines": 298,
-      "words": 2115,
+      "lines": 301,
+      "words": 2264,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -25650,13 +25654,15 @@
     },
     {
       "name": "netlify-blobs",
-      "description": "Store and retrieve unstructured objects, files, and cache-like state on Netlify with the @netlify/blobs module. Use when persisting user file uploads (images/documents), caching computed output from f",
+      "description": "Store and serve unstructured objects with Netlify Blobs (the @netlify/blobs key/value store) from Netlify Functions, Edge Functions, build plugins, or file-based uploads at build time. Activate whenev",
       "path": "netlify--context-and-tools/skills/netlify-blobs/SKILL.md",
       "remote_path": "skills/netlify-blobs/SKILL.md",
-      "lines": 265,
-      "words": 1904,
-      "code_blocks": 16,
+      "lines": 259,
+      "words": 1859,
+      "code_blocks": 11,
       "languages": [
+        "bash",
+        "js",
         "sh",
         "ts"
       ]
@@ -25710,8 +25716,8 @@
       "description": "Add user authentication to a Netlify site with @netlify/identity, covering signup/login/logout, Google/GitHub/GitLab/Bitbucket OAuth, server-side getUser() checks, role-based access control, and Ident",
       "path": "netlify--context-and-tools/skills/netlify-identity/SKILL.md",
       "remote_path": "skills/netlify-identity/SKILL.md",
-      "lines": 298,
-      "words": 2115,
+      "lines": 301,
+      "words": 2264,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -25875,13 +25881,15 @@
     },
     {
       "name": "netlify-blobs",
-      "description": "Store and retrieve unstructured objects, files, and cache-like state on Netlify with the @netlify/blobs module. Use when persisting user file uploads (images/documents), caching computed output from f",
+      "description": "Store and serve unstructured objects with Netlify Blobs (the @netlify/blobs key/value store) from Netlify Functions, Edge Functions, build plugins, or file-based uploads at build time. Activate whenev",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-blobs/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-blobs/SKILL.md",
-      "lines": 265,
-      "words": 1904,
-      "code_blocks": 16,
+      "lines": 259,
+      "words": 1859,
+      "code_blocks": 11,
       "languages": [
+        "bash",
+        "js",
         "sh",
         "ts"
       ]
@@ -25935,8 +25943,8 @@
       "description": "Add user authentication to a Netlify site with @netlify/identity, covering signup/login/logout, Google/GitHub/GitLab/Bitbucket OAuth, server-side getUser() checks, role-based access control, and Ident",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-identity/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-identity/SKILL.md",
-      "lines": 298,
-      "words": 2115,
+      "lines": 301,
+      "words": 2264,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -26835,7 +26843,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "display-captions",
@@ -26874,7 +26882,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-best-practices",
@@ -26882,12 +26890,12 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/SKILL.md",
       "remote_path": "skills/remotion-best-practices/SKILL.md",
       "lines": 126,
-      "words": 651,
+      "words": 652,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "transparent-videos",
@@ -26912,7 +26920,7 @@
       "words": 384,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "transitions",
@@ -27203,7 +27211,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-create",
@@ -27216,7 +27224,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "tailwind",
@@ -27237,7 +27245,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "get-video-dimensions",
@@ -27284,7 +27292,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-interactivity",
@@ -27298,18 +27306,18 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-license",
-      "description": "Find Remotion license information, FAQs, terms, and where to buy a license.",
+      "description": "Answer Remotion licensing questions, open checkout for a configured license, and manage project members and invitations.",
       "path": "remotion-dev--skills/skills/remotion-license/SKILL.md",
       "remote_path": "skills/remotion-license/SKILL.md",
-      "lines": 16,
-      "words": 48,
+      "lines": 37,
+      "words": 373,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "rendering",
@@ -27354,7 +27362,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-docs",
@@ -27365,7 +27373,7 @@
       "words": 145,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-studio",
@@ -27378,7 +27386,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-upgrade",
@@ -27391,7 +27399,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-elements",
@@ -27404,7 +27412,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "display-captions",
@@ -27430,7 +27438,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "import-srt-captions",
@@ -27468,7 +27476,7 @@
       "words": 382,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "transitions",
@@ -27559,7 +27567,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "3d",
@@ -27772,7 +27780,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "tailwind",
@@ -27793,7 +27801,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-multimedia",
@@ -27804,7 +27812,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "get-video-dimensions",
@@ -27854,18 +27862,18 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-license",
-      "description": "Find Remotion license information, FAQs, terms, and where to buy a license.",
+      "description": "Answer Remotion licensing questions, open checkout for a configured license, and manage project members and invitations.",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-license/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-license/REFERENCE.md",
-      "lines": 16,
-      "words": 48,
+      "lines": 37,
+      "words": 373,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-saas",
@@ -27876,7 +27884,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "rendering",
@@ -27921,7 +27929,7 @@
       "words": 143,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-studio",
@@ -27934,7 +27942,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-upgrade",
@@ -27947,7 +27955,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "remotion-maps",
@@ -27958,7 +27966,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "maps-mapbox",
@@ -28049,7 +28057,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.548"
+      "version": "4.0.549"
     },
     {
       "name": "maps-mapbox",
@@ -148372,7 +148380,7 @@
       "path": "daymade--claude-code-skills/video-comparer/SKILL.md",
       "remote_path": "video-comparer/SKILL.md",
       "lines": 140,
-      "words": 659,
+      "words": 673,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148480,8 +148488,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 759,
-      "words": 7840,
+      "lines": 780,
+      "words": 8039,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148507,8 +148515,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 794,
-      "words": 6090,
+      "lines": 797,
+      "words": 6111,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148629,8 +148637,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/varun-reset-antigravity/SKILL.md",
       "remote_path": "varun-reset-antigravity/SKILL.md",
-      "lines": 148,
-      "words": 736,
+      "lines": 150,
+      "words": 749,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148729,7 +148737,7 @@
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
       "lines": 64,
-      "words": 555,
+      "words": 569,
       "code_blocks": 0,
       "languages": []
     },
@@ -148802,9 +148810,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1487,
-      "words": 15590,
-      "code_blocks": 73,
+      "lines": 1528,
+      "words": 16134,
+      "code_blocks": 75,
       "languages": [
         "bash",
         "json",
@@ -148925,8 +148933,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/data-visualization-discipline/SKILL.md",
       "remote_path": "data-visualization-discipline/SKILL.md",
-      "lines": 747,
-      "words": 2807,
+      "lines": 752,
+      "words": 2833,
       "code_blocks": 1,
       "languages": []
     },
@@ -149043,8 +149051,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-review-pr/SKILL.md",
       "remote_path": "github-review-pr/SKILL.md",
-      "lines": 673,
-      "words": 5085,
+      "lines": 674,
+      "words": 5078,
       "code_blocks": 17,
       "languages": [
         "bash",
@@ -149140,8 +149148,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tibo-reset-codex/SKILL.md",
       "remote_path": "tibo-reset-codex/SKILL.md",
-      "lines": 992,
-      "words": 3523,
+      "lines": 994,
+      "words": 3534,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -149153,9 +149161,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-load-doctor/SKILL.md",
       "remote_path": "daymade-macos/macos-load-doctor/SKILL.md",
-      "lines": 243,
-      "words": 1954,
-      "code_blocks": 4,
+      "lines": 270,
+      "words": 2150,
+      "code_blocks": 5,
       "languages": [
         "bash"
       ]
@@ -149165,8 +149173,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 344,
-      "words": 5655,
+      "lines": 345,
+      "words": 5684,
       "code_blocks": 0,
       "languages": []
     },
@@ -149782,8 +149790,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/change-verification.md",
       "remote_path": "daymade-skill/skill-creator/references/change-verification.md",
-      "lines": 236,
-      "words": 4761,
+      "lines": 238,
+      "words": 4863,
       "code_blocks": 0,
       "languages": []
     },
@@ -149900,8 +149908,8 @@
       "description": "Parent/worker reply addressing, payload design, delivery-language discipline, evidence that stays valid while its subject is still changing, verifying inbound peer assertions before acting or replying",
       "path": "daymade--claude-code-skills/agent-message/references/coordination-and-learning-loop.md",
       "remote_path": "agent-message/references/coordination-and-learning-loop.md",
-      "lines": 324,
-      "words": 2032,
+      "lines": 337,
+      "words": 2163,
       "code_blocks": 2,
       "languages": [
         "text"
@@ -169544,16 +169552,6 @@
         "json",
         "sql"
       ]
-    },
-    {
-      "name": "cognitive-toolkit",
-      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
-      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
-      "remote_path": "cognitive-toolkit/skill.md",
-      "lines": 115,
-      "words": 952,
-      "code_blocks": 1,
-      "languages": []
     },
     {
       "name": "palmier-reels",
