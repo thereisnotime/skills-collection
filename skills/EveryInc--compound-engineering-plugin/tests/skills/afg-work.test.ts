@@ -40,6 +40,14 @@ describe("own work", () => {
     expect(w.gate().reasons ?? []).toEqual(reason ? [reason] : [])
   })
 
+  test("an external origin needs a person even when no requester is identified", () => {
+    const w = new World()
+    own(w, "bugs", "external")
+    expect(w.gate().reasons).toEqual(["origin-not-trusted"])
+    const page = w.run(["page", "--pr", "7"]).json
+    expect(page.why_you).toEqual(["AFG could not verify that all input to this work came from trusted sources."])
+  })
+
   test("a stranger's comment on a trusted issue also counts as an origin", () => {
     const w = new World()
     w.w.issues["3"] = { number: 3, user: { login: ME }, state: "open" }
@@ -266,6 +274,12 @@ test("clean removes what landed work left, and nothing else", () => {
   }
   const landed = make("landed", "a.rb")
   land(landed)
+  const preview = w.run(["clean", "--token", w.token, "--dry-run"]).json
+  expect(preview.removed).toEqual([])
+  expect(preview.candidates).toEqual([landed.tree, "refs/heads/landed"])
+  expect(existsSync(landed.tree)).toBe(true)
+  expect(w.git(w.repo, "rev-parse", "refs/heads/landed")).toBe(landed.sha)
+
   const dirty = make("dirty", "b.rb")
   land(dirty)
   writeFileSync(path.join(dirty.tree, "notes.txt"), "mine")

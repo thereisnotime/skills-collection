@@ -164,9 +164,11 @@ If every matching runner is `offline` or `busy` on a long-running job, diagnose 
 When a job fails on a **shared self-hosted runner** (for example, a host that shares CPU, GPU, or egress bandwidth with co-resident background workloads), bind the triage to the exact `head_sha` and read both the failed step logs (`gh run view RUN_ID -R OWNER/REPO --log-failed`, or the per-job log endpoint below while sibling jobs are still running) and the REST jobs breakdown (`runner_name`, `labels`, step durations — see [Workflow Performance Monitoring](#workflow-performance-monitoring)) before attributing the failure to PR code. Distinguish these failure shapes before editing code or requesting a rerun.
 
 1. **Pre-test transport reset** — `actions/checkout`, package installation, or toolchain download fails with connection reset/EOF and zero repository tests ran. Keep repository tests reported as **unrun**, check against deterministic prerequisite/image/proxy mismatches in [Diagnose a prerequisite failure before rerunning](#diagnose-a-prerequisite-failure-before-rerunning), and only after confirming no deterministic prerequisite defect run a bounded authorized `--failed` rerun.
-2. **Contention-induced timeouts in untouched files** — uniform test timeouts cluster in test files untouched by the PR diff while step/job durations spiked on a shared runner (corroborate against runner pool telemetry and recent `main` runs). Check that the PR diff did not change shared helpers, fixtures, dependencies, or workflow config imported by those files, then run the exact failing untouched test file(s) locally in isolation as a baseline check.
+2. **Contention-induced timeouts in untouched files** — uniform test timeouts cluster in test files untouched by the PR diff while step/job durations spiked on a shared runner (corroborate against runner pool telemetry and recent `main` runs). Check that the PR diff did not change shared helpers, fixtures, dependencies, or workflow config imported by those files, then run the exact failing untouched test file(s) locally in isolation as a baseline check. Compare that isolated solo runtime against the test runner's configured timeout budget: when suite growth has eroded headroom (for example, a healthy solo test takes >25–30% of the timeout budget even uncontended, and multiple recent CI failures hit that same timeout across unrelated PRs), recalibrate the timeout budget (restoring comfortable headroom such as ~8–10× solo runtime while still catching infinite-wait hangs) rather than training a "just rerun" reflex.
 3. **Deterministic PR regression** — assertions, type/build errors, or timeouts inside code, shared fixtures/config, or callers affected by the PR diff.
 4. **Clock-sensitive assertion in an unchanged test** — read the actual assertion and values even if the enclosing step is called Build. Compare the implementation, fixtures, dependencies, and CI inputs on the base and candidate. For a remaining-lifetime value rounded down to whole seconds, advance a controlled clock across the rounding boundary to reproduce the failure. If the implementation matches the intended elapsed-time behavior, use a fixed clock for the exact-value assertion and retain the tests that advance time through expiry. Run the affected test file locally and verify the required hosted checks for the repaired candidate.
+
+When tuning intra-step test parallelism on shared Linux self-hosted runners (Vitest, Playwright, or Python worker pools), derive the worker cap from the runner's Linux cgroup v2 `cpu.max` quota (capped to a safe shared-host ceiling) instead of `os.availableParallelism()`, which reports full physical cores and starves sibling jobs. Account for the **parent cgroup slice quota** shared across concurrent matrix shards (`concurrent_shards × workers_per_job ≤ parent_slice_cpus`), not only the individual runner's `cpu.max`. In custom parallel test runners, poll and reap sibling process groups immediately via `os.killpg` on first failure or `SIGTERM` from a single main-thread event loop so failed shards do not leave orphan workers consuming shared host cores. Measure speedup separately on isolated single-domain PR runs versus full-matrix runs where multiple jobs contend for the same host cores.
 
 In a read-only diagnosis, report the classification and recommended next step without mutating Actions state. When rerun writes are explicitly authorized, confirm the PR `head_sha` has not moved, invoke the rerun through the checked `gh` wrapper (`python3 <github-ops-dir>/scripts/checked_gh.py --expected-login EXPECTED_LOGIN --host HOST -- run rerun RUN_ID -R OWNER/REPO --failed`), confirm `run_attempt` has incremented (or status has left `completed`) so post-rerun monitoring does not match the stale prior failure, and monitor the rerun to a verified terminal state with `--interval 15` or the resilient watch loop below. Cap unchanged retries: if **untouched** files time out again on rerun, stop retrying and escalate to persistent runner/cgroup capacity diagnosis ([Self-Hosted Runner Capacity and Acceptance](#self-hosted-runner-capacity-and-acceptance)) or a `main` baseline comparison — and never treat repeated timeouts in PR-touched paths as runner flakiness.
 
@@ -452,6 +454,7 @@ Classify the observed run before taking action:
 | `action_required` | Inspect the run/UI for a fork-contributor approval requirement. A different approval cause needs its own procedure. |
 | Queued or in progress | Observe the existing run; do not approve or rerun it to create another attempt. |
 | Failed or never started | Inspect jobs, steps and annotations. Distinguish a test failure from installation, budget or runner admission failures. |
+| `startup_failure` with `jobs: []` | Check recent runs across events (`pull_request`, `push` on the default branch) and inspect runner status (`actions/runners`). When all matching self-hosted runners report `online` and idle (`busy: false`) yet unrelated runs across branches fail identically with `startup_failure` and zero jobs created, classify it as a platform/control-plane or account-level startup block rather than a runner outage or PR workflow bug; do not restart healthy runners or claim CI passed. Do not rely on `githubstatus.com` reporting `All Systems Operational` to rule out a silent Actions disruption—corroborate with cross-repository `check-suites` and `actions/runs` (including public repositories, where empty `statusCheckRollup: []` cannot be a billing block). If recent runs in the same repository still succeeded minutes earlier, one rerun may clear a transient startup glitch, or the rerun itself may stay `queued` with `jobs: []` during platform scheduling lag — do not mislabel it as an account billing/budget block; when repository policy permits exact-head local CI equivalence, verify and report the two layers separately. |
 
 If a GitHub incident interrupted the configured trigger, follow the
 [PR check recovery procedure](pr_operations.md#recovering-missing-pr-checks-after-a-github-incident).
@@ -459,8 +462,8 @@ If a GitHub incident interrupted the configured trigger, follow the
 #### Pre-merge local CI equivalence for zero-step budget blocks
 
 When hosted checks fail in seconds with `steps: 0` due to an account spending-limit or
-billing block and an authorized maintainer-bypass merge (`--admin`) is permitted by the
-repository policy:
+billing block, or fail repo-wide with `jobs: []` (`startup_failure`), and an authorized
+maintainer-bypass (`--admin`) or policy-permitted merge applies:
 
 1. **Enumerate every triggered workflow before merging.** Read `.github/workflows/*.yml`
    at the exact PR head and match all `pull_request` / `push` `paths` filters against the
@@ -471,10 +474,15 @@ repository policy:
    matched workflow locally against the exact immutable PR head SHA before calling
    `gh pr merge`, and post the verified head SHA plus local pass evidence on the PR. Merging
    first and running local equivalence afterward lets silent lint or contract failures land
-   on `main`.
+   on `main`. When working inside a sparse linked worktree where full-tree checks (for
+   example, cross-package catalog drift, link checkers, or workflow-scope tests) fail with
+   missing sibling files, export the exact PR head via `git archive <EXACT_SHA>` into an
+   isolated disposable directory and run the full-tree checks there (initializing a temporary
+   index with `git init -q && git add -A` inside that snapshot only if a check invokes
+   `git ls-files`), then delete the snapshot afterward. If a workflow's offline unit tests create temporary bare Git repositories and run `git push` on a host with a global `core.hooksPath` pre-push hook, isolate only that test subprocess with `GIT_CONFIG_GLOBAL=/dev/null` so it matches hosted runners without modifying `~/.gitconfig` or passing `--no-verify` on any real repository.
 3. **Keep evidence layers separate.** Record hosted CI as `not started (budget-blocked, 0 steps)`
-   alongside the exact-head local equivalence pass; never describe a zero-step hosted run as
-   green.
+   or `not started (startup_failure, 0 jobs)` alongside the exact-head local equivalence
+   pass; never describe a zero-step or zero-job hosted run as green.
 
 For a fork-contributor approval, bind the base repository, PR, current reviewed
 full head SHA, run ID and workflow path. Read that workflow and its invoked

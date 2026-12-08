@@ -13,6 +13,9 @@ license: MIT
 - ./references/expo-av-to-audio.md -- SDK +55: Migrate audio playback and recording from expo-av to expo-audio
 - ./references/expo-av-to-video.md -- SDK +55: Migrate video playback from expo-av to expo-video
 - ./references/react-navigation-to-expo-router.md -- SDK +56: Migrate `@react-navigation/*` imports to `expo-router` entry points (codemod + manual mapping)
+- ./references/media-library.md -- SDK +59: `expo-media-library` permission and listener functions moved to the `MediaLibrary` namespace
+- ./references/contacts.md -- SDK +59: `expo-contacts` permission and listener functions moved to the `Contacts` namespace
+- ./references/calendar.md -- SDK +59: `expo-calendar` classes renamed (`ExpoCalendar` → `Calendar`) and module functions moved to static methods of `Calendar` and `CalendarEvent`
 
 ## Beta/Preview Releases
 

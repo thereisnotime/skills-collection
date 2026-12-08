@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "Professional Claude Code and Codex skills marketplace — production-ready skills spanning GitHub and git operations (including current-base contributor PR review), document conversion and generation (Markdown, PDF, PPTX, DOCX), diagram and UI-design extraction, the full audio pipeline (ASR transcription, TTS, transcript correction, meeting minutes), financial and investment-research data, web scraping and content capture, security/PII tooling and secure repomix packaging, macOS and iOS development, CLI demo and terminal automation, evidence-backed HTML reports, data-analysis, and data-visualization judgment, prompt and skill engineering, product growth diagnosis, deep research and fact-checking, QA and LLM-evaluation infrastructure, internationalization, network/Tailscale and remote-desktop diagnostics, local inter-agent messaging, Claude Code operations and permission triage, technology selection and build-vs-buy decisions, and model-aware Codex workstation setup. Suite plugins bundle related skills under shared namespaces, including the StepFun StepAudio 2.5 audio family. See the Available Skills list in the README for the authoritative per-skill breakdown.",
-    "version": "3.33.0"
+    "version": "3.35.0"
   },
   "plugins": [
     {
@@ -14,7 +14,7 @@
       "description": "Routes Feishu/Lark/Doubao operations through the version-matched guides embedded in lark-cli. Use for documents, wiki, sheets, Base, minutes, meetings, calendar, messaging, mail, tasks, approval, authentication, permissions and lark-cli troubleshooting.",
       "source": "./lark-cli-router",
       "strict": false,
-      "version": "1.0.18",
+      "version": "1.0.19",
       "category": "productivity",
       "keywords": [
         "feishu",
@@ -111,7 +111,7 @@
       "name": "kimi-use",
       "source": "./kimi-use",
       "strict": false,
-      "version": "1.8.10",
+      "version": "1.8.11",
       "category": "developer-tools",
       "keywords": [
         "kimi",
@@ -127,10 +127,10 @@
     },
     {
       "name": "agent-message",
-      "description": "Bridges local Claude Code, Codex, and Antigravity (agy) sessions when native tools can't reach the target (replaces peer-message). Use for cross-product messaging, one-command reply, kqueue event-driven wait, unified 3-provider inbox, delivery verification (Held included), shared-work ownership leases, or inbound peer assertions. Not for same-product/subagent messaging (use native tools), spawning agents, full history, or cross-machine messaging (use Agent Use: https://useagent.app). Triggers: agent-message、peer-message、跨产品通信、原生工具未覆盖的会话、脚本回帖、peer 送达排查、共享在制品归属核实、Antigravity/agy 跨会话通信。",
+      "description": "Bridges local Claude Code, Codex, and Antigravity (agy) sessions when native tools can't reach the target (replaces peer-message). Supports local DSH durable inboxes. Use for cross-product messaging, one-command reply, kqueue event-driven wait, unified inbox, delivery verification (Held included), shared-work ownership leases, or inbound peer assertions. Not for same-product/subagent messaging (use native tools), spawning agents, full history, or cross-machine messaging (use Agent Use: https://useagent.app). Triggers: agent-message、peer-message、跨产品通信、原生工具未覆盖的会话、脚本回帖、peer 送达排查、共享在制品归属核实、Antigravity/agy 跨会话通信。",
       "source": "./agent-message",
       "strict": false,
-      "version": "2.0.5",
+      "version": "2.1.0",
       "category": "communication",
       "keywords": [
         "agent-message",
@@ -380,10 +380,10 @@
     },
     {
       "name": "daymade-macos",
-      "description": "Apple-platform development and operations suite for macOS window capture, TCC and Keychain dialog diagnosis, Full Disk Access repair, iOS/macOS app development, disk cleanup, and launchd watchdogs.",
+      "description": "Apple-platform development and operations suite for macOS window capture, TCC and Keychain dialog diagnosis, Full Disk Access repair, iOS/macOS app development, disk cleanup, launchd watchdogs, symptom-driven macOS troubleshooting, and remote-desktop IME guards.",
       "source": "./daymade-macos",
       "strict": false,
-      "version": "1.35.6",
+      "version": "1.36.0",
       "category": "suite",
       "keywords": [
         "suite",
@@ -394,7 +394,10 @@
         "screenshot",
         "disk-space",
         "launchd",
-        "watchdog"
+        "watchdog",
+        "troubleshooting",
+        "ime",
+        "cgeventtap"
       ],
       "skills": [
         "./capture-screen",
@@ -402,7 +405,9 @@
         "./macos-cleaner",
         "./macos-permissions",
         "./macos-watchdog",
-        "./macos-load-doctor"
+        "./macos-load-doctor",
+        "./macos-troubleshooting",
+        "./macos-remote-ime-guard"
       ]
     },
     {
@@ -410,7 +415,7 @@
       "description": "Audio processing suite covering the full speech pipeline: ASR transcription (Qwen3, StepFun) with batch-mode guards against music-only repetition-loop hallucinations, speaker diarization and CAM++ voiceprint identification for multi-speaker recordings, transcript error correction, structured meeting minutes generation, and TTS voice synthesis (StepFun). Install once for the complete audio workflow.",
       "source": "./daymade-audio",
       "strict": false,
-      "version": "1.65.24",
+      "version": "1.65.25",
       "category": "suite",
       "keywords": [
         "suite",
@@ -563,7 +568,7 @@
       "description": "Operates GitHub via gh CLI and REST/GraphQL — PRs, issues, Actions, self-hosted Runner inventory/capacity, repos, collaborators, org permissions, 2FA — with explicit target, authorization, and independent readback. Use when a write reports success but state didn't change, or choosing gh/REST/GraphQL/UI-only. Not for local Git recovery (use git-safety-net), maintainer PR review (use github-review-pr), or upstream contribution (use github-contributor).",
       "source": "./github-ops",
       "strict": false,
-      "version": "1.20.17",
+      "version": "1.20.25",
       "category": "developer-tools",
       "keywords": [
         "github",
@@ -763,7 +768,7 @@
       "description": "QA process setup with AAA test cases, P0-P4 bug tracking, metrics reports, OWASP security testing and third-party handoffs. Use for test planning, approved-batch execution and checkpoint recovery through the bundled master prompt.",
       "source": "./qa-expert",
       "strict": false,
-      "version": "1.2.16",
+      "version": "1.2.19",
       "category": "developer-tools",
       "keywords": [
         "qa",
@@ -1156,7 +1161,7 @@
       "description": "Audits rendered UI, whole-site route censuses and task/object-link handoffs in web apps, decks, dashboards, design systems, Markdown/Obsidian and Electron. Uses real-browser journeys and Playwright for typography, overflow, responsive, routing, data-viz, browser-output or native-shell defects and reference comparisons. Excludes source-only citation checks, greenfield design (ui-designer) and QA setup (qa-expert).",
       "source": "./frontend-visual-qa",
       "strict": false,
-      "version": "1.22.25",
+      "version": "1.22.27",
       "category": "design",
       "keywords": [
         "frontend",
@@ -1399,7 +1404,7 @@
       "description": "Produces standalone reader-facing HTML reports/dashboards and review workbenches — evidence-backed, browser-verified. Use for a visual HTML report or requests for “可视化报告”“图表报告” or a standalone HTML dashboard; load data-visualization-discipline before charts. Not for product UI, chat or Markdown unless asked to become a report, or PowerPoint.",
       "source": "./report-with-html",
       "strict": false,
-      "version": "1.7.10",
+      "version": "1.7.11",
       "category": "documentation",
       "keywords": [
         "HTML报告",
@@ -1499,6 +1504,27 @@
         "orchestration",
         "swarm",
         "parallel-workers"
+      ]
+    },
+    {
+      "name": "github-repo-rescue",
+      "description": "Rescues deleted, wiped, or takedown-threatened GitHub repos from verified forks into offline Git bundles and independent private non-fork backups with all branches, tags, and submodules. Use for 抢救仓库, 从 Fork 备份, 上游删库, 私有非 fork 归档, or rescue repo from forks. Not for local Git recovery (git-safety-net) or routine GitHub CRUD (github-ops).",
+      "source": "./github-repo-rescue",
+      "strict": false,
+      "version": "1.0.0",
+      "category": "developer-tools",
+      "keywords": [
+        "github",
+        "fork",
+        "rescue",
+        "backup",
+        "git-bundle",
+        "archive",
+        "dmca",
+        "submodules",
+        "private-mirror",
+        "抢救仓库",
+        "私有归档"
       ]
     }
   ]

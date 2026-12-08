@@ -109,11 +109,22 @@ jobs.
 
 Audit and remove dead demand **before** scaling self-hosted runners: retired workflows still targeting hosted runners, redundant `push` triggers already enforced by `strict: true` PR branch protection, duplicate reusable CI jobs re-run inside every release workflow, sequential targets that execute the same unit-test suite twice (for example, `make verify` and `make test` both running the full suite), and closed one-off incident tests that add runtime without protecting active contracts. Adding workers to a bloated CI hides contention instead of fixing it. Conversely, once per-run work is lean, measure **queue wait time against host idle capacity** — a single self-hosted runner on a mostly idle multi-core host still produces multi-PR head-of-line queues until scaled to match concurrent PR/main demand.
 
+Do not prune unit tests solely because recent CI history shows zero failures (survivor bias): high-value regression guards often pass 100% in CI because they catch defects locally before push or lock invariants earned from past outages. Cut CI cost and false reds in this order before deleting tests:
+
+1. **Gate dangling publish/deploy jobs first.** When a repository deploys locally or through another channel and leaves registry/deploy secrets unset, unconditional publish/deploy jobs fail every default-branch push. Gate them on explicit `workflow_dispatch` (or explicit release tags) while keeping registry/secret validation gates intact.
+2. **Remove test-framework and fixture overhead without deleting assertions.** Inspect real step logs for silent stalls and repeated work — for example, Playwright's default `gitCommitInfo` plugin runs `git fetch` on `persist-credentials: false` checkouts and can stall for minutes per browser step unless `captureGitInfo: { commit: false, diff: false }` is set; synthetic media/archive fixtures regenerated per test can be cached in-process by content SHA-256; independent serial test files can be run in isolated parallel workers bounded by host/cgroup capacity.
+3. **Add fail-closed path scoping and `concurrency` cancellation** so unrelated edits skip heavy suites and superseded PR runs cancel automatically.
+4. **Retire unwired or "brittle" test files only after reading the real code.** Verify test discovery and live-module references before deleting unwired files; an unwired suite covering an active module is a wiring gap, not dead weight. Likewise, before rewriting or deleting tests flagged by static scans as brittle source/documentation literal-grep checks, read the actual test code to confirm whether file reads target repository source/docs or temporary fixture JSON/snapshot/compiled-harness files.
+
 For each expensive job, name the behavior it protects and the inputs that can
 change it. Use actual historical diffs for both directions: unrelated business
 prose should avoid application builds; application, dependency, CI, test and
 runtime/prompt changes should retain the appropriate checks. Markdown can be an
 executable prompt or application input; file extension alone is not a safe rule.
+When exempting documentation edits from application builds, enumerate verified
+human-documentation directory allowlists and keep feature/spec input trees,
+non-Markdown assets (`.json`, `.mdx`, `.sh`), and documentation-SSOT checks
+fail-closed.
 
 Prefer a repository-owned change selector with a conservative full-check outcome
 for unknown paths, missing/truncated diff information or unsupported events.
@@ -267,11 +278,11 @@ authorization boundary, not merely an unmatched label or another repository's ru
 For an agent-owned change, the executing agent reads the exact checks before
 declaring delivery. It resolves authorized defects or reports a concrete blocker
 with the next executor and recovery condition. Do not hand the user dozens of raw
-failure emails as the work queue. For a zero-step spending-limit or billing block
-before an authorized bypass merge, follow
-[pre-merge local CI equivalence](workflow_operations.md#pre-merge-local-ci-equivalence-for-zero-step-budget-blocks);
-preserve the distinction between local evidence and GitHub's observed status, and
-follow the repository's existing merge and reporting contract.
+failure emails as the work queue. For a zero-step spending-limit/billing block or
+repo-wide zero-job `startup_failure` before an authorized bypass or policy-permitted
+merge, follow
+[pre-merge local CI equivalence](workflow_operations.md#pre-merge-local-ci-equivalence-for-zero-step-budget-blocks)
+under the repository's existing merge and reporting contract.
 
 Before reducing notification delivery, verify how failure handling remains
 available: the active task's executor, an existing maintenance process or an

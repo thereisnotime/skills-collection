@@ -12047,8 +12047,8 @@
       "description": "\"Multi-perspective academic paper review with dynamic reviewer personas. Runs a 5-seat, role-separated review panel (Journal-Fit Reviewer + 3 peer-review roles + Devil's Advocate) with field-specific ",
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/SKILL.md",
       "remote_path": "academic-paper-reviewer/SKILL.md",
-      "lines": 565,
-      "words": 7581,
+      "lines": 574,
+      "words": 8125,
       "code_blocks": 4,
       "languages": []
     },
@@ -12491,8 +12491,8 @@
       "description": "\"Grades evidence, detects predatory publications, and fact-checks claims entering the research pipeline\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/source_verification_agent.md",
       "remote_path": "deep-research/agents/source_verification_agent.md",
-      "lines": 301,
-      "words": 2826,
+      "lines": 309,
+      "words": 3092,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -22300,6 +22300,16 @@
       "languages": []
     },
     {
+      "name": "programmable-flow-protection",
+      "description": "Write, verify, test, debug, review, or deploy Cloudflare Programmable Flow Protection (PFP) programs, C compiled to eBPF that passes or drops UDP packets for Magic Transit. Use for `cf_ebpf_main`, pfp",
+      "path": "cloudflare--skills/skills/programmable-flow-protection/SKILL.md",
+      "remote_path": "skills/programmable-flow-protection/SKILL.md",
+      "lines": 47,
+      "words": 782,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
       "name": "cloudflare-app-bootstrap",
       "description": "Get a Cloudflare Workers app to a working local request by connecting its bindings, secrets, and initial data, then verifying real application behavior. Use for app setup or onboarding after the proje",
       "path": "cloudflare--skills/skills/cloudflare-app-bootstrap/SKILL.md",
@@ -22523,8 +22533,8 @@
       "description": "Discover and choose Cloudflare products for apps, APIs, AI agents, storage, networking, and security. Use for architecture and product selection, including when the user describes a need without namin",
       "path": "cloudflare--skills/skills/cloudflare/SKILL.md",
       "remote_path": "skills/cloudflare/SKILL.md",
-      "lines": 177,
-      "words": 4018,
+      "lines": 178,
+      "words": 4055,
       "code_blocks": 0,
       "languages": []
     },
@@ -23468,8 +23478,8 @@
       "description": "Guidelines for upgrading Expo SDK versions and fixing dependency issues",
       "path": "expo--skills/plugins/expo/skills/expo-upgrade/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-upgrade/SKILL.md",
-      "lines": 146,
-      "words": 1127,
+      "lines": 149,
+      "words": 1179,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25547,11 +25557,11 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an Express, Fastify, Hono or Koa app on Netlif",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
       "path": "netlify--context-and-tools/codex/skills/netlify-server/SKILL.md",
       "remote_path": "codex/skills/netlify-server/SKILL.md",
-      "lines": 365,
-      "words": 2724,
+      "lines": 384,
+      "words": 3058,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -25784,11 +25794,11 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an Express, Fastify, Hono or Koa app on Netlif",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
       "path": "netlify--context-and-tools/skills/netlify-server/SKILL.md",
       "remote_path": "skills/netlify-server/SKILL.md",
-      "lines": 365,
-      "words": 2724,
+      "lines": 384,
+      "words": 3058,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -26011,11 +26021,11 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an Express, Fastify, Hono or Koa app on Netlif",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-server/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-server/SKILL.md",
-      "lines": 365,
-      "words": 2724,
+      "lines": 384,
+      "words": 3058,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -28609,8 +28619,8 @@
       "description": "Produces a tailored Sanity Studio upgrade plan by inspecting the repository's installed versions, config, and source, then reporting only the breaking changes that actually apply. Covers Studio v3 and",
       "path": "sanity-io--agent-toolkit/skills/sanity-studio-upgrade/SKILL.md",
       "remote_path": "skills/sanity-studio-upgrade/SKILL.md",
-      "lines": 184,
-      "words": 3244,
+      "lines": 188,
+      "words": 3301,
       "code_blocks": 0,
       "languages": []
     },
@@ -28678,6 +28688,18 @@
       "words": 234,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "sanity-studio-v7-migration",
+      "description": "Migrates a Sanity Studio from v6 to v7 by running the official `studio-v7` codemod, then working through every step it leaves for a person (removed exports still in use, config changes it couldn't mak",
+      "path": "sanity-io--agent-toolkit/skills/sanity-studio-v7-migration/SKILL.md",
+      "remote_path": "skills/sanity-studio-v7-migration/SKILL.md",
+      "lines": 121,
+      "words": 2232,
+      "code_blocks": 1,
+      "languages": [
+        "sh"
+      ]
     },
     {
       "name": "sanity-best-practices",
@@ -29223,8 +29245,8 @@
       "description": ">",
       "path": "stripe--ai/skills/stripe-projects/SKILL.md",
       "remote_path": "skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29345,8 +29367,8 @@
       "description": ">",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29467,8 +29489,8 @@
       "description": ">",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29589,8 +29611,8 @@
       "description": ">",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29711,8 +29733,8 @@
       "description": ">",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29833,8 +29855,8 @@
       "description": ">",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -29965,8 +29987,8 @@
       "description": ">",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 58,
-      "words": 442,
+      "lines": 76,
+      "words": 723,
       "code_blocks": 0,
       "languages": []
     },
@@ -148488,13 +148510,25 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 780,
-      "words": 8039,
+      "lines": 786,
+      "words": 8085,
       "code_blocks": 7,
       "languages": [
         "bash",
         "html",
         "text"
+      ]
+    },
+    {
+      "name": "github-repo-rescue",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/github-repo-rescue/SKILL.md",
+      "remote_path": "github-repo-rescue/SKILL.md",
+      "lines": 262,
+      "words": 1516,
+      "code_blocks": 14,
+      "languages": [
+        "bash"
       ]
     },
     {
@@ -148515,8 +148549,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 797,
-      "words": 6111,
+      "lines": 800,
+      "words": 6135,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148576,7 +148610,7 @@
       "path": "daymade--claude-code-skills/qa-expert/SKILL.md",
       "remote_path": "qa-expert/SKILL.md",
       "lines": 215,
-      "words": 1132,
+      "words": 1138,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148736,8 +148770,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
-      "lines": 64,
-      "words": 569,
+      "lines": 67,
+      "words": 605,
       "code_blocks": 0,
       "languages": []
     },
@@ -149039,8 +149073,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 259,
-      "words": 1949,
+      "lines": 266,
+      "words": 1992,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -149161,8 +149195,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-load-doctor/SKILL.md",
       "remote_path": "daymade-macos/macos-load-doctor/SKILL.md",
-      "lines": 270,
-      "words": 2150,
+      "lines": 273,
+      "words": 2172,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -149173,8 +149207,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 345,
-      "words": 5684,
+      "lines": 347,
+      "words": 5766,
       "code_blocks": 0,
       "languages": []
     },
@@ -149195,8 +149229,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-permissions/SKILL.md",
       "remote_path": "daymade-macos/macos-permissions/SKILL.md",
-      "lines": 143,
-      "words": 1579,
+      "lines": 144,
+      "words": 1630,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -149215,6 +149249,28 @@
         "swift",
         "typescript",
         "yaml"
+      ]
+    },
+    {
+      "name": "macos-troubleshooting",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/daymade-macos/macos-troubleshooting/SKILL.md",
+      "remote_path": "daymade-macos/macos-troubleshooting/SKILL.md",
+      "lines": 97,
+      "words": 1218,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "macos-remote-ime-guard",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/daymade-macos/macos-remote-ime-guard/SKILL.md",
+      "remote_path": "daymade-macos/macos-remote-ime-guard/SKILL.md",
+      "lines": 202,
+      "words": 1612,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
       ]
     },
     {
@@ -149541,8 +149597,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-audio/asr-transcribe-to-text/SKILL.md",
       "remote_path": "daymade-audio/asr-transcribe-to-text/SKILL.md",
-      "lines": 1085,
-      "words": 8135,
+      "lines": 1087,
+      "words": 8167,
       "code_blocks": 42,
       "languages": [
         "bash",
@@ -149575,7 +149631,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/asr-transcribe-to-text/references/execution_location_and_comparison.md",
       "remote_path": "daymade-audio/asr-transcribe-to-text/references/execution_location_and_comparison.md",
       "lines": 170,
-      "words": 1367,
+      "words": 1356,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -149865,11 +149921,11 @@
     },
     {
       "name": "agent-message-protocol-and-discovery",
-      "description": "Transport-neutral addressing (with >=8-hex prefix expansion), Claude UDS, Codex live/queued, Antigravity discovery/inbox/hook, one-command reply, kqueue wait, unified inbox, message envelopes, and rec",
+      "description": "Transport-neutral addressing (with >=8-hex prefix expansion), Claude UDS, Codex live/queued, Antigravity discovery/inbox/hook, DSH durable inbox, one-command reply, kqueue wait, unified inbox, message",
       "path": "daymade--claude-code-skills/agent-message/references/protocol-and-discovery.md",
       "remote_path": "agent-message/references/protocol-and-discovery.md",
-      "lines": 427,
-      "words": 2363,
+      "lines": 453,
+      "words": 2509,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -149895,9 +149951,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 637,
-      "words": 2160,
-      "code_blocks": 18,
+      "lines": 654,
+      "words": 2221,
+      "code_blocks": 19,
       "languages": [
         "bash",
         "javascript"
@@ -150624,8 +150680,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/ci-demand-and-notifications.md",
       "remote_path": "github-ops/references/ci-demand-and-notifications.md",
-      "lines": 313,
-      "words": 2829,
+      "lines": 324,
+      "words": 3108,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150636,8 +150692,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/multi_account_repository_sync.md",
       "remote_path": "github-ops/references/multi_account_repository_sync.md",
-      "lines": 191,
-      "words": 1346,
+      "lines": 199,
+      "words": 1427,
       "code_blocks": 6,
       "languages": [
         "bash",
