@@ -1,6 +1,6 @@
 # Enterprise Setup Guide
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.200.0 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.211.2 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Quick setup guide for enabling Loki Mode enterprise features. All features are opt-in -- set the relevant environment variables to activate.
 
@@ -13,10 +13,29 @@ The fastest way to get enterprise features running:
 loki dashboard
 
 # 2. Verify it is running
-curl http://localhost:57374/api/status
+curl http://127.0.0.1:47821/health
 ```
 
-That is all you need. Audit logging is enabled by default. The API serves on port 57374.
+That is all you need. The Control Plane serves its UI and the `/v1` API on 127.0.0.1:47821 (`loki control status` prints the real URL);
+with `LOKI_CONTROL_TOKEN` set, `/v1` requests need `Authorization: Bearer <token>`. The classic API on port 57374 was removed (#677).
+
+## Installing inside your network
+
+To run one Control Plane for an organisation inside your own network or an
+air-gapped site, use the install profiles in the Helm chart
+(`deploy/helm/autonomi/values-enterprise.yaml`, then `values-airgap.yaml`) or
+the compose override (`deploy/docker-compose/docker-compose.enterprise.yml`).
+The Helm profiles turn persistence on, take the owner token from an existing
+Kubernetes Secret, run one replica (the store is single-writer SQLite), add a
+NetworkPolicy and a read-only root filesystem, and document a consistent backup
+and a restore. The compose override keeps the store on a named volume, adds a
+read-only root filesystem and drops privileges, and documents the same backup
+and restore; it takes the token from `.env` and adds no network policy. Version 1 bound:
+one SQLite Control Plane per organisation. Not built: a server database, high
+availability, OIDC sign-in, SCIM. The profiles were rendered and linted, not
+installed on a real cluster. Details:
+[deploy/helm/README.md](https://github.com/asklokesh/loki-mode/blob/main/deploy/helm/README.md)
+and [docs/air-gapped.md](https://github.com/asklokesh/loki-mode/blob/main/docs/air-gapped.md).
 
 ## Feature Activation Checklist
 
@@ -37,7 +56,7 @@ export LOKI_SERVICE_NAME="loki-mode-prod"
 **Verify:**
 ```bash
 # Check OTEL is active
-curl http://localhost:57374/api/status | python3 -c "import sys,json; print(json.load(sys.stdin))"
+curl http://127.0.0.1:47821/health | python3 -c "import sys,json; print(json.load(sys.stdin))"
 ```
 
 ### Policy Engine
@@ -51,12 +70,6 @@ policies:
       rule: "file_path must start with project_dir"
       action: deny
 
-  resource:
-    - name: token-budget
-      max_tokens: 1000000
-      alerts: [50, 80, 95]
-      on_exceed: require_approval
-
   data:
     - name: secret-scan
       type: secret_detection
@@ -67,12 +80,8 @@ No env var needed -- the engine auto-detects the policy file.
 
 **Verify:**
 ```bash
-# Check policies are loaded
-node -e "
-  const p = require('./src/policies');
-  p.init('.');
-  console.log('Policies loaded:', p.hasPolicies());
-"
+# Print the decision the policy engine makes for an action (pr, deploy, merge, ...)
+loki policy check pr
 ```
 
 ### Audit Logging
@@ -92,25 +101,30 @@ export LOKI_AUDIT_MAX_FILES="10"
 
 **Verify:**
 ```bash
-# Check audit is enabled
-curl http://localhost:57374/api/audit?limit=5
+# Recent actions recorded by the Control Plane: dashboard actions (start, stop, retry, resume, settings, workspace, merge, checkpoints),
+# answers given with an API token, and every tenancy command that changes the store (organisations, teams, users, members, tokens);
+# the full list of kinds is in Enterprise-Features, Tracked Actions
+curl "http://127.0.0.1:47821/v1/audit?limit=5"
 
-# Verify chain integrity
-curl http://localhost:57374/api/audit/verify
+# There is no HTTP route that verifies the hash chain: that chain is written only on the legacy engine route
 ```
 
 ### Authentication
 
 ```bash
-# Enable token auth
-export LOKI_ENTERPRISE_AUTH=true
+# The owner token: every /v1 request needs it; required for a non-loopback bind
+export LOKI_CONTROL_TOKEN="$(openssl rand -hex 32)"
 
-# Create an admin API key (first time only)
-curl -X POST http://localhost:57374/api/keys \
-  -H "Content-Type: application/json" \
-  -d '{"name": "admin", "role": "admin"}'
-# Save the returned token
+# Optional, off by default: organisations, roles and scoped API tokens in the Control Plane store
+export LOKI_TENANCY=1
+loki enterprise org create acme && loki enterprise org repos acme --add acme/api
+loki enterprise user create alice && loki enterprise member add acme alice --role member
+loki enterprise token create alice-laptop --org acme --user alice   # printed once
 ```
+
+In this release runs reach the store only through the owner token: the shipper on each machine that runs Loki uses `LOKI_CONTROL_TOKEN`;
+scoped tokens read their organisation's runs and answer its blocked runs, and per-organisation runner tokens are not built yet.
+See [docs/authentication.md](https://github.com/asklokesh/loki-mode/blob/main/docs/authentication.md). OIDC login and SCIM are not implemented.
 
 ### TLS
 
@@ -125,21 +139,21 @@ export LOKI_TLS_KEY="/path/to/key.pem"
 export LOKI_JIRA_URL="https://company.atlassian.net"
 export LOKI_JIRA_EMAIL="user@company.com"
 export LOKI_JIRA_TOKEN="your-api-token"
-export LOKI_JIRA_EPIC_KEY="PROJ-1"   # optional
+export LOKI_JIRA_DONE_TRANSITION="31"   # optional: transition id for a finished run (also STARTED, BLOCKED)
 ```
 
-The sync subscriber (`src/integrations/sync-subscriber.js`) pushes Loki status
-to Jira. It does not pull changes back from Jira.
+Write-back (`loki-ts/src/integrations/writeback.ts`) comments the run's outcome on
+the issue the run came from and, when a transition id is set, moves it. It does not
+pull changes back from Jira.
 
 ### Linear Integration
 
 ```bash
 export LOKI_LINEAR_TOKEN="lin_api_your_key"
-export LOKI_LINEAR_TEAM_ID="your-team-id"
-export LOKI_LINEAR_PROJECT_ID="your-project-id"   # optional
+export LOKI_LINEAR_DONE_STATE="state-id"   # optional: workflow state id for a finished run (also STARTED, BLOCKED)
 ```
 
-Like Jira, Linear sync is one-way (Loki status pushed to Linear).
+Like Jira, Linear write-back is one-way (the outcome is pushed to Linear).
 
 ### GitHub Integration
 
@@ -183,7 +197,8 @@ curl -X POST "$LOKI_TEAMS_WEBHOOK_URL" \
 |----------|---------|-------------|
 | `LOKI_OTEL_ENDPOINT` | -- | OTLP/HTTP endpoint |
 | `LOKI_SERVICE_NAME` | `loki-mode` | OTEL service name |
-| `LOKI_ENTERPRISE_AUTH` | -- | Enable token auth |
+| `LOKI_CONTROL_TOKEN` | -- | Owner bearer token for the Control Plane `/v1` API |
+| `LOKI_TENANCY` | -- | `1` turns on organisations, roles and scoped API tokens (off by default) |
 | `LOKI_TLS_CERT` | -- | TLS certificate path |
 | `LOKI_TLS_KEY` | -- | TLS key path |
 | `LOKI_DASHBOARD_CORS` | localhost | Allowed CORS origins (comma-separated) |
@@ -203,11 +218,8 @@ curl -X POST "$LOKI_TEAMS_WEBHOOK_URL" \
 
 ### OIDC
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_OIDC_ISSUER` | -- | OIDC issuer URL |
-| `LOKI_OIDC_CLIENT_ID` | -- | OIDC client ID |
-| `LOKI_OIDC_AUDIENCE` | client ID | Expected token audience |
+OIDC login is not implemented (it was part of the removed classic dashboard server). `LOKI_OIDC_ISSUER` and `LOKI_OIDC_CLIENT_ID` enable no
+login; on a Control Plane without `LOKI_CONTROL_TOKEN` they only make the legacy `/api/*` routes refuse every request.
 
 ### Integrations
 
@@ -240,12 +252,7 @@ pip install loki-mode-sdk
 npm install loki-mode-sdk
 ```
 
-See [SDK Guide](../docs/enterprise/sdk-guide.md) for usage examples.
-
 ## Next Steps
 
-- [Architecture Overview](../docs/enterprise/architecture.md) -- Understand how components connect
-- [Security Documentation](../docs/enterprise/security.md) -- Configure auth, TLS, and audit
-- [Integration Cookbook](../docs/enterprise/integration-cookbook.md) -- Connect to Jira, Linear, Slack, Teams
-- [Performance Tuning](../docs/enterprise/performance.md) -- Optimize for production workloads
+- [Authentication](../docs/authentication.md) and [Authorization](../docs/authorization.md) -- Tokens, roles and scopes
 - [Upgrading](../UPGRADING.md) -- Upgrade to the current version

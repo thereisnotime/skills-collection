@@ -95,8 +95,8 @@ RUN npm install -g opencode-ai --ignore-scripts 2>/dev/null || \
 FROM debian:bookworm-slim AS runtime
 
 LABEL maintainer="Lokesh Mure"
-LABEL version="11.200.0"
-LABEL org.opencontainers.image.version="11.200.0"
+LABEL version="11.211.2"
+LABEL org.opencontainers.image.version="11.211.2"
 LABEL description="Security-hardened sandbox for Loki Mode by Autonomi"
 LABEL url="https://www.autonomi.dev/"
 LABEL org.opencontainers.image.source="https://github.com/asklokesh/loki-mode"
@@ -235,12 +235,12 @@ COPY --chown=loki:loki loki-ts/data/ ./loki-ts/data/
 # Copy docs
 COPY --chown=loki:loki docs/ ./docs/
 
-# Install dashboard and MCP server Python dependencies.
+# Install the MCP server Python dependencies (the dashboard is the Control
+# Plane, a bun server; dashboard/ holds only stdlib library modules).
 # mcp/requirements.txt is installed here so the MCP SDK is present in the image:
 # Glama's clean-room introspection builds this image and launches the server, and
 # a baked-in SDK lets `loki mcp` serve tools without a first-run bootstrap.
 RUN pip3 install --no-cache-dir --break-system-packages \
-    -r dashboard/requirements.txt \
     -r mcp/requirements.txt
 
 # Make scripts executable
@@ -286,9 +286,11 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 # Security: Switch to non-root user
 USER loki
 
-# Expose port for unified dashboard/API server
+# Expose the Control Plane (dashboard and API) port. With LOKI_DASHBOARD=true it
+# binds 0.0.0.0 in the container, always behind a token (LOKI_IN_CONTAINER below).
 # Security: Ports > 1024 don't require root
-EXPOSE 57374
+EXPOSE 47821
+ENV LOKI_IN_CONTAINER=1
 
 # Security: Set restrictive umask
 # New files will be created with 644 (files) and 755 (directories)

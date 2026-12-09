@@ -134,7 +134,10 @@ CWD="${CWD:-${LOKI_TARGET_DIR:-$PWD}}"
 # separate container or microVM with no host Docker socket, restricted
 # credentials, and network policy. This parser only inspects text.
 if "$HOST_GUARD"; then
-    HOST_GUARD_REASON=$(_LOKI_GUARD_COMMAND="$COMMAND" _LOKI_GUARD_INPUT="$INPUT" python3 - <<'PY'
+    # The Python runs from a function, not a heredoc inside $( ): bash 3.2 (/bin/bash on macOS) scans a $( )
+    # body for its closing paren without reading the heredoc, so a quote in the Python broke the whole file.
+    _host_guard_classify() {
+        python3 - <<'PY'
 import os
 import re
 import shlex
@@ -457,7 +460,8 @@ if reason == STASH_REASON:
 elif reason:
     print("LOKI_HOST_GUARD: refusing " + reason + ". Use the platform sandbox and lifecycle APIs instead.")
 PY
-    )
+    }
+    HOST_GUARD_REASON=$(_LOKI_GUARD_COMMAND="$COMMAND" _LOKI_GUARD_INPUT="$INPUT" _host_guard_classify)
     if [ -n "$HOST_GUARD_REASON" ]; then
         deny "$HOST_GUARD_REASON"
     fi
@@ -554,6 +558,7 @@ BLOCKED_PATTERNS=(
     "rm .*\.loki/session\.lock"
     "> \.loki/council/"
     "> \.loki/config\.yaml"
+    # Policy self-protection (approving a decision, changing .loki/policy or .loki/policies.*) is _policy_guard below.
     # Fork bomb patterns
     ":\(\)\{.*\|.*&"
     ":\(\) *\{.*\|.*&"
@@ -1309,7 +1314,7 @@ _segment_rm_hits_temp_root() {
     [[ "$seg" == *'`'* ]] && seg="${seg//\`/ \$( }"
     seg="${seg//[()\`]/ }"
     read -r -a words <<< "$seg"
-    for tok in "${words[@]}"; do
+    for tok in ${words[@]+"${words[@]}"}; do
         if ! $seen_rm; then
             _is_rm_token "$tok" && seen_rm=true
             continue
@@ -1321,7 +1326,7 @@ _segment_rm_hits_temp_root() {
     done
     $seen_rm && $recursive || return 1
     seen_rm=false
-    for tok in "${words[@]}"; do
+    for tok in ${words[@]+"${words[@]}"}; do
         if ! $seen_rm; then
             _is_rm_token "$tok" && seen_rm=true
             continue
@@ -1343,7 +1348,8 @@ case "$_RM_BUDGET" in ""|*[!0-9]*) _RM_BUDGET=20 ;; esac
 # P12-26g-d: inspect only real command words. Quoted data of a final-in-pipeline
 # printf/echo/cat (and a cat heredoc body) is masked; any construct that can run
 # data as code (eval, shells, $( ), backticks, pipes into them) disables masking.
-_INSPECT=$(_LOKI_MASK_CMD="$COMMAND" python3 - <<'PY'
+_inspect_mask() { # a function, not a heredoc inside $( ): see _host_guard_classify (bash 3.2)
+    python3 - <<'PY'
 import os
 import re
 import sys
@@ -1465,7 +1471,8 @@ while i < n:
 end_unit(n, False)
 emit("".join(out))
 PY
-) || _INSPECT="$COMMAND"
+}
+_INSPECT=$(_LOKI_MASK_CMD="$COMMAND" _inspect_mask) || _INSPECT="$COMMAND"
 [ -n "$_INSPECT" ] || _INSPECT="$COMMAND"
 _flat_for_temp_root=$(printf '%s' "$_INSPECT" | sed -E 's/[0-9]*>&[0-9]+//g' | tr ';&|\r' '\n')
 while IFS= read -r _seg; do
@@ -1473,6 +1480,49 @@ while IFS= read -r _seg; do
         deny "Blocked: recursive delete of a temp root or a bare glob under it"
     fi
 done <<< "$_flat_for_temp_root"
+
+# Policy self-protection (lane A2): a build session may READ .loki/policy and .loki/policies.* (it follows the
+# policy, nothing there is secret) and may MENTION them or the approve command, but may not change them or
+# approve a decision. Per segment (split on ; & | newline CR, after dropping N>&M and >/dev/null redirects), a
+# segment that names the path or the approve command (loki policy approve, quoted words allowed; check.js with
+# --approve as its first argument) must be a plain read: a reader tool, read-only git (diff, log, show, status,
+# blame, never with --output or --ext-diff) or git commit (a message that mentions them), with no redirect,
+# substitution or grouping. Anything else is refused (fail closed), with what matched in the reason. The readers
+# have no option that writes a file or runs a command: rg (--pre runs a command), less (! shell escape, -o log
+# file), file (-C writes a magic file) and diff are left out. Not a security boundary: a session that sets out to
+# defeat it can (it runs as the same OS user and can read the signing key); see `loki policy help`.
+_POLICY_PATH='\.loki/polic(y|ies)'
+_POLICY_APPROVE="loki[[:space:]]+[\"']?policy[\"']?[[:space:]]+[\"']?approve|check\\.js[\"']?[[:space:]]+[\"']?--approve"
+_POLICY_READER='^[[:space:]]*(cat|ls|head|tail|wc|grep|egrep|fgrep|jq|stat|cmp|shasum|sha256sum)([[:space:]]|$)'
+_POLICY_GIT_READ='^[[:space:]]*git[[:space:]]+(diff|log|show|status|blame|commit)([[:space:]]|$)'
+_policy_segment_reads() { # $1: one segment; 0 when it can only read (or commit a message)
+    local seg="$1"
+    [[ "$seg" =~ $_POLICY_READER ]] || [[ "$seg" =~ $_POLICY_GIT_READ ]] || return 1
+    case "$seg" in *'>'*|*'<'*|*'('*|*')'*|*'`'*|*'$'*|*--output*|*--ext-diff*) return 1 ;; esac
+    return 0
+}
+_policy_guard() { # 0 with _POLICY_WHY set when a segment would approve or change the policy files
+    local flat seg m
+    flat=$(printf '%s' "$COMMAND" | sed -E 's/[0-9]*>&[0-9]+//g; s/[0-9]*>>?[[:space:]]*\/dev\/null//g' | tr ';&|\r' '\n')
+    while IFS= read -r seg; do
+        m=$(printf '%s' "$seg" | grep -oE "$_POLICY_APPROVE" | head -n 1)
+        if [ -n "$m" ]; then
+            _policy_segment_reads "$seg" && continue
+            _POLICY_WHY="a build session must not approve a policy decision (matched '$m' in a command that is not a plain read: ${seg:0:160})"
+            return 0
+        fi
+        m=$(printf '%s' "$seg" | grep -oE "$_POLICY_PATH" | head -n 1)
+        if [ -n "$m" ]; then
+            _policy_segment_reads "$seg" && continue
+            _POLICY_WHY="a build session may read .loki/policy and .loki/policies.* but not change them (matched '$m' in a command that is not a plain read: ${seg:0:160})"
+            return 0
+        fi
+    done <<< "$flat"
+    return 1
+}
+if _policy_guard; then
+    deny "Blocked: $_POLICY_WHY"
+fi
 
 # Check for blocked patterns
 for pattern in "${BLOCKED_PATTERNS[@]}"; do

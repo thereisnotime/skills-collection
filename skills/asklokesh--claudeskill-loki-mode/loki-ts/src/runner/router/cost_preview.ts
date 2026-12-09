@@ -131,19 +131,26 @@ export function estimateFromHistory(shape: string | null, key: string, cacheRoot
 const median = (v: number[]): number => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2; };
 const fmtUsd = (v: number): string => (v < 0.005 ? "<$0.01" : `$${v.toFixed(2)}`);
 const minOf = (s: number): number => Math.max(1, Math.round(s / 60));
-const timeClause = (mid: number, lo: number, hi: number): string => `about ${minOf(mid)} min (range ${minOf(lo)}-${minOf(hi)} min)`;
+/** #760 (a): a range whose high end is more than WIDE_RANGE times its low end tells the reader nothing ("range 1-999 min"): the range is dropped and the
+ *  line says it is too wide; the median stays. Minutes only: a wide dollar range still says how far a run can cost (the cap warning reads its high end). */
+export const WIDE_RANGE = 10;
+const tooWide = (lo: number, hi: number, floor: number): boolean => hi > WIDE_RANGE * Math.max(lo, floor);
+const timeClause = (mid: number, lo: number, hi: number): string => tooWide(minOf(lo), minOf(hi), 1) ? `about ${minOf(mid)} min (range too wide to quote)` : `about ${minOf(mid)} min (range ${minOf(lo)}-${minOf(hi)} min)`;
+
 
 export function startText(r: EstimateResult, capUsd = 0): string {
   const base = startBase(r), high = r.ok ? r.est.usd[1] : r.thin ? r.thin.usd[1] : r.other ? undefined : r.prior?.usd[1]; // RM9: a range warns only when it comes from matching rows
   return capUsd > 0 && high !== undefined && high > capUsd ? `${base}; WARNING estimate high $${high.toFixed(2)} exceeds cap $${capUsd.toFixed(2)}` : base;
 }
 
-const bandTime = (b: PipelineBand): string => (b.wall_s ? `${minOf(b.wall_s[0])}-${minOf(b.wall_s[1])} min` : "time NOT RECORDED");
+/** Why the benchmark prior was quoted, short enough for a header line (PR-BASE: at most 130 characters): the count of this shape's finished runs, or the reason as is. */
+const priorWhy = (reason: string): string => { const m = /^(\d+) finished runs? for shape .+, need (\d+)$/.exec(reason); return m ? `${m[1]} of ${m[2]} runs of this shape here` : reason === "no project shape recorded for this repo" ? "no project shape here" : reason; };
+const bandTime = (b: PipelineBand): string => (b.wall_s ? (tooWide(minOf(b.wall_s[0]), minOf(b.wall_s[1]), 1) ? "minutes range too wide to quote" : `${minOf(b.wall_s[0])}-${minOf(b.wall_s[1])} min`) : "time NOT RECORDED");
 
 function startBase(r: EstimateResult): string {
   if (!r.ok && r.thin) { const b = r.thin; return `estimate: no median yet, ${b.matched} of ${MIN_RUNS} finished runs of this pipeline (${b.pipeline}): ${fmtUsd(b.usd[0])}-${fmtUsd(b.usd[1])}, ${bandTime(b)}`; }
   if (!r.ok && r.other) { const b = r.other; return `estimate: NOT AVAILABLE for this pipeline (${b.pipeline}): 0 of ${MIN_RUNS} finished runs; ${b.runs} earlier run${b.runs === 1 ? "" : "s"} of shape ${b.shape} ran other steps and cost ${fmtUsd(b.usd[0])}-${fmtUsd(b.usd[1])}, ${bandTime(b)}`; }
-  if (!r.ok && r.prior) { const p = r.prior; return `estimate: about ${fmtUsd(p.usd_mid)} (range ${fmtUsd(p.usd[0])}-${fmtUsd(p.usd[1])}), ${timeClause(p.wall_mid_s, p.wall_s[0], p.wall_s[1])}, first run in this repo (benchmark prior, ${p.tier})`; }
+  if (!r.ok && r.prior) { const p = r.prior; return `estimate: about ${fmtUsd(p.usd_mid)} (range ${fmtUsd(p.usd[0])}-${fmtUsd(p.usd[1])}), ${timeClause(p.wall_mid_s, p.wall_s[0], p.wall_s[1])}, prior (${p.tier}): ${priorWhy(r.reason)}`; } // #694: a prior says it is one and what history it found, never "first run in this repo"
   if (!r.ok) return `estimate: NOT AVAILABLE (${r.reason})`;
   const { est: e } = r, mid = e.usd_mid ?? (e.usd[0] + e.usd[1]) / 2;
   const time = e.wall_s ? timeClause(e.wall_mid_s ?? (e.wall_s[0] + e.wall_s[1]) / 2, e.wall_s[0], e.wall_s[1]) : "time NOT RECORDED";
@@ -261,22 +268,38 @@ function sizeOfRun(eventsPath: string): string | undefined {
   return undefined;
 }
 
-/** The second quote, printed once the run has sized its task: drawn from finished runs of that size in this repository, or an honest statement that there are none. "" when no finished run is on record. */
-export function sizedText(rows: readonly SizedRow[], size: string): string {
+/** #694: a run prints ONE estimate. With no finished run on record here the start line quotes it (history or the benchmark prior, and says which);
+ *  with finished runs on record the start line holds it back and the run quotes once it has sized its task (sizedText). LOKI_COST_CONFIRM=1 keeps
+ *  the start-line quote, since its question needs a number before any spend. */
+export const quoteAfterSizing = (env: Env, runsDir: string): boolean => previewOn(env) && env["LOKI_COST_CONFIRM"] !== "1" && rowsFromReceipts(runsDir).length > 0;
+
+/** The one estimate of a run whose repository has finished runs, printed once the run has sized its task: from the finished runs of that size when
+ *  there are MIN_RUNS of them (median and range), else the quote carried from the start (history or the benchmark prior, and it says which) with
+ *  the count of finished runs of that size. "" when no finished run is on record (the start line quoted then). */
+export function sizedText(rows: readonly SizedRow[], size: string, carried?: EstimateResult, capUsd = 0): string {
   const same = rows.filter((r) => r.size === size);
   if (same.length >= MIN_RUNS) {
-    const usd = same.map((r) => r.usd);
-    return `sized ${size}: about ${fmtUsd(median(usd))} (range ${fmtUsd(Math.min(...usd))}-${fmtUsd(Math.max(...usd))}), about ${minOf(median(same.map((r) => r.wallS)))} min, from ${same.length} finished ${size} runs in this repository`;
+    const usd = same.map((r) => r.usd), wall = same.map((r) => r.wallS), high = Math.max(...usd);
+    const base = `estimate: about ${fmtUsd(median(usd))} (range ${fmtUsd(Math.min(...usd))}-${fmtUsd(high)}), ${timeClause(median(wall), Math.min(...wall), Math.max(...wall))}, from ${same.length} finished ${size} runs in this repository`;
+    return capUsd > 0 && high > capUsd ? `${base}; WARNING estimate high $${high.toFixed(2)} exceeds cap $${capUsd.toFixed(2)}` : base;
   }
   if (rows.length === 0) return "";
-  const big = rows.reduce((a, b) => (b.usd > a.usd ? b : a));
-  return `sized ${size}: no estimate yet (${same.length} finished ${size} run${same.length === 1 ? "" : "s"} here); the largest finished run in this repository cost ${fmtUsd(big.usd)} and took ${minOf(big.wallS)} min`;
+  const count = `${same.length} finished ${size} run${same.length === 1 ? "" : "s"} in this repository, ${MIN_RUNS} needed for a ${size} estimate`;
+  return `${startText(carried ?? { ok: false, reason: "no estimate carried from the run start" }, capUsd)}; ${count}`;
 }
 
-/** The line to print when a worker event is a `variant` carrying a size: once per run, only with the preview on and not under --json, and "" when there is nothing to say. */
-export function sizedQuoteLine(env: Env, json: boolean, alreadyPrinted: boolean, eventType: unknown, size: unknown, runsDir: string): string {
+/** #760 (e): a run that holds its quote back for sizing (quoteAfterSizing) and reaches its first stage after sizing with no sized variant event
+ *  prints the estimate carried from the start, so it never ends with no estimate at all. "" with the preview off, under --json, or with nothing carried. */
+export function carriedQuoteLine(env: Env, json: boolean, carriedRaw?: string, capUsd = 0): string {
+  if (!previewOn(env) || json || !carriedRaw) return "";
+  try { return `${startText(JSON.parse(carriedRaw) as EstimateResult, capUsd)}; the run did not size its task`; } catch { return ""; }
+}
+/** The line to print when a worker event is a `variant` carrying a size: once per run, only with the preview on and not under --json, and "" when there is nothing to say.
+ *  carriedRaw is the start estimate as encodeEstimate wrote it (LOKI_E10_COST_ESTIMATE); unreadable reads as no estimate. */
+export function sizedQuoteLine(env: Env, json: boolean, alreadyPrinted: boolean, eventType: unknown, size: unknown, runsDir: string, carriedRaw?: string, capUsd = 0): string {
   if (!previewOn(env) || json || alreadyPrinted || eventType !== "variant" || typeof size !== "string" || size === "") return "";
-  return sizedText(rowsFromReceipts(runsDir), size);
+  let carried: EstimateResult | undefined; try { if (carriedRaw) carried = JSON.parse(carriedRaw) as EstimateResult; } catch { /* no carried estimate */ }
+  return sizedText(rowsFromReceipts(runsDir), size, carried, capUsd);
 }
 
 export const ESTIMATE_HELP = `loki estimate - Show what a run is likely to cost
@@ -291,8 +314,9 @@ LOKI_COST_PIPELINE_KEY=0 goes back to counting every run of the shape. With no f
 (measured p10 / p50 / p90 of citable runs in benchmarks/h2h/results, files listed in
 PRIOR_SOURCES in runner/router/cost_preview.ts), or NOT AVAILABLE (reason) when the
 model has no benchmark row (for example an opencode model). LOKI_ROUTER=auto and
-"loki start --haiku" quote the haiku-flag band. LOKI_COST_PRIOR=0 drops the first-run
-prior. It never estimates from task text. "loki stats --outcomes" reports how accurate
+"loki start --haiku" quote the haiku-flag band; the line reads "prior (<config>)" and says what history it found. LOKI_COST_PRIOR=0 drops the
+prior. It never estimates from task text. A repository with finished runs gets its one start estimate after the run has
+sized the task, from the finished runs of that size (or this quote and their count when there are fewer than three). "loki stats --outcomes" reports how accurate
 the quote was over the last 50 sealed runs.
 
 Options:

@@ -125,6 +125,13 @@
 #       PARTIAL, mono3 changed PARTIAL, and the base budget unit (flaky-new-error, massive-new-error), the fl24 attribution unit (value, shape, names-file,
 #       names-symbol) and the fl24 targeted unit (othererr) read excused. Or attribute's absent-rerun path drops sameWay: the targeted unit's othererr reads 2:0.
 #  24g. (fl24) verify.ts attribute call: drop the depsAsIntake condition (rebuild dist); real vitest delpkg is delivered PARTIAL (p9, broken by the deleted package, has no parsed id and is suite-only).
+#  CF1. (#761) select.ts carriedChecks: return the empty result at once (the quick re-verify result replaces the complete one; rebuild dist): real vitest
+#       delpkg0 is delivered PARTIAL with no suite in the last verify, fixdel0 reads q_suite absent, and the carry unit fails.
+#  CF5. verify.ts: `independent_fail: independentFail` without `|| carry.indep.length > 0` (rebuild dist): real vitest delpkg0 reads q_indep False.
+#  CF4. verify.ts settle: compare the previous verify's checks with its carried entries (drop the `.filter((c) => !c.carried)`; rebuild dist): the stall
+#       rerun of the full suite stops firing: real vitest fixstuck ends with its suite only carried ("suite_last fail carried").
+#  CF2. verify.ts: build `pub` without `...carry.checks` (rebuild dist): real vitest delpkg0 is delivered PARTIAL and fixdel0 reads q_suite absent.
+#  CF3. select.ts carriedChecks: keep a check the quick verify reran to a pass (drop `ran.has(c.name) ||`): the carry unit fails.
 #  24e. repo_profile.ts sameUnattributableRed: drop the failing_shape comparison (the base-red-shape unit's new-failure case reads pre), or runOnce stops recording failing_shape (it reads noshape).
 #  24f. repo_profile.ts exogenousState: drop the `baseOnly.length` return (the exogenous-red unit's opencode cell reads FAILED).
 #  24g. repo_profile.ts attributedToChange: `!!a && a.names_changed` (the exogenous-red unit's compared cells read PARTIAL).
@@ -931,7 +938,9 @@ m3 same "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;'
 got 'fix_rounds 0' && got 'pre_red p1,p2' && got 'capped ' && got 'verdict PARTIAL' && grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$M3OUT" \
     && ok "mono3 same (COLLATERAL-BASELINE on): base-red page tests that import the named api.ts, unedited with their paired pages unchanged and equal to the intake baseline, are pre-existing at once: no fix round, no COLLATERAL_RED cap (rc $M3RC)" \
     || { bad "mono3 same: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
-m3 same0 "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;' LOKI_E10_COLLATERAL_BASELINE=0
+# 11.209.0 (LOKI_E10_COLLATERAL_RERUN) excuses a test this verify's own base rerun measured red, with no fix round. This leg exists to
+# cover the fix-round path, so it turns that rule off as well as the intake baseline (bisected 2026-12-09: the leg was stale, not the product).
+m3 same0 "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;' LOKI_E10_COLLATERAL_BASELINE=0 LOKI_E10_COLLATERAL_RERUN=0
 got 'fix_rounds 1' && got 'pre_red p1,p2' && got 'capped p1,p2' && got 'verdict PARTIAL' && grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$M3OUT" \
     && ok "mono3 same0 (LOKI_E10_COLLATERAL_BASELINE=0): the same tests feed one fix round, then are pre-existing; delivered PARTIAL naming them as capped (rc $M3RC)" \
     || { bad "mono3 same0: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
@@ -1708,6 +1717,24 @@ console.log(removeOwnWallFiles(w, "e10-x").join(","), ["a", "b", "tracked"].map(
 [ "$GONE" = "src/loki_wall_a.test.ts false,true,true true" ] && ok "run end removes only its own untracked, unedited Wall file" || bad "Wall cleanup gave: $GONE (want: src/loki_wall_a.test.ts false,true,true true)"
 
 }
+unit_carry() {
+# ---- CARRY-FAILURES (#761) unit: what a quick or stopped verify carries from the verify before it (e10ext/select.ts carriedChecks) ---------------------------
+# A check rerun to a pass is cleared; one rerun to a fail is this verify's own; a fail or not_run not rerun is carried with its ids, base-red status and
+# exogenous attribution; a not_run already present now is not doubled; the mark survives a second carry; LOKI_E10_CARRY_FAILURES=0 carries nothing.
+CU="$(cd "$ROOT/loki-ts" && bun -e '
+import { carriedChecks, CARRIED_FROM_COMPLETE } from "./src/e10ext/select.ts";
+const ck = (name, result, extra = {}) => ({ name, cmd: "x", result, duration_s: 1, ...extra });
+const prev = { verify_scope: "complete", checks: [ck("vitest:a.test.ts", "fail", { ids: ["a1"] }), ck("full suite: web", "fail", { ids: ["s1"] }), ck("vitest:b.test.ts", "fail", { ids: ["b1"] }), ck("vitest:old.test.ts", "fail", { ids: ["o1", "o2"] }), ck("full suite: api", "not_run", { reason: "r" }), ck("lint:ruff", "not_run"), ck("vitest:c.test.ts", "pass")],
+  pre_red_checks: ["vitest:old.test.ts"], pre_red: ["o1"], independent_reds: ["full suite: web", "vitest:a.test.ts", "vitest:old.test.ts"], exogenous_attribution: { "full suite: web": { state: "compared", fresh: 1 } } };
+const now = [ck("vitest:a.test.ts", "pass"), ck("vitest:b.test.ts", "fail"), ck("lint:ruff", "not_run")];
+const r = carriedChecks(prev, now), names = r.checks.map((c) => c.name).join(",");
+const again = carriedChecks({ verify_scope: "quick", checks: r.checks }, []);
+console.log([names, r.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), r.checks.find((c) => c.name === "full suite: web").ids.join("/"), r.preRed.join(","), r.preRedIds.join(","), Object.keys(r.exo).join(","), r.indep.join(","),
+  again.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), carriedChecks(prev, now, { LOKI_E10_CARRY_FAILURES: "0" }).checks.length, carriedChecks(undefined, now).checks.length].join("|"));' 2>&1)"
+[ "$CU" = "full suite: web,vitest:old.test.ts,full suite: api|true|s1|vitest:old.test.ts|o1|full suite: web|full suite: web|true|0|0" ] \
+    && ok "carry unit: a check the quick verify reran to a pass is cleared, one it reran to a fail is its own, every other fail or not_run of the earlier verify is carried with its ids, base-red status and attribution, marked carried from the complete verify (kept on a second carry); =0 carries nothing" \
+    || bad "carry unit gave: $CU"
+}
 unit_envchg() {
 # ---- 6b: envChangedSince on a real directory tree: a runner adding its cache is no change, a deleted or renamed package is -------------------------
 ENVR="$T/envchg"; mkdir -p "$ENVR/pkg/node_modules/dep-a" "$ENVR/pkg/node_modules/@sc/dep-b"; printf 'node_modules\n' > "$ENVR/.gitignore"; git -C "$ENVR" init -q -b main
@@ -1748,6 +1775,11 @@ ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-fil
 #            excused by its recorded errors and the run is delivered.
 #   changed: the change makes p1 throw a TypeError (same id): p1 is never excused and the run is not delivered.
 #   p8new:   p8 passes on base and the change breaks it with a new error; only the full suite runs it, and base-red p1 (excused after one round) stays red.
+#   delpkg0: delpkg with LOKI_E10_COLLATERAL_RERUN=0, so the base-red pages draw a fix round and the quick re-verify after it excuses them; the suite failure the
+#            complete verify saw (a deleted package) stays in force (#761: it used to vanish, PARTIAL). delpkg0off: the same with LOKI_E10_CARRY_FAILURES=0 (old result).
+#   fixdel:  every default; the change breaks api.get and deletes a package; the fix round repairs api.get; the suite failure stands (verify 2 is complete).
+#   fixstuck: as fixdel, but the fix rounds change nothing: the same reds twice, so the full suite reruns (settle), not only carried.
+#   fixdel0: the same as fixdel with LOKI_E10_COLLATERAL_RERUN=0: base-red p1 keeps verify 2 quick; it reruns api.test and p2 to p4 to a pass (cleared) and carries the suite.
 #   p8 only: p8 reaches lib/api only through a dynamic import, so only the full suite runs it; it is red on base with an AssertionError and the change makes
 #            it a TypeError. Ids alone would excuse the full suite (and seal VERIFIED); its errors differ, so it blocks.
 rv_fixture() { # rv_fixture <dir> <0: p1 and p2 red | 1: only p8 red | 2: only p1 red> <vitest dir> [dep: p9 imports an installed package | side: p10 reaches lib/side only by dynamic import]
@@ -1796,6 +1828,13 @@ print("pre_red %s" % ",".join(pages(v.get("pre_red_checks", []))))
 print("suite_excused %s" % ("full suite: mono-web" in v.get("pre_red_checks", [])))
 print("suite_ran %s" % any(c.get("name") == "full suite: mono-web" and c.get("result") in ("pass", "fail") for c in v.get("checks", [])))
 print("verdict %s" % done.get("verdict"))
+print("suite_last %s" % next((c.get("result", "") + (" carried" if c.get("carried") else "") for c in v.get("checks", []) if c.get("name") == "full suite: mono-web"), "absent"))
+print("suite_np %s" % any(n.startswith("full suite: mono-web: failed in an earlier verify and not rerun since (carried from the complete verify)") for n in done.get("not_proven", [])))
+print("scope %s" % v.get("verify_scope"))
+q = next((x for x in reversed(vs) if x.get("verify_scope") == "quick"), {})
+print("q_cleared %s" % ",".join(sorted(n.split("/")[-3] if "/app/" in n else n.split("/")[-1] for n in (c.get("name", "") for c in q.get("checks", []) if c.get("result") == "pass" and not c.get("carried")) if n.startswith("vitest:frontend/"))))
+print("q_indep %s" % q.get("independent_fail"))
+print("q_suite %s" % next((c.get("result", "") + (" carried" if c.get("carried") else "") for c in q.get("checks", []) if c.get("name") == "full suite: mono-web"), "absent"))
 print("not_excused %s" % " ;; ".join(n for n in done.get("not_proven", []) if n.startswith("not excused: full suite")))
 PY
 )"
@@ -1871,6 +1910,47 @@ unit_rv() { # unit_rv <version> <case>
     ! grep -q '^pre_red .*p9' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver delpkg: a test that fails because the change deleted an installed package is not excused by a base run that sees the same deleted package; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver delpkg: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
+    ;;
+    fixdel0)
+    rv_fixture "$T/rv-$ver-fixdel0" 2 "$RVROOT/$ver" dep
+    LOKI_E10_COLLATERAL_RERUN=0 E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
+        rv_run "$T/rv-$ver-fixdel0" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
+    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel0: /"
+    grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" \
+        && ok "real vitest $ver fixdel0: the quick re-verify after the fix round reran api.test and p2 to p4 to a pass and cleared them, and carried the suite failure it did not rerun; the suite still fails at the end, not delivered" \
+        || { bad "real vitest $ver fixdel0: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
+    ;;
+    fixstuck)
+    rv_fixture "$T/rv-$ver-fixstuck" 2 "$RVROOT/$ver" dep
+    E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='NOT-IN-THE-FILE' E2E_STUB_FIX_TO='x' RVRM=frontend/node_modules/dep-x \
+        rv_run "$T/rv-$ver-fixstuck" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
+    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixstuck: /"
+    grep -qx 'fix_rounds 2' <<< "$RVS" && grep -qx 'verdict FAILED' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" \
+        && ok "real vitest $ver fixstuck: fix rounds that change nothing leave the same reds, so the full suite is run again (settle) and not only carried; an entry the quick verify only carried is no part of that comparison" \
+        || { bad "real vitest $ver fixstuck: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
+    ;;
+    fixdel)
+    rv_fixture "$T/rv-$ver-fixdel" 2 "$RVROOT/$ver" dep
+    E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
+        rv_run "$T/rv-$ver-fixdel" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
+    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel: /"
+    ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" && [ -n "$RVS" ] \
+        && ok "real vitest $ver fixdel: every setting at its default, a fix round repairs the test the change broke while a deleted package still fails the suite; the suite failure stands, not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
+        || { bad "real vitest $ver fixdel: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
+    ;;
+    delpkg0off)
+    rv_fixture "$T/rv-$ver-delpkg0off" 0 "$RVROOT/$ver" dep; LOKI_E10_CARRY_FAILURES=0 LOKI_E10_COLLATERAL_RERUN=0 RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg0off" "" 'export const del = (p: string): string => `DELETE ${p}`;'
+    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg0off: /"
+    grep -qx 'fix_rounds 1' <<< "$RVS" && grep -qx 'verdict PARTIAL' <<< "$RVS" && grep -qx 'suite_last absent' <<< "$RVS" \
+        && ok "real vitest $ver delpkg0off: LOKI_E10_CARRY_FAILURES=0 restores the old result for comparison: the quick re-verify drops the suite failure and the run is PARTIAL" \
+        || { bad "real vitest $ver delpkg0off: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
+    ;;
+    delpkg0)
+    rv_fixture "$T/rv-$ver-delpkg0" 0 "$RVROOT/$ver" dep; LOKI_E10_COLLATERAL_RERUN=0 RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg0" "" 'export const del = (p: string): string => `DELETE ${p}`;'
+    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg0: /"
+    grep -qx 'fix_rounds 1' <<< "$RVS" && grep -qx 'scope quick' <<< "$RVS" && grep -qx 'verdict FAILED' <<< "$RVS" && grep -qx 'suite_last fail carried' <<< "$RVS" && grep -qx 'suite_np True' <<< "$RVS" && grep -qx 'q_indep True' <<< "$RVS" \
+        && ok "real vitest $ver delpkg0: with LOKI_E10_COLLATERAL_RERUN=0 the base-red pages draw a fix round and the quick re-verify after it excuses them; the suite failure the complete verify saw is carried into its result (still an independent red) and the receipt, FAILED" \
+        || { bad "real vitest $ver delpkg0: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     esac
 }
@@ -2015,7 +2095,7 @@ SR="$T/scope-limit"; scope_fixture "$SR" slowapp; scope_run "$SR" "$SCOPE_OK" LO
 case "$(scope_get not_proven)" in *"full suite: @ws/app"*) ok "scope limit: the suite that did not finish is named NOT PROVEN" ;; *) bad "scope limit: the unfinished suite is not named: $(scope_get not_proven)" ;; esac
 fi
 if scope_want limitearly; then
-SR="$T/scope-limitearly"; scope_fixture "$SR" slowapp; scope_run "$SR" "$SCOPE_OK" LOKI_E10_VERIFY_MAX_S=1
+SR="$T/scope-limitearly"; scope_fixture "$SR" slowapp; scope_run "$SR" "$SCOPE_OK" LOKI_E10_VERIFY_MAX_S=1 LOKI_E10_COLLATERAL_RERUN=0
 [ -n "${RS_SHOW:-}" ] && printf 'limitearly rc=%s\n%s\n' "$SCRC" "$SCS"
 [ "$(scope_get verdict)" = PARTIAL ] && ok "scope limitearly: a verify limit that lands before any suite starts is PARTIAL, never FAILED and never VERIFIED" || bad "scope limitearly: verdict $(scope_get verdict), want PARTIAL"
 # Two early paths, decided by how far verify got before the 1 s limit (machine load moves it): the limit lands after verify chose its suites, a fix round and a
@@ -2313,7 +2393,8 @@ done
 unit_start monorepo unit_monorepo
 unit_start scope unit_scope
 unit_start envchg unit_envchg
-for c in same one backend changed p8 p8new pathnorm unhandled delpkg; do
+unit_start carry unit_carry
+for c in same one backend changed p8 p8new pathnorm unhandled delpkg delpkg0 delpkg0off fixdel fixdel0 fixstuck; do
     for ver in $RV_LIST; do unit_start "rv-$ver-$c" unit_rv "$ver" "$c"; done
 done
 unit_start failed unit_failed_and_cancelled
@@ -2490,5 +2571,59 @@ IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5B[2]}" = "stall:true/true:1/1:true/true" ] && ok "RM5: the stall flag and the silence stop fire at the same second with and without frames (a running tool never counts as output)" || bad "RM5 stall gave: ${RM5B[2]}"
 [ "${RM5B[3]}" = 'cmds:[[{"tool":"Bash","seconds":120,"what":"npm test"}]]:false' ] && ok "RM5: the session records its longest commands once at its end, and none when it ran no command" || bad "RM5 commands event gave: ${RM5B[3]}"
 [ "${RM5B[4]}" = "off:true:false:true" ] && ok "RM5: LOKI_E10_RUNNING_LINE=0 gives today's heartbeats and no commands event, and the stop rules are unchanged" || bad "RM5 knob gave: ${RM5B[4]}"
+# BARE-SESSION C3: a bare session waiting on a Bash call whose tool_progress frames are fresh is alive, so a quiet long command is not ended as a stalled session;
+# a truly dead session still ends. Same harness as above, on a claude bare implement call (stage implement, the scratch, LOKI_E10_SESSION_MODE=bare). (a) fresh
+# frames for 5 s: not killed, no session.stalled; (b) no frame: killed at the same second as a full session; (c) one frame 80 s old, then silence: killed;
+# (d) the same fresh frames in a full session (mode unset): killed as before, so the alive signal is bare-only; (e) the loop threshold (loopKillFor). Plants:
+# session.ts: pass `running !== null` as alive for every session (d goes red); watchdog.ts tick: ignore alive (a goes red).
+C3="$(cd "$ROOT/loki-ts" && RD="$T/c3" bun -e '
+import { createSessionRunner, loopKillFor } from "./src/engine10/session.ts";
+import { bareBashMaxMs } from "./src/runner/worker_proc.ts";
+import { mkdirSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
+const frame = (ago: number) => `mkdir -p .loki/sessions; printf "{\\"running\\":{\\"tool\\":\\"Bash\\",\\"elapsed_s\\":30,\\"what\\":\\"npm test\\",\\"at\\":%s000},\\"commands\\":[]}" $(( $(date +%s) - ${ago} )) > .loki/sessions/e10-running-$LOKI_ITERATION.json`;
+const fresh = `for i in $(seq 1 50); do ${frame(0)}; sleep 0.1; done`;
+const one = async (name: string, script: string, mode: string | undefined) => {
+  const d = `${process.env.RD}-${name}`; mkdirSync(join(d, ".loki"), { recursive: true }); execSync("git init -q", { cwd: d });
+  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_RUNNING_LINE: undefined, LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  const ev: { type: string; data: Record<string, unknown> }[] = [];
+  const rn = createSessionRunner({ provider: "claude", lokiRoot: join(d, ".loki"), heartbeatMs: 200, emit: (type: string, _s: string | null, data: Record<string, unknown>) => ev.push({ type, data }), childCommand: ["bash", ["-c", script]] });
+  const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d, sessionEnv: { LOKI_SCRATCH: d } });
+  return `${res.killed}:${ev.some((e) => e.type === "session.stalled")}:${res.durationS < 3.5}`;
+};
+const out = [await one("a", fresh, "bare"), await one("b", "sleep 5", "bare"), await one("c", `${frame(80)}; sleep 5`, "bare"), await one("d", fresh, undefined)];
+const noLimit = bareBashMaxMs(Infinity, {}) / 1000;
+out.push(`${loopKillFor(3600, true, Infinity, {}) === 3600 + noLimit}:${loopKillFor(3600, false, Infinity, {})}:${loopKillFor(40, true, Infinity, { LOKI_E10_LOOP_KILL_S: "40" })}:${loopKillFor(0, true, 900, {})}`);
+console.log(out.join("|"));' 2>&1)"
+[ "$C3" = "false:false:false|true:true:true|true:true:true|true:true:true|true:3600:40:0" ] \
+    && ok "BARE-SESSION C3: a bare session waiting on a command with fresh progress frames is not ended as stalled; with no frame, or a frame 80 s old, it is ended at the same second as before; the same frames in a full session change nothing; the loop threshold of a bare session adds its Bash maximum, a set LOKI_E10_LOOP_KILL_S wins and 0 stays 0" \
+    || bad "BARE-SESSION C3 gave: $C3"
+# BARE-SESSION meter (D4): consumeSdkStream reports each assistant message's turn and context size (input + cache read + cache write + output) to onTurn; the
+# meter's PostToolUse hook gives one line per turn ("[loki] turn N of this session, XmYYs elapsed, context Kk tokens") and {} for a second tool call in the same
+# turn; LOKI_SESSION_METER=0 turns it off; postToolUseHooks keeps today's single trim entry for a full session and gives a bare session only the meter on Bash
+# (no trim, which would cut its file reads), or nothing with the meter off. Delivery of the line to the model is checked only in a real run. Plants:
+# sdk_stream_parser.ts createTurnMeter: drop the said-turn check (the second call is not {}); providers.ts postToolUseHooks: keep trim for bare (red).
+MTR="$(cd "$ROOT/loki-ts" && RD="$T/mtr" bun -e '
+import { consumeSdkStream, createTurnMeter, meterOn } from "./src/runner/sdk_stream_parser.ts";
+import { postToolUseHooks } from "./src/runner/providers.ts";
+import { mkdirSync } from "node:fs";
+const cwd = process.env.RD!; mkdirSync(cwd, { recursive: true });
+let now = 0; const m = createTurnMeter(0, () => now), turns: string[] = [], lines: unknown[] = [];
+const ctxOf = (r: Record<string, unknown>) => ((r["hookSpecificOutput"] as { additionalContext?: string } | undefined)?.additionalContext ?? "{}");
+const u = (i: number, o: number, cr: number, cw: number) => ({ input_tokens: i, output_tokens: o, cache_read_input_tokens: cr, cache_creation_input_tokens: cw });
+await consumeSdkStream((async function* () {
+  lines.push(ctxOf(await m.hook()));
+  yield { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }], usage: u(1000, 200, 5000, 0) } };
+  now = 65_000; lines.push(ctxOf(await m.hook())); lines.push(ctxOf(await m.hook()));
+  yield { type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "cat a" } }], usage: u(2000, 300, 9000, 700) } };
+  now = 130_000; lines.push(ctxOf(await m.hook()));
+  yield { type: "result", subtype: "success", is_error: false, result: "LOKI_DONE", num_turns: 2, total_cost_usd: 0, usage: u(0, 0, 0, 0) };
+})() as never, { cwd, iteration: "i1", hookEventsEnabled: false, write: () => {}, onTurn: (t, c) => { turns.push(`${t}:${c}`); m.onTurn(t, c); } });
+const shape = (l: Array<{ matcher?: string; hooks: unknown[] }>) => JSON.stringify(l.map((e) => [e.matcher ?? "-", e.hooks.length]));
+const full = postToolUseHooks({ bare: false, trim: true, meter: m }), fullOff = postToolUseHooks({ bare: false, trim: false, meter: m }), bare = postToolUseHooks({ bare: true, trim: true, meter: m }), bareOff = postToolUseHooks({ bare: true, trim: true, meter: null });
+console.log([turns.join(","), JSON.stringify(lines), meterOn({}), meterOn({ LOKI_SESSION_METER: "0" }), shape(full), shape(fullOff), shape(bare), bare[0]?.hooks[0] === m.hook, shape(bareOff)].join(" "));
+' 2>&1)"
+[ "$MTR" = '1:6200,2:12000 ["{}","[loki] turn 1 of this session, 1m05s elapsed, context 6k tokens","{}","[loki] turn 2 of this session, 2m10s elapsed, context 12k tokens"] true false [["-",1]] [] [["Bash",1]] true []' ] \
+    && ok "BARE-SESSION meter: one line per turn with the turn, the elapsed time and the context size, nothing before the first turn or twice in a turn, off with LOKI_SESSION_METER=0; a full session keeps the single trim entry, a bare one gets only the meter on Bash" \
+    || bad "BARE-SESSION meter gave: $MTR"
 # RM5 end
 finish

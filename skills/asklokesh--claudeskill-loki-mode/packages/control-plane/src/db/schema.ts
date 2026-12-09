@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const sources = sqliteTable("sources", {
@@ -59,11 +60,47 @@ export const runs = sqliteTable("runs", {
   sigChecked: integer("sig_checked"), // log seal signature verified against a configured key
   integrityKeyFp: text("integrity_key_fp"), // key-set fingerprint the integrity result was computed under; a change triggers a boot recompute
   integrityReasons: text("integrity_reasons"), // JSON string[]
+  changeId: text("change_id"), // A1: run.started data.change_id, else the run id; null only on a row an older Loki wrote (the boot sync fills it)
 }, (t) => [
   primaryKey({ columns: [t.sourceId, t.runId] }),
   index("runs_started").on(t.startedAt),
   index("runs_verdict").on(t.verdict),
   index("runs_group").on(t.groupId),
+  index("runs_change").on(t.changeId),
+]);
+
+// A1 CHANGE GRAPH: one row per Change, a projection folded from the runs rows of the change plus its change events (policy.decided,
+// approval.recorded, deploy.recorded, change.linked). Never written any other way: runs.ts rebuildChange (in the same transaction as the run
+// rebuild) and syncChanges (boot) are its only writers. PR state is not here: pr_state is a cache, joined when read.
+export const changes = sqliteTable("changes", {
+  changeId: text("change_id").primaryKey(),
+  requestRef: text("request_ref"), // the issue ref of the change's runs, else the last change.linked rel "request"
+  repo: text("repo"), // origin repo of the latest run
+  status: text("status").notNull(), // running | deployed (last signed deploy succeeded) | deploy_<status> for any other deploy status (deploy_started, deploy_failed, deploy_rolled_back) | pr_opened | completed | recorded (facts but no run)
+  prUrl: text("pr_url"),
+  verdict: text("verdict"), // the verdict of the last finished run
+  lastRunId: text("last_run_id"),
+  lastSourceId: text("last_source_id"),
+  runCount: integer("run_count").notNull(),
+  tampered: integer("tampered").notNull(), // 1 when any run of the change is tampered
+  costUsd: real("cost_usd"), // null when any run is unpriced, never a fake sum
+  partialUsd: real("partial_usd").notNull(),
+  measuredSessions: integer("measured_sessions").notNull(),
+  totalSessions: integer("total_sessions").notNull(),
+  inputTokens: integer("input_tokens").notNull(),
+  outputTokens: integer("output_tokens").notNull(),
+  cacheReadTokens: integer("cache_read_tokens").notNull(),
+  cacheCreationTokens: integer("cache_creation_tokens").notNull(),
+  decisionCount: integer("decision_count").notNull(),
+  approvalCount: integer("approval_count").notNull(),
+  deployStatus: text("deploy_status"),
+  deployEnv: text("deploy_env"),
+  deployAt: text("deploy_at"),
+  firstSeen: text("first_seen"),
+  lastSeen: text("last_seen"),
+}, (t) => [
+  index("changes_last_seen").on(t.lastSeen),
+  index("changes_repo").on(t.repo),
 ]);
 
 // Append-only record of destructive operator actions (run removal, prune). Written before the delete runs.
@@ -144,3 +181,201 @@ export const prState = sqliteTable("pr_state", {
   mergedAt: text("merged_at"),
   checkedAt: text("checked_at").notNull(),
 });
+
+// D3 ACCURACY LEDGER (migration 0013): what later happened to each pull request a Change opened, read through gh by the refresh pass in
+// server/repos.ts (LOKI_CP_ACCURACY=1 on a loopback-bound server; off, nothing writes or reads GitHub for it). Keyed by pr_url, like pr_state,
+// but its own table so /v1/pr-state is untouched and the ledger can be dropped without breaking it. Only validated values are stored: a state
+// enum, ISO times, 40-hex shas, a rule enum and a revert reference (a sha or a pull request number); never a title, body, branch or author.
+export const prOutcomes = sqliteTable("pr_outcomes", {
+  prUrl: text("pr_url").primaryKey(),
+  repo: text("repo").notNull(), // owner/name from the pull request URL, lower case
+  state: text("state"), // merged | open | closed (closed without merge) | null when gh never answered for it
+  mergedAt: text("merged_at"),
+  mergeSha: text("merge_sha"), // GitHub's mergeCommit oid: the merge, squash or last rebased commit
+  headSha: text("head_sha"), // the pull request's head commit (headRefOid)
+  baseDefault: integer("base_default"), // 1 merged into the default branch, 0 another base, null not known
+  revert: text("revert"), // reverted | none (the scan covered the merge and found no revert) | null not determined; reverted changes only by withdrawal (two complete covering scans without it) or an owner override
+  revertRule: text("revert_rule"), // trailer ("This reverts commit <sha>" on the default branch) | revert_pr (a merged pull request whose body says "Reverts owner/name#N")
+  revertRef: text("revert_ref"), // the reverting commit sha, or the reverting pull request number
+  revertAt: text("revert_at"), // when the reverting commit was committed or the reverting pull request merged
+  observedAt: text("observed_at"), // when the current revert value was first observed
+  revertMisses: integer("revert_misses").notNull().default(0), // consecutive complete scans covering the recorded revert's time that no longer found it
+  withdrawnAt: text("withdrawn_at"), // a recorded revert withdrawn after two such scans: when, and the rule and reference it had
+  withdrawnRule: text("withdrawn_rule"),
+  withdrawnRef: text("withdrawn_ref"),
+  override: text("override"), // an owner correction: reverted | not_reverted, null for none (POST /v1/stats/accuracy/override, audited)
+  overrideBy: text("override_by"),
+  overrideAt: text("override_at"),
+  overrideReason: text("override_reason"),
+  revertCheckedAt: text("revert_checked_at"), // the last revert scan that covered this merge and confirmed the current value (kept needs it N days after the merge)
+  checkedAt: text("checked_at").notNull(), // the last refresh that wrote this row
+}, (t) => [index("pr_outcomes_repo").on(t.repo)]);
+
+// ---- Tenancy (lane A4, migration 0010). With LOKI_TENANCY unset the server never reads these tables and the commands that write them
+// (`loki control tenancy`, `loki enterprise org|user|member|team|token`) refuse, so nothing writes them either. ----
+// Organisations, teams, users, memberships with a role, projects and their repositories, and API tokens. A token is stored only as the sha256 of its
+// secret; the secret is shown once at creation and never stored, logged or returned again.
+export const orgs = sqliteTable("orgs", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: text("created_at").notNull(),
+});
+
+export const teams = sqliteTable("teams", {
+  orgId: text("org_id").notNull().references(() => orgs.id),
+  id: text("id").notNull(),
+  name: text("name").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.id] })]);
+
+export const users = sqliteTable("users", {
+  id: text("id").primaryKey(),
+  email: text("email"),
+  name: text("name"),
+  createdAt: text("created_at").notNull(),
+});
+
+// role: owner | admin | member | viewer (tenancy.ts ROLE_SCOPES)
+export const memberships = sqliteTable("memberships", {
+  orgId: text("org_id").notNull().references(() => orgs.id),
+  userId: text("user_id").notNull().references(() => users.id),
+  role: text("role").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.userId] }), index("memberships_user").on(t.userId)]);
+
+export const teamMembers = sqliteTable("team_members", {
+  orgId: text("org_id").notNull(),
+  teamId: text("team_id").notNull(),
+  userId: text("user_id").notNull().references(() => users.id),
+}, (t) => [primaryKey({ columns: [t.orgId, t.teamId, t.userId] })]);
+
+export const projects = sqliteTable("projects", {
+  orgId: text("org_id").notNull().references(() => orgs.id),
+  id: text("id").notNull(),
+  name: text("name").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.id] })]);
+
+// repo: as the UI names it. Only a full owner/repo entry grants a scoped token access to that repository's runs (tenancy.ts orgRepos).
+export const projectRepos = sqliteTable("project_repos", {
+  orgId: text("org_id").notNull(),
+  projectId: text("project_id").notNull(),
+  repo: text("repo").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.projectId, t.repo] })]);
+
+// B3 BUDGETS (migration 0014): the repositories whose runs are a team's, for a team budget and team metering. Written only by `loki control
+// tenancy team repos` (the owner), never from a checkout's declared scope. A repository must already be one of the organisation's repositories
+// and may be in several teams: its usage counts toward each, so team figures do not sum to the organisation's. repo is owner/repo, lower case.
+export const teamRepos = sqliteTable("team_repos", {
+  orgId: text("org_id").notNull(),
+  teamId: text("team_id").notNull(),
+  repo: text("repo").notNull(),
+}, (t) => [primaryKey({ columns: [t.orgId, t.teamId, t.repo] }), index("team_repos_repo").on(t.orgId, t.repo)]);
+
+// A user token (user_id set: its scopes are capped by that user's role in the org) or a service token (user_id null: role set, capped by it).
+// secret_sha256: hex sha256 of the secret part; compared in constant time. scopes: JSON string[].
+export const apiTokens = sqliteTable("api_tokens", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  orgId: text("org_id").notNull().references(() => orgs.id),
+  userId: text("user_id").references(() => users.id),
+  role: text("role"),
+  scopes: text("scopes").notNull(),
+  secretSha256: text("secret_sha256").notNull(),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at"),
+  revokedAt: text("revoked_at"),
+  lastUsedAt: text("last_used_at"),
+}, (t) => [uniqueIndex("api_tokens_org_name").on(t.orgId, t.name)]);
+
+
+// ---- Work queue (lane B1, migration 0011). Dark: only a server started with LOKI_QUEUE=control mounts /v1/queue (routes/queue.ts), the only
+// reader and writer of this table, so with the switch off nothing reads or writes it. id is minted by the server. kind: start (a `loki start <ref>`
+// item from `loki queue`) | trigger.job (a trigger server job). request: JSON of what to run (the reference, never a secret or a reply URL).
+// state: queued | leased | done | failed | cancelled. attempts: leases that expired (a worker died or stopped); at max_attempts the item fails.
+// dedupe_key: a retried enqueue with the same key returns the open item instead of a second one (unique among open items only, so a finished
+// item's key can be queued again, as the file queue lets a processed ref be added again). The lease token is stored only as its sha256.
+export const queueItems = sqliteTable("queue_items", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  repo: text("repo"),
+  ref: text("ref").notNull(),
+  request: text("request").notNull(),
+  changeId: text("change_id"),
+  dedupeKey: text("dedupe_key"),
+  state: text("state").notNull(),
+  priority: integer("priority").notNull().default(0),
+  attempts: integer("attempts").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  leaseOwner: text("lease_owner"),
+  leaseTokenSha256: text("lease_token_sha256"),
+  leaseExpiresAt: text("lease_expires_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  leasedAt: text("leased_at"),
+  finishedAt: text("finished_at"),
+  lastError: text("last_error"),
+  result: text("result"),
+}, (t) => [
+  index("queue_items_pick").on(t.state, sql`${t.priority} desc`, t.createdAt),
+  index("queue_items_lease").on(t.state, t.leaseExpiresAt),
+  index("queue_items_repo").on(t.state, t.repo),
+  index("queue_items_ref").on(t.ref),
+  index("queue_items_finished").on(t.state, t.finishedAt),
+  index("queue_items_dedupe").on(t.dedupeKey),
+  uniqueIndex("queue_items_dedupe_open").on(t.dedupeKey).where(sql`${t.state} in ('queued', 'leased') and ${t.dedupeKey} is not null`),
+]);
+
+// B2 CAMPAIGNS (migration 0012; created only, 0011's queue_items is untouched). Dark: routes/campaigns.ts is the only reader and writer, and it
+// runs only on a server started with LOKI_QUEUE=control. A campaign is a named, sealed set of issue items run through the work queue with a
+// concurrency limit and optional stop conditions. state: draft | running | paused | done | stopped. spec_sha256 is the sha256 of the item list
+// as the client sent it (one ref per line, in order); a create replayed with the same name and spec answers with this row, a different spec is a
+// 409. sealed: 1 once every expected item is stored and their hash equals spec_sha256; only a sealed campaign starts. generation counts resumes:
+// the queue dedupe key of an item is camp:<id>:<seq>:<generation>, so an enqueue replayed inside one generation never doubles an item.
+export const campaigns = sqliteTable("campaigns", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  kind: text("kind").notNull().default("issues"), // issues: each item is an issue | instruction: one instruction applied to each item's repository checkout
+  instruction: text("instruction"), // kind instruction: the text, stored once here and never copied into an item
+  specSha256: text("spec_sha256").notNull(),
+  state: text("state").notNull(),
+  sealed: integer("sealed").notNull().default(0),
+  itemsExpected: integer("items_expected").notNull(),
+  concurrency: integer("concurrency").notNull(),
+  stopAfterFailures: integer("stop_after_failures"),
+  maxRuns: integer("max_runs"),
+  pr: integer("pr"), // 1 open a PR, 0 --no-pr, null the worker's own choice
+  generation: integer("generation").notNull().default(0),
+  stopReason: text("stop_reason"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+  startedAt: text("started_at"),
+  finishedAt: text("finished_at"),
+}, (t) => [
+  uniqueIndex("campaigns_name").on(t.name),
+  index("campaigns_state").on(t.state),
+]);
+
+// One row per campaign item. state: pending (not in the queue) | queued (its queue item is open: queued or leased) | done | failed | cancelled |
+// skipped (the issue was already open in the queue outside this campaign; never linked, never cancelled by it). The terminal state is copied here
+// from the queue item when it finishes, so the queue's retention never makes a finished item read as pending. change_id is the queue item's.
+export const campaignItems = sqliteTable("campaign_items", {
+  campaignId: text("campaign_id").notNull(),
+  seq: integer("seq").notNull(),
+  ref: text("ref").notNull(),
+  repo: text("repo").notNull(),
+  path: text("path"), // kind instruction: the local checkout the worker runs in (its working directory only)
+  state: text("state").notNull(),
+  queueItemId: text("queue_item_id"),
+  changeId: text("change_id"),
+  runs: integer("runs").notNull().default(0),
+  lastError: text("last_error"),
+  updatedAt: text("updated_at").notNull(),
+  finishedAt: text("finished_at"),
+}, (t) => [
+  primaryKey({ columns: [t.campaignId, t.seq] }),
+  uniqueIndex("campaign_items_ref").on(t.campaignId, t.ref),
+  index("campaign_items_state").on(t.campaignId, t.state, t.seq),
+  index("campaign_items_queue").on(t.queueItemId),
+  index("campaign_items_change").on(t.campaignId, t.changeId),
+]);

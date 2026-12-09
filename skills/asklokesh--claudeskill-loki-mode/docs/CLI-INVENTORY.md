@@ -7,11 +7,11 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 ## Counts
 
 - KEEP: 12
-- HIDE: 46
-- FOLD: 61
+- HIDE: 52
+- FOLD: 58
 - REMOVED: 29
-- Total rows: 148
-- Registry paths (commands and nested subcommands): 224
+- Total rows: 151
+- Registry paths (commands and nested subcommands): 245
 
 ## Commands
 
@@ -36,6 +36,7 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 | runs | loki-ts/src/cli.ts | FOLD | R100-008: one list over the loki projects registry | loki status |
 | intent | loki-ts/src/cli.ts | FOLD | Read-only intent view | loki status <run> |
 | kpis | loki-ts/src/cli.ts | HIDE | Bun-native KPI report |  |
+| improve | loki-ts/src/cli.ts | HIDE | New: no command owns cross-run failure causes; stats --outcomes owns numbers per run, lessons owns PR lessons |  |
 | report | bun route, bash fallthrough | HIDE | Mixed route; only kpis is Bun |  |
 | trust | bun route, bash fallthrough | FOLD | Trust trajectory surface | loki status --json |
 | crash | bun route, bash fallthrough | HIDE | Local-only crash plumbing |  |
@@ -43,6 +44,7 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 | start | bun route, bash fallthrough | KEEP | One engine (engine10); flags still legacy-shaped |  |
 | slack | loki-ts/src/cli.ts | HIDE | Bun-native integration |  |
 | queue | loki-ts/src/cli.ts | FOLD | Governor-aware batch of issue-mode runs | loki start owner/repo#1 owner/repo#2 |
+| outbox | loki-ts/src/cli.ts | HIDE | Operator view of ticket and change-record deliveries |  |
 | issues | loki-ts/src/cli.ts | FOLD | Mass issue pickup on the T7 queue | loki start owner/repo --label L --limit N --parallel K |
 | undo | loki-ts/src/cli.ts | KEEP | UNDO-1/2: --plan is read-only, apply behind LOKI_UNDO=1 |  |
 | verify-pr | loki-ts/src/cli.ts | FOLD | VPR-2: fail-to-pass check, LOKI_VERIFY_PR=1 | loki verify <PR url> |
@@ -109,8 +111,8 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 | docker | autonomy/loki | HIDE | Isolation |  |
 | web | autonomy/loki | HIDE | Overlaps Control Plane UI |  |
 | preview | autonomy/loki | FOLD | Delivery | loki deploy |
-| telemetry | autonomy/loki | FOLD | Privacy surface | loki config set telemetry off |
-| otel | autonomy/loki | FOLD | Alias of telemetry |  |
+| telemetry | autonomy/loki | HIDE | Privacy surface; no config key replaces it yet |  |
+| otel | autonomy/loki | HIDE | Alias of telemetry |  |
 | syslog | autonomy/loki | HIDE | Legacy log paths |  |
 | explain | autonomy/loki | FOLD | Knowledge | loki chat |
 | docs | autonomy/loki | FOLD | Core | loki help |
@@ -124,7 +126,7 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 | enterprise | autonomy/loki | HIDE | Enterprise |  |
 | projects | autonomy/loki | FOLD | Engine-neutral | loki control serve |
 | audit | autonomy/loki | HIDE | Enterprise |  |
-| cost | autonomy/loki | FOLD | Duplicates report cost | loki start --dry-run |
+| cost | autonomy/loki | HIDE | Spend so far; loki start --dry-run quotes a run, it does not report spend |  |
 | metrics | autonomy/loki | HIDE | Duplicates report metrics |  |
 | sentrux | autonomy/loki | FOLD | Legacy gate input | loki start |
 | magic | autonomy/loki | HIDE | Legacy UI generator |  |
@@ -150,6 +152,7 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 | failover | autonomy/loki | FOLD | Legacy engine | loki start "<goal>" |
 | reset | autonomy/loki | REMOVED | Legacy engine | It drove the removed legacy loop; use: loki start "<goal>" |
 | merge | autonomy/loki | HIDE | Control Plane merge list and run |  |
+| policy | autonomy/loki | HIDE | Enterprise policy engine (src/policies/check.js) |  |
 | heal | autonomy/loki | HIDE | Referenced by docs; no engine10 consumer verified |  |
 | migrate | autonomy/loki | FOLD | Superseded by modernize | loki "modernize <what> to <target>" |
 | dogfood | autonomy/loki | REMOVED | Legacy engine | It drove the removed legacy loop; use: loki start "<goal>" |

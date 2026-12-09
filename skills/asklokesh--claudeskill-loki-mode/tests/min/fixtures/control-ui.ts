@@ -185,6 +185,24 @@ await leg("check: the UI helpers send only the roles that were set", async () =>
   eq(ROLES.map((r: { key: string }) => r.key), ["plan", "dev", "test", "review", "advisor"], "role keys match the --<role>-model flags");
 });
 
+// #687: Continue draft. Offered only for a finished issue run whose pull request is still a draft; it posts the retry route, which runs `loki start <issue>`
+// again (the engine continues that issue's open draft on its branch and pull request).
+await leg("continue: a finished issue run with a draft pull request offers Continue, and it starts loki start <issue> in the run's repo", async () => {
+  const draft = { verdict: "PARTIAL", status: "completed", pr_url: "https://github.com/o/r/pull/7", pr_draft: true, issue_ref: "o/r#24" };
+  eq([model.canContinue(row(draft)), model.canContinue(row({ ...draft, pr_draft: false })), model.canContinue(row({ ...draft, issue_ref: null })), model.canContinue(row({ ...draft, status: "running" })), model.canContinue(row({ ...draft, pr_url: null }))],
+    [true, false, false, false, false], "offered for a finished issue run with a draft only");
+  const api = await import(join(ui, "api.ts")), real = globalThis.fetch, sent: string[] = [];
+  globalThis.fetch = (async (u: string, i: { method?: string }) => { sent.push(`${i?.method} ${u}`); return new Response(JSON.stringify({ ok: true, command: "start o/r#24" })); }) as never;
+  try { await api.continueRun("s", "e10-1"); } finally { globalThis.fetch = real; }
+  eq(sent.map((x) => x.replace(/^(POST) .*(\/v1\/)/, "$1 $2")), ["POST /v1/runs/s/e10-1/retry"], "the client posts the retry route");
+  const { runs: runsT, localRepos: lrT } = await import(join(ROOT, "packages/control-plane/src/db/schema.ts"));
+  const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true, spawnImpl: spawnImpl as never, startBin: "loki" });
+  t.db.insert(lrT).values({ sourceId: "s", realpath: ROOT, name: "repo", discoveredAt: "2026-12-08T00:00:00Z" }).run();
+  t.db.insert(runsT).values({ partialUsd: 0, measuredSessions: 0, totalSessions: 0, inputTokens: 0, outputTokens: 0, lastSeq: 1, tampered: 0, sourceId: "s", runId: "e10-continue-leg", startedAt: "2026-12-08T10:00:00Z", verdict: "PARTIAL", prUrl: "https://github.com/o/r/pull/7", issueRef: "o/r#24" }).run();
+  const r = await t.app.request("http://127.0.0.1/v1/runs/s/e10-continue-leg/retry", { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1" }, body: "{}" }, peer);
+  eq([r.status, calls.at(-1)?.argv], [200, ["loki", "start", "o/r#24"]], "the route runs loki start on the issue");
+});
+
 // GET /v1/pr-state: gh stubbed (never a network call). Cache first, one list call per repo, failed lookups stored as nothing.
 await leg("pr-state: one gh pr list per repo, answers cached, an unanswered PR stays unknown", async () => {
   const { runs: runsT, prState: prT } = await import(join(ROOT, "packages/control-plane/src/db/schema.ts"));
@@ -325,12 +343,40 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
       writeFileSync(mark, createHash("sha256").update("another answer\n").digest("hex"));
       eq(readAnswerFile(adir, "e10-q746model")?.decide, false, "foreign marker");
     });
+    await leg("answer file (tenancy M2, review 2 item 7): tenancy off reads as before; on, one directory is read as before, several: only this repository's own source id counts", async () => {
+      const { mkdirSync } = await import("node:fs");
+      const two = mkdtempSync(join(tmpdir(), "q-m2-"));
+      try {
+        const put = (src: string, text: string) => { mkdirSync(join(two, src), { recursive: true }); writeFileSync(join(two, src, "e10-m2.answer.txt"), `${text}\n`); };
+        put("someothersource", "the only answer");
+        eq(readAnswerFile(two, "e10-m2", "ownsource00000")?.text, "the only answer", "a single directory, whatever its source, as before");
+        put("0000-evil", "attacker text"); put("ownsource00000", "the owner's answer");
+        eq(readAnswerFile(two, "e10-m2", "ownsource00000")?.text, "the owner's answer", "several: only the own source");
+        eq(readAnswerFile(two, "e10-m2", "notthereatall0")?.text ?? null, null, "several and none is the own source: no answer");
+        eq(readAnswerFile(two, "e10-m2")?.text !== undefined, true, "tenancy off (no own source): several directories are read as 11.208.0 did");
+        const { answerOwnSource, answerElsewhere } = await import(join(ROOT, "loki-ts/src/features/blocked_answer.ts"));
+        eq([answerOwnSource({}, ROOT), typeof answerOwnSource({ LOKI_TENANCY: "1" }, ROOT)], [undefined, "string"], "loki answer is strict only with LOKI_TENANCY on");
+        eq(answerElsewhere(two, "e10-m2", "notthereatall0").sort(), ["0000-evil", "ownsource00000", "someothersource"], "the message can name the other sources");
+      } finally { rmSync(two, { recursive: true, force: true }); }
+    });
     await leg("plain not-proven lines (#746 C4): each line keeps its raw text; a hold is tagged, a disclosure is information, an unknown line keeps its own first sentence; on VERIFIED nothing holds", async () => {
       const p = (await detail("e10-q746partial")).not_proven_plain as { plain: string; holds: string; raw: string }[];
       eq(p.map((x) => [x.plain, x.holds]), [["No second reviewer looked at this change.", "no"], ["None of the checks that passed touch the code this change edited.", "yes"], ["pre red: 2 tests already failing on base", "no"], ["a thing no rule knows about.", "unknown"]], "partial");
       eq(p.map((x) => x.raw), NP, "raw kept");
       const v = (await detail("e10-q746verified")).not_proven_plain as { holds: string }[];
       eq(v.map((x) => x.holds), ["no", "no", "no", "no"], "verified");
+    });
+    await leg("plain not-proven lines: a refuted conflict claim names at most 3 failing checks and holds; an unmeasured claim changes nothing; the literal lines equal seal.ts", async () => {
+      // Planted defects (each fails this leg, run 2026-12-08): claimLine returns null (both lines fall back to kind "other", holds "unknown"); SHOWN_CHECKS 5 (the "and 2 more" tail is gone).
+      const hl = await import(join(ROOT, "loki-ts/src/engine10/hold_labels.ts")), seal = await import(join(ROOT, "loki-ts/src/engine10/stages/seal.ts"));
+      eq([hl.CLAIM_REFUTED_LINE, hl.CLAIM_NOT_MEASURED_LINE], [seal.CLAIM_REFUTED, seal.CLAIM_NOT_MEASURED], "literal copies match seal.ts");
+      const failed = { verdict: "FAILED", heldByKinds: [] as string[] };
+      const one = hl.plainHold(`${seal.CLAIM_REFUTED}: vitest:frontend/src/components/layout/__tests__/Header.test.tsx`, failed);
+      eq([one.kind, one.plain, one.holds], ["checks failed under a claimed conflict", "These checks failed: vitest:frontend/src/components/layout/__tests__/Header.test.tsx.", "yes"], "one refuted check");
+      const five = hl.plainHold(`${seal.CLAIM_REFUTED}: a, b, c, d, e`, failed);
+      eq([five.plain, five.holds, five.raw], ["These checks failed: a, b, c and 2 more.", "yes", `${seal.CLAIM_REFUTED}: a, b, c, d, e`], "five refuted checks, raw kept");
+      const nm = hl.plainHold(`${seal.CLAIM_NOT_MEASURED}: the Header failures predate this branch`, failed);
+      eq([nm.kind, nm.plain, nm.holds], ["conflict claimed, not measured", "The session said these failures were already there. Loki did not measure that claim, so it changed nothing.", "no"], "unmeasured claim");
     });
     await leg("question card markup (#746 C5): the summary shows, the raw text is only inside Details, Let Loki decide shows only when decidable", async () => {
       const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
@@ -349,6 +395,7 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
       eq(qc.sentLine({ ok: false, status: 409 }, "e10-x", false).t, "Answer saved. To continue, run: loki answer e10-x", "refused");
     });
   } finally { rmSync(adir, { recursive: true, force: true }); }
+}
 // #743: the service's own routes. createApp gets an exit recorder, so no test process ever exits; nothing is signalled.
 {
   const { mkdtempSync, readFileSync, rmSync } = await import("node:fs");
@@ -436,6 +483,297 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq(router.parse("#setup").view, "setup", "#setup");
   });
   rmSync(sdir, { recursive: true, force: true });
+}
+
+// loki improve B7: the "Why runs fail" view (components/Causes.tsx) rendered from a report, with no fetch.
+{
+  const router = await import(join(ui, "lib/router.ts"));
+  const cv = await import(join(ui, "components/Causes.tsx"));
+  const g = (o: Record<string, unknown>) => ({ key: "model|a check fails", layer: "model", cause: "a check fails", plain: "A check fails with the change.", count: 4, tasks: 3, cost: { usd: 1, priced: 3 }, wall_s: { total: null, measured: 0 }, last_at: null,
+    runs: ["e10-r1", "e10-r2"], rules: ["B07"], confidence: { recorded: 4, mapped: 0, wording: 0 }, subjects: [{ subject: "bun:x.test.ts", count: 3, tasks: 3 }], note: null, fix: "brief_or_lesson", fix_plain: "A note for the next session (a lesson)", next_step: "Run loki improve loop to watch a lesson for this cause on the next runs.", ...o });
+  const report = { schema: "loki.improve.causes/1", window: { runs_read: 9, ok: 2, blamed: 6, skipped: {} }, groups: [g({}), g({ key: "environment|dirty_tracked_tree", layer: "environment", cause: "dirty_tracked_tree", plain: "Loki stopped before any work started.", count: 2, tasks: 2, cost: { usd: null, priced: 0 }, fix: "tool_or_setup", fix_plain: "Your setup", next_step: "Fix the setup." })] };
+  await leg("causes view (B7): #causes parses, its title is Why runs fail", () => { eq(router.parse("#causes").view, "causes", "#causes"); eq(model.TITLES.causes, "Why runs fail", "title"); });
+  await leg("causes view (B7): a null cost reads not measured, a priced one names its priced count", () => {
+    eq(model.causeCost({ count: 2, cost: { usd: null, priced: 0 } }), "not measured", "null");
+    eq(model.causeCost({ count: 4, cost: { usd: 1, priced: 3 } }), "$1.00 over 3 priced runs (1 not measured)", "mixed");
+    eq(model.causeHowOften({ count: 1, tasks: 1 }), "1 run on 1 task", "how often");
+  });
+  await leg("causes view (B7): the plain sentence comes first, Details are closed by default and hold the layer, cause key, rules, confidence and runs", async () => {
+    const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+    const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+    const html: string = renderToStaticMarkup(createElement(cv.CausesView, { report, repo: null, error: null }));
+    const outside = html.replace(/<details[\s\S]*?<\/details>/g, "");
+    const at = (s: string) => outside.indexOf(s);
+    if (at("A check fails with the change.") < 0 || !(at("A check fails with the change.") < at("4 runs on 3 tasks") && at("4 runs on 3 tasks") < at("Where it is fixed") && at("Where it is fixed") < at("Next:"))) throw new Error("plain sentence, how often, fix place and next step are not in that order");
+    if (!outside.includes("Cost: not measured")) throw new Error("the unpriced group does not read not measured");
+    if (/<details[^>]*\sopen/.test(html)) throw new Error("Details open by default");
+    if (outside.includes("layer:") || outside.includes("e10-r1") || outside.includes("B07")) throw new Error("detail outside the closed Details box");
+    if (!/<details[^>]*>[\s\S]*layer: model[\s\S]*rules: B07[\s\S]*e10-r1[\s\S]*<\/details>/.test(html)) throw new Error("Details lack the layer, rules or runs");
+    if (!outside.includes("Most often: bun:x.test.ts (3 runs on 3 tasks)")) throw new Error("the check names of a check cause are not shown");
+    const code: string = renderToStaticMarkup(createElement(cv.CauseCard, { g: g({ key: "environment|dirty_tracked_tree", layer: "environment", cause: "dirty_tracked_tree", rules: ["B04"], subjects: [{ subject: "dirty_tracked_tree", count: 2, tasks: 2 }] }), rank: 1 }));
+    const codeOutside = code.replace(/<details[\s\S]*?<\/details>/g, "");
+    if (codeOutside.includes("dirty_tracked_tree") || !/<details[^>]*>[\s\S]*subjects: dirty_tracked_tree[\s\S]*<\/details>/.test(code)) throw new Error("a stop code shows outside Details, or not inside it");
+    const empty: string = renderToStaticMarkup(createElement(cv.CausesView, { report: { ...report, groups: [] }, repo: "acme/api", error: null }));
+    if (!empty.includes("No run here ended below VERIFIED")) throw new Error("empty report sentence");
+  });
+}
+
+
+// Run page layers and the grouped work list (the 2026-12-08 redesign): promises are counted apart from information lines, what holds the label comes first, sections have addresses.
+{
+  const router = await import(join(ui, "lib/router.ts"));
+  const hold = (plain: string, holds: "yes" | "no" | "unknown", kind = "disclosure") => ({ kind, plain, holds, raw: plain });
+  const list = [hold("pre red: renders search input", "no"), hold("outside stated scope: README.md", "no"), hold("pre red: has search icon", "no"), hold("An existing test was changed.", "yes", "weakened or changed tests"), hold("ran no test in verify", "no")];
+  await leg("run page: what holds the label is the first group, and information lines are grouped by kind with the prefix removed", () => {
+    const g = model.groupHolds(list);
+    eq(g.map((x: { holds: string; items: unknown[] }) => `${x.holds}:${x.items.length}`), ["yes:1", "no:2", "no:1", "no:1"], "groups");
+    eq(g[0].title, "Weakened or changed tests", "the holding group's title");
+    eq(g[1].title, "Tests that were already failing before this change", "pre-red title");
+    eq(g[1].items.map((x: { text: string }) => x.text), ["renders search input", "has search icon"], "prefix removed, run order kept");
+    eq(g[2].title, "Files changed outside the stated scope", "scope title");
+    eq(model.holdCounts(list), { holding: 1, unknown: 0, info: 4 }, "counts");
+  });
+  await leg("run page: promises are counted apart from information lines", () => {
+    eq(model.promisedText(17, 17), "17 of 17 promises proven", "all proven");
+    eq(model.promisedText(0, 1), "0 of 1 promise proven", "singular");
+    eq(model.promisedText(0, 0), "No promise list", "none");
+  });
+  await leg("run page: each section has its own address and an unknown one falls back to the overview", () => {
+    eq(router.parse("#run/s/r").run, { source: "s", run: "r", section: "overview" }, "no section");
+    eq(router.parse("#run/s/r/open").run.section, "open", "open items");
+    eq(router.parse("#run/s/r/nonsense").run.section, "overview", "unknown section");
+    eq(router.href.run("s", "r"), "#run/s/r", "overview has the short address");
+    eq(router.href.run("s", "r", "cost"), "#run/s/r/cost", "section address");
+    eq(router.parse(router.href.run("a b", "r", "change")).run, { source: "a b", run: "r", section: "change" }, "round trip");
+  });
+  await leg("work list: runs of one issue fold under the latest attempt; other work stands alone", () => {
+    const a = row({ run_id: "r3", issue_ref: "o/r#7", title: "T" }), b = row({ run_id: "r2", issue_ref: "o/r#7", title: "T" }), c = row({ run_id: "r1", issue_ref: "o/r#9", title: "U" }), t1 = row({ run_id: "x1" }), t2 = row({ run_id: "x2" });
+    const g = model.groupRuns([a, c, b, t1, t2]);
+    eq(g.map((x: { latest: { run_id: string }; earlier: { run_id: string }[] }) => `${x.latest.run_id}+${x.earlier.map((e) => e.run_id).join(",")}`), ["r3+r2", "r1+", "x1+", "x2+"], "groups");
+  });
+  await leg("work list: the label filter and the search box", () => {
+    const v = row({ verdict: "VERIFIED", status: "completed", title: "Add paging" }), f = row({ verdict: "FAILED", status: "completed", title: "Fix login" }), r = row({ status: "running", title: "Bulk api" });
+    eq([v, f, r].map((x) => model.matchesFilter(x, "attention", "")), [false, true, false], "not verified");
+    eq([v, f, r].map((x) => model.matchesFilter(x, "verified", "")), [true, false, false], "verified");
+    eq([v, f, r].map((x) => model.matchesFilter(x, "running", "")), [false, false, true], "running");
+    eq([v, f, r].map((x) => model.matchesFilter(x, "all", "LOGIN")), [false, true, false], "search ignores case");
+  });
+  await leg("run page: the overview says the promise count and the holding item, and keeps the information lines out", async () => {
+    const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+    const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+    const wd = await import(join(ui, "components/WorkDetail.tsx"));
+    const d = { ...row({ verdict: "PARTIAL", status: "completed", title: "Add paging" }), stages: [], stages_completed: [], receipt: null,
+      acceptance: [{ line: "creates an alert", status: "met", checks: 1, reason: null }, { line: "pages the on-call", status: "met", checks: 1, reason: null }],
+      not_proven: list.map((x) => x.raw), not_proven_plain: list };
+    const page = (section: string): string => renderToStaticMarkup(createElement(wd.RunPage, { r: d, d, err: null, section, back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {} }));
+    const over = page("overview");
+    if (!over.includes("2 of 2 promises proven")) throw new Error("the reason line does not count promises alone");
+    if (!over.includes("An existing test was changed.")) throw new Error("the item that holds the label is not on the overview");
+    const fl = [...list, { kind: "other", plain: "These checks failed: vitest:a.test.ts", holds: "unknown" as const, raw: "these failing checks label the run FAILED: vitest:a.test.ts" }];
+    const fd = { ...d, verdict: "FAILED", issue_ref: "o/r#7", stop_reason: "The run failed: 1 check did not pass.", not_proven: fl.map((x) => x.raw), not_proven_plain: fl };
+    const failed: string = renderToStaticMarkup(createElement(wd.RunPage, { r: fd, d: fd, err: null, section: "overview", back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {} }));
+    if (!failed.includes("These checks failed: vitest:a.test.ts")) throw new Error("a failed run does not show its unclassed lines on the overview");
+    if (failed.indexOf("Why this label") > failed.indexOf("An existing test was changed.")) throw new Error("the reason for the label does not come before the open items");
+    if (!failed.includes("loki start o/r#7")) throw new Error("a failed run with no pull request does not say how to try again");
+    if (over.includes("These checks failed")) throw new Error("fixture leak");
+    if (over.includes("renders search input")) throw new Error("an information line is on the overview");
+    for (const s of ["promised", "open", "cost"]) if (!over.includes(`#run/s/r/${s}`)) throw new Error(`no link to the ${s} section`);
+    const open = page("open");
+    if (open.indexOf("Weakened or changed tests") > open.indexOf("Tests that were already failing before this change")) throw new Error("the holding group is not first");
+    if (!/<details class="grp hold" open="">/.test(open) || /<details class="grp " open="">/.test(open)) throw new Error("only the holding group is open by default");
+    if (!page("promised").includes("creates an alert") || page("promised").includes("renders search input")) throw new Error("the promised section mixes in other lines");
+  });
+}
+
+// Lane E1/E2: the Changes list, a Change's page, the overview and the Organisation area (components/Changes.tsx, components/Org.tsx), drawn from
+// props with no fetch, and the tenancy probe read against a real createApp with the switch off and on.
+{
+  const router = await import(join(ui, "lib/router.ts"));
+  const ch = await import(join(ui, "components/Changes.tsx"));
+  const og = await import(join(ui, "components/Org.tsx"));
+  const sh = await import(join(ui, "components/Shell.tsx"));
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+  const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const draw = (c: unknown, p: Record<string, unknown>): string => renderToStaticMarkup(createElement(c, p));
+  const chg = (o: Record<string, unknown>) => ({ change_id: "chg-1", request_ref: "acme/api#12", repo: "acme/api", status: "completed", pr_url: null, pr_state: null, verdict: "VERIFIED", last_run: null, run_count: 1,
+    tampered: false, cost_usd: 1.25, partial_usd: 0, measured_sessions: 1, total_sessions: 1, decision_count: 0, approval_count: 0, deploy: null, first_seen: "2026-12-01T00:00:00Z", last_seen: "2026-12-01T00:00:00Z", ...o });
+  const st = { status: "", repo: "", q: "", cursors: [null] };
+  const list = (changes: unknown[]) => draw(ch.ChangeList, { page: { changes, total: changes.length, next_cursor: null }, err: null, loading: false, st, set: () => {}, repos: [], selected: null });
+  const fact = (ts: string, data: Record<string, unknown>, signed: boolean | undefined) => ({ ts, source_id: "s", run_id: "r", seq: 1, from_stream: false, counted: signed === true, ...(signed === undefined ? {} : { in_signed_log: signed }), data });
+  const detail = (o: Record<string, unknown>) => ({ ...chg({}), runs: [], runs_truncated: false, unsigned_decision_count: 0, unsigned_approval_count: 0, unsigned_deploy_count: 0, unsigned_link_count: 0,
+    policy_decisions: [], approvals: [], deploys: [], links: [], ...o });
+
+  await leg("changes (E2): a Change whose cost the server gave as null reads unknown, never $0 or a sum", () => {
+    eq(model.changeCost({ cost_usd: null }), "unknown", "null");
+    eq(model.changeCost({ cost_usd: 0 }), "$0.00", "a measured zero is a zero");
+    const html = list([chg({ change_id: "chg-u", cost_usd: null, partial_usd: 3.5 })]);
+    if (!/<small>unknown<\/small>/.test(html)) throw new Error("the list row does not say unknown");
+    if (html.includes("$0.00") || html.includes("$3.50")) throw new Error("the list row shows a sum the server did not give");
+  });
+  await leg("changes (E2): a tampered Change reads TAMPERED in red even when its last run says VERIFIED", () => {
+    const t = chg({ change_id: "chg-t", verdict: "VERIFIED", tampered: true });
+    eq(model.changeVerdict(t), "TAMPERED", "label"); eq(model.changeTone(t), "bad", "tone");
+    const html = list([t]);
+    if (!html.includes('class="chip bad">TAMPERED<')) throw new Error("the list row does not show a red TAMPERED chip");
+    if (html.includes(">VERIFIED<")) throw new Error("the tampered Change shows VERIFIED");
+    const page = draw(ch.ChangePage, { c: detail({ verdict: "VERIFIED", tampered: true }), err: null, section: "overview", back: null });
+    if (!page.includes('class="chip bad">TAMPERED<') || !page.includes("cannot be trusted")) throw new Error("the Change page does not say tampered");
+  });
+  await leg("changes (E2): unsigned events never appear in the signed group, and an event with no in_signed_log field is unsigned", () => {
+    const d = detail({ approval_count: 1, unsigned_approval_count: 2,
+      approvals: [fact("2026-12-01T01:00:00Z", { action: "merge", decision: "approved", approver: "alice-signed" }, true), fact("2026-12-01T02:00:00Z", { action: "merge", decision: "approved", approver: "mallory-unsigned" }, false),
+        fact("2026-12-01T03:00:00Z", { action: "deploy", decision: "approved", approver: "oldserver-nofield" }, undefined)] });
+    const sp = model.splitFacts(d);
+    eq([sp.signed.length, sp.unsigned.length], [1, 2], "split");
+    const html = draw(ch.ChangePage, { c: d, err: null, section: "record", back: null });
+    const signed = /data-group="signed">([\s\S]*?)<\/div><\/div>/.exec(html)?.[1] ?? html.slice(0, html.indexOf("Not part of the signed record"));
+    if (!signed.includes("alice-signed")) throw new Error("the signed approval is missing from the signed group");
+    if (signed.includes("mallory") || signed.includes("oldserver")) throw new Error("an unsigned entry is in the signed group");
+    const uns = html.slice(html.indexOf("Not part of the signed record"));
+    if (!/<details class="grp unsigned">/.test(html) || /<details class="grp unsigned" open/.test(html)) throw new Error("the unsigned group is not a separate closed group");
+    if (!uns.includes("mallory-unsigned") || !uns.includes("Unsigned approval claim") || /st ok|Approved by|approved by mallory/i.test(uns)) throw new Error("an unsigned item is shown as an approval");
+    const over = draw(ch.ChangePage, { c: d, err: null, section: "overview", back: null });
+    if (!over.includes("<b>1</b><span>0 decisions, 1 approval, all signed</span>")) throw new Error("the signed record tile does not use the server's signed counts");
+  });
+  await leg("changes (3d): signed true counts as signed only with counted true; neither flag is unsigned", () => {
+    const base = fact("2026-12-01T01:00:00Z", { status: "succeeded", environment: "prod" }, undefined);
+    const d = detail({ deploys: [{ ...base, counted: true, signed: true, in_signed_log: false, data: { status: "a-signed" } }, { ...base, counted: false, signed: true, data: { status: "b-uncounted" } },
+      { ...base, counted: true, data: { status: "c-noflag" } }] });
+    const sp = model.splitFacts(d);
+    eq(sp.signed.map((x: { f: { data: { status: string } } }) => x.f.data.status), ["a-signed"], "signed group");
+    eq(sp.unsigned.map((x: { f: { data: { status: string } } }) => x.f.data.status).sort(), ["b-uncounted", "c-noflag"], "unsigned group");
+  });
+  await leg("router (E1/E2): the new addresses round-trip and every older hash parses as before", () => {
+    const id = "CHG 0030/01?x";
+    eq(router.parse(router.href.change(id, "runs")), { view: "changes", run: null, change: { id, section: "runs" } }, "change with a section");
+    eq(router.parse(router.href.change("chg-1")), { view: "changes", run: null, change: { id: "chg-1", section: "overview" } }, "change overview");
+    eq(router.parse("#change/chg-1/nonsense").change, { id: "chg-1", section: "overview" }, "an unknown section falls back");
+    eq(router.parse(router.href.org("tokens")), { view: "org", run: null, org: "tokens" }, "org tab");
+    eq(router.parse("#org").org, "members", "org default tab");
+    eq([router.parse("#changes").view, router.parse("#overview").view], ["changes", "overview"], "views");
+    const old: [string, unknown][] = [["#needs", { view: "needs", run: null }], ["#all", { view: "all", run: null }], ["#spend", { view: "spend", run: null }], ["#causes", { view: "causes", run: null }],
+      ["#settings", { view: "setup", run: null }], ["#setup", { view: "setup", run: null }], ["", { view: "needs", run: null }], ["#junk", { view: "needs", run: null }],
+      ["#run/s/r/promised", { view: "all", run: { source: "s", run: "r", section: "promised" } }], ["#runs/s/r", { view: "all", run: { source: "s", run: "r", section: "overview" } }],
+      ["#run/s/r/change", { view: "all", run: { source: "s", run: "r", section: "change" } }]];
+    for (const [h, want] of old) eq(router.parse(h), want, `old hash ${h || "(empty)"}`);
+    eq(router.href.run("a b", "r/1", "cost"), "#run/a%20b/r%2F1/cost", "run links unchanged");
+  });
+  await leg("organisation (E1): tenancy off (route not mounted, or a host-guard 403) hides Organisation; on, the owner and a scoped token without org:read both show it", async () => {
+    const ten = await import(join(ROOT, "packages/control-plane/src/db/tenancy.ts"));
+    const ask = async (t: { app: { request: (u: string, i: RequestInit, e: unknown) => Promise<Response> } }, h: Record<string, string> = {}) => {
+      const r = await t.app.request("http://127.0.0.1/v1/whoami", { headers: { host: "127.0.0.1", ...h } }, peer); return model.tenancyFrom(r.status, await r.json().catch(() => null));
+    };
+    const off = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true }), offTok = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true, token: "e12-owner" });
+    eq(await ask(off), false, "switch off: /v1/whoami is not mounted");
+    eq(await ask(off, { host: "evil.example" }), false, "a host-guard 403 is not tenancy");
+    eq(await ask(offTok), false, "switch off with a token, none sent: 401");
+    eq(await ask(offTok, { authorization: "Bearer e12-owner" }), false, "switch off, owner token: 404");
+    const on = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true, token: "e12-owner", tenancy: true });
+    ten.createOrg(on.db, { id: "acme", name: "Acme" }); ten.createUser(on.db, { id: "rita" }); ten.setMembership(on.db, { orgId: "acme", userId: "rita", role: "viewer" });
+    const narrow = ten.createToken(on.db, { orgId: "acme", name: "runs-only", userId: "rita", scopes: ["runs:read"] });
+    eq(await ask(on, { authorization: "Bearer e12-owner" }), true, "switch on, owner");
+    eq(await ask(on, { authorization: `Bearer ${narrow.token}` }), true, "switch on, a token without org:read (403 scope_missing)");
+    const shell = (org: boolean) => draw(sh.Shell, { view: "needs", counts: {}, repos: [], repo: null, onRepo: () => {}, open: false, navOpen: false, setNavOpen: () => {}, onNew: () => {}, onToggleTheme: () => {}, theme: null, org, children: null });
+    if (shell(false).includes("Organisation") || shell(false).includes("#org")) throw new Error("tenancy off: Organisation appears in the sidebar");
+    if (!shell(true).includes('href="#org/members"')) throw new Error("tenancy on: no Organisation link");
+    if (!shell(false).includes('href="#changes"') || !shell(false).includes('href="#overview"')) throw new Error("the Changes area is missing from the sidebar");
+  });
+  await leg("organisation (E1): a 403 on members says what this token may not see and how to do it from the terminal; the owner's 400 is explained", () => {
+    const view = (err: unknown, tab = "members") => draw(og.OrgView, { tab, who: { kind: "user", actor: "user:rita@acme", role: "viewer", scopes: ["runs:read"] }, data: { err }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
+    const html = view({ status: 403, code: "scope_missing", message: "this token lacks the org:read scope" });
+    if (!html.includes("The signed-in token may not see the member list. It is open to tokens with the org:read scope.")) throw new Error("no plain 403 sentence");
+    if (html.includes("Loading") || !html.includes("loki control tenancy member add")) throw new Error("a spinner, or no terminal command");
+    const owner = view({ status: 400, code: "owner_no_org" }, "tokens");
+    if (!owner.includes("You are signed in as the owner of this Control Plane. The owner belongs to no organisation, so the API tokens cannot be shown here.") || !owner.includes("loki control tenancy token create")) throw new Error("the owner's 400 is not explained");
+    const a401 = view({ status: 401 }, "audit"), a404 = view({ status: 404 }, "audit");
+    if (!a401.includes("Sign in to see the audit list") || !a404.includes("does not serve the audit list")) throw new Error("401 or 404 not worded");
+  });
+  await leg("hostile text (E1/E2): names, refs and audit details render as text; a pull request links only as an https pull request URL", () => {
+    const bad = '<img src=x onerror=alert(1)><script>alert(2)</script><a href="javascript:alert(3)">x</a>';
+    eq([model.safePrHref("javascript:alert(1)"), model.safePrHref("acme/api#12"), model.safePrHref("/acme/api/pull/1"), model.safePrHref("http://github.com/a/b/pull/1"), model.safePrHref("https://u:p@github.com/a/b/pull/1")], [null, null, null, null, null], "refused");
+    eq(model.safePrHref("https://github.com/acme/api/pull/12"), "https://github.com/acme/api/pull/12", "a real pull request URL");
+    const members = draw(og.OrgView, { tab: "members", who: null, data: { members: [{ user_id: "u1", role: "member", email: bad, name: bad }] }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
+    const tokens = draw(og.OrgView, { tab: "tokens", who: null, data: { tokens: [{ id: "t1", name: bad, org_id: "acme", user_id: null, role: "viewer", scopes: ["runs:read"], created_at: "2026-12-01T00:00:00Z", expires_at: null, revoked_at: null, last_used_at: null }] }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
+    const audit = draw(og.OrgView, { tab: "audit", who: null, data: { audit: { actions: [{ id: 1, ts: "2026-12-01T00:00:00Z", actor: bad, kind: bad, target: bad, result: "ok", detail: bad }], total: 1, next_cursor: null } }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
+    const changeList = list([chg({ request_ref: bad, repo: bad })]);
+    const page = (pr: string) => draw(ch.ChangePage, { c: detail({ request_ref: bad, pr_url: pr, approvals: [fact("2026-12-01T01:00:00Z", { approver: bad, decision: bad }, true), fact("2026-12-01T01:00:00Z", { approver: bad }, false)] }), err: null, section: "record", back: null });
+    for (const [w, h] of [["members", members], ["tokens", tokens], ["audit", audit], ["change list", changeList], ["change page", page("javascript:alert(1)")], ["change page with a ref", page("acme/api#12")]] as const) {
+      if (/<img|<script|href="javascript|<[^>]*\sonerror=/i.test(h) || !h.includes("&lt;img src=x onerror=alert(1)&gt;")) throw new Error(`${w}: server text became markup or a link, or was not shown as text`);
+    }
+    if (/<a [^>]*href="acme/.test(page("acme/api#12"))) throw new Error("a bare ref became a relative link");
+    if (!draw(ch.ChangePage, { c: detail({ pr_url: "https://github.com/acme/api/pull/12" }), err: null, section: "overview", back: null }).includes('href="https://github.com/acme/api/pull/12"')) throw new Error("a real pull request is not linked");
+  });
+  await leg("changes (E2): a deploy that is not 'succeeded' never colours the label red; a merged pull request is never called open or waiting", () => {
+    for (const status of ["deploy_started", "deploy_failed", "deploy_brand_new_status"]) eq(model.changeTone(chg({ verdict: "VERIFIED", status })), "ok", `VERIFIED with ${status}`);
+    eq(model.changeStatusText("deploy_started"), "Deploy started", "deploy words");
+    eq(model.changeStatusText("pr_opened"), "Pull request opened", "pr_opened words");
+    const html = list([chg({ verdict: "VERIFIED", status: "deploy_started" }), chg({ change_id: "chg-m", status: "pr_opened", pr_state: { state: "merged", merged_at: null, checked_at: "2026-12-01T00:00:00Z" } })]);
+    if (html.includes('class="chip bad">VERIFIED')) throw new Error("a started deploy turned the VERIFIED label red");
+    const ov = draw(ch.OverviewView, { days: 7, setDays: () => {}, d: { active: { changes: [], total: 0, next_cursor: null }, deployed: 0, prOpen: 1, stats: null, changesErr: null, statsErr: null } });
+    if (/Pull request open[^e]|waiting on review/.test(html + ov)) throw new Error("pr_opened is worded as an open or waiting pull request");
+  });
+  await leg("stream (E1): a tenancy-guard 403 on /v1/stream stops the stream and never shows the service as down; a 403 with no code still counts", async () => {
+    const api = await import(join(ui, "api.ts"));
+    const real = globalThis.fetch;
+    const run = async (body: string): Promise<{ calls: number; down: number }> => {
+      let calls = 0, down = 0;
+      globalThis.fetch = (async () => { calls++; return new Response(body, { status: 403, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+      const stop = api.watchRuns(() => {}, 5, { onDown: () => { down++; } });
+      await new Promise((r) => setTimeout(r, 80)); stop(); await new Promise((r) => setTimeout(r, 10));
+      return { calls, down };
+    };
+    try {
+      const scoped = await run('{"error":"this token lacks the machine scope","code":"scope_missing"}');
+      eq([scoped.calls, scoped.down], [1, 0], "scoped token: one request, never down");
+      const host = await run('{"error":"host not allowed"}');
+      if (host.down !== 1 || host.calls < 2) throw new Error(`a 403 with no tenancy code must still count as a miss: ${JSON.stringify(host)}`);
+    } finally { globalThis.fetch = real; }
+  });
+  await leg("overview (E2): tiles are the server's numbers; a 403 on changes says so and the run tiles still show; cost per change is not shown", () => {
+    const stats = { since: null, runs_total: 9, runs_finished: 8, runs_running: 1, blocked_waiting: 2, verified_rate: 0.5, breakdown: { verified: 4, failed: 3, already_satisfied: 0, other: 1 }, verified_unchecked: 0, cost: { measured_usd: 12.5, measured_runs: 6, partial_usd: 1, partial_runs: 2, label: "partial" } };
+    const html = draw(ch.OverviewView, { days: 30, setDays: () => {}, d: { active: null, deployed: null, prOpen: null, stats, changesErr: { status: 403, code: "scope_missing" }, statsErr: null } });
+    if (!html.includes("The signed-in token may not see changes.")) throw new Error("no 403 sentence for changes");
+    if (!html.includes("<b>4</b><span>of 8 finished runs</span>") || !html.includes("<small>Ended on a spec conflict</small><b>2</b><span>finished runs that stopped on a question") || !html.includes("$12.50")) throw new Error("the run tiles do not show the server's numbers");
+    const ok = draw(ch.OverviewView, { days: 7, setDays: () => {}, d: { active: { changes: [chg({})], total: 17, next_cursor: "5" }, deployed: 3, prOpen: 4, stats, changesErr: null, statsErr: null } });
+    if (!ok.includes("<b>17</b>") || !ok.includes("<b>3</b>") || !ok.includes("<b>4</b>")) throw new Error("the change totals are not the server's totals");
+    if (/Cost per change<\/small>/.test(ok)) throw new Error("a cost per change tile was invented");
+    // review: every run of the period is accounted for in the spend caption, and runs that needed no change are named beside Not verified
+    eq(ch.spendCaption(stats), "6 of 9 runs priced; left out: 2 not fully priced, 1 with no price", "spend caption");
+    eq(ch.spendCaption({ runs_total: 3, cost: { measured_runs: 3, partial_runs: 0 } }), "3 of 3 runs priced", "spend caption with nothing left out");
+    eq(ch.notVerifiedCaption({ breakdown: { failed: 2, already_satisfied: 4, other: 1 }, verified_unchecked: 1 }), "2 failed, partial or tampered, 2 other; 4 more needed no change", "not verified caption");
+    if (html.includes("Waiting on a person") || /href="#needs"[^>]*><small>Ended on a spec conflict/.test(html)) throw new Error("the spec conflict tile still reads as, or links to, the Needs you list");
+  });
+  await leg("changes (E2, review): an entry the server did not count is unsigned even when it says it is in a signed log; a pull request link names its host", () => {
+    const d = detail({ approval_count: 0, unsigned_approval_count: 1, approvals: [{ ...fact("2026-12-01T01:00:00Z", { action: "merge", decision: "approved", approver: "uncounted" }, true), counted: false }] });
+    const sp = model.splitFacts(d);
+    eq([sp.signed.length, sp.unsigned.length], [0, 1], "counted false is never signed");
+    const page = draw(ch.ChangePage, { c: detail({ pr_url: "https://github.com.evil.example/a/b/pull/2" }), err: null, section: "overview", back: null });
+    if (!page.includes("on github.com.evil.example")) throw new Error("the pull request link does not show its host");
+    // the run page links any forge's https pull or merge request and nothing else
+    eq([model.safeHttpsHref("https://gitlab.example/g/p/-/merge_requests/4"), model.safeHttpsHref("javascript:alert(1)"), model.safeHttpsHref("http://github.com/a/b/pull/1"), model.safeHttpsHref("https://u:p@github.com/a/b/pull/1"), model.safeHttpsHref("//evil.example/x"), model.safeHttpsHref("local:///tmp/o.git#b")],
+      ["https://gitlab.example/g/p/-/merge_requests/4", null, null, null, null, null], "run page link targets");
+  });
+}
+
+// #760 F2: the display label. The FireLater#101 run (display-label-run.json, events only, as this server reads it) reads READY FOR REVIEW with one item;
+// each planted fact keeps PARTIAL with its reason; the chip shows the label in amber (never red); bucket, filter and counts keep reading the verdict.
+{
+  const { displayFor } = await import(join(ROOT, "packages/control-plane/src/server/runs.ts"));
+  const fx = JSON.parse(await Bun.file(join(ROOT, "tests/min/fixtures/display-label-run.json")).text()) as { events: { type: string; stage: string | null; data: Record<string, unknown> }[] };
+  const evs = (edit?: (e: { type: string; stage: string | null; data: Record<string, unknown> }) => void) => fx.events.map((e) => { const c = structuredClone(e); edit?.(c); return c; });
+  const at = (v: string | null, list = evs()) => displayFor(null as never, "s", "r", v, list as never);
+  await leg("F2: the FireLater#101 run reads READY FOR REVIEW, 1 item to check", () => eq(at("PARTIAL"), { display_label: "READY FOR REVIEW", display_reason: "1 item to check" }, "display"));
+  await leg("F2: an unmet acceptance line stays PARTIAL with the count", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "seal" && e.type === "stage.completed") (e.data.issue_acceptance as { status: string }[])[3]!.status = "unmet"; })), { display_label: "PARTIAL", display_reason: "1 of 17 acceptance lines not met" }, "unmet"));
+  await leg("F2: a check failing on the change stays PARTIAL", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "verify" && e.type === "stage.completed") (e.data.checks as unknown[]).push({ name: "vitest:new.test.ts", result: "fail" }); })), { display_label: "PARTIAL", display_reason: "1 check fails on the change" }, "failing"));
+  await leg("F2: more than five items to check stays PARTIAL", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "seal" && e.type === "stage.completed") (e.data.not_proven as string[]).push(...[1, 2, 3, 4, 5].map((i) => `weakened test: t${i}.test.ts`)); })), { display_label: "PARTIAL", display_reason: "6 items to check, more than 5" }, "six"));
+  await leg("F2: a VERIFIED run keeps its verdict as the label", () => eq(at("VERIFIED"), { display_label: "VERIFIED", display_reason: null }, "verified"));
+  await leg("F2: chip and tone show READY FOR REVIEW in amber; bucket and filters still read the verdict", () => {
+    const r = row({ verdict: "PARTIAL", effective_verdict: "PARTIAL", status: "completed", display_label: "READY FOR REVIEW", display_reason: "1 item to check" });
+    eq(model.chipText(r), "READY FOR REVIEW", "chip"); eq(model.tone(r), "warn", "tone (amber, never bad)"); eq(model.bucket(r, none, none), "needs", "bucket");
+    eq(model.matchesFilter(r, "attention", ""), true, "Not verified filter"); eq(model.matchesFilter(r, "verified", ""), false, "Verified filter");
+    eq(model.chipText(row({ verdict: "VERIFIED", effective_verdict: "VERIFIED", status: "completed", display_label: "READY FOR REVIEW" })), "VERIFIED", "a display label never relabels a non-PARTIAL run");
+    eq(model.chipText(row({ verdict: "PARTIAL", effective_verdict: "PARTIAL", status: "completed" })), "PARTIAL", "no display label: the verdict");
+  });
 }
 
 console.log(out.join("\n"));

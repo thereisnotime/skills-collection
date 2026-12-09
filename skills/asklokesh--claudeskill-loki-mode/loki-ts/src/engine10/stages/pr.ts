@@ -10,10 +10,11 @@ import { renderBrief, reviewerBriefEnabled } from "../../util/reviewer_brief.ts"
 import { hooks } from "../hooks.ts";
 import { renderReviewerBody } from "../../e10ext/reviewer_body.ts";
 import { withSealRoute } from "../../runner/router/route_block.ts"; import { aiMarkerLine, applyPrTemplate, draftReason, readPrTemplate, receiptProof, withAiMarker } from "../pr_body.ts"; import { evidenceSection } from "../../features/visual_evidence.ts"; import { beforeAfterBlock } from "../../integrations/before_after.ts";
+import { DISPLAY_READY, displayFactsOf, displayLabel, holdsNothingText, itemLine, readMergeState, type DisplayLabel } from "../hold_labels.ts";
 import { intentSection } from "../../util/intent_card.ts";
 import { specPrLine } from "../../util/spec_file.ts"; import { triagePrLine } from "../../features/triage.ts";
 import { REPO_ROOT } from "../../util/paths.ts";
-import { type PrScope, prScope, prScopeLine, prTargetRef } from "../../util/base_guard.ts";
+import { mergeHoldNote, mergeLine, mergeState, type PrScope, prScope, prScopeLine, prTargetRef, writeMergeFact } from "../../util/base_guard.ts";
 import { diffAgainstBase, safeGit } from "../../util/safe_git.ts"; import { collapseNotProven, pushErrLine } from "../../util/term_width.ts";
 import { parseSliceHead, sealAccuracyOfFile, stackBase, stackSection } from "../../util/run_outputs.ts"; import { publishFallback } from "../../util/engine_origin.ts";
 import { postReceiptComment, renderReceiptComment } from "../../util/receipt_surface.ts";
@@ -82,16 +83,16 @@ export function runPushPr(a: { repoDir: string; branch: string; title: string; b
   return { ok: true, url, localOk, existing: markers.includes("reused") ? true : markers.includes("created") ? false : null }; // null = unknown, never fabricated
 }
 function runPushMr(a: Parameters<typeof runPushPr>[0]): PushPrResult { if (a.base) return { ok: false, reason: "engine10-push-gitlab.sh push-mr has no --base: refusing a stacked push to a gitlab.com origin" }; const r = spawnBounded([a.gitlabScriptPath ?? DEFAULT_PUSH_GITLAB_SH, "push-mr", a.repoDir, a.branch, a.title, a.bodyFile, ...(a.draft ? ["--draft"] : [])], a.env ?? pushEnv(a.repoDir, a.pinnedOrigin)); if (r.status !== 0) return { ok: false, reason: failReason("engine10-push-gitlab.sh", "push-mr", r) }; const url = lastNonEmptyLine(r.stdout ?? ""); return MR_URL_RE.test(url) ? { ok: true, url, localOk: false, existing: null } : { ok: false, reason: `engine10-push-gitlab.sh push-mr printed no valid MR URL (got: ${url || "(empty)"})` }; } // TEN-ADOPTION-09: runPushPr's GitLab twin. push-mr has no --base (refused, never dropped) and prints only the MR URL, so existing stays null (never fabricated).
-/** M-21 N3: replace a reused PR's body and mark it ready through engine10-push.sh pr-ready (same pinned origin and token scoping as push-pr). */
-export function runPrReady(a: { repoDir: string; branch: string; bodyFile: string; url: string; pinnedOrigin: string; scriptPath?: string; env?: NodeJS.ProcessEnv }): { ok: true } | { ok: false; reason: string } {
+/** M-21 N3: replace a reused PR's body (and title) and mark it ready through engine10-push.sh pr-ready (same pinned origin and token scoping as push-pr); keepDraft only replaces. */
+export function runPrReady(a: { repoDir: string; branch: string; bodyFile: string; url: string; pinnedOrigin: string; scriptPath?: string; env?: NodeJS.ProcessEnv; keepDraft?: boolean; title?: string }): { ok: true } | { ok: false; reason: string } {
   const env = a.env ?? pushEnv(a.repoDir, a.pinnedOrigin);
-  const r = spawnBounded([a.scriptPath ?? DEFAULT_PUSH_SH, "pr-ready", a.repoDir, a.branch, a.bodyFile, a.url], env);
+  const r = spawnBounded([a.scriptPath ?? DEFAULT_PUSH_SH, "pr-ready", a.repoDir, a.branch, a.bodyFile, a.url, ...(a.keepDraft ? ["--keep-draft"] : []), ...(a.title ? ["--title", a.title] : [])], env); // #687: a continued draft keeps its draft state until a run proves it
   if (r.status !== 0) return { ok: false, reason: failReason("engine10-push.sh", "pr-ready", r) };
   return { ok: true };
 }
 /** RECEIPT-STATUS: the commit status loki/receipt on `sha`, through the push script with the same pinned origin and token scoping as push-pr.
  *  False when it was not set (a GitLab origin, a sha that is not 40 hex, or a failed call). Never throws. */
-export function runReceiptStatus(a: { repoDir: string; sha: string; state: "success" | "failure"; description: string; pinnedOrigin: string; scriptPath?: string; env?: NodeJS.ProcessEnv }): boolean {
+export function runReceiptStatus(a: { repoDir: string; sha: string; state: "success" | "failure" | "pending"; description: string; pinnedOrigin: string; scriptPath?: string; env?: NodeJS.ProcessEnv }): boolean {
   if (isGitlabOrigin(a.pinnedOrigin) || !SHA_RE.test(a.sha)) return false;
   try { return spawnBounded([a.scriptPath ?? DEFAULT_PUSH_SH, ...pushArgv({ cmd: "status", sha: a.sha, state: a.state, description: a.description.slice(0, 140), context: "loki/receipt" })], a.env ?? pushEnv(a.repoDir, a.pinnedOrigin)).status === 0; } catch { return false; }
 }
@@ -118,7 +119,7 @@ export function failedLabel(failing: readonly string[]): string {
   const first = (failing[0] ?? "").replace(/[\u0000-\u001f\u007f\[\]]+/g, " ").replace(/\s+/g, " ").trim(), cut = first.length > 40 ? `${first.slice(0, 37)}...` : first;
   return cut ? `[FAILED: ${cut}${failing.length > 1 ? ` +${failing.length - 1}` : ""}] ` : "[FAILED] ";
 }
-export function prTitle(verdict: Verdict, runDir: string, task: string, failing: readonly string[] = []): string {
+export function prTitle(verdict: Verdict, runDir: string, task: string, failing: readonly string[] = [], display: string | null = null): string { // #760 F2: display is the display label of a PARTIAL receipt
   const one = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   const first = one(task.split("\n").find((l) => l.trim() !== "") ?? "").replace(/^#+\s*/, ""), slice = parseSliceHead(first);
   let what = slice?.title ?? "", ref = slice ? ` (#${slice.n} ${slice.id})` : "";
@@ -126,15 +127,15 @@ export function prTitle(verdict: Verdict, runDir: string, task: string, failing:
     try { const i = JSON.parse(readFileSync(join(runDir, "issue.json"), "utf8")) as { title?: unknown; number?: unknown }; if (typeof i.title === "string" && one(i.title)) { what = one(i.title); ref = Number.isInteger(i.number) && (i.number as number) > 0 ? ` (#${i.number as number})` : ""; } } catch { /* a text task has no issue.json */ }
     if (!what) what = first;
   }
-  const head = verdict === "PARTIAL" ? "[PARTIAL] " : verdict === "FAILED" ? failedLabel(failing) : verdict === "SPEC_CONFLICT" ? "[NEEDS ANSWER] " : "", room = TITLE_MAX - head.length - ref.length;
+  const head = verdict === "PARTIAL" ? (display === DISPLAY_READY ? `[${DISPLAY_READY}] ` : "[PARTIAL] ") : verdict === "FAILED" ? failedLabel(failing) : verdict === "SPEC_CONFLICT" ? "[NEEDS ANSWER] " : "", room = TITLE_MAX - head.length - ref.length;
   if (!what) return `${head}Loki change${ref}`;
   const cps = Array.from(what), cut = cps.length <= room ? what : ((short) => `${short.replace(/\s+\S*$/, "") || short}...`)(cps.slice(0, room - 3).join("")); // code points: a surrogate pair is never split
   return `${head}${cut}${ref}`;
 }
 /** The label a person can act on without reading the code, and its GitHub label name and color. */
-export const LOKI_LABELS = { safe: { name: "loki: safe to merge", color: "0E8A16", description: "Loki checked every acceptance line of the issue by running the change" }, needs: { name: "loki: needs you", color: "D93F0B", description: "Loki could not prove every acceptance line; the pull request says which" } } as const;
-/** The label for a verdict: only a VERIFIED run is ever green; a failed, blocked, partial or unfinished run is "needs you". */
-export const lokiLabelFor = (verdict: string): (typeof LOKI_LABELS)["safe" | "needs"] => (verdict === "VERIFIED" ? LOKI_LABELS.safe : LOKI_LABELS.needs);
+export const LOKI_LABELS = { safe: { name: "loki: safe to merge", color: "0E8A16", description: "Loki checked every acceptance line of the issue by running the change" }, needs: { name: "loki: needs you", color: "D93F0B", description: "Loki could not prove every acceptance line; the pull request says which" }, ready: { name: "loki: ready for review", color: "FBCA04", description: "Every acceptance line is met; a few items need a person to check them; the pull request lists them" } } as const;
+/** The label for a verdict: only a VERIFIED run is ever green; a PARTIAL run whose display label is READY FOR REVIEW is "ready for review"; a failed, blocked, partial or unfinished run is "needs you". */
+export const lokiLabelFor = (verdict: string, display: string | null = null): (typeof LOKI_LABELS)["safe" | "needs" | "ready"] => (verdict === "VERIFIED" ? LOKI_LABELS.safe : verdict === "PARTIAL" && display === DISPLAY_READY ? LOKI_LABELS.ready : LOKI_LABELS.needs);
 /** DELIVER-WHAT-EXISTS: the honest state a draft leads with when the run did not finish. A blocked run: the one question and the command that answers it,
  *  then what is done and what is open. A run with no sealed receipt: that it stopped, why, that nothing is proven, and the command to go on. "" for every other
  *  run (a sealed FAILED or PARTIAL run keeps its own head; stopSection adds why it stopped). */
@@ -171,13 +172,13 @@ export function stopSection(verdict: Verdict, sealed: boolean, capHit: boolean, 
   return sealed && capHit && verdict !== "VERIFIED" && verdict !== "ALREADY_SATISFIED" ? ["## Why the run stopped", "cost/time cap reached: the stages that had not run by then did not run.", "", `To continue: ${next}`, ""].join("\n") + "\n" : "";
 }
 /** The first thing in the pull request: Loki's label, then each of the issue's own acceptance lines as met or not, with the evidence. "" when the receipt has no acceptance record. */
-export function acceptanceHead(verdict: Verdict, receipt: Record<string, unknown> | null): string {
+export function acceptanceHead(verdict: Verdict, receipt: Record<string, unknown> | null, labelled = false): string { // labelled: the display head above already names the label
   const rows = Array.isArray(receipt?.["issue_acceptance"]) ? (receipt!["issue_acceptance"] as { line?: unknown; status?: unknown; evidence?: unknown; reason?: unknown; optional?: unknown; note?: unknown; by?: unknown; disputed?: unknown }[]) : [];
   if (rows.length === 0) return "";
   const clip = (s: unknown): string => { const t = String(s ?? "").replace(/[\r\n|]+/g, " ").trim(); return t.length > 220 ? `${t.slice(0, 217)}...` : t; }; // the rows arrive masked (seal.ts maskRows, #682), so this display cut needs no mask of its own
   const metRows = rows.filter((r) => r.status === "met"), met = metRows.length, safe = verdict === "VERIFIED", dis = metRows.filter((r) => r.disputed === true).length, und = metRows.filter((r) => r.disputed !== true), ch = und.filter((r) => r.by === "change").length, bf = und.filter((r) => r.by === "before").length, plain = met - dis - ch - bf, open = rows.length - met;
   const headline = dis > 0 ? [`${met - dis} of ${rows.length} acceptance lines ${met - dis === 1 ? "is" : "are"} met and undisputed`, ...(ch ? [`${ch} met by this change`] : []), ...(bf ? [`${bf} already met before it`] : []), ...(ch + bf > 0 && plain ? [`${plain} met, not compared with the code before the change`] : []), `${dis} disputed by the reviewer`, ...(open ? [`${open} not met (each says why)`] : [])].join("; ") + "." : ch + bf === 0 ? (safe ? `Every acceptance line is met (${met} of ${rows.length}), each with what proved it.` : `${met} of ${rows.length} acceptance lines are met. The ones that are not say why.`) : [`${ch} of ${rows.length} acceptance lines ${ch === 1 ? "is" : "are"} met by this change`, ...(bf ? [`${bf} already met before it`] : []), ...(plain ? [`${plain} met, not compared with the code before the change`] : []), ...(open ? [`${open} not met (each says why)`] : [])].join("; ") + ".";
-  return [`## Loki: ${safe ? "safe to merge" : "needs you"}`, headline, "", receipt?.["issue_acceptance_source"] === "plan" ? "| Acceptance line (written by Loki from the issue, which has no checklist) | Status | Evidence or reason |" : "| Acceptance line (the issue's own words) | Status | Evidence or reason |", "|---|---|---|",
+  return [labelled ? "## Acceptance lines" : `## Loki: ${safe ? "safe to merge" : "needs you"}`, headline, "", receipt?.["issue_acceptance_source"] === "plan" ? "| Acceptance line (written by Loki from the issue, which has no checklist) | Status | Evidence or reason |" : "| Acceptance line (the issue's own words) | Status | Evidence or reason |", "|---|---|---|",
     ...rows.map((r) => `| ${clip(r.line)} | ${r.status === "met" ? (r.disputed === true ? "met by Loki's checks; the reviewer says not met" : r.by === "change" ? "met by this change" : r.by === "before" ? "already met before this change" : "met") : r.optional === true ? "optional, not done" : r.status === "unmet" ? "NOT MET" : "not checked"} | ${clip(r.status === "met" ? `${String(r.evidence ?? "")}${r.note ? ` (${String(r.note)})` : ""}` : r.reason ?? (r.status === "not_checked" ? "the check gave no answer for this line" : ""))} |`), ""].join("\n") + "\n";
 }
 /** What the reviewer found, in the reviewer's words (receipt review.findings): at most 12, then how many more the receipt holds. "" when there is none. */
@@ -198,14 +199,14 @@ export function driftSection(receipt: Record<string, unknown> | null): string {
   return out.length ? out.join("\n") + "\n" : "";
 }
 /** Puts Loki's label on the pull request and on the issue it works (created if the repository lacks it; the other label removed). Best effort: a miss is returned as a note, never a failed stage. */
-export function applyLokiLabel(a: { verdict: Verdict; url: string; runDir: string; env: NodeJS.ProcessEnv; timeoutMs: number }): string | null {
+export function applyLokiLabel(a: { verdict: Verdict; url: string; runDir: string; env: NodeJS.ProcessEnv; timeoutMs: number; display?: string | null }): string | null {
   const repo = /github\.com\/([^/]+\/[^/]+)\/pull\/\d+/.exec(a.url)?.[1]; if (!repo) return null; // GitHub pull requests only
-  const want = lokiLabelFor(a.verdict), drop = want === LOKI_LABELS.safe ? LOKI_LABELS.needs : LOKI_LABELS.safe;
+  const want = lokiLabelFor(a.verdict, a.display ?? null), ready = want === LOKI_LABELS.ready, drops = [LOKI_LABELS.safe, LOKI_LABELS.needs, LOKI_LABELS.ready].filter((l) => l !== want);
   const gh = (args: string[]): boolean => { try { return spawnSync("gh", args, { env: a.env, encoding: "utf8", timeout: a.timeoutMs, killSignal: "SIGKILL" }).status === 0; } catch { return false; } };
-  for (const l of [LOKI_LABELS.safe, LOKI_LABELS.needs]) gh(["label", "create", l.name, "--repo", repo, "--color", l.color, "--description", l.description, "--force"]);
-  const onPr = gh(["pr", "edit", a.url, "--add-label", want.name]); gh(["pr", "edit", a.url, "--remove-label", drop.name]);
+  for (const l of ready ? [LOKI_LABELS.safe, LOKI_LABELS.needs, LOKI_LABELS.ready] : [LOKI_LABELS.safe, LOKI_LABELS.needs]) gh(["label", "create", l.name, "--repo", repo, "--color", l.color, "--description", l.description, "--force"]); // the third label is created only when used; every other Loki label is removed, so a continued pull request never keeps a stale one
+  const onPr = gh(["pr", "edit", a.url, "--add-label", want.name]); for (const drop of drops) gh(["pr", "edit", a.url, "--remove-label", drop.name]);
   let issue: number | null = null; try { const i = JSON.parse(readFileSync(join(a.runDir, "issue.json"), "utf8")) as { repo?: unknown; number?: unknown }; if (i.repo === repo && Number.isInteger(i.number)) issue = i.number as number; } catch { /* a text goal has no issue */ }
-  if (issue !== null) { gh(["issue", "edit", String(issue), "--repo", repo, "--add-label", want.name]); gh(["issue", "edit", String(issue), "--repo", repo, "--remove-label", drop.name]); }
+  if (issue !== null) { gh(["issue", "edit", String(issue), "--repo", repo, "--add-label", want.name]); for (const drop of drops) gh(["issue", "edit", String(issue), "--repo", repo, "--remove-label", drop.name]); }
   return onPr ? null : `label "${want.name}" not set on the pull request`;
 }
 /** PR-FIRST-1: a PARTIAL PR leads with what is unproven (first 10 reasons plus the total), above the reviewer body. Empty for every other verdict.
@@ -217,6 +218,24 @@ export function partialHead(verdict: Verdict, notProven: string[], prove?: unkno
   const clip = (r: string): string => (r.length > 160 ? `${r.slice(0, 157)}...` : r);
   if (np.length === 0) return [`## Proven by running`, `Each ask the issue makes was run by a script a separate session wrote, against a fresh environment built by the repository's own setup path:`, ...table].join("\n") + "\n";
   return [`## Not proven`, `This run sealed PARTIAL: ${np.length} thing${np.length === 1 ? " is" : "s are"} not proven. Opened as a draft so the work is reviewable.`, ...(table.length ? ["", ...table] : []), ...np.slice(0, 10).map((r) => `- ${clip(r)}`), ...(np.length > 10 ? [`- (+${np.length - 10} more, total ${np.length}; the full list is in the receipt)`] : []), ""].join("\n") + "\n";
+}
+/** RECEIPT-STATUS (#760 F2 decision 4): the loki/receipt commit status. success only for a VERIFIED non-draft; pending for a PARTIAL receipt whose
+ *  display label is READY FOR REVIEW (pending never satisfies a required check and is not shown red); failure for everything else. */
+export function receiptStatusOf(verdict: Verdict, draft: boolean, dl: DisplayLabel | null, receiptSha: string | null): { state: "success" | "pending" | "failure"; description: string } {
+  const sha12 = (receiptSha ?? "").slice(0, 12);
+  if (verdict === "VERIFIED" && !draft) return { state: "success", description: `Loki run ${verdict}${sha12 ? `, receipt sha256:${sha12}` : ""}` };
+  if (verdict === "PARTIAL" && dl?.label === DISPLAY_READY) return { state: "pending", description: `ready for review: ${dl.items.length} item(s) to check` };
+  return { state: "failure", description: `Loki run ${verdict}${sha12 ? `, receipt sha256:${sha12}` : ""}` };
+}
+/** #760 F2: the head of a PARTIAL pull request: the display label and its reason, the items to check (one line each: what, file, the one thing
+ *  to do), the prove table when there is one, then everything that holds nothing in a collapsed section. Replaces partialHead when a display label is set. */
+export function displayHead(dl: DisplayLabel, notProven: readonly string[], prove?: unknown): string {
+  const clip = (r: string): string => (r.length > 220 ? `${r.slice(0, 217)}...` : r), table = proveTable(prove), held = new Set(dl.items.map((i) => i.raw));
+  const rest = [...dl.rest, ...notProven.filter((l) => l.trim() !== "" && !held.has(l) && !dl.rest.includes(l) && !dl.items.some((i) => i.raw === l || (i.file !== null && l.endsWith(`: ${i.file}`))))]; // dl.rest: the receipt's lines that hold nothing; then this stage's own notes
+  const items = dl.items.slice(0, 10).map((i) => `- ${clip(quoteSafe(itemLine(i)))}`), more = dl.items.length > 10 ? [`- (+${dl.items.length - 10} more in the receipt)`] : [];
+  const why = dl.reason ? `${dl.reason.charAt(0).toUpperCase()}${dl.reason.slice(1)}.` : "";
+  return [`## Loki: ${dl.label}`, why, ...(items.length ? ["", dl.label === DISPLAY_READY ? "Check these before you merge:" : "What holds it:", ...items, ...more] : []), "", ...(table.length ? [...table, ""] : []),
+    ...(rest.length ? [`<details><summary>${holdsNothingText(rest)} that hold nothing</summary>`, "", ...rest.slice(0, 40).map((l) => `- ${clip(quoteSafe(l))}`), ...(rest.length > 40 ? [`- (+${rest.length - 40} more in the receipt)`] : []), "", "</details>", ""] : [])].join("\n") + "\n";
 }
 /** FAILED-PR: a FAILED PR leads with the blocking checks that still fail and what is unproven, above the reviewer body. Empty for every other verdict. */
 export function failedHead(verdict: Verdict, failing: readonly string[], notProven: string[]): string {
@@ -240,14 +259,26 @@ export function prScopeGate(ctx: PrContext, sealed: Verdict, sealedNotes: readon
   const reason = after ? `${scope.reason!}; the receipt was sealed before the target or the branch changed, so the label is not carried and this is a draft` : scope.reason!;
   return { verdict: capped ? "PARTIAL" : sealed, notProven: sealedNotes.includes(scope.reason!) ? [] : [reason], line: after ? `${line}The receipt was sealed before the pull request's target or branch changed: its label describes ${scope.measured_files ?? "an unknown number of"} files, not what this pull request would merge.\n` : line, scope };
 }
+/** BASE-SYNC (#762) step 5, just before the pull request is opened or updated: does the branch still merge into its target? A conflict holds the label
+ *  (never VERIFIED), leads the not-proven list and is the body's first line. Unknown (target unreadable) is recorded and said nowhere else. Never throws. */
+export function prMergeGate(repoDir: string, runDir: string, head: string, target: string, sealed: readonly string[]): { hold: boolean; notProven: string[]; bodyLead: string; line: string | null } {
+  try {
+    if (!target || target === "unresolved") return { hold: false, notProven: [], bodyLead: "", line: null };
+    const ms = mergeState(repoDir, head, target); writeMergeFact(runDir, ms, "pr");
+    if (ms.state !== false) return { hold: false, notProven: [], bodyLead: "", line: mergeLine(ms) };
+    const note = mergeHoldNote(ms);
+    return { hold: true, notProven: sealed.includes(note) ? [] : [note], bodyLead: `**${mergeLine(ms)}.** This branch does not merge into its target; resolve the conflicts before anything else.\n\n`, line: mergeLine(ms) };
+  } catch { return { hold: false, notProven: [], bodyLead: "", line: null }; }
+}
 export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions = {}): Promise<StageResult> {
   if (signal.aborted) return { status: "failed", data: {}, reason: "aborted before pr started" };
   const pinnedOrigin = ctx.pinnedOrigin;
   if (!pinnedOrigin) return { status: "failed", data: {}, reason: "no pinned origin: refusing to push (Rule of Two)" };
   const seal = (ctx.outputs().seal ?? {}) as { verdict?: Verdict; not_proven?: string[]; receipt_path?: string; receipt_sha256?: string; signed?: boolean; route_line?: string; mutation_line?: string };
   const scopeGate = prScopeGate(ctx, seal.verdict ?? "PARTIAL", seal.not_proven ?? [], (() => { try { return !!seal.receipt_path && "pr_base" in (JSON.parse(readFileSync(seal.receipt_path, "utf8")) as object); } catch { return false; } })()); // PR-BASE: the one call of the pre-open check; an unknown verdict is never treated as VERIFIED (fail-safe)
-  const verdict = scopeGate.verdict;
-  const notProven = collapseNotProven([...scopeGate.notProven, ...(seal.not_proven ?? [])]); // FC-OUTCOME-FLOOD: display only; receipt.json keeps the full list
+  const mg = prMergeGate(ctx.repoDir, ctx.runDir, `refs/heads/${ctx.branch}`, scopeGate.scope.target, seal.not_proven ?? []); // BASE-SYNC (#762): the target may have moved during the run; prScopeGate fetched it
+  const verdict: Verdict = mg.hold && scopeGate.verdict === "VERIFIED" ? "PARTIAL" : scopeGate.verdict;
+  const notProven = collapseNotProven([...mg.notProven, ...scopeGate.notProven, ...(seal.not_proven ?? [])]); // FC-OUTCOME-FLOOD: display only; receipt.json keeps the full list
   const capHit = ctx.capHit?.() ?? false;
   const draft = verdict !== "VERIFIED" || capHit || process.env.LOKI_PR_DRAFT === "1" || (ctx as PrContext).draft === true; // MASS-1: `loki issues run --draft` asks for drafts only; it never un-drafts
   const base = stackBase(process.env);
@@ -257,7 +288,21 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
     if (runBase && diffAgainstBase(ctx.repoDir, runBase, `refs/heads/${ctx.branch}`) === false) return { status: "skipped", data: {}, reason: `nothing to push: ${ctx.branch} has no change against the base ${runBase.slice(0, 12)}` };
   }
   mkdirSync(ctx.runDir, { recursive: true });
-  const link = issueLink(ctx.runDir, verdict);
+  // #687 CONTINUE: a run that continued a draft (commands/issues_run.ts prepareContinue) publishes on that draft's branch, so the same pull request
+  // moves: its branch is fast-forwarded from the head the run started on to this run's tip (refused when either moved), never forced.
+  const cont = await import("../../commands/issues_run.ts").then((m) => m.readContinue(ctx.runDir)).catch(() => null);
+  let pushBranch = ctx.branch;
+  if (cont) {
+    const tipOf = (r: string): string => { try { return safeGit(ctx.repoDir, ["rev-parse", "-q", "--verify", `${r}^{commit}`]).trim(); } catch { return ""; } };
+    const runTip = tipOf(`refs/heads/${ctx.branch}`), was = tipOf(`refs/heads/${cont.branch}`);
+    let onTop = false; try { safeGit(ctx.repoDir, ["merge-base", "--is-ancestor", cont.head_sha, runTip]); onTop = runTip !== ""; } catch { onTop = false; }
+    if (was !== cont.head_sha) return { status: "failed", data: {}, reason: `continue: ${cont.branch} moved during the run (from ${cont.head_sha.slice(0, 12)} to ${was.slice(0, 12) || "gone"}); nothing pushed, this run's work is on ${ctx.branch}` };
+    if (!onTop) return { status: "failed", data: {}, reason: `continue: ${ctx.branch} is not built on the draft head ${cont.head_sha.slice(0, 12)}; nothing pushed, this run's work is on ${ctx.branch}` };
+    try { safeGit(ctx.repoDir, ["update-ref", `refs/heads/${cont.branch}`, runTip, cont.head_sha]); } catch { return { status: "failed", data: {}, reason: `continue: could not move ${cont.branch} to ${runTip.slice(0, 12)}; nothing pushed, this run's work is on ${ctx.branch}` }; }
+    pushBranch = cont.branch;
+  }
+  const replaces = (process.env.LOKI_E10_REPLACES_PR ?? "").trim(), carried = cont ? `\nContinues this draft: Loki run ${ctx.runId} took the ${cont.holds.length} open hold${cont.holds.length === 1 ? "" : "s"} from ${cont.holds_from} as its task and added its commits on top of ${cont.head_sha.slice(0, 12)}. The label below covers the whole pull request, measured from ${String((ctx.outputs().intake as { base_sha?: unknown } | undefined)?.base_sha ?? cont.base_sha).slice(0, 12)}.\n` : PR_URL_RE.test(replaces) ? `\nReplaces ${replaces}: this issue was started over with --fresh. That pull request stays open until you close it.\n` : ""; // #687
+  const link = issueLink(ctx.runDir, verdict) + carried;
   const bodyFile = join(ctx.runDir, "pr-body.md");
   const beforeAfter = await beforeAfterBlock(ctx.repoDir, ctx.runDir, ((ctx.outputs().verify?.["changed_files"] ?? []) as unknown[]).map(String), ctx.baseSha, { signal });
   const vo = ctx.outputs().verify as { checks?: unknown; pre_red_checks?: unknown } | undefined, failing = verdict === "FAILED" ? failedCheckNames(vo?.checks, Array.isArray(vo?.pre_red_checks) ? (vo.pre_red_checks as unknown[]).map(String) : []) : []; // FAILED-PR: the final verify's blocking failures
@@ -273,16 +318,20 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
     reason: sealedOk ? "" : notProven.find((n) => /backstop|killed|no receipt|not sealed/i.test(n)) ?? "the engine ended before sealing a receipt", next: rerun,
     done: [stat ? `${stat}, committed on ${ctx.branch}` : `the change is committed on ${ctx.branch}`, vchecks.length ? `checks Loki ran${sealedOk ? "" : " before the stop"}: ${vpass} passed, ${vfail} failed` : "no check result is recorded"],
     open: [...(sealedOk ? [] : failedCheckNames(vo?.checks, Array.isArray(vo?.pre_red_checks) ? (vo.pre_red_checks as unknown[]).map(String) : []).map((c) => `failing when the run stopped: ${c}`)), ...notProven] });
+  const dl = verdict === "PARTIAL" ? (() => { try { return displayLabel({ ...displayFactsOf(runEvents, sealedReceipt, capHit ? "BUDGET_STOP" : verdict, readMergeState(ctx.runDir)), verdict, prExists: true, prScopeOk: scopeGate.scope.ok !== false, prScopeReason: scopeGate.scope.reason ?? null }); } catch { return null; } })() : null; // #760 F2: display only; the gate's verdict, never the receipt's, so a post-seal demotion is never READY
   const stopNote = stopSection(verdict, sealedOk, capHit, `if the cost cap was hit, loki start --max-cost <higher>, then ${rerun}; if the time cap, ${rerun} with more time`);
-  const reviewerBody = lead + decidedSection(ctx.outputs().implement as Record<string, unknown> | undefined) + acceptanceHead(verdict, sealedReceipt) + partialHead(verdict, notProven, sealedReceipt?.["prove"]) + (lead ? "" : failedHead(verdict, failing, notProven)) + reviewFindingsSection(sealedReceipt) + driftSection(sealedReceipt) + stopNote + renderReviewerBody({ verdict, draftReason: draftReason(verdict, capHit), notProven, receiptPath: seal.receipt_path ?? null, receiptSha256: seal.receipt_sha256 ?? null, signed: typeof seal.signed === "boolean" ? seal.signed : null, runId: ctx.runId, outputs: ctx.outputs(), sealAccuracy: sealAccuracyOfFile(seal.receipt_path ?? null), receipt: sealedReceipt }); // AWE-3: proof, conventions and cost sections read the sealed receipt
+  const reviewerBody = lead + (dl ? displayHead(dl, notProven, sealedReceipt?.["prove"]) : "") + decidedSection(ctx.outputs().implement as Record<string, unknown> | undefined) + acceptanceHead(verdict, sealedReceipt, dl !== null) + (dl ? "" : partialHead(verdict, notProven, sealedReceipt?.["prove"])) + (lead ? "" : failedHead(verdict, failing, notProven)) + reviewFindingsSection(sealedReceipt) + driftSection(sealedReceipt) + stopNote + renderReviewerBody({ verdict, draftReason: draftReason(verdict, capHit), notProven, receiptPath: seal.receipt_path ?? null, receiptSha256: seal.receipt_sha256 ?? null, signed: typeof seal.signed === "boolean" ? seal.signed : null, runId: ctx.runId, outputs: ctx.outputs(), sealAccuracy: sealAccuracyOfFile(seal.receipt_path ?? null), receipt: sealedReceipt }); // AWE-3: proof, conventions and cost sections read the sealed receipt
   const tpl = readPrTemplate(ctx.repoDir), shaped = tpl === null ? reviewerBody : applyPrTemplate(reviewerBody, tpl, receiptProof(verdict, ctx.outputs(), seal.receipt_sha256 ?? null)); // no template: today's body, byte-identical
-  writeFileSync(bodyFile, withAiMarker(withSealRoute(shaped, process.env, seal), aiMarkerLine({ runId: ctx.runId, provider: ctx.provider, model: ctx.model })) + intentSection(ctx.outputs().plan) + specPrLine(process.env) + triagePrLine(ctx.outputs().intake) + preflightPrSection(ctx.outputs().intake) + scopeGate.line +evidenceSection(seal.receipt_path) + briefSection(ctx) + beforeAfter + (seal.mutation_line ? `\n${seal.mutation_line}\n` : "") + link + stackSection(process.env, base, link !== "", ctx.repoDir) + (ctx.handoffMd ?? ""), "utf8");
-  const title = prTitle(verdict, ctx.runDir, String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? ""), failing); // PR-FIRST-1 prefix, FireLater#21 wording, FAILED-PR check label
+  writeFileSync(bodyFile, mg.bodyLead + withAiMarker(withSealRoute(shaped, process.env, seal), aiMarkerLine({ runId: ctx.runId, provider: ctx.provider, model: ctx.model })) + intentSection(ctx.outputs().plan) + specPrLine(process.env) + triagePrLine(ctx.outputs().intake) + preflightPrSection(ctx.outputs().intake) + scopeGate.line +evidenceSection(seal.receipt_path) + briefSection(ctx) + beforeAfter + (seal.mutation_line ? `\n${seal.mutation_line}\n` : "") + link + stackSection(process.env, base, link !== "", ctx.repoDir) + (ctx.handoffMd ?? ""), "utf8");
+  const title = prTitle(verdict, ctx.runDir, String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? ""), failing, dl?.label ?? null); // PR-FIRST-1 prefix, FireLater#21 wording, FAILED-PR check label
   const scriptPath = opts.pushScriptPath ?? DEFAULT_PUSH_SH;
   const env = pushEnv(ctx.repoDir, pinnedOrigin); opts.onSpawnEnv?.(env);
-  const pr = runOnce({ dir: ctx.runDir, key: idempotencyKey("pr", ctx.runId, ctx.branch), keep: (r) => r.ok, post: () => runPushPr({ repoDir: ctx.repoDir, branch: ctx.branch, title, bodyFile, draft, pinnedOrigin, base, scriptPath, gitlabScriptPath: opts.gitlabPushScriptPath, env }) }); // P12-36: push-pr reuses an existing PR, so a pending replay is duplicate-safe
-  if (!pr.ok) return { status: "failed", data: {}, reason: pr.reason + publishFallback(ctx.runDir, ctx.branch, base) };
+  const pr = runOnce({ dir: ctx.runDir, key: idempotencyKey("pr", ctx.runId, ctx.branch), keep: (r) => r.ok, post: () => runPushPr({ repoDir: ctx.repoDir, branch: pushBranch, title, bodyFile, draft, pinnedOrigin, base, scriptPath, gitlabScriptPath: opts.gitlabPushScriptPath, env }) }); // P12-36: push-pr reuses an existing PR, so a pending replay is duplicate-safe
+  if (!pr.ok) return { status: "failed", data: {}, reason: pr.reason + publishFallback(ctx.runDir, pushBranch, base) };
   const { url, localOk, existing } = pr;
+  const contNotes: string[] = []; // #687: the same pull request gets this run's body and title; a draft stays a draft until a run proves it
+  if (cont && existing === true && !localOk) { const rr = runPrReady({ repoDir: ctx.repoDir, branch: pushBranch, bodyFile, url, pinnedOrigin, scriptPath, env, keepDraft: draft, title }); if (!rr.ok) contNotes.push(`the continued pull request kept its old body: ${rr.reason}`); }
+  else if (cont && existing === false) contNotes.push(`the draft ${cont.pr_url} was no longer open, so this run opened ${url} from the same branch`);
   ctx.emit("pr.opened", "pr", { url, draft, existing });
   const headSha = safeGit(ctx.repoDir, ["rev-parse", "HEAD"]).trim();
   const notProvenOut: string[] = [];
@@ -300,18 +349,19 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
     notProvenOut.push("commit status loki/deep-verify not set (HEAD sha not resolvable)");
   }
   if (!localOk && !isGitlabOrigin(pinnedOrigin) && SHA_RE.test(headSha)) { // RECEIPT-STATUS: the sealed verdict as a commit status on this head, so a branch rule can require it; a later push by anyone has none
-    const green = verdict === "VERIFIED" && !draft, sha12 = (seal.receipt_sha256 ?? "").slice(0, 12);
-    if (!runReceiptStatus({ repoDir: ctx.repoDir, sha: headSha, state: green ? "success" : "failure", description: `Loki run ${verdict}${sha12 ? `, receipt sha256:${sha12}` : ""}`, pinnedOrigin, scriptPath, env })) notProvenOut.push("commit status loki/receipt not set"); // non-fatal, as the deep-verify status above
+    const st = receiptStatusOf(verdict, draft, dl, seal.receipt_sha256 ?? null);
+    if (!runReceiptStatus({ repoDir: ctx.repoDir, sha: headSha, state: st.state, description: st.description, pinnedOrigin, scriptPath, env })) notProvenOut.push("commit status loki/receipt not set"); // non-fatal, as the deep-verify status above
   }
   const receiptComment = renderReceiptComment({
     verdict, draft, draftReason: draftReason(verdict, capHit), notProven: [...notProven, ...notProvenOut],
-    receiptSha256: seal.receipt_sha256 ?? null, runId: ctx.runId, mutationProof: seal.mutation_line ?? null,
+    receiptSha256: seal.receipt_sha256 ?? null, runId: ctx.runId, mutationProof: seal.mutation_line ?? null, display: dl ? `${dl.label}${dl.reason ? ` (${dl.reason})` : ""}` : null,
     passport: await buildPassport(ctx.runDir),
   }); // the same items as the PR body (no new exposure), plus this stage's own commit-status misses
-  if (!localOk && !isGitlabOrigin(pinnedOrigin) && process.env["LOKI_PR_LABEL"] !== "0") { const miss = applyLokiLabel({ verdict, url, runDir: ctx.runDir, env, timeoutMs: prChildTimeoutMs() }); if (miss) notProvenOut.push(miss); } // the green or red label on the pull request and the issue; LOKI_PR_LABEL=0 opts out
+  if (!localOk && !isGitlabOrigin(pinnedOrigin) && process.env["LOKI_PR_LABEL"] !== "0") { const miss = applyLokiLabel({ verdict, url, runDir: ctx.runDir, env, timeoutMs: prChildTimeoutMs(), display: dl?.label ?? null }); if (miss) notProvenOut.push(miss); } // the green or red label on the pull request and the issue; LOKI_PR_LABEL=0 opts out
   const commentMiss = postReceiptComment({ scriptPath, env, runDir: ctx.runDir, url, timeoutMs: prChildTimeoutMs(), comment: receiptComment });
   if (commentMiss) notProvenOut.push(commentMiss);
   if (verdict !== "SPEC_CONFLICT") await (await import("../../integrations/writeback.ts")).writeBack({ phase: verdict === "FAILED" ? "failed" : "done", ...(verdict === "FAILED" ? { reason: `failing: ${failing.join(", ") || "see the receipt"}` } : {}), verdict, prUrl: url, receiptSha256: seal.receipt_sha256 ?? null, task: String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? "") }); // B6: opt-in, never throws
+  notProvenOut.push(...contNotes);
   if (scopeGate.notProven.length) notProvenOut.unshift(...scopeGate.notProven); // PR-BASE: the run's own not-proven list and console carry the reason too
   return { status: "completed", data: { pr_url: url, draft, existing, pr_scope: scopeGate.scope, ...(notProvenOut.length ? { not_proven: notProvenOut } : {}) } };
 }

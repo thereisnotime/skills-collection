@@ -4,6 +4,11 @@ A personal collection of [Agent Skills](https://agentskills.io/) for AI coding a
 
 ## Install
 
+There is a choice of three install methods below; each one puts the same skills into your agent's skills directory. Pick whichever fits your setup.
+
+<details>
+<summary><code>npx skills</code> — the skills CLI (no install step)</summary>
+
 ```bash
 # Install all skills
 npx skills add shaunburdick/skills
@@ -20,6 +25,56 @@ npx skills add shaunburdick/skills -g
 # Install to specific agents only
 npx skills add shaunburdick/skills -a claude-code -a opencode
 ```
+
+This is the option to take if you have Node.js. It detects installed agents and lets you choose where skills go.
+
+</details>
+
+<details>
+<summary>APM — Microsoft's Agent Package Manager</summary>
+
+```bash
+# Install for Claude Code (writes to .claude/skills/)
+apm install shaunburdick/skills --target claude
+
+# Install for OpenCode (writes to .agents/skills/)
+apm install shaunburdick/skills --target opencode
+
+# Show the plan without writing anything
+apm install shaunburdick/skills --target claude --dry-run
+```
+
+APM always needs to know which harness to install for. In a project where it can detect one it uses that; in an empty directory it stops with `Error: No harness detected`, so pass `--target`, list the harness under `targets:` in `apm.yml`, or set a default with `apm config set target`. `apm targets` lists the supported values. A first install also writes `apm.yml` to the current directory.
+
+</details>
+
+<details>
+<summary>Manual install — clone and copy, for an agent with no package manager</summary>
+
+```bash
+# Clone this repo to a temporary directory
+tmp="$(mktemp -d)"
+git clone --depth 1 https://github.com/shaunburdick/skills.git "$tmp/repo"
+
+# Set this to your agent's skills directory, one directory per skill:
+#   Claude Code: ~/.claude/skills
+#   OpenCode:    ~/.config/opencode/skills
+dest="$HOME/.claude/skills"
+mkdir -p "$dest"
+
+# Install one skill
+cp -r "$tmp/repo/skills/git-safety" "$dest/"
+
+# ...or every skill at once
+cp -r "$tmp/repo/skills/"* "$dest/"
+
+# Clean up
+rm -rf "$tmp"
+```
+
+Copy whole skill directories rather than only `SKILL.md`: a skill may also carry `scripts/`, `references/`, and `assets/`.
+
+</details>
 
 ## Available Skills
 

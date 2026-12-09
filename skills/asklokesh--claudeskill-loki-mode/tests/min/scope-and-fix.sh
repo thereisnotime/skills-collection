@@ -12,6 +12,8 @@
 #                reaches the run branch commit, the receipt does not call it weakened, and the run is VERIFIED.
 #   setup:       an added vi.mock call or beforeEach hook in an existing test file (no assertion lost) is named weakened and caps the verdict.
 #   vitest edit: (real vitest 2.x and latest) an added test block stays uncapped and passes; a deleted assertion and an added hook are PARTIAL.
+#   pre-red untouched: (real vitest 2) a test red on base with the same errors in a file the change did not touch never blocks, starts no fix round and never
+#                lowers the label (FireLater#101); a quick re-verify that cannot read its ids reuses the earlier measurement; new breakage stays FAILED.
 #   conflict:    implement writes a wrong multiply(); the fix session answers LOKI_SPEC_CONFLICT without editing;
 #                no retry session starts (one fix session, no "-r" iteration) and the run ends BLOCKED. The code the
 #                run wrote stays on its loki/<id> branch (not only in a bundle), where the user looks.
@@ -2272,6 +2274,38 @@ if python3 -I -c 'import pytest' >/dev/null 2>&1; then
     MAKE_REPO=make_py_repo run_engine "add a multiply(a, b) function to calc.py" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py \
         E2E_STUB_SNIPPET=$'def multiply(a, b):\n    return a * b\n' LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=1
     [ "$(outcome)" = "VERIFIED" ] && ok "pytest pub cap: only the tested function added, the run is VERIFIED" || { bad "pytest pub cap: control outcome is '$(outcome)'"; dump; }
+    # SAME-ENV-AS-BASE (realpr 10 on 11.200.0): a suite red on base with the same error was filed "introduced" because the base run had CI=1 (pytest prints
+    # its short summary whole) and verify's head run did not ("FAILED <long id> - Mod..."), so the same error read as different. With CI unset in the
+    # parent, a long-named test red on base by a missing module is excused and the run is not FAILED; the opposite case (the change breaks a test that
+    # passed on base, beside the same red one) still fails (FAILED or STALLED, never PARTIAL or VERIFIED). Plant: check_result.ts plainTestEnv drop CI=1 (the first leg reads PARTIAL: the suite is not excused).
+    SAME_SEED="$T/same-env-seed"; mkdir -p "$SAME_SEED"
+    printf 'import unittest\n\nimport calc\n\n\nclass RowsOfTheVenueCalendarThatAreRead(unittest.TestCase):\n    def test_an_all_day_event_covers_each_day_of_its_span(self):\n        import icalendar_missing_module_for_loki_test  # noqa: F401\n\n    def test_a_weekly_event_repeats_with_one_week_moved_forward(self):\n        import icalendar_missing_module_for_loki_test  # noqa: F401\n\n\ndef test_add_still_adds():\n    assert calc.add(1, 1) == 2\n' > "$SAME_SEED/test_venue_rows.py"
+    CI_WAS="${CI-}"; unset CI
+    SEED="$SAME_SEED" MAKE_REPO=make_py_repo run_engine "add a multiply(a, b) function to calc.py" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py \
+        E2E_STUB_SNIPPET=$'def multiply(a, b):\n    return a * b\n' LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=1
+    SAME1="$(outcome)"; SAMEFC="$([ -n "$RUNDIR" ] && python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1])).get("failure_classes") or {}; print(",".join(f.get("introduced") or []) or "-")' "$RUNDIR/receipt.json" 2>/dev/null)"
+    SEED="$SAME_SEED" MAKE_REPO=make_py_repo run_engine "add a multiply(a, b) function to calc.py" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py \
+        E2E_STUB_SNIPPET=$'def multiply(a, b):\n    return a * b\n\n\ndef add(a, b):\n    return a - b\n' LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=1
+    SAME2="$(outcome)"
+    export CI="$CI_WAS"
+    [ "$SAME1" = "VERIFIED" ] && [ "$SAMEFC" = "-" ] && ok "same env as base: with CI unset, a long-named test red on base by the same missing module is excused as pre-existing and the tested change is VERIFIED" || { bad "same env as base: outcome '$SAME1', introduced '$SAMEFC'"; dump; }
+    case "$SAME2" in FAILED|STALLED) ok "same env as base (opposite case): a change that breaks a test green on base, beside the same red test, still fails ($SAME2)" ;; *) bad "same env as base (opposite case): outcome '$SAME2'"; dump ;; esac
+    # UNSTARTED (#752; realpr 07 on 11.200.0): every test errors at setup on a refused connection (a database that is not running), on base and with the change.
+    # The targeted check and the full suite are "not run here" with that error named, never the change's failure: PARTIAL, never FAILED and never
+    # VERIFIED. The opposite case: the same error caused by the change (base green) stays a failure. Plant: verify.ts drop the two UNSTARTED apply loops (the
+    # first leg reads STALLED with the targeted check failing). The probeMerge part (the record names the base text now on disk) has no failing-first leg here.
+    UNS_SEED="$T/unstarted-seed"; mkdir -p "$UNS_SEED"
+    printf 'import os\nimport sys\n\nimport pytest\n\nsys.stderr.write("run " + os.urandom(4).hex() + "\\n")  # each run prints other text, as a real suite does (timings)\n\n\n@pytest.fixture(autouse=True)\ndef database():\n    raise ConnectionError("connection to server at localhost, port 5432 failed: Connection refused")\n' > "$UNS_SEED/conftest.py"
+    SEED="$UNS_SEED" MAKE_REPO=make_py_repo run_engine "add a multiply(a, b) function to calc.py" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py \
+        E2E_STUB_SNIPPET=$'def multiply(a, b):\n    return a * b\n' LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=1
+    UNS1="$(outcome)"; UNSR="$([ -n "$RUNDIR" ] && python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(" ".join(c["name"]+"="+c["result"] for c in r["checks"] if c["result"]!="pass"), sum("not run here: every test stopped before it ran" in n and "Connection refused" in n for n in r.get("not_proven") or []))' "$RUNDIR/receipt.json" 2>/dev/null)"
+    UNS_BAD="$T/unstarted-bad"; mkdir -p "$UNS_BAD"
+    printf 'import pytest\n\nimport calc\n\n\n@pytest.fixture(autouse=True)\ndef database():\n    if hasattr(calc, "multiply"):\n        raise ConnectionError("connection to server at localhost, port 5432 failed: Connection refused")\n' > "$UNS_BAD/conftest.py"
+    SEED="$UNS_BAD" MAKE_REPO=make_py_repo run_engine "add a multiply(a, b) function to calc.py" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py \
+        E2E_STUB_SNIPPET=$'def multiply(a, b):\n    return a * b\n' LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=1
+    UNS2="$(outcome)"
+    [ "$UNS1" = "PARTIAL" ] && [ "$UNSR" = "pytest:test_calc.py=not_run full suite: pytest=not_run 2" ] && ok "unstarted: every test erroring at setup on the same refused connection on base and with the change is not run here, named on the receipt, and the run is PARTIAL ($UNSR)" || { bad "unstarted: outcome '$UNS1', checks '$UNSR'"; dump; }
+    case "$UNS2" in FAILED|STALLED) ok "unstarted (opposite case): the same setup error caused by the change, on a base that passed, still fails ($UNS2)" ;; *) bad "unstarted (opposite case): outcome '$UNS2'"; dump ;; esac
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "pytest pub cap: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: pytest pub cap: pytest is not installed"; fi
 fi
@@ -2690,6 +2724,81 @@ if python3 -I -c 'import pytest' >/dev/null 2>&1; then
     has "PROOF-REACH R6: the receipt names the missing fail-then-pass proof" "$notes" "no test shown to fail on the base commit and pass on the change"
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "PROOF-REACH: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: PROOF-REACH: pytest is not installed"; fi
+fi
+# RECALL (lane G, cal300 2026-12-07): 25 merged upstream fixes were held "no fail-then-pass test" with the detail "test fails without the fix: yes". The base run did fail,
+# but the reader then dropped every file: a Go test that panicked on the base (the bug itself) was not read as an assertion (PROOF-GO-PANIC, 4 of 25), pytest's
+# "Failed: DID NOT RAISE" was not read as one (PROOF-DID-NOT-RAISE, 2 of 25), and a Go test in the changed file's own package, which compiles with it and imports nothing,
+# was never followed into the changed file (PROOF-GO-PKG; 9 of 25 were Go relevance drops, and this rule credits only a test that reaches the changed code through the changed file itself). Each knob is default on, =0 opts out. The receipt line now says why a "yes" did not count (RECALL-LINE).
+# Bad side (G5, G6, P3): each plant fails on the base by the newly credited kind (a same-package seed, a panic, DID NOT RAISE) and is still unproven, so it stays PARTIAL.
+rcu="$(cd "$ROOT/loki-ts" && bun -e '
+const { assertionFailure, reachesChanged, identifierSet, pytestDidNotRaiseOnly, pytestFailedCaseTexts } = await import("./src/util/check_result.ts");
+const ev = (o: object) => JSON.stringify({ Package: "p", ...o }), s = (...e: string[]) => e.join("\n");
+const tr = (...l: string[]) => l.map((o) => ev({ Action: "output", Test: "TestFirst", Output: o + "\n" })), fin = [ev({ Action: "fail", Test: "TestFirst" }), ev({ Action: "fail" })];
+const inCode = s(...tr("--- FAIL: TestFirst (0.00s)", "panic: runtime error: index out of range [0] with length 0 [recovered]", "goroutine 7 [running]:", "panic({0x1, 0x2})", "\t/usr/lib/go/src/runtime/panic.go:860 +0x12c", "p.(*Box).First(...)", "\t/w/calc.go:9 +0x18", "p.TestFirst(0x1)", "\t/w/calc_test.go:6 +0x24"), ...fin);
+const inTest = s(...tr("--- FAIL: TestFirst (0.00s)", "panic: interface conversion: *p.Box is not interface { Triple() int }: missing method Triple [recovered]", "goroutine 7 [running]:", "panic({0x1, 0x2})", "\t/usr/lib/go/src/runtime/panic.go:860 +0x12c", "p.TestFirst(0x1)", "\t/w/calc_test.go:6 +0x24"), ...fin);
+const src = "package p\n\nimport \"testing\"\n\nfunc TestFirst(t *testing.T) {\n\tif (&Box{}).First() != 0 {\n\t\tt.Fatal(\"first\")\n\t}\n}\n", bare = "package p\n\nimport \"testing\"\n\nfunc TestFirst(t *testing.T) {\n\t(&Box{}).First()\n}\n";
+const built = s(ev({ Action: "output", Output: "# p\n" }), ev({ Action: "output", Output: "./calc_test.go:9:5: undefined: Triple\n" }), inCode);
+const initPanic = s(ev({ Action: "output", Output: "panic: boom in init\n" }), ev({ Action: "output", Output: "panic({0x1, 0x2})\n" }), ev({ Action: "fail" }));
+const timedOut = inCode.replace("index out of range [0] with length 0 [recovered]", "test timed out after 10s");
+const go = [assertionFailure("go", inCode, undefined, src), assertionFailure("go", built, undefined, src), assertionFailure("go", initPanic, undefined, src), assertionFailure("go", timedOut, undefined, src), assertionFailure("go", inCode, undefined, bare), assertionFailure("go", inTest, undefined, src), assertionFailure("go", inCode)];
+process.env.LOKI_E10_PROOF_GO_PANIC = "0"; go.push(assertionFailure("go", inCode, undefined, src)); delete process.env.LOKI_E10_PROOF_GO_PANIC;
+const dnr = "FAILED test_calc.py::test_neg - Failed: DID NOT RAISE <class \x27ValueError\x27>\n", cut = "E       Failed: DID NOT RAISE <class \x27ValueError\x27>\nFAILED test_calc.py::test_neg - Failed: DI...\n", mixed = dnr + "FAILED test_calc.py::test_new - AttributeError: module has no attribute check_new\n";
+const py = [assertionFailure("pytest", dnr), assertionFailure("pytest", cut), assertionFailure("pytest", mixed)];
+process.env.LOKI_E10_PROOF_DID_NOT_RAISE = "0"; py.push(assertionFailure("pytest", dnr), assertionFailure("pytest", cut)); delete process.env.LOKI_E10_PROOF_DID_NOT_RAISE;
+const pysrc = "import pytest\n\nimport calc\n\n\ndef test_check():\n    assert calc.check(1) == 1\n\n\ndef test_neg(\n    x=1,\n):\n    with pytest.raises(ValueError):\n        getattr(calc, \"check_new\", None)(-1)\n", ct = pytestFailedCaseTexts(pysrc, dnr) ?? [];
+py.push(pytestDidNotRaiseOnly(dnr), pytestDidNotRaiseOnly("FAILED test_calc.py::test_neg - AssertionError: a\n"), ct.length === 1 && ct[0]!.includes("import calc") && ct[0]!.includes("check_new") && !ct[0]!.includes("check(1)"), pytestFailedCaseTexts("def test_other():\n    pass\n", dnr) === null);
+const base = "package calc\n\ntype Box struct{ n int }\n\nfunc (b *Box) Value() int {\n\treturn scale(b.n)\n}\n\nfunc scale(n int) int {\n\treturn n*2 + 1\n}\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n", ob = identifierSet(base);
+const head = [{ path: "calc/calc.go", src: base.replace("n*2 + 1", "n * 2") }], inv = [{ path: "calc/calc.go", src: head[0].src + "\nfunc (b *Box) Twice() int {\n\treturn scale(b.n) * 2\n}\n" }];
+const tv = "package calc\n\nimport \"testing\"\n\nfunc TestValue(t *testing.T) {\n\tif (&Box{n: 2}).Value() != 4 {\n\t\tt.Fatal(\"value\")\n\t}\n}\n", ta = tv.replace("(&Box{n: 2}).Value() != 4", "Add(2, 2) != 4"), tt = tv.replace(".Value()", ".Twice()");
+const r = [reachesChanged(["scale"], tv, head, ob, "calc/calc_test.go", {}), reachesChanged(["scale"], tv, head, ob, "other/calc_test.go", {}), reachesChanged(["scale"], tv, head, ob, "calc/calc_test.go", { LOKI_E10_PROOF_GO_PKG: "0" }), reachesChanged(["scale"], ta, head, ob, "calc/calc_test.go", {}), reachesChanged(["scale"], tt, inv, ob, "calc/calc_test.go", {}), reachesChanged(["scale"], tv, head, ob, undefined, {})];
+console.log([go.join(","), py.join(","), r.join(",")].join(" "));' 2>&1 | tail -1)"
+[ "$rcu" = "true,false,false,false,false,false,false,false true,true,false,false,false,true,false,true,true true,false,false,false,false,false" ] && ok "RECALL unit: a named, asserting Go test that panics on the base inside the package code reads as an assertion (not beside a build failure, not an init panic, not a timeout, not a bare call with no assertion, not a panic the test raises itself, not without the test source, not with LOKI_E10_PROOF_GO_PANIC=0); pytest DID NOT RAISE reads as one (also from a cut summary; not beside an AttributeError, not with LOKI_E10_PROOF_DID_NOT_RAISE=0), a file red only that way is marked, and its failing test is read alone (with the imports, without the neighbouring test that names check(); null when the test is not in the source); a same-package Go test reaches the changed scale() through the method Value() (not from another directory, not with LOKI_E10_PROOF_GO_PKG=0, not through the unrelated Add(), not through an invented method, not without a test path) ($rcu)" || bad "RECALL unit: got '$rcu'"
+make_recall_go_repo() {
+    mkdir -p "$1"
+    printf 'module example.com/calc\n\ngo 1.20\n' > "$1/go.mod"
+    printf 'package calc\n\ntype Box struct {\n\tn     int\n\titems []int\n}\n\nfunc (b *Box) First() int {\n\treturn b.items[0]\n}\n\nfunc (b *Box) Value() int {\n\treturn scale(b.n)\n}\n\nfunc scale(n int) int {\n\treturn n*2 + 1\n}\n\nfunc Add(a, b int) int {\n\treturn a + b\n}\n' > "$1/calc.go"
+    printf 'package calc\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 3) != 5 {\n\t\tt.Fatal("add")\n\t}\n}\n' > "$1/calc_test.go"
+    return 0
+}
+if command -v go >/dev/null 2>&1; then
+    rg_panic() { side_leg make_recall_go_repo "fix First() in calc.go so an empty box returns 0 instead of panicking" E2E_STUB_TARGET=calc.go E2E_STUB_REPLACE=$'\treturn b.items[0]' E2E_STUB_SNIPPET=$'\tif len(b.items) == 0 {\n\t\treturn 0\n\t}\n\treturn b.items[0]' E2E_STUB_TEST_FILE=calc_test.go E2E_STUB_TEST_APPEND=$'\nfunc TestFirstEmpty(t *testing.T) {\n\tif (&Box{}).First() != 0 {\n\t\tt.Fatal("first")\n\t}\n}' "$@"; }
+    rg_panic
+    [ "$(outcome)" = "VERIFIED" ] && ok "RECALL G1: a Go test that panics on the base (the bug) and passes with the change is the change's proof (VERIFIED)" || { bad "RECALL G1: outcome is '$(outcome)' ($notes)"; dump; }
+    case "$mp" in *"fails without the fix: yes"*"calc_test.go"*) ok "RECALL G1: the proof line names calc_test.go ($mp)" ;; *) bad "RECALL G1: proof line '$mp'" ;; esac
+    rg_panic LOKI_E10_PROOF_GO_PANIC=0
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL G2: LOKI_E10_PROOF_GO_PANIC=0 gives G1 PARTIAL" || { bad "RECALL G2: outcome is '$(outcome)'"; dump; }
+    has "RECALL G2: the receipt says why the base failure did not count" "$notes" "not counted: no test failed there by an assertion"
+    rg_pkg() { side_leg make_recall_go_repo "fix the scaling in calc.go so a box of 2 has value 4" E2E_STUB_TARGET=calc.go E2E_STUB_REPLACE=$'\treturn n*2 + 1' E2E_STUB_SNIPPET=$'\treturn n * 2' E2E_STUB_TEST_FILE=calc_test.go E2E_STUB_TEST_APPEND=$'\nfunc TestValue(t *testing.T) {\n\tif got := (&Box{n: 2}).Value(); got != 4 {\n\t\tt.Errorf("want 4 got %d", got)\n\t}\n}' LOKI_E10_NRD=0 "$@"; } # LOKI_E10_NRD=0: the stub writes no regression probe for the caller Value(), and that stand-in open note is not what this leg measures
+    rg_pkg
+    [ "$(outcome)" = "VERIFIED" ] && ok "RECALL G3: a same-package Go test that reaches the changed scale() through the method Value() is the change's proof (VERIFIED)" || { bad "RECALL G3: outcome is '$(outcome)' ($notes)"; dump; }
+    rg_pkg LOKI_E10_PROOF_GO_PKG=0
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL G4: LOKI_E10_PROOF_GO_PKG=0 gives G3 PARTIAL" || { bad "RECALL G4: outcome is '$(outcome)'"; dump; }
+    has "RECALL G4: the receipt says the failing file reaches no changed symbol" "$notes" "not counted: no failing test names or reaches a symbol this change declares or modifies (calc_test.go)"
+    # G5 (bad, same-package seed): a wrong scale() plus an invented method Triple(); the same-package test names Add and Box (seeds the base has) and fails on the base by
+    # assertion only for want of Triple. Neither seed reaches scale(), so the failure is not the change's proof: PARTIAL.
+    side_leg make_recall_go_repo "fix the scaling in calc.go so a box of 2 has value 4" E2E_STUB_TARGET=calc.go E2E_STUB_REPLACE=$'\treturn n*2 + 1' E2E_STUB_SNIPPET=$'\treturn n * 3\n}\n\nfunc (b *Box) Triple() int {\n\treturn b.n * 3' E2E_STUB_TEST_FILE=calc_test.go E2E_STUB_TEST_APPEND=$'\nfunc TestTriple(t *testing.T) {\n\tif Add(1, 1) != 2 {\n\t\tt.Fatal("add")\n\t}\n\tif _, ok := any(&Box{n: 1}).(interface{ Triple() int }); !ok {\n\t\tt.Fatal("no Triple")\n\t}\n}'
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL G5: a same-package test whose seeds never reach the wrongly changed scale() stays PARTIAL" || { bad "RECALL G5: outcome is '$(outcome)' ($notes)"; dump; }
+    # G6 (bad, panic): the same wrong scale() and invented Triple(); the test calls Value() (which reaches scale) without checking it, then panics on the base in its own
+    # interface assertion to Triple. The panic is raised by the test, not the package code: PARTIAL.
+    side_leg make_recall_go_repo "fix the scaling in calc.go so a box of 2 has value 4" E2E_STUB_TARGET=calc.go E2E_STUB_REPLACE=$'\treturn n*2 + 1' E2E_STUB_SNIPPET=$'\treturn n * 3\n}\n\nfunc (b *Box) Triple() int {\n\treturn b.n * 3' E2E_STUB_TEST_FILE=calc_test.go E2E_STUB_TEST_APPEND=$'\nfunc TestTriple(t *testing.T) {\n\t_ = (&Box{n: 2}).Value()\n\tif any(&Box{n: 1}).(interface{ Triple() int }).Triple() != 3 {\n\t\tt.Fatal("triple")\n\t}\n}'
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL G6: a test that panics on the base in its own assertion to an invented method stays PARTIAL" || { bad "RECALL G6: outcome is '$(outcome)' ($notes)"; dump; }
+else
+    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "RECALL go legs: go is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: RECALL go legs: go is not installed"; fi
+fi
+if python3 -I -c 'import pytest' >/dev/null 2>&1; then
+    make_recall_py_repo() { mkdir -p "$1"; printf 'def check(x):\n    return x\n' > "$1/calc.py"; printf 'import pytest\n\nimport calc\n\n\ndef test_check():\n    assert calc.check(1) == 1\n' > "$1/test_calc.py"; return 0; }
+    rp_raise() { side_leg make_recall_py_repo "make check(x) in calc.py raise ValueError for a negative x" E2E_STUB_TARGET=calc.py E2E_STUB_REPLACE=$'    return x' E2E_STUB_SNIPPET=$'    if x < 0:\n        raise ValueError("negative")\n    return x' E2E_STUB_TEST_FILE=test_calc.py E2E_STUB_TEST_APPEND=$'\n\ndef test_negative():\n    with pytest.raises(ValueError):\n        calc.check(-1)\n' "$@"; }
+    rp_raise
+    [ "$(outcome)" = "VERIFIED" ] && ok "RECALL P1: a pytest.raises test that DID NOT RAISE on the base and passes with the change is the change's proof (VERIFIED)" || { bad "RECALL P1: outcome is '$(outcome)' ($notes)"; dump; }
+    rp_raise LOKI_E10_PROOF_DID_NOT_RAISE=0
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL P2: LOKI_E10_PROOF_DID_NOT_RAISE=0 gives P1 PARTIAL" || { bad "RECALL P2: outcome is '$(outcome)'"; dump; }
+    # P3 (bad, DID NOT RAISE): check() is changed wrongly and an invented check_new() raises; the new test reaches it only by name through getattr with a default, so on the
+    # base it fails with DID NOT RAISE. The file's other test names check(), so the whole-file reading is relevant; the failing test itself names nothing the change modifies
+    # (PROOF-DID-NOT-RAISE reads that test alone): PARTIAL.
+    side_leg make_recall_py_repo "make check(x) in calc.py raise ValueError for a negative x" E2E_STUB_TARGET=calc.py E2E_STUB_REPLACE=$'    return x' E2E_STUB_SNIPPET=$'    return x + 0\n\n\ndef check_new(x):\n    raise ValueError("negative")' E2E_STUB_TEST_FILE=test_calc.py E2E_STUB_TEST_APPEND=$'\n\ndef test_negative():\n    with pytest.raises(ValueError):\n        getattr(calc, "check_new", lambda x: None)(-1)\n'
+    [ "$(outcome)" = "PARTIAL" ] && ok "RECALL P3: a DID NOT RAISE on the base through an invented check_new() alone stays PARTIAL" || { bad "RECALL P3: outcome is '$(outcome)' ($notes)"; dump; }
+else
+    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "RECALL pytest legs: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: RECALL pytest legs: pytest is not installed"; fi
 fi
 # Base proof on a repo that declares its Python environment (pyproject dependencies) and has no venv, beside a deep test path (a narrow terminal cuts the reason from pytest's FAILED line) with one assertion failure and one OverflowError on the base (rule 22, real pytest):
 # the head ran under the system interpreter, so the base proof must too (was "inconclusive: the base version of each edited test file is not green"), and the file counts as an assertion failure (was "yes" with no file named).
@@ -3349,6 +3458,129 @@ if [ -x "$FL_VT_NM/.bin/vitest" ]; then
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "fl24 monorepo: vitest@2 could not be installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: fl24 monorepo: vitest@2 could not be installed (offline?)"; fi
 fi
+# ---------------------------------------------------------------- PRE-RED-UNTOUCHED (FireLater#101 run e10-20261209T005638Z-3114 on 11.206.0: 17 of 17 acceptance lines met,
+# proof passed, sealed FAILED on frontend/.../Header.test.tsx, a test file the change never touched that already failed on base with the same errors).
+# The run's own events: verify 1 (complete) listed Header in base_compared, known_red_same_error, collateral_same_error and pre_red_checks, the baseline line read
+# "1 pre-existing failing check(s) (not blocking), 0 introduced", yet blocking_checks held Header and a fix round started on it (verify.ts: a collateral check failing
+# the same way feeds the first fix round unless the intake profile excuses it, and the profile did not). The fix round changed nothing (spec conflict); verify 2
+# (quick) ran Header alone and parsed ids [], the no-id base comparison did not match base, and Header became an independent red: FAILED. Reproduced on the fixture
+# (not measured on the run, whose outputs are not kept): a per-file run keeps the last 64 KiB, 24 failures with DOM dumps are longer, so the first FAIL lines are cut
+# and failIds returns none; with an absolute path in the output the tail starts elsewhere on the base tree, so the no-id comparison sees other lines. Fixture: a backend plus frontend monorepo, real vitest 2. The task names frontend/src/lib/auth.ts as context; the change adds ping() to the
+# backend and one export to frontend/src/lib/nav.ts. Header.test.ts imports auth.ts (collateral) and prints 24 long failures with an absolute path; Sidebar.test.ts
+# imports nav.ts (impacted) and is red on base with one short failure, so the base rerun batches both (full ids) and Header alone blocks under the old rules.
+# LOKI_E10_COLLATERAL_BASELINE=0 in every engine leg stands for "the intake profile did not excuse Header", as on the run (why it did not is not measured: the
+# profile is not in the run's API record).
+#   before (LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_QUICK_PRE_RED_REUSE=0): FAILED, 1 fix round, Header blocks verify 1, Header ids 48 then 0, Header independent.
+#   after (COLLATERAL-RERUN, default on): VERIFIED, no fix round, one complete verify, the receipt names Header with COLLATERAL_RERUN_LINE.
+#   reuse (LOKI_E10_COLLATERAL_RERUN=0 only): the fix round runs, verify 2 reuses verify 1's measurement (quick_pre_red_reused), runs complete, no independent red,
+#     PARTIAL (the old COLLATERAL_RED cap), never FAILED; with a frontend file edited by the fix round (E2E_STUB_FIX=rank) nothing is reused and it is not delivered.
+#   safety (defaults): a frontend test green on base that the change breaks (Footer) is FAILED; the change breaks base-red Header with a NEW error (its message
+#     carries userName(), which the change edits) and Header blocks: FAILED.
+#   second pass (defaults, pr_menu): Header excused in verify 1 is not kept, so the quick re-verify runs it after the split, alone; it is reused there: VERIFIED; =0: not.
+#   carry (pr_menu2): verify 2 is decided early and never runs Header; its measurement is carried and verify 3 reuses it: VERIFIED.
+# Unit legs: collateralSameOnRerun (repo_profile.ts) and quickPreRedReuse (e10ext/select.ts), every guard and each knob.
+# Mutation rows (each reverted afterwards; the named leg fails on it):
+# 409. repo_profile.ts collateralSameOnRerun: drop `|| !m.sameError` (PRU1 reads true at the another-error case; the safety new-error leg excuses Header).
+# 410. repo_profile.ts collateralSameOnRerun: drop `changed.includes(test) ||` (PRU1 reads true at the edited-test case).
+# 411. verify.ts: drop `collateralBase.push(...collateralRerun);` (the after leg blocks Header and runs a fix round).
+# 412. select.ts quickPreRedReuse: drop the package guard `!since.some((f) => inPkg(f, c.pkgRoot))` (PRU2 reuses at the same-package case; the rank leg reuses).
+# 413. select.ts quickPreRedReuse: drop `c.failed <= n` (PRU2 reuses at the higher-count case).
+# 414. verify.ts: drop `!quickReused.includes(c.name) &&` from decisive (the reuse leg stays quick: its last verify is not complete).
+# 415. verify.ts: drop the second pass `quickReused = reuseNow();` after the rest runs (the second-pass leg is not VERIFIED).
+# 416. verify.ts: drop the carry of measurements for checks not rerun (`if (qs) { const ran = ...`) (the carry leg is not VERIFIED).
+make_prered_repo() {
+    local r="$1" f="$1/frontend/src"
+    mkdir -p "$r/backend/src" "$f/lib/__tests__" "$f/components/layout/__tests__"
+    for d in backend frontend; do printf '{"name":"%s","private":true,"type":"module","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"*"}}\n' "$d" > "$r/$d/package.json"; ln -s "$VT_NM" "$r/$d/node_modules"; done
+    printf 'node_modules\n' > "$r/.gitignore"
+    printf 'export const health = (): string => "ok";\n\n// LOKI_STUB_INSERT\n' > "$r/backend/src/health.ts"
+    printf 'export const menuLabel = (): string => "Log out";\n' > "$r/backend/src/labels.ts"
+    printf 'import { expect, test } from "vitest";\nimport { health } from "./health";\n\ntest("health", () => {\n  expect(health()).toBe("ok");\n});\n' > "$r/backend/src/health.test.ts"
+    printf 'export const userName = (): string => "Ada";\nexport const footerText = (): string => "(c) Ada";\nexport const dom = (): string => Array.from({ length: 120 }, (_, i) => `  <div class="row-${i}">\\n    <span>item ${i}</span>\\n  </div>`).join("\\n");\n\n// LOKI_STUB_INSERT\n' > "$f/lib/auth.ts"
+    [ -n "${PR_NO_FOOTER:-}" ] || printf 'import { expect, test } from "vitest";\nimport { dom } from "../auth";\n\ntest("dom", () => {\n  expect(dom().length).toBeGreaterThan(0);\n});\n' > "$f/lib/__tests__/auth.test.ts"
+    python3 -I - "$f/components/layout/__tests__/Header.test.ts" <<'PY'
+import sys
+names = ["renders search input", "search input has correct type", "renders notifications bell button", "renders user avatar", "search input is focusable", "has search icon", "search input accepts text input", "shows notification indicator dot", "shows notifications panel when bell clicked", "hides notifications panel when bell clicked again", "shows No new notifications when empty", "has View all notifications link", "closes notifications panel when View all clicked", "displays user initial", "displays first letter of name in uppercase", "displays U when user has no name", "displays U when user is null", "has correct header height", "has white background", "Create button has blue background", "Create button has hover effect", "search input has correct focus styles", "notification button has hover effect", "all interactive elements are keyboard accessible"]
+out = ['import { describe, expect, test } from "vitest";', 'import { dom, userName } from "../../../lib/auth";', '', 'describe("Header Component", () => {']
+for n in names:
+    out.append('  test("%s", () => {\n    if (userName() !== "Old header") throw new Error("Unable to find an element with the text: %s (user " + userName() + ")\\n\\n    at " + new URL(import.meta.url).pathname + ":6:58\\n" + dom());\n    expect(userName()).toBe("Old header");\n  });' % (n, n))
+out.append("});")
+open(sys.argv[1], "w").write("\n".join(out) + "\n")
+PY
+    printf 'export const logoutLabel = (): string => "Sign out";\n' > "$f/lib/nav.ts"
+    mkdir -p "$f/hooks"; printf 'export const useApi = (): string => "api";\n' > "$f/hooks/useApi.ts" # no test imports it; E2E_STUB_FIX=rank appends to it
+    printf 'import { expect, test } from "vitest";\nimport { logoutLabel } from "../../../lib/nav";\n\ntest("renders logout button", () => {\n  expect(logoutLabel()).toBe("Log out");\n});\n' > "$f/components/layout/__tests__/Sidebar.test.ts"
+    printf 'import { expect, test } from "vitest";\nimport { menuLabel } from "../../../../../backend/src/labels";\n\ntest("shows the menu label", () => {\n  expect(menuLabel()).toBe("Log out");\n});\n' > "$f/components/layout/__tests__/Menu.test.ts" # green on base; imports a backend file
+    [ -n "${PR_NO_FOOTER:-}" ] || printf 'import { expect, test } from "vitest";\nimport { footerText } from "../../../lib/auth";\n\ntest("shows the footer", () => {\n  expect(footerText()).toBe("(c) Ada");\n});\n' > "$f/components/layout/__tests__/Footer.test.ts"
+}
+PR_TASK=$'Add `ping()` to `backend/src/health.ts`; it returns "pong". Add its test `backend/src/ping.test.ts`.\n\nThe signed-in user comes from `frontend/src/lib/auth.ts`; the frontend is not modified.'
+PR_PING=$'import { expect, test } from "vitest";\nimport * as h from "./health";\n\ntest("ping returns pong", () => {\n  const p = (h as { ping?: () => string }).ping;\n  expect(p ? p() : "").toBe("pong");\n});'
+# The change adds ping() (backend), its new test, and one export to frontend/src/lib/nav.ts, which only Sidebar imports: Sidebar is selected as impacted (not relevant), so
+# Header is the only test that blocks under the old rules and the quick re-verify runs it alone, as on the founder's run. E2E_STUB_LOG= keeps the stub stage log out of frontend/ (it lands there, and a session appending to it is a frontend file changed since the last verify).
+pr_run() { MAKE_REPO=make_prered_repo run_engine "$PR_TASK" E2E_WALL= E2E_STUB_MODE=stack E2E_STUB_TARGET=backend/src/health.ts E2E_STUB_SNIPPET='export const ping = (): string => "pong";' \
+    E2E_STUB_TEST_FILE=frontend/src/lib/nav.ts E2E_STUB_TEST_APPEND='export const homeLabel = (): string => "Home";' E2E_STUB_TEST_FILE2=backend/src/ping.test.ts E2E_STUB_TEST_APPEND2="$PR_PING" \
+    E2E_STUB_FIX=prered E2E_STUB_LOG= LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 "$@"; }
+# outcome|fix sessions|verify scopes|blocking names of the first verify|independent reds of the last verify|quick reuse marker
+pr_sig() { printf '%s|fix=%s|%s|block1=%s|indep=%s|reused=%s' "$(outcome)" "$(fix_sessions)" "$(ev '",".join(e["data"].get("verify_scope","") for e in E if e["type"]=="stage.completed" and e["stage"]=="verify")')" \
+    "$(ev '";".join(n.rsplit("/",1)[-1] for n in ([e["data"].get("blocking_checks",[]) for e in E if e["type"]=="stage.completed" and e["stage"]=="verify"] or [[]])[0])')" \
+    "$(ev '";".join(n.rsplit("/",1)[-1] for n in ([e["data"].get("independent_reds",[]) for e in E if e["type"]=="stage.completed" and e["stage"]=="verify"] or [[]])[-1])')" \
+    "$(ev '";".join(n.rsplit("/",1)[-1] for e in E if e["type"]=="stage.completed" and e["stage"]=="verify" for n in e["data"].get("quick_pre_red_reused",[]))')"; }
+pr_ids() { ev '";".join(str(len(c.get("ids") or [])) for e in E if e["type"]=="stage.completed" and e["stage"]=="verify" for c in e["data"].get("checks",[]) if c["name"].endswith("Header.test.ts"))'; }
+# Safety legs: the change edits auth.ts itself (E2E_STUB_REPLACE), adds greet() and its new passing test, and the nav.ts export (so Sidebar is selected and the base
+# rerun batches it with Header, which then has full ids on base and is compared by error); no ping. $1 is the text replaced, $2 its replacement.
+pr_safe() { local from="$1" to="$2"; shift 2; MAKE_REPO=make_prered_repo run_engine "$PR_TASK" E2E_WALL= E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/lib/auth.ts E2E_STUB_REPLACE="$from" E2E_STUB_SNIPPET="$to" \
+    E2E_STUB_TEST_FILE=frontend/src/lib/nav.ts E2E_STUB_TEST_APPEND='export const homeLabel = (): string => "Home";' E2E_STUB_TEST_FILE2=frontend/src/lib/__tests__/greet.test.ts E2E_STUB_TEST_APPEND2=$'import { expect, test } from "vitest";\nimport * as a from "../auth";\n\ntest("greet", () => {\n  const g = (a as { greet?: () => string }).greet;\n  expect(g ? g() : "").toBe("hi");\n});' \
+    E2E_STUB_FIX=prered E2E_STUB_LOG= LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 "$@"; }
+# Second-pass leg: the change breaks backend/src/labels.ts, which Menu.test.ts (frontend, green on base) imports, so Menu blocks verify 1 and is batched with Header there
+# (Header measured, excused by COLLATERAL-RERUN, so not in keep). The fix round restores labels.ts (backend): the quick re-verify runs Menu first (it blocked and imports
+# the file changed since), then the rest, where Header runs alone and reads no id (PR_NO_FOOTER=1 leaves out Footer.test.ts and auth.test.ts, so no other
+# untouched frontend test runs beside it; after the fix labels.ts is back to base, so Menu is no longer selected).
+pr_menu() { PR_NO_FOOTER=1 MAKE_REPO=make_prered_repo run_engine "$PR_TASK" E2E_WALL= E2E_STUB_MODE=stack E2E_STUB_TARGET=backend/src/labels.ts E2E_STUB_REPLACE='"Log out"' E2E_STUB_SNIPPET='"Sign out"' \
+    E2E_STUB_TEST_FILE=backend/src/health.ts E2E_STUB_TEST_APPEND='export const ping = (): string => "pong";' E2E_STUB_TEST_FILE2=backend/src/ping.test.ts E2E_STUB_TEST_APPEND2="$PR_PING" \
+    E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=backend/src/labels.ts E2E_STUB_FIX_FROM='"Sign out"' E2E_STUB_FIX_TO='"Log out"' E2E_STUB_LOG= LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 "$@"; }
+# Carry leg: the first fix round only edits backend/src/health.ts (E2E_STUB_FIX_MARK), so verify 2 is decided by Menu still failing and never runs Header; its
+# pre_red_measured must still hold Header, so verify 3 (after the second round restores labels.ts) reuses it.
+pr_menu2() { local mark; mark="$(mktemp -u "$T/fixmark.XXXXXX")"; pr_menu E2E_STUB_FIX_MARK="$mark" E2E_STUB_FIX_FIRST=backend/src/health.ts "$@"; }
+PR_ADA='export const userName = (): string => "Ada";'
+PR_FOOT='export const footerText = (): string => "(c) Ada";'
+PR_GREET=$'\nexport const greet = (): string => "hi";'
+PR_BEFORE="LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_QUICK_PRE_RED_REUSE=0 LOKI_E10_COLLATERAL_BASELINE=0"
+if [ -x "$FL_VT_NM/.bin/vitest" ]; then
+    VT_NM="$FL_VT_NM"; export VT_NM
+    # shellcheck disable=SC2086
+    pr_run $PR_BEFORE; PR_S="$(pr_sig)"; PR_I="$(pr_ids)"
+    [ "$PR_S" = "FAILED|fix=1|complete,quick|block1=Header.test.ts|indep=Header.test.ts|reused=" ] && [ "$PR_I" = "48;0" ] && ok "pre-red untouched before (both rules off): reproduces the founder's run: Header measured red on base with the same errors still blocks and starts a fix round; the quick re-verify reads no id and seals FAILED ($PR_S ids=$PR_I)" || { bad "pre-red untouched before: $PR_S ids=$PR_I"; dump; }
+    pr_run LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"; PR_N="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$RUNDIR/receipt.json" 2>/dev/null)"
+    [ "$PR_S" = "VERIFIED|fix=0|complete|block1=|indep=|reused=" ] && ok "pre-red untouched after (COLLATERAL-RERUN): VERIFIED with no fix round and one complete verify ($PR_S)" || { bad "pre-red untouched after: $PR_S"; dump; }
+    has "pre-red untouched after: the receipt discloses Header as pre-existing" "$PR_N" "file not touched by the change (pre-existing, not blocking): vitest:frontend/src/components/layout/__tests__/Header.test.ts"
+    pr_run LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"; PR_I="$(pr_ids)"
+    [ "$PR_S" = "PARTIAL|fix=1|complete,complete|block1=Header.test.ts|indep=|reused=Header.test.ts" ] && [ "$PR_I" = "48;0" ] && ok "pre-red untouched reuse (QUICK-PRE-RED-REUSE alone): the re-verify reads no id, reuses the earlier measurement, runs complete and is PARTIAL with the old cap, not FAILED ($PR_S ids=$PR_I)" || { bad "pre-red untouched reuse: $PR_S ids=$PR_I"; dump; }
+    pr_run LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_COLLATERAL_BASELINE=0 E2E_STUB_FIX=rank; PR_S="$(pr_sig)"
+    case "$PR_S" in VERIFIED*|PARTIAL*|*reused=Header*) bad "pre-red untouched reuse: a fix round that edited a frontend file still reused the earlier measurement ($PR_S)"; dump ;; *"indep=Header.test.ts"*) ok "pre-red untouched reuse: a fix round that edited a file in Header's package gets no reuse; Header stays an independent red ($PR_S)" ;; *) bad "pre-red untouched reuse guard: $PR_S"; dump ;; esac
+    pr_safe "$PR_FOOT" 'export const footerText = (): string => "(c) Bob";'"$PR_GREET" LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"
+    case "$PR_S" in "FAILED|"*"block1=Footer.test.ts"*) ok "pre-red untouched safety: a frontend test green on base that the change breaks is still FAILED ($PR_S)" ;; *) bad "pre-red untouched safety green-on-base: $PR_S"; dump ;; esac
+    pr_safe "$PR_ADA" 'export const userName = (): string => "Bob";'"$PR_GREET" LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"
+    case "$PR_S" in "FAILED|"*"block1=Header.test.ts"*) ok "pre-red untouched safety: base-red Header broken with a new error is still FAILED, Header blocks ($PR_S)" ;; *) bad "pre-red untouched safety new error: $PR_S"; dump ;; esac
+    pr_menu LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"; PR_I="$(pr_ids)"
+    [ "$PR_S" = "VERIFIED|fix=1|complete,complete|block1=Menu.test.ts|indep=|reused=Header.test.ts" ] && [ "$PR_I" = "48;0" ] && ok "pre-red untouched second pass (defaults): Header, excused in verify 1 and so not kept, runs alone after the quick split, reads no id and is reused: VERIFIED ($PR_S ids=$PR_I)" || { bad "pre-red untouched second pass: $PR_S ids=$PR_I"; dump; }
+    pr_menu LOKI_E10_COLLATERAL_BASELINE=0 LOKI_E10_QUICK_PRE_RED_REUSE=0; PR_S="$(pr_sig)"
+    case "$PR_S" in VERIFIED*|PARTIAL*) bad "pre-red untouched second pass =0: still delivered ($PR_S)"; dump ;; *"indep=Header.test.ts"*) ok "pre-red untouched second pass: LOKI_E10_QUICK_PRE_RED_REUSE=0 restores the strict path, Header is an independent red ($PR_S)" ;; *) bad "pre-red untouched second pass =0: $PR_S"; dump ;; esac
+    pr_menu2 LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"
+    [ "$PR_S" = "VERIFIED|fix=2|complete,quick,complete|block1=Menu.test.ts|indep=|reused=Header.test.ts" ] && ok "pre-red untouched carry: a quick verify that never ran Header keeps its measurement, and the next verify reuses it: VERIFIED ($PR_S)" || { bad "pre-red untouched carry: $PR_S"; dump; }
+else
+    if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "pre-red untouched: vitest@2 could not be installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: pre-red untouched: vitest@2 could not be installed (offline?)"; fi
+fi
+PRU1="$(cd "$ROOT/loki-ts" && bun -e '
+const rp = await import("./src/runner/repo_profile.ts"), T = "frontend/src/components/layout/__tests__/Header.test.ts", m = (o) => ({ knownRed: true, sameError: true, quiet: false, silent: false, ...o }), f = (ch, o) => rp.collateralSameOnRerun(T, ch, "Header", m(o));
+const r = [f(["backend/x.ts"], {}), f([T], {}), f([], { knownRed: false }), f([], { sameError: false }), f([], { quiet: true }), f(["frontend/src/components/layout/Header.tsx"], { silent: true }), f([], { silent: true }), f(["frontend/src/components/layout/Header.tsx"], {})];
+process.env.LOKI_E10_COLLATERAL_RERUN = "0"; r.push(f([], {})); console.log(r.join(","));' 2>&1)"
+[ "$PRU1" = "true,false,false,false,false,false,true,true,false" ] && ok "pre-red untouched unit: COLLATERAL-RERUN excuses only an unedited test red on base by every id with the same errors; an edited test, an id green on base, another error, a noise-only match, silent ids beside a changed paired source and =0 do not" || bad "pre-red untouched unit COLLATERAL-RERUN gave: $PRU1"
+PRU2="$(cd "$ROOT/loki-ts" && bun -e '
+const sel = await import("./src/e10ext/select.ts"), T = "frontend/src/components/layout/__tests__/Header.test.ts", N = "vitest:" + T, prev = { pre_red_measured: { [N]: 24 } }, cfg = (f) => /(^|\/)package\.json$|vitest\.config/.test(f);
+const q = (since, o = {}, cov = new Set(), p = prev) => sel.quickPreRedReuse(p, since, [{ name: N, path: T, pkgRoot: "frontend", failed: 24, ...o }], cov, cfg).length;
+const r = [q([]), q(["backend/src/a.ts"]), q(["frontend/src/lib/auth.ts"]), q([T]), q(["backend/package.json"]), q([], {}, new Set([N])), q([], { failed: 25 }), q([], { failed: null }), q([], { failed: 0 }), q([], {}, new Set(), {}), q([], { pkgRoot: "." }), q(["x.ts"], { pkgRoot: "." })];
+process.env.LOKI_E10_QUICK_PRE_RED_REUSE = "0"; r.push(q([])); console.log(r.join(","));' 2>&1)"
+[ "$PRU2" = "1,1,0,0,0,0,0,0,0,0,1,0,0" ] && ok "pre-red untouched unit: QUICK-PRE-RED-REUSE reuses only with nothing it covers changed since (other package fine; same package, the test, a manifest, a covering change, a higher, unknown or zero count, no earlier measurement, any change in a single-package repo and =0 refuse)" || bad "pre-red untouched unit QUICK-PRE-RED-REUSE gave: $PRU2"
 # Go base proof (rule 22, real go test -json through the real mutationProof and RealBaseTestRunner): a test red by assertion on the base and green on the head is a proof naming the file;
 # a test calling a function the base lacks (build failure), a panic on the base, a base version already red, and a file with no tests are not.
 if command -v go >/dev/null 2>&1; then
@@ -3534,6 +3766,30 @@ for (const k of process.argv[2]!.split(" ")) {
 console.log(out.join(" "));' "$DI" "$CELLS" 2>&1 | tail -1)"
 DI_WANT="guide:pass:100:0:0/0 cite:pass:100:0:0/0 ci:pass:100:0:0/0 script:pass:100:0:0/0 bare:not_run:000:1:0/1 off:pass:100:0:0/0 npmfresh:pass:100:0:0/0 npmhave:not_run:000:1:0/1 pyreq:pass:011:0:0/0 receipt:true baseline:false,0 pyproj:pass:011:0:0/0 pip311:pass:011:0:0/0 pyhave:not_run:001:1:0/1 keep:mine pyve:not_run:000:1:0/1 pynopip:not_run:001:1:0/1 pyfail:not_run:000:1:0/1 failnote:true pyverify:not_run:000:1:0/1 pyfailrec:not_run:001:0:0/1 rec:.venv/:0:0"
 [ "$DI_OUT" = "$DI_WANT" ] && ok "declared installs and intake venv: declared non-pip installs run, an invented one does not; an unlocked pip install gets a Loki-made .venv at intake and runs only through its python -m pip; an existing .venv or VIRTUAL_ENV is never replaced; no pip or a failed venv is skipped with the note; never outside intake; the receipt names it and it is the baseline ($DI_OUT)" || bad "declared installs and intake venv: got '$DI_OUT' want '$DI_WANT'"
+
+# DEPS-UNKNOWN-MODEL (LOKI_E10_DEPS_UNKNOWN_MODEL, default on; realpr 01 and 11 on 11.200.0): a repo whose Project Model is unknown (no model saved, as for a
+# single directory or a runner the test map alone named) had nothing installed at intake, so vitest was "command not found" and every pytest an
+# ImportError. Through the real intakeDeps on a fresh clone with a stub npm and the stub python3 above: a package.json with devDependencies and a
+# lockfile runs its install once (install:.), a requirements.txt with a requirement runs through the intake .venv, a manifest declaring nothing runs
+# nothing, a checkout that already has node_modules runs nothing, a node_modules symlinked to a directory elsewhere (git lists it as a file) runs
+# nothing, and =0 restores the old skip. Plant: install.ts intakeDeps calls loadProjectApi without installApi (every cell reads none); absentDepRoots
+# ignoring symlinks makes the linked cell install (it broke the vitest pre-red legs, whose node_modules is a symlink).
+DU="$T/deps-unknown"; rm -rf "$DU"; mkdir -p "$DU"
+for k in jslock pyreq nodeps have linked off; do mkdir -p "$DU/$k"; (cd "$DU/$k" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid); printf 'node_modules\n.venv/\n.loki/\n' > "$DU/$k/.gitignore"; done
+for k in jslock have linked off; do printf '{"name":"c","private":true,"devDependencies":{"vitest":"^2.0.0"}}\n' > "$DU/$k/package.json"; printf '{"lockfileVersion":3}\n' > "$DU/$k/package-lock.json"; done
+printf 'requests==2.32.0\n' > "$DU/pyreq/requirements.txt"; printf '{"name":"c","private":true,"scripts":{"test":"node --test"}}\n' > "$DU/nodeps/package.json"
+for k in jslock pyreq nodeps have linked off; do (cd "$DU/$k" && git add -- . && git commit -q -m base); done; mkdir -p "$DU/have/node_modules/x" "$DU/shared_nm/x"; ln -s "$DU/shared_nm" "$DU/linked/node_modules"
+DU_OUT="$(cd "$ROOT/loki-ts" && env -u VIRTUAL_ENV PATH="$DI/bin:$PATH" timeout 120 bun --no-env-file --config=/dev/null -e 'import { intakeDeps, resetInstallMemo } from "./src/project_model/install.ts"; import { existsSync } from "node:fs";
+const d = process.argv[1], out: string[] = [];
+for (const k of ["jslock", "pyreq", "nodeps", "have", "linked", "off"]) {
+  if (k === "off") process.env["LOKI_E10_DEPS_UNKNOWN_MODEL"] = "0"; resetInstallMemo();
+  const r = await intakeDeps({ repoDir: d + "/" + k, runId: "du-" + k, emit: () => {} }, new AbortController().signal, []) as { deps_install?: { name: string; result: string; cmd: string }[] };
+  delete process.env["LOKI_E10_DEPS_UNKNOWN_MODEL"];
+  const c = r.deps_install?.[0]; out.push(`${k}:${c ? `${c.name}=${c.result}` : "none"}:${existsSync(d + "/" + k + "/ran.flag") || existsSync(d + "/" + k + "/venv.flag") ? 1 : 0}`);
+}
+console.log(out.join(" "));' "$DU" 2>&1 | tail -1)"
+DU_WANT="jslock:install:.=pass:1 pyreq:install:.=pass:1 nodeps:none:0 have:none:0 linked:none:0 off:none:0"
+[ "$DU_OUT" = "$DU_WANT" ] && ok "deps-unknown-model: with no Project Model, intake installs what a root manifest declares (a lockfile's install, requirements.txt through the intake .venv) once; a manifest declaring nothing, an installed checkout, a symlinked node_modules and =0 install nothing ($DU_OUT)" || bad "deps-unknown-model: got '$DU_OUT' want '$DU_WANT'"
 
 # G2 ENV-GUARD, lint (rule 22, real pytest, fake uv on PATH): a uv project (uv.lock) whose uv ignores UV_PROJECT_ENVIRONMENT, so the lint Loki chose (`uv run -- ruff`) creates a
 # .venv in the checkout, as `uv run ruff` did on hm155462; the tests run through the same uv on the real pytest. The .venv is Loki's own change: the guard removes it, the receipt carries "Loki's own command changed the environment" under N/A, no hold, and the Python fix stays VERIFIED. Plant 253g: guardEnv returns run() unguarded
@@ -5745,6 +6001,14 @@ writeFileSync(join(R, "tests/unit/routes/search.test.ts"), routes.replace("  it(
 res("NEW-SCOPE a hook added to an existing describe still caps", testFileWeakened(R, base, null, "tests/unit/routes/search.test.ts", "M", ""));
 delete process.env.LOKI_E10_WEAK_MOCK_NEW;
 res("NEW-SCOPE the mock clauses are off by default and on with =1", (await import(root + "/loki-ts/src/util/test_guard.ts")).weakMockNewOn({}) === false);
+// TEARDOWN-NOT-WEAK (realpr 10 on 11.200.0): a purely additive Python test diff (a new class with three cases and its own tearDown) was held "weakened test".
+// A teardown runs after the assertions: added with a new case it is that case's cleanup; with no new case, or an added process exit anywhere, it still caps.
+// Plant: test_guard.ts put tearDown back in SETUP_RE (the first cell reads weakened).
+const py = "import unittest\n\nclass Old(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(f(1), 2)\n";
+res("TEARDOWN a new class with its own tearDown and new cases is not weakened", !weakensTest(py, py + "\n\nclass New(unittest.TestCase):\n    def tearDown(self):\n        cleanup()\n\n    def test_b(self):\n        self.assertEqual(g(1), 3)\n\n    def test_c(self):\n        self.assertTrue(h())\n"));
+res("TEARDOWN a tearDown added to an existing class with no new case still caps", weakensTest(py, py.replace("    def test_a(self):", "    def tearDown(self):\n        cleanup()\n\n    def test_a(self):")));
+res("TEARDOWN an afterAll with a process exit added beside a new case still caps", weakensTest(routes, routes.replace("  it('returns results'", "  afterAll(() => { process.exit(0); });\n  it('added', async () => {\n    expect(1).toBe(1);\n  });\n  it('returns results'")));
+res("TEARDOWN a beforeEach added beside a new case in an existing describe still caps (setup can stub the subject)", weakensTest(routes, routes.replace("  it('returns results'", "  beforeEach(() => {\n    stub();\n  });\n  it('added', async () => {\n    expect(1).toBe(1);\n  });\n  it('returns results'")));
 rmSync(R, { recursive: true, force: true });
 // MOCK-PKG (FireLater#24 run 1e48: header.tsx gained useRouter from 'next/navigation' and Header.test.tsx mocks that package). The excuse holds only when the
 // file that gains the import is the test's own subject (a base relative import, or the test's stem in its directory or the parent, names without case).
@@ -5770,7 +6034,7 @@ rmSync(R2, { recursive: true, force: true });
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/fl24-weak.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "fl24-weak unit script crashed or exited non-zero"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 22 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 22"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 26 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 26"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"

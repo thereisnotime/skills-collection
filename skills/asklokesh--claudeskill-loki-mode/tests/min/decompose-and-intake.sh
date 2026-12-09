@@ -37,6 +37,9 @@
 #            reply; its cost is in run.completed; the PR table comes first; a text goal, opencode and the opt-out never meet the stage. Data the
 #            prover's own runs left never reaches the harness's clean pass. Repair (LOKI_E10_PROVE_REPAIR): two resumes that fix nothing leave
 #            PARTIAL; one that fixes the ask gives VERIFIED; =0 sends nothing back.
+#   milestones: `loki start prd.md` on a two-milestone PRD in a folder with no remote runs each milestone as its own local run, in order, the
+#            second on milestone 1's sealed head, a receipt each, one plain summary; a rerun skips proven milestones; a milestone that is not
+#            VERIFIED stops the rest and nothing from it is merged (#676, features/speed/run_group.ts runMilestonesLocal).
 #   lean:    `loki start "fix the off-by-one in paginate()"` sizes small and takes the lean path (no plan, no Wall).
 #   intake:  that run, on a repo with 1246 files, 240 test files that each pay an 80 ms process startup (the cost
 #            shape of FireLater's vitest suite) and 20 stale loki/e10-* branches holding unpushed commits, reaches
@@ -386,7 +389,7 @@ RGU="$(ROOT="$ROOT" RG="$RG" RGL="$RGL" bun --no-env-file --config=/dev/null -e 
 const m = await import(process.env.ROOT + "/loki-ts/src/commands/issues_run.ts");
 const calls = []; const gh = (list, rc = 0) => (args) => { calls.push(args.join(" ")); return { rc, stdout: rc === 0 ? JSON.stringify(list) : "", stderr: rc ? "HTTP 502" : "" }; };
 const pr = (owner, head, body, url) => ({ number: 7, headRefName: head, body, url, headRepositoryOwner: { login: owner } });
-const at = (list, extra = {}, rc = 0) => { const g = m.openLokiPrGuard({ repoDir: process.env.RG, slug: "acme/search", number: 24, noPr: false, env: {}, gh: gh(list, rc), ...extra }); return g ? g.code + ":" + g.line : "go"; };
+const at = (list, extra = {}, rc = 0) => { const g = m.openLokiPrGuard({ repoDir: process.env.RG, slug: "acme/search", number: 24, noPr: false, env: {}, gh: gh(list, rc), ...extra }); return g ? (g.kind === "refuse" ? g.code : g.kind) + ":" + g.line : "go"; };
 const out = [
   at([pr("acme", "loki/e10-20261115T000000Z-ab12", "Closes acme/search#24", "https://github.com/acme/search/pull/7")]),
   at([pr("someone", "loki/e10-x", "Closes acme/search#24", "https://github.com/acme/search/pull/8")]),
@@ -399,7 +402,7 @@ out.push(at([pr("acme", "loki/e10-z", "#24", "u")], { repoDir: process.env.RGL }
 console.log(out.join("\n"));
 ' 2>&1)"
 printf '%s\n' "$RGU" | sed 's/^/    rerun guard: /'
-[ "$RGU" = "2:loki: acme/search#24 already has an open Loki pull request: https://github.com/acme/search/pull/7; not starting a second one (LOKI_RERUN_GUARD=0 starts the run anyway)
+[ "$RGU" = "2:loki: acme/search#24 already has an open Loki pull request: https://github.com/acme/search/pull/7 (ready for review); not starting a second one. Either review it there, or start over with loki start acme/search#24 --fresh (its pull request says it replaces this one)
 go
 go
 go
@@ -429,6 +432,111 @@ printf '%s\n' "$OUT" | grep '^loki: acme/search#24' | sed 's/^/    rerun e2e: /'
     && [ -z "$(find "$RGE/.loki/runs" -name events.jsonl 2>/dev/null)" ] \
     && ok "rerun guard e2e: a rerun of #24 with an open Loki PR exits 2 naming it, starts no model session and no engine run, and never writes to the PR" \
     || { bad "rerun guard e2e: rc $RC, stub calls $(wc -l < "$T/rerun-e2e-stub.log" 2>/dev/null), gh writes $(cat "$T/rerun-gh-writes.log" 2>/dev/null)"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
+
+# --- #687 continue an open draft: a rerun on an issue whose open Loki pull request is a draft with open holds continues it; --fresh starts over ----------
+# Plant: issues_run.ts openLokiPrGuard returns refuse("ready for review", ...) for a draft too (rebuild dist); the unit line and both e2e legs fail.
+RCI="$T/cont-unit"; make_repo "$RCI" 0; git -C "$RCI" remote add origin https://github.com/acme/search.git
+mkdir -p "$RCI/.loki/runs/e10-20261201T000000Z-aa01" "$RCI/.loki/runs/e10-20261201T000000Z-aa02" "$RCI/.loki/runs/e10-20261201T000000Z-aa03"
+printf '{"verdict":"PARTIAL","not_proven":["acceptance 2 not proven: the search box shows ranked results","acceptance 2 not proven: the search box shows ranked results"]}\n' > "$RCI/.loki/runs/e10-20261201T000000Z-aa01/receipt.json"
+printf '{"verdict":"PARTIAL","not_proven":[]}\n' > "$RCI/.loki/runs/e10-20261201T000000Z-aa02/receipt.json"
+printf '{"verdict":"SPEC_CONFLICT","not_proven":["blocked: which ranking"]}\n' > "$RCI/.loki/runs/e10-20261201T000000Z-aa03/receipt.json"
+RCU="$(ROOT="$ROOT" RG="$RCI" bun --no-env-file --config=/dev/null -e '
+const m = await import(process.env.ROOT + "/loki-ts/src/commands/issues_run.ts");
+const sha = "a".repeat(40), pr = (head, draft, body = "Closes acme/search#24") => ({ number: 7, headRefName: head, body, url: "https://github.com/acme/search/pull/7", headRepositoryOwner: { login: "acme" }, isDraft: draft, headRefOid: sha, baseRefName: "main" });
+const at = (p, extra = {}) => { const g = m.openLokiPrGuard({ repoDir: process.env.RG, slug: "acme/search", number: 24, noPr: false, env: {}, gh: () => ({ rc: 0, stdout: JSON.stringify([p]), stderr: "" }), ...extra }); return g ? g.kind + (g.holds ? "[" + g.holds.join("|") + "]" : "") + ":" + g.line : "go"; };
+console.log([
+  at(pr("loki/e10-20261201T000000Z-aa01", true)),
+  at(pr("loki/e10-20261201T000000Z-ff99", true, "Closes acme/search#24\n\n## What is open\n- the question above\n- failing when the run stopped: calc.test.ts\n- (+2 more)\n## Cost\n- $0.10")),
+  at(pr("loki/e10-20261201T000000Z-aa02", true)),
+  at(pr("loki/e10-20261201T000000Z-aa03", true)),
+  at(pr("loki/e10-20261201T000000Z-aa01", false), { fresh: true }),
+].join("\n"));
+' 2>&1)"
+printf '%s\n' "$RCU" | sed 's/^/    continue unit: /'
+[ "$RCU" = "continue[acceptance 2 not proven: the search box shows ranked results]:loki: continuing the draft https://github.com/acme/search/pull/7 on branch loki/e10-20261201T000000Z-aa01. The task is the 1 open hold recorded in the receipt of e10-20261201T000000Z-aa01.
+To start over instead, run loki start acme/search#24 --fresh; the new pull request will say it replaces this one.
+continue[failing when the run stopped: calc.test.ts]:loki: continuing the draft https://github.com/acme/search/pull/7 on branch loki/e10-20261201T000000Z-ff99. The task is the 1 open hold recorded in the pull request body.
+To start over instead, run loki start acme/search#24 --fresh; the new pull request will say it replaces this one.
+refuse:loki: acme/search#24 already has an open Loki pull request: https://github.com/acme/search/pull/7 (a draft with no open holds in the receipt of e10-20261201T000000Z-aa02); not starting a second one. Either finish or mark it ready there, or start over with loki start acme/search#24 --fresh (its pull request says it replaces this one)
+refuse:loki: acme/search#24 already has an open Loki pull request: https://github.com/acme/search/pull/7 (a draft that waits on one answer); not starting a second one. Either answer it with loki answer e10-20261201T000000Z-aa03, or start over with loki start acme/search#24 --fresh (its pull request says it replaces this one)
+fresh:loki: starting acme/search#24 over (--fresh): its pull request will say it replaces https://github.com/acme/search/pull/7, which stays open until you close it" ] \
+    && ok "continue decision: a draft's holds come from its run's local receipt (deduped), else the held lines of its body; a draft with no holds and a blocked draft are refused naming both choices; --fresh names the pull request it replaces" \
+    || bad "continue decision unit gave: $(printf '%s' "$RCU" | tr '\n' '|')"
+
+# The e2e legs: a stateful stub gh keeps a github.com origin hermetic. push-pr skips the network push when the remote ref lookup returns the local tip
+# (engine10-push.sh RECOVERY), so the stub answers that lookup from the local repo and logs the branch and commit as pushed (a run deletes its
+# pushed loki/ branches at its end, util/base_guard.ts); pull request writes are logged, never sent.
+RCE="$T/cont-e2e"; make_repo "$RCE" 0; git -C "$RCE" remote add origin https://github.com/acme/search.git
+CB="loki/e10-20261201T000000Z-bb01"; CBASE="$(git -C "$RCE" rev-parse HEAD)"
+git -C "$RCE" checkout -q -b "$CB"; printf '\n// search: ranking pending\n' >> "$RCE/paginate.ts"; git -C "$RCE" commit -q -am "search: first part" -m "Loki-Run: e10-20261201T000000Z-bb01"
+CHEAD="$(git -C "$RCE" rev-parse HEAD)"; git -C "$RCE" checkout -q main
+mkdir -p "$RCE/.loki/runs/e10-20261201T000000Z-bb01"
+printf '{"verdict":"PARTIAL","not_proven":["CONTINUE_HOLD_MARK acceptance 4 not proven: search history is not tracked"]}\n' > "$RCE/.loki/runs/e10-20261201T000000Z-bb01/receipt.json"
+mkdir -p "$T/bin-cont"; : > "$T/cont-gh-writes.log"
+cat > "$T/bin-cont/gh" <<GH
+#!/usr/bin/env bash
+[ "\${1:-}" = "--version" ] && { echo "gh version 2.80.0 (stub)"; exit 0; }
+all="\$*"
+case "\$all" in
+  "pr list --repo acme/search --state open --json number,headRefName,body,url,headRepositoryOwner,isDraft,headRefOid,baseRefName --limit 500")
+    printf '[{"number":7,"headRefName":"%s","body":"Closes acme/search#24","url":"https://github.com/acme/search/pull/7","headRepositoryOwner":{"login":"acme"},"isDraft":true,"headRefOid":"%s","baseRefName":"main"}]\n' "$CB" "$CHEAD"; exit 0 ;;
+  "pr list --repo acme/search --head $CB "*) echo "https://github.com/acme/search/pull/7"; exit 0 ;;
+  "pr list --repo acme/search --head "*) exit 0 ;;
+  "api repos/acme/search --jq .permissions.push") echo true; exit 0 ;;
+  "api repos/acme/search/git/ref/heads/"*) b="\${2#repos/acme/search/git/ref/heads/}"; h="\$(git -C "$RCE" rev-parse -q --verify "refs/heads/\$b")"; echo "\$b \$h" >> "$T/cont-pushed.log"; echo "\$h"; exit 0 ;; # "pushed": the run deletes its pushed branches at its end
+  "pr create "*|"pr edit "*|"pr ready "*)
+    { echo "\$all"; prev=""; for a in "\$@"; do [ "\$prev" = "--body-file" ] && { echo "BODY<<"; cat "\$a"; echo ">>BODY"; }; prev="\$a"; done; } >> "$T/cont-gh-writes.log"
+    case "\$all" in "pr create "*) echo "https://github.com/acme/search/pull/8" ;; esac; exit 0 ;;
+  "pr comment "*|"api -X POST "*|"api --method POST "*|"issue edit "*|"pr view "*|"label "*|"issue comment "*) echo "\$all" >> "$T/cont-gh-writes.log"; exit 0 ;;
+esac
+exec "$T/bin/gh" "\$@"
+GH
+chmod +x "$T/bin-cont/gh"
+cont_run() { # cont_run <stub log> <args...>: the real bin/loki on the stub provider with the stub gh; sets OUT and RC
+    local log="$1"; shift
+    OUT="$(cd "$RCE" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_SPEED LOKI_E10_INVOKER=cli LOKI_E10_THIN_WRAP=0 LOKI_CLAUDE_CLI="$FIX/bin/claude" \
+        LOKI_FRESH_BASE=0 PATH="$T/bin-cont:$T/bin:$FIX/bin:$PATH" E2E_STUB_LOG="$log" E2E_STUB_PROMPT_LOG="$log.prompt" E2E_STUB_MODE=done LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" \
+        ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/search#24 --max-cost 5 "$@" 2>&1)"; RC=$?
+}
+cont_settle() { # the run's background deep verify holds the folder (.loki/run.lock) until it ends: wait for the pid it recorded, at most 180s; nothing is killed
+    local i p
+    for i in $(seq 1 180); do
+        p="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["pid"])' "$RCE/.loki/run.lock" 2>/dev/null)"
+        { [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null; } && return 0
+        sleep 1
+    done
+    return 1
+}
+cont_run "$T/cont-e2e-stub.log"; cont_settle || bad "continue e2e: the first run's deep verify still held the folder after 180s"
+CRUN="$(ls -t "$RCE/.loki/runs" | grep '^e10-' | grep -v 'bb01$' | head -1)"; CTIP="$(awk -v b="$CB" '$1 == b { t = $2 } END { print t }' "$T/cont-pushed.log" 2>/dev/null)"
+CRUNP="$(grep -c "^loki/$CRUN " "$T/cont-pushed.log" 2>/dev/null)"
+CIBASE="$(python3 -I -c 'import json, sys
+for l in open(sys.argv[1]):
+    e = json.loads(l)
+    if e.get("type") == "stage.completed" and e.get("stage") == "intake": print(e["data"].get("base_sha", "")); break' "$RCE/.loki/runs/$CRUN/events.jsonl" 2>/dev/null)"
+printf '%s\n' "$OUT" | grep -E '^(loki: continuing|Outcome:|PR:)' | sed 's/^/    continue e2e: /'
+CVERDICT="$(printf '%s\n' "$OUT" | sed -n 's/^Outcome: *//p' | head -1)"
+[ -n "$CTIP" ] && [ "$CTIP" != "$CHEAD" ] && [ "${CRUNP:-0}" = 0 ] && git -C "$RCE" merge-base --is-ancestor "$CHEAD" "$CTIP" && [ "$CIBASE" = "$CBASE" ] \
+    && grep -q 'loki: continuing the draft https://github.com/acme/search/pull/7 on branch loki/e10-20261201T000000Z-bb01. The task is the 1 open hold' <<< "$OUT" \
+    && grep -qx 'To start over instead, run loki start acme/search#24 --fresh; the new pull request will say it replaces this one.' <<< "$OUT" \
+    && grep -q 'CONTINUE_HOLD_MARK acceptance 4 not proven' "$T/cont-e2e-stub.log.prompt.implement0" 2>/dev/null \
+    && ! grep -q '^pr create' "$T/cont-gh-writes.log" && grep -q '^pr edit https://github.com/acme/search/pull/7 .*--body-file' "$T/cont-gh-writes.log" \
+    && grep -q 'Continues this draft: Loki run' "$T/cont-gh-writes.log" \
+    && { [ "$CVERDICT" = VERIFIED ] || ! grep -q '^pr ready' "$T/cont-gh-writes.log"; } \
+    && ok "continue e2e: a rerun of #24 whose draft has an open hold measures from the draft's base, builds on its head, gives the hold to the implement session, moves the same branch and updates the same pull request (no second one; a run that is not VERIFIED leaves it a draft)" \
+    || { bad "continue e2e: rc $RC, run $CRUN, draft branch pushed at ${CTIP:0:12} (was ${CHEAD:0:12}), run branch pushed $CRUNP times, intake base ${CIBASE:0:12} (want ${CBASE:0:12}), outcome $CVERDICT, gh writes: $(grep -E '^(pr|api|issue)' "$T/cont-gh-writes.log" | cut -c1-80 | tr '\n' '|')"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+
+: > "$T/cont-gh-writes.log"
+cont_run "$T/cont-fresh-stub.log" --fresh; cont_settle || bad "fresh e2e: the run's deep verify still held the folder after 180s"
+FRUN="$(ls -t "$RCE/.loki/runs" | grep '^e10-' | grep -v -e 'bb01$' -e "^$CRUN\$" | head -1)"; FTIP="$(awk -v b="loki/$FRUN" '$1 == b { t = $2 } END { print t }' "$T/cont-pushed.log" 2>/dev/null)"
+FBASE="$(git -C "$RCE" merge-base main "$FTIP" 2>/dev/null)"; FDRAFT="$(grep -c "^$CB " "$T/cont-pushed.log" 2>/dev/null)"
+printf '%s\n' "$OUT" | grep -E '^(loki: starting|Outcome:|PR:)' | sed 's/^/    fresh e2e: /'
+grep -q 'loki: starting acme/search#24 over (--fresh): its pull request will say it replaces https://github.com/acme/search/pull/7' <<< "$OUT" \
+    && grep -q "^pr create .*--head loki/$FRUN" "$T/cont-gh-writes.log" && grep -q '^Replaces https://github.com/acme/search/pull/7: this issue was started over with --fresh' "$T/cont-gh-writes.log" \
+    && [ -s "$T/cont-fresh-stub.log.prompt.implement0" ] && ! grep -q 'CONTINUE_HOLD_MARK' "$T/cont-fresh-stub.log.prompt.implement0" && [ -n "$FTIP" ] && [ "$FBASE" = "$CBASE" ] && ! git -C "$RCE" merge-base --is-ancestor "$CHEAD" "$FTIP" \
+    && [ "$FDRAFT" = 1 ] && ! grep -q '^pr edit https://github.com/acme/search/pull/7 ' "$T/cont-gh-writes.log" \
+    && ok "fresh e2e: --fresh on the same issue starts from main without the draft's work or holds, opens its own pull request whose body names the one it replaces, and leaves the draft and its branch alone" \
+    || { bad "fresh e2e: rc $RC, run $FRUN, pushed ${FTIP:0:12} on base ${FBASE:0:12}, draft branch pushed $FDRAFT times in all, gh writes: $(grep -E '^(pr|api|issue)' "$T/cont-gh-writes.log" | cut -c1-80 | tr '\n' '|')"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
 
 # --- whole-first on every model: an issue runs whole whatever model implements it; LOKI_ISSUE_WHOLE_FIRST=0 is the split, opt-in ----------------------
 # Re-pinned for c83ef2483 (2026-11-16, "Every model runs an issue whole"): issueWholeFirst used to keep the split for a run that implements on Haiku; measured
@@ -466,6 +574,26 @@ run_loki_env() { # run_loki_env <repo> <log> <VAR=value...> -- <args...>: run_lo
         LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" "${envs[@]}" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$@" 2>&1)"
     RC=$?
 }
+
+# BARE-SESSION D9 stage-level pins (F4 item 1): an issue run through the real implement stage on the stub, with the issue-run brief on (the default): one with
+# its own acceptance list on the thin route (#24, LOKI_E10_THIN_WRAP=1) and one in prose on the full route (#25). sig.py prints the stage order, the receipt
+# and implement key sets and the normalized implement brief's hash; the pins were taken on the unmodified d4de2714f tree. Plant: e10ext/context.ts
+# THIN_AUTHOR_TESTS_LINE drops its last sentence (the thin pin moves, rebuild dist).
+bare_sig() { # bare_sig <name> <issue> <VAR=value...>: one issue run on the stub; prints its signature
+    local name="$1" issue="$2"; shift 2; local d="$T/bs-$name"; make_repo "$d" 0
+    run_loki_env "$d" "$T/bs-$name-stub.log" E2E_STUB_MODE=done "$@" -- start "acme/search#$issue" --no-pr --max-cost 5
+    python3 -I "$ROOT/tests/min/fixtures/e2e/s1b/sig.py" "$(dirname "$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")" "$d" 2>&1
+}
+BS_THIN="$(bare_sig thin 24 LOKI_E10_THIN_WRAP=1)"; BS_PROSE="$(bare_sig prose 25)"
+BS_THIN_PIN="stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,drift,events_sha256,evidence,head_sha,held_by,issue_acceptance,issue_acceptance_judge,issue_acceptance_source,issue_preflight,log_seal,loki_version,model,model_source,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seal_accuracy,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall; implement=already_done_evidence,brief_files,cascade,contract,duration_s,exit,finish,impacted_tests,iteration_ids,model,proof_author,session_id,session_resume,spec_conflict_reason,tests_reverted,thin; brief=dd2e11f07cb224ae"
+BS_PROSE_PIN="stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,drift,events_sha256,evidence,head_sha,held_by,issue_acceptance,issue_acceptance_check,issue_acceptance_judge,issue_acceptance_source,issue_preflight,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seal_accuracy,seeded_corpus,self_review,task,time,toolchain,tree,verdict,verification,verified_by,wall; implement=already_done_evidence,brief_files,cascade,context_pack,coverage_resume,diff_stat,duration_s,exit,final_reply,impacted_tests,iteration_ids,model,self_review,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=b3bab341e3271858"
+[ "$BS_THIN" = "$BS_THIN_PIN" ] && ok "BARE-SESSION D9 stage pin (thin route, issue with its own list): stage order, receipt and implement key sets and the implement brief equal d4de2714f's" || bad "BARE-SESSION D9 stage pin (thin route) differs from d4de2714f: $BS_THIN"
+[ "$BS_PROSE" = "$BS_PROSE_PIN" ] && ok "BARE-SESSION D9 stage pin (full route, prose issue): stage order, receipt and implement key sets and the implement brief equal d4de2714f's" || bad "BARE-SESSION D9 stage pin (full route) differs from d4de2714f: $BS_PROSE"
+# The same two runs with LOKI_SESSION=full and LOKI_SESSION=auto (the default development model) give the same signatures: the setting changes nothing unless the
+# run is bare. Plant: implement.ts: compute bare without bareRun's mode check (these legs move).
+BS_SET=""; for v in full auto; do BS_SET="$BS_SET $v:$([ "$(bare_sig "thin-$v" 24 LOKI_E10_THIN_WRAP=1 LOKI_SESSION="$v")" = "$BS_THIN_PIN" ] && echo same || echo differs)/$([ "$(bare_sig "prose-$v" 25 LOKI_SESSION="$v")" = "$BS_PROSE_PIN" ] && echo same || echo differs)"; done
+[ "$BS_SET" = " full:same/same auto:same/same" ] && ok "BARE-SESSION D9 stage pin: LOKI_SESSION=full and auto give the d4de2714f signatures on both routes" || bad "BARE-SESSION D9 stage pin with LOKI_SESSION set gave:$BS_SET"
+
 hk_leg hk-haiku -- --session-model haiku; HK1="$HKSPLIT/$HKEP"
 hk_leg hk-sonnet -- --session-model sonnet; HK2="$HKSPLIT/$HKEP"
 HK_KNOB=1 hk_leg hk-haiku-forced -- --session-model haiku; HK3="$HKSPLIT/$HKEP"
@@ -555,6 +683,71 @@ const onPath = st.detectServiceBinaries(["redis"], { PATH: process.env.T + "/fak
 console.log([errCard === null, onPath.length === 1 && onPath[0].on_path === true && st.envCardLine(onPath) === null, c.proveByRunningBlock("opencode", "issue") === "", c.proveByRunningBlock("claude", "text") === "", c.fixedRules({}, false) === c.FIXED_RULES].join(" "));
 ' 2>&1)"
 [ "$C1U" = "true true true true true" ] && ok "candidate 1 unit: a detection error gives no card and never throws; a service already on PATH adds no line; opencode and a text goal get no block; non-issue rules are today's constant" || bad "candidate 1 unit gave: $C1U"
+# --- BARE-SESSION T5 and F3: a bare run starts no plan session. planStage.run on a fake context: with the run-level mode bare, an issue in prose and one with
+# its own list are skipped with BARE_PLAN_REASON, and the list is still shown as the card; the same inputs in full mode keep today's reasons. F3: with no plan the
+# lines a prose issue is judged on fall to its title line (labelAsks source "title"), where a plan output gives "plan"; the docs say so. Plant: plan.ts: drop
+# `bare ||` from skip (the bare rows read today's reasons).
+PLB="$(ROOT="$ROOT" T="$T" bun --no-env-file --config=/dev/null -e '
+const R = process.env.ROOT, T = process.env.T, fs = await import("node:fs"), { execSync } = await import("node:child_process");
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const pl = await import(R + "/loki-ts/src/engine10/stages/plan.ts"), pr = await import(R + "/loki-ts/src/engine10/proof_rerun.ts");
+const errs = []; process.stderr.write = (s) => { errs.push(String(s)); return true; };
+const run = async (name, intake, mode) => {
+  const d = `${T}/plb-${name}`; fs.mkdirSync(`${d}/.loki/runs/r`, { recursive: true }); execSync("git init -q", { cwd: d });
+  if (mode) process.env.LOKI_E10_SESSION_MODE = mode; else delete process.env.LOKI_E10_SESSION_MODE;
+  const ctx = { provider: "claude", repoDir: d, runDir: `${d}/.loki/runs/r`, outputs: () => ({ intake }), emit: () => {}, tests: { impacted: () => [] }, sessions: { run: async () => { throw new Error("no session may start"); } } };
+  const before = errs.length; let r; try { r = await pl.planStage.run(ctx, new AbortController().signal); } catch (e) { return String(e?.message ?? e).includes("no session may start") ? "planned" : `error:${String(e?.message ?? e).slice(0, 80)}`; }
+  return `${r.status}:${r.reason === pl.BARE_PLAN_REASON ? "BARE" : r.reason}:${errs.slice(before).join("").includes("Acceptance: multiply(2, 3) returns 6")}`;
+};
+const prose = { source: "issue", task: "Add multiply(a, b) to calc.ts\n\nIt should sit beside add()." }, listed = { ...prose, issue_acceptance: ["multiply(2, 3) returns 6"] };
+const large = { source: "issue", task: process.env.EPIC_TITLE + "\n\n" + process.env.EPIC_BODY }; // sizes large by structure, so a full run plans it
+const out = [await run("prose-bare", prose, "bare"), await run("list-bare", listed, "bare"), await run("prose-full", prose, undefined), await run("list-full", listed, undefined), await run("large-bare", large, "bare"), await run("large-full", large, undefined)];
+out.push(pr.labelAsks("claude", prose, undefined, T).source, pr.labelAsks("claude", prose, { intent_card: ["Intent: add multiply", "Acceptance: multiply is exported"] }, T).source);
+console.log(out.join("|"));
+' 2>&1)"
+[ "$PLB" = "skipped:BARE:false|skipped:BARE:true|skipped:normal task: implementer plans:false|skipped:the issue has its own acceptance list: the implementer plans:true|skipped:BARE:false|planned|title|plan" ] \
+    && ok "BARE-SESSION T5: a bare run skips the plan stage with the bare reason for a prose issue, one with its own list (whose lines are still shown) and a large issue a full run plans; the same inputs in full mode keep today's reasons and plan the large one, and with no plan a prose issue is judged on its title line (F3) where a plan's acceptance lines would be used" \
+    || bad "BARE-SESSION T5 gave: $PLB"
+# --- BARE-SESSION T7 (S8): a bare issue run end to end on the Agent SDK route (the stub platform binary, which logs each process's argv and initialize request,
+# hands every turn to the e2e stub). Issue #24 has its own acceptance list, so the run takes the thin route; LOKI_SESSION=bare. The stub answers the bare brief
+# with no edit and no finish line, so the session is resumed on the same session (the empty-done correction, then S1b), and the thin route's prover runs. Asserted: run.started carries session_mode
+# bare; the start line is printed once; the plan stage is skipped with the bare reason; the sessions started with --tools=Bash and the bare system prompt are
+# exactly the implement session and its resumes (each also carries --resume), and the prover and every other session have neither; the brief holds the boundary
+# and none of the dropped text; the run seals a label. The same run with LOKI_SESSION unset: no session_mode, no Build line, no --tools=Bash. Plant:
+# engine10/session.ts childEnv: never set the marker (no --tools=Bash, red).
+bare_e2e() { # bare_e2e <name> <VAR=value...>: issue #24 on the SDK route; sets BE_D, BE_RUN, OUT, RC
+    local name="$1"; shift; BE_D="$T/be-$name"; make_repo "$BE_D" 0
+    OUT="$(cd "$BE_D" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_SPEED -u LOKI_E10_INVOKER -u LOKI_SESSION \
+        ANTHROPIC_BASE_URL=http://127.0.0.1:9 ANTHROPIC_API_KEY=sk-ant-test-not-a-key LOKI_SDK_NODE_MODULES="$FIX/sdk" E2E_SDK_STUB_ARGV_LOG="$BE_D.argv" \
+        LOKI_E10_THIN_WRAP=1 LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$T/bin:$FIX/bin:$PATH" E2E_STUB_LOG="$BE_D.stub.log" E2E_STUB_MODE=done \
+        LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" "$@" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/search#24 --no-pr --max-cost 5 2>&1)"; RC=$?
+    BE_RUN="$(dirname "$(ls "$BE_D"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")"
+}
+be_facts() { # be_facts: one line of facts about the last bare_e2e run
+    ROOT="$ROOT" BE_RUN="$BE_RUN" BE_ARGV="$BE_D.argv" BE_OUT="$OUT" bun --no-env-file --config=/dev/null -e '
+const R = process.env.ROOT, fs = await import("node:fs"), lp = await import(R + "/loki-ts/src/features/lean_prefix.ts"), cx = await import(R + "/loki-ts/src/e10ext/context.ts"), pl = await import(R + "/loki-ts/src/engine10/stages/plan.ts"), sv = await import(R + "/loki-ts/src/engine10/supervisor.ts");
+const ev = fs.readFileSync(process.env.BE_RUN + "/events.jsonl", "utf8").split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l));
+const started = ev.find((e) => e.type === "run.started")?.data ?? {}, plan = ev.find((e) => e.stage === "plan" && e.type === "stage.skipped")?.data ?? {};
+const lines = fs.existsSync(process.env.BE_ARGV) ? fs.readFileSync(process.env.BE_ARGV, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : [];
+const byPid = new Map(); for (const l of lines) { const o = byPid.get(l.pid) ?? { it: l.iteration }; if (l.argv) o.argv = l.argv; if (l.init) o.init = l.init; byPid.set(l.pid, o); }
+const procs = [...byPid.values()], isBare = (p) => (p.argv ?? []).includes("--tools=Bash") && JSON.stringify(p.init?.systemPrompt ?? null) === JSON.stringify([lp.BARE_SYSTEM_PROMPT]);
+const rid = process.env.BE_RUN.split("/").pop(), bare = procs.filter(isBare).map((p) => p.it).sort(), other = procs.filter((p) => !isBare(p)), resumed = procs.filter((p) => isBare(p) && (p.argv ?? []).some((a) => a.startsWith("--resume")));
+const brief = fs.existsSync(process.env.BE_RUN + "/implement-brief.txt") ? fs.readFileSync(process.env.BE_RUN + "/implement-brief.txt", "utf8") : "";
+const dropped = [cx.THIN_TESTS_SENTENCE, cx.CONTRACT_WRITE_CHECK, "Code that reads untrusted input", cx.PROVE_BY_RUNNING_BLOCK, lp.STAGE_PREFIX].filter((d) => brief.includes(d)).length;
+const receipt = fs.existsSync(process.env.BE_RUN + "/receipt.json") ? JSON.parse(fs.readFileSync(process.env.BE_RUN + "/receipt.json", "utf8")) : {};
+const out = process.env.BE_OUT ?? "", impl = ev.find((e) => e.type === "stage.completed" && e.stage === "implement")?.data ?? {};
+console.log([started.session_mode ?? "absent", out.split("\n").filter((l) => l === sv.BARE_START_LINE).length, out.split("\n").some((l) => l.startsWith("Build session:")), plan.reason === pl.BARE_PLAN_REASON ? "BARE" : (plan.reason ?? "none"),
+  bare.length === 0 ? "none" : bare[0] === `${rid}-impl` && bare.every((i) => i.startsWith(`${rid}-impl`)) && bare.length >= 2 && resumed.length === bare.length - 1 ? `impl+${bare.length - 1}resumes` : `wrong:${bare.join(",")}:${resumed.length}`, other.some((p) => (p.argv ?? []).includes("--tools=Bash")), other.some((p) => /-prv/.test(p.it)), brief.includes(cx.BARE_BOUNDARY), dropped, impl.session_mode ?? "absent", receipt.verdict ?? "none"].join(" "));
+' 2>&1
+}
+bare_e2e bare LOKI_SESSION=bare; BE1="$(be_facts)"
+case "$BE1" in "bare 1 true BARE impl+"*"resumes false true true 0 bare VERIFIED"|"bare 1 true BARE impl+"*"resumes false true true 0 bare PARTIAL") BE1OK=1 ;; *) BE1OK=0 ;; esac
+[ "$BE1OK" = 1 ] \
+    && ok "BARE-SESSION T7: a bare issue run on the SDK route records session_mode bare, prints the bare start line once, skips the plan with the bare reason, starts only the implement session and its same-session resumes (each with --resume) with --tools=Bash and the bare prompt (the prover and every other session have neither), sends the boundary and none of the dropped text, and seals a label" \
+    || { bad "BARE-SESSION T7 bare run gave: $BE1 (rc $RC)"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
+bare_e2e unset; BE2="$(be_facts)"
+case "$BE2" in "absent 0 false "*" none false true false "*" absent "*) BE2OK=1 ;; *) BE2OK=0 ;; esac
+[ "$BE2OK" = 1 ] && ok "BARE-SESSION T7: the same run with LOKI_SESSION unset has no session_mode, no Build line and no --tools=Bash session" || bad "BARE-SESSION T7 default run gave: $BE2 (rc $RC)"
 # --- PLAIN-FIRST (#701): an issue with its own acceptance list is implemented without a plan session, at any size. Pure cell, no model, no run.
 # Plant: stages/plan.ts ownListSkipsPlan returns false always (reads "ynnnn").
 PFU="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
@@ -1889,5 +2082,96 @@ console.log([rp.isPackagingSetupPy(g, "cli/setup.py"), rp.isPackagingSetupPy(g, 
 XSPY='false | true | false | .=python3 -m pip install -e .;legacy=python3 -m pip install -e .'
 [ "$ASPY" = "$XSPY" ] && ok "setup-py: a module that is only named setup.py makes no package and plans no install; a setup.py that imports setuptools still does" \
     || bad "setup-py gave: $ASPY (want: $XSPY)"
+
+# --- #751 seal-no-group: a run with --seal-existing never splits into group units ----------------------------------------------------------------
+# A github.com origin and a text task with a list used to send `loki start "<task>" --seal-existing p.patch` down the LOKI_SPEED group route
+# (supervisor.ts maybeRunGroup), whose units start implement sessions that write new code, so the patch under test was never what got sealed.
+# Offline: the unit launcher (LOKI_BACKLOG_LAUNCHER) and gh are stubs that only log. Plant: route.ts drop the sealExisting return, and supervisor.ts
+# pass no sealExisting; the launcher log fills and the receipt names no external exit.
+SNG="$T/seal-no-group"; make_repo "$SNG" 0; git -C "$SNG" remote add origin https://github.com/acme/calc.git
+mkdir -p "$T/sng-bin"; printf '#!/usr/bin/env bash\necho "launcher $*" >> "%s"\nexit 1\n' "$T/sng-launch.log" > "$T/sng-bin/launcher"; chmod +x "$T/sng-bin/launcher"
+mkdir -p "$T/sng-src"; cp "$SNG/calc.ts" "$T/sng-src/calc.ts"; git -C "$T/sng-src" init -q -b main; git -C "$T/sng-src" add calc.ts
+printf '\nexport function multiply(a: number, b: number): number {\n  return a * b;\n}\n' >> "$T/sng-src/calc.ts"; git -C "$T/sng-src" diff > "$T/sng.patch"
+SNG_TASK="Calc and paging fixes
+
+- add multiply(a, b) to calc.ts
+- make paginate in paginate.ts return an empty list for a negative page"
+OUT="$(cd "$SNG" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_SPEED -u LOKI_E10_SEAL_EXISTING_PATCH \
+    LOKI_E10_INVOKER=cli LOKI_E10_THIN_WRAP=0 LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$T/bin:$FIX/bin:$PATH" E2E_STUB_LOG="$T/sng-stub.log" E2E_STUB_MODE=done \
+    LOKI_BACKLOG_LAUNCHER="$T/sng-bin/launcher" LOKI_E10_NO_FETCH=1 LOKI_FRESH_BASE=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} \
+    bash "$ROOT/bin/loki" start "$SNG_TASK" --seal-existing "$T/sng.patch" --no-pr --max-cost 5 2>&1)"; RC=$?
+SNGR="$(find "$SNG/.loki/runs" -name receipt.json 2>/dev/null | head -1)"
+SNGX="$( [ -n "$SNGR" ] && python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print((r.get("implement") or {}).get("exit"))' "$SNGR" 2>/dev/null)"
+if [ ! -s "$T/sng-launch.log" ] && [ "$SNGX" = "external" ] && ! grep -q 'loki: group\|milestone 1/' <<< "$OUT"; then
+    ok "#751 seal-no-group: --seal-existing in a repo with a github.com origin and a listed task starts no group unit and seals the given patch (exit external)"
+else
+    bad "#751 seal-no-group: rc $RC, launcher calls $(wc -l < "$T/sng-launch.log" 2>/dev/null || echo 0), implement exit '${SNGX:-no receipt}'"; printf '%s\n' "$OUT" | tail -6 | sed 's/^/    | /'
+fi
+
+
+# --- #676 PRD milestones in a folder with no remote: each milestone its own local run, in order, on top of the one before -------------------------
+# `loki start prd.md` on a two-milestone PRD in a git folder with no remote used to run the whole PRD as one local run (route.ts NO_ORIGIN).
+# Now (run_group.ts runMilestonesLocal) milestone 1 runs, its VERIFIED work is fast-forwarded into the checkout, milestone 2 runs on top of it,
+# each run seals its own receipt, a plain summary names what is done and proven, and a rerun skips the proven milestones. A milestone that is
+# not VERIFIED stops the rest and nothing from it is merged. Plants: route.ts lacksOrigin branch back to `return fb(spec, NO_ORIGIN)` (one run,
+# no milestone runs); run_group.ts landMilestone return early (milestone 2 does not start on milestone 1); runMilestonesLocal never break (milestone 2
+# runs after a FAILED milestone 1).
+ms_prd() { # the PRD plus a forward-compatible test that exercises milestone_<n>() once it exists (as calc.test.ts does multiply), committed
+    printf '# Calc product\n\n## Milestone 1: Core\n\nAdd milestone_1() to calc.ts.\n\n## Milestone 2: Extras\n\nAdd milestone_2() to calc.ts.\n' > "$1/prd.md"
+    printf 'import { expect, test } from "bun:test";\nimport * as calc from "./calc";\nconst m = calc as unknown as { milestone_1: () => number; milestone_2: () => number };\ntest("milestones", () => {\n  expect(calc.add(1, 1)).toBe(2);\n  if ("milestone_1" in calc) expect(m.milestone_1()).toBe(1);\n  if ("milestone_2" in calc) expect(m.milestone_2()).toBe(2);\n});\n' > "$1/ms.test.ts"
+    git -C "$1" add prd.md ms.test.ts && git -C "$1" commit -q -m prd
+}
+ms_run() { # ms_run <repo> <log> <extra env...>: `loki start prd.md` on the milestone stub in a folder with no remote; sets OUT and RC
+    local repo="$1" log="$2"; shift 2
+    OUT="$(cd "$repo" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_SPEED -u LOKI_MILESTONE \
+        LOKI_E10_INVOKER=cli LOKI_E10_THIN_WRAP=0 LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$T/bin:$FIX/bin:$PATH" E2E_STUB_LOG="$log" E2E_STUB_PROMPT_LOG="$log.prompt" \
+        E2E_STUB_MODE=milestone LOKI_E10_NO_FETCH=1 LOKI_FRESH_BASE=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" "$@" ${TO[@]+"${TO[@]}"} \
+        bash "$ROOT/bin/loki" start prd.md --max-cost 5 2>&1)"; RC=$?
+}
+ms_receipts() { # one line per receipt, oldest run first: run_id verdict base_sha head_sha
+    python3 -I - "$1" <<'MSPY'
+import json, os, sys
+runs = os.path.join(sys.argv[1], ".loki", "runs"); rows = []
+for d in sorted(os.listdir(runs)) if os.path.isdir(runs) else []:
+    p = os.path.join(runs, d, "receipt.json")
+    if os.path.isfile(p):
+        r = json.load(open(p)); rows.append(" ".join(str(x) for x in (d, r.get("verdict"), r.get("base_sha"), r.get("head_sha"))))
+print("\n".join(rows))
+MSPY
+}
+MS="$T/ms-ok"; make_repo "$MS" 0; ms_prd "$MS"; MSBASE="$(git -C "$MS" rev-parse HEAD)"
+ms_run "$MS" "$T/ms-ok.log"
+MSR="$(ms_receipts "$MS")"; MSN="$(printf '%s\n' "$MSR" | grep -c . )"
+MS1="$(printf '%s\n' "$MSR" | sed -n 1p)"; MS2="$(printf '%s\n' "$MSR" | sed -n 2p)"
+read -r _ MS1V MS1B MS1H <<< "$MS1"; read -r _ MS2V MS2B MS2H <<< "$MS2"
+MSHEAD="$(git -C "$MS" rev-parse HEAD)"; MSP="$(cat "$T/ms-ok.log.prompt.implement"* 2>/dev/null)" # the implement prompts the stub saw
+if [ "$RC" = 0 ] && [ "$MSN" = 2 ] && [ "$MS1V" = VERIFIED ] && [ "$MS2V" = VERIFIED ] && [ "$MS1B" = "$MSBASE" ] && [ "$MS2B" = "$MS1H" ] && [ "$MSHEAD" = "$MS2H" ] \
+    && grep -q 'export function milestone_1(' "$MS/calc.ts" && grep -q 'export function milestone_2(' "$MS/calc.ts" \
+    && [ "$(git -C "$MS" symbolic-ref --short HEAD)" = main ] && grep -q '^PRD milestones: all 2 done and proven\.$' <<< "$OUT" \
+    && grep -q '^  1\. Core: VERIFIED, receipt \.loki/runs/e10-.*/receipt\.json$' <<< "$OUT" && grep -q '^  2\. Extras: VERIFIED, receipt ' <<< "$OUT" \
+    && grep -q '^Milestone 2 of 2: Extras' <<< "$MSP" && grep -q 'already built and committed in this folder.*1\. Core' <<< "$MSP"; then
+    ok "#676 milestones, no remote: two runs in order, each VERIFIED with its own receipt, milestone 2 based on milestone 1's sealed head, both in the checkout on main, plain summary"
+else
+    bad "#676 milestones, no remote: rc $RC, $MSN receipts, m1 '$MS1V' base ok $([ "$MS1B" = "$MSBASE" ] && echo y || echo n), m2 '$MS2V' on m1 $([ -n "$MS1H" ] && [ "$MS2B" = "$MS1H" ] && echo y || echo n), head ok $([ -n "$MS2H" ] && [ "$MSHEAD" = "$MS2H" ] && echo y || echo n)"; printf '%s\n' "$OUT" | grep -E 'milestone|Milestone|PRD|Outcome' | tail -12 | sed 's/^/    | /'
+fi
+# A rerun of the same PRD starts no new run: both milestones are recorded VERIFIED and their commits are in the checkout.
+ms_run "$MS" "$T/ms-again.log"
+if [ "$RC" = 0 ] && [ "$(ms_receipts "$MS" | grep -c .)" = 2 ] && [ ! -s "$T/ms-again.log" ] && grep -q 'milestone 1/2: Core: already done and proven' <<< "$OUT" && grep -q '^PRD milestones: all 2 done and proven\.$' <<< "$OUT"; then
+    ok "#676 milestones resume: a rerun of the same PRD skips both proven milestones and starts no session"
+else
+    bad "#676 milestones resume: rc $RC, receipts $(ms_receipts "$MS" | grep -c .), sessions $(wc -l < "$T/ms-again.log" 2>/dev/null || echo 0)"; printf '%s\n' "$OUT" | tail -6 | sed 's/^/    | /'
+fi
+# Milestone 1 is not VERIFIED (it also breaks add(), so calc.test.ts fails): the run stops there, milestone 2 never starts, nothing is merged.
+MSF="$T/ms-stop"; make_repo "$MSF" 0; ms_prd "$MSF"; MSFBASE="$(git -C "$MSF" rev-parse HEAD)"
+ms_run "$MSF" "$T/ms-stop.log" E2E_STUB_MILESTONE_BREAK=1
+MSFR="$(ms_receipts "$MSF")"; MSFP="$(cat "$T/ms-stop.log.prompt.implement"* 2>/dev/null)"; read -r _ MSF1V _ <<< "$(printf '%s\n' "$MSFR" | sed -n 1p)"
+if [ "$RC" != 0 ] && [ "$(printf '%s\n' "$MSFR" | grep -c .)" = 1 ] && [ -n "$MSF1V" ] && [ "$MSF1V" != VERIFIED ] && [ "$(git -C "$MSF" rev-parse HEAD)" = "$MSFBASE" ] \
+    && ! grep -q 'export function milestone_1(' "$MSF/calc.ts" && grep -q '^Milestone 1 of 2: Core' <<< "$MSFP" && ! grep -q '^Milestone 2 of 2' <<< "$MSFP" \
+    && grep -q '^PRD milestones: 0 of 2 done and proven\.$' <<< "$OUT" && grep -q "^  1\. Core: $MSF1V, receipt " <<< "$OUT" && grep -q '^  2\. Extras: not started$' <<< "$OUT" \
+    && grep -q '^Stopped at milestone 1; .*Rerun the same loki start to resume from milestone 1\.$' <<< "$OUT"; then
+    ok "#676 milestones stop: milestone 1 $MSF1V (exit $RC) stops the run with its own receipt; milestone 2 never starts and nothing is merged"
+else
+    bad "#676 milestones stop: rc $RC, receipts '$MSFR', head moved $([ "$(git -C "$MSF" rev-parse HEAD)" = "$MSFBASE" ] && echo n || echo y)"; printf '%s\n' "$OUT" | grep -E 'milestone|Milestone|PRD|Stopped|Outcome' | tail -10 | sed 's/^/    | /'
+fi
 
 finish

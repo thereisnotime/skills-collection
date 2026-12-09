@@ -55,6 +55,7 @@ Bun-native commands:
   estimate [--json]      Cost estimate for a run (the same estimate 'loki start' prints)
   kpis [--json]          KPI snapshot (alias of: report kpis)
   report kpis            Canonical KPI snapshot report
+  improve [why <run>]    Why runs fail: ranked causes, one run step by step, the counted loop, marks, export
   trust <subcmd>         Trust trajectory derived from proof-of-run history
   crash <subcmd>         Inspect or submit scrubbed local crash reports
   contract <spec.md>     Print the spec delivery contract and write .loki/contract.json
@@ -205,7 +206,9 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       // Complements `kpis` (single-run snapshot); does not duplicate it. The
       // bin/loki shim allowlist includes "trust" so this is the live Bun route;
       // bash cmd_trust is the no-bun fallback.
-      const { runTrust } = await import("./commands/trust.ts");
+      // D3: LOKI_OUTCOMES_SOURCE=control adds the Control Plane accuracy ledger; unset, the call below is the only one made
+      const { runTrust, runTrustControl, outcomesFromControl } = await import("./commands/trust.ts");
+      if (outcomesFromControl()) return runTrustControl(rest);
       return runTrust(rest);
     }
 
@@ -246,6 +249,12 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       // or LOKI route once the shim is updated.
       const { runCrash } = await import("./commands/crash.ts");
       return runCrash(rest);
+    }
+
+    case "improve": {
+      // loki improve: why runs fail (blame per run, causes across runs, a counted loop, marks, export). Read and advise only.
+      const { runImprove } = await import("./commands/improve.ts");
+      return runImprove(rest);
     }
 
     case "wiki": {
@@ -322,6 +331,10 @@ async function dispatch(argv: readonly string[]): Promise<number> {
           "                  (jira:PROJ, linear:TEAM) as JSON. Driven by loki backlog.",
           "  role-preview    Check the per-role models and print one line per role",
           "                  (exit 2 on a bad value). Driven by the issue dry-run.",
+          "  delivery-record Put an executed deploy on its Change (deploy.recorded).",
+          "                  Driven by loki deploy --execute when delivery.json is set.",
+          "  delivery-status The deploys of a Change or pull request. Driven by",
+          "                  loki deploy status when delivery.json is set.",
           "",
           "Phase 1 (RARV-C closure) env vars:",
           "  LOKI_INJECT_FINDINGS=1   Persist structured reviewer findings to",
@@ -420,6 +433,16 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         const { runTrackerListCli } = await import("./features/tracker_intake.ts");
         return runTrackerListCli(rest.slice(1));
       }
+      if (subcmd === "delivery-record") {
+        // C2: `loki deploy --execute` (autonomy/loki _deploy_record_change) after its signed record; exit 0 whatever happens
+        const { recordPerformedDeploy } = await import("./integrations/delivery.ts");
+        if (rest[1]) await recordPerformedDeploy(process.env.LOKI_E10_REPO_DIR ?? process.cwd(), rest[1]);
+        return 0;
+      }
+      if (subcmd === "delivery-status") {
+        const { runDeliveryStatus } = await import("./integrations/delivery.ts");
+        return runDeliveryStatus(rest.slice(1));
+      }
       process.stderr.write(`Unknown internal subcommand: ${subcmd}\n`);
       process.stderr.write(`Run 'loki internal --help' for the supported list.\n`);
       return 2;
@@ -439,6 +462,11 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     case "queue": {
       const { runQueue } = await import("./commands/queue.ts");
       return runQueue(rest);
+    }
+
+    case "outbox": { // A3: inspect and drain the outbound spool
+      const { runOutbox } = await import("./commands/outbox.ts");
+      return runOutbox(rest);
     }
 
     case "issues": {
@@ -482,6 +510,12 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     default:
+      // D3: `loki outcomes` is a bash command; autonomy/loki cmd_outcomes hands it here only with LOKI_OUTCOMES_SOURCE=control. Unset, it is
+      // an unknown command here, as before.
+      if (cmd === "outcomes" && process.env.LOKI_OUTCOMES_SOURCE === "control") {
+        const { runOutcomesControl } = await import("./commands/trust.ts");
+        return runOutcomesControl(rest);
+      }
       // Unknown command: print help and exit 2. Bash-owned commands are
       // routed by name in bin/loki and never reach this dispatcher.
       process.stderr.write(`Unknown command: ${cmd}\n`);

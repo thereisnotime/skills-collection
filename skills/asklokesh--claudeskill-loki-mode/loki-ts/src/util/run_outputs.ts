@@ -10,9 +10,9 @@ import { clipWords, stderrIsTty } from "./term_width.ts";
 import { execFile, spawnSync } from "node:child_process";
 import { SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { conflictReasonOf, fold, partialCost, readEvents, type Folded } from "../engine10/events.ts";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
+import { conflictReasonOf, fold, partialCost, readEvents, recordChangeEvent, type Folded } from "../engine10/events.ts";
 import { cacheSavings } from "../runner/budget.ts";
 import { renderProofCard } from "./receipt_surface.ts";
 import { answerMark, answeredTask, blockedCompletion, effectiveEvents, pendingDecide } from "./conflict_resume.ts";
@@ -111,6 +111,11 @@ function readText(path: string): string | null {
   try { return existsSync(path) ? readFileSync(path, "utf8") : null; } catch { return null; }
 }
 /** Rebuilds stage outputs for a finished run. Never throws; an absent source stays absent so the producer prints "not recorded". */
+/** BASE-SYNC (#762): the base the worker measured from when implement undid a merge with the target (implement.base_merge.base_sha), else null. */
+export function runBaseOverride(events: readonly EventEnvelope[]): string | null {
+  const b = (events.findLast((e) => e.type === "stage.completed" && e.stage === "implement")?.data["base_merge"] as { state?: unknown; base_sha?: unknown } | undefined);
+  return b && b.state === "aborted" && typeof b.base_sha === "string" && /^[0-9a-f]{40}$/.test(b.base_sha) ? b.base_sha : null;
+}
 export function loadRunOutputs(runDir: string, events: readonly EventEnvelope[]): StageOutputs {
   const out = outputsFromEvents(events);
   // the commit stage reverts unrelated edits (scope_notes "unrelated edit reverted: PATH"); they are not part of the change
@@ -118,6 +123,7 @@ export function loadRunOutputs(runDir: string, events: readonly EventEnvelope[])
   const verify = out["verify"];
   if (verify && Array.isArray(verify["changed_files"]) && reverted.size > 0) out["verify"] = { ...verify, changed_files: (verify["changed_files"] as unknown[]).filter((f) => !reverted.has(String(f))) };
   const intake = { ...(out["intake"] ?? {}) };
+  const ab = runBaseOverride(events); if (ab) intake["base_sha"] = ab; // BASE-SYNC (#762): a merge undone after the session measures from the draft's own base again, as the worker did
   if (typeof intake["task"] !== "string" || !(intake["task"] as string).trim()) {
     const raw = readText(join(runDir, "issue.json"));
     if (raw) {
@@ -391,12 +397,12 @@ export async function resumeFlag(runId: string | undefined, noPr = false, deps: 
   const env: NodeJS.ProcessEnv = { ...process.env, ...(capS !== undefined ? { LOKI_E10_CAP_S: String(Math.floor(capS)) } : {}), ...(pc.usd > 0 ? { LOKI_E10_SPENT_USD: String(pc.usd) } : {}), ...(Number(st["max_cost_usd"]) >= 0 && st["max_cost_usd"] !== undefined ? { LOKI_E10_MAX_COST_USD: String(st["max_cost_usd"]) } : {}) };
   const runDir = join(repoDir, ".loki", "runs", it.runId), eventsPath = join(repoDir, eventsRelPath(it.runId));
   const pr = noPr ? undefined : async ({ pushEnv, verdict, notProven }: { pushEnv: { _LOKI_PINNED_ORIGIN: string }; verdict: Verdict; notProven: string[] }) => {
-    const gate = prGate(repoDir);
-    if ("deny" in gate) return { url: null, draft: false, existing: null, notProven: [gate.deny] };
+    const gate = prGate(repoDir, it.runId), policy = gate.policy ? { policy: gate.policy } : {};
+    if ("deny" in gate) return { url: null, draft: false, existing: null, notProven: [gate.deny], ...policy };
     const evs = readEvents(eventsPath), sealed: Record<string, unknown> = { ...((evs.findLast((e) => e.type === "receipt.sealed")?.data ?? {}) as Record<string, unknown>), not_proven: "note" in gate && gate.note ? [...notProven, gate.note] : notProven }, base = evs.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data["base_sha"];
     const r = await (await import("../engine10/stages/pr.ts")).runPr({ runId: it.runId, repoDir, runDir, branch: br, pinnedOrigin: pushEnv._LOKI_PINNED_ORIGIN, provider, model, baseSha: typeof base === "string" ? base : "", outputs: () => ({ ...loadRunOutputs(runDir, evs), seal: { ...sealed, verdict, receipt_path: sealed["path"] } }), capHit: () => evs.some((e) => e.type === "cap.hit"), draft: gate.draft, emit: () => {} } as never, new AbortController().signal);
     const d = r.data as { pr_url?: string; draft?: boolean; existing?: boolean | null; not_proven?: string[] };
-    return r.status !== "completed" ? { url: null, draft: false, existing: null, notProven: [`PR not opened: ${r.reason}`] } : { url: d.pr_url ?? null, draft: d.draft === true, existing: d.existing ?? null, notProven: d.not_proven };
+    return r.status !== "completed" ? { url: null, draft: false, existing: null, notProven: [`PR not opened: ${r.reason}`], ...policy } : { url: d.pr_url ?? null, draft: d.draft === true, existing: d.existing ?? null, notProven: d.not_proven, ...policy };
   };
   const supervise = deps.supervise ?? (async (o) => (await import("../engine10/supervisor.ts")).runSupervisor(o));
   const { exitCodeOf } = await import("../engine10/output.ts");
@@ -462,12 +468,13 @@ export async function resumePublish(repoDir: string, it: Interrupted, deps: Resu
   const origin = readOriginUrl(repoDir);
   if (!origin) { out("resume: no origin remote; nothing to publish\n"); return 2; }
   const { SupervisorLog } = await import("../engine10/supervisor.ts");
-  const gate = prGate(repoDir); // same policy egress as the supervisor pr callback: resume must not bypass autonomy
+  const gate = prGate(repoDir, it.runId); // same policy egress as the supervisor pr callback: resume must not bypass autonomy
   if ("deny" in gate) { out(`resume: ${gate.deny}\n`); return 5; }
   const headProblem = branchHeadProblem(repoDir, it.runId, facts.receipt); // a commit added to the run branch after the seal is not what the receipt vouches for
   if (headProblem) { out(`resume: refused: ${headProblem}\n`); return 5; }
   const log = new SupervisorLog(join(repoDir, eventsRelPath(it.runId)), it.runId);
   log.append("run.resumed", null, { phase: "publish", receipt_reused: true, receipt_sha256: sealedData["receipt_sha256"] ?? null });
+  if (gate.policy) recordChangeEvent(log, "policy.decided", gate.policy as never, "pr"); // never throws; a deny returned above, before the log is reopened, so it is not recorded here
   const notProven = [...(Array.isArray(sealedData["not_proven"]) ? (sealedData["not_proven"] as string[]) : []), "publish phase resumed after an interruption", ...("note" in gate && gate.note ? [gate.note] : [])];
   const runPr = deps.runPr ?? (async (c, s) => (await import("../engine10/stages/pr.ts")).runPr(c as never, s));
   const allEvents = readEvents(log.path), events = allEvents.slice(0, facts.trusted); // outputs() sees only events up to the signed checkpoint; anything after it is unauthenticated
@@ -626,10 +633,31 @@ export function unmergedLokiWorkNote(events: EventEnvelope[]): string | null {
 }
 
 // Moved from engine10/supervisor.ts (core line budget); supervisor re-exports both.
-/** The policies file policyGate reads (first of repo .loki, then the data dir; json before yaml), or null when there is none. */
+/** The directory whose .loki holds the policy for repoDir, as src/policies/engine.js policyRoot reads it (review A2 item 3: .loki is gitignored, so a run in a
+ *  linked worktree saw no policies file and opened its PR ungoverned). Only a linked worktree is redirected, to the same relative path in the main worktree. */
+export function policyRootDir(repoDir: string): string {
+  const git = (args: string[]): string | null => { const r = spawnSync("git", ["-C", repoDir, ...args], { encoding: "utf8", timeout: 5000 }); return r.status === 0 ? r.stdout.replace(/\n$/, "") : null; };
+  const one = (x: string | null): string | null => (x && !x.includes("\n") && x.startsWith("/") ? x : null);
+  const real = (x: string): string => { try { return realpathSync(x); } catch { return resolve(x); } };
+  let gdir = one(git(["rev-parse", "--path-format=absolute", "--git-dir"]));
+  let common = gdir ? one(git(["rev-parse", "--path-format=absolute", "--git-common-dir"])) : null;
+  if (!gdir || !common) {
+    const gd = git(["rev-parse", "--git-dir"]);
+    if (!gd || gd.includes("\n")) return repoDir;
+    gdir = resolve(repoDir, gd);
+    let rel: string | null = null; try { rel = readFileSync(join(gdir, "commondir"), "utf8").trim(); } catch { rel = null; }
+    common = rel ? resolve(gdir, rel) : gdir;
+  }
+  if (real(gdir) === real(common) || basename(common) !== ".git") return repoDir;
+  const top = one(git(["rev-parse", "--show-toplevel"]));
+  if (!top) return repoDir;
+  const rel = relative(real(top), real(repoDir));
+  return join(resolve(common, ".."), rel.startsWith("..") ? "" : rel);
+}
+/** The policies file policyGate reads (first of the main checkout's .loki, then the data dir; json before yaml), or null when there is none. */
 export function policyFile(repoDir: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const dataDir = env.LOKI_DATA_DIR || join(env.HOME ?? "", ".loki");
-  for (const d of [join(repoDir, ".loki"), dataDir]) for (const f of ["policies.json", "policies.yaml"]) if (existsSync(join(d, f))) return join(d, f);
+  for (const d of [join(repoDir, ".loki"), join(policyRootDir(repoDir), ".loki"), dataDir]) for (const f of ["policies.json", "policies.yaml"]) if (existsSync(join(d, f))) return join(d, f); // a file in a linked worktree itself is found so the engine refuses it
   return null;
 }
 /** run.started intent record: who asked (LOKI_ACTOR, else the repo user.name), under which policy (sha256 of the policies file, null when none) and,
@@ -642,7 +670,7 @@ export function runIntent(repoDir: string, env: NodeJS.ProcessEnv = process.env)
   if (pf) { try { policy = createHash("sha256").update(readFileSync(pf)).digest("hex"); } catch { /* unreadable: leave null */ } }
   const parent = /^[A-Za-z0-9._-]{1,128}$/.test(env.LOKI_PARENT_RUN ?? "") ? env.LOKI_PARENT_RUN! : null;
   const ans = /^[0-9a-f]{64}$/.test(env.LOKI_ANSWER_SHA ?? "") ? env.LOKI_ANSWER_SHA! : null;
-  return { actor: actor ? redactSecrets(actor).slice(0, 200) : null, policy_revision: policy, parent_run: parent, answered_run: parent, answer_sha256: parent ? ans : null };
+  return { actor: actor ? redactSecrets(actor).slice(0, 200) : null, policy_revision: policy, parent_run: parent, answered_run: parent, answer_sha256: parent ? ans : null, ...(env.LOKI_E10_BUDGET_UNMETERED === "1" ? { budget: "unmetered" } : {}) }; // B3: only budget_cap.ts budgetStart sets it (LOKI_BUDGET_OFFLINE=1)
 }
 export const STATUS_MARKER = "<!-- loki-status -->";
 const plain = (t: string): string => t.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/[<>`@]/g, " ").slice(0, 500); // a reason can echo worker text: no markup, no mentions
@@ -684,23 +712,34 @@ export function issueStatusProjector(o: { pushSh: string; env: NodeJS.ProcessEnv
   };
   return (x = {}) => { const r = chain.then(() => once(x), () => once(x)); chain = r.catch(() => null); return r.catch(() => null); };
 }
-export type PolicyGate = { decision: "allow" | "deny" | "approval"; reason: string };
-/** Autonomy/policy gate before an engine10 action (pr). No policy file: allow, byte-identical to before. File present and node or check.js missing: deny (fail-closed, mirrors run.sh check_policy). Exit 0 allow, 2 approval, anything else deny. */
-export function policyGate(repoDir: string, action: string, env: NodeJS.ProcessEnv = process.env, checkJs: string = resolve(import.meta.dir, "../../../src/policies/check.js"), timeoutMs: number = 30000): PolicyGate {
+/** src/policies/engine.js decide(): the record a caller emits as policy.decided (rule and scope null when nothing named the action decided). */
+export type PolicyDecision = { id: string; action: string | null; scope?: Record<string, unknown>; rule: string | null; decision: "allow" | "require_approval" | "deny"; reason?: string; inputs: Record<string, unknown>; policy_revision: string | null; named: boolean; approval?: { id: string; by: string; at?: string; source?: "github_review"; head?: string }; approval_source?: "github_review"; approval_ignored?: string[] }; // lane A1 PolicyDecidedData plus id, rule, named, approval
+export type PolicyGate = { decision: "allow" | "deny" | "approval"; reason: string; record?: PolicyDecision };
+/** check.js stdout `record`, kept only when it has the decision shape (an older or broken check.js gives none). */
+function decisionRecord(x: unknown): PolicyDecision | undefined {
+  const r = x as Partial<PolicyDecision> | null;
+  return r && typeof r === "object" && typeof r.id === "string" && /^[0-9a-f]{64}$/.test(r.id) && typeof r.action === "string" && r.action !== "" && (r.decision === "allow" || r.decision === "deny" || r.decision === "require_approval") ? r as PolicyDecision : undefined;
+}
+/** Autonomy/policy gate before an engine10 action (pr). No policy file: allow, byte-identical to before. File present and node or check.js missing: deny (fail-closed, mirrors run.sh check_policy). Exit 0 allow, 2 approval, anything else deny.
+ *  `subject` (the run id for pr) binds a recorded approval to this one decision; `record` is the decision record when a policy file was evaluated. */
+export function policyGate(repoDir: string, action: string, env: NodeJS.ProcessEnv = process.env, checkJs: string = join(REPO_ROOT, "src/policies/check.js"), timeoutMs: number = 30000, subject?: string): PolicyGate { // REPO_ROOT, not import.meta.dir: from the bundle (loki-ts/dist) "../../../src" left the repo and every run with a policies file read check.js as missing
   if (policyFile(repoDir, env) === null) return { decision: "allow", reason: "no policy file" };
   if (env.LOKI_POLICY_REQUIRE_NODE === "0" && spawnSync("node", ["--version"], { env: { PATH: env.PATH }, encoding: "utf8" }).status !== 0) return { decision: "allow", reason: "policy NOT evaluated: node unavailable, enforcement skipped (LOKI_POLICY_REQUIRE_NODE=0)" };
   if (!existsSync(checkJs)) return { decision: "deny", reason: "policy file present but check.js is missing (fail-closed)" };
-  const scoped: NodeJS.ProcessEnv = { PATH: env.PATH, HOME: env.HOME, LOKI_PROJECT_DIR: repoDir, ...(env.LOKI_DATA_DIR ? { LOKI_DATA_DIR: env.LOKI_DATA_DIR } : {}) };
-  const r = spawnSync("node", [checkJs, "pre_deployment", JSON.stringify({ action })], { env: scoped, encoding: "utf8", timeout: timeoutMs });
+  const scoped: NodeJS.ProcessEnv = { PATH: env.PATH, HOME: env.HOME, LOKI_PROJECT_DIR: repoDir, ...(env.LOKI_DATA_DIR ? { LOKI_DATA_DIR: env.LOKI_DATA_DIR } : {}),
+    ...(env.LOKI_RECEIPT_SIGNING_KEY_FILE ? { LOKI_RECEIPT_SIGNING_KEY_FILE: env.LOKI_RECEIPT_SIGNING_KEY_FILE } : {}), ...(env.LOKI_RECEIPT_SIGNING_KEY ? { LOKI_RECEIPT_SIGNING_KEY: env.LOKI_RECEIPT_SIGNING_KEY } : {}) }; // the receipt key verifies a signed approval
+  const r = spawnSync("node", [checkJs, "pre_deployment", JSON.stringify(subject ? { action, subject } : { action })], { env: scoped, encoding: "utf8", timeout: timeoutMs });
   if (r.error) return (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? { decision: "deny", reason: `policy check timed out after ${timeoutMs}ms: cannot evaluate policy (fail-closed)` } : { decision: "deny", reason: `policy file present but node is unavailable: cannot evaluate policy (fail-closed)` };
-  let why = ""; try { why = String((JSON.parse(r.stdout || "{}") as { reason?: string }).reason ?? ""); } catch { /* keep empty */ }
-  return r.status === 0 ? { decision: "allow", reason: why } : r.status === 2 ? { decision: "approval", reason: why } : { decision: "deny", reason: why || "policy check failed (fail-closed)" };
+  let why = "", record: PolicyDecision | undefined; try { const j = JSON.parse(r.stdout || "{}") as { reason?: string; record?: unknown }; why = String(j.reason ?? ""); record = decisionRecord(j.record); } catch { /* keep empty */ }
+  const gate: PolicyGate = r.status === 0 ? { decision: "allow", reason: why } : r.status === 2 ? { decision: "approval", reason: why } : { decision: "deny", reason: why || "policy check failed (fail-closed)" };
+  return record ? { ...gate, record } : gate;
 }
-/** One PR-egress decision shared by the supervisor pr callback and resumePublish: deny = no PR plus a not-proven line; approval = draft via ctx.draft (never process.env). */
-export function prGate(repoDir: string): { deny: string } | { draft: boolean; note?: string } {
-  const gate = policyGate(repoDir, "pr");
-  if (gate.decision === "deny") return { deny: `PR not opened: policy denied (${gate.reason})` };
-  return gate.decision === "allow" && gate.reason.startsWith("policy NOT evaluated") ? { draft: false, note: gate.reason } : { draft: gate.decision === "approval" };
+/** One PR-egress decision shared by the supervisor pr callback and resumePublish: deny = no PR plus a not-proven line; approval = draft via ctx.draft (never process.env).
+ *  `policy` is the decision record to emit as policy.decided (absent with no policy file). Evaluating has no side effect, so a resumability probe may call it too. */
+export function prGate(repoDir: string, runId?: string): ({ deny: string } | { draft: boolean; note?: string }) & { policy?: PolicyDecision } {
+  const gate = policyGate(repoDir, "pr", process.env, undefined, undefined, runId), policy = gate.record ? { policy: gate.record } : {};
+  if (gate.decision === "deny") return { deny: `PR not opened: policy denied (${gate.reason})`, ...policy };
+  return gate.decision === "allow" && gate.reason.startsWith("policy NOT evaluated") ? { draft: false, note: gate.reason, ...policy } : { draft: gate.decision === "approval", ...policy };
 }
 /** MASS-2: a stacked slice's PR targets its parent slice's run branch (LOKI_PR_BASE, set by `loki issues run`).
  *  undefined = no stacking (the default branch); null = set but not a safe branch name, so the stage fails closed. */

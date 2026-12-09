@@ -56,7 +56,7 @@ with nowhere to look them up.
 | `LOKI_E10_HANDBACK_ALL` | off | Set to `1` to hand every reviewer finding of a flag review to the fix turn (the 11.192.0 behavior). By default only DEFECT, UNMET and untagged findings are handed back; LIMIT and INFO are disclosed in the receipt. `LOKI_E10_REVIEW_KINDS=0` has the same effect. |
 | `LOKI_E10_UNRUNNABLE_CHECK` | on | Set to `0` to turn it off. A check that could not run on the base commit or on the change, with the same start failure on both sides, does not hold the label when the change has its own fail-before, pass-after proof, no changed file is in the check's package or named in its output, and nothing else holds the label. The receipt lists it under `could_not_run`; the check keeps its failed result. |
 | `LOKI_E10_PROVE_REPAIR` | `1` | The prove stage sends asks its scripts did not prove back to the implement session, two rounds at most, and reruns the scripts. `0` keeps the first result. |
-| `LOKI_RERUN_GUARD` | `1` | Before any model call, `loki start owner/repo#N` stops when an open Loki pull request from the same owner already covers the issue, and prints its URL. It never closes, edits or comments on that pull request. If the open pull requests cannot be listed it stops too. Skipped with `--no-pr` and when the origin is not on GitHub (a local mirror). `0` starts the run anyway. |
+| `LOKI_RERUN_GUARD` | `1` | Before any model call, `loki start owner/repo#N` checks for an open Loki pull request from the same owner that already covers the issue. If it is a draft with open holds (read from the local receipt of the run that opened it, else from the held lines of its body), the run continues it: it builds on that branch, takes the holds as its task, and updates the same pull request, which stays a draft until a run proves it. `--fresh` starts over from the base instead, and the new pull request names the one it replaces. Any other open Loki pull request stops the run with its URL and both choices. It never closes or comments on that pull request. If the open pull requests cannot be listed it stops too. Skipped with `--no-pr` and when the origin is not on GitHub (a local mirror). `0` starts the run anyway. |
 | `LOKI_ISSUE_WHOLE_FIRST` | unset (on for Sonnet and stronger models, off on Haiku) | `loki start owner/repo#N` (and the runs `loki backlog` and `loki issues run` start) runs the issue as one whole-issue run and never splits it up front, whatever its size, on Sonnet and stronger models. A run that implements on Haiku (`--session-model haiku` or `small`, `--haiku`, a Haiku model override) keeps the up-front split of a large issue. `1` forces the whole-issue run on any model; `0` restores the split everywhere. Sizing, the plan and the checks are unchanged. |
 | `LOKI_EPIC_PARALLEL` | provider slots, at most 4 (claude 4, opencode 1) | How many slices of a split issue (`loki start owner/repo#N` on a large issue under `LOKI_ISSUE_WHOLE_FIRST=0`) run at once. Slices with no dependency run at the same time, each in its own worktree; a slice that depends on another waits for it and starts on its branch. `1` runs them one at a time. A failing or spec-conflicting slice skips only the slices that depend on it. Slices share one `--max-cost` cap, which can be passed by up to (slices in flight - 1) session costs because each running session sees the cap at its next cost event. |
 | `LOKI_SPLIT_ONE_PR` | `1` | A split issue ends in ONE pull request for the issue, not one per slice. Each slice still runs and verifies on its own branch; at the end Loki builds `loki/<issue>-combined` from the issue's base, one commit per slice (`<slice id>: <slice title>`) in dependency order, reruns every slice's sealed tests plus the tests the combined change impacts, seals one combined receipt that lists each slice's verdict (the combined verdict is the weakest slice's, lowered by anything the combined tree breaks), and opens one PR with a section per slice. A merge conflict between slices gets one resolve session; if it still conflicts, that slice (and the slices stacked on it) opens its own PR and the `Combined:` line says why. When the push is refused as a non-fast-forward because the origin already holds `loki/<issue>-combined` from an earlier run of the issue, the rerun publishes on `loki/<issue>-combined-<run id>` (never a forced push), and its PR body links the earlier open combined PRs for you to close; Loki never closes, edits or deletes them. Any other push failure is not retried and the `Combined:` line gives its reason. `0` opens one PR per slice, as before. |
@@ -74,6 +74,8 @@ interact and why hitting one is a failure rather than a success.
 |---|---|---|
 | `LOKI_PROVIDER` | `claude` | `claude` or `opencode`. `codex`, `cline`, `aider` and `gemini` were removed and exit 2 with a migration line. |
 | `LOKI_SESSION_MODEL` | `medium` | The capability tier for the run: `small`, `medium`, or `high`. See below. |
+| `LOKI_SESSION` | `full` | How the build (implement) session is set up: `full`, `bare` or `auto`; also `loki start --session`. See "Build session" below. |
+| `LOKI_SESSION_METER` | on | `0` turns off the one-line turn meter a bare build session sees after a command. |
 | `LOKI_DETACH_SETTLE_S` | `3` | Seconds `--detach` waits to see the run survive before it reports "Detached". An engine exit inside the window is reported with the log tail and the engine's exit code. |
 | `LOKI_DETACH_CAFFEINATE` | `1` | On macOS, `--detach` holds `caffeinate -i` for the run (blocks idle sleep, not a closed lid). `0` turns it off. |
 | `LOKI_DETACHED` | unset | Set to `1` on a detached run. Informational. |
@@ -180,6 +182,65 @@ model sees a countdown across the whole loop and wraps up instead of running out
 It is advisory only; `LOKI_BUDGET_LIMIT` is the enforcing cap. Unset, zero or a
 non-integer sends nothing.
 
+### Build session (`LOKI_SESSION`, `loki start --session`)
+
+`full` (the default) runs the build session as Claude Code ships: its own system
+prompt and every tool. `bare` runs it with one tool (Bash), a short fixed system
+prompt that describes the loop and what happens after the session, and a shorter
+brief: the task, the issue preflight facts, the lines the change is judged on and
+how they are judged, the boundaries that apply on the machine and the finish line,
+without Loki's coaching, repository map, retrieved project passages or plan.
+Loki's checks after the build session (tests, the proof, the review, the label and
+the receipt) run the same code in both modes; what they are given can differ, as the
+plan bullet below says. `auto` picks `bare` when the implement model is
+in the top class of `providers/model_catalog.json` for the claude provider (the
+tier of `latest_planning` or a tier ranked above it) and `full` for any other model,
+including one the catalog does not list. A new model needs a catalog line, not a
+code change.
+
+The setting is off (`full`) by default and has not been measured on a real set.
+
+- Scope: the claude provider on the Agent SDK route, the build session of an
+  issue run (a GitHub issue, or a text task on the work road) and its follow-up
+  turns on the same session, including the prove stage's repair round. Every other
+  stage and provider is unchanged. `LOKI_E10_INVOKER=cli`, `LOKI_LEGACY_BASH`,
+  another provider, `--seal-existing` or a run that is not on the issue road runs
+  `full`, and the start line says why.
+- Refused together: `bare` exits 2, naming both, before any session starts when one
+  of these is also set (a switch that depends on the implement model, such as
+  `LOKI_E10_ATTEMPTS_EARLY` on Haiku, is checked after the issue is read); `auto`
+  then runs `full`. `LOKI_E10_PLAN=always`,
+  `LOKI_ROUTER` on or `auto` (also `--haiku`), `LOKI_E10_FIX_RESUME=1`, extra
+  attempts (`LOKI_E10_ATTEMPTS`, `LOKI_E10_ATTEMPTS_EARLY` on Haiku,
+  `LOKI_E10_CASCADE_V0`), `LOKI_E10_CASCADE`, `LOKI_E10_REPRO=1`,
+  `LOKI_E10_VERIFIED_FINISH`, `LOKI_E10_WALL`, a compiled permission policy and
+  `LOKI_CONFIRM=1`. Under `auto`, a set `LOKI_MAX_TIER` or `LOKI_TIER_ROUTING`
+  also gives `full`.
+- No plan session runs. An issue in prose is then judged on its title line, its
+  tests and the review, because no plan session writes acceptance lines.
+- Bash timeouts: 120 s by default, each command may set its own. The maximum is the
+  build session's time left minus 10 s when you set a time limit, and the silence
+  threshold minus 60 s (1,740,000 ms by default) when you do not. There is no derived
+  turn cap; an explicit `LOKI_E10_MAX_TURNS` and smaller `BASH_DEFAULT_TIMEOUT_MS`
+  or `BASH_MAX_TIMEOUT_MS` values are kept.
+- After a command the session may see one line with the turn number of the session,
+  the elapsed time and the context size; `LOKI_SESSION_METER=0` turns it off. Tool
+  output is not trimmed in a bare session, since Bash is its only way to read a file.
+- Every file a bare session writes goes through Loki's command guard, which reads
+  the body of a heredoc: a command whose text holds a port assignment with a number
+  (`PORT=3000`), a `--port` option with a number or a pipe into a shell is refused,
+  so a file that needs such a line has to be written another way. A change to test,
+  build, lint or type config, or to a lockfile alone, that the task does not ask for
+  is put back after the session. A write outside the repository and the session's
+  scratch directory is neither stopped nor put back, as with Bash in a full session.
+- The start line says "Build session: bare (one tool, short prompt; Loki still
+  proves the result)." and the `run.started` event carries `session_mode`. The
+  receipt does not record the mode yet.
+- This is not Claude Code's own `--bare` flag; Loki never passes that flag.
+
+The idea comes from arXiv 2612.02442, which reports that decisions fixed before a
+task help weaker models and cost frontier models accuracy and money.
+
 ### Web access is now off by default
 
 Claude workers can no longer search or fetch from the web, and cannot read secret
@@ -241,11 +302,29 @@ with no gain in pass rate. Set each to `1` to turn it on.
 | `LOKI_ORG_GRAPH` | off | Adds a short "Org knowledge" block to the implement brief on `loki start`: the services this repo defines, who owns the paths the task touches (CODEOWNERS), services in other ingested repos that depend on this one, and ADRs or decision docs that match the task, each line citing repo, path and line. At most 1500 bytes. This repo is re-ingested on every run; other repos are as fresh as their last `loki memory graph ingest`. The size and line count are recorded in `.loki/runs/<id>/lessons-injected.json`. The graph is per machine (not shared across a team) and does not yet read trackers or chat. Repos without an origin remote are keyed by directory name, so two such directories with the same name share facts. With the switch off nothing is spawned or written. |
 | `LOKI_KNOWLEDGE_DIR` | `~/.loki/knowledge` | Directory of the org knowledge store (`graph.json`, `patterns.jsonl`). |
 | `LOKI_PR_PASSPORT` | on | Set to `0` to leave the proof passport (signed DSSE receipt and public key) out of the PR receipt comment. Only VERIFIED runs get one, and never when the receipt holds local paths or is over 60000 characters. See `docs/PROOF-PASSPORT.md`. |
-| `LOKI_PR_LESSONS` | off | Adds lessons from earlier runs and merged PRs to the implement brief: only a failing check, a restored test edit or a spec conflict on a file this run will touch, one line each, at most 400 bytes. Each run's injected lessons are recorded in `.loki/runs/<id>/lessons-injected.json`. Lessons are recorded either way, including checks that blocked a session stop. |
+| `LOKI_ATTEST` | off | Set to `1` to write `attestation.dsse.json` beside each sealed run's receipt: one in-toto Statement v1 (Loki's own predicate type `https://autonomi.dev/loki/attestation/v1`, no SLSA claim) in a DSSE envelope signed with the receipt key. It references by sha256 the receipt, the event log prefix the signed receipt binds (named `events.jsonl#lines=1-N`: the digest covers those lines, not the whole file) and the AI-BOM, and lists the checks, the review, the policy decisions and approvals inside that signed prefix, the change id, and the control rows from `loki-ts/data/control-mapping.json` whose evidence is present (NIST SP 800-218 SSDF tasks only, with NIST's own cross-references from that document marked as not verified by Loki; the AICPA Trust Services Criteria and ISO/IEC 27001:2022 Annex A are listed with status "source not read": they contribute no row and no coverage is implied, and `loki verify` says so). Every copied name and id passes through the secret patterns of `loki-ts/src/util/redact.ts` and a home-path mask; a changed value is kept in its redacted form and counted in `redacted`. Approver identities (a login or an email) are copied as recorded. It is not a compliance claim. `loki verify` checks it whenever it sits beside the receipt, or given as the file; `loki proof bundle <run-id> --attest` (or `--audit <from>..<to> --attest`) builds one after the fact over the signed log. With `--audit ... --attest` the archive's `verify.sh` requires an attestation and an AI-BOM for every run it lists. Nothing signed at seal records that an AI-BOM was written, so outside such an archive a bundle with no AI-BOM cannot be told apart from one whose AI-BOM was removed after sealing and re-signed by the key holder; `loki verify` says so on its line. Outside such an archive a deleted `attestation.dsse.json` is not detectable in this release: `loki verify` then checks the receipt as before (recording the attestation in the signed receipt needs a seal change and is not built). `loki verify` derives the event log binding from the files and the number of log lines the bundle saw, never from the bundle's own words, and its line counts from the log on disk the change events after the bundle's prefix (those the bundle listed and those appended since it was written) and it counts policy decisions and approvals from the log on disk under the strongest signed prefix it validates itself (the first end seal when one exists, else the prefix the receipt binds), saying how many entered the signed log after the bundle was written, so its line never shows fewer signed decisions than the log holds. The bundle's `generator.version` must be a plain version string; for a bundle bound at seal it must equal the `loki_version` the signed receipt records, and for one made after the fact `loki verify` prints which Loki made it. Its lines in `loki verify` output start with `evidence bundle:`. A failure to write it is one stderr line (`evidence bundle skipped: ...`) and never changes the run. |
+| `LOKI_PR_LESSONS` | off | Adds lessons from earlier runs and merged PRs to the implement brief: only a failing check, a restored test edit or a spec conflict on a file this run will touch, one line each, at most 400 bytes. Each run's injected lessons are recorded in `.loki/runs/<id>/lessons-injected.json`. Lessons are recorded either way, including checks that blocked a session stop. Separately, once a person starts the improvement loop in a repository (`loki improve loop`), a run lesson that loop has on trial or kept reaches the brief with this unset; `LOKI_NO_PR_LESSONS=1`, `loki improve loop off` or `LOKI_IMPROVE_LOOP=off` stops that. |
 | `LOKI_PR_LESSONS_APPROVAL` | on | A lesson learned from a merged PR is proposed and runs do not read it until it is approved: `loki lessons approve <id>`, or the base commit's AGENTS.md (or another guide) carrying its `loki-lesson:<id>` marker or `.loki-checklist.json` carrying its id. `loki lessons apply <id>` writes the proposed edit for you to commit; Loki never commits or posts it. Lessons stored before are read as before. `0` turns approval off. |
 | `LOKI_WORKED_EXAMPLE` | off | Adds an earlier VERIFIED run as a short worked example to the implement brief, only when the new task is a near-duplicate of it. |
 | `LOKI_E10_ALREADY_DONE_CHECK` | off | Runs the separate already-done confirmation on a direct task too. Issue tasks always get it; on a direct task the implement session reports already-done itself. |
 | `LOKI_MUTATION_PROOF_JOBS` | `1` (serial) | How many test files the fail-then-pass proof runs at once on the base commit (1 to 8). Above 1 the files run together and every file that failed there is run again alone, so the list of files that prove the change is the same as in a serial run; the cost is one extra run per failing file. |
+
+### Why runs fail (loki improve)
+
+`loki improve` reads the run records Loki already keeps and says who or what
+held each run below VERIFIED. It makes no model or network call and never
+changes a label, a check or a verdict. These settings shape what it reads and
+how the improvement loop moves.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `LOKI_IMPROVE_LOOP` | observe | `off`, `observe` or `enforce`. Wins over the switch file `loki improve loop off/observe/enforce` writes (`~/.loki/improve/switch.json`). In observe a candidate is counted and only a person promotes it; in enforce the loop tries the oldest ready lesson by itself, one at a time, and takes it back when it does not help. |
+| `LOKI_IMPROVE_WINDOW` | 30 | Newest run folders read per repository. |
+| `LOKI_IMPROVE_MIN_OBSERVE` | 3 | Later runs a candidate must reach before it can be tried. |
+| `LOKI_IMPROVE_MIN_TRIAL` | 5 | Runs with the lesson applied before it is kept or taken back. |
+| `LOKI_IMPROVE_MAX_OPEN` | 5 | Candidates watched or ready at one time, per repository. |
+| `LOKI_IMPROVE_MIN_LABELS` | 10 | Marks needed before `loki improve agreement` prints a rate. |
+| `LOKI_RUN_KIND` | user | `eval` or `bench` (both stamped `eval`) or `test` marks a run that `loki improve export --training` never exports. Set it for evaluations and benchmarks in a checkout where export is allowed. |
 
 ### Verification depth (risk tier)
 
@@ -322,6 +401,15 @@ banners you might expect. These variables control the remaining `[INFO]` and
 | `LOKI_CONTROL_AUTOSTART` | on | `0`: `loki start` neither starts nor revives the dashboard (the Control Plane); `loki dashboard` still starts it. `LOKI_CONTROL=0` turns the Control Plane off everywhere. |
 | `LOKI_CONTROL_RESTART_MAX` | `5` | Crashes allowed in 10 minutes before `loki control serve` stops restarting its server and records why (`loki control status` prints it). `0` never restarts. 20 in 24 hours is the other limit. |
 | `LOKI_CONTROL_RESTART_BACKOFF_MS` | `1000` | Delay before the first restart; it doubles each time up to 30 seconds. |
+| `LOKI_QUEUE` | unset (off) | `control` turns on the Control Plane work queue (new, off by default, exercised against stubs only; see [the work queue section of the enterprise page](../wiki/Enterprise.md#work-queue-loki_queuecontrol)). On a `loki control serve` server it mounts `/v1/queue`; for `loki queue`, the trigger server and `autonomy/queue-consumer.sh` (`LOKI_QUEUE_BACKEND=control`) it uses that queue. Unset, every one of them behaves exactly as before. |
+| `LOKI_QUEUE_MAX_ACTIVE` | `4` | Server side, with `LOKI_QUEUE=control`: items leased at once from the store, across every worker. |
+| `LOKI_QUEUE_MAX_ACTIVE_PER_REPO` | `1` | Server side: items of one repository leased at once. Raise it only when each worker of that repository runs in its own checkout. |
+| `LOKI_QUEUE_MAX_OPEN` | `10000` | Server side: queued plus leased items; an enqueue past it is refused (429). |
+| `LOKI_QUEUE_RETENTION_DAYS` | `30` | Server side: finished items and the queue's actions rows are removed after this many days (also the window in which a replayed enqueue is recognised). |
+| `LOKI_QUEUE_MAX_RELEASES` | `20` | Server side: how many times one item may be handed back because another loki run was active in its worker's checkout; after that it fails with that reason. |
+| `LOKI_QUEUE_KILL_GRACE_SEC` | `10` | `loki queue work`: seconds between SIGTERM and SIGKILL when a run's process group is stopped (an abort, a lost lease, the item time limit). A process the run started in its own session (setsid) is outside the group and is not stopped. |
+| `LOKI_QUEUE_LEASE_SEC` | `300` (`loki queue work`), `120` (trigger server) | A worker's lease, renewed by a heartbeat every third of it. 10 to 3600. |
+| `LOKI_QUEUE_POLL_SEC` | `5` (`loki queue work`), `2` (trigger server) | How often an idle worker asks the store for work. |
 | `LOKI_AI_MARKING` | unset (off) | `1` (exactly) adds machine-readable trailers to the Loki commit (`AI-Generated: true`, `AI-Provider`, `AI-Model`, `Loki-Receipt`, after `Loki-Run`) and one `AI-Generated: true (...)` marker line under the verdict in the PR body. Values are single-line and bounded. Off, the commit and PR body are byte-identical to before. |
 
 `LOKI_DURABLE_STATE=1` is the one to set in a Job or task definition. Without

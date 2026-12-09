@@ -1,13 +1,15 @@
-import { and, asc, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { conflictReasonOf, fold, partialCost } from "../../../../loki-ts/src/engine10/events.ts";
 import type { EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
 import { events, runs } from "../db/schema.ts";
 import { blockedCard } from "./answer.ts";
-import { plainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
+import { displayFactsOf, displayLabel, plainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
 import { diffStatFor } from "./diffstat.ts";
 import { cacheReadShare } from "./routes/stats.ts";
 import { effectiveVerdict, pubkeysFromEnv, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity } from "./integrity.ts";
+import { CHANGE_STREAM_PREFIX } from "../../../../loki-ts/src/engine10/types.ts";
+import { namedChangeIds, refoldSafely } from "./changes.ts";
 
 const str = (x: unknown): string | null => (typeof x === "string" ? x : null);
 
@@ -33,6 +35,10 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
   const sd = f.run.started?.data ?? {};
   const done = f.run.completed?.data ?? {};
   const pr = evs.find((e) => e.type === "pr.opened")?.data;
+  // The finished run's dollar total is the one the supervisor wrote on run.completed (runCostUsd with the repo's .loki: the stage sessions plus this
+  // run's child sessions, the reviewer among them, from .loki/metrics/child-sessions.jsonl). The events alone hold only the stage sessions, and this
+  // server cannot read the repo's ledger, so a finished run reads the recorded total and a live run the events. A tampered log keeps the old reading.
+  const doneUsd = !tampered && typeof done.cost_usd === "number" && Number.isFinite(done.cost_usd) && done.cost_usd >= 0 ? done.cost_usd : null;
   return {
     sourceId, runId,
     originRepo: str(sd.origin_repo), issueRef: str(sd.issue_ref), taskSource: str(sd.task_source),
@@ -40,28 +46,40 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
     startedAt: f.run.started?.ts ?? evs[0]?.ts ?? null, endedAt: f.run.completed?.ts ?? null,
     verdict: f.run.verdict,
     prUrl: str(done.pr_url) ?? str(pr?.url), prDraft: typeof pr?.draft === "boolean" ? Number(pr.draft) : null,
-    costUsd: f.cost.usd, partialUsd: pc.usd, measuredSessions: pc.measured, totalSessions: pc.total, tokenSessions: tampered ? null : evs.filter((e) => e.type === "cost" && typeof e.data.input_tokens === "number").length,
+    costUsd: doneUsd ?? f.cost.usd, partialUsd: doneUsd !== null ? Math.max(pc.usd, doneUsd) : pc.usd, measuredSessions: pc.measured, totalSessions: pc.total, tokenSessions: tampered ? null : evs.filter((e) => e.type === "cost" && typeof e.data.input_tokens === "number").length,
     // L002: input_tokens is uncached input only; cache reads and cache writes have their own columns
     inputTokens: f.cost.inputTokens, outputTokens: f.cost.outputTokens, cacheReadTokens: f.cost.cacheReadTokens, cacheCreationTokens: f.cost.cacheCreationTokens,
     fixRounds: sealed.filter((e) => e.type === "fix.round").length, escalations: sealed.filter((e) => ESCALATION_EVENTS.has(e.type)).length, size: sizeOf(sealed),
     wallS: typeof done.wall_s === "number" ? done.wall_s : null,
     lastSeq: f.lastSeq, lastEventAt: evs[evs.length - 1]?.ts ?? null, tampered: Number(tampered),
     attested: Number(integ.attested), sigChecked: Number(integ.sig_checked), integrityKeyFp: keys.fingerprint ?? "", integrityReasons: JSON.stringify(integ.reasons),
+    changeId: str(sd.change_id) ?? runId, // A1: a run that recorded no change_id (every run before it existed) is a Change of its own
   };
 }
 
-/** Rebuilds the runs projection row from stored events with the real fold(). The only writer of `runs`. */
-export function rebuildRun(db: Db, sourceId: string, runId: string): void {
-  const evs = loadEvents(db, sourceId, runId);
-  if (evs.length === 0) return;
+/** Upserts one run's projection row from its stored events; false when it has none. Returns the change ids its events touch (A1). */
+function upsertRun(db: Db, sourceId: string, runId: string, evs: EventEnvelope[] = loadEvents(db, sourceId, runId)): string[] | null {
+  if (evs.length === 0) return null;
+  const prior = db.select({ c: runs.changeId }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get()?.c;
   const row = projectRun(evs, sourceId, runId);
   // conflict is owned by ingest, so it is left out of the update set and survives a rebuild
   db.insert(runs).values(row).onConflictDoUpdate({ target: [runs.sourceId, runs.runId], set: row }).run();
+  return [...new Set([row.changeId, ...(prior && prior !== row.changeId ? [prior] : []), ...namedChangeIds(evs)])];
 }
+/** Rebuilds the runs projection row from stored events with the real fold(), and re-folds every Change it touches in the same transaction (A1).
+ *  The only writer of `runs`. A change stream (run id starting CHANGE_STREAM_PREFIX) is not a run: it gets no runs row, only its Changes re-folded. */
+export function rebuildRun(db: Db, sourceId: string, runId: string): void {
+  const evs = loadEvents(db, sourceId, runId);
+  if (evs.length === 0) return;
+  const ids = runId.startsWith(CHANGE_STREAM_PREFIX) ? namedChangeIds(evs) : upsertRun(db, sourceId, runId, evs) ?? [];
+  for (const id of ids) refoldSafely(db, id); // a fold failure never fails ingest or rolls back the events (review M1)
+}
+/** syncChanges' fill step: the runs row again from its events, without re-folding Changes (the sync folds them all after). */
+export const fillRun = (db: Db, sourceId: string, runId: string): boolean => upsertRun(db, sourceId, runId) !== null;
 
 const reasonsOf = (j: string | null): string[] => { try { const x = JSON.parse(j ?? "[]"); return Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []; } catch { return []; } };
 
-const parseRun = (r: typeof runs.$inferSelect) => ({
+export const parseRun = (r: typeof runs.$inferSelect) => ({
   source_id: r.sourceId, run_id: r.runId, origin_repo: r.originRepo, issue_ref: r.issueRef, task_source: r.taskSource,
   group_id: r.groupId, unit_id: r.unitId, provider: r.provider, model: r.model, started_at: r.startedAt, ended_at: r.endedAt, verdict: r.verdict,
   pr_url: r.prUrl, pr_draft: r.prDraft === null ? null : r.prDraft === 1,
@@ -72,6 +90,7 @@ const parseRun = (r: typeof runs.$inferSelect) => ({
   attested: r.attested === 1, sig_checked: r.sigChecked === 1, integrity_reasons: reasonsOf(r.integrityReasons),
   effective_verdict: effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }),
   status: r.endedAt ? "completed" : "running", elapsed_s: elapsedS(r),
+  change_id: r.changeId ?? r.runId, // A1: the Change this run belongs to (GET /v1/changes/:id)
 });
 /** The task title the intake stage recorded (its `title`, else the first line of `task`), for sidebar rows of runs that have no issue ref. Null when intake has not completed. */
 export function taskTitle(db: Db, sourceId: string, runId: string): string | null {
@@ -81,10 +100,24 @@ export function taskTitle(db: Db, sourceId: string, runId: string): string | nul
   return t ? (t.length > 140 ? `${t.slice(0, 139)}...` : t) : null;
 }
 // A run with no run.completed yet is running: add its live fields (stage, files) from the stored events.
+/** #760 F2: the event types the display label reads (hold_labels.ts displayFactsOf). */
+const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened"];
+/** #760 F2: the display label of a finished run, from its events only (this server never reads a receipt by a path an event names). Only a PARTIAL
+ *  verdict is looked at: one indexed query per PARTIAL row of a page (at most 200 a request, whatever the total). Display only: no filter, bucket or
+ *  gate reads it. A failure gives the verdict itself, never an error. */
+export function displayFor(db: Db, sourceId: string, runId: string, verdict: string | null, evs?: EventEnvelope[]): { display_label: string | null; display_reason: string | null } {
+  if (verdict !== "PARTIAL") return { display_label: verdict, display_reason: null };
+  try {
+    const list = evs ?? db.select().from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), inArray(events.type, DISPLAY_TYPES))).orderBy(asc(events.seq)).all()
+      .map((r) => ({ v: 1, seq: r.seq, ts: r.ts, run: r.runId, type: r.type, stage: r.stage, data: r.data }) as EventEnvelope);
+    const d = displayLabel(displayFactsOf(list, null, "PARTIAL"));
+    return { display_label: d.label, display_reason: d.reason };
+  } catch (e) { process.stderr.write(`control-plane: display label for ${runId} not computed: ${(e as Error).message}\n`); return { display_label: verdict, display_reason: null }; }
+}
 const withLive = (db: Db, r: typeof runs.$inferSelect) => {
   const p = { ...parseRun(r), title: taskTitle(db, r.sourceId, r.runId) };
   // A finished run's events carry no diff; its receipt's base and head give one (git numstat, null when unmeasurable).
-  return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: diffStatFor(db, r.sourceId, r.runId) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null };
+  return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: diffStatFor(db, r.sourceId, r.runId), ...displayFor(db, r.sourceId, r.runId, p.effective_verdict ?? null) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null, display_label: null, display_reason: null };
 };
 
 /** Live view of one run from its events so far: current stage, files touched. Elapsed is computed per request. */
@@ -143,7 +176,9 @@ export function recomputeLegacy(db: Db): number {
   }
 }
 
-export interface ListQuery { verdict?: string; repo?: string; since?: string; until?: string; group_id?: string; limit?: number; cursor?: string }
+export interface ListQuery { verdict?: string; repo?: string; since?: string; until?: string; group_id?: string; limit?: number; cursor?: string;
+  /** Tenancy (A4): only runs whose origin_repo, lower-cased, is in this list; an empty list matches nothing. Absent: no filter (today's behaviour). */
+  repos?: string[] }
 
 export function listRuns(db: Db, q: ListQuery) {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
@@ -154,6 +189,7 @@ export function listRuns(db: Db, q: ListQuery) {
     q.group_id ? eq(runs.groupId, q.group_id) : undefined,
     q.since ? gte(runs.startedAt, q.since) : undefined,
     q.until ? lt(runs.startedAt, q.until) : undefined,
+    q.repos ? (q.repos.length ? inArray(sql`lower(${runs.originRepo})`, q.repos) : sql`0`) : undefined,
   );
   const total = db.select({ n: sql<number>`count(*)` }).from(runs).where(where).get()?.n ?? 0;
   const rows = db.select().from(runs).where(where).orderBy(desc(runs.startedAt), asc(runs.runId)).limit(limit).offset(offset).all();

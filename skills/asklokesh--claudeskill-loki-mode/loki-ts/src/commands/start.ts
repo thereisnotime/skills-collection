@@ -43,6 +43,7 @@ const VALUE_FLAGS = new Set([
   "--budget", // alias of --budget-limit (bash uses --budget); closes the divergence
   "--provider",
   "--session-model",
+  "--session", // BARE-SESSION: the build-session mode (full|bare|auto), exported as LOKI_SESSION; engine10's supervisor validates it
   "--completion-promise",
   "--base-wait",
   "--max-wait",
@@ -55,7 +56,7 @@ const VALUE_FLAGS = new Set([
 
 // TEN-STABILITY-33: free-text value flags. A missing, empty or dash-leading value is an error (use --flag=-x for a dash-leading value).
 // TEN-UX-48: --provider, --session-model, --cost and --spec take a required value too.
-const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--completion-promise", "--provider", "--session-model", "--cost", "--spec", ...ROLE_FLAGS.keys()]);
+const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--completion-promise", "--provider", "--session-model", "--session", "--cost", "--spec", ...ROLE_FLAGS.keys()]);
 
 // RUNNER boolean env-mapping flags: no value token; set an env var the runner
 // already reads (or, for --skip-memory, now reads -- see build_prompt/runner).
@@ -87,6 +88,7 @@ const ATTEMPTS_VALUE_FLAGS = new Set([
   "--budget",
   "--provider",
   "--session-model",
+  "--session",
   "--prd",
   "--brief",
   "--cost",
@@ -131,6 +133,10 @@ function posNum(v: string | undefined): number | undefined {
 
 export interface ParsedStartOpts {
   prdPath: string;
+  /** #759: prdPath came from --brief, so it is the words: never read as a file, whatever it names. */
+  brief?: true;
+  /** --fresh: no resume offer (LOKI_NO_RESUME), and an issue with an open Loki draft starts over; its pull request names the one it replaces. */
+  fresh?: boolean;
   provider?: ProviderName;
   maxIterations?: number;
   maxRetries?: number;
@@ -148,7 +154,7 @@ export interface ParsedStartOpts {
 
 export const START_USAGE =
   "usage: loki start <spec> [--max-iterations N] [--max-retries N] [--budget-limit USD] [--max-time DUR] [--verify-max-time DUR]\n" +
-  "                        [--provider claude|opencode] [--session-model small|medium|high|opus|sonnet|haiku]\n" +
+  "                        [--provider claude|opencode] [--session-model small|medium|high|opus|sonnet|haiku] [--session full|bare|auto]\n" +
   "                        [--completion-promise TEXT] [--base-wait S] [--max-wait S]\n" +
   "                        [--prd FILE | --brief TEXT] [--simple|--complex] [--allow-haiku]\n" +
   "                        [--regen-prd] [--skip-memory] [--cost lean|off] [--haiku]\n" +
@@ -171,7 +177,7 @@ export const START_USAGE =
   "                --escalate-model. Unset roles keep Loki's choice. Older per-call variables (LOKI_E10_WALL_TIER, LOKI_E10_CONSULT_MODEL, ...) still win\n" +
   "                --advisor-model picks the advisor's model only; it does not turn the advisor on. Turn it on with LOKI_E10_OPUS_CONSULT=1 (the consult)\n" +
   "                or LOKI_ADVISOR=1 (the advisor tool alone; LOKI_ROUTER=1 or auto also attaches it)\n" +
-  "  --fresh       skip the offer to resume an interrupted or cancelled run (also LOKI_NO_RESUME=1); without it, loki start offers to resume or start fresh itself\n" +
+  "  --fresh       skip the offer to resume an interrupted or cancelled run (also LOKI_NO_RESUME=1); without it, loki start offers to resume or start fresh itself; on an issue whose open Loki draft a rerun would continue, it starts over and the new pull request names the one it replaces\n" +
   "  --base-current  build on the branch you are on and open the pull request into that branch (also LOKI_BASE_CURRENT=1); without it, a run started on a branch that is not in the pull request's target starts from the target, so the pull request holds only this change\n" +
   "  --dry-run     validate every flag, run the preflight and print the provider, model and cost cap this run would use, then exit 0 without spending a token\n" +
   "  --spec-first  write the acceptance criteria to .loki/specs/<slug>.md and stop, so you can edit them\n" +
@@ -332,6 +338,7 @@ export function parseStartArgs(
   // Export the pin the way run.sh does (translated, e.g. high -> planning), so
   // the provider's opus pin and every child process read the same value.
   if (tierRaw) applyEnv("LOKI_SESSION_MODEL", tierRaw);
+  const sessionMode = argVal(args, "--session"); if (sessionMode !== undefined) applyEnv("LOKI_SESSION", sessionMode); // BARE-SESSION: validated in one place, engine10/supervisor.ts
   // ROLE-MODELS: --plan-model, --dev-model, --test-model, --review-model, --advisor-model, --helper-model, --escalate-model and --models.
   const roleEnv: Record<string, string> = {};
   for (const [flag, key] of ROLE_FLAGS) { const v = argVal(args, flag); if (v !== undefined) roleEnv[key] = v; }
@@ -393,9 +400,11 @@ export function parseStartArgs(
     ...(attempts !== undefined ? { attempts } : {}),
     ...((attemptsMode || specMode) && args.includes("--no-pr") ? { noPr: true } : {}),
     ...(args.includes("--dry-run") ? { dryRun: true } : {}),
+    ...(args.includes("--fresh") ? { fresh: true } : {}), // #687: the engine also needs it, to start an issue over instead of continuing its open draft
     ...(specFlag ? { specPath: specFlag } : {}),
     ...(specFirst ? { specFirst: true } : {}),
     prdPath: resolvedSpec,
+    ...(prdFlag === undefined && briefFlag !== undefined ? { brief: true as const } : {}),
     provider: providerRaw as ProviderName | undefined,
     maxIterations: posNum(argVal(args, "--max-iterations")),
     maxRetries: posNum(argVal(args, "--max-retries")),
@@ -548,19 +557,23 @@ export const PRD_MAX = 100000;
 
 /** The engine10 argv for one start (pure; the cap flag reaches the plan route too). */
 export function engineArgv(o: ParsedStartOpts, task: string, forceNoPr: boolean): string[] {
-  const argv = o.specFirst ? [process.argv[1] ?? "", "engine10", "plan", task, "--spec"] : [process.argv[1] ?? "", "engine10", ...(task ? [task] : [])];
+  // #759 (as autonomy/route.sh): a --brief value, a spec file's content or a dash-leading task goes last, after `--`, so it is never read as a flag or an engine10 command word
+  const sep = !o.specFirst && task !== "" && (o.brief === true || task !== o.prdPath || task.startsWith("-"));
+  const argv = o.specFirst ? [process.argv[1] ?? "", "engine10", "plan", task, "--spec"] : [process.argv[1] ?? "", "engine10", ...(task && !sep ? [task] : [])];
   if (o.specPath) argv.push("--spec", o.specPath);
   if (o.specFirst) { if (o.provider) argv.push("--provider", o.provider); if (o.budgetLimit !== undefined) argv.push("--max-cost", String(o.budgetLimit)); return argv; }
   if (forceNoPr || o.noPr) argv.push("--no-pr");
+  if (o.fresh) argv.push("--fresh");
   if (o.provider) argv.push("--provider", o.provider);
   if (o.budgetLimit !== undefined) argv.push("--max-cost", String(o.budgetLimit)); // FC-37: per-run cap, never dropped
+  if (sep) argv.push("--", task);
   return argv;
 }
 /** One engine10 run (FC-38: the only engine `start --attempts` may reach; it seals a receipt). */
 async function runEngine10(cwd: string, o: ParsedStartOpts, env: NodeJS.ProcessEnv, forceNoPr: boolean): Promise<number> {
   const { existsSync, readFileSync, statSync } = await import("node:fs");
   const spec = o.prdPath;
-  const task = spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
+  const task = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
   env = writebackEnv(task, env);
   return await spawnEngine(cwd, engineArgv(o, task, forceNoPr), env);
 }
@@ -681,7 +694,7 @@ export async function offerInterruptedRun(o: ParsedStartOpts, cwd: string): Prom
   if (process.env["LOKI_NO_RESUME"] === "1") return null;
   try {
     const { existsSync, readFileSync, statSync } = await import("node:fs"), { safeGit } = await import("../util/safe_git.ts"), { startRecovery } = await import("../util/run_outputs.ts");
-    const spec = o.prdPath, task = spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
+    const spec = o.prdPath, task = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
     const rec = await startRecovery(safeGit(cwd, ["rev-parse", "--show-toplevel"]).trim(), task, o.noPr === true || o.attempts !== undefined, startRecoveryHooks.deps ?? {});
     if (rec !== null) return rec;
   } catch { /* not a repo: nothing to offer */ }
@@ -775,13 +788,13 @@ export async function runStart(args: readonly string[]): Promise<number> {
     return 2;
   }
   for (const k of ["prdPath", "specPath"] as const) { // FC-BINARY-SPEC-READ-AS-UTF8
-    const v = parsed[k];
+    const v = k === "prdPath" && parsed.brief ? "" : parsed[k]; // #759: a --brief value is the words, never a file
     const t = v ? textSpecPath(v, process.cwd(), process.env) : null;
     if (t && "error" in t) { process.stderr.write(t.error); return 2; }
     if (t) parsed[k] = t.path;
   }
   { // PRD_MAX: this command runs only engine10 (attempts, --spec, or the --dry-run preview of one), which cannot carry a bigger PRD.
-    const p = parsed.prdPath, sz = p !== "" && pathExists(p) && statSync(p).isFile() ? statSync(p).size : 0;
+    const p = parsed.brief ? "" : parsed.prdPath, sz = p !== "" && pathExists(p) && statSync(p).isFile() ? statSync(p).size : 0;
     if (sz > PRD_MAX) {
       const how = parsed.attempts !== undefined || parsed.specPath !== undefined || parsed.specFirst
         ? "trim it below 100 KB, or run it without --attempts or --spec (the legacy engine takes it)"

@@ -7,6 +7,485 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## v11.211.2 (2026-12-09)
+
+### Fixed
+
+- A failed test suite can no longer drop out of a result (#761). After a fix round Loki runs a quick re-verify that reruns only some checks. A failure the earlier complete verify recorded, such as a failing full suite, is now carried into the quick result with its evidence, marked "carried from the complete verify", and listed as not proven, until a verify that actually reruns that check shows it passing. Before, the run could be delivered PARTIAL with the suite failure missing from the receipt.
+- `LOKI_E10_CARRY_FAILURES=0` restores the old behavior.
+
+### How likely you were to hit it
+
+- With default settings it was not reproduced in four fixtures: each ended FAILED correctly. It reproduces on 11.210.0 with `LOKI_E10_COLLATERAL_RERUN=0`, and one narrow default-settings route remains possible by reading the code.
+
+### Checked and not checked
+
+- Checked: the calibration gate on the merged tree: 32 runs, none invalid, 30 right labels (29 in the previous committed calibration), 0 false VERIFIED. The run-safety suite passes on the merged tree, including the defect case with the fix on (FAILED, suite carried into the receipt) and off (the old PARTIAL). Four planted defects each turned a test red in the lane.
+- Not checked: carrying a failure into a verify that was stopped at its time limit is not built. The full end-to-end suite was not rerun on this tree (it passed on 11.211.1 apart from one test whose wording is corrected here). No run against a real repository.
+
+## v11.211.1 (2026-12-09)
+
+Fixes for one case in 11.211.0: a continued draft pull request whose merge conflicts the build session leaves unresolved. Runs that merge cleanly or resolve their conflicts were not affected.
+
+### Fixed
+
+- The session's work is no longer lost. When the merge is undone, the session's version of the tree is saved first and the result says where: "your session's attempt is saved at refs/loki/merge-attempt/<run>". In 11.211.0 the save silently failed in any repository with an ignored `.loki` directory, which is every real run.
+- The pull request body and the "Continues this draft" line name the draft's own base. In 11.211.0 they named the target's tip, while the label and the receipt were already correct (PARTIAL, does not merge into the target).
+- The review handoff reports the draft's real change. In 11.211.0 it said "0 files (+0 -0)".
+- When the branch merges, "Merges into main: yes" is part of the Next line, so the default summary stays within its line limit.
+- The continue-a-draft path now has permanent end-to-end tests against a stand-in for GitHub: conflicts resolved, conflicts left, behind but clean, and the setting off.
+
+### Still open
+
+- the live "Candidate diff" line printed during such a run is measured against the target's tip. Extra build attempts started while a merge is in progress are untested.
+
+### Checked and not checked
+
+- Checked: the merge tests run directly, 47 passed and 0 failed; a planted defect that restores the old save turned two of them red; typecheck and the fast checks.
+- Not checked: the full end-to-end suite on this tree before release, and no run against a real repository or the real GitHub.
+
+## v11.211.0 (2026-12-09)
+
+Three fixes from a real run that continued a draft pull request: the run met all 17 acceptance lines and passed its own proof, yet the pull request had merge conflicts, was titled PARTIAL and showed a red failing check.
+
+### A run's branch now has to merge into its target
+
+- At the start of a run Loki fetches the target branch (the pull request's base, or the repository's primary branch) and tests the merge without touching your checkout.
+- Behind but clean: the target is merged into the run's branch before the build, by a merge commit, never a rebase or a force-push. The proof then runs on what would actually merge. The run says so: "base: main is 14 commits ahead of this branch; merged in before the build".
+- Conflicts: resolving them is the build session's first task, with the files named, and the resolution is verified like any other change.
+- Conflicts left unresolved: the merge is undone, your branch is left as it was, the result and the pull request body open with "Merges into main: no, conflicts in <files>", and the run cannot be labelled VERIFIED or READY FOR REVIEW.
+- The merge is tested again just before the pull request is opened or updated, in case the target moved during the run.
+- `LOKI_E10_BASE_SYNC=0` turns the merging off. The result still says whether the branch merges.
+
+### READY FOR REVIEW, a label for work that is done but has something for you to check
+
+- The signed receipt and its verdict values are unchanged. The new label is a display label derived from the receipt. Auto-merge, `loki merge`, `loki trust --check` and policy still read the signed verdict only.
+- A run whose receipt says PARTIAL is shown as READY FOR REVIEW only when all of these hold: every acceptance line is met; Loki's own proof passed or was not required; no failing check is attributed to the change; the branch merges into its target; and at most five items hold the label, each either a check that could not run or a decision that is yours (for example an existing test was edited).
+- Otherwise it stays PARTIAL and says why in one clause, for example "3 of 17 acceptance lines not met". A run with no acceptance line checked stays PARTIAL.
+- Each item that holds the label is printed first, one per line, with the file and the one thing to do. Reviewer notes and disclosures that hold nothing are a count and a pointer to the handoff file, not a wall of text.
+- On GitHub: the pull request title starts with the display label, the body opens with the label, the reason and the items to check, and the rest is in a collapsed section. A READY FOR REVIEW run gets the label "loki: ready for review" and posts the `loki/receipt` status as pending ("ready for review: N item(s) to check"), not as a failure. Pending never satisfies a required check, so nothing merges that did not merge before. Draft state is unchanged.
+- The dashboard shows the same label in the run list, the run page and the Changes views.
+- `--json` keeps every existing key and adds `display_label` and `display_reason`.
+- Measured before building, on the 13 PARTIAL runs in one local Control Plane: 2 read READY FOR REVIEW (both the run above, one item each) and 11 stay PARTIAL (none had an acceptance line checked).
+
+### Output fixes (#760)
+
+- A time estimate whose range is wider than tenfold reads "range too wide to quote" in place of "range 1-999 min".
+- "(draft: draft)" reads "(draft)".
+- The Spend line now accounts for the whole run: the proof session is shown as running inside the build stage, and sessions no stage carries are shown as "other sessions". Before, the Spend and Time lines appeared to contradict each other.
+- `loki improve` reads a finished run's recorded total.
+- A run that never sizes its task prints the carried estimate once.
+
+### A brief that looks like a flag (#759)
+
+- A `--brief` value and a PRD file's content now reach the engine as task text, after `--`. `--brief=-h` no longer prints help, and `--brief=--dangerously-skip-permissions` is no longer read as a flag.
+- A `--brief` value is always words: it is never read as an issue reference, a PRD path or a tracker key.
+- Still open: a brief that is entirely an issue reference (`--brief "fix #12"`) is still run as that issue by the engine.
+
+### Checked and not checked
+
+- Checked: the continue-a-draft path end to end against a stand-in for GitHub (conflicts resolved, conflicts left, behind but clean); a VERIFIED run's terminal output, pull request title and label are identical to 11.210.0; the merged tree typechecks.
+- Not checked: no run against a real repository or the real GitHub. The full end-to-end suite was not rerun on the merged tree before this release (three of its legs needed wording updates, made but not rerun in the suite), and the planted-defect checks for the label change were not run. The Slack summary and the handoff file do not show the display label yet.
+- Not in this release: #761 (a failed suite can drop out of a result after a quick re-verify). It was not reproduced with default settings; its fix needs a calibration run and ships separately.
+
+## v11.210.0 (2026-12-09)
+
+Everything new in this release is a PREVIEW. Each capability is off by default, was stub-tested and independently code-reviewed, and has never been run against a real outside system (no real ServiceNow, Jira, Linear, GitHub review, PagerDuty account, Kubernetes cluster or deploy target). With nothing switched on, existing behavior changes only as listed under "What changes with nothing switched on".
+
+### Added
+
+- Change graph: every run records a `change_id`, and the Control Plane groups runs, decisions, approvals, deploys and links into Changes (`GET /v1/changes`, `GET /v1/changes/:id`). Switch: none, always on, additive.
+- Policy decisions for pr, deploy and merge, each recorded with its inputs, with signed local approvals (`loki policy approve`) and a GitHub review approval source (`approval_source: github_review`). Switch: a policies file that names the action.
+- Adapters with a durable outbox and a ServiceNow adapter (work notes, state changes, change records); `loki outbox list|drain|clear`. Switch: `LOKI_OUTBOX=1` and the `LOKI_SERVICENOW_*` settings.
+- Tenancy: organisations, users, roles (owner, admin, member, viewer) and scoped API tokens in the Control Plane store, managed with `loki enterprise` or `loki control tenancy`. Switch: `LOKI_TENANCY=1`.
+- Durable work queue in the Control Plane store and `loki queue work`, a worker that leases one item at a time. Switch: `LOKI_QUEUE=control`.
+- Campaigns: a named list of GitHub issues, or one instruction applied across a list of repositories, worked through the queue with a concurrency limit, optional stop conditions and one status view (`loki queue campaign create|start|pause|resume|stop|status`; migration 0012). Switch: `LOKI_QUEUE=control`.
+- Signed attestation bundle (`attestation.dsse.json` beside each sealed receipt, checked by `loki verify`; `loki proof bundle --attest` after the fact) with a NIST SSDF control mapping. Switch: `LOKI_ATTEST=1`.
+- Standards packs: an organisation's rules added to the build brief, and read-only file and pattern checks reported in the handoff and pull request body. Switch: `LOKI_STANDARDS=1` with `LOKI_STANDARDS_PACKS`, plus `LOKI_STANDARDS_REPO=1` for packs committed under `.github/loki-standards/`.
+- Delivery record: deploys that `loki deploy --execute` performs are recorded on their Change, signed and counted; GitHub Actions deploys of a merged Change are observed with `gh` and shown, never signed and never counted. Switch: a `delivery.json` settings file (`LOKI_DATA_DIR`, else `~/.loki`) with `record_deploys` and per-repository `repos` entries.
+- PagerDuty incident intake: `POST /pagerduty` on the trigger server takes signed PagerDuty webhooks v3, and an incident for a mapped service can start a draft pull request run in that service's checkout, bounded by default to 10 dollars and 30 minutes. Switch: `LOKI_PAGERDUTY_WEBHOOK_SECRET` (route exists) plus `LOKI_INCIDENT_AUTOSTART=1`, a `LOKI_PAGERDUTY_SERVICE_MAP` entry and a policy allow for `incident` (runs start).
+- Accuracy ledger: the Control Plane follows merged Loki changes on GitHub and records whether each was kept or reverted, and `loki outcomes` and `loki trust` can read it (migration 0013). Switch: `LOKI_CP_ACCURACY=1` on the server, `LOKI_OUTCOMES_SOURCE=control` in the CLI.
+- Budgets and metering: budgets declared in a policies file, checked at run start against usage read from the Control Plane, with team repositories and `loki stats --metering` (migration 0014). Switch: a budget in a policies file; `LOKI_BUDGET_OFFLINE=1` starts without reading usage.
+- Dashboard: a Changes list and Change page, a leader Overview, and a read-only Organisation area. Switch: Changes and Overview always shown; Organisation only when the server reports tenancy on.
+- Install profiles: enterprise and air-gapped Helm values (`deploy/helm/autonomi/values-enterprise.yaml`, `values-airgap.yaml`), a Compose override (`deploy/docker-compose/docker-compose.enterprise.yml`) and `loki doctor --airgap`. Switch: you choose the values file.
+
+### What changes with nothing switched on
+
+- Run events gain `change_id` on `run.started`, and Control Plane run bodies gain `change_id`.
+- `GET /v1/changes` and `GET /v1/changes/:id` exist.
+- `fix.round` events gain `fix_resume` and `cache_read_tokens`, which were always meant to be there (see Fixed).
+- `loki help all` lists `outbox` and `policy`.
+- `loki verify --help` gains a line for `attestation.dsse.json`, and `loki proof --help` gains `--attest`.
+- A build session may no longer write under `.loki/policy` or the policies files, or run `loki policy approve`; reads are allowed.
+- `loki verify <run-id>` on an event log it cannot read prints UNCHECKED with the reason instead of a stack trace.
+- The run page's pull request link names its host and is followed only when it is https with no credentials; anything else is shown as text.
+- The dashboard sidebar gains Changes and Overview.
+- The Control Plane applies migrations 0009 to 0014 the first time it opens the store. An older Loki can still open the store.
+- `loki stats` gains `--metering`.
+- `loki queue campaign` prints a usage line naming `LOKI_QUEUE=control` and exits 2 without sending a request.
+- `pagerduty` joins the trigger server's known job sources.
+- The session guard script now runs under the macOS system bash 3.2.
+- A policies file is read more strictly (see the next section).
+- Two run-safety tests were updated for the 11.209.0 pre-red rule.
+- A new hygiene check fails when code sits behind a trailing `//` comment on the same line.
+
+### Changed
+
+- Recording a policy decision reads only the last 8 KB of `.loki/policy/events.jsonl` to find the next sequence number, so its cost no longer grows with the log. It reads the whole file only when those 8 KB hold no line with a sequence number.
+
+### If you already have a policies file
+
+Compared with 11.209.2, these change what an existing `.loki/policies.yaml` or `.json` (or the global one) decides:
+
+- Files that loaded before and now deny every action: a `rules` value that is not a list, a rule that does not validate (an unknown action or result), an `actions` value that is not a map or that names an unknown action, a `scope` that is not a map, or git conflict markers in the file. Before, `rules` and `scope` were not read, and an `actions` value that was not a map or named an unknown action was ignored.
+- Global deny rules now apply under a project file. With both a project and a global file (`LOKI_DATA_DIR` or `~/.loki`), the global file's deny and require_approval rules and actions still apply (named `global:<rule>`), and the strictest decision wins. Before, the global file was read only when the project had none. Global allow rules are not inherited, and a global file that cannot be loaded denies.
+- Merge is decided by the policy when the file names it (`actions.merge` or a rule with `action: merge`). Before, `loki merge` did not ask the policy at all.
+- Merge is refused when the file cannot be evaluated (it does not load, node or `check.js` is missing, the check runs past 30 s), as the pull request and deploy gates already did. `LOKI_POLICY_REQUIRE_NODE=0` skips enforcement with a note when node is missing.
+- A trailing ` #` comment is dropped from unquoted values. Before, it stayed part of the value, so `deploy: allow # note` was an unknown value and denied; it now reads allow. The reader also reads a list at its key's own indent and a lone `-` item.
+- `actions` keys, action names and results are matched case-insensitively, so `Deploy: deny` now applies.
+- Scoped rules for a repository on another host need the host (`gitlab.com/group/app`); a bare `owner/repo` matches github.com only. Rules are new in this release, so this affects only rules written for it.
+- A build session's shell is refused writes under `.loki/policy` and to the policies files, and `loki policy approve`; reads are allowed.
+- The reader is stricter. A YAML form it does not support (an anchor, alias or merge key, a multi-line scalar, an unexpected deeper indent, a second document) is now a load error that refuses the action and names the line; before, the rest of the file was silently dropped. An unknown or duplicate top-level key is refused. JSON is always accepted.
+- A rule that needs a GitHub review is no longer satisfied by a local approval, and a project file cannot weaken a global requirement.
+- A linked git worktree is governed by the main checkout's policies file.
+
+### Security notes
+
+- A local signed approval (`loki policy approve`) is evidence that this machine's signing key signed it. It does not prove who approved or that a second person did, so it is not a second-person control. A build session running as the same OS user can defeat the guard that stops it from approving. For a rule that must not be self-approved, set `approval_source: github_review`.
+- Scoped API tokens read their organisation's runs and answer its blocked runs, but cannot ship runs: runs reach the store only through the owner token. Per-organisation runner tokens are not built.
+- With tenancy on and no owner token (`LOKI_CONTROL_TOKEN`), a request with no token at all is still the owner. The server warns at start and listens only on 127.0.0.1 in that state. Set `LOKI_CONTROL_TOKEN` on any server other people can reach.
+- A missing AI-BOM cannot be told apart from one removed after sealing, outside an audit archive built with `--audit ... --attest`.
+- Standards packs cannot run commands in this release.
+
+### Fixed
+
+- The session guard script now parses under the macOS system bash 3.2. Since at least v11.200.0, on a Mac without a newer bash, some commands were refused with "hook execution failed".
+- Control Plane start-up cost no longer grows with history: start no longer folds every Change again.
+- `GET /v1/changes` returned `last_run` null for every Change: the assignment sat behind a trailing `//` comment on the same line.
+- `fix.round` events never carried `fix_resume` and `cache_read_tokens` since 2026-11-19: the fields sat behind a trailing comment. A new hygiene check fails on this pattern.
+
+### Known open review findings (not fixed in this release)
+
+Policy
+- A build session that sets out to defeat the approval guard can (same OS user, can read the signing key); a local approval is same-machine evidence, not a second-person control.
+- The GitHub review source was tested against a stub only.
+- A used approval is spent even if the merge then fails.
+- Notes and approver names are stored unredacted.
+
+Adapters and outbox
+- Never run against a real Jira, Linear or ServiceNow.
+- Four ServiceNow behaviors are not confirmed by its documentation.
+- Jira and Linear can receive a duplicate comment after a crash.
+
+Tenancy
+- Scoped tokens cannot ship runs (owner token only).
+- An unauthenticated caller can tell whether any API token exists.
+- No user delete command.
+
+Work queue
+- Limits cover only work leased from the store.
+- A worker killed outright leaves its run going, and the item runs again after the lease expires.
+- One store must be served from one machine.
+
+Campaigns
+- A paused or stopped campaign's running item can be leased again after its lease expires.
+- max_runs counts items started, and a pause consumes it.
+- The full instruction text is returned by status.
+- The limit of 1000 campaigns counts every campaign ever created.
+- With 100 large running campaigns a lease takes about 70 ms.
+- Instruction campaigns need local checkouts, no cloning, and are created only on a loopback bind.
+- Two clients creating the same campaign at the same moment can see one of them exit non-zero while the campaign is created correctly (seen once in three runs).
+
+Attestation
+- A missing AI-BOM cannot be told apart from one removed after sealing.
+- Deleting an attestation outside an audit archive is not detected.
+- A bundle re-signed in an earlier shape verifies, with the line naming what it leaves out.
+- The AICPA Trust Services Criteria and ISO/IEC 27001 Annex A have no rows (sources not read).
+
+Standards packs
+- No command checks in this release; read-only file and pattern checks, reported only.
+
+Delivery record
+- Any process running as the same OS user can produce a counted deploy line.
+- A Control Plane without the machine's public key lists performed deploys as not counted.
+- Only the final status is recorded.
+- Harness and Jenkins are not built.
+
+Incident intake
+- Never run against a real PagerDuty account.
+- Seven points are not confirmed by its documentation.
+- The replay guard can allow one extra run if its cache file is lost (bounded at 72 hours after the incident).
+- Storm limits are per process and reset on restart.
+- Setting both the cost and the time limit to 0 removes all bounds.
+
+Accuracy ledger
+- Never run against real GitHub.
+- A revert by an edited message, a later fix or a force-push is not detected and reads as kept.
+- Refresh state is per process.
+
+Budgets
+- Checked at run start only; running work is never stopped.
+- Several runs starting at once can each pass the check.
+- A run with no git origin is refused when any budget is declared.
+- Metering reads are owner-only.
+
+Change graph
+- Ingest and prune get slower as signed change events accumulate (measured 44 ms per batch at 100,000 events).
+- A second source can attach an unsigned run to a Change's id, which changes its displayed status and repository but never its counted evidence.
+
+Dashboard
+- The Organisation area is read-only; no cost-per-change figure.
+
+Install profiles
+- Rendered and linted only, never installed on a cluster; restore procedures written but not exercised.
+
+### Not built
+
+- OIDC login, SCIM, a server database, high availability, per-team permissions, and Harness and Jenkins adapters.
+
+### Issues partly addressed
+
+None of these is closed by this release.
+
+- Tenancy: #651, #188 (partly addressed).
+- Work queue and campaigns: #648, #644 (partly addressed).
+- Attestation bundle: #435 (partly addressed).
+- Standards packs: #429 (partly addressed: reported only, not a gate).
+- Dashboard Overview: #371 (partly addressed: no cost per change).
+
+Filed during this work: #759, #760, #761.
+
+### Checked, and not checked
+
+- Each capability was checked with stub tests and, except budgets and metering, was independently code-reviewed before merge. Budgets and metering were not independently reviewed. Several reviews ended with findings that are not fixed; they are listed above.
+- The full local gate ran once on the merged tree: 33 of 36 suites passed, including the engine end-to-end suite and run-safety. The three that did not: scope-and-fix (5 legs) and h2h-harness (2 legs), which fail the same way on 11.209.2, and one control-ui leg (two clients creating the same campaign at the same moment), which fails about one run in three and is listed above. After that run the last policy and lock follow-ups were merged and the suites they touch passed again (policy, host-guard, adapters, cli-entrypoints and the fast checks).
+- Three of the new capabilities have no wiki page yet: PagerDuty incident intake, the accuracy ledger, and budgets and metering. Their switches are in these notes and in the code comments.
+- No label rule changed, so no calibration run applies.
+- Two run-safety tests were updated for the 11.209.0 pre-red rule.
+- Not run: any real ServiceNow, Jira, Linear, GitHub review, PagerDuty account, Kubernetes cluster, deploy target or disconnected build; any real model run with a switch on.
+
+## v11.209.2 (2026-12-09)
+
+### Fixed
+
+- A run prints one cost and time estimate, not two that contradict each other. Before, the start of a run could say "estimate: about $0.15, about 1 min, first run in this repo" and, a line later, "sized large: about $0.88, about 19 min, from 5 finished large runs in this repository". Now:
+  - In a repository with no finished run, the start line gives the estimate and says it is a prior and what history it found. It never says "first run in this repo" when that is not true.
+  - In a repository with finished runs, the estimate is held until the run has sized its task and is then given once, from the finished runs of that size (median and range). With fewer than three runs of that size it gives the carried estimate and says how many runs of that size exist.
+  - `LOKI_COST_CONFIRM=1` still quotes at the start, because its question needs a number before any spend.
+
+### Checked, and not checked
+
+- The fast checks, the outcome-metrics suite, the CLI suite and the engine end-to-end suite pass.
+- Not checked: how close the single estimate is to what runs really cost. On the run that showed the two lines, the real cost was $6.08 and 42 minutes against a range that topped out at $10.41; this release makes the estimate consistent, not more accurate.
+
+## v11.209.1 (2026-12-09)
+
+### Fixed
+
+- A run in a repository that has a policies file (`.loki/policies.json` or `.loki/policies.yaml`) was refused its pull request with "policy file present but check.js is missing (fail-closed)". The installed product looked for its policy checker in the wrong place, so the pull-request gate denied every such run whatever the policy said. It now finds the checker, and these runs get the decision their policy file states. Repositories without a policies file were not affected.
+
+### Checked, and not checked
+
+- The fast checks pass. The fix is one line; it was found by a new end-to-end case that runs a pull-request run with a policies file from the built product, which ships with the policy work in a later release. It has not been re-run on a real repository.
+
+## v11.209.0 (2026-12-09)
+
+### Fixed
+
+- A run is no longer labelled FAILED for a test that was already failing before the change. On a real run, every promised line was met and the proof passed, yet the run was FAILED because of a frontend test file the change never touched and that fails the same way on the base branch. Two things caused it, and both are fixed:
+  - A test that fails on the base with the same errors, in a test file the change did not edit, is now excused at once: it gets no fix round, it does not lower the label, and it is named as already failing. It stays strict for an edited test file, a test that passed on the base, and a different error (`LOKI_E10_COLLATERAL_RERUN=0` turns the rule off).
+  - The quick re-check after a fix round could lose the names of the failing tests when one test file's output was long, and then counted the failure as new. It now reuses what the full check measured, but only when the test file, the files it covers, its package and the test runner's configuration are unchanged since then (`LOKI_E10_QUICK_PRE_RED_REUSE=0` turns the rule off).
+- The dashboard and the terminal now agree on what a run cost.
+
+### Changed
+
+- The end-of-run summary is readable. Items that hold the label print one per line, at most 5, then "and N more that hold the label". Everything else is one "also:" line of at most 5 items. A long list of symbol names is cut to 5 and "and N more", in the terminal and in the issue comment; the receipt keeps the full list. The list is printed once, not twice.
+- Continuing a draft says what is being continued and what the task is in two plain sentences, with how to start over on its own line.
+- Dashboard: a failed run shows why first, then the checks that failed, and says how to try again when no pull request was opened. The line that names the failing checks reads "These checks failed: ..." and counts as holding the label. The page uses more of a wide screen.
+
+### Checked, and not checked
+
+- Calibration on the held-out set equals the previous release: 32 runs, 29 labeled right, 0 false VERIFIED.
+- The fast checks, the dashboard suite, the CLI suite and the engine end-to-end suite pass on the merged change. The suite that owns the label rules has new cases in both directions: a test the change really breaks still ends FAILED.
+- Not checked: the fix has not been run again on the repository where the wrong label was seen. Why one of two unrelated failing test files was excused early and the other was not is not explained; the new rule covers both.
+- Known: the two cost and time estimates printed at the start of a run can still contradict each other. That fix follows in the next release.
+
+## v11.208.0 (2026-12-08)
+
+### Fixed
+
+- Containers: the dashboard works again when you ask for it inside a container. `loki docker start --api`, `loki sandbox` and `docker compose -f docker/docker-compose.yml run --service-ports loki ...` publish it on your machine's loopback, at http://localhost:47822 by default (set `LOKI_DASHBOARD_PORT` to change it). Since 11.205.0 the images still published port 57374, where nothing listened.
+- The dashboard in a container always requires a token: your `LOKI_CONTROL_TOKEN` if you pass one, otherwise one that Loki writes to `.loki/dashboard/control-token` in your project, readable only by you and never printed. Open the URL with `#token=<token>` appended. Outside a container nothing changes: the dashboard stays on loopback.
+- SDKs: the Python and TypeScript SDKs now talk to the Control Plane at http://127.0.0.1:47821 by default, or to `LOKI_CONTROL_URL` with `LOKI_CONTROL_TOKEN`. Methods for features the Control Plane does not have (projects, tenants, API keys, sessions, task writes, cancel and replay, audit verify) now fail at once with an error that says what to use instead, where before they called a port that no longer answers.
+
+### Upgrade notes
+
+- Nothing listens on port 57374 any more. Update port mappings, bookmarks and scripts: a container dashboard is on host port 47822 by default; `deploy/docker-compose` uses host port 47821; the Helm chart's `service.port` and its Prometheus annotation change from 57374 to 47821; the images expose 47821.
+- With plain `docker run`, publish `127.0.0.1:47821:47821` and add `start --api`.
+- SDKs: if you passed a base URL with port 57374, drop it or point it at 47821. In TypeScript, `Run.id` is now `number | string`, because Control Plane runs are named `source:run`.
+
+### Checked, and not checked
+
+- The fast checks pass, with the new SDK suite (38 checks against the real Control Plane app), the CLI suite (158 checks, including a real server bound the way a container binds it, refusing a request without the token), the Docker source checks and the dashboard suite.
+- Not checked: no image was built or run before release, because Docker was not available on the build machine; the release's own image builds are the first. `loki sandbox` is checked by syntax and source only. The Terraform outputs and the Python package build were not run.
+- Known limits: the token file sits in the project folder, where the run's agent can read it; a dashboard already running on loopback inside a container is reused, not rebound; some wiki pages still show the old port in host-side examples.
+
+## v11.207.1 (2026-12-08)
+
+### Changed
+
+- The dashboard palette is deeper and calmer. The sidebar is now ink (a very dark violet-navy) in the light theme too, the violet used for buttons and selection is one step deeper than before, and the greys are cool neutrals instead of lavender tints. Green, amber and red still mean status only. Looked at in a browser at 1440 wide, light and dark; the dashboard suite passes.
+
+## v11.207.0 (2026-12-08)
+
+### Changed
+
+- The dashboard's run page now shows the big picture first. The Overview fits on one screen: the verdict in one sentence, what you need to do, and four tiles that open their sections (Promised, Open items, Change, Cost and time), with the item that holds the label shown right there.
+- Sections have tabs and their own addresses (`#run/<source>/<run>/promised`, `/open`, `/change`, `/cost`), so a link opens the right section and the browser's back button works. The run's title, label, stage bar and tabs stay in view while a section scrolls.
+- Promises are counted apart from everything else. A run whose 17 promises are all proven now says "17 of 17 promises proven" instead of "17 of 127 proven".
+- Open items are grouped by kind with a count and one plain sentence on what the kind means. What holds the label comes first and is open; groups that are only for your information (tests that were already failing before the change, files outside the stated scope, and the rest) are closed by default. A long group has a filter box and shows 25 lines until you ask for all.
+- The Change section lists every file with a bar for its size. Cost and time shows tokens, sessions, the receipt and how long each stage took.
+- The work list folds the runs of one issue under its latest attempt, and has a search box and filters by label (All, Not verified, Verified, Running).
+- Keys: j and k or the arrows move through the list, 1 to 5 open a section of the open run, Escape goes back to the list, n starts new work.
+- One signature colour, Loki violet (the colour of the website), now carries the dashboard: the mark, primary buttons, the selected item and the stage bar, in light and dark. Neutral greys are tinted towards it. Green, amber and red mean status only.
+
+### Checked, and not checked
+
+- The dashboard suite passes, with new checks for the grouping, the counts, the section addresses, the work list and the drawn run page. The fast checks pass.
+- Looked at in a browser against real runs at 1440 wide, light and dark. Not checked: narrow screens below 1024 wide, a screen reader, and the other pages (Spend, Settings, Why runs fail, New work), which only take the new colours.
+
+## v11.206.0 (2026-12-08)
+
+### Changed
+
+- Loki now gives credit for a change's own test in three cases where it used to say the test failed without the change and still refused to count it:
+  - A Go test that panics inside the project's own code before the change and passes after it now counts as proof, when the test itself checks a result (`LOKI_E10_PROOF_GO_PANIC=0` turns it off).
+  - pytest's "DID NOT RAISE" now counts as a failed check, when the failing test itself refers to the code the change touched (`LOKI_E10_PROOF_DID_NOT_RAISE=0`).
+  - A Go test in the same package as the changed file is now followed into that file (`LOKI_E10_PROOF_GO_PKG=0`).
+- When a test failed without the change but still did not count as proof, the hold now says why.
+
+### Measured, and not measured
+
+- Calibration on the held-out set equals the previous release: 32 runs, 29 labeled right, 0 false VERIFIED.
+- Replay, with no model, of 25 correct fixes that were held with "test fails without the fix: yes": 3 now read VERIFIED, 6 lose that hold, 19 keep it. 75 bad variants of the same tasks were replayed on an earlier, looser version of these rules: none changed label and none read VERIFIED. A replay is not a live result.
+- The gain is small. Most of the remaining holds come from Go tests that reach the changed code only through files the change did not touch, and from changes to a module constant, which declares no symbol. Those are not fixed here.
+- Not measured: the other 49 correct fixes of that set, the external-patch path (`--seal-existing`), and any real run. The rule that observes a sealed patch's own test (`LOKI_E10_SEAL_OWN_PROOF`) stays observe-only. scope-and-fix has the same 5 red legs as the previous releases.
+
+## v11.205.0 (2026-12-08)
+
+### Added
+
+- `loki start "<goal>" --isolation worktree` (short form `-w` or `--worktree`, or `LOKI_ISOLATION=worktree`) puts the whole run in its own git worktree under `~/.loki/worktrees`. Your checkout, your current branch and your files, uncommitted and untracked ones included, are not touched, and the run says once at the start that your uncommitted changes are not part of it. Two isolated runs on the same repository can run at the same time, each on its own branch. When the run's pull request opens, the worktree is removed and the summary names where the receipt was kept. When the run does not publish (FAILED, PARTIAL or `--no-pr`), the worktree is kept and the summary names its path, its branch and the command to remove it. Isolation is off by default in this release; runs without the flag behave as before. (#232)
+
+### Changed
+
+- Loki now ships one dashboard and API server, the Control Plane. `loki dashboard`, `loki dashboard start/open`, `loki api start`, `loki serve` and `loki start --api` start or reuse it, and `loki dashboard status/url` and `loki api status` report it. `--port` sets its port. `loki metrics prometheus` reads its `/v1/metrics`. (#677)
+
+### Removed
+
+- The classic Python FastAPI server on port 57374 is removed, with its server-only modules, its Dockerfile, compose file and requirements, and `collab/`. The npm package and Docker images no longer install fastapi, uvicorn or sqlalchemy for the dashboard.
+- A non-loopback `--host`, `--tls-cert`, `--tls-key` and `LOKI_LEGACY_DASHBOARD=1` now exit with code 2 and name the replacement: `LOKI_CONTROL_HOST` plus `LOKI_CONTROL_TOKEN` with `loki control serve`, or a TLS proxy in front of it.
+- `loki migrate start` no longer starts a server; use `loki migrate status`.
+
+### Checked, and not checked
+
+- The fast checks pass, with pack-contents and hygiene, and the suites these changes touch pass. No label rule changed, so no calibration run applies.
+- Not run: a Docker image build before release, a real legacy-engine run, the full suite, and any real model run. No real run has used isolation yet.
+- Known limits: container dashboards that publish port 57374 serve nothing now; the Control Plane has no TLS of its own; the SDKs still default to port 57374; with isolation, `--spec`, `--seal-existing`, `--base-current`, `--attempts` and `--isolation docker` are refused, a worktree copies the dependency folders your checkout ignores, and `loki status`, `stop` and `resume` for an isolated run work from its worktree folder.
+
+## v11.204.0 (2026-12-08)
+
+### Added
+
+- A PRD with milestones (`## Milestone N` sections or a `milestones:` list) started with `loki start prd.md` in a git folder that has no github.com origin now builds milestone by milestone. Each milestone is its own run with its own signed receipt. When a milestone is VERIFIED its work is fast-forwarded into your branch and the next one builds on top of it. Loki stops at the first milestone that is not VERIFIED and merges nothing from it; its run branch keeps the work. The end summary lists each milestone as done and proven, stopped, or not started, with its receipt path. Running the same command again skips proven milestones and continues from the one that stopped. (#676)
+- `loki github setup [--dry-run] [--repo owner/repo] [--label NAME]` sets up label-to-pull-request on GitHub Actions: it writes a short caller workflow pinned to this release, creates the label, and walks through the secret and the Actions setting with `gh`. `--dry-run` changes nothing and prints each step. It never prints or stores a secret. (#667)
+- Label-to-pull-request on GitHub Actions now puts the `loki/receipt` commit status on the pull request it opens, only when the pushed commit's tree is the tree the receipt measured: success for VERIFIED, failure otherwise. If the trees differ or the receipt is missing, no status is set and the issue comment says why. (#672)
+- `loki start owner/repo --label L --limit N --parallel K` runs the labelled issues, K at a time. `loki start --answer "text" [run-id]` answers a blocked run. `loki stop --graceful` asks the run in this folder to stop at its next stage boundary. `loki receipt key` prints the receipt-signing public key. `loki verify <PR url>` verifies a pull request, and `loki verify [run] --sarif` writes the run's SARIF.
+
+### Changed
+
+- Commands and flags that `loki help` lists now either run on the default engine or are no longer advertised as default-engine options. A test runs every advertised target and fails on an unknown command.
+- `loki start 123`, `#123` and `PROJ-456` are now read as issues (an issue of this checkout's GitHub repository, or a Jira key) as the help always said. Use `--brief` to keep such a word as plain text.
+
+### Upgrade note
+
+- A workflow that calls the Loki issue-to-PR workflow must now also grant `statuses: write`. The example, the guide and the file that `loki github setup` writes already do.
+
+### Checked, and not checked
+
+- The fast checks and the four suites this release touches pass. No label rule changed, so no calibration run applies.
+- Not run: the full suite, any real model run, and any real GitHub Actions workflow. The GitHub calls in `loki github setup` and the status step are tested against a stub `gh` only.
+- Known limits: with a github.com origin a milestone PRD still ends in one group receipt and no pull request per milestone; a folder with another kind of remote takes the local milestone path and opens no pull request; `loki start --dry-run` still accepts a few flags that the real start refuses; run isolation in its own worktree is not built yet and is no longer advertised.
+
+## v11.203.0 (2026-12-08)
+
+### Security
+
+- `loki magic generate` and the MCP tool `loki_magic_generate` no longer run code hidden in a `--placement`, `--from-screenshot` or `--from-spec` value. Before this fix a value containing a quote was pasted into Python source and executed. These values now reach Python as plain data, and the MCP tool refuses a placement that is not a plain project-relative path. (#747)
+
+### Added
+
+- Running `loki start owner/repo#N` again on an issue that already has an open Loki draft pull request now continues that draft instead of stopping with exit 2. Loki reads the draft's open holds and gives them to the model as the work, builds on the draft's branch, and updates the same pull request, which stays a draft until a run proves it. `--fresh` starts the issue over from the base branch and names the pull request it replaces. A ready-for-review pull request, a draft with no readable holds and a draft waiting on an answer still stop the run, and the message names both ways forward. (#687)
+- Saying "Loki Mode" inside Claude Code now hands the task to the engine instead of running the old in-session loop: it starts the run with `loki start --detach` (or the MCP tool `loki_v10_run`), follows it with `loki status`, passes your reply to a blocked run with `loki answer`, and reports the outcome, the pull request link and the receipt in plain words. It checks the receipt with `loki verify` and reports an unchecked receipt as unchecked.
+
+### Changed
+
+- `--seal-existing` in a repository with a github.com origin now seals the given patch instead of splitting into group units. (#751)
+- A check where every test stops on the same start error on the base and on the change (for example a database that is not running) is reported as not run, with the error in plain words, instead of FAILED. (#752)
+- When the Project Model is unknown, intake still installs the root manifest's dependencies, and a `node_modules` linked in from elsewhere counts as installed. A sealed patch that edits a manifest or lockfile gets its package's install again after it is applied. (#716)
+- A `node:test` file runs through the launcher the repository's own test script declares (for example `tsx --test`).
+- Test runs on the change use the same `CI=1` as runs on the base, so the two compare like for like.
+- A teardown added together with a new test case is no longer called a weakened test.
+- A new observe-only rule (`LOKI_E10_SEAL_OWN_PROOF`) records when a sealed patch's own test fails without the change and passes with it. It does not change the verdict yet. (#753)
+
+### Checked, and not checked
+
+- Calibration on the held-out set equals 11.200.0: 32 runs, 29 labeled right, 0 false VERIFIED.
+- The fast checks pass, and of the seven suites this release touches, six pass. scope-and-fix has 5 red legs that are identical on the previous release (1282 passed against 1273 before).
+- Not run on this release: the full run-safety suite, the guard rows, any real model run, and a live MCP session for the security fix.
+- Known gaps: on a continued draft the pull request body names the new run's branch in one line; continuing a draft whose branch must be fetched, or whose base moved, has no hermetic test; a failed patch install is not yet its own hold; the Claude Code plugin's start command still uses a flag the router refuses.
+
+## v11.202.0 (2026-12-08)
+
+### Added
+
+- `loki improve` tells you why runs in a repository end below VERIFIED and where each cause gets fixed: your setup, the task, the starting model, a lesson for the next session, Loki itself, or model training. It reads only the records Loki already keeps (run events, intact receipts, lessons), makes no model or network call, and never changes a label, a check or a verdict. When no record says why, it says not known. `--detail` shows the rule, the confidence and the exact event or receipt field behind each answer; `--json` gives the full report; `--since 30d`, `12h` or a date narrows the window. `loki improve why <run|latest>` explains one run step by step. The command is hidden from `loki --help` for now. (#750)
+- The dashboard has a new "Why runs fail" page with the same ranked causes: the plain sentence first, the details behind a button.
+- `loki improve loop` is an improvement loop you start yourself. It watches lesson candidates (a failure that came back on at least two different tasks) and counts only later runs. In the default observe mode nothing reaches a run until you run `loki improve loop promote <id>`. A promoted lesson is kept only if the failure came back less often and no fewer runs were VERIFIED; otherwise it is taken back. `loki improve loop off` or `LOKI_IMPROVE_LOOP=off` turns it off.
+- `loki improve mark` records whether a blame or a reviewer finding was right, and `loki improve agreement` shows the rate once there are enough marks.
+- An opt-in training export, allowed per checkout, writes redacted, deduplicated rows to a file you name. Nothing leaves your machine.
+- A run's start event now records its kind (`user`, `eval` or `test`, from `LOKI_RUN_KIND`).
+
+### Fixed
+
+- The dashboard UI test file had a missing brace that made the control-ui suite silently run none of its checks. All of them run again.
+
+### Not measured, and known limits
+
+- No quality gain is claimed: no run has shown that the causes view or the loop raises the VERIFIED rate.
+- The loop counts only runs that start after a candidate exists. A lesson needs at least 3 later runs before it can be tried and 5 applied runs before it is kept or taken back.
+- Runs with the bare build session (`LOKI_SESSION=bare`) put no lessons in the brief, so a lesson on trial is neither applied nor counted on those runs.
+- The export leaves out runs whose receipt names the model by an alias (the default `sonnet`), so with today's defaults most runs are left out, and it has not been run end to end on a real paid run.
+- This release was shipped on the fast checks and the suites this change touches. The full run-safety and scope-and-fix suites were not rerun on it.
+
+## v11.201.0 (2026-12-08)
+
+### Added
+
+- A new setting, `LOKI_SESSION` (also `loki start --session full|bare|auto`), chooses how the build session of an issue run on the claude provider is set up. It is off by default: `full` is today's behavior and nothing changes unless you set it. `bare` gives the build session one tool (Bash), a short fixed prompt that describes the runtime and says nothing about how to work, a brief without coaching text, the repo map or retrieved doc passages, and no plan stage. `auto` picks `bare` only when the build model is in the top class of the model catalog, so a new model needs a catalog line and never a code change. (#754)
+- In a bare session the model sets the timeout of each command (up to about 29 minutes when the run has no time limit), no turn cap is derived, and one line after each command shows the turn number, elapsed time and context size (`LOKI_SESSION_METER=0` turns the line off).
+- The start line and the `run.started` event name the session mode.
+
+### Not measured, and known limits
+
+- No accuracy, cost or speed result is claimed for `bare`. On a first screen of six fresh real issues, a plain Opus session and a Bash-only Opus session both failed the merged tests on almost every run (1 of 12 and 0 of 6), so that set cannot tell them apart; the Bash-only runs cost about 6 percent less on one seed. The Loki arms have not run yet.
+- The checks after the build session run the same code, but what they are given can differ: with no plan session, a prose issue with no acceptance list is judged on its title line.
+- The bare brief carries a shorter set of safety boundaries than the full one, and on an issue that has its own acceptance list it can be longer than the full brief.
+- In a bare session every file is written through Bash, so file contents the session writes appear in `.loki/logs/bash-audit.jsonl`.
+- `loki start "<task>" --session` with a missing or malformed value is not refused on the shell route the way it is on the TypeScript route.
+- Self-managed context and a sandbox are not part of this change. The receipt does not carry the session mode yet.
+- The idea follows arXiv 2612.02442, whose results are on benchmarks that are not pull-request work.
+
 ## v11.200.0 (2026-12-04)
 
 ### Added

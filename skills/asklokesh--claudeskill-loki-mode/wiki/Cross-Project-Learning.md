@@ -1,6 +1,6 @@
 # Cross-Project Learning
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.200.0 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.211.2 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Loki Mode's memory system that learns from every session and applies insights to future projects.
 
@@ -141,13 +141,10 @@ loki memory dedupe
 
 ## API Endpoints
 
-All memory routes live under `/api/memory` on the dashboard (port 57374):
+The Control Plane (port 47821) serves read-only memory routes under `/v1/memory` (episodes, patterns, skills, economics; owner token when `LOKI_CONTROL_TOKEN` is set). Summary, search and stats belonged to the removed classic server; use `loki memory` for those.
 
 ```bash
-curl http://localhost:57374/api/memory/summary
-curl "http://localhost:57374/api/memory/patterns?limit=10"
-curl "http://localhost:57374/api/memory/search?q=authentication&collection=patterns"
-curl http://localhost:57374/api/memory/stats
+curl "http://localhost:47821/v1/memory/patterns?limit=10"
 ```
 
 ---

@@ -130,7 +130,7 @@
       "description": "Bridges local Claude Code, Codex, and Antigravity (agy) sessions when native tools can't reach the target (replaces peer-message). Supports local DSH durable inboxes. Use for cross-product messaging, one-command reply, kqueue event-driven wait, unified inbox, delivery verification (Held included), shared-work ownership leases, or inbound peer assertions. Not for same-product/subagent messaging (use native tools), spawning agents, full history, or cross-machine messaging (use Agent Use: https://useagent.app). Triggers: agent-message、peer-message、跨产品通信、原生工具未覆盖的会话、脚本回帖、peer 送达排查、共享在制品归属核实、Antigravity/agy 跨会话通信。",
       "source": "./agent-message",
       "strict": false,
-      "version": "2.1.0",
+      "version": "2.1.1",
       "category": "communication",
       "keywords": [
         "agent-message",
@@ -383,7 +383,7 @@
       "description": "Apple-platform development and operations suite for macOS window capture, TCC and Keychain dialog diagnosis, Full Disk Access repair, iOS/macOS app development, disk cleanup, launchd watchdogs, symptom-driven macOS troubleshooting, and remote-desktop IME guards.",
       "source": "./daymade-macos",
       "strict": false,
-      "version": "1.36.0",
+      "version": "1.36.2",
       "category": "suite",
       "keywords": [
         "suite",
@@ -415,7 +415,7 @@
       "description": "Audio processing suite covering the full speech pipeline: ASR transcription (Qwen3, StepFun) with batch-mode guards against music-only repetition-loop hallucinations, speaker diarization and CAM++ voiceprint identification for multi-speaker recordings, transcript error correction, structured meeting minutes generation, and TTS voice synthesis (StepFun). Install once for the complete audio workflow.",
       "source": "./daymade-audio",
       "strict": false,
-      "version": "1.65.25",
+      "version": "1.65.32",
       "category": "suite",
       "keywords": [
         "suite",
@@ -607,7 +607,7 @@
       "description": "Audits, preserves and recovers local Git state before cleanup: unpushed or wrong-branch commits, dirty worktrees, duplicate clones, stashes, dangling commits, squash-merge uncertainty. Use when the user fears lost work, wants to recover a commit, asks if a branch is actually merged, asks whether a branch, worktree or clone is safe to delete, or wants one clean main (误删分支 / 还有没有丢的东西). Not for GitHub PR operations.",
       "source": "./git-safety-net",
       "strict": false,
-      "version": "1.33.14",
+      "version": "1.33.17",
       "category": "developer-tools",
       "keywords": [
         "git",
@@ -888,7 +888,7 @@
       "description": "MUST be used first for tunnel / proxy-path connectivity failures or slow throughput (网络故障 / 连不上 / 代理或隧道下超时). Diagnoses Tailscale, proxy, TUN, DNS and SSH-tunnel problems on macOS and Windows/WSL, e.g. Tailscale ping works but SSH fails, curl works but browser gets 503, Git/Docker fails behind the proxy, or downloads crawl despite a reachable proxy. Not for application-layer bugs (use debugging-network-issues).",
       "source": "./tunnel-doctor",
       "strict": false,
-      "version": "1.18.12",
+      "version": "1.18.15",
       "category": "developer-tools",
       "keywords": [
         "tailscale",
@@ -1017,7 +1017,7 @@
       "description": "Investigates network, streaming and protocol failures with falsification-first layered experiments, the general fallback for unknown root causes. Use for ECONNRESET / RST_STREAM / SSE stalls, CDN/CGNAT timeouts or certificate errors, throughput collapse where everything returns 200 but transfers crawl, or LAN identity/topology mysteries. Not for known Tailscale/TUN/DNS/proxy-path conflicts (use tunnel-doctor).",
       "source": "./debugging-network-issues",
       "strict": false,
-      "version": "1.12.5",
+      "version": "1.12.6",
       "category": "developer-tools",
       "keywords": [
         "debugging",
@@ -1293,7 +1293,7 @@
       "name": "varun-reset-antigravity",
       "source": "./varun-reset-antigravity",
       "strict": false,
-      "version": "1.0.1",
+      "version": "1.1.0",
       "category": "utilities",
       "keywords": [
         "antigravity",

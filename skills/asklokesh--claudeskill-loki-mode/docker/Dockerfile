@@ -1,7 +1,8 @@
 # Loki Mode Docker Image (multi-arch: amd64 + arm64)
 # Build: docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile -t loki-mode .   (from the repo root)
 # Run:   docker run -it -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" -v $(pwd):/workspace asklokesh/loki-mode start prd.md
-# Dash:  docker run -it -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" -p 57374:57374 -v $(pwd):/workspace asklokesh/loki-mode start --api prd.md
+# Dash:  docker run -it -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" -p 127.0.0.1:47821:47821 -v $(pwd):/workspace asklokesh/loki-mode start --api prd.md
+#        then open http://localhost:47821/#token=<token>; the token is in ./.loki/dashboard/control-token (or pass -e LOKI_CONTROL_TOKEN)
 
 ARG BUN_VERSION=1.4.2
 
@@ -23,12 +24,12 @@ RUN bun run build:all
 FROM ubuntu:24.04
 
 LABEL maintainer="Lokesh Mure"
-LABEL version="11.200.0"
+LABEL version="11.211.2"
 # v7.4.5 fix (BUG-3): override the OCI-standard image.version label that
 # BuildKit auto-injects from the FROM ubuntu:24.04 base. Registries and
 # scanners read this; without the override they reported the Ubuntu version
 # (24.04) instead of the Loki Mode version.
-LABEL org.opencontainers.image.version="11.200.0"
+LABEL org.opencontainers.image.version="11.211.2"
 LABEL description="Loki Mode by Autonomi - Autonomous spec-to-product system (RARV-C closure loop). Providers: Claude Code (CLI or Agent SDK) and opencode"
 LABEL url="https://www.autonomi.dev/"
 
@@ -188,7 +189,8 @@ RUN cd loki-ts && npm install --no-save --no-package-lock @anthropic-ai/claude-a
     @anthropic-ai/sdk@1.6.0 \
     && chown -R loki:loki node_modules
 
-# Install dashboard and MCP server Python dependencies.
+# Install the MCP server Python dependencies (the dashboard is the Control
+# Plane, a bun server; dashboard/ holds only stdlib library modules).
 # mcp/requirements.txt is installed here so the MCP SDK is present in the image:
 # Glama's clean-room introspection builds this image and launches the server, and
 # a baked-in SDK lets `loki mcp` serve tools without a first-run bootstrap.
@@ -198,7 +200,6 @@ RUN cd loki-ts && npm install --no-save --no-package-lock @anthropic-ai/claude-a
 # BackendNotAvailableError at runtime. GCS/Azure SDKs stay lazy (bring-your-own
 # via their own image layer) since they are less common deploy targets.
 RUN pip3 install --no-cache-dir --break-system-packages \
-    -r dashboard/requirements.txt \
     -r mcp/requirements.txt \
     boto3
 
@@ -219,9 +220,11 @@ RUN mkdir -p /workspace && \
 # Set workspace as working directory
 WORKDIR /workspace
 
-# Expose Control Plane port (LOKI_CONTROL_PORT, default 47821).
-# 57374 stays exposed only for the legacy dashboard shim and `loki start --api`.
-EXPOSE 47821 57374
+# Expose Control Plane port (LOKI_CONTROL_PORT, default 47821). With --api or
+# LOKI_DASHBOARD=true it binds 0.0.0.0 in the container, always behind a token
+# (LOKI_IN_CONTAINER below; loki-ts/src/commands/control.ts containerPublishPlan).
+EXPOSE 47821
+ENV LOKI_IN_CONTAINER=1
 
 # Security: Switch to non-root user
 USER loki

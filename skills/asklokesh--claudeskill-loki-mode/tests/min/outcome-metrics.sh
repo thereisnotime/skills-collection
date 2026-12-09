@@ -42,6 +42,17 @@
 #   2. packages/control-plane/src/server/routes/stats.ts costPerVerified: count ALREADY_SATISFIED as verified.
 #   3. packages/control-plane/src/server/routes/stats.ts pct: Math.ceil the rank instead of round half to even.
 #   4. packages/control-plane/src/server/routes/stats.ts computeOutcomes: first pass ignores fix rounds.
+#   A1 change graph (each run against tests/min/fixtures/change-graph.ts on 2026-12-08 and restored; the legs that failed):
+#   P1 runs.ts projectRun: changeId ignores run.started change_id: C6, C7, C8, C9, C10. P2 changes.ts syncChanges: skip filling the rows an
+#   older Loki wrote: C5. P3 changes.ts factsOf: an event after the end seal counts: C7. P4 events.ts validateEnvelope: skip the change event
+#   check: C1, C8. P5 db/prune.ts: no re-fold after a delete: C10. P6 runs.ts rebuildRun: a change stream gets a runs row: C8, C9. P7 changes.ts
+#   foldChange: cost sums the priced runs only: C6, C10. P8 reconcile.ts: no re-fold after stopping a run: C10. P9 events.ts changeIdFor:
+#   hash the issue ref as given: C2.
+#   Review fixes (each run against the driver on 2026-12-09 and restored; each failed only its own leg): S6 events.ts: check change_id on every
+#   type again: C11. S2 events.ts: touch data before the try: C12. S5 events.ts: canonicalize issue URLs only, not pull: C13. M1 changes.ts:
+#   one OR term per member run: C14. M1 changes.ts refoldSafely: rethrow: C15. S3 changes.ts: count events of unattested or unsealed runs: C16.
+#   S4 changes.ts: the stored verdict: C17. S1 db/prune.ts: skip the ids the events name: C18. N1 routes/changes.ts: no floor on limit: C19.
+#   N2 changes.ts: write rolled_back for a rolled back deploy: C20.
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
@@ -330,7 +341,7 @@ const opencode = m.priorFor("openrouter/some-vendor/model", {});
 console.log(JSON.stringify({ tier: def?.tier, first, auto, autoNoHaiku, off, opencode }));' "$QDIR/cache" 2>&1)"
 tier="$(printf '%s' "$qout" | jq -r .tier 2>/dev/null)"; first="$(printf '%s' "$qout" | jq -r .first 2>/dev/null)"
 [ "$tier" = "loki-default" ] && ok "default-path model has a prior (loki-default)" || bad "default-path prior: $qout"
-grep -qE '^estimate: about \$0\.19 \(range \$0\.12-\$0\.39\), about 1 min \(range 1-5 min\), first run in this repo' <<< "$first" && ok "first-run quote carries dollars and a time band: $first" || bad "first-run quote text: $first"
+[ "$first" = "estimate: about \$0.19 (range \$0.12-\$0.39), about 1 min (range 1-5 min), prior (loki-default): no project shape here" ] && ok "prior quote carries dollars and a time band, says it is a prior and why, never 'first run in this repo': $first" || bad "prior quote text: $first"
 [ "$(printf '%s' "$qout" | jq -r .auto 2>/dev/null)" = "loki-haiku-flag" ] && ok "LOKI_ROUTER=auto quotes the haiku-flag band" || bad "router auto tier: $qout"
 [ "$(printf '%s' "$qout" | jq -r .autoNoHaiku 2>/dev/null)" = "loki-default" ] && ok "LOKI_ROUTER=auto with LOKI_ALLOW_HAIKU=false keeps the provider-default quote" || bad "router auto, no haiku tier: $qout"
 grep -q '^estimate: NOT AVAILABLE' <<< "$(printf '%s' "$qout" | jq -r .off 2>/dev/null)" && ok "LOKI_COST_PRIOR=0 drops the first-run prior" || bad "LOKI_COST_PRIOR=0: $qout"
@@ -452,6 +463,11 @@ const rows = cp.rowsFromReceipts(runs);
 out.large = cp.sizedText(rows, "large");
 out.small = cp.sizedText(rows, "small");
 out.none = cp.sizedText([], "large");
+// #694: fewer than 3 finished runs of the size: the carried start quote (here the benchmark prior), then the count
+const prior = { ok: false, reason: "0 finished runs for shape ts-lib, need 3", prior: cp.priorFor("claude-opus-4-1", {}) };
+out.small_prior = cp.sizedText(rows, "small", prior);
+out.large_cap = cp.sizedText(rows, "large", undefined, 5);
+out.after = [cp.quoteAfterSizing({}, runs), cp.quoteAfterSizing({ LOKI_COST_CONFIRM: "1" }, runs), cp.quoteAfterSizing({ LOKI_COST_PREVIEW: "0" }, runs), cp.quoteAfterSizing({}, join(base, "nope"))];
 const skipDir = join(base, "skip"); mkdirSync(skipDir, { recursive: true });
 mk(skipDir, "b1", rc("FAILED", 3, 100), "large"); mk(skipDir, "b2", null, "large"); mk(skipDir, "b3", rc("VERIFIED", "NOT RECORDED", 100), "large"); mk(skipDir, "b4", rc("PARTIAL", 2, 0), "large");
 let threw = false, skipRows: unknown[] = [];
@@ -467,12 +483,16 @@ out.json = line({}, true, false, "variant", "large");
 out.again = line({}, false, true, "variant", "large");
 out.other = line({}, false, false, "stage.started", "large");
 out.on = line({}, false, false, "variant", "large");
+out.on_small = cp.sizedQuoteLine({}, false, false, "variant", "small", runs, JSON.stringify({ ...prior, road: "issue" }));
 console.log(JSON.stringify(out));
 TS
 QS="$(cd "$ROOT/loki-ts" && bun "$QSJS" "$ROOT/loki-ts/src" "$T/qs" 2>&1)"
 qsj() { printf '%s' "$QS" | jq -r "$1" 2>/dev/null; }
-[ "$(qsj .large)" = 'sized large: about $5.42 (range $4.65-$7.22), about 33 min, from 3 finished large runs in this repository' ] && ok "sizedText: three finished large runs give the median, range and minutes" || bad "sizedText large: $QS"
-[ "$(qsj .small)" = 'sized small: no estimate yet (0 finished small runs here); the largest finished run in this repository cost $7.22 and took 42 min' ] && ok "sizedText: a size with no finished run says so and names the largest finished run" || bad "sizedText small: $QS"
+[ "$(qsj .large)" = 'estimate: about $5.42 (range $4.65-$7.22), about 33 min (range 21-42 min), from 3 finished large runs in this repository' ] && ok "sizedText: three finished large runs give the one estimate: median, range and minutes" || bad "sizedText large: $QS"
+[ "$(qsj .small)" = 'estimate: NOT AVAILABLE (no estimate carried from the run start); 0 finished small runs in this repository, 3 needed for a small estimate' ] && ok "sizedText: a size with too few finished runs and no carried quote says NOT AVAILABLE and the count" || bad "sizedText small: $QS"
+[ "$(qsj .small_prior)" = "estimate: about \$0.21 (range \$0.13-\$0.41), about 1 min (range 1-6 min), prior (loki-opus): 0 of 3 runs of this shape here; 0 finished small runs in this repository, 3 needed for a small estimate" ] && [ "$(qsj .on_small)" = "$(qsj .small_prior)" ] && ok "sizedText: too few finished runs of the size quote the carried prior, say it is a prior, and give the count (FireLater#101 printed a prior and a 5-run quote)" || bad "sizedText small prior: $QS"
+[ "$(qsj .large_cap)" = "$(qsj .large); WARNING estimate high \$7.22 exceeds cap \$5.00" ] && ok "sizedText: the size quote carries the cap warning the start line had" || bad "sizedText cap: $QS"
+[ "$(qsj '.after|@json')" = '[true,false,false,false]' ] && ok "quoteAfterSizing: finished runs on record hold the quote for the sized line; LOKI_COST_CONFIRM=1, the preview off or no finished run keep it on the start line" || bad "quoteAfterSizing: $QS"
 [ "$(qsj .none)" = "" ] && ok "sizedText: no finished run on record prints nothing" || bad "sizedText none: $QS"
 [ "$(qsj '[.skip_rows,.skip_threw,.missing_dir]|@json')" = "[0,false,0]" ] && ok "rowsFromReceipts: FAILED, no receipt, NOT RECORDED cost and zero time are skipped; a missing dir reads empty; no throw" || bad "rowsFromReceipts skips: $QS"
 [ "$(qsj .start)" = 'estimate: about $0.51 (range $0.16-$0.86), about 2 min (range 2-2 min), from 10 finished runs of this pipeline (P) and shape ts-lib' ] && ok "start line on ten pass rows: the released numbers, now naming the pipeline" || bad "start line: $QS"
@@ -555,7 +575,7 @@ TS
 RM9="$(cd "$ROOT/loki-ts" && bun "$RM9JS" "$ROOT/loki-ts/src" "$T/rm9" 2>&1)"
 rm9j() { printf '%s' "$RM9" | jq -r "$1" 2>/dev/null; }
 KEY='issue: author + proof writer'
-[ "$(rm9j .na)" = "estimate: NOT AVAILABLE for this pipeline ($KEY): 0 of 3 finished runs; 6 earlier runs of shape multi-root:vitest ran other steps and cost \$0.24-\$2.56, 3-999 min" ] && ok "RM9: six old rows and a new run print NOT AVAILABLE for this pipeline with the range, not the benchmark prior" || bad "RM9 NOT AVAILABLE line: $RM9"
+[ "$(rm9j .na)" = "estimate: NOT AVAILABLE for this pipeline ($KEY): 0 of 3 finished runs; 6 earlier runs of shape multi-root:vitest ran other steps and cost \$0.24-\$2.56, minutes range too wide to quote" ] && ok "RM9: six old rows and a new run print NOT AVAILABLE for this pipeline with the range, not the benchmark prior" || bad "RM9 NOT AVAILABLE line: $RM9"
 rm9j .na | grep -q 'benchmark prior\|about \$' && bad "RM9: the NOT AVAILABLE line fell to a number or the prior: $RM9" || ok "RM9: the NOT AVAILABLE line carries no 'about \$' and no benchmark prior"
 [ "$(rm9j .na_cap | grep -c WARNING)" = "0" ] && ok "RM9: no cap warning from rows that ran other steps" || bad "RM9 cap on other rows: $RM9"
 [ "$(rm9j .one)" = "estimate: no median yet, 1 of 3 finished runs of this pipeline ($KEY): \$10.41-\$10.41, 60-60 min" ] && ok "RM9: one matching run prints 'no median yet, 1 of 3' with its own range" || bad "RM9 one matching: $RM9"
@@ -563,7 +583,7 @@ rm9j .na | grep -q 'benchmark prior\|about \$' && bad "RM9: the NOT AVAILABLE li
 rm9j .one_cap | grep -q 'WARNING estimate high \$10.41 exceeds cap \$5.00' && ok "RM9: the cap warning uses the range of matching rows" || bad "RM9 cap on thin: $RM9"
 [ "$(rm9j .three)" = "estimate: about \$9.00 (range \$8.00-\$10.41), about 55 min (range 50-60 min), from 3 finished runs of this pipeline ($KEY) and shape multi-root:vitest" ] && ok "RM9: three matching runs print the median from matching rows, naming the pipeline" || bad "RM9 three matching: $RM9"
 [ "$(rm9j .three_cheap_other)" = "$(rm9j .three)" ] && ok "RM9: a cheap row of another pipeline does not move the median" || bad "RM9 cheap other row moved the quote: $RM9"
-rm9j .none | grep -q 'first run in this repo (benchmark prior, loki-default)$' && ok "RM9: no rows at all keeps the benchmark prior line" || bad "RM9 no rows: $RM9"
+rm9j .none | grep -q "prior (loki-default): 0 of 3 runs of this shape here\$" && ok "RM9: no rows at all keeps the benchmark prior line, named as a prior with the count it found" || bad "RM9 no rows: $RM9"
 rm9j .knob_off | grep -q '^estimate: about \$0.86 (range \$0.24-\$2.56), .*, from 6 finished runs of shape multi-root:vitest$' && ok "RM9: LOKI_COST_PIPELINE_KEY=0 prints today's shape-only line" || bad "RM9 knob off: $RM9"
 [ "$(rm9j '.rb.other|@json')" = '["history_other_pipeline","issue: author + proof writer",0,0.24,2.56,false]' ] && [ "$(rm9j '.rb.thin|@json')" = '["history_thin","issue: author + proof writer",1,10.41,10.41,false]' ] && [ "$(rm9j '.rb.hist|@json')" = '["history","issue: author + proof writer",3,true]' ] && ok "RM9: the receipt block carries history_thin and history_other_pipeline with pipeline, matched_runs, the range and no usd_mid" || bad "RM9 receipt block: $RM9"
 [ "$(rm9j '.qa|@json')" = '[3,1,500,1,1,1]' ] && ok "RM9: quoteAccuracy counts thin and other-pipeline quotes for within-range and keeps them out of the median error" || bad "RM9 quoteAccuracy: $RM9"
@@ -574,5 +594,164 @@ grep -qF 'const thin = thinRoute(ctx.provider, prior.intake?.source, issueAccept
 [ "$(rm9j '.stamp|@json')" = '["issue: author + proof writer","run-9","issue: author",null,"run-9",null,null]' ] && ok "RM9: stampRun records the key seen in the run's own events and the run id; unreadable events, no road or no author session give no key" || bad "RM9 stampRun: $RM9"
 [ "$(rm9j '.store|@json')" = '[1,"issue: author + proof writer","run-9"]' ] && ok "RM9: pipeline and run survive the history store; a non-string pipeline drops the row" || bad "RM9 store round trip: $RM9"
 # RM9 end
+
+# loki improve TRIAGE: the causes view. The driver (tests/min/fixtures/improve/causes.ts) writes 21 run folders worked out by hand (8 cause
+# groups, 6 skipped runs, one corrupt events file, one corrupt receipt) and holds B1 to B8: groups, counts, distinct tasks, cost with its priced
+# count and rank (B1), "not measured" for an unpriced group (B2), fix place, subjects and the many-tasks note (B3), skipped runs in no group and
+# the unknown groups last (B4), `loki improve --json` equal to GET /v1/improve/causes?repo= over the same runs ingested into an in-memory
+# control plane (B5), broken input and the plain text (B6), and a route that never opens the path an event names (B8). B7 (the view) is in
+# control-ui.sh. Planted defects, each run against this driver on 2026-12-07 and restored: (2) add a null cost as 0: B1, B2 and B6 fail.
+# (3) count a cancelled run as finished: B4 fails. (5) merge unknown into model: B1, B2, B3, B4, B6 and B8 fail. (9) read the receipt at the
+# path an event names: both B8 legs fail. (1) rank by cost first: B1 and B3 fail. (4) print the first group's fix place on every group: B6 fails.
+# (6) ignore ?repo=: both B5 legs fail. (8) count tasks by run id: B1 and B3 fail. (10) set the note on repeats of one task: B3 fails.
+res="$(bun "$ROOT/tests/min/fixtures/improve/causes.ts" "$T/improve-causes" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "improve ${l#PASS }" ;; FAIL\ *) bad "improve ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "improve causes driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# The dashboard's run cost equals the terminal's Cost line. The terminal and run.completed sum the stage cost events plus this run's child sessions
+# (util/child_ledger.ts runCost with the repo's .loki: the reviewer and other tool-less calls); the server cannot read that ledger, so projectRun
+# takes a finished run's total from run.completed and keeps the events for a live or a tampered run. FireLater#101 on 11.208.0 read 5.01 on the
+# dashboard and 6.08 in the terminal. Planted defect (fails the leg, run 2026-12-08): projectRun ignores run.completed cost_usd again.
+cat > "$T/cp-child.ts" <<'TS'
+const { projectRun } = await import(process.argv[2]! + "/packages/control-plane/src/server/runs.ts");
+const ev = (seq: number, type: string, stage: string | null, data: Record<string, unknown>) => ({ v: 1, seq, ts: `2026-12-01T10:00:${String(seq).padStart(2, "0")}.000Z`, run: "cp-child", type, stage, data });
+const head = [ev(0, "run.started", null, { provider: "claude", model: "sonnet" }), ev(1, "cost", "implement", { session_id: "a", usd: 1.25 }), ev(2, "cost", "prove", { session_id: "b", usd: 2 })];
+const done = ev(3, "run.completed", null, { verdict: "FAILED", not_proven: [], cost_usd: 4.5, wall_s: 10 });
+const live = projectRun(head, "s", "cp-child"), fin = projectRun([...head, done], "s", "cp-child"), tam = projectRun([...head, ev(3, "tamper.detected", null, {}), { ...done, seq: 4 }], "s", "cp-child");
+console.log(JSON.stringify([[live.costUsd, live.partialUsd], [fin.costUsd, fin.partialUsd, fin.measuredSessions], [tam.costUsd]]));
+TS
+CPC="$(bun "$T/cp-child.ts" "$ROOT" 2>&1)"
+[ "$CPC" = '[[3.25,3.25],[4.5,4.5,2],[3.25]]' ] && ok "dashboard cost: a finished run reads the run.completed total (child sessions included), a live or tampered run reads its cost events" || bad "dashboard cost with child sessions: $CPC"
+
+# A1 CHANGE GRAPH: the driver (tests/min/fixtures/change-graph.ts) holds C1 to C10 on its own file stores, apart from the outcome fixtures above:
+# change_id and change event validation (C1), the change_id a run records (C2), the emitter that never throws (C3), a store written at 11.208.0
+# migrating with every run a Change of its own (C4), the 11.208.0 migrator opening the 0009 store and its rows folded in on the next start (C5),
+# one issue's runs as one Change with cost null when one run is unpriced (C6), which change events count (C7), a change stream with no runs row
+# (C8), GET /v1/changes filters, order, paging and 404 (C9), prune, run removal and reconcile re-folding Changes (C10), and the review fixes
+# C11 to C20 (worker change_id, emitter, pull request ids, 1200-run Change, failing fold, effective verdict, unsigned counts, prune of named
+# Changes, limit and cursor, status names). Planted defects are listed in the header of this file.
+mkdir -p "$T/change-graph"
+res="$(bun "$ROOT/tests/min/fixtures/change-graph.ts" "$T/change-graph" "$HOME/.loki/keys/receipt-ed25519.pem" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "change graph ${l#PASS }" ;; FAIL\ *) bad "change graph ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "change graph driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# D3 ACCURACY LEDGER: the driver (tests/min/fixtures/accuracy-ledger.ts) holds D1 to D18 on its own file stores with a stub gh (no real GitHub
+# call): a reverted VERIFIED Change counted against the right Change (D1), a tampered VERIFIED run never VERIFIED (D2), unknown never success
+# (D3), a squash merge matched (D4), a three-run Change counted once (D5), rates withheld below the minimum sample (D6), a gh failure keeping
+# the old values (D7), no pass or gh call and unchanged CLI output with the switches off (D8), a dropped pr_outcomes table failing nothing (D9),
+# owner-only scope (D10), no GitHub text stored (D11), the per-pass bound at 5000 Changes (D12), and `loki trust` and `loki outcomes` with
+# LOKI_OUTCOMES_SOURCE=control (D13, D14; the real bin/loki, committed bundle), the 0013 migration (D15), a full revert pull
+# request page (D16), a pull request resolved by pr view (D17) and the gh jq filter run by the real jq (D18). Planted defects: the driver's header.
+mkdir -p "$T/accuracy-ledger"
+res="$(bun "$ROOT/tests/min/fixtures/accuracy-ledger.ts" "$T/accuracy-ledger" "$HOME/.loki/keys/receipt-ed25519.pem" 2>&1)"; arc=$?
+# the driver's exit status follows its legs: non-zero with any FAIL line, and non-zero on its planted self-test leg
+if grep -q '^FAIL ' <<< "$res"; then [ "$arc" -ne 0 ] && ok "accuracy ledger driver exits $arc with a failing leg" || bad "accuracy ledger driver exits 0 with a failing leg"; else [ "$arc" -eq 0 ] && ok "accuracy ledger driver exits 0 with every leg passing" || bad "accuracy ledger driver exits $arc with no failing leg"; fi
+AL_SELFTEST_FAIL=1 bun "$ROOT/tests/min/fixtures/accuracy-ledger.ts" "$T/accuracy-selftest" "$HOME/.loki/keys/receipt-ed25519.pem" >/dev/null 2>&1; src=$?
+[ "$src" -ne 0 ] && ok "accuracy ledger driver exits non-zero on its planted failing leg ($src)" || bad "accuracy ledger driver exits 0 on its planted failing leg"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "accuracy ledger ${l#PASS }" ;; FAIL\ *) bad "accuracy ledger ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "accuracy ledger driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# B3 METERING: GET /v1/cost/metering and `loki stats --metering` (commands/stats.ts runMetering) on an in-memory Control Plane with
+# priced, unpriced (partly priced) and subscription runs in organisations acme (api, web, ops) and beta (lab), teams acme/t1 = api, web and
+# acme/t2 = web (web is shared). Legs: every organisation's figures equal the sum of its repositories' (runs, micro-dollars measured, tokens,
+# sessions; dollars null when any of its repositories has an unpriced run); acme's dollars are null and labelled "not priced"; beta's (all
+# priced) are exact; the shared repository is counted in both teams and the note says team rows do not sum to the organisation; CSV and JSON
+# agree; a run whose run.started says budget unmetered is counted in "N runs started unmetered"; the CLI prints the same CSV.
+# Planted defects (each reverted; run 2026-12-09):
+#   P24. routes/cost.ts meterRow: usd = the priced sum even with unpriced runs: the "not priced" legs fail.
+#   P25. routes/cost.ts metering: keep one team per repository (the first): the shared-repository leg fails.
+#   P26. routes/cost.ts USAGE_COLS unmetered: the outer columns left bare (bound to e): the unmetered leg fails.
+cat > "$T/meter.ts" <<'TS'
+import { join } from "node:path";
+const root = process.argv[2]!;
+const { createApp } = await import(join(root, "packages/control-plane/src/server/app.ts"));
+const { runTenancyCommand } = await import(join(root, "packages/control-plane/src/db/tenancy.ts"));
+const { runMetering } = await import(join(root, "loki-ts/src/commands/stats.ts"));
+const { app, db } = createApp({ dbPath: ":memory:" });
+const io = { out: () => {}, err: (s: string) => console.log(`FAIL tenancy: ${s}`) };
+for (const a of ["org create acme", "org create beta", "org repos acme --add acme/api,acme/web,acme/ops", "org repos beta --add beta/lab", "team create acme t1", "team create acme t2", "team repos acme t1 acme/api acme/web", "team repos acme t2 acme/web"]) runTenancyCommand(db, a.split(" "), io);
+// [run, repo, session usd list (null = unpriced session), tokens per session, change, unmetered]
+const R: [string, string, (number | null)[], number, string, boolean][] = [
+  ["m1", "acme/api", [0.1, 0.2], 100, "chg-1", false], ["m2", "acme/api", [0.3333335], 70, "chg-1", false],
+  ["m3", "acme/web", [null, null], 40, "chg-2", false], // subscription run: no session priced
+  ["m4", "acme/web", [0.5, null], 30, "chg-3", true],   // partly priced, started unmetered
+  ["m5", "acme/ops", [0.25], 10, "chg-4", false],
+  ["m6", "beta/lab", [1.000001, 2], 5, "chg-5", false], ["m7", "beta/lab", [0.75], 5, "chg-6", false],
+];
+for (const [id, repo, usd, tok, change, unmetered] of R) {
+  const ev = (seq: number, type: string, data: Record<string, unknown>) => ({ v: 1, seq, ts: `2026-11-1${seq}T10:00:00.000Z`, run: id, type, stage: seq ? "implement" : null, data });
+  const evs = [ev(0, "run.started", { origin_repo: repo, provider: "claude", model: "sonnet", change_id: change, ...(unmetered ? { budget: "unmetered" } : {}) }),
+    ...usd.map((u, k) => ev(k + 1, "cost", { session_id: `s${k}`, model: "sonnet", ...(u === null ? {} : { usd: u }), input_tokens: tok, output_tokens: 1, cache_read_tokens: 2, cache_creation_tokens: 3 }))];
+  const r = await app.request("/v1/ingest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source: "meter", run_id: id, events: evs }) });
+  if (r.status !== 200) console.log(`FAIL ingest ${id}: ${r.status}`);
+}
+const leg = (name: string, cond: boolean, detail: unknown) => console.log(`${cond ? "PASS" : "FAIL"} ${name}${cond ? "" : `: ${JSON.stringify(detail).slice(0, 700)}`}`);
+const get = async (p: string) => (await app.request(`/v1/cost/metering?period=month&at=2026-11-20T00:00:00Z&${p}`));
+const J = async (by: string) => (await (await get(`by=${by}`)).json()) as { rows: Record<string, unknown>[]; totals: Record<string, unknown>; note?: string; unmetered: string; definitions: Record<string, string> };
+const [org, repo, team, change] = [await J("org"), await J("repo"), await J("team"), await J("change")];
+const byKey = (m: { rows: Record<string, unknown>[] }, k: string) => Object.fromEntries(m.rows.map((r) => [String(r[k]), r]));
+const orgs = byKey(org, "org"), repos = byKey(repo, "repo"), teams = byKey(team, "team");
+const NUM = ["runs", "priced_runs", "unpriced_runs", "unmetered_runs", "measured_usd_micros", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "tokens", "sessions", "measured_sessions"];
+const sumOf = (rs: Record<string, unknown>[]) => Object.fromEntries(NUM.map((k) => [k, rs.reduce((a, r) => a + Number(r[k]), 0)]));
+let reconcile = true; const why: unknown[] = [];
+for (const [o, list] of [["acme", ["acme/api", "acme/web", "acme/ops"]], ["beta", ["beta/lab"]]] as const) {
+  const s = sumOf(list.map((r) => repos[r]!)), anyNull = list.some((r) => repos[r]!.usd === null);
+  const usdSum = anyNull ? null : list.reduce((a, r) => a + Number(repos[r]!.usd_micros), 0);
+  for (const k of NUM) if (s[k] !== orgs[o]![k]) { reconcile = false; why.push([o, k, s[k], orgs[o]![k]]); }
+  if (usdSum !== orgs[o]!.usd_micros) { reconcile = false; why.push([o, "usd_micros", usdSum, orgs[o]!.usd_micros]); }
+}
+const allSum = sumOf(org.rows);
+for (const k of NUM) if (allSum[k] !== org.totals[k]) { reconcile = false; why.push(["totals", k, allSum[k], org.totals[k]]); }
+leg("reconciliation: each organisation equals the sum of its repositories, and the organisations sum to the total (no repository in two)", reconcile, why);
+leg("acme has unpriced runs: usd null with usd_note not priced, measured micro-dollars a stated lower bound (0.1+0.2+0.333334+0.5+0.25)", orgs.acme!.usd === null && orgs.acme!.usd_note === "not priced" && orgs.acme!.unpriced_runs === 2 && orgs.acme!.measured_usd_micros === 1383334, orgs.acme);
+leg("beta is fully priced: usd exact in micro-dollars (1.000001 + 2 + 0.75)", orgs.beta!.usd === 3.750001 && orgs.beta!.usd_micros === 3750001 && !("usd_note" in orgs.beta!), orgs.beta);
+leg("sessions and measured share: acme 8 sessions (2+1+2+2+1), 5 priced, share 0.625", orgs.acme!.sessions === 8 && orgs.acme!.measured_sessions === 5 && orgs.acme!.measured_share === 0.625, orgs.acme);
+leg("the shared repository acme/web is counted in t1 and in t2, and the note says team rows do not sum to the organisation", teams["acme/t1"]!.runs === 4 && teams["acme/t2"]!.runs === 2 && /do not sum to the organisation/.test(team.note ?? ""), { teams, note: team.note });
+leg("per Change: chg-1 holds two priced runs, chg-2 (subscription) is not priced", byKey(change, "change")["chg-1"]!.runs === 2 && byKey(change, "change")["chg-1"]!.usd_micros === 633334 && byKey(change, "change")["chg-2"]!.usd === null, change.rows);
+leg("one run started unmetered is counted in its own line", org.unmetered === "1 runs started unmetered" && org.totals.unmetered_runs === 1 && orgs.acme!.unmetered_runs === 1, org.unmetered);
+const csv = await (await get("by=org&format=csv")).text(), lines = csv.trim().split("\n"), head = lines[0]!.split(",");
+const cell = (row: string, col: string) => lines.find((l) => l.startsWith(`${row},`))!.split(",")[head.indexOf(col)];
+leg("CSV agrees with JSON: acme usd empty with usd_note not priced, beta 3.750001, TOTAL tokens", cell("acme", "usd") === "" && cell("acme", "usd_note") === "not priced" && cell("beta", "usd") === "3.750001" && cell("TOTAL", "tokens") === String(org.totals.tokens), lines);
+const fetchImpl = (async (u: string, init?: RequestInit) => { const x = new URL(u); return app.request(x.pathname + x.search, init); }) as unknown as typeof fetch;
+const cli = await runMetering(["--metering", "--by", "org", "--period", "month", "--at", "2026-11-20T00:00:00Z"], { LOKI_CONTROL_URL: "http://cp.invalid" }, fetchImpl);
+leg("loki stats --metering prints the route's CSV", cli.exitCode === 0 && cli.stdout === csv.replace(/\n$/, ""), cli);
+const cliJ = await runMetering(["--metering", "--by", "team", "--json", "--at", "2026-11-20T00:00:00Z"], { LOKI_CONTROL_URL: "http://cp.invalid" }, fetchImpl);
+leg("loki stats --metering --json prints the route's JSON", cliJ.exitCode === 0 && JSON.parse(cliJ.stdout).note === team.note, cliJ);
+const bad = await runMetering(["--metering", "--by", "planet"], { LOKI_CONTROL_URL: "http://cp.invalid" }, fetchImpl);
+leg("a bad --by is a usage error (exit 2)", bad.exitCode === 2 && /by must be one of/.test(bad.stderr ?? ""), bad);
+process.exit(0);
+TS
+res="$(cd "$T" && bun "$T/meter.ts" "$ROOT" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "metering: ${l#PASS }" ;; FAIL\ *) bad "metering: ${l#FAIL }" ;; esac
+done <<< "$res"
+[ "$(grep -c '^PASS ' <<< "$res")" = 11 ] || bad "metering driver: expected 11 legs, got $(grep -c '^PASS ' <<< "$res"): $(grep -v '^PASS ' <<< "$res" | head -3 | tr '\n' ' ')"
+
+# #760 (c), (a), (e), (d) on the FireLater#101 run (fixtures/display-label-run.json). Planted defects, each turned its leg red on the final F2 commit:
+# hostStage returns null (the "inside implement" leg); the other-sessions part dropped (the run-total leg); WIDE_RANGE check removed (the 1-999 leg);
+# carriedQuoteLine returns "" (the carried-estimate leg); improve.ts cost_usd back to runCostUsd only (the improve total leg).
+F2M="$(cd "$ROOT/loki-ts" && FX="$ROOT/tests/min/fixtures/display-label-run.json" bun -e '
+const cb = await import("./src/util/cost_breakdown.ts"), cp = await import("./src/runner/router/cost_preview.ts"), im = await import("./src/metrics/improve.ts");
+const fx = JSON.parse(require("node:fs").readFileSync(process.env.FX, "utf8"));
+console.log("spend=" + cb.stageShareText(fx.events, fx.run_usd).split(";").slice(0, 2).join(";"));
+console.log("stageonly=" + cb.stageShareText(fx.events.filter((e) => e.stage !== "prove" || e.type !== "cost")).split(";")[0]);
+const wide = { ok: true, est: { shape: "ts", runs: 5, usd: [0.1, 9], usd_mid: 0.88, wall_s: [30, 59940], wall_mid_s: 1140 } };
+console.log("wide=" + cp.startText(wide));
+console.log("carried=" + cp.carriedQuoteLine({}, false, JSON.stringify(wide)) + " | off=" + JSON.stringify(cp.carriedQuoteLine({ LOKI_COST_PREVIEW: "0" }, false, JSON.stringify(wide))) + " json=" + JSON.stringify(cp.carriedQuoteLine({}, true, JSON.stringify(wide))));
+const ev = (type, data, stage = null) => ({ v: 1, seq: 0, ts: "2026-12-09T15:51:06Z", run: "e10-x", type, stage, data });
+const rec = im.recordOf({ run_id: "e10-x", events: [ev("run.started", {}), ev("cost", { usd: 1.6 }, "implement"), ev("run.completed", { verdict: "PARTIAL", cost_usd: 2.05 })], receipt: null, applied: [], alive: false, discarded: false });
+console.log("improve=" + rec.cost_usd);
+' 2>&1)"
+has "#760 (c): Spend names the proof session as inside implement and counts child sessions in the run total" "$F2M" "spend=intake 2%, implement 9%, prove 67% (inside implement), other sessions 22%; top: prove"
+has "#760 (c): with no run total and no nested session the Spend line is as before" "$F2M" "stageonly=intake 13%, implement 87%"
+has "#760 (a): a minutes range wider than 10x (1-999 min) is dropped, the median kept; the dollar range stays" "$F2M" "wide=estimate: about \$0.88 (range \$0.10-\$9.00), about 19 min (range too wide to quote), from 5 finished runs of shape ts"
+has "#760 (e): a run that never sizes prints the carried estimate once; nothing with the preview off or under --json" "$F2M" 'carried=estimate: about $0.88 (range $0.10-$9.00), about 19 min (range too wide to quote), from 5 finished runs of shape ts; the run did not size its task | off="" json=""'
+has "#760 (d): loki improve reads a finished run's recorded total, not the stage events alone" "$F2M" "improve=2.05"
 
 finish

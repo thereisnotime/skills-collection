@@ -22840,8 +22840,8 @@
       "description": "\"When the user wants to set up or audit analytics, or asks whether a metric or number is calculated right, what to track, or how to name events: tracking plans, GA4, GTM, Mixpanel, PostHog, UTMs. Rate",
       "path": "coreyhaines31--marketingskills/skills/analytics/SKILL.md",
       "remote_path": "skills/analytics/SKILL.md",
-      "lines": 394,
-      "words": 2429,
+      "lines": 409,
+      "words": 2584,
       "code_blocks": 5,
       "languages": [
         "javascript",
@@ -22854,7 +22854,7 @@
       "path": "coreyhaines31--marketingskills/skills/public-relations/SKILL.md",
       "remote_path": "skills/public-relations/SKILL.md",
       "lines": 163,
-      "words": 1465,
+      "words": 1475,
       "code_blocks": 0,
       "languages": []
     },
@@ -22927,8 +22927,8 @@
       "description": "\"When the user wants to plan, run, or read A/B tests, or asks a judgement call on one: is the result real, can we stop, which version won, is this worth testing at all: sample size, duration, signific",
       "path": "coreyhaines31--marketingskills/skills/ab-testing/SKILL.md",
       "remote_path": "skills/ab-testing/SKILL.md",
-      "lines": 362,
-      "words": 1942,
+      "lines": 363,
+      "words": 1991,
       "code_blocks": 3,
       "languages": []
     },
@@ -22947,8 +22947,8 @@
       "description": "\"When the user wants a full marketing or go-to-market plan for a client, an advised company, or their own product, or asks how to sequence or prioritize several initiatives with a fixed team and budge",
       "path": "coreyhaines31--marketingskills/skills/marketing-plan/SKILL.md",
       "remote_path": "skills/marketing-plan/SKILL.md",
-      "lines": 310,
-      "words": 3736,
+      "lines": 324,
+      "words": 3879,
       "code_blocks": 2,
       "languages": []
     },
@@ -22997,8 +22997,8 @@
       "description": "\"When the user wants to find and qualify prospects for outbound, or asks who to target first, which signal to prioritize, or where to spot buyers with the problem: buying signals, enrichment, verifica",
       "path": "coreyhaines31--marketingskills/skills/prospecting/SKILL.md",
       "remote_path": "skills/prospecting/SKILL.md",
-      "lines": 278,
-      "words": 2700,
+      "lines": 290,
+      "words": 3068,
       "code_blocks": 4,
       "languages": [
         "csv"
@@ -23009,8 +23009,8 @@
       "description": "\"When the user wants to write or run B2B cold outbound, or asks whether an opener, reason to reach out, or email works or why nobody replies: cold emails, follow-ups, sending domains, deliverability, ",
       "path": "coreyhaines31--marketingskills/skills/cold-email/SKILL.md",
       "remote_path": "skills/cold-email/SKILL.md",
-      "lines": 226,
-      "words": 1860,
+      "lines": 294,
+      "words": 2876,
       "code_blocks": 0,
       "languages": []
     },
@@ -23049,8 +23049,8 @@
       "description": "\"When the user wants to create or improve automated email sequences, or asks what to send, when, or whether an email or flow is working: welcome, onboarding, nurture, and win-back flows. No AI tells l",
       "path": "coreyhaines31--marketingskills/skills/emails/SKILL.md",
       "remote_path": "skills/emails/SKILL.md",
-      "lines": 353,
-      "words": 1813,
+      "lines": 372,
+      "words": 2101,
       "code_blocks": 2,
       "languages": []
     },
@@ -23069,8 +23069,8 @@
       "description": "\"When the user wants to write or rewrite page copy (homepage, landing, pricing, feature), or asks which headline, promise, or message to lead with. Diagnoses the input first (blank brief, real voice, ",
       "path": "coreyhaines31--marketingskills/skills/copywriting/SKILL.md",
       "remote_path": "skills/copywriting/SKILL.md",
-      "lines": 344,
-      "words": 2370,
+      "lines": 381,
+      "words": 2958,
       "code_blocks": 0,
       "languages": []
     },
@@ -23154,8 +23154,8 @@
       "description": "\"When the user wants to write or judge ad creative, or asks which ad, hook, or angle to run or kill: headlines, primary text, and variations for Google, Meta, LinkedIn, and TikTok, fresh angles when c",
       "path": "coreyhaines31--marketingskills/skills/ad-creative/SKILL.md",
       "remote_path": "skills/ad-creative/SKILL.md",
-      "lines": 475,
-      "words": 3798,
+      "lines": 479,
+      "words": 3890,
       "code_blocks": 8,
       "languages": [
         "bash",
@@ -23250,8 +23250,8 @@
       "description": "\"When the user wants SMS, MMS, or WhatsApp marketing, or asks whether texting is worth it or a message is allowed: abandoned cart, win-back, and promo texts, WhatsApp templates and windows, TCPA and A",
       "path": "coreyhaines31--marketingskills/skills/sms/SKILL.md",
       "remote_path": "skills/sms/SKILL.md",
-      "lines": 353,
-      "words": 2649,
+      "lines": 355,
+      "words": 2727,
       "code_blocks": 0,
       "languages": []
     },
@@ -29358,7 +29358,7 @@
       "path": "stripe--ai/skills/stripe-best-practices/SKILL.md",
       "remote_path": "skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -29480,7 +29480,7 @@
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -29602,7 +29602,7 @@
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -29724,7 +29724,7 @@
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -29846,7 +29846,7 @@
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -29968,7 +29968,7 @@
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     },
@@ -30100,7 +30100,7 @@
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 868,
+      "words": 883,
       "code_blocks": 0,
       "languages": []
     }
@@ -33748,9 +33748,9 @@
       "description": "Runs an autonomous software factory that knows what it is supposed to deliver and proves it did, with a signed receipt. Use when the user says Loki Mode or asks to build, fix or verify software autono",
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 465,
-      "words": 3778,
-      "code_blocks": 8,
+      "lines": 115,
+      "words": 1356,
+      "code_blocks": 3,
       "languages": [
         "bash"
       ]
@@ -148447,8 +148447,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/debugging-network-issues/SKILL.md",
       "remote_path": "debugging-network-issues/SKILL.md",
-      "lines": 549,
-      "words": 9190,
+      "lines": 553,
+      "words": 9247,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -148672,7 +148672,7 @@
       "path": "daymade--claude-code-skills/varun-reset-antigravity/SKILL.md",
       "remote_path": "varun-reset-antigravity/SKILL.md",
       "lines": 150,
-      "words": 749,
+      "words": 762,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148844,9 +148844,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1528,
-      "words": 16134,
-      "code_blocks": 75,
+      "lines": 1549,
+      "words": 16447,
+      "code_blocks": 76,
       "languages": [
         "bash",
         "json",
@@ -149207,8 +149207,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 347,
-      "words": 5766,
+      "lines": 351,
+      "words": 5900,
       "code_blocks": 0,
       "languages": []
     },
@@ -149290,8 +149290,8 @@
       "description": "Check cold, warm and incremental work before deploying or integrating a periodic health observer.",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/probe-cost.md",
       "remote_path": "daymade-macos/macos-watchdog/references/probe-cost.md",
-      "lines": 89,
-      "words": 792,
+      "lines": 129,
+      "words": 1146,
       "code_blocks": 0,
       "languages": []
     },
@@ -149585,7 +149585,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/stepfun-asr/SKILL.md",
       "remote_path": "daymade-audio/stepfun-asr/SKILL.md",
       "lines": 225,
-      "words": 1899,
+      "words": 2022,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -149925,7 +149925,7 @@
       "path": "daymade--claude-code-skills/agent-message/references/protocol-and-discovery.md",
       "remote_path": "agent-message/references/protocol-and-discovery.md",
       "lines": 453,
-      "words": 2509,
+      "words": 2530,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -149951,8 +149951,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 654,
-      "words": 2221,
+      "lines": 656,
+      "words": 2257,
       "code_blocks": 19,
       "languages": [
         "bash",
@@ -169610,6 +169610,16 @@
       ]
     },
     {
+      "name": "cognitive-toolkit",
+      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
+      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
+      "remote_path": "cognitive-toolkit/skill.md",
+      "lines": 115,
+      "words": 952,
+      "code_blocks": 1,
+      "languages": []
+    },
+    {
       "name": "palmier-reels",
       "description": "This skill should be used when creating a vertical narrative reel (Instagram/Telegram, 1080\u00d71920) from scratch in Palmier Pro through its local MCP \u2014 turning a script, quotes or lesson notes into a be",
       "path": "glebis--claude-skills/palmier-reels/SKILL.md",
@@ -169966,8 +169976,8 @@
       "description": "This skill should be used to search the local Obsidian vault / markdown knowledge base by meaning, not just keywords, using the on-device qmd engine (BM25 + vector + LLM rerank). Trigger when the user",
       "path": "glebis--claude-skills/qmd-search/SKILL.md",
       "remote_path": "qmd-search/SKILL.md",
-      "lines": 108,
-      "words": 849,
+      "lines": 107,
+      "words": 859,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -170843,8 +170853,8 @@
       "description": "This skill should be used for scripted Firecrawl API access from a dependency-light Python script (search, scrape, extract, map) and for Firecrawl Alexandria structured-data tools (discover, inspect c",
       "path": "glebis--claude-skills/firecrawl-api/SKILL.md",
       "remote_path": "firecrawl-api/SKILL.md",
-      "lines": 115,
-      "words": 1077,
+      "lines": 116,
+      "words": 1165,
       "code_blocks": 6,
       "languages": [
         "bash"

@@ -77,7 +77,7 @@ Line counts approximate; re-run `wc -l` for exact.
 | `autonomy/loki` | ~32,700 | CLI (102 cmd_ functions, dispatch at `loki:main`) |
 | `autonomy/run.sh` | ~20,400 | Orchestration engine (RARV loop) |
 | `autonomy/completion-council.sh` | ~3,800 | Completion detection (council voting) |
-| `dashboard/server.py` | ~11,500 | FastAPI (100+ endpoints, WebSocket) |
+| `dashboard/` | library | CLI-side Python helpers (registry, migration, phases, releases); the FastAPI server was removed (#677) |
 | `memory/retrieval.py` | ~2,100 | Task-aware memory retrieval |
 | `memory/storage.py` | ~2,000 | File-based memory backend |
 | `memory/engine.py` | ~1,600 | Memory orchestrator |
@@ -110,6 +110,23 @@ Verified against v7.5.13 source on 2026-04-29. Line numbers drift; re-verify wit
 | `hook_pre_healing_modify()` | `autonomy/hooks/migration-hooks.sh` | Friction safety gate |
 | `hook_post_healing_modify()` | `autonomy/hooks/migration-hooks.sh` | Characterization test verification |
 | `hook_healing_phase_gate()` | `autonomy/hooks/migration-hooks.sh` | Healing phase transition gate |
+
+### `loki improve` modules (why runs fail)
+
+Read and advise only; see `docs/dev/architecture-reference.md` "Why runs fail" for the rules.
+
+| File | Role |
+|---|---|
+| `loki-ts/src/commands/improve.ts` | `loki improve` help, argument parsing, `why <run>`, dispatch to the modules below |
+| `loki-ts/src/metrics/blame.ts` | Pure per-run blame: seven layers, rules B01 to B13 and B99, each step citing its event or receipt field |
+| `loki-ts/src/metrics/improve.ts` | The run record (recordOf, readRunDir), fix places, loop mode switch, marks reader, `~/.loki/improve/<repo key>/` paths |
+| `loki-ts/src/metrics/improve_causes.ts` | Causes across runs: grouping, ranking, plain text, `--detail`, `--json` |
+| `loki-ts/src/metrics/improve_loop.ts` | The counted loop: candidates, tallies, states, `loop.json` and `history.jsonl`, `loki improve loop` |
+| `loki-ts/src/metrics/improve_data.ts` | Marks, agreement, export allow and the opt-in redacted training export |
+| `loki-ts/src/util/pr_lessons.ts` | Puts a trial or kept loop lesson in the brief; learnFromRun steps the loop at run end |
+| `packages/control-plane/src/server/routes/improve.ts` | `GET /v1/improve/causes` for the dashboard |
+| `packages/control-plane/ui/src/components/Causes.tsx` | The dashboard page "Why runs fail" (`#causes`) |
+| `tests/min/fixtures/improve/` | Drivers: `core.ts` (engine10-e2e-stub), `causes.ts` (outcome-metrics), `loop.ts` (learn-from-runs), `data.ts` (redaction), shared `runs.ts` |
 
 ### Critical Data Flow
 
