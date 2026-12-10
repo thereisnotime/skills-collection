@@ -34,7 +34,12 @@ export type TaskSize = "small" | "normal" | "large"; export const LARGE_NAMED_FI
 const noted = new Set<string>(); // one stderr note per name=value; a setting that was not honored must be visible, the returned number never changes
 const noteOnce = (name: string, raw: string | undefined, why: string): void => { if (raw === undefined || !raw.trim() || noted.has(name + raw)) return; noted.add(name + raw); process.stderr.write(`loki: ${name}="${raw}" ${why}\n`); };
 export const smallMaxChars = (env = process.env): number => { const n = Number(env.LOKI_E10_SMALL_MAX_CHARS); if (n > 0) return n; noteOnce("LOKI_E10_SMALL_MAX_CHARS", env.LOKI_E10_SMALL_MAX_CHARS, "is not a positive number; using 600"); return 600; };
+/** CONTINUE-FIX: the heading of the block a fix run's task ends with (commands/issues_run.ts continueTaskBlock). A fix run is sized by its findings, not by
+ *  the issue text above them (a two-finding fix of an issue that names 19 files sized "large" and paid for a full plan). */
+export const FIX_RUN_HEAD = "Fix the open reviewer findings";
+export const fixRunScope = (task: string): string => { const i = task.lastIndexOf(`\n## ${FIX_RUN_HEAD}\n`); return i < 0 ? task : task.slice(i + 1); };
 export function sizeTask(task: string, map: RepoMap | null, tests: TestMap | null): { size: TaskSize; reasons: string[] } {
+  task = fixRunScope(task);
   const named = namedFiles(task, map).length, distinct = namedDistinct(task, map);
   if (distinct > LARGE_NAMED_FILES) return { size: "large", reasons: [`task names ${distinct} distinct files > ${LARGE_NAMED_FILES}: decompose`] }; const st = deliverables(task); if (st.large) return { size: "large", reasons: [`${st.reason}: decompose`] };
   const why = [
@@ -45,6 +50,30 @@ export function sizeTask(task: string, map: RepoMap | null, tests: TestMap | nul
   ].filter((w): w is string => typeof w === "string");
   return why.length ? { size: "normal", reasons: why } : { size: "small", reasons: [`task ${task.length} chars, names ${named} files`] };
 }
+
+/** JUDGE INTAKE (stages/plan.ts): the judge's advice on the task's size and whether to plan, recorded on the variant event as judged and in
+ *  <runDir>/judged-size.json so plan, wall and implement read one size. Advice only: it replaces the rule's size only when the two disagree AND the run is a
+ *  fix run or every reason the rule gave is the named-file count (the counts a judge reads better: one page that names 54 files is not large work). */
+export interface JudgedSize { size: TaskSize; plan_or_skip: "plan" | "skip"; reason: string }
+export const JUDGED_SIZE_FILE = "judged-size.json";
+const FILE_COUNT_REASON = /^task names \d+ (distinct )?files > \d+/;
+export function judgedSizeOf(v: unknown): JudgedSize | null {
+  const o = v as Record<string, unknown> | null, size = o?.["size"], pos = o?.["plan_or_skip"], reason = o?.["reason"];
+  if ((size !== "small" && size !== "normal" && size !== "large") || (pos !== "plan" && pos !== "skip") || typeof reason !== "string" || !reason.trim()) return null;
+  return { size, plan_or_skip: pos, reason: reason.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300) };
+}
+/** The size a run uses: the rule's, unless the judge disagrees on a fix run or on a size the rule set by the file count alone. Pure. */
+export function effectiveSize(rule: { size: TaskSize; reasons: string[] }, judged: JudgedSize | null, task: string): { size: TaskSize; reasons: string[] } {
+  if (!judged || judged.size === rule.size) return rule;
+  const fixRun = fixRunScope(task) !== task, byCount = rule.reasons.length > 0 && rule.reasons.every((r) => FILE_COUNT_REASON.test(r));
+  return fixRun || byCount ? { size: judged.size, reasons: [...rule.reasons, `judged ${judged.size} instead: ${judged.reason}`] } : rule;
+}
+export function readJudgedSize(runDir: string | undefined): JudgedSize | null {
+  if (!runDir) return null;
+  try { return judgedSizeOf(JSON.parse(readFileSync(join(runDir, JUDGED_SIZE_FILE), "utf8"))); } catch { return null; }
+}
+/** sizeTask with the run's recorded judgment applied (effectiveSize): plan, wall and implement call this so the run has one size. */
+export const sizeFor = (runDir: string | undefined, task: string, map: RepoMap | null, tests: TestMap | null): { size: TaskSize; reasons: string[] } => effectiveSize(sizeTask(task, map, tests), readJudgedSize(runDir), task);
 
 /** A task that names more distinct non-test files than this is hard (between the "normal" bar of 2 and the "large" bar of LARGE_NAMED_FILES). */
 export const HARD_NAMED_FILES = 4;

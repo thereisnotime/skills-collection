@@ -19,6 +19,7 @@ export interface RunRow {
   run_id: string;
   origin_repo: string | null;
   issue_ref: string | null;
+  change_id?: string; // the piece of work this run belongs to (#work/<change_id>); absent on an older server
   title?: string | null; // intake task title (or issue title); null until intake completes
   task_source: string | null;
   provider: string | null;
@@ -117,6 +118,8 @@ export function missingSentence(code: string | undefined, repo?: string): string
 export async function explainHttp(status: number, serverMessage?: string, code?: string, repo?: string): Promise<string> {
   const missing = status === 404 ? missingSentence(code, repo) : null;
   if (missing) return missing;
+  // A coded 404 is a known route naming what is missing (repo_not_local, contract_not_found, runner_not_found): its own sentence is the plain reason.
+  if (status === 404 && code && serverMessage) return serverMessage;
   if (serverMessage && status !== 404) return serverMessage;
   if (status === 404 || status === 405) {
     try {
@@ -223,9 +226,7 @@ export function watchRuns(onChange: () => void, retryMs = 3000, health: { onDown
 /** Start a run: target is owner/repo#N or a plain task. */
 export type RoleModels = Partial<Record<"plan" | "dev" | "test" | "review" | "advisor", string>>;
 export interface StartOptions { repo: string; provider?: string; model?: string; budget?: string; roles?: RoleModels }
-export const startRun = (target: string, o: StartOptions): Promise<{ ok: true; pid: number; command: string }> => postJson("/v1/start", { target, ...o });
-/** Check first: the same request run as `loki start --dry-run` (no model call, nothing started). ok is false when the check exited non-zero; output is what loki printed. */
-export const checkRun = (target: string, o: StartOptions): Promise<{ ok: boolean; exit: number | null; output: string }> => postJson("/v1/start/check", { target, ...o });
+export const startRun = (target: string, o: StartOptions): Promise<StartAck & { ok: true; pid: number; command: string }> => postJson("/v1/start", { target, ...o });
 
 /** Remove one run and its events. Resolves with what the server says was removed; rejects with the server's own error text. */
 export async function deleteRun(source: string, run: string): Promise<{ ok: true; removed: { runs: number; events: number; sources: number }; remaining_runs: number }> {
@@ -255,6 +256,9 @@ export async function listAllRuns(f: RunFilters = {}, maxPages = 10): Promise<Ru
   return { runs: all, total, next_cursor: cursor };
 }
 
+/** GET /v1/repos (loopback): the discovered checkouts' folder names and the folder name of the directory the service runs in. */
+export interface ReposResponse { repos: string[]; default_repo: string | null }
+export const getRepos = (): Promise<ReposResponse> => get<ReposResponse>("/v1/repos");
 export interface Workspace { repos: string[] }
 export const getWorkspace = (): Promise<Workspace> => get<Workspace>("/v1/workspace");
 export interface RepoKnowledge { repo: string; instructions: { path: string; bytes: number; truncated: boolean; text: string }[]; notes: { path: string; bytes: number; preview: string }[] }
@@ -284,7 +288,18 @@ export const getPrState = (): Promise<PrStates> => get<PrStates>("/v1/pr-state")
 /** Stop a run: signals only the pid the run recorded (loopback POST route). */
 export const stopRun = (source: string, run: string): Promise<{ ok?: boolean }> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/stop`, {});
 /** #687: continue a run's open draft. The retry route starts `loki start <issue>` again, which continues that issue's open Loki draft on its branch and pull request. */
-export const continueRun = (source: string, run: string): Promise<{ ok?: boolean; command?: string }> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/retry`, {});
+export const continueRun = (source: string, run: string): Promise<StartAck> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/retry`, {});
+
+/** What every Hub start click answers once the CLI has had a moment (HUB-ACTIONS): starting or running with the new run, or exited. A refusal is a
+ *  409 (code cli_refused) and throws HttpError with the CLI's own sentence, so it never reads as started. poll: GET it for the state later. */
+export interface StartAck { ok?: boolean; request_id?: string; state?: "starting" | "running" | "exited" | "refused" | "queued"; run_id?: string | null; source_id?: string | null; pid?: number; command?: string; poll?: string; change_id?: string; queued?: boolean; item_id?: string }
+/** GET /v1/start-requests/:id: one start's state now. reason: why it was refused or exited, in the CLI's words when it said one. */
+export interface StartRequestState { id: string; kind: string; state: "starting" | "running" | "refused" | "exited"; run_id: string | null; source_id: string | null; reason: string | null; exit: number | null; tail: string[] }
+/** Reads a start's state from the poll path the click answered with (only a /v1/start-requests/ path is read). */
+export function getStartRequest(poll: string): Promise<StartRequestState> {
+  if (!/^\/v1\/start-requests\/[A-Za-z0-9._-]{1,128}$/.test(poll)) return Promise.reject(new Error("The start did not name where to read its state."));
+  return get<StartRequestState>(poll);
+}
 
 /** #746: a BLOCKED run's question in plain words (loki-ts/src/engine10/events.ts QuestionCard), and each not-proven line with its plain sentence. */
 export interface QuestionCard { summary: string; choices: string[]; details: string; source: "model" | "harness" | "fallback"; decidable: boolean }
@@ -349,3 +364,173 @@ export const getTokens = (): Promise<{ org: string; tokens: TokenRow[] }> => get
 export interface AuditRow { id: number; ts: string; actor: string; kind: string; target: string | null; result: string; detail: string | null }
 export const listAudit = (cursor: string | null, limit = 50): Promise<{ actions: AuditRow[]; total: number; next_cursor: string | null }> =>
   get(`/v1/audit?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+
+// Loki Hub contract (fixed API; the Server lane implements the routes). Every call rejects with HttpError, and a view reads status 404 as
+// "this control service does not serve this yet": an older server answers 404 for all four, and the page says so instead of crashing.
+export type WorkBucket = "needs" | "running" | "delivered" | "all";
+export interface WorkAttempt { source_id: string; run_id: string; change_id?: string; started_at: string | null; label: string; cost_usd: number | null; elapsed_s: number | null }
+export interface WorkLatest { source_id: string; run_id: string; status: string; current_stage: string | null; started_at: string | null; ended_at: string | null; cost_usd: number | null; elapsed_s: number | null; pr_url: string | null; pr_draft: boolean | null }
+/** One piece of work: every run that shares an issue_ref, or one run with none. label is the latest attempt's display label, or RUNNING. runs are newest first, at most 50. */
+export interface WorkItem {
+  id: string; change_id?: string; issue_ref: string | null; title: string; origin_repo: string | null; label: string; reason: string | null;
+  /** The items that hold a PARTIAL latest attempt's label (kind and raw line, the server's holdingItems); null on any other label or an older server. */
+  holds?: HoldRef[] | null;
+  bucket: Exclude<WorkBucket, "all">; attempts: number; cost_usd_total: number | null; latest: WorkLatest; runs: WorkAttempt[];
+}
+export interface WorkCounts { needs: number; running: number; delivered: number; all: number }
+/** hidden: rows that are not work (a Loki command line recorded as a run); never a run with an issue_ref, a pull request or a receipt. */
+/** What this Hub can do from this page (routes/work.ts WorkCaps): act routes registered and the caller on this machine, the queue on, and for one
+ *  attempt whether its repository folder is on this machine (null: not asked). Absent on an older server: every control is drawn as before. */
+export interface WorkCaps { act: boolean; queue: boolean; repo_local: boolean | null }
+export interface WorkResponse { work: WorkItem[]; counts: WorkCounts; hidden: { count: number; examples: string[] }; caps?: WorkCaps }
+/** GET /v1/work/:id: one piece of work by any attempt's change id, with every attempt and the caps. */
+/** What this Hub can do (the caps GET /v1/work sends), read from the smallest list. Null from an older server that sends none. */
+export const getWorkCaps = (): Promise<WorkCaps | null> => getWork({ bucket: "running" }).then((w) => w.caps ?? null);
+export const getWorkItem = (id: string): Promise<{ work: WorkItem; caps?: WorkCaps }> => get(`/v1/work/${encodeURIComponent(id)}`);
+export interface WorkQuery { bucket?: WorkBucket; repo?: string | null; q?: string; include_hidden?: boolean }
+/** GET /v1/work. */
+export function getWork(w: WorkQuery = {}): Promise<WorkResponse> {
+  const q = new URLSearchParams();
+  if (w.bucket) q.set("bucket", w.bucket);
+  if (w.repo) q.set("repo", w.repo);
+  if (w.q && w.q.trim()) q.set("q", w.q.trim());
+  if (w.include_hidden !== undefined) q.set("include_hidden", w.include_hidden ? "1" : "0");
+  const s = q.toString();
+  return get<WorkResponse>(`/v1/work${s ? `?${s}` : ""}`);
+}
+
+/** One thing that holds the label (holds is always true here), with the named file's change between the run's base and head: at most 200 lines and 20 kB. */
+export interface CheckDiff { added: number; removed: number; truncated: boolean; lines: string[] }
+/** An item that holds the label, as the work list and the run read it: its kind and the receipt's own line. */
+export interface HoldRef { kind: string; raw: string }
+/** id and raw: the decisions route's item id and the receipt's own line (absent from an older server). A check that did not run carries what the run
+ *  recorded: cmd (the command), cwd (the folder it runs in, when its name pins one) and why (why it did not run); null when not recorded. */
+export interface CheckItem { id?: string; kind: string; class?: string; plain: string; file: string | null; raw?: string; holds: true; diff: CheckDiff | null; cmd?: string | null; cwd?: string | null; why?: string | null; /** the model's advice (next, can_another_run_help, why); read with lib/model.ts adviceOf */ advice?: unknown }
+/** items_cut: items past the route's cap of 200 that also hold the label but are not listed. Only the first 20 named files carry a diff. */
+export interface RunChecks { items: CheckItem[]; items_cut?: number; disclosed: { count: number; groups: { kind: string; plain: string; count: number }[] } }
+/** GET /v1/runs/:source/:run/checks. */
+export const getRunChecks = (source: string, run: string): Promise<RunChecks> => get<RunChecks>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/checks`);
+
+/** Whether the run's branch merges into its target, from the run's merge-state.json (branch_merges) or the receipt's pr_base.branch_merges. */
+export interface MergeState { state: boolean | "unknown"; target: string; conflicts: string[]; behind: number | null }
+// Optional: today's server does not send it, and null means neither source recorded it.
+export interface RunDetail { merge?: MergeState | null; delivery?: Delivery | null; holds?: HoldRef[] | null; /** the intake event's continued_from.continues (read with lib/model.ts continuesOf) */ continued_from?: { continues?: unknown } | null }
+/** Where the work is and how it reaches a pull request: the run's branch, why no pull request was opened (the receipt's own words, null when it
+ *  opened or the run did not say), and the command that publishes the run from a terminal. */
+export interface Delivery { branch: string | null; pr_url: string | null; not_opened: string | null; publish_command: string; published?: { url: string; draft: boolean; at: string | null } | null }
+/** POST /v1/runs/:source/:run/publish {}: runs the installed loki's publish command in the run's checkout (loopback, owner or approver). On success
+ *  pr_url is the pull request it opened. Refusals: pr_exists, run_not_finished, no_receipt, repo_not_local, busy, publish_failed, publish_unconfirmed. */
+export const publishRun = (source: string, run: string): Promise<{ ok: true; pr_url: string; command: string }> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/publish`, {});
+
+/** One row of the runner registry (server routes/runners.ts RunnerRow). A reporting runner has identity "reported" and an rn_ id; runs no report
+ *  claimed are grouped by source as one "unnamed runner (older Loki)" row (identity "none", id source:<16 hex>, kind "unknown"). capacity and holding
+ *  are a queue runner's only. state: live (heard within live_s), quiet (within gone_s), gone (older; only a gone runner can be forgotten). */
+export type RunnerState = "live" | "quiet" | "gone";
+export interface Runner {
+  id: string; name: string; kind: "cli" | "queue" | "ci" | "unknown" | string; version: string | null; running: number; capacity: number | null; holding: number | null;
+  last_heard_at: string; state: RunnerState; version_behind: boolean; identity: "reported" | "none"; source: string | null;
+}
+export interface RunnersResponse { runners: Runner[]; thresholds: { live_s: number; gone_s: number } }
+/** GET /v1/runners. */
+export const getRunners = (): Promise<RunnersResponse> => get<RunnersResponse>("/v1/runners");
+/** DELETE /v1/runners/:id: forget a gone runner (owner only; 409 runner_not_gone, 400 unnamed_runner, 403 owner_only). The route reads a JSON content type. */
+export async function forgetRunner(id: string): Promise<{ ok: true; forgotten: string }> {
+  const res = await fetch(`${base()}/v1/runners/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders({ "content-type": "application/json" }) });
+  await failIfNotOk(res);
+  return (await res.json()) as { ok: true; forgotten: string };
+}
+
+// ---- Decisions on a finished run (server routes/decisions.ts). A person decides each item that holds READY FOR REVIEW, then marks the pull request ready. ----
+const runPath = (source: string, run: string, tail: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/${tail}`;
+export type Decision = "fair" | "not_fair";
+/** One item that holds the label on the run's current receipt, with its latest decision on that receipt (null: not decided on this receipt). */
+export interface DecisionItem { id: string; kind: string; plain: string; file: string | null; raw: string; decision: Decision | null; decided_by: string | null; decided_at: string | null; note: string | null; advice?: unknown }
+/** One recorded decision, newest first. stale: it applied to an earlier receipt than the run's current one. */
+export interface DecisionRecord { id: number; item_id: string; item_kind: string; item_file: string | null; decision: Decision; note: string | null; by: string; at: string; receipt_sha256: string; stale: boolean }
+export interface ReadyRecord { by: string; at: string; pr_url: string; head_sha: string; comment_posted: boolean; status_set: boolean }
+/** GET /v1/runs/:source/:run/decisions. decidable: finished, labelled READY FOR REVIEW, with a sealed receipt. */
+export interface RunDecisions { source_id: string; run_id: string; display_label: string | null; decidable: boolean; receipt_sha256: string | null; pr_url: string | null; items: DecisionItem[]; all_fair: boolean; decisions: DecisionRecord[]; ready: ReadyRecord | null }
+export const getDecisions = (source: string, run: string): Promise<RunDecisions> => get<RunDecisions>(runPath(source, run, "decisions"));
+/** The retry route's request the server returns with a not_fair decision. note_carried is false: the retry starts the same issue or task again and reads no note. */
+export interface RetryRequest { method: "POST"; path: string; headers: Record<string, string>; body: Record<string, never>; note: string; note_carried: false }
+export interface DecisionResult { ok: true; existing: boolean; decision: Omit<DecisionRecord, "stale">; all_fair: boolean; retry?: RetryRequest }
+/** POST /v1/runs/:source/:run/decisions { item, decision, note? }. item is the item's id. */
+export const postDecision = (source: string, run: string, item: string, decision: Decision, note?: string): Promise<DecisionResult> =>
+  postJson(runPath(source, run, "decisions"), { item, decision, ...(note && note.trim() ? { note: note.trim() } : {}) });
+export interface ReadyResult { ok: true; existing: boolean; pr_url: string; was_draft?: boolean; comment_posted: boolean; status_set: boolean; by?: string; at?: string }
+/** POST /v1/runs/:source/:run/ready {}: every item fair, the policy allows it, a pull request exists. Refusals: role_cannot_approve, not_ready_for_review, not_all_fair, no_pull_request, ... */
+export const markReady = (source: string, run: string): Promise<ReadyResult> => postJson(runPath(source, run, "ready"), {});
+const RETRY_PATH = /^\/v1\/runs\/[^/]+\/[^/]+\/retry$/;
+/** Send the work back: the exact request the decisions route returned (POST to the run's own retry route, empty body). Any other path is refused here. */
+export async function sendBack(retry: RetryRequest): Promise<{ ok?: boolean; command?: string }> {
+  if (retry.method !== "POST" || !RETRY_PATH.test(retry.path)) throw new HttpError(400, "The server did not return a retry request for this run, so nothing was sent.");
+  return postJson(retry.path, retry.body ?? {});
+}
+
+// ---- Steering a running run (server routes/steer.ts, loopback only). ----
+/** The CLI's own cap (server STEER_TEXT_MAX), counted in characters as the server counts them (code points). */
+export const STEER_MAX = 2000;
+export const steerLength = (s: string): number => [...s].length;
+export interface SteerFeedItem { kind: "direction" | "stop_after_step"; id?: string; at: string; actor: string; status: string; line: string; why?: string; applied_at?: string; stage?: string | null; rev?: number; chars?: number; preview?: string; still_in_inbox?: boolean }
+/** GET /v1/runs/:source/:run/steer. why_not: run_not_running, too_late, wall_frozen or direction_pending. */
+export interface SteerState { feed: SteerFeedItem[]; can_steer: boolean; why_not: string | null; can_stop_after_step: boolean }
+export const getSteer = (source: string, run: string): Promise<SteerState> => get<SteerState>(runPath(source, run, "steer"));
+export interface SteerResult { ok: true; id: string; rev: number; status: string; deduped?: boolean; chars?: number; applies?: string; feed: string }
+/** POST /v1/runs/:source/:run/steer { text, request_id? }: 202 received; one direction may wait at a time (409 direction_pending). */
+export const postSteer = (source: string, run: string, text: string, requestId?: string): Promise<SteerResult> => postJson(runPath(source, run, "steer"), { text, ...(requestId ? { request_id: requestId } : {}) });
+/** POST /v1/runs/:source/:run/stop-after-step {}: the run stops at its next stage boundary and completes as CANCELLED. */
+export const stopAfterStep = (source: string, run: string): Promise<{ ok: true; status: string; effect: string; deduped?: boolean }> => postJson(runPath(source, run, "stop-after-step"), {});
+
+// ---- Contract before spending (server routes/contract.ts, loopback only). ----
+export interface ContractOptions { provider?: string; model?: string; budget?: string; roles?: RoleModels }
+export interface ContractLine { line: string; source: "issue" | "task" | "contract" | string }
+export interface ContractMerges { state: "yes" | "no" | "unknown"; action: string; target: string | null; line: string | null }
+export interface ContractEstimate { usd_low: number; usd_high: number; minutes: number | null; source: string; size?: "large" }
+/** POST /v1/contract and GET /v1/contract/:id: the dry run's contract, kept for 24 hours under id. command is the planned `loki start` line. */
+export interface ContractView {
+  ok: true; id: string; created_at: string; expires_at: string; input: string; repo: string; options: ContractOptions; command: string;
+  acceptance: ContractLine[]; merges: ContractMerges | null; estimate: ContractEstimate | null; cannot: string[]; raw: Record<string, unknown>; state: "ready" | "starting" | "started";
+}
+/** POST /v1/contract { input, repo?, options? }: only those three keys; options only provider, model, budget, roles. A failed dry run is a 422 with the reason. */
+export const previewContract = (input: string, repo: string | undefined, options: ContractOptions = {}): Promise<ContractView> =>
+  postJson("/v1/contract", { input, ...(repo ? { repo } : {}), ...(Object.keys(options).length ? { options } : {}) });
+export const getContract = (id: string): Promise<ContractView> => get<ContractView>(`/v1/contract/${encodeURIComponent(id)}`);
+/** POST /v1/contract/:id/start {}: starts exactly the previewed plan through POST /v1/start. */
+export const startContract = (id: string): Promise<{ ok: true; pid: number; command: string; contract_id: string; already_started?: boolean }> => postJson(`/v1/contract/${encodeURIComponent(id)}/start`, {});
+
+/** True when a call failed because this control service does not serve the route (an older server). */
+export const notServed = (e: unknown): boolean => e instanceof HttpError && (e.status === 404 || e.status === 405) && !e.code;
+
+// ---- Open issues of one repository and a start of several (server repos.ts and routes/start.ts, loopback only). ----
+/** GET /v1/repos/issues row. leased_by is set only while a run holds the issue (live); starting while this Hub is starting a run of it (no lease yet);
+ *  covered_by_pr when an open Loki pull request covers it. */
+export interface IssueRow { number: number; title: string; url: string; labels: string[]; updated_at: string | null; covered_by_pr: boolean; live: boolean; starting?: boolean; leased_by: { run_id: string; host_id: string; expires_at: string } | null; last_run: string | null }
+/** A folder on this machine that ran Loki on the repository and that the start route takes for where "checkout": its id and folder name (no path). */
+export interface IssueCheckout { id: string; name: string; last_seen: string | null }
+/** prs_checked false: gh could not list the open pull requests, so covered_by_pr is false on every row and the start route refuses until it can.
+ *  truncated: GitHub has more open issues than the list shows. can_start false: this machine cannot start runs of the repository yet (cannot_start_why
+ *  says why). Older servers send none of the last four, which reads as: not cut, can start, no folders. */
+export interface IssuesResponse { repo: string; key: string; prs_checked: boolean; issues: IssueRow[]; truncated?: boolean; can_start?: boolean; cannot_start_why?: string | null; checkouts?: IssueCheckout[] }
+/** The browser's own text for a request that never reached the service ("Failed to fetch", "Load failed") becomes a sentence a person can act on. */
+const unreachable = (e: unknown, what: string): unknown => (e instanceof TypeError ? new Error(`Could not reach the Loki service. Check that it is running (loki dashboard). ${what}`) : e);
+export const getRepoIssues = (repo: string): Promise<IssuesResponse> => get<IssuesResponse>(`/v1/repos/issues?repo=${encodeURIComponent(repo)}`).catch((e: unknown) => { throw unreachable(e, "Then refresh."); });
+/** POST /v1/repos/start-issues body. checkout (a 16-hex source id) only with where "checkout". per_run_usd is each run's own cap; absent means no cost cap. */
+export interface StartIssuesBody { repo: string; numbers: number[]; where: "managed" | "checkout"; checkout?: string; per_run_usd?: number; parallel: number }
+/** One issue's answer; a leased issue also names the run that holds it (run_id) and its lease's end (until). */
+export interface IssueAnswer { number: number; status: "started" | "skipped" | "refused" | "queued"; reason: string | null; code: "in_flight" | "leased" | "covered_by_pr" | null | string; run_id?: string; until?: string }
+/** ok true (200): at least one issue started. ok false (409): nothing started, and issues says why for each. */
+export type StartIssuesResult = { ok: true; pid: number; command: string; batch: string | null; issues: IssueAnswer[] } | { ok: false; error: string; issues: IssueAnswer[] };
+/** Said when the start request may have reached the service but its answer did not come back. */
+export const START_UNREACHABLE = "Runs may have started: refresh to see.";
+/** A 409 that lists the issues is an answer (each one skipped or refused with its reason), not a failure; every other refusal throws HttpError. A
+ *  request that cannot reach the service throws a plain sentence that says runs may have started. */
+export async function startIssues(body: StartIssuesBody): Promise<StartIssuesResult> {
+  let res: Response;
+  try { res = await fetch(`${base()}/v1/repos/start-issues`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) }); } catch (e) { throw unreachable(e, START_UNREACHABLE); }
+  if (res.status === 409) {
+    const j = (await res.clone().json().catch(() => null)) as { error?: unknown; issues?: unknown } | null;
+    if (j && Array.isArray(j.issues)) return { ok: false, error: typeof j.error === "string" ? j.error : "nothing was started", issues: j.issues as IssueAnswer[] };
+  }
+  await failIfNotOk(res);
+  return (await res.json()) as StartIssuesResult;
+}

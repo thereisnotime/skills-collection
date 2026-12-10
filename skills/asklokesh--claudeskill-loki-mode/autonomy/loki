@@ -1687,6 +1687,13 @@ _help_answer() {
     echo "                  \$LOKI_CONTROL_ANSWER_DIR/<source>/<run-id>.answer.txt"
     echo "                  (default dir: ~/.loki/control/answers)."
     echo ""
+    echo "A PARTIAL run held by a review question (the reviewer and the builder"
+    echo "disagree on what the issue asks) takes one of these, with its run id:"
+    echo "  loki answer <run-id> --accept       Record that the change is fair as it"
+    echo "                  is (the same decision as the Hub's It is fair button)."
+    echo "  loki answer <run-id> --text \"...\"  Post what you want on the issue; the"
+    echo "                  next loki start of the issue continues the draft with it."
+    echo ""
     echo "Exit codes: 0 the new run succeeded (otherwise its exit code), 2 no runs,"
     echo "run not BLOCKED, no answer supplied, or bad usage."
     echo "The child run drops SLACK_* and LOKI_CONTROL_TOKEN from its environment"
@@ -1755,7 +1762,7 @@ show_help_all() {
     echo "  stats memory backup restore kpis report crash contract slack engine10 review mcp acp github"
     echo "  ci modernize self-update secrets sandbox docker web syslog test bench compliance enterprise"
     echo "  audit metrics magic workspace agents trigger merge policy heal outcomes knowledge lessons address ask"
-    echo "  improve telemetry cost outbox"
+    echo "  improve telemetry cost outbox claim"
     echo ""
     echo "Renamed (the old name keeps working unchanged; each target below runs today):"
     echo "  provider     -> loki config set provider NAME"
@@ -23010,6 +23017,11 @@ main() {
             cmd_analyze "$@"
             ;;
         onboard)
+            # ADR-0007: `loki onboard pr` is Bun-only; bin/loki routes here only when bun is absent.
+            if [ "${1:-}" = "pr" ]; then
+                echo "loki onboard pr needs the Bun runtime (install bun, then re-run: loki onboard pr)" >&2
+                exit 2
+            fi
             # CLI consolidation (Phase B): 'onboard' -> 'analyze onboard'.
             _deprecated_alias onboard "analyze onboard" "$@"
             cmd_analyze onboard "$@"

@@ -1,9 +1,14 @@
 // Start-a-run planning and spawning for the UI (CPE-07). A run is started by spawning the same `loki start` path an operator would type (argv array, no shell).
 import { spawn, execFile } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, closeSync, existsSync, fchmodSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { REMOVED_PROVIDERS, removedProviderMessage, VALID_PROVIDERS } from "../../../../loki-ts/src/runner/types.ts";
+import { listRuns as listRecordRuns, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
+import { redactSecrets } from "../../../../loki-ts/src/util/redact.ts";
+import { HUB_URL_ENV, isLoopbackHttp } from "../shipper/discover.ts";
+import { sourceId as shipSourceId } from "../shipper/ship.ts";
 
 const ISSUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}#[1-9][0-9]{0,8}$/;
 // A free-text task: letters, digits, spaces and a small punctuation set. No colon, quotes, backticks, $, ;, &, |, <, >, parens, braces, backslash or control chars.
@@ -61,14 +66,30 @@ export function planStart(body: unknown, known: string[], bin = "loki", env: Nod
     if (typeof b.repo !== "string" || b.repo.includes("\0")) return { ok: false, error: "repo must be a path string" };
     // GET /v1/repos exposes display names only, so a repo may be given as a known path or as the unique display name of a known project.
     const want = resolve(b.repo);
-    const paths = known.map((k) => resolve(k));
+    // The server folder is usually also a registered project, so the same folder arrives twice: one folder is one match, never an ambiguity.
+    const paths = [...new Set(known.map((k) => resolve(k)))];
     const named = paths.filter((k) => basename(k) === b.repo);
     const hit = paths.find((k) => k === want) ?? (named.length === 1 ? named[0] : undefined);
-    if (!hit) return { ok: false, error: named.length > 1 ? "repo name is ambiguous" : "repo is not a known project" };
+    if (!hit) return { ok: false, error: named.length > 1 ? `${named.length} folders on this machine are named ${b.repo}: ${named.join(", ")}. Start the run from the one you mean with loki start` : "repo is not a known project" };
     cwd = hit;
   }
   const refusal = repoRefusal(cwd, env);
   if (refusal) return { ok: false, error: refusal };
+  const f = runFlags(b, env);
+  if (!f.ok) return f;
+  const { workspace } = f;
+  if (workspace !== undefined && (f.provider !== undefined || f.budget !== undefined)) return { ok: false, error: "workspace runs do not take provider or budget; set them per repo in loki.yaml" };
+  if (workspace !== undefined && f.roleArgs.length > 0) return { ok: false, error: "workspace runs do not take role models; set them per repo in loki.yaml" };
+  // A workspace run is `loki workspace run <name> <ref>` (the existing multi-repo path). Otherwise free text goes as an explicit brief, never auto-detected as a PRD path.
+  if (workspace !== undefined) return { ok: true, argv: [bin, "workspace", "run", workspace, target], cwd, env: f.env };
+  return { ok: true, argv: issue ? [bin, "start", target, ...f.flags] : [bin, "start", "--brief", target, ...f.flags], cwd, env: f.env };
+}
+
+/** The run options a start carries (provider, model, budget, workspace, per-role models), each validated against its allowlist. flags holds
+ *  --provider, --budget and the --<role>-model pairs; env holds the model variable (opencode reads its model only from LOKI_OPENCODE_MODEL). planStart
+ *  uses it for a new run and the retry route (routes/control.ts) for the options it carries from the run it retries. */
+export type RunOpts = { provider?: unknown; model?: unknown; budget?: unknown; workspace?: unknown; roles?: unknown };
+export function runFlags(b: RunOpts, env: NodeJS.ProcessEnv = process.env): { ok: true; flags: string[]; roleArgs: string[]; env: Record<string, string>; provider?: string; model?: string; budget?: string; workspace?: string } | { ok: false; error: string } {
   const opt = (v: unknown): string | undefined => (v === undefined || v === null || v === "" ? undefined : typeof v === "number" && Number.isFinite(v) ? String(v) : typeof v === "string" ? v : "\0bad");
   const provider = opt(b.provider), model = opt(b.model), budget = opt(b.budget), workspace = opt(b.workspace);
   if (provider !== undefined && !PROVIDERS.has(provider)) return { ok: false, error: REMOVED_PROVIDERS.has(provider) ? removedProviderMessage(provider).trim() : "provider must be one of: " + [...PROVIDERS].join(", ") };
@@ -76,7 +97,6 @@ export function planStart(body: unknown, known: string[], bin = "loki", env: Nod
   if (model !== undefined && !(opencode ? OPENCODE_MODEL : MODEL).test(model)) return { ok: false, error: opencode ? "model must be an opencode provider/model id such as openrouter/deepseek/deepseek-v3.2" : "model must match [A-Za-z0-9][A-Za-z0-9._-]{0,63}" };
   if (budget !== undefined && (!BUDGET.test(budget) || Number(budget) <= 0)) return { ok: false, error: "budget must be a positive USD amount such as 5 or 5.00" };
   if (workspace !== undefined && !WORKSPACE.test(workspace)) return { ok: false, error: "workspace must be a workspace name from loki.yaml (letters, digits, _ -)" };
-  if (workspace !== undefined && (provider !== undefined || budget !== undefined)) return { ok: false, error: "workspace runs do not take provider or budget; set them per repo in loki.yaml" };
   // Per-role models: one fixed `--<role>-model V` pair each, validated like `model`. An unknown role key is refused, never passed on.
   const roleArgs: string[] = [];
   if (b.roles !== undefined && b.roles !== null) {
@@ -88,26 +108,273 @@ export function planStart(body: unknown, known: string[], bin = "loki", env: Nod
       if (!(opencode ? OPENCODE_MODEL : MODEL).test(v)) return { ok: false, error: `${k} model must be ${opencode ? "an opencode provider/model id" : "haiku, sonnet, opus or a model id"}` };
       roleArgs.push(`--${k}-model`, v);
     }
-    if (workspace !== undefined && roleArgs.length > 0) return { ok: false, error: "workspace runs do not take role models; set them per repo in loki.yaml" };
   }
-  const runEnv: Record<string, string> = model === undefined ? {} : opencode ? { LOKI_OPENCODE_MODEL: model } : { LOKI_SESSION_MODEL: model }; // opencode reads -m only from LOKI_OPENCODE_MODEL
-  // A workspace run is `loki workspace run <name> <ref>` (the existing multi-repo path). Otherwise free text goes as an explicit brief, never auto-detected as a PRD path.
-  if (workspace !== undefined) return { ok: true, argv: [bin, "workspace", "run", workspace, target], cwd, env: runEnv };
+  const runEnv: Record<string, string> = model === undefined ? {} : opencode ? { LOKI_OPENCODE_MODEL: model } : { LOKI_SESSION_MODEL: model };
   const flags = [...(provider !== undefined ? ["--provider", provider] : []), ...(budget !== undefined ? ["--budget", budget] : []), ...roleArgs];
-  return { ok: true, argv: issue ? [bin, "start", target, ...flags] : [bin, "start", "--brief", target, ...flags], cwd, env: runEnv };
+  return { ok: true, flags, roleArgs, env: runEnv, ...(provider !== undefined ? { provider } : {}), ...(model !== undefined ? { model } : {}), ...(budget !== undefined ? { budget } : {}), ...(workspace !== undefined ? { workspace } : {}) };
 }
 
-/** Spawn detached with no shell; resolves with the pid once the process exists, or an error if it cannot be launched. */
-export function spawnStart(argv: string[], cwd: string, onExit: () => void = () => {}, extraEnv: Record<string, string> = {}): Promise<{ pid: number } | { error: string }> {
+export const MANY_MAX = 20, PARALLEL_MAX = 4, PARALLEL_DEFAULT = 3;
+/** A start-issues request with its numbers and options checked. Order of the refusals: numbers, per_run_usd (only when one is given; none means no cost cap), parallel, where, checkout. */
+export type ManyBody = { repo: string; numbers: number[]; where: "managed" | "checkout"; checkout: string | null; per_run_usd: number | null; parallel: number };
+export function checkMany(body: unknown): { ok: true; b: ManyBody } | { ok: false; error: string } {
+  const b = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as Record<string, unknown>;
+  if (typeof b.repo !== "string" || b.repo === "") return { ok: false, error: "repo must be owner/name of a known repository" };
+  const n = b.numbers;
+  if (!Array.isArray(n) || n.length === 0) return { ok: false, error: "numbers must list at least one issue number" };
+  if (n.length > MANY_MAX) return { ok: false, error: `numbers lists at most ${MANY_MAX} issues at once` };
+  if (!n.every((x) => typeof x === "number" && Number.isSafeInteger(x) && x > 0 && x < 1e9)) return { ok: false, error: "numbers must be positive whole issue numbers" };
+  if (new Set(n).size !== n.length) return { ok: false, error: "numbers must not repeat an issue" };
+  // per_run_usd is optional: absent, null or empty means no cost cap (each run continues until it is done); given, it must be a positive amount
+  const raw = b.per_run_usd, noCap = raw === undefined || raw === null || (typeof raw === "string" && raw.trim() === "");
+  const usd = noCap ? "" : typeof raw === "number" && Number.isFinite(raw) ? String(raw) : typeof raw === "string" ? raw.trim() : "\u0000";
+  if (!noCap && (!BUDGET.test(usd) || !(Number(usd) > 0))) return { ok: false, error: "per_run_usd must be a positive USD amount per run such as 5 or 5.50, or left empty for no cost cap" };
+  const par = b.parallel === undefined || b.parallel === null ? PARALLEL_DEFAULT : b.parallel;
+  if (typeof par !== "number" || !Number.isInteger(par) || par < 1 || par > PARALLEL_MAX) return { ok: false, error: `parallel must be a whole number from 1 to ${PARALLEL_MAX}` };
+  const where = b.where === undefined ? "managed" : b.where;
+  if (where !== "managed" && where !== "checkout") return { ok: false, error: "where must be managed or checkout" };
+  const checkout = b.checkout === undefined || b.checkout === null || b.checkout === "" ? null : b.checkout;
+  if (where === "checkout" && (typeof checkout !== "string" || !/^[0-9a-f]{16}$/.test(checkout))) return { ok: false, error: "checkout must be the id of a folder that has run Loki on this repository" };
+  if (where === "managed" && checkout !== null) return { ok: false, error: "checkout is only for where: checkout" };
+  return { ok: true, b: { repo: b.repo, numbers: n as number[], where, checkout: checkout as string | null, per_run_usd: noCap ? null : Number(usd), parallel: par } };
+}
+
+/** The shared total a several-issue start is held to: the per-run cap times the count, in whole cents (5.55 x 3 is 16.65, never 16.649999). */
+export const manyTotalUsd = (perRun: number, count: number): string => { const c = Math.round(perRun * 100) * count; return c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2); };
+/** Plans the one detached `loki start` of a Hub multi-issue start (plan 2026-12-09 section 10). recordDirs are the record directories of the
+ *  repository the route resolved (the first that holds record.json is used). Two or more issues: `loki start <ref...> --parallel K --max-cost <total>`.
+ *  --max-cost carries the total (per-run cap times the count) and LOKI_START_RUN_CAP_USD the cap per run: the CLI reads it (issues_run.ts
+ *  runCapPool) and gives each child its own cap, reserved against the total. One issue: `loki start <ref> --isolation worktree --max-cost <usd>`.
+ *  With no per_run_usd neither --max-cost nor LOKI_START_RUN_CAP_USD is passed: no cost cap, each run continues until it is done. cwd is the record directory (not a git repository, so the CLI takes the managed worktree path) or, for where: checkout, the
+ *  folder the record registered under that id (kind user, still a git repository, its source id unchanged). argv only, no shell. */
+export function planMany(body: unknown, recordDirs: string[], bin = "loki", env: NodeJS.ProcessEnv = process.env): { ok: true; argv: string[]; cwd: string; env: Record<string, string> } | { ok: false; error: string } {
+  const m = checkMany(body);
+  if (!m.ok) return m;
+  const dir = recordDirs.find((d) => { try { return statSync(join(d, "record.json")).isFile(); } catch { return false; } });
+  if (!dir) return { ok: false, error: "this repository has no record on this machine yet; run loki start once in a checkout of it" };
+  let slug: string, recKey = "";
+  try {
+    const rec = JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { id?: unknown; display?: unknown };
+    const segs = typeof rec.id === "string" ? rec.id.split("/") : [];
+    recKey = typeof rec.id === "string" ? rec.id : "";
+    if (segs[0] !== "github.com" || segs.length !== 3) return { ok: false, error: "starting issues needs a GitHub repository" };
+    slug = typeof rec.display === "string" && rec.display.toLowerCase() === `${segs[1]}/${segs[2]}` ? rec.display : `${segs[1]}/${segs[2]}`;
+  } catch { return { ok: false, error: "this repository's record cannot be read" }; }
+  if (!ISSUE.test(`${slug}#1`)) return { ok: false, error: "this repository's name cannot be used in an issue reference" };
+  let cwd = dir;
+  if (m.b.where === "checkout") {
+    let path = "";
+    try {
+      const j = JSON.parse(readFileSync(join(dir, "checkouts", `${m.b.checkout}.json`), "utf8")) as { path?: unknown; source_id?: unknown; kind?: unknown };
+      if (j.source_id === m.b.checkout && j.kind === "user" && typeof j.path === "string") path = j.path;
+    } catch { /* not registered */ }
+    let real = "";
+    try { real = realpathSync(path); } catch { real = ""; }
+    if (!real || !statSync(real).isDirectory() || shipSourceId(real) !== m.b.checkout) return { ok: false, error: "checkout is not a folder of this repository on this machine" };
+    // never the folder's path in an answer (it goes back to the page and into the audit row); and the folder must still be a clone of THIS repository
+    if (repoRefusal(real, env)) return { ok: false, error: "the chosen folder is no longer a git repository; pick another folder or Loki's own copy" };
+    let key: string | null = null;
+    try { key = repoId(real).key; } catch { key = null; }
+    if (key !== recKey) return { ok: false, error: "the chosen folder is not a clone of this repository any more; pick another folder or Loki's own copy" };
+    cwd = real;
+  }
+  const refs = m.b.numbers.map((n) => `${slug}#${n}`), cap = m.b.per_run_usd;
+  // no cap given: no --max-cost and no LOKI_START_RUN_CAP_USD, so nothing stops a run for cost (founder rule: complete end to end unless the user set a cap)
+  const capArgs = cap === null ? [] : ["--max-cost", refs.length === 1 ? String(cap) : manyTotalUsd(cap, refs.length)];
+  const argv = refs.length === 1 ? [bin, "start", refs[0]!, "--isolation", "worktree", ...capArgs] : [bin, "start", ...refs, "--parallel", String(m.b.parallel), ...capArgs];
+  // a managed start's cwd is the record directory: git must never find an enclosing work tree above it (a HOME that is itself a repository)
+  return { ok: true, argv, cwd, env: { ...(cap === null ? {} : { LOKI_START_RUN_CAP_USD: String(cap) }), LOKI_START_PARALLEL: String(m.b.parallel), ...(m.b.where === "managed" ? { GIT_CEILING_DIRECTORIES: cwd } : {}) } };
+}
+
+/** Hub: the command that publishes a finished run whose pull request was not opened (push its branch, open the pull request): `loki start --resume
+ *  <run id>` in the run's checkout (loki-ts/src/util/run_outputs.ts publishFinished). The one place its argv is spelled: the publish route
+ *  (routes/decisions.ts) runs it and the run page shows it for a terminal. */
+export const PUBLISH_ARGV = (bin: string, runId: string): string[] => [bin, "start", "--resume", runId];
+
+/** Run a command to completion (no shell, the stripped child env) and keep its exit code, stdout and stderr apart, each capped at 64 KB. Never
+ *  rejects: a command that cannot start or runs past timeoutMs gives exit null and says why in stderr. */
+export function runCollect(argv: string[], cwd: string, timeoutMs = 300_000): Promise<{ exit: number | null; stdout: string; stderr: string }> {
   return new Promise((done) => {
+    const [cmd, ...args] = argv;
+    const cap = (s: string): string => (s.length > 65_536 ? s.slice(0, 65_536) : s);
+    try {
+      execFile(cmd!, args, { cwd, shell: false, timeout: timeoutMs, maxBuffer: 1 << 20, env: { ...childEnv(), LOKI_CONTROL: "0" } }, (e, stdout, stderr) => {
+        if (!e) return done({ exit: 0, stdout: cap(String(stdout)), stderr: cap(String(stderr)) });
+        const ex = e as NodeJS.ErrnoException & { killed?: boolean; code?: number | string };
+        if (ex.killed) return done({ exit: null, stdout: cap(String(stdout ?? "")), stderr: cap(`${stderr ?? ""}\nstopped after ${timeoutMs / 1000} seconds`.trim()) });
+        done({ exit: typeof ex.code === "number" ? ex.code : null, stdout: cap(String(stdout ?? "")), stderr: cap(String(stderr ?? "") || `could not run ${cmd}: ${ex.message}`) });
+      });
+    } catch (e) { done({ exit: null, stdout: "", stderr: `could not run ${cmd}: ${(e as Error).message}` }); }
+  });
+}
+
+/** How a spawned start ended: the exit code, or the signal that ended it (both null while it runs or when it never started). */
+export type OnExit = (code?: number | null, signal?: NodeJS.Signals | null) => void;
+/** Spawn detached with no shell; resolves with the pid once the process exists, or an error if it cannot be launched. With o.logFile, stdout and
+ *  stderr go to that file (opened 0600, appended; the child writes it directly, so a Hub restart never breaks the run's output), else nowhere. */
+export function spawnStart(argv: string[], cwd: string, onExit: OnExit = () => {}, extraEnv: Record<string, string> = {}, o: { logFile?: string } = {}): Promise<{ pid: number } | { error: string }> {
+  return new Promise((done) => {
+    let fd: number | null = null;
+    const closeFd = (): void => { if (fd !== null) { try { closeSync(fd); } catch { /* already closed */ } fd = null; } };
     try {
       const [cmd, ...args] = argv;
-      const child = spawn(cmd!, args, { cwd, detached: true, stdio: "ignore", shell: false, env: { ...childEnv(), ...extraEnv } });
-      child.once("exit", onExit);
-      child.once("error", (e) => { onExit(); done({ error: `could not start loki: ${e.message}` }); });
-      child.once("spawn", () => { child.unref(); done({ pid: child.pid ?? 0 }); });
-    } catch (e) { done({ error: `could not start loki: ${(e as Error).message}` }); }
+      if (o.logFile) { fd = openSync(o.logFile, "a", 0o600); try { fchmodSync(fd, 0o600); } catch { /* best effort */ } }
+      const child = spawn(cmd!, args, { cwd, detached: true, stdio: fd === null ? "ignore" : ["ignore", fd, fd], shell: false, env: { ...childEnv(), ...extraEnv } });
+      child.once("exit", (code, signal) => onExit(code, signal));
+      child.once("error", (e) => { closeFd(); onExit(null, null); done({ error: `could not start loki: ${e.message}` }); });
+      child.once("spawn", () => { closeFd(); child.unref(); done({ pid: child.pid ?? 0 }); });
+    } catch (e) { closeFd(); done({ error: `could not start loki: ${(e as Error).message}` }); }
   });
+}
+
+// ---- HUB-ACTIONS: the truth about a start the Hub spawned (one record per click) ----
+// A click that spawns `loki start` (or `loki answer`) gets a start request: its output goes to <requests dir>/<id>.log (0600, under the Hub's own
+// state directory, the child env has no Hub token), its exit is kept, and the run it began is found once that run wrote run.started in its own
+// events.jsonl. The route waits a few seconds before it answers, so a start the CLI refuses at once (the rerun guard, a bad flag, a folder already
+// in use) is answered with the CLI's own sentence, never with "started". GET /v1/start-requests/:id (routes/start.ts) reads the state back.
+export type StartState = "starting" | "running" | "refused" | "exited";
+export interface FoundRun { run_id: string; source_id: string; folder: string }
+export interface StartRequest {
+  id: string; kind: string; target: string | null; created_ms: number; pid: number; command: string; cwd: string; recordDir: string | null; issues: number[];
+  exit?: number | null; signal?: string | null; ended_ms?: number; log: string | null; runs: FoundRun[]; opts: RunOpts | null;
+  note?: { text: string; status: "pending" | "delivered" | "not_delivered"; reason: string | null; run_id?: string };
+}
+export interface StartView { id: string; kind: string; state: StartState; run_id: string | null; source_id: string | null; runs: { run_id: string; source_id: string }[]; reason: string | null; exit: number | null; pid: number; command: string; created_at: string; ended_at: string | null; tail: string[]; note: { status: string; reason: string | null } | null }
+export const START_WATCH_MS = 4000, START_FIND_MS = 15 * 60_000, START_KEEP = 200;
+export const ISSUE_OF = /^([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$/;
+
+/** The child env that points a run at the Hub the click came from (discover.ts HUB_URL_ENV), when that Hub is on a loopback http address. */
+export function hubEnv(requestUrl: string | undefined): Record<string, string> {
+  try { const o = new URL(requestUrl ?? "").origin; return isLoopbackHttp(o) ? { [HUB_URL_ENV]: o } : {}; } catch { return {}; }
+}
+
+/** The last lines of a log, read from its end (at most 16 KB), secrets redacted, control characters dropped. */
+export function logTail(file: string | null, lines = 12): string[] {
+  if (!file) return [];
+  try {
+    const st = statSync(file), n = Math.min(st.size, 16_384), buf = Buffer.alloc(n), fd = openSync(file, "r");
+    try { readSync(fd, buf, 0, n, st.size - n); } finally { closeSync(fd); }
+    return buf.toString("utf8").split(/\r?\n/).map((l) => redactSecrets(l.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")).trimEnd()).filter((l) => l.trim() !== "").slice(-lines);
+  } catch { return []; }
+}
+/** The CLI's own sentence for why it stopped: its last `loki:` or `engine10:` line (prefix dropped), else its last line. */
+export function cliReason(tail: string[]): string | null {
+  const own = [...tail].reverse().find((l) => /^\s*(loki|engine10|start|loki start):\s/.test(l)) ?? tail[tail.length - 1];
+  if (!own) return null;
+  const t = own.replace(/^\s*(?:loki start|loki|engine10|start):\s*/, "").trim();
+  return t.length > 600 ? `${t.slice(0, 597)}...` : t;
+}
+
+/** True when the run's own events.jsonl holds one of the begin events (run.started; run.resumed for a resume) stamped at or after `after`: a run
+ *  folder touched since the click (its ship.json, a steer) is not a new run. Reads at most 8 MB. */
+const beganIn = (folder: string, run: string, after: number, types: readonly string[]): boolean => {
+  try {
+    const f = join(folder, ".loki", "runs", run, "events.jsonl"), fd = openSync(f, "r"), size = Math.min(statSync(f).size, 8 << 20), buf = Buffer.alloc(size);
+    try { readSync(fd, buf, 0, size, 0); } finally { closeSync(fd); }
+    for (const l of buf.toString("utf8").split("\n")) {
+      if (!l.includes('"run.')) continue;
+      try { const e = JSON.parse(l) as { type?: unknown; ts?: unknown }; if (typeof e.type === "string" && types.includes(e.type) && typeof e.ts === "string" && Date.parse(e.ts) >= after) return true; } catch { /* torn line */ }
+    }
+    return false;
+  } catch { return false; }
+};
+/** The runs a start began: a start line in the record (any issue of the request, started after the click) or a new run folder in the folder it ran
+ *  in, each counted only once that run's own events.jsonl holds run.started stamped after the click (a start line alone is written before the rerun
+ *  guard; a folder's mtime moves for other reasons). A resume counts its run.resumed. */
+export function findStartedRuns(r: Pick<StartRequest, "created_ms" | "cwd" | "recordDir" | "issues" | "kind">): FoundRun[] {
+  const after = r.created_ms - 2000, out: FoundRun[] = [], seen = new Set<string>(), types = r.kind === "run.resume" ? ["run.resumed"] : ["run.started"];
+  const add = (folder: string, run: string): void => { if (seen.has(run) || !beganIn(folder, run, after, types)) return; seen.add(run); out.push({ run_id: run, source_id: shipSourceId(folder), folder }); };
+  if (r.recordDir) {
+    for (const { start } of listRecordRuns(r.recordDir)) {
+      const at = Date.parse(start.started_at);
+      if (!Number.isFinite(at) || at < after || (r.issues.length > 0 && (start.issue === null || !r.issues.includes(start.issue)))) continue;
+      add(start.path, start.run_id);
+    }
+  }
+  if (r.cwd !== r.recordDir) {
+    try {
+      const root = join(r.cwd, ".loki", "runs");
+      for (const d of readdirSync(root)) { try { if (statSync(join(root, d)).mtimeMs >= after) add(r.cwd, d); } catch { /* vanished */ } }
+    } catch { /* no runs folder yet */ }
+  }
+  return out;
+}
+
+/** The Hub's start requests: in memory (the newest START_KEEP), each with its log file on disk. */
+export class StartRequests {
+  private all = new Map<string, StartRequest>();
+  private waiters = new Map<string, (() => void)[]>();
+  /** Called once per newly found run of a request (routes/control.ts delivers a send-back note through it). */
+  readonly found: ((r: StartRequest, runs: FoundRun[]) => void)[] = [];
+  constructor(readonly dir: string | null) {}
+  /** A new request and its log file (null when the directory cannot be made: the output is then not kept, which the view says). */
+  open(o: { kind: string; target: string | null; cwd: string; recordDir?: string | null; issues?: number[]; opts?: RunOpts | null; note?: string | null }): StartRequest {
+    const id = `rq-${new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}-${randomBytes(4).toString("hex")}`;
+    let log: string | null = null;
+    if (this.dir) {
+      try { mkdirSync(this.dir, { recursive: true, mode: 0o700 }); chmodSync(this.dir, 0o700); log = join(this.dir, `${id}.log`); this.prune(); } catch { log = null; }
+    }
+    const r: StartRequest = { id, kind: o.kind, target: o.target, created_ms: Date.now(), pid: 0, command: "", cwd: o.cwd, recordDir: o.recordDir ?? null, issues: o.issues ?? [], log, runs: [], opts: o.opts ?? null, ...(o.note ? { note: { text: o.note, status: "pending", reason: null } } : {}) };
+    this.all.set(id, r);
+    while (this.all.size > START_KEEP) this.all.delete(this.all.keys().next().value!);
+    return r;
+  }
+  get(id: string): StartRequest | undefined { return this.all.get(id); }
+  /** The options a Hub start of this run was given (provider, model, budget, roles), or null when the Hub did not start it or did not keep them. */
+  optsOf(runId: string): RunOpts | null {
+    if (!this.dir || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId)) return null;
+    try { const j = JSON.parse(readFileSync(join(this.dir, "runs", `${runId}.json`), "utf8")) as { opts?: unknown }; return j.opts && typeof j.opts === "object" && !Array.isArray(j.opts) ? j.opts as RunOpts : null; } catch { return null; }
+  }
+  /** The spawned process exited: keep its code and look once more for the run it began. */
+  exited(r: StartRequest, code: number | null | undefined, signal: string | null | undefined): void {
+    r.exit = code ?? null; r.signal = signal ?? null; r.ended_ms = Date.now();
+    this.look(r); this.wake(r.id);
+  }
+  /** Looks for the run(s) the request began; tells onFound once per new run. */
+  look(r: StartRequest): void {
+    const found = findStartedRuns(r).filter((f) => !r.runs.some((x) => x.run_id === f.run_id));
+    if (found.length === 0) return;
+    r.runs.push(...found);
+    if (r.opts && this.dir) for (const f of found) { // the options the user gave this start, so a retry of its run carries them (routes/control.ts)
+      try { mkdirSync(join(this.dir, "runs"), { recursive: true, mode: 0o700 }); writeFileSync(join(this.dir, "runs", `${f.run_id}.json`), `${JSON.stringify({ request_id: r.id, kind: r.kind, opts: r.opts })}\n`, { mode: 0o600 }); } catch { /* not remembered: a retry carries what the run recorded */ }
+    }
+    for (const h of this.found) { try { h(r, found); } catch { /* never breaks the watch */ } }
+    this.wake(r.id);
+  }
+  private wake(id: string): void { for (const w of this.waiters.get(id) ?? []) w(); this.waiters.delete(id); }
+  /** Started: keep looking for its run in the background (unref'd, every 500 ms, at most START_FIND_MS or until it ended and was looked at). */
+  follow(r: StartRequest): void {
+    const t = setInterval(() => {
+      if (r.runs.length > 0 && (r.exit !== undefined || r.issues.length <= 1)) { clearInterval(t); return; }
+      if (r.exit !== undefined || Date.now() - r.created_ms > START_FIND_MS) { this.look(r); clearInterval(t); return; }
+      this.look(r);
+    }, 500);
+    t.unref();
+  }
+  /** Waits up to ms for the first answer worth giving: the process ended, or its run wrote run.started. */
+  settle(r: StartRequest, ms: number): Promise<void> {
+    if (ms <= 0 || r.exit !== undefined || r.runs.length > 0) return Promise.resolve();
+    return new Promise((done) => {
+      const t = setTimeout(() => { clearInterval(p); done(); }, ms);
+      const p = setInterval(() => { this.look(r); if (r.runs.length > 0 || r.exit !== undefined) { clearTimeout(t); clearInterval(p); done(); } }, 150);
+      const list = this.waiters.get(r.id) ?? []; list.push(() => { clearTimeout(t); clearInterval(p); done(); }); this.waiters.set(r.id, list);
+    });
+  }
+  view(r: StartRequest): StartView {
+    const tail = logTail(r.log), alive = r.exit === undefined;
+    // refused needs proof: a non-zero exit code or a signal. An exit that reports neither (a spawn seam's bare callback) is only "exited".
+    const failed = (typeof r.exit === "number" && r.exit !== 0) || !!r.signal;
+    const state: StartState = r.runs.length > 0 ? (alive ? "running" : "exited") : alive ? "starting" : failed ? "refused" : "exited";
+    const reason = state === "refused" ? (cliReason(tail) ?? (r.signal ? `loki stopped on ${r.signal} before its run began` : `loki exited with code ${r.exit} before its run began`))
+      : state === "exited" && r.runs.length === 0 ? cliReason(tail) : null;
+    const first = r.runs[0];
+    return { id: r.id, kind: r.kind, state, run_id: first?.run_id ?? null, source_id: first?.source_id ?? null, runs: r.runs.map((x) => ({ run_id: x.run_id, source_id: x.source_id })), reason, exit: alive ? null : r.exit ?? null, pid: r.pid, command: r.command, created_at: new Date(r.created_ms).toISOString(), ended_at: r.ended_ms ? new Date(r.ended_ms).toISOString() : null, tail: r.log ? tail : ["this start's output was not kept: the Hub could not write its requests folder"], note: r.note ? { status: r.note.status, reason: r.note.reason } : null };
+  }
+  /** Keeps the newest START_KEEP log files. */
+  private prune(): void {
+    if (!this.dir) return;
+    try { const logs = readdirSync(this.dir).filter((f) => /^rq-[0-9]{14}-[0-9a-f]{8}\.log$/.test(f)).sort(); for (const f of logs.slice(0, Math.max(0, logs.length - START_KEEP + 1))) rmSync(join(this.dir, f), { force: true }); } catch { /* best effort */ }
+  }
 }
 
 /** Run `loki start ... --dry-run` (no shell) and collect its output: flags validated, preflight run, nothing spent. Output is capped; never rejects. */
@@ -125,4 +392,23 @@ export function runCheck(argv: string[], cwd: string, extraEnv: Record<string, s
       });
     } catch (e) { done({ exit: null, output: `could not run loki: ${(e as Error).message}` }); }
   });
+}
+
+/** Spawns one start for a request and waits up to watchMs for its first true answer (routes/start.ts and routes/control.ts). The request's log
+ *  file takes the output; onExit runs after the request has kept the exit. Error: the process could not be launched at all. */
+export async function spawnWatched(d: { requests: StartRequests; spawnImpl: typeof spawnStart; watchMs: number }, r: StartRequest, argv: string[], cwd: string, env: Record<string, string>, onExit: OnExit = () => {}): Promise<{ error: string } | { view: StartView }> {
+  r.command = argv.slice(1).join(" ");
+  const res = await d.spawnImpl(argv, cwd, (code, signal) => { d.requests.exited(r, code, signal); onExit(code, signal); }, env, r.log ? { logFile: r.log } : {});
+  if ("error" in res) return res;
+  r.pid = res.pid;
+  d.requests.follow(r);
+  await d.requests.settle(r, d.watchMs);
+  return { view: d.requests.view(r) };
+}
+/** The click's answer: refused (409, the CLI's own sentence, code cli_refused) when the process already ended non-zero with no run begun, else ok
+ *  with the state so far and where to poll. pid and command stay for the older page. */
+export function startAnswer(v: StartView, extra: Record<string, unknown> = {}): { status: 200 | 409; body: Record<string, unknown> } {
+  const common = { request_id: v.id, state: v.state, run_id: v.run_id, source_id: v.source_id, runs: v.runs, pid: v.pid, command: v.command, poll: `/v1/start-requests/${v.id}`, ...extra };
+  if (v.state === "refused") return { status: 409, body: { ok: false, error: v.reason ?? "loki stopped before its run began", code: "cli_refused", exit: v.exit, tail: v.tail, ...common } };
+  return { status: 200, body: { ok: true, ...common } };
 }

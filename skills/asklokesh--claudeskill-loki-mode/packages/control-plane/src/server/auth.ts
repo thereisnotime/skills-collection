@@ -89,6 +89,10 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/runs/:source/:run/events", "runs:read"],
   ["GET", "/v1/runs/:source/:run/stream", "runs:read"],
   ["POST", "/v1/runs/:source/:run/answer", "runs:write"],
+  // Loki Hub reads: /v1/work and /v1/runners filter by the token's organisation's repositories; checks is one run (runOfPath), its diff owner only
+  ["GET", "/v1/work", "runs:read"],
+  ["GET", "/v1/runners", "runs:read"],
+  ["GET", "/v1/runs/:source/:run/checks", "runs:read"],
   // the token's own organisation
   ["GET", "/v1/whoami", "org:read"],
   ["GET", "/v1/org/members", "org:read"],
@@ -115,6 +119,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/pr-state", "machine"],
   ["GET", "/v1/repos", "machine"],
   ["GET", "/v1/repos/issues", "machine"],
+  ["POST", "/v1/repos/start-issues", "machine"], // Hub multi-issue start (routes/start.ts): spawns loki start on this machine, as /v1/start does
   ["GET", "/v1/ask/threads", "machine"],
   ["GET", "/v1/ask/threads/:id", "machine"],
   ["GET", "/v1/ask/messages/:id/stream", "machine"],
@@ -197,6 +202,28 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/campaigns/:id/resume", "machine"],
   ["POST", "/v1/campaigns/:id/stop", "machine"],
   ["PUT", "/v1/repo/instructions", "machine"],
+  // Loki Hub decisions (routes/decisions.ts): a scoped token reads and decides on a run of its organisation (runInOrg, checked again in the
+  // handler). Marking the pull request ready finds the run's checkout by its source id and acts with this machine's gh login, so it is the owner's,
+  // as stop, retry and resume are.
+  ["GET", "/v1/runs/:source/:run/decisions", "runs:read"],
+  ["POST", "/v1/runs/:source/:run/decisions", "runs:write"],
+  ["POST", "/v1/runs/:source/:run/ready", "machine"],
+  // publishing a run (push its branch, open the pull request) runs the installed loki in the run's checkout with this machine's gh login: the owner's
+  ["POST", "/v1/runs/:source/:run/publish", "machine"],
+  // runner registry (routes/runners.ts RUNNER_ROUTE_SCOPES): a scoped token reads the list filtered to its organisation; report and forget are the owner's
+  ["GET", "/v1/runners", "runs:read"],
+  ["POST", "/v1/runners/report", "machine"],
+  ["DELETE", "/v1/runners/:id", "machine"],
+  // contract before spending (routes/contract.ts): it spawns a dry run and starts a run, as /v1/start does, so the owner's
+  ["POST", "/v1/contract", "machine"],
+  ["GET", "/v1/contract/:id", "machine"],
+  ["POST", "/v1/contract/:id/start", "machine"],
+  // Hub steering (routes/steer.ts): writes into the run's checkout found by its source id, so the owner's, as stop is
+  ["POST", "/v1/runs/:source/:run/steer", "machine"],
+  ["GET", "/v1/runs/:source/:run/steer", "machine"],
+  ["POST", "/v1/runs/:source/:run/stop-after-step", "machine"],
+  // HUB-ACTIONS (routes/start.ts): what became of a start this Hub spawned; its output tail is this machine's, so the owner's, as the start is
+  ["GET", "/v1/start-requests/:id", "machine"],
 ];
 const SCOPE_RANK: Record<Scope, number> = { "org:read": 1, "runs:read": 2, "runs:write": 4, "org:admin": 5, machine: 6 };
 const toRe = (p: string): RegExp => new RegExp(`^${p.split("/").map((seg) => (seg === "*" ? ".*" : seg.startsWith(":") ? "[^/]+" : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("/")}/?$`);

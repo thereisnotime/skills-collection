@@ -7,6 +7,259 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## v11.216.1 (2026-12-10)
+
+Fix for a correct change being labelled PARTIAL, found on the first real run of 11.216.0. Not yet run through the full test suites; the full pass runs on this version.
+
+### Fixed
+- Example text in quotes inside an acceptance line is no longer mistaken for a product or service the change must add. Before, a line such as "returns the default message for `new Error('database exploded')`" could be marked unmet although its checks had run and passed, and the run was labelled PARTIAL and told to run again.
+- The end-of-run advice now sees the change, the checks that ran and the reason an item is held. When the change already does what a line asks and a passing check shows it, the advice says so and asks you to confirm, and no further run is suggested.
+- A requirement that has no check now reads "not checked". A failed step names what failed. A held line shows the reason it is held.
+
+### Limits
+- The label rules themselves are unchanged. A run whose only held lines came from the mistaken reading above is expected to be VERIFIED now; this has not yet been confirmed on a real run.
+
+## v11.216.0 (2026-12-10)
+
+Knowledge on by default, model judgment on every route, and the gaps left by 11.215.0. This release has not yet been run through the full test suites or on a real repository; the full pass runs on this version.
+
+### Knowledge, on by default
+- A run that opens a pull request now writes what it learned with no setup. It is off only with `knowledge: {write: false}` in `loki.yaml`, with `LOKI_KNOWLEDGE=off`, or when the run opens no pull request.
+- `.loki-knowledge/KNOWLEDGE.md` is one readable page: how to set up, how to build and test, layout, conventions, gotchas and one line per change that taught something. It is rebuilt from small per-run files under `.loki-knowledge/runs/`, so two pull requests do not fight over it.
+- The first run in a repository writes the initial page from what it measured: the setup and test commands that worked and where the code lives.
+- AGENTS.md gets one "Project knowledge" pointer (the file is created if missing) and CLAUDE.md gets the same line when it exists, so other coding agents find the page. Facts are never copied into those files. `knowledge: {pointer: false}` turns the pointer off.
+- Nothing is written to the default branch directly: the files ride in the run's pull request, which says so in one line.
+- `knowledge.delivery: separate-pr` opens what a run learned as its own pull request instead.
+- `loki knowledge show`, `loki knowledge on` and `loki knowledge off`.
+
+### Model judgment
+- The model judge now runs on the Claude CLI route too, by default. `LOKI_JUDGE=off` turns it off.
+- A reviewer finding the judge calls fixable gets one more builder turn in the same run.
+- The Hub shows the judge's next step under each open item, and offers no fix button when another run cannot help.
+
+### Working across machines
+- The draft pull request opens as soon as Loki claims an issue, so teammates see the work in progress. A run that ends with nothing to deliver closes it.
+- A run that fails or is interrupted frees its claim. A claim left by another machine with no work and no pull request is taken over after a day (`LOKI_CLAIM_STALE_MIN`).
+- `loki answer <run> --accept` or `--text "..."` answers a review question on a partial run from the terminal.
+- The receipt and draft switches in `loki.yaml` count only once committed on the default branch, so a run cannot switch them off. On public repositories the receipt comment says the signed envelope includes cost figures.
+
+### Runs in pods
+- One Helm setting lets worker pods take work from the Hub and scale on its queue.
+- A worker can serve any repository its git credential can read, and text briefs started from the Hub are queued too.
+- Model sessions no longer receive the Hub token.
+
+### Hub
+- A run ready for review shows the same three groups: what Loki can fix, what needs your decision, and notes.
+- The work page header shows one plain status sentence. Start buttons say why they cannot start, or that a runner will pick the work up.
+- A fix run in progress shows what it continues instead of an empty list.
+
+### Limits
+- Not yet run through the full suites or on a real repository. The Helm templates have not been rendered, and the judge call on the CLI route has not been run live.
+- `loki claim` works but is not in the main help list.
+- A long run on another machine has no heartbeat on its claim; the one-day limit is the guard.
+- The early draft is not opened for forks, stacked slices, bot authors or non-GitHub hosts.
+- With `separate-pr`, the knowledge page and the AGENTS.md pointer are not updated; only the per-run file is delivered.
+- The run in a pod keeps the Hub token for sending its events, since that route needs it.
+
+## v11.215.0 (2026-12-10)
+
+Work shared across machines and pods, and a Hub whose buttons tell the truth. This release has not yet been run through the full test suites or on a real repository; one full pass follows.
+
+### One issue, one worker, across machines
+- For an issue run, the work branch on the remote is now the claim: `loki/issue-<n>`, created only if it does not exist. A second person or pod that starts the same issue is stopped at once and shown who holds it. Before, two machines could both work on one issue until one opened its pull request.
+- Every later push must build on the run's own last push, so a run that was taken over cannot overwrite the newer work.
+- When the remote refuses the branch (a rule, a read-only token, a fork), the run continues with this machine's lease only. `loki start --fresh` still opens a new pull request on its own branch.
+- `loki claim list` and `loki claim --takeover <n>` show and take over claims (not yet listed in help).
+- Limit: a claim left by a crashed run on another machine has to be taken over by hand for now.
+
+### Run records that survive anywhere
+- The signed receipt is posted as one comment on the pull request, edited in place on later pushes. It survives squash merges and branch deletion. Cost and machine names are left out on public repositories. `receipts.pr_comment: false` turns it off.
+- `receipts.trusted_keys` in `loki.yaml` lists the keys a receipt must be signed with to count as verified; an unknown key reads "unchecked".
+- `loki runs --remote` lists this repository's Loki pull requests and their receipts from any machine or pod and refreshes the local record.
+- The signed receipt comment is now posted for every sealed outcome, not only for verified runs.
+- `loki onboard pr` prepares one pull request that turns on shared knowledge and writes the defaults, a CODEOWNERS line for `.loki-knowledge/` and guidance on protecting `loki/` branches.
+
+### Safer reading of instruction files
+- AGENTS.md and CLAUDE.md are given to the model from the default branch at the run's base commit; copies on the work branch are marked as unreviewed data.
+- Hidden and direction-changing Unicode characters are stripped from instruction files and knowledge.
+- A run records which capabilities it has (push, pull request API) at its end and says so in plain words. Non-GitHub hosts keep everything that worked before.
+
+### Hub
+- One page per piece of work (`#work/...`): always the latest attempt, earlier attempts folded underneath, one pull request, total cost and the latest attempt's cost. Old run links still work and point to the newer attempt.
+- After Fix, Continue, Start again, the issue list's Start or New work, the page shows what really happened: starting, then the new attempt in place, or the reason it was refused. It no longer says "started" when nothing began.
+- Open items are shown in three groups: what Loki can fix (with the fix button), what needs your decision (the question and the decision buttons, no fix button), and notes. A fix run shows what it continues instead of an empty list. A run labelled ready for review still uses the earlier decisions list.
+- A button that cannot work is drawn off with the reason. Work started from the Hub in Loki's own copy can be retried from the Hub.
+- Runs in pods: with the queue on, Start, Retry, Fix, Stop and Answer in the Hub become queue items that a worker runs, so they work when the run's folder is not on the Hub's machine and on a Hub reached over the network (owner token required). The deploy guide has a "Runs in pods" section.
+
+### Model judgment
+- When a reviewer finding stays open after the builder's turn, a model reads the issue, the finding, the builder's reason and the change, and says whether Loki can fix it, whether it needs your decision (with the question and choices), or whether it is a note. A low-confidence or failed answer changes nothing.
+- The next step shown for each open item is written by a model from the run's facts, and never says to run again when that cannot help.
+- Task size is judged by a model where counting the files an issue names used to mislead.
+- These calls run on the SDK path by default. On the Claude CLI path they are off unless `LOKI_JUDGE=on`. `LOKI_JUDGE=off` turns them off everywhere. Test results, labels, signatures and caps are never decided by a model.
+
+### Also
+- The "Why runs fail" page counts the new question kind.
+
+### Limits
+- Not yet run through the full suites or on a real repository. The claim, the receipt comment, the queue path and the model judgment have not been exercised on a real run.
+- The draft pull request still opens at the end of a run, not at the first push.
+- Runs in pods: the shipped Helm chart does not take Hub work until `LOKI_QUEUE_BACKEND` and `LOKI_QUEUE` are set to `control` on the worker; only issue starts are queued, and a worker serves the repository of its own checkout.
+- A fix the model judges possible is handed to the next run, not to a further turn in the same run. The Hub does not show the model's advice yet.
+- The instruction-file rule covers the default engine route; the model can still open files on the work branch with its own tools.
+- GitHub Enterprise Server, GitLab, Bitbucket and Azure DevOps do not get the claim or the receipt comment yet.
+- A queue worker passes its own environment, including its Hub token, to the run it starts.
+
+## v11.214.0 (2026-12-10)
+
+Fixes for a run that kept ending "1 left to finish", and shared knowledge kept in the repository. This release has not yet been run through the full test suites; one full pass follows the current set of releases.
+
+### Runs that could not finish
+- A reviewer finding that the builder answered with a reason, and that the reviewer still holds, is now put to you as one question with the choices. Before, the run said "Run loki start on this task again", and the next run ended the same way.
+- The reviewer is shown the builder's reason, and writes the question itself when the issue is ambiguous on that point.
+- A finding carried over from the attempt a run continues, and repeated unchanged, is treated the same way.
+
+### Continuing an earlier attempt
+- A rerun on an issue with an open Loki draft now reads the open items of the latest attempt. Before, it read the first attempt's list every time.
+- When every acceptance line was already met and only reviewer findings remain, the rerun is a fix run: the builder is given only those findings, the task is sized by them, and the earlier proof script is reused when it is unchanged. Verification and sealing still run in full on the new commit.
+- The run says which attempt it continues and how many findings it has to fix.
+
+### Knowledge kept in the repository
+- A repository that opts in with `knowledge: {write: true}` in `loki.yaml` keeps what each run learned in `.loki-knowledge/`, one file per run, inside the run's own pull request. Every clone, teammate and pod gets it with a normal checkout once merged.
+- Runs read only merged knowledge from the default branch. Each fact cites a file and a symbol and is dropped when that symbol is gone. Hidden Unicode characters are stripped and secret-shaped facts are not written.
+- `loki knowledge show` prints what a run would be given and why a fact was dropped. `loki knowledge compact` folds merged files into one index.
+- `LOKI_KNOWLEDGE=off` turns it off. A repository that has not opted in is unchanged.
+
+### Limits
+- Not yet run through the full suites or on a real repository. The proof script reuse in fix runs has unit legs only.
+- A separate pull request for knowledge (`knowledge.delivery: separate-pr`) is not available yet; the setting is refused with a plain message.
+- Runs write only facts they can cite in code; review learnings and notes from issue text are not written yet.
+- The label of a run whose only open item is a question is still PARTIAL; the question and its choices are what changed.
+
+## v11.213.0 (2026-12-10)
+
+One record per repository on this machine, keyed by the git remote, shared by every clone; runs Loki starts in its own copy; start several issues from the Hub.
+
+### Repository record
+- Every repository now has one record at `~/.loki/repos/<host>/<owner>/<name>/`, found from the git remote URL, not the folder name. Ten clones of one repository share it. It holds the list of checkouts, a line per run started and ended, and a lease per issue.
+- Two runs of the same issue on one machine no longer collide: the second start sees the lease and says which run holds it. A lease left by a run that died expires.
+- `loki status` adds one line naming live runs of the same repository in other folders. `loki doctor` prints the repository record. Both only read it.
+- Repository memory (the repository card and the improve notes) is read from and written to the record, so a fresh clone starts with what earlier runs learned. A repository that already has memory from an earlier version keeps using that store, and one with no remote is unchanged.
+- A text or `--brief` run makes no new GitHub call to build the record.
+
+### Runs in Loki's own copy
+- `loki start Owner/Name#N --isolation worktree`, or a start from outside any checkout, runs in a worktree under the record, from a bare mirror of the repository or from a checkout you choose, based on the remote's default branch. Your working folder is not touched.
+- The worktree is removed when the run ends only if all of these hold: it is inside the record, git lists it, a pull request exists, the remote branch is at the same commit as the worktree, and nothing is uncommitted. Otherwise it is kept and the run says why. Loki never forces a removal and never deletes the mirror or a folder of yours.
+- Commits in Loki's own copy use your git identity, or your signed-in GitHub identity when git has none. With neither, the run stops before any spend and says what to set.
+- Changed: `--isolation worktree` and a several-issue start from a checkout now build on the remote's default branch after a fetch, not on your local HEAD. Local commits you have not pushed are not included, and the start needs the network.
+- Several issues can run at once (`--parallel`), each in its own worktree with its own cost cap.
+
+### Hub
+- A repository page lists its open issues with check boxes. Select several, choose how many run at once and Loki's own copy or one of your folders, and start. A cost cap per run is optional: leave it empty and each run continues until it is done.
+- `GET /v1/repos/issues` and `POST /v1/repos/start-issues` back the page. A second click while a start is in flight is refused; a folder is chosen by its id, never by a path.
+- Marking a run ready works for a run in Loki's own copy.
+
+### Hub address
+- The Hub keeps one address, http://127.0.0.1:47821, and no longer moves to a random port when that one is taken. Before, a second Hub started quietly on another port and several could run at once on the same data.
+- A Hub of the same version already running is reused: `loki control serve` says so, prints its address and exits. A Hub of an older version is replaced and the new one takes the same port. If something else holds the port, Loki says what and how to pick another with `--port`; a run still goes ahead without the Hub.
+- After upgrading, the next `loki start` or `loki control serve` retires extra Hubs it can prove are its own and leaves one on 47821.
+
+### Cost quote
+- The quote before a run now sizes the issue from its own text and labels, with no model call. A large issue is quoted "for a large issue": from this repository's finished large runs once there are 3, otherwise at 4.5 to 7.5 times the usual quote. Before, a large issue quoted at about $2 finished at about $10.
+- `loki issues run` quotes each issue at its own size and totals them. The Hub start card says when the quote is for a large issue.
+- The review step's cost is now on its own event, so a run's spend adds up from what the Hub shows.
+
+### Limits
+- One real run went through Loki's own copy from an empty folder on a public GitHub repository: the record and mirror were created, the pull request opened (draft, $0.52, 4 min 38 s), the run files were copied to the record and the worktree was removed after the background verify. Not yet run on a private repository, and a Hub start has not been run against a real repository.
+- Fixed: a run with no cost cap could be treated as over its cap when it inherited a cost ledger setting that could not be used. A run stops for cost only when a cap was set.
+- "Started" in the Hub means the process was created, not that the run got past intake.
+- Retrying a run that lives in Loki's own copy from the Hub is refused for now; start the issue again.
+- There is no disk floor and no limit per repository across separate starts; a worktree that is kept is named by the run when it ends, with the reason; there is no list of kept worktrees yet.
+- The 4.5 to 7.5 times factor for large issues comes from two runs of one issue; it will be replaced by each repository's own history. Runs in Loki's own copy do not yet add to that history.
+- A several-issue start that is sent a stop signal may exit and leave its runs going (read from the code, not yet tested or fixed).
+- Six legs of the scope-and-fix suite fail on this release and fail the same way on 11.212.1 (the fail-then-pass proof's test-side option and two labels that depend on it). No proof or label code changed in this release. They are being diagnosed separately.
+- Knowledge committed to the repository and the organisation knowledge repository are not in this release.
+
+## v11.212.1 (2026-12-10)
+
+Fixes from a real run that met 17 of 17 acceptance lines, ended PARTIAL and opened no pull request.
+
+### Delivery
+- A failed push now says which step failed and keeps git's own words, with credentials stripped. It is tried once more before the run gives up. Before, the error was discarded and the run said only "push refused or failed".
+- A run that could not open its pull request prints its own "PR:" block: the branch the work is on, why the push failed, and the command that publishes it.
+- `loki start --resume <run id>` publishes a finished run whose pull request was never opened, without rebuilding. It checks the signed receipt and that the branch is still at the sealed commit.
+- The Hub shows the pull request at the top of every run: the link and state, or the reason, the branch, the command and an "Open the pull request" button.
+
+### Review
+- When the closing review still reports a defect or an unmet line, the builder gets one more turn and the review reads it again. Before, a run stopped there and told the user to start again. `LOKI_E10_REVIEW_EXTRA_ROUNDS` sets the number of extra turns (default 1, 0 turns it off, 3 at most).
+
+### What holds a label
+- The terminal names both counts, for example "2 left to finish, 1 to check", and they total the lines printed under it. A reviewer finding is printed once and names the finding. Before, each finding appeared twice, once as "the issue left a choice open".
+- A check that did not run says why when the run recorded it.
+- The Hub counts the same items everywhere, numbers them, and gives each one its own reading and controls: the command to run a check, "Have Loki fix these findings", and the decision buttons with the reason when they are not available. A missing pull request is never counted as an item.
+
+### New work
+- Starting work from the Hub no longer refuses a repository as "ambiguous" when the Hub was started inside a folder that is also a registered project.
+
+### Limits
+- The cause of the original push failure is not known: the released push step succeeded when rerun on a scratch repository. This release makes the next failure name its cause.
+- "Have Loki fix these findings" continues an open draft pull request with its findings in full. When no pull request was ever opened, it starts the issue again and is not told the findings.
+- Decision buttons stay disabled on a PARTIAL run.
+- The publish button was tested with a stubbed command, not against a real run.
+- Not run on a real repository after these changes.
+- Three older legs in the decompose-and-intake suite fail the same way before and after this release; they are not from it.
+
+## v11.212.0 (2026-12-09)
+
+Loki Hub: the local dashboard rebuilt as one place to hand in work, watch it, decide on it and see what it cost, whether it runs on your laptop (`loki control serve`) or as a shared service that many CLIs, queue workers and CI jobs report to.
+
+### What you see
+
+- A new look: a light sidebar, a top bar with "Search or do anything" (Cmd or Ctrl K) and New work, large readable type, light and dark.
+- One row per piece of work. Every attempt at an issue is inside its row, with the total spent. Needs you, Running, Delivered and All work are filters of the same list, with search.
+- Commands that were recorded as failed runs (for example `doctor --json`) no longer appear as work. A line says how many are hidden and lets you show them.
+- A piece of work opens in tabs: Overview, To check, Promised, Change, Proof, Cost and time, Attempts.
+- Overview leads with one plain sentence for the label, then each thing that holds it, named by file, with what to do. A timeline shows each stage and how long it took.
+- To check shows the actual edit to each flagged file, with how many lines were added and removed.
+- An "On GitHub" card: whether the branch merges into its target, the pull request, and its checks.
+- A running build shows what it is doing in plain sentences. The stage bar, the label and the sentence come from one source, so they cannot disagree.
+- A page per repository: its work, attempts, spend, and what Loki knows about it.
+- Runners: every CLI, queue worker and CI job reporting to this Hub, with its version, what it is doing and when it was last heard from.
+- Get started, Deploy and connect, and "What is real today", which lists every part as live, preview or not built.
+
+### What you can now do from the Hub
+
+- Decide on a READY FOR REVIEW run: mark each flagged item fair or not fair. When every item is fair, an approver can mark the draft pull request ready. Loki comments who accepted what. The signed receipt does not change, and Loki's own status on GitHub stays pending: nothing here can turn a run VERIFIED.
+- Send a run back when an item is not fair.
+- Steer a running build with one sentence, up to 2000 characters, one at a time. It is task direction inside the fixed rules: it cannot change the acceptance checks, skip verification or change the label. The feed says whether it was applied.
+- Stop a build after its current step.
+- See the contract before spending: the acceptance lines, whether the branch merges, the estimate and what Loki cannot do, then start with exactly those options.
+- Forget a runner that has gone.
+
+These actions are available on the machine the Hub runs on (loopback), with the same guards as stop and retry, and every one is written to the audit log.
+
+### Running the Hub for a team
+
+- `deploy/hub/` has a Dockerfile and a compose file for the Hub alone, and the control-plane Helm chart can run it. It refuses to start on a public address without a token. The Hub holds no source code and no model keys: runners do.
+- A CLI reports to a Hub with `LOKI_CONTROL_URL` and `LOKI_CONTROL_TOKEN`. When it does, it sends a small runner identity: a random id, a name (`LOKI_RUNNER_NAME` or the host name), the Loki version and the kind. A local run with no `LOKI_CONTROL_URL` sends nothing new.
+- No image is published by this release: build it from `deploy/hub/Dockerfile`.
+
+### Fixed
+
+- Deep verify no longer posts "failure" on a pull request for things that are not the change's fault (#765): a check whose failing tests all already fail on the target is listed as already failing, a secret-scan match on lines the change did not add is attributed to the base, and neither turns the status red. The comment is plain English first, is edited in place instead of posted again, and lists a not-run check once.
+- The end-of-run summary prints the acceptance lines once, gives "Merges into main" its own line, keeps the Time line to time, and puts next steps on one Next line. The count of disclosures now matches the dashboard.
+- The Slack summary and the review handoff show the same display label as the terminal and the pull request.
+- A `--brief` that is entirely an issue reference stays words.
+- Two clients resuming the same half-created campaign no longer collide.
+
+### Not built
+
+- Editing a contract's acceptance lines in the Hub; a note carried by Send back; editing repository rules in the Hub; single sign-on; a database other than the local file; a published Hub image.
+
+### Checked and not checked
+
+- Checked: see the gate results recorded with this release. Two independent reviews of the interface and the new routes, and one safety review of the new actions, each followed by fixes.
+- Not checked: nothing here was run against a real company deployment, a real cluster or a real second machine. The To check diff view was not seen on a real repository's data. Dark mode and phone layout were checked on a few screens only.
+
 ## v11.211.2 (2026-12-09)
 
 ### Fixed

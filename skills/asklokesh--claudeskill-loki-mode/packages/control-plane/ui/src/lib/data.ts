@@ -1,7 +1,7 @@
 // One place that loads the runs and the repositories and refreshes them when the server's event stream says a run changed. No timers.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getPrState, getRunDetail, getWorkspace, listAllRuns, probeWhoami, watchRuns, type RunRow, type WhoAmI } from "../api";
-import { isRunning, runKey, repoName, tenancyFrom, type PrView } from "./model";
+import { getPrState, getRunDetail, getStartRequest, getWork, getWorkspace, listAllRuns, notServed, probeWhoami, watchRuns, type RunRow, type StartAck, type WhoAmI, type WorkQuery, type WorkResponse } from "../api";
+import { isRunning, runKey, repoName, startView, tenancyFrom, type PrView } from "./model";
 
 export interface Data { runs: RunRow[]; repos: string[]; blocked: ReadonlySet<string>; error: string | null; loading: boolean; tick: number; reload: () => void; /** #743: the service stopped answering (two failed stream connections in a row) */ down: boolean }
 
@@ -48,14 +48,55 @@ export function usePrState(tick: number): PrView | null {
   return pr;
 }
 
+/** One list of work from GET /v1/work. refresh is any value that changes when the runs change (the event stream's tick, or a signature of the rows).
+ *  The last answer stays on screen while a new one loads, and an answer that arrives after a newer request started is dropped. served is false once the
+ *  server answered that it has no such route (an older Control Plane): the caller then shows the per-run list it already has. Another failure is error. */
+export interface WorkState { data: WorkResponse | null; error: string | null; loading: boolean; served: boolean; retry: () => void }
+export function useWork(q: WorkQuery, refresh: unknown, enabled = true): WorkState {
+  const [data, setData] = useState<WorkResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [served, setServed] = useState(true);
+  const [again, setAgain] = useState(0);
+  const seq = useRef(0);
+  // A new list (bucket, repository, hidden rows) clears the rows on screen; a new search text keeps them until its answer comes.
+  const list = `${q.bucket ?? ""}|${q.repo ?? ""}|${q.include_hidden ? 1 : 0}`, key = `${list}|${q.q ?? ""}`;
+  const lastList = useRef(list);
+  useEffect(() => {
+    if (!enabled || !served) return;
+    const my = ++seq.current;
+    if (lastList.current !== list) { lastList.current = list; setData(null); setError(null); }
+    setLoading(true);
+    getWork(q).then((w) => { if (my !== seq.current) return; setData(w); setError(null); })
+      .catch((e: unknown) => { if (my !== seq.current) return; if (notServed(e)) setServed(false); else setError((e as Error).message || "Could not load the work list."); })
+      .finally(() => { if (my === seq.current) setLoading(false); });
+  }, [key, refresh, again, enabled, served]);
+  const retry = useCallback((): void => setAgain((n) => n + 1), []);
+  return { data, error, loading, served, retry };
+}
+
 /** Repositories the runs name, for the sidebar filter; when no run names one, the checkouts the workspace knows. */
 export function repoList(repos: string[], runs: RunRow[]): string[] {
   const s = new Set<string>();
   for (const r of runs) { const n = repoName(r); if (n !== "unknown") s.add(n); }
   return [...(s.size ? s : new Set(repos))].sort();
 }
-/** Repositories a new run can start in: the checkouts the workspace knows plus those the runs name. */
-export const startableRepos = (repos: string[], runs: RunRow[]): string[] => [...new Set([...repos, ...runs.map(repoName).filter((n) => n !== "unknown")])].sort();
+/** One repository a new run can start in. value is what POST /v1/start and POST /v1/contract accept as repo: the folder name of the service's own
+ *  directory (default_repo) or of a checkout this machine discovered (GET /v1/repos repos, the local_repos names that routes/start.ts and contract.ts
+ *  resolve through repoPathsByName). An origin name such as owner/name is never sent: it has a slash, so the routes read it as a path and refuse it.
+ *  label is the readable origin name when exactly one origin the runs name ends in that folder name, else the folder name. */
+export interface RepoChoice { value: string; label: string }
+export function startChoices(accepted: { repos: string[]; default_repo: string | null }, origins: readonly string[]): RepoChoice[] {
+  const names = [...new Set(accepted.repos.filter((n) => n && !n.includes("/")))].sort();
+  const first = accepted.default_repo && !accepted.default_repo.includes("/") ? [accepted.default_repo] : [];
+  const label = (v: string): string => { const o = [...new Set(origins.filter((x) => x.split("/").pop() === v && x.includes("/")))]; return o.length === 1 ? o[0]! : v; };
+  return [...new Set([...first, ...names])].map((value) => ({ value, label: label(value) }));
+}
+/** The choice a caller asked for (an origin name from the repository page or the sidebar, or a folder name), else null. */
+export function choiceFor(choices: readonly RepoChoice[], want: string | null): RepoChoice | null {
+  if (!want) return null;
+  return choices.find((c) => c.value === want || c.label === want) ?? null;
+}
 
 /** A set of run keys kept in localStorage (the runs the person dismissed from Needs you). Storage can be missing or blocked: then it lives for the page only. */
 export function useSeen(): [ReadonlySet<string>, (k: string) => void] {
@@ -93,4 +134,31 @@ export function useTenancy(): { on: boolean; who: WhoAmI | null } {
     return () => { alive = false; };
   }, []);
   return t;
+}
+
+/** A start click's state on the same screen (Fix, Continue, Start again, New work): starting, then the run once it began, or the refusal in the CLI's
+ *  words. A start still starting is read again from its poll path every 1.5 seconds for up to 90 seconds; a refusal never reads as started. */
+export type StartWatch = { view: ReturnType<typeof startView> | null; busy: boolean; run: (f: () => Promise<StartAck>) => Promise<ReturnType<typeof startView>>; clear: () => void };
+export function useStartWatch(): StartWatch {
+  const [view, setView] = useState<ReturnType<typeof startView> | null>(null);
+  const alive = useRef(true), gen = useRef(0);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const run = useCallback(async (f: () => Promise<StartAck>) => {
+    const my = ++gen.current, live = (): boolean => alive.current && my === gen.current;
+    setView(startView({ state: "starting" }));
+    let v: ReturnType<typeof startView>;
+    try {
+      const ack = await f();
+      v = startView(ack);
+      if (live()) setView(v);
+      for (let i = 0; v.phase === "starting" && ack.poll && i < 60 && live(); i++) {
+        await new Promise((ok) => setTimeout(ok, 1500));
+        if (!live()) break;
+        try { v = startView(await getStartRequest(ack.poll)); } catch { break; } // a lost request record (the Hub restarted) keeps "starting"; the list refreshes on its own
+        if (live()) setView(v);
+      }
+    } catch (e) { v = startView(null, (e as Error).message || "The start failed."); if (live()) setView(v); }
+    return v;
+  }, []);
+  return { view, busy: view?.phase === "starting", run, clear: useCallback(() => { gen.current++; setView(null); }, []) };
 }

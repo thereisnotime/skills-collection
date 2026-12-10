@@ -1,0 +1,1000 @@
+// Driver for tests/min/control-ui.sh: the Loki Hub server routes (GET /v1/work, GET /v1/runners, GET /v1/runs/:source/:run/checks and the run
+// detail's merge field). Prints "PASS <leg>" or "FAIL <leg>: <why>".
+// New file: control-ui.ts drives the dashboard's view logic and control-tenancy.ts the auth and tokens; no fixture owns the Hub's read routes.
+// Everything runs in-process on SQLite files and git repositories under the temp directory given as argv[3]; no server is bound, nothing is
+// spawned but git in those scratch repositories and, for the B3 legs, sleep children standing in for live runs (killed by their pids).
+// Usage: bun control-hub.ts <repo root> <temp dir>
+//
+// Planted defects used to prove these legs can fail (each applied to one file after the commit that added this driver, then restored; every
+// one turned its leg red; files are packages/control-plane/src/server/):
+//   H1 routes/work.ts listWork: group every run by run (ignore issue_ref), the grouping leg fails.
+//   H2 routes/work.ts hiddenRun: drop the issueRef/prUrl/receipt guards, the hidden-rule leg fails.
+//   H3 routes/work.ts runChecks: key de-duplication on the raw line instead of the file, the checks leg fails.
+//   H4 diffstat.ts fileDiffFor: drop the DIFF_MAX_LINES cap, the checks leg fails.
+//   H5 diffstat.ts fileDiffFor: drop the "is the file in git's changed list" check, the outside-path leg fails.
+//   H6 diffstat.ts mergeFor: read the receipt before merge-state.json, the merge leg fails.
+//   H7 routes/work.ts mount: pass no repos for a scoped token, the tenancy leg fails.
+// Builder 3 "B3" legs (run 2026-12-10 after commit 99333cc2f, each applied alone, this driver run with a throwaway HOME, the file restored with
+// git checkout and the tree confirmed clean; each turned only the legs named red):
+//   P1 routes/start.ts /v1/start keys its in-flight lock by the folder alone again (the old lock): "B3 in flight".
+//   P2 repos.ts runFolderOf skips the findRun fallback: both "B3 run folder" legs.
+//   P3 routes/start.ts start-issues ignores a live lease: "B3 start-issues: a leased issue".
+//   P4 spawn.ts planMany adds --max-cost to a several-issue argv: "B3 start-issues: exact argv". (Superseded by the fixer's F1 below: a several-issue
+//   argv now carries --max-cost with the total, because the engine reads no per-run cap yet.)
+//   P5 spawn.ts checkMany checks parallel before per_run_usd: "B3 start-issues: each guard refuses in order".
+//   P6 routes/work.ts compares origin_repo exactly again: "B3 work".
+//   P7 repos.ts runFolderOf takes the start line's folder without checking it exists: "B3 run folder: a forged start line" (removed worktree).
+//   P8 routes/decisions.ts ready reads only local_repos again: the "B3 ready" leg in control-decisions.ts.
+//   Stays green, by design: P9 runFolderOf drops its own "under worktrees/ or registered" re-check, because findRun (repo_record.ts) refuses the
+//   same start lines first; the re-check is defence in depth.
+// Fixer legs (2026-12-10, review findings on 0b351cd34; each written first and seen red on that commit, with a throwaway HOME):
+//   F1 "B3 cap": a several-issue start had no dollar cap the engine reads (LOKI_START_RUN_CAP_USD has no reader); now --max-cost carries the total.
+//   F2 "B3 in flight" (folder): a plain task and an issue target in one folder both spawned.
+//   F3 "B3 retry": retry ignored start-issues' in-flight issue key and the live lease, and retried a managed worktree in place.
+//   F4 "B3 checkout": a checkout that is no longer a git repository answered with its path; one of another repository was accepted.
+//   F5 "B3 issues list" (fields): no starting mark, no truncated flag, no can_start for a repository with no record, no checkout list, raw gh error.
+// NOCAP legs (2026-12-10, founder rule: never stop for cost unless the user set a cap). Plant N1: checkMany requires per_run_usd again (noCap forced
+//   false, so an absent cap is refused) turns only "NOCAP" red. Plant N2: planMany adds --max-cost 0 when no cap is given turns only "NOCAP"
+//   red. Both run 2026-12-10 after commit 5736beda4 with a throwaway HOME, restored with git checkout.
+//   R11 spawn.ts planMany: drop GIT_CEILING_DIRECTORIES from a managed start's env; "B3 start-issues: exact argv, cwd and env" fails (one issue).
+import { execFileSync } from "node:child_process";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const ROOT = process.argv[2]!, T = realpathSync(process.argv[3]!);
+process.env.LOKI_WORKSPACE_FILE = join(T, "workspace.json");
+const CP = join(ROOT, "packages/control-plane/src");
+const { createApp } = await import(join(CP, "server/app.ts"));
+const ten = await import(join(CP, "db/tenancy.ts"));
+const schema = await import(join(CP, "db/schema.ts"));
+const work = await import(join(CP, "server/routes/work.ts"));
+const ds = await import(join(CP, "server/diffstat.ts"));
+for (const k of ["log", "warn", "error", "info", "debug"] as const) (console as unknown as Record<string, () => void>)[k] = () => {};
+process.stderr.write = (() => true) as typeof process.stderr.write;
+
+const out: string[] = [];
+const leg = (name: string, f: () => void | Promise<void>) => Promise.resolve().then(f).then(() => out.push(`PASS ${name}`), (e: Error) => out.push(`FAIL ${name}: ${e.message}`));
+const eq = (a: unknown, b: unknown, w: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
+const ok = (c: unknown, w: string) => { if (!c) throw new Error(w); };
+
+const OWNER = "owner-test-token-hub";
+const LOOP = { requestIP: () => ({ address: "127.0.0.1" }) };
+let n = 0;
+const mk = (o: { token?: string; tenancy?: boolean } = {}) => {
+  const dir = join(T, `app-${++n}`); mkdirSync(join(dir, "repo"), { recursive: true });
+  return createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: true, token: o.token, tenancy: o.tenancy });
+};
+type App = ReturnType<typeof mk>;
+const call = async (t: App, path: string, tok?: string) => {
+  const headers: Record<string, string> = { host: "127.0.0.1" };
+  if (tok) headers.authorization = `Bearer ${tok}`;
+  const r = await t.app.fetch(new Request(`http://127.0.0.1${path}`, { headers }), LOOP);
+  const text = await r.text();
+  let json: Record<string, unknown> = {}; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, text, json: json as any };
+};
+let clock = 0;
+const ts = () => new Date(Date.UTC(2026, 11, 1, 0, 0, clock++)).toISOString();
+const ev = (run: string, seq: number, type: string, data: Record<string, unknown>, stage: string | null = null) => ({ v: 1, seq, ts: ts(), run, type, stage, data });
+/** One finished run: run.started, the intake title, an optional pull request and receipt, then run.completed with its verdict and not_proven. */
+const runEvents = (run: string, o: { repo?: string; issue?: string; title?: string; verdict?: string; pr?: string; sealed?: boolean; notProven?: string[]; running?: boolean; source?: string; started?: Record<string, unknown>; task?: string }) => {
+  const e = [ev(run, 0, "run.started", { provider: "claude", model: "haiku", task_source: o.issue ? "issue" : "text", ...(o.repo ? { origin_repo: o.repo } : {}), ...(o.issue ? { issue_ref: o.issue } : {}), ...(o.started ?? {}) })];
+  if (o.title || o.task) e.push(ev(run, e.length, "stage.completed", { ...(o.title ? { title: o.title } : {}), ...(o.task ? { task: o.task } : {}) }, "intake"));
+  if (o.running) { e.push(ev(run, e.length, "stage.started", {}, "implement")); return e; }
+  if (o.pr) e.push(ev(run, e.length, "pr.opened", { url: o.pr, draft: false }));
+  if (o.sealed) e.push(ev(run, e.length, "receipt.sealed", { verdict: o.verdict ?? "FAILED", signed: false, receipt_sha256: null, path: null, not_proven: [] }, "seal"));
+  e.push(ev(run, e.length, "run.completed", { verdict: o.verdict ?? "FAILED", not_proven: o.notProven ?? [], ...(o.pr ? { pr_url: o.pr } : {}) }));
+  return e;
+};
+const put = async (t: App, source: string, run: string, o: Parameters<typeof runEvents>[1], tok?: string) => {
+  const headers: Record<string, string> = { host: "127.0.0.1", "content-type": "application/json" };
+  if (tok) headers.authorization = `Bearer ${tok}`;
+  const r = await t.app.fetch(new Request("http://127.0.0.1/v1/ingest", { method: "POST", headers, body: JSON.stringify({ source, run_id: run, events: runEvents(run, o) }) }), LOOP);
+  ok(r.status === 200, `ingest ${run}: ${r.status} ${await r.text()}`);
+};
+const git = (cwd: string, ...a: string[]) => execFileSync("git", a, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t", GIT_CONFIG_NOSYSTEM: "1", HOME: T } }).trim();
+/** A git repository with a base and a head commit (src/a.ts grows by 300 lines, src/b.ts changes by one) and the run directory's receipt naming them. */
+const repoFor = (t: App, source: string, run: string, receiptExtra: Record<string, unknown> = {}) => {
+  const dir = join(T, `repo-${source}`); mkdirSync(join(dir, "src"), { recursive: true });
+  git(dir, "init", "-q");
+  writeFileSync(join(dir, "src/a.ts"), "export const a = 1;\n"); writeFileSync(join(dir, "src/b.ts"), "export const b = 1;\n");
+  git(dir, "add", "src"); git(dir, "commit", "-qm", "base");
+  const base = git(dir, "rev-parse", "HEAD");
+  writeFileSync(join(dir, "src/a.ts"), Array.from({ length: 301 }, (_, i) => `export const a${i} = ${i};`).join("\n") + "\n");
+  writeFileSync(join(dir, "src/b.ts"), "export const b = 2;\n");
+  git(dir, "add", "src"); git(dir, "commit", "-qm", "head");
+  const head = git(dir, "rev-parse", "HEAD");
+  const runDir = join(dir, ".loki", "runs", run); mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, "receipt.json"), JSON.stringify({ base_sha: base, head_sha: head, ...receiptExtra }));
+  t.db.insert(schema.localRepos).values({ sourceId: source, realpath: dir, name: `checkout-${source}`, discoveredAt: ts() }).run();
+  return { dir, runDir };
+};
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+await leg("grouping: runs that share an issue ref are one piece of work, newest attempt first, its label the latest attempt's", async () => {
+  const t = mk();
+  await put(t, "s1", "w-a1", { repo: "acme/api", issue: "acme/api#1", title: "Add paging", verdict: "FAILED" });
+  await put(t, "s1", "w-a2", { repo: "acme/api", issue: "acme/api#1", title: "Add paging", verdict: "SPEC_CONFLICT" });
+  await put(t, "s1", "w-a3", { repo: "acme/api", issue: "acme/api#1", title: "Add paging", verdict: "FAILED" });
+  await put(t, "s1", "w-b1", { repo: "acme/api", issue: "acme/api#2", title: "Fix search", verdict: "ALREADY_SATISFIED" });
+  await put(t, "s1", "w-r1", { repo: "acme/api", running: true, issue: "acme/api#3", title: "Ship it" });
+  const r = await call(t, "/v1/work");
+  eq(r.status, 200, "status");
+  const one = r.json.work.find((w: any) => w.issue_ref === "acme/api#1");
+  ok(one, "acme/api#1 item missing");
+  eq([one.attempts, one.runs.map((x: any) => x.run_id), one.latest.run_id, one.label, one.bucket, one.title], [3, ["w-a3", "w-a2", "w-a1"], "w-a3", "FAILED", "needs", "Add paging"], "issue #1 item");
+  eq(r.json.work.length, 3, "three pieces of work");
+  const running = r.json.work.find((w: any) => w.issue_ref === "acme/api#3");
+  eq([running.label, running.bucket, running.latest.current_stage, running.latest.status], ["RUNNING", "running", "implement", "running"], "running item");
+  // these fixture runs carry no seal, so ALREADY_SATISFIED does not read as a success: the label is the run list's effective verdict, and it waits on the person
+  const eff = (await call(t, "/v1/runs?limit=10")).json.runs.find((x: any) => x.run_id === "w-b1").effective_verdict;
+  ok(eff !== "ALREADY_SATISFIED", `effective verdict ${eff}`);
+  eq(r.json.work.find((w: any) => w.issue_ref === "acme/api#2").label, eff, "label is the effective verdict");
+  eq(r.json.counts, { needs: 2, running: 1, delivered: 0, all: 3 }, "counts");
+  eq([r.json.considered, r.json.truncated], [5, false], "considered");
+  eq((await call(t, "/v1/work?bucket=running")).json.work.map((w: any) => w.issue_ref), ["acme/api#3"], "bucket filter");
+  eq((await call(t, "/v1/work?q=SEARCH")).json.work.map((w: any) => w.issue_ref), ["acme/api#2"], "text search");
+  eq((await call(t, "/v1/work?bucket=nope")).status, 400, "a bad bucket is a 400");
+  t.close();
+});
+
+await leg("HUB work page: GET /v1/work/:id finds the work by any attempt's change id, with every attempt, caps and change ids on the rows", async () => {
+  const t = mk();
+  await put(t, "s1", "wp-1", { repo: "acme/api", issue: "acme/api#7", title: "Add export", verdict: "FAILED", started: { change_id: "chg-old" } });
+  await put(t, "s1", "wp-2", { repo: "acme/api", issue: "acme/api#7", title: "Add export", verdict: "PARTIAL", started: { change_id: "chg-new" } });
+  await put(t, "s1", "wp-b1", { repo: "acme/api", task: "tidy the readme", verdict: "FAILED", started: { change_id: "chg-brief" } });
+  await put(t, "s1", "wp-b2", { repo: "acme/api", task: "tidy the readme", verdict: "FAILED", started: { change_id: "chg-brief" } });
+  const list = await call(t, "/v1/work");
+  const w = list.json.work.find((x: any) => x.issue_ref === "acme/api#7");
+  eq([w.change_id, w.runs.map((x: any) => x.change_id)], ["chg-new", ["chg-new", "chg-old"]], "the latest attempt's change id on the row, each attempt's on its run");
+  eq(list.json.caps, { act: true, queue: false, repo_local: null }, "list caps: a loopback Hub with actions on, no queue");
+  for (const id of ["chg-new", "chg-old"]) {
+    const r = await call(t, `/v1/work/${id}`);
+    eq([r.status, r.json.work.latest.run_id, r.json.work.attempts], [200, "wp-2", 2], `by ${id}: the latest attempt, after a retry took a new id`);
+    eq(r.json.caps.repo_local, false, "no folder on this machine for this run");
+  }
+  const brief = await call(t, "/v1/work/chg-brief");
+  eq([brief.status, brief.json.work.attempts, brief.json.work.latest.run_id], [200, 2, "wp-b2"], "a brief's runs that share a change id are one piece of work");
+  const miss = await call(t, "/v1/work/nope");
+  eq([miss.status, miss.json.code], [404, "work_not_found"], "an unknown id");
+  t.close();
+});
+
+await leg("a run with no issue ref is its own piece of work, even with the same title as another", async () => {
+  const t = mk();
+  await put(t, "s1", "w-t1", { repo: "acme/api", title: "fix the login bug" });
+  await put(t, "s1", "w-t2", { repo: "acme/api", title: "fix the login bug" });
+  const r = await call(t, "/v1/work");
+  eq(r.json.work.map((w: any) => [w.id, w.attempts, w.issue_ref]), [["run:s1/w-t2", 1, null], ["run:s1/w-t1", 1, null]], "two items");
+  t.close();
+});
+
+await leg("hidden rule: a Loki command line recorded as a run is hidden; never one with an issue ref, a pull request or a receipt", async () => {
+  for (const [s, want] of [["doctor --json", true], ["config path", true], ["status --help", true], ["route start fix-the-login-bug", true], ["loki doctor", true], ["doctor", true],
+    ["fix the login bug", false], ["status page redesign", false], ["verify run tests now", false], ["Doctor --json", false], ["deploy", false], ["", false]] as const) eq(work.commandShaped(s), want, `commandShaped(${JSON.stringify(s)})`);
+  const t = mk();
+  await put(t, "s1", "w-h1", { repo: "acme/api", title: "doctor --json" });
+  await put(t, "s1", "w-h2", { repo: "acme/api", title: "config path" });
+  await put(t, "s1", "w-k1", { repo: "acme/api", issue: "acme/api#9", title: "doctor --json" });
+  await put(t, "s1", "w-k2", { repo: "acme/api", title: "status --help", pr: "https://github.com/acme/api/pull/4" });
+  await put(t, "s1", "w-k3", { repo: "acme/api", title: "route start fix-the-login-bug", sealed: true });
+  await put(t, "s1", "w-k4", { repo: "acme/api", title: "fix the login bug" });
+  const r = await call(t, "/v1/work?bucket=all");
+  eq(r.json.work.map((w: any) => w.latest.run_id).sort(), ["w-k1", "w-k2", "w-k3", "w-k4"], "shown");
+  eq([r.json.hidden.count, [...r.json.hidden.examples].sort()], [2, ["config path", "doctor --json"]], "hidden");
+  eq(r.json.counts.all, 4, "counts leave hidden rows out");
+  const all = await call(t, "/v1/work?include_hidden=1");
+  eq([all.json.work.length, all.json.counts.all], [6, 6], "include_hidden=1 lists them");
+  t.close();
+});
+
+const NP = ["not addressed: src/a.ts", "weakened test: src/a.ts", "not addressed: src/b.ts", "not addressed: ../outside.txt", "reviewer note: style", "reviewer note: naming"];
+await leg("checks: one item per file that holds the label, the disclosures grouped, and each file's diff capped at 200 lines and 20 kB", async () => {
+  const t = mk();
+  await put(t, "s9", "w-c1", { repo: "acme/api", issue: "acme/api#5", verdict: "PARTIAL", notProven: NP });
+  repoFor(t, "s9", "w-c1");
+  const r = await call(t, "/v1/runs/s9/w-c1/checks");
+  eq(r.status, 200, `status ${r.text.slice(0, 200)}`);
+  eq(r.json.items.map((i: any) => [i.file, i.holds]), [["src/a.ts", true], ["src/b.ts", true], ["../outside.txt", true]], "items de-duplicated by file");
+  const a = r.json.items[0].diff, b = r.json.items[1].diff;
+  ok(a && b, `diffs missing: ${JSON.stringify(r.json.items)}`);
+  eq([a.added, a.removed, a.truncated, a.lines.length, a.lines[0].startsWith("@@")], [301, 1, true, 200, true], "src/a.ts diff capped");
+  ok(a.lines.join("\n").length <= 20_000, "diff over 20 kB");
+  eq([b.added, b.removed, b.truncated, b.lines], [1, 1, false, ["@@ -1 +1 @@", "-export const b = 1;", "+export const b = 2;"]], "src/b.ts diff");
+  eq(r.json.disclosed.count, 2, "disclosed count");
+  eq(r.json.disclosed.groups.reduce((s: number, g: any) => s + g.count, 0), 2, "disclosed groups add up");
+  eq((await call(t, "/v1/runs/s9/nope/checks")).status, 404, "unknown run");
+  t.close();
+});
+
+await leg("checks: a path outside the repository is refused (no diff), whether named by a hold line, traversal, an absolute path or a symlink", async () => {
+  const t = mk();
+  await put(t, "s8", "w-o1", { repo: "acme/api", verdict: "PARTIAL", notProven: NP });
+  const { dir } = repoFor(t, "s8", "w-o1");
+  writeFileSync(join(T, "secret.txt"), "secret\n");
+  const r = await call(t, "/v1/runs/s8/w-o1/checks");
+  eq(r.json.items.find((i: any) => i.file === "../outside.txt")?.diff, null, "hold line naming ../outside.txt");
+  for (const f of ["../secret.txt", "/etc/passwd", `${dir}/src/a.ts`, "src/../src/a.ts", "src/c.ts", "src\\a.ts"]) eq(ds.fileDiffFor(t.db, "s8", "w-o1", f), null, `fileDiffFor(${f})`);
+  // a changed file that is a symlink out of the checkout at head is refused too
+  rmSync(join(dir, "src/b.ts")); symlinkSync(join(T, "secret.txt"), join(dir, "src/b.ts"));
+  eq(ds.fileDiffFor(t.db, "s8", "w-o1", "src/b.ts"), null, "symlink out of the repository");
+  t.close();
+});
+
+await leg("merge: read from merge-state.json, else the receipt's pr_base.branch_merges, else null", async () => {
+  const t = mk();
+  await put(t, "s7", "w-m1", { repo: "acme/api", verdict: "PARTIAL" });
+  const { runDir } = repoFor(t, "s7", "w-m1", { pr_base: { branch_merges: { state: true, target: "origin/main", conflicts: [], behind: 0 } } });
+  writeFileSync(join(runDir, "merge-state.json"), JSON.stringify({ branch_merges: { state: false, target: "origin/main", target_sha: null, conflicts: ["src/a.ts"], behind: 3 }, phase: "seal" }));
+  eq((await call(t, "/v1/runs/s7/w-m1")).json.merge, { state: false, target: "origin/main", conflicts: ["src/a.ts"], behind: 3 }, "from the file");
+  rmSync(join(runDir, "merge-state.json"));
+  eq((await call(t, "/v1/runs/s7/w-m1")).json.merge, { state: true, target: "origin/main", conflicts: [], behind: 0 }, "from the receipt");
+  writeFileSync(join(runDir, "receipt.json"), "{}");
+  eq((await call(t, "/v1/runs/s7/w-m1")).json.merge, null, "neither");
+  await put(t, "s6", "w-m2", { repo: "acme/api" });
+  eq((await call(t, "/v1/runs/s6/w-m2")).json.merge, null, "no local repository");
+  t.close();
+});
+
+// GET /v1/runners is the runner registry (routes/runners.ts, legs in fixtures/control-runners.ts): runs no runner report claimed are one unnamed row per source.
+await leg("runners: runs no runner claimed are one unnamed row per source, counted from the runs it recorded", async () => {
+  const t = mk();
+  await put(t, "s1", "w-u1", { repo: "acme/api" }); await put(t, "s1", "w-u2", { repo: "acme/api", running: true }); await put(t, "s2", "w-u3", { repo: "beta/web" });
+  const r = await call(t, "/v1/runners");
+  const by = Object.fromEntries([...r.json.runners].sort((x: any, y: any) => x.id.localeCompare(y.id)).map((x: any) => [x.id, [x.name, x.version, x.running, x.identity, typeof x.last_heard_at]]));
+  const U = "unnamed runner (older Loki)";
+  eq(by, { "source:s1": [U, null, 1, "none", "string"], "source:s2": [U, null, 0, "none", "string"] }, "runners");
+  t.close();
+});
+
+await leg("tenancy: a scoped token sees only its organisation's work and runners, cannot read another's checks, and gets no diff", async () => {
+  const t = mk({ token: OWNER, tenancy: true });
+  await put(t, "sa", "w-x1", { repo: "acme/api", issue: "acme/api#1", verdict: "PARTIAL", notProven: NP }, OWNER);
+  await put(t, "sb", "w-y1", { repo: "beta/web", issue: "beta/web#1", verdict: "PARTIAL", notProven: NP }, OWNER);
+  await put(t, "sn", "w-z1", { title: "no repository" }, OWNER);
+  repoFor(t, "sa", "w-x1");
+  ten.createOrg(t.db, { id: "acme" }); ten.addProjectRepos(t.db, { orgId: "acme", repos: ["acme/api"] }); ten.createUser(t.db, { id: "alice" });
+  ten.setMembership(t.db, { orgId: "acme", userId: "alice", role: "member" });
+  const alice = ten.createToken(t.db, { orgId: "acme", name: "alice", userId: "alice" }).token;
+  const w = await call(t, "/v1/work?include_hidden=1", alice);
+  eq([w.status, w.json.work.map((x: any) => x.issue_ref), w.json.counts.all], [200, ["acme/api#1"], 1], "scoped work");
+  eq((await call(t, "/v1/work?repo=beta/web", alice)).json.work, [], "repo filter cannot widen the scope");
+  const ru = await call(t, "/v1/runners", alice);
+  eq(ru.json.runners.map((x: any) => [x.id, x.name, x.identity]), [["source:sa", "unnamed runner (older Loki)", "none"]], "scoped runners");
+  eq((await call(t, "/v1/runs/sb/w-y1/checks", alice)).status, 404, "another organisation's checks");
+  const own = await call(t, "/v1/runs/sa/w-x1/checks", alice);
+  eq([own.status, own.json.items.every((i: any) => i.diff === null)], [200, true], "own checks without a diff");
+  const ow = await call(t, "/v1/work", OWNER);
+  eq(ow.json.work.length, 3, "the owner sees every piece of work");
+  ok((await call(t, "/v1/runs/sa/w-x1/checks", OWNER)).json.items[0].diff, "the owner gets the diff");
+  t.close();
+});
+
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------
+// Builder 3 (plan 2026-12-09 section 10): the repository record seen from the Hub. GET /v1/repos/issues, POST /v1/repos/start-issues, runFolderOf
+// (stop, steer and ready on a run whose folder is only in the record), /v1/work across case. gh and spawn are stubs; startBin names no real file;
+// the records live under the throwaway HOME the suite sets ($T/hub); a sleep child stands in for a live run and is killed by its pid.
+const { spawn } = await import("node:child_process");
+const { existsSync, readdirSync, readFileSync, statSync } = await import("node:fs");
+if (!process.env.HOME || !realpathSync(process.env.HOME).startsWith(T)) { out.push("FAIL record legs: HOME is not a throwaway directory under the temp dir; refusing to write records"); for (const l of out) process.stdout.write(`${l}\n`); process.exit(0); }
+process.env.LOKI_RECORD_LOOKUP = "0"; // no gh api call when a record is created
+const RR = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
+const ship = await import(join(CP, "shipper/ship.ts"));
+const repos = await import(join(CP, "server/repos.ts"));
+const sp = await import(join(CP, "server/spawn.ts"));
+const runPid = await import(join(ROOT, "loki-ts/src/util/run_pid.ts"));
+const BIN = join(T, "no-such-loki-bin");
+const kids: number[] = [];
+const sleeper = (): number => { const ch = spawn("sleep", ["120"], { stdio: "ignore" }); kids.push(ch.pid!); return ch.pid!; };
+// gh stub: issue list and pr list answer from ghState; every call is recorded
+const ghState = { issues: [] as unknown[], prs: [] as unknown[], prFail: false, calls: [] as string[][] };
+const ghStub = async (argv: string[]) => {
+  ghState.calls.push(argv);
+  if (argv[0] === "issue" && argv[1] === "list") return { code: 0, stdout: JSON.stringify(ghState.issues), stderr: "" };
+  if (argv[0] === "pr" && argv[1] === "list") return ghState.prFail ? { code: 1, stdout: "", stderr: "HTTP 502" } : { code: 0, stdout: JSON.stringify(ghState.prs), stderr: "" };
+  return { code: 1, stdout: "", stderr: "not stubbed" };
+};
+type Spawned = { argv: string[]; cwd: string; env: Record<string, string>; exit: () => void };
+const spawned: Spawned[] = [];
+const spawnStub = async (argv: string[], cwd: string, onExit: () => void = () => {}, env: Record<string, string> = {}) => { spawned.push({ argv, cwd, env, exit: onExit }); return { pid: 4_000_000 + spawned.length }; };
+const mkHub = () => {
+  const dir = join(T, `app-${++n}`); mkdirSync(join(dir, "repo"), { recursive: true });
+  git(join(dir, "repo"), "init", "-q");
+  return createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: true, startBin: BIN, spawnImpl: spawnStub as never, checkImpl: (async () => ({ exit: 0, output: "" })) as never, ghImpl: ghStub });
+};
+const post = async (t: App, path: string, o: { body?: unknown; raw?: string; origin?: string; peer?: string; ctype?: string } = {}) => {
+  const headers: Record<string, string> = { host: "127.0.0.1", "content-type": o.ctype ?? "application/json" };
+  if (o.origin) headers.origin = o.origin;
+  const r = await t.app.fetch(new Request(`http://127.0.0.1${path}`, { method: "POST", headers, body: o.raw ?? JSON.stringify(o.body ?? {}) }), { requestIP: () => ({ address: o.peer ?? "127.0.0.1" }) });
+  const text = await r.text();
+  let json: Record<string, unknown> = {}; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, text, json: json as any };
+};
+const audits = (t: App, kind: string) => t.db.$client.query("select kind, target, result, detail from actions where kind = ? order by id").all(kind) as { kind: string; target: string; result: string; detail: string }[];
+
+// a user checkout of github.com/Acme/API with a real record (repoRecord: the record tree, checkouts/<source>.json, import once)
+const userCo = join(T, "acme-api-checkout"); mkdirSync(userCo, { recursive: true });
+git(userCo, "init", "-q"); git(userCo, "remote", "add", "origin", "https://github.com/Acme/API.git");
+writeFileSync(join(userCo, "README.md"), "acme\n"); git(userCo, "add", "README.md"); git(userCo, "commit", "-qm", "base");
+const rec = RR.repoRecord(userCo);
+const KEY = "github.com/acme/api";
+ghState.issues = [
+  { number: 1, title: "Paging is slow", url: "https://github.com/Acme/API/issues/1", labels: [{ name: "bug" }, { name: "perf" }], updatedAt: "2026-12-01T10:00:00Z" },
+  { number: 2, title: "Search breaks on quotes", url: "https://github.com/Acme/API/issues/2", labels: [], updatedAt: "2026-12-02T10:00:00Z" },
+  { number: 3, title: "Add export", url: "https://github.com/Acme/API/issues/3", labels: [{ name: "feature" }], updatedAt: "2026-12-03T10:00:00Z" },
+];
+ghState.prs = [{ number: 40, headRefName: "loki/issue-2", body: "Fixes #2", url: "https://github.com/Acme/API/pull/40" }, { number: 41, headRefName: "feature/x", body: "Closes #1", url: "https://github.com/Acme/API/pull/41" }];
+const lease3 = RR.takeLease(rec.dir, 3, "hub-lease-3", join(T, "lease-run-3"));
+RR.updateIssue(rec.dir, 1, (r: any) => ({ ...r, last_run: "hub-prev-1" }));
+
+await leg("B3 issues: owner/name and the record key list labels, updated_at, covered_by_pr (open Loki PR only) and a live lease; at most 200; no path leaves", async () => {
+  ok(rec.dir === RR.recordDir(KEY) && lease3.ok, `record ${rec.dir} lease ${JSON.stringify(lease3)}`);
+  const t = mkHub();
+  for (const q of ["acme/api", "Acme/API", KEY]) {
+    ghState.calls = [];
+    const r = await call(t, `/v1/repos/issues?repo=${encodeURIComponent(q)}`);
+    eq([r.status, r.json.repo, r.json.key, r.json.prs_checked], [200, "Acme/API", KEY, true], `${q} summary ${r.text.slice(0, 200)}`);
+    eq(r.json.issues.map((i: any) => [i.number, i.labels, i.updated_at, i.covered_by_pr, i.live, i.leased_by?.run_id ?? null, i.last_run]),
+      [[1, ["bug", "perf"], "2026-12-01T10:00:00Z", false, false, null, "hub-prev-1"], [2, [], "2026-12-02T10:00:00Z", true, false, null, null], [3, ["feature"], "2026-12-03T10:00:00Z", false, true, "hub-lease-3", null]], `${q} rows`);
+    eq(Object.keys(r.json.issues[2].leased_by).sort(), ["expires_at", "host_id", "run_id"], "leased_by carries no pid and no folder");
+    ok(!r.text.includes(T), "a local path leaked into the answer");
+    eq(ghState.calls[0], ["issue", "list", "--repo", "Acme/API", "--state", "open", "--json", "number,title,url,labels,updatedAt", "--limit", "201"], "gh issue list argv (one more than shown, to tell a cut list)");
+  }
+  eq((await call(t, "/v1/repos/issues?repo=nobody/nothing")).status, 400, "an unknown repository is a 400");
+  eq((await call(t, "/v1/repos/issues?repo=github.com/Acme/API")).status, 400, "a key must be lower case");
+  ghState.prFail = true;
+  const f = await call(t, "/v1/repos/issues?repo=acme/api");
+  ghState.prFail = false;
+  eq([f.status, f.json.prs_checked, f.json.issues.map((i: any) => i.covered_by_pr)], [200, false, [false, false, false]], "pull requests unreadable");
+  t.close();
+});
+
+await leg("B3 issues: a repository with no local folder and no record is listed when a shipped run names it (any case); no lease, no last run", async () => {
+  const t = mkHub();
+  await put(t, "s5", "w-bw1", { repo: "Beta/Web", issue: "Beta/Web#7" });
+  const r = await call(t, "/v1/repos/issues?repo=beta/web");
+  eq([r.status, r.json.repo, r.json.key], [200, "Beta/Web", "github.com/beta/web"], `summary ${r.text.slice(0, 200)}`);
+  eq(r.json.issues.map((i: any) => [i.number, i.leased_by, i.last_run]), [[1, null, null], [2, null, null], [3, null, null]], "rows");
+  eq(ghState.calls.at(-2)?.slice(0, 4), ["issue", "list", "--repo", "Beta/Web"], "gh asked for the repository as the run spelled it");
+  t.close();
+});
+
+await leg("B3 start-issues: each guard refuses in order (peer, origin, size, JSON, repo, numbers, cap, parallel), nothing spawned, each audited", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const big = "x".repeat(20_001), bad = { numbers: [], per_run_usd: 0, parallel: 9 };
+  const cases: [string, Parameters<typeof post>[2], number, string][] = [
+    ["peer", { peer: "10.0.0.7", origin: "https://evil.example", raw: big }, 403, "loopback JSON requests only"],
+    ["content type", { ctype: "text/plain", origin: "https://evil.example", raw: big }, 403, "loopback JSON requests only"],
+    ["origin", { origin: "https://evil.example", raw: big }, 403, "origin not allowed"],
+    ["size", { raw: big }, 413, "body too large"],
+    ["json", { raw: "{nope" }, 400, "invalid JSON"],
+    ["repo", { body: { repo: "nobody/nothing", ...bad } }, 400, "repo is not"],
+    ["numbers empty", { body: { repo: "acme/api", ...bad } }, 400, "at least one"],
+    ["numbers over 20", { body: { repo: "acme/api", numbers: Array.from({ length: 21 }, (_, i) => i + 1), per_run_usd: 0, parallel: 9 } }, 400, "at most 20"],
+    ["numbers zero", { body: { repo: "acme/api", numbers: [0, 0], per_run_usd: 0, parallel: 9 } }, 400, "positive whole"],
+    ["numbers negative", { body: { repo: "acme/api", numbers: [-2], per_run_usd: 0, parallel: 9 } }, 400, "positive whole"],
+    ["numbers fraction", { body: { repo: "acme/api", numbers: [1.5], per_run_usd: 0, parallel: 9 } }, 400, "positive whole"],
+    ["numbers string", { body: { repo: "acme/api", numbers: ["3"], per_run_usd: 0, parallel: 9 } }, 400, "positive whole"],
+    ["numbers repeat", { body: { repo: "acme/api", numbers: [4, 4], per_run_usd: 0, parallel: 9 } }, 400, "must not repeat"],
+    ["cap zero", { body: { repo: "acme/api", numbers: [4], per_run_usd: 0, parallel: 9 } }, 400, "per_run_usd must be a positive"],
+    ["cap words", { body: { repo: "acme/api", numbers: [4], per_run_usd: "5; rm", parallel: 9 } }, 400, "per_run_usd must be a positive"],
+    ["cap huge", { body: { repo: "acme/api", numbers: [4], per_run_usd: 1_000_000, parallel: 9 } }, 400, "per_run_usd must be a positive"],
+    ["cap boolean", { body: { repo: "acme/api", numbers: [4], per_run_usd: true, parallel: 9 } }, 400, "per_run_usd must be a positive"],
+    ["parallel 0", { body: { repo: "acme/api", numbers: [4], per_run_usd: 2, parallel: 0 } }, 400, "parallel must be"],
+    ["parallel 5", { body: { repo: "acme/api", numbers: [4], per_run_usd: 2, parallel: 5 } }, 400, "parallel must be"],
+    ["parallel fraction", { body: { repo: "acme/api", numbers: [4], per_run_usd: 2, parallel: 2.5 } }, 400, "parallel must be"],
+  ];
+  for (const [name, o, status, words] of cases) {
+    const r = await post(t, "/v1/repos/start-issues", o);
+    ok(r.status === status && String(r.json.error ?? "").includes(words), `${name}: got ${r.status} ${r.text.slice(0, 160)} want ${status} "${words}"`);
+  }
+  eq(spawned.length - s0, 0, "nothing spawned");
+  eq(audits(t, "run.start_issues").length, cases.length, "one audit row per refusal");
+  t.close();
+});
+
+await leg("B3 start-issues: exact argv, cwd and env: one issue takes --isolation worktree --max-cost in the record dir, several take --parallel and the per-run cap in env, a managed start sets GIT_CEILING_DIRECTORIES to the record dir (lead ruling 11); batch file; one audit row per issue", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const one = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [5], where: "managed", per_run_usd: 2.5 } });
+  eq([one.status, one.json.issues], [200, [{ number: 5, status: "started", reason: null, code: null }]], `one ${one.text.slice(0, 200)}`);
+  const a = spawned[s0]!;
+  eq([a.argv, a.cwd, a.env], [[BIN, "start", "Acme/API#5", "--isolation", "worktree", "--max-cost", "2.5"], RR.recordDir(KEY), { LOKI_START_RUN_CAP_USD: "2.5", LOKI_START_PARALLEL: "3", GIT_CEILING_DIRECTORIES: RR.recordDir(KEY), LOKI_CONTROL_HUB_URL: "http://127.0.0.1" }], "one issue (HUB-ACTIONS item 3: the run reports to the Hub the click came from)");
+  const many = await post(t, "/v1/repos/start-issues", { body: { repo: "Acme/API", numbers: [6, 7], where: "managed", per_run_usd: 3, parallel: 2 } });
+  eq([many.status, many.json.issues.map((i: any) => i.status), many.json.command], [200, ["started", "started"], "start Acme/API#6 Acme/API#7 --parallel 2 --max-cost 6"], `many ${many.text.slice(0, 200)}`);
+  const b = spawned[s0 + 1]!;
+  eq([b.argv, b.cwd, b.env], [[BIN, "start", "Acme/API#6", "Acme/API#7", "--parallel", "2", "--max-cost", "6"], RR.recordDir(KEY), { LOKI_START_RUN_CAP_USD: "3", LOKI_START_PARALLEL: "2", GIT_CEILING_DIRECTORIES: RR.recordDir(KEY), LOKI_CONTROL_HUB_URL: "http://127.0.0.1" }], "several issues: --max-cost is the shared total (per-run cap times the count)");
+  const batch = JSON.parse(readFileSync(join(rec.dir, "batches", `${many.json.batch}.json`), "utf8"));
+  eq([batch.numbers, batch.per_run_usd, batch.parallel, batch.pid, batch.where, batch.checkout], [[6, 7], 3, 2, many.json.pid, "managed", null], "batch file");
+  const co = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [16], where: "checkout", checkout: ship.sourceId(userCo), per_run_usd: 1 } });
+  eq([co.status, spawned[s0 + 2]?.cwd, spawned[s0 + 2]?.env?.["GIT_CEILING_DIRECTORIES"]], [200, realpathSync(userCo), undefined], `the chosen checkout (no git ceiling: it is a checkout) ${co.text.slice(0, 200)}`);
+  const bad = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [17], where: "checkout", checkout: "0123456789abcdef", per_run_usd: 1 } });
+  eq([bad.status, bad.json.error], [400, "checkout is not a folder of this repository on this machine"], "an unregistered checkout id");
+  eq(spawned.length - s0, 3, "one spawn per accepted request");
+  eq(audits(t, "run.start_issue").map((x) => [x.target, x.result]), [["Acme/API#5", "started"], ["Acme/API#6", "started"], ["Acme/API#7", "started"], ["Acme/API#16", "started"]], "one audit row per issue");
+  for (const s of spawned.slice(s0)) s.exit();
+  t.close();
+});
+
+await leg("B3 start-issues: a leased issue is refused (409 when nothing starts), a covered one skipped, the rest start; gh unable to list pull requests refuses all", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const l = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [3], per_run_usd: 2 } });
+  eq([l.status, l.json.ok, l.json.issues.map((i: any) => [i.number, i.status, i.code])], [409, false, [[3, "refused", "leased"]]], `leased ${l.text.slice(0, 200)}`);
+  ok(String(l.json.issues[0].reason).includes("hub-lease-3"), "the holder is named");
+  const c = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [2], per_run_usd: 2 } });
+  eq([c.status, c.json.issues.map((i: any) => [i.number, i.status, i.code])], [409, [[2, "skipped", "covered_by_pr"]]], "covered");
+  eq(spawned.length - s0, 0, "nothing spawned");
+  const m = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [2, 3, 8], per_run_usd: 2 } });
+  eq([m.status, m.json.issues.map((i: any) => [i.number, i.status])], [200, [[2, "skipped"], [3, "refused"], [8, "started"]]], `mixed ${m.text.slice(0, 200)}`);
+  eq(spawned.at(-1)!.argv, [BIN, "start", "Acme/API#8", "--isolation", "worktree", "--max-cost", "2"], "only the started issue is in the argv");
+  eq(audits(t, "run.start_issue").map((x) => [x.target, x.result]), [["Acme/API#3", "refused"], ["Acme/API#2", "skipped"], ["Acme/API#2", "skipped"], ["Acme/API#3", "refused"], ["Acme/API#8", "started"]], "audited per issue");
+  ghState.prFail = true;
+  const f = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [9], per_run_usd: 2 } });
+  ghState.prFail = false;
+  eq([f.status, spawned.length - s0], [502, 1], `fail closed ${f.text.slice(0, 160)}`);
+  for (const s of spawned.slice(s0)) s.exit();
+  t.close();
+});
+
+await leg("B3 in flight: an issue starting from this Hub is a 409 by repository and number (either route); start-issues does not block another issue; /v1/start blocks its own repository in one folder, never another repository; free text keeps its folder lock", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const first = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [13], per_run_usd: 2 } });
+  const again = await post(t, "/v1/repos/start-issues", { body: { repo: "Acme/API", numbers: [13], per_run_usd: 2 } });
+  eq([first.status, again.status, again.json.issues?.[0]?.code], [200, 409, "in_flight"], `again ${again.text.slice(0, 200)}`);
+  eq((await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [14], per_run_usd: 2 } })).status, 200, "another issue of the same repository");
+  spawned[s0]!.exit();
+  eq((await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [13], per_run_usd: 2 } })).status, 200, "after the first child exits");
+  // /v1/start: every owner/repo#N target is planned in the server folder; the lock is per repository in that folder, so another repository's issue
+  // is not blocked, while a second issue of the same repository still is (it would share that checkout)
+  const a = await post(t, "/v1/start", { body: { target: "acme/api#15", repo: "repo" } });
+  const b = await post(t, "/v1/start", { body: { target: "beta/web#1", repo: "repo" } });
+  const a2 = await post(t, "/v1/start", { body: { target: "Acme/API#15", repo: "repo" } });
+  const a3 = await post(t, "/v1/start", { body: { target: "acme/api#18", repo: "repo" } });
+  const cross = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [15], per_run_usd: 2 } });
+  eq([a.status, b.status, a2.status, a3.status, cross.status, cross.json.issues?.[0]?.code], [200, 200, 409, 409, 409, "in_flight"], `start route ${a.text.slice(0, 120)} ${b.text.slice(0, 120)}`);
+  // F2: a plain task runs in the same checkout as an issue target planned in that folder, so one blocks the other, both ways
+  const f0 = await post(t, "/v1/start", { body: { target: "fix the login bug", repo: "repo" } });
+  eq(f0.status, 409, "free text while an issue target is starting in the same folder");
+  for (const s of spawned.slice(s0)) s.exit();
+  const s1 = spawned.length;
+  const f1 = await post(t, "/v1/start", { body: { target: "fix the login bug", repo: "repo" } });
+  const f2 = await post(t, "/v1/start", { body: { target: "tidy the readme", repo: "repo" } });
+  const f3 = await post(t, "/v1/start", { body: { target: "beta/web#2", repo: "repo" } });
+  eq([f1.status, f2.status, f3.status], [200, 409, 409], "free text in one folder keeps the folder lock, and an issue target in that folder waits for it");
+  ok(String(f3.json.error).includes("already starting or running"), `f3 says why: ${f3.text.slice(0, 160)}`);
+  eq(spawned.length - s1, 1, "only the first free-text start spawned");
+  for (const s of spawned.slice(s1)) s.exit();
+  t.close();
+});
+
+// record-only runs: the run's folder is a managed worktree under the record (or a registered checkout); local_repos does not know it
+const W = join(rec.dir, "worktrees", "wt-m1"); mkdirSync(join(W, ".loki", "runs", "hub-m1"), { recursive: true });
+const SW = ship.sourceId(W), RUN_DIR = join(W, ".loki", "runs", "hub-m1");
+const startLine = (run: string, source: string, path: string, kind: "user" | "managed", issue: number | null = null) => RR.appendRun(rec.dir, { ev: "start", run_id: run, host_id: "h-test", source_id: source, path, kind, issue, branch: `loki/${run}`, started_at: ts() });
+startLine("hub-m1", SW, W, "managed", 4);
+writeFileSync(join(RUN_DIR, "events.jsonl"), JSON.stringify(ev("hub-m1", 0, "run.started", {})) + "\n");
+const livePid = sleeper();
+runPid.writeRunPid(RUN_DIR, "hub-m1", livePid, ["loki", "start"]);
+
+await leg("B3 run folder: stop and steer reach a run whose folder is only a managed worktree in the record (runFolderOf falls back to runs.jsonl)", async () => {
+  const t = mkHub();
+  await put(t, SW, "hub-m1", { repo: "Acme/API", issue: "Acme/API#4", running: true });
+  eq(repos.runFolderOf(t.db, SW, "hub-m1"), realpathSync(W), "runFolderOf");
+  const g = await call(t, `/v1/runs/${SW}/hub-m1/steer`);
+  eq([g.status, g.json.can_steer], [200, true], `steer feed ${g.text.slice(0, 200)}`);
+  const s = await post(t, `/v1/runs/${SW}/hub-m1/steer`, { body: { text: "use the v2 client" } });
+  eq([s.status, existsSync(join(W, ".loki", "HUMAN_INPUT.md"))], [202, true], `steer ${s.text.slice(0, 200)}`);
+  const exited = new Promise<boolean>((done) => { const iv = setInterval(() => { try { process.kill(livePid, 0); } catch { clearInterval(iv); done(true); } }, 50); setTimeout(() => { clearInterval(iv); done(false); }, 5000); });
+  const st = await post(t, `/v1/runs/${SW}/hub-m1/stop`);
+  eq([st.status, st.json.pid], [200, livePid], `stop ${st.text.slice(0, 200)}`);
+  ok(await exited, "the run's process did not end after stop");
+  t.close();
+});
+
+await leg("B3 run folder: a forged start line is refused: a folder outside the record and not registered, a source that is not the folder's, a removed worktree; a registered checkout and local_repos are accepted", async () => {
+  const t = mkHub();
+  const O = join(T, "outside-m2"); mkdirSync(join(O, ".loki", "runs", "hub-m2"), { recursive: true });
+  const SO = ship.sourceId(O);
+  startLine("hub-m2", SO, O, "user");
+  await put(t, SO, "hub-m2", { repo: "Acme/API", running: true });
+  eq(repos.runFolderOf(t.db, SO, "hub-m2"), null, "outside folder");
+  const g = await call(t, `/v1/runs/${SO}/hub-m2/steer`);
+  const st = await post(t, `/v1/runs/${SO}/hub-m2/stop`);
+  eq([g.status, g.json.code, st.status], [404, "repo_not_local", 404], "steer and stop refuse it");
+  const W2 = join(rec.dir, "worktrees", "wt-m3"); mkdirSync(W2, { recursive: true });
+  startLine("hub-m3", "0123456789abcdef", W2, "managed");
+  eq(repos.runFolderOf(t.db, "0123456789abcdef", "hub-m3"), null, "a source that is not the folder's");
+  const W3 = join(rec.dir, "worktrees", "wt-m4"); mkdirSync(W3, { recursive: true });
+  const S3 = ship.sourceId(W3);
+  startLine("hub-m4", S3, W3, "managed");
+  eq(repos.runFolderOf(t.db, S3, "hub-m4"), realpathSync(W3), "present worktree");
+  rmSync(W3, { recursive: true });
+  eq(repos.runFolderOf(t.db, S3, "hub-m4"), null, "removed worktree");
+  const SU = ship.sourceId(userCo);
+  startLine("hub-m5", SU, userCo, "user");
+  eq(repos.runFolderOf(t.db, SU, "hub-m5"), realpathSync(userCo), "a checkout registered in the record");
+  eq(repos.runFolderOf(t.db, SU, "../hub-m5"), null, "a run id with ..");
+  const L = join(T, "local-m6"); mkdirSync(L, { recursive: true });
+  t.db.insert(schema.localRepos).values({ sourceId: "srcLocal", realpath: L, name: "local-m6", discoveredAt: ts() }).run();
+  eq(repos.runFolderOf(t.db, "srcLocal", "any-run"), realpathSync(L), "local_repos first");
+  t.close();
+});
+
+await leg("B3 work: grouping and the repo filter match Owner/Name and owner/name as one repository", async () => {
+  const t = mkHub();
+  await put(t, "s1", "w-case1", { repo: "Acme/API", issue: "Acme/API#21", title: "Case one" });
+  await put(t, "s1", "w-case2", { repo: "acme/api", issue: "acme/api#21", title: "Case one" });
+  await put(t, "s1", "w-case3", { repo: "beta/web", issue: "beta/web#1", title: "Other" });
+  const all = await call(t, "/v1/work");
+  const item = all.json.work.filter((w: any) => w.issue_ref?.toLowerCase() === "acme/api#21");
+  eq([item.length, item[0]?.attempts], [1, 2], "one piece of work across case");
+  for (const q of ["acme/api", "Acme/API", "ACME/api"]) eq((await call(t, `/v1/work?repo=${encodeURIComponent(q)}`)).json.work.map((w: any) => w.attempts), [2], `repo=${q}`);
+  t.close();
+});
+
+await leg("B3 cap (F1): a several-issue start's --max-cost reaches the engine's own cap reader as the total, in whole cents; one issue keeps its own cap", async () => {
+  const bc = await import(join(ROOT, "loki-ts/src/e10ext/budget_cap.ts"));
+  const capOf = (argv: string[]) => { const k = argv.indexOf("--max-cost"); return k < 0 ? null : argv[k + 1]!; };
+  const many = sp.planMany({ repo: "acme/api", numbers: [21, 22, 23], per_run_usd: 5.55, parallel: 3 }, [rec.dir], BIN);
+  ok(many.ok, `planMany ${JSON.stringify(many)}`);
+  const raw = capOf(many.argv);
+  ok(raw !== null, `a several-issue argv carries no --max-cost, so the engine falls back to no dollar cap: ${JSON.stringify(many.argv)}`);
+  // what the CLI does with it: supervisor.ts passes the --max-cost value to resolveCap, and startMany hands the result to groupEnv for every child
+  const scratch = join(T, "cap-scratch"); mkdirSync(scratch, { recursive: true });
+  const cap = bc.resolveCap(raw, scratch, { HOME: process.env.HOME });
+  eq(cap, { usd: 16.65, source: "--max-cost" }, "the engine reads the total from the flag, not from loki.yaml or LOKI_BUDGET_LIMIT");
+  const child = bc.groupEnv({ HOME: process.env.HOME }, cap.usd, scratch);
+  eq(child.LOKI_BUDGET_LIMIT, "16.65", "each child run gets the shared total as its LOKI_BUDGET_LIMIT");
+  ok(typeof child.LOKI_BUDGET_LEDGER === "string" && child.LOKI_BUDGET_LEDGER.length > 0, "one shared ledger for the children");
+  const one = sp.planMany({ repo: "acme/api", numbers: [24], per_run_usd: 5.55 }, [rec.dir], BIN);
+  eq(one.ok && capOf(one.argv), "5.55", "one issue: its own cap");
+  eq([sp.manyTotalUsd(5, 3), sp.manyTotalUsd(5.55, 3), sp.manyTotalUsd(0.1, 3), sp.manyTotalUsd(2.5, 2)], ["15", "16.65", "0.30", "5"], "totals");
+});
+
+await leg("NOCAP: no per_run_usd (absent, null or empty) starts with no cost cap: no --max-cost and no LOKI_START_RUN_CAP_USD, one issue and several; a cap given is passed as before; an invalid cap is still refused", async () => {
+  const has = (r: any) => [r.argv.includes("--max-cost"), "LOKI_START_RUN_CAP_USD" in r.env];
+  for (const [name, extra] of [["absent", {}], ["null", { per_run_usd: null }], ["empty", { per_run_usd: "" }], ["blank", { per_run_usd: "  " }]] as const) {
+    const one = sp.planMany({ repo: "acme/api", numbers: [31], ...extra }, [rec.dir], BIN), many = sp.planMany({ repo: "acme/api", numbers: [32, 33], parallel: 2, ...extra }, [rec.dir], BIN);
+    ok(one.ok && many.ok, `${name}: planMany refused ${JSON.stringify([one, many])}`);
+    eq([one.argv, has(one)], [[BIN, "start", "Acme/API#31", "--isolation", "worktree"], [false, false]], `${name}: one issue, no cap`);
+    eq([many.argv, has(many), many.env.LOKI_START_PARALLEL], [[BIN, "start", "Acme/API#32", "Acme/API#33", "--parallel", "2"], [false, false], "2"], `${name}: several issues, no cap`);
+  }
+  const capped = sp.planMany({ repo: "acme/api", numbers: [34, 35], per_run_usd: "2.50", parallel: 2 }, [rec.dir], BIN);
+  eq(capped.ok && [capped.argv.slice(-2), capped.env.LOKI_START_RUN_CAP_USD], [["--max-cost", "5"], "2.5"], "a cap given: --max-cost carries the total and the env the per-run cap, as before");
+  for (const bad of ["abc", "0", "-1", "5.555", "1e3"]) { const m = sp.checkMany({ repo: "acme/api", numbers: [36], per_run_usd: bad }); ok(!m.ok && m.error.includes("per_run_usd must be a positive"), `invalid cap ${bad} accepted: ${JSON.stringify(m)}`); }
+  // the route end to end: a start with no cap spawns with no cap and writes the batch with per_run_usd null
+  const t = mkHub(), s0 = spawned.length;
+  const many = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [37, 38], where: "managed", parallel: 2 } });
+  eq([many.status, many.json.command], [200, "start Acme/API#37 Acme/API#38 --parallel 2"], `route, no cap ${many.text.slice(0, 200)}`);
+  const b = spawned.at(-1)!;
+  eq([spawned.length - s0, b.argv.includes("--max-cost"), "LOKI_START_RUN_CAP_USD" in b.env], [1, false, false], "route spawns once with no --max-cost and no per-run cap variable");
+  const batch = JSON.parse(readFileSync(join(rec.dir, "batches", `${many.json.batch}.json`), "utf8"));
+  eq(batch.per_run_usd, null, "batch file records no cap as null");
+  for (const x of spawned.slice(s0)) x.exit();
+  t.close();
+});
+
+await leg("B3 retry (F3): an issue retry holds the issue key start-issues checks (both ways), is refused under a live lease, and a run in Loki's own copy is not retried in place", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const R = join(T, "retry-co"); mkdirSync(R, { recursive: true }); git(R, "init", "-q");
+  await put(t, "srcRetry", "w-rt31", { repo: "Acme/API", issue: "Acme/API#31", verdict: "FAILED" });
+  await put(t, "srcRetry", "w-rt3", { repo: "Acme/API", issue: "Acme/API#3", verdict: "FAILED" });
+  t.db.insert(schema.localRepos).values({ sourceId: "srcRetry", realpath: R, name: "retry-co", discoveredAt: ts() }).run(); // after ingest, which refuses a temp-dir source
+  const first = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [31], per_run_usd: 2 } });
+  const rt = await post(t, "/v1/runs/srcRetry/w-rt31/retry");
+  eq([first.status, rt.status], [200, 409], `retry while start-issues starts the same issue: ${rt.text.slice(0, 160)}`);
+  spawned[s0]!.exit();
+  const rt2 = await post(t, "/v1/runs/srcRetry/w-rt31/retry");
+  const cross = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [31], per_run_usd: 2 } });
+  eq([rt2.status, cross.status, cross.json.issues?.[0]?.code], [200, 409, "in_flight"], `start-issues while a retry starts it: ${cross.text.slice(0, 160)}`);
+  const leased = await post(t, "/v1/runs/srcRetry/w-rt3/retry");
+  ok(leased.status === 409 && String(leased.json.error).includes("hub-lease-3"), `retry under a live lease: ${leased.status} ${leased.text.slice(0, 160)}`);
+  // a run whose folder is a managed worktree of the record: never retried in place (that folder is on the old run's branch); HUB-ACTIONS item 1
+  // replaced the old 501 with the repository page's own start (control-hub.ts "HUB retry managed")
+  const WR = join(rec.dir, "worktrees", "wt-rt9"); mkdirSync(WR, { recursive: true }); git(WR, "init", "-q");
+  const SR = ship.sourceId(WR);
+  startLine("hub-rt9", SR, WR, "managed", 9);
+  await put(t, SR, "hub-rt9", { repo: "Acme/API", issue: "Acme/API#9", verdict: "FAILED" });
+  const before = spawned.length;
+  const m = await post(t, `/v1/runs/${SR}/hub-rt9/retry`);
+  eq([m.status, spawned.length - before, spawned.at(-1)?.cwd], [200, 1, RR.recordDir(KEY)], `managed worktree retry ${m.text.slice(0, 200)}`);
+  ok(spawned.at(-1)!.cwd !== realpathSync(WR), "never in the old worktree");
+  for (const s of spawned.slice(s0)) s.exit();
+  t.close();
+});
+
+await leg("B3 checkout (F4): a registered folder that is no longer a git repository, or is a clone of another repository, is refused without its path", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const reg = (folder: string) => { const id = ship.sourceId(realpathSync(folder)); writeFileSync(join(rec.dir, "checkouts", `${id}.json`), JSON.stringify({ path: folder, source_id: id, kind: "user", head: null, last_seen: ts() })); return id; };
+  const gone = join(T, "co-no-git"); mkdirSync(gone, { recursive: true });
+  const other = join(T, "co-other-repo"); mkdirSync(other, { recursive: true });
+  git(other, "init", "-q"); git(other, "remote", "add", "origin", "https://github.com/Other/Thing.git");
+  for (const [folder, words] of [[gone, "no longer a git repository"], [other, "not a clone of this repository"]] as const) {
+    const r = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [41], where: "checkout", checkout: reg(folder), per_run_usd: 1 } });
+    ok(r.status === 400 && String(r.json.error).includes(words), `${folder}: ${r.status} ${r.text.slice(0, 200)}`);
+    ok(!r.text.includes(T) && !audits(t, "run.start_issues").some((a) => (a.detail ?? "").includes(T)), "a local path left the server in the answer or the audit row");
+  }
+  eq(spawned.length - s0, 0, "nothing spawned");
+  t.close();
+});
+
+await leg("B3 issues list (F5): starting now, truncated past 200, can_start with a reason for a repository with no record, the registered folders by name only, gh trouble in plain words", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const st = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [1], per_run_usd: 2 } });
+  const r = await call(t, "/v1/repos/issues?repo=acme/api");
+  eq([st.status, r.json.issues.map((i: any) => [i.number, i.starting])], [200, [[1, true], [2, false], [3, false]]], `starting mark ${r.text.slice(0, 200)}`);
+  eq([r.json.truncated, r.json.can_start, r.json.cannot_start_why], [false, true, null], "a repository with a record can start");
+  eq(r.json.checkouts.map((c: any) => [c.id, c.name]), [[ship.sourceId(realpathSync(userCo)), "acme-api-checkout"]], "registered user folders, name only");
+  ok(!r.text.includes(T), "a local path leaked into the answer");
+  spawned[s0]!.exit();
+  eq((await call(t, "/v1/repos/issues?repo=acme/api")).json.issues[0].starting, false, "the mark clears when the child exits");
+  const saved = ghState.issues;
+  ghState.issues = Array.from({ length: 201 }, (_, k) => ({ number: 1000 + k, title: `i${k}`, url: `https://github.com/Acme/API/issues/${1000 + k}`, labels: [], updatedAt: null }));
+  const big = await call(t, "/v1/repos/issues?repo=acme/api");
+  ghState.issues = saved;
+  eq([big.json.issues.length, big.json.truncated, ghState.calls.filter((c) => c[0] === "issue").at(-1)?.at(-1)], [200, true, "201"], "201 asked, 200 shown, truncated");
+  await put(t, "s9", "w-gw1", { repo: "Gamma/Web", issue: "Gamma/Web#1" });
+  const nr = await call(t, "/v1/repos/issues?repo=gamma/web");
+  ok(nr.status === 200 && nr.json.can_start === false && String(nr.json.cannot_start_why).includes("loki start once"), `no record: ${nr.text.slice(0, 240)}`);
+  eq(nr.json.checkouts, [], "no folders without a record");
+  const tr = repos.ghTrouble;
+  eq(tr("spawn gh ENOENT", 1), "Loki needs the GitHub CLI (gh) to list issues. Install it, then run gh auth login.", "gh missing");
+  ok(tr("HTTP 401: Bad credentials (https://api.github.com/graphql)", 1).includes("gh auth login"), "gh signed out");
+  const gh2 = createApp({ dbPath: join(T, "gh2.db"), repoDir: join(T, "app-1", "repo"), loopbackOnly: true, startBin: BIN, spawnImpl: spawnStub as never, ghImpl: async () => ({ code: 1, stdout: "", stderr: "spawn gh ENOENT" }) });
+  const e = await call(gh2, "/v1/repos/issues?repo=acme/api");
+  eq([e.status, e.json.error], [502, "Loki needs the GitHub CLI (gh) to list issues. Install it, then run gh auth login."], "the route answers in plain words");
+  gh2.close(); t.close();
+});
+
+await leg("B3 auth: the new route is declared machine (a scoped token never starts runs)", async () => {
+  const auth = await import(join(CP, "server/auth.ts"));
+  eq([auth.requiredScope("POST", "/v1/repos/start-issues"), auth.requiredScope("GET", "/v1/repos/issues")], ["machine", "machine"], "scopes");
+});
+// ---- HUB-ACTIONS (Builder A, 2026-12-10): the server side of the Hub's action buttons. Each leg names the plant that turned it red (applied alone
+// to the file named, this driver run with a throwaway HOME, the file restored with git checkout):
+//   A1 routes/control.ts retry: answer 501 again for a run in a managed worktree: "HUB retry managed".
+//   A2 repos.ts openLokiPrs: every covered issue is "ready" again (no draft rule): "HUB start-issues draft".
+//   A3 spawn.ts startAnswer: answer ok for a refused view: "HUB true ack".
+//   A4 shipper/discover.ts discoverControlUrl: ignore LOKI_CONTROL_HUB_URL: "HUB reports here".
+//   A5 routes/control.ts retry: ignore the Hub's own record of the start (carriedOpts(null, ...)): "HUB retry carries".
+//   A6 routes/control.ts guarded: drop the repo_not_local code: "HUB coded".
+//   A7 routes/control.ts: never deliver the note (drop the found hook): "HUB send back".
+//   A8 routes/control.ts brief retry: drop LOKI_CHANGE_ID: "HUB retry carries".
+//   A9 routes/control.ts retry: take the managed fallback with no start line here (ranHere always true): "HUB coded" (after commit dc4cb6865).
+//   A10 spawn.ts beganIn: accept a run.started of any time (an old run folder touched after the click): "HUB true ack" (after commit dc4cb6865).
+// Run 2026-12-10 after commit 358443623, each alone: every plant turned only the legs named red (A1 also "B3 retry (F3)", which pins the same
+// managed retry). Stays green, by design: carrying a recorded max_cost_usd of 0 (">= 0" for "> 0" in carriedOpts), because the start route's own
+// budget check (spawn.ts runFlags) drops a zero cap a second time; the "never a zero cap" assertion holds either way.
+await leg("HUB retry managed: a run in Loki's own copy, and one whose folder is gone while the record is here, retry the way the repository page starts the issue (record dir, worktree isolation, git ceiling), carrying the provider", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const WM = join(rec.dir, "worktrees", "wt-hm51"); mkdirSync(WM, { recursive: true }); git(WM, "init", "-q");
+  const SM = ship.sourceId(WM);
+  startLine("hub-hm51", SM, WM, "managed", 51);
+  await put(t, SM, "hub-hm51", { repo: "Acme/API", issue: "Acme/API#51", verdict: "PARTIAL" });
+  const r = await post(t, `/v1/runs/${SM}/hub-hm51/retry`);
+  eq([r.status, r.json.ok, r.json.where, r.json.carried], [200, true, "managed", { from: "run", provider: "claude" }], `managed retry ${r.text.slice(0, 300)}`);
+  const a = spawned[s0]!;
+  eq([a.argv, a.cwd, a.env], [[BIN, "start", "Acme/API#51", "--isolation", "worktree", "--provider", "claude"], RR.recordDir(KEY), { LOKI_START_PARALLEL: "3", GIT_CEILING_DIRECTORIES: RR.recordDir(KEY), LOKI_CONTROL_HUB_URL: "http://127.0.0.1" }], "the repository page's plan, no cost cap (the run had none)");
+  ok(typeof r.json.request_id === "string" && r.json.poll === `/v1/start-requests/${r.json.request_id}`, "the answer names the start request to poll");
+  a.exit();
+  // the folder is gone, the record is here: still retried from the record (no repo_not_local)
+  rmSync(WM, { recursive: true });
+  const g = await post(t, `/v1/runs/${SM}/hub-hm51/retry`);
+  eq([g.status, spawned.at(-1)!.cwd], [200, RR.recordDir(KEY)], `folder gone ${g.text.slice(0, 200)}`);
+  for (const x of spawned.slice(s0)) x.exit();
+  t.close();
+});
+
+await leg("HUB start-issues draft: a draft with open items is started (the CLI continues it), a draft with nothing open and a ready pull request are skipped with why, a fork's pull request does not count; the issue list says the same", async () => {
+  const t = mkHub(), s0 = spawned.length, saved = ghState.prs;
+  const held = "## What is open\n- the export test is not proven\n- docs are missing\n";
+  ghState.prs = [
+    { number: 60, headRefName: "loki/issue-61", body: `Fixes #61\n\n${held}`, url: "https://github.com/Acme/API/pull/60", isDraft: true, headRepositoryOwner: { login: "Acme" } },
+    { number: 62, headRefName: "loki/issue-62", body: "Fixes #62\n\n## What is open\n", url: "https://github.com/Acme/API/pull/62", isDraft: true, headRepositoryOwner: { login: "acme" } },
+    { number: 63, headRefName: "loki/issue-63", body: "Fixes #63", url: "https://github.com/Acme/API/pull/63", isDraft: false, headRepositoryOwner: { login: "Acme" } },
+    { number: 64, headRefName: "loki/issue-64", body: `Fixes #64\n\n${held}`, url: "https://github.com/someone/API/pull/64", isDraft: false, headRepositoryOwner: { login: "someone" } },
+  ];
+  try {
+    const r = await post(t, "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [61, 62, 63, 64] } });
+    eq([r.status, r.json.issues.map((i: any) => [i.number, i.status, i.code])], [200, [[61, "started", "continue_draft"], [62, "skipped", "draft_nothing_open"], [63, "skipped", "covered_by_pr"], [64, "started", null]]], `answers ${r.text.slice(0, 400)}`);
+    ok(String(r.json.issues[0].reason).includes("2 open items") && String(r.json.issues[2].reason).includes("ready for review"), "each says why");
+    eq(spawned.at(-1)!.argv, [BIN, "start", "Acme/API#61", "Acme/API#64", "--parallel", "3"], "the draft goes to the CLI, which continues it by its own rule");
+    ghState.issues = [61, 62, 63, 64].map((n) => ({ number: n, title: `i${n}`, url: `https://github.com/Acme/API/issues/${n}`, labels: [], updatedAt: null }));
+    const l = await call(t, "/v1/repos/issues?repo=acme/api");
+    eq(l.json.issues.map((i: any) => [i.number, i.covered_by_pr, i.open_pr?.cover ?? null, i.open_pr?.open_holds ?? null]), [[61, false, "continue", 2], [62, true, "nothing_open", 0], [63, true, "ready", 0], [64, false, null, null]], "issue rows");
+  } finally { ghState.prs = saved; ghState.issues = ghState.issues.slice(0, 0).concat([
+    { number: 1, title: "Paging is slow", url: "https://github.com/Acme/API/issues/1", labels: [{ name: "bug" }, { name: "perf" }], updatedAt: "2026-12-01T10:00:00Z" },
+    { number: 2, title: "Search breaks on quotes", url: "https://github.com/Acme/API/issues/2", labels: [], updatedAt: "2026-12-02T10:00:00Z" },
+    { number: 3, title: "Add export", url: "https://github.com/Acme/API/issues/3", labels: [{ name: "feature" }], updatedAt: "2026-12-03T10:00:00Z" }]); }
+  for (const x of spawned.slice(s0)) x.exit();
+  t.close();
+});
+
+// A fake loki (a bun script) for the true-ack legs: it records its argv, cwd and the env keys that matter, then acts by the mode file: "refuse" prints
+// a line and the CLI's rerun refusal on stderr and exits 2; "run" makes a run folder whose events.jsonl holds run.started and a real run.pid, then
+// lives a few seconds; "quiet" lives a few seconds with no run. Its stdout also prints LOKI_CONTROL_TOKEN when it has one (it must not).
+const FAKE = join(T, "fake-loki"), MODE = join(T, "fake-mode"), SEEN = join(T, "fake-seen.jsonl");
+writeFileSync(FAKE, `#!/usr/bin/env bun
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const { writeRunPid } = await import(${JSON.stringify(join(ROOT, "loki-ts/src/util/run_pid.ts"))});
+const mode = readFileSync(${JSON.stringify(MODE)}, "utf8").trim();
+appendFileSync(${JSON.stringify(SEEN)}, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), hub: process.env.LOKI_CONTROL_HUB_URL ?? null, change: process.env.LOKI_CHANGE_ID ?? null, token: process.env.LOKI_CONTROL_TOKEN ?? null }) + "\\n");
+if (process.env.LOKI_CONTROL_TOKEN) console.log("token " + process.env.LOKI_CONTROL_TOKEN);
+if (mode === "refuse") { console.log("loki: checking the open pull requests"); console.error("loki: Acme/API#71 already has an open Loki pull request: https://github.com/Acme/API/pull/40 (ready for review); not starting a second one. Either review it there, or start over with loki start Acme/API#71 --fresh"); process.exit(2); }
+if (mode === "managed") { // cwd is the record dir: make a worktree under it, the run folder with run.started and run.pid, and the record's start line
+  const RR = await import(${JSON.stringify(join(ROOT, "loki-ts/src/util/repo_record.ts"))}), SH = await import(${JSON.stringify(join(ROOT, "packages/control-plane/src/shipper/ship.ts"))});
+  const id = "e10-fakem-" + Date.now().toString(36), wt = join(process.cwd(), "worktrees", "wt-" + id), dir = join(wt, ".loki", "runs", id);
+  mkdirSync(dir, { recursive: true });
+  const issue = Number(/#(\\d+)/.exec(process.argv.slice(2).join(" "))?.[1] ?? 0) || null;
+  RR.appendRun(process.cwd(), { ev: "start", run_id: id, host_id: "h-fake", source_id: SH.sourceId(wt), path: wt, kind: "managed", issue, branch: "loki/" + id, started_at: new Date().toISOString() });
+  writeFileSync(join(dir, "events.jsonl"), JSON.stringify({ v: 1, seq: 0, ts: new Date().toISOString(), run: id, type: "run.started", stage: null, data: {} }) + "\\n");
+  writeRunPid(dir, id, process.pid, ["loki", "start"]);
+  console.log("run " + id);
+}
+if (mode === "run") {
+  const id = "e10-fake-" + Date.now().toString(36), dir = join(process.cwd(), ".loki", "runs", id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "events.jsonl"), JSON.stringify({ v: 1, seq: 0, ts: new Date().toISOString(), run: id, type: "run.started", stage: null, data: {} }) + "\\n");
+  writeRunPid(dir, id, process.pid, ["loki", "start"]);
+  console.log("run " + id);
+}
+await new Promise((r) => setTimeout(r, 6000));
+`, { mode: 0o755 });
+const mode = (m: string) => writeFileSync(MODE, m);
+const seen = () => readFileSync(SEEN, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const realHub = (dir: string) => { mkdirSync(join(T, dir, "repo"), { recursive: true }); git(join(T, dir, "repo"), "init", "-q"); return createApp({ dbPath: join(T, dir, "control.db"), repoDir: join(T, dir, "repo"), answerDir: join(T, dir, "answers"), loopbackOnly: true, startBin: FAKE, ghImpl: ghStub, startWatchMs: 4000 }); };
+const tracked = (r: { json: any }) => { if (Number.isInteger(r.json.pid) && r.json.pid > 1) kids.push(r.json.pid); };
+const getJ = async (t: App, path: string) => (await call(t, path)).json;
+
+await leg("HUB true ack: a start the CLI refuses at once answers 409 cli_refused with the CLI's own sentence (never started); a quiet start answers starting; a start whose run began answers running with its run id; the poll route follows it to exited; the output is in a 0600 log under the Hub's folder with no token", async () => {
+  const t = realHub("ack-hub"), saveTok = process.env.LOKI_CONTROL_TOKEN;
+  process.env.LOKI_CONTROL_TOKEN = "secret-env-token-hub"; // the Hub's own env token must never reach the child or its log
+  try {
+    mode("refuse");
+    const r = await post(t, "/v1/start", { body: { target: "acme/api#71", repo: "repo" } }); tracked(r);
+    eq([r.status, r.json.ok, r.json.state, r.json.code, r.json.exit], [409, false, "refused", "cli_refused", 2], `refused ${r.text.slice(0, 300)}`);
+    ok(String(r.json.error).startsWith("Acme/API#71 already has an open Loki pull request") && !String(r.json.error).startsWith("loki:"), `the CLI's own sentence: ${r.json.error}`);
+    eq(audits(t, "run.start").at(-1)?.result, "refused", "audited as refused");
+    const log = join(T, "ack-hub", "requests", `${r.json.request_id}.log`);
+    eq([statSync(log).mode & 0o777, statSync(join(T, "ack-hub", "requests")).mode & 0o777], [0o600, 0o700], "log 0600 in a 0700 folder");
+    ok(readFileSync(log, "utf8").includes("already has an open Loki pull request") && !readFileSync(log, "utf8").includes("secret-env-token-hub"), "the output is kept and holds no token");
+    eq(seen().at(-1).token, null, "the child has no LOKI_CONTROL_TOKEN");
+    // an old run folder touched just now (ship.json, a steer) is not the new run: its run.started is older than the click
+    const old = join(T, "ack-hub", "repo", ".loki", "runs", "e10-old-run"); mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, "events.jsonl"), JSON.stringify({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "e10-old-run", type: "run.started", stage: null, data: {} }) + "\n");
+    mode("quiet");
+    const q = await post(t, "/v1/start", { body: { target: "tidy the readme", repo: "repo" } }); tracked(q);
+    writeFileSync(join(old, "ship.json"), "{}\n");
+    eq([q.status, q.json.ok, q.json.state, q.json.run_id], [200, true, "starting", null], `quiet ${q.text.slice(0, 200)}`);
+    mode("run");
+    for (let i = 0; i < 100 && (await getJ(t, `/v1/start-requests/${q.json.request_id}`)).state === "starting"; i++) await Bun.sleep(100); // the quiet one ends with no run
+    const qv = await getJ(t, `/v1/start-requests/${q.json.request_id}`);
+    eq([qv.state, qv.exit, qv.run_id], ["exited", 0, null], "the quiet start ended with exit 0 and no run");
+    const s = await post(t, "/v1/start", { body: { target: "fix the login bug", repo: "repo" } }); tracked(s);
+    eq([s.status, s.json.state, /^e10-fake-/.test(String(s.json.run_id)), s.json.source_id], [200, "running", true, ship.sourceId(join(T, "ack-hub", "repo"))], `running ${s.text.slice(0, 300)}`);
+    const v = await getJ(t, `/v1/start-requests/${s.json.request_id}`);
+    eq([v.state, v.run_id, v.kind], ["running", s.json.run_id, "run.start"], "poll while it lives");
+    for (let i = 0; i < 100 && (await getJ(t, `/v1/start-requests/${s.json.request_id}`)).state === "running"; i++) await Bun.sleep(100);
+    eq((await getJ(t, `/v1/start-requests/${s.json.request_id}`)).state, "exited", "poll after it ended");
+    const nf = await call(t, "/v1/start-requests/rq-nope");
+    eq([nf.status, nf.json.code], [404, "request_not_found"], "unknown request");
+    const auth = await import(join(CP, "server/auth.ts"));
+    eq(auth.requiredScope("GET", "/v1/start-requests/rq-1"), "machine", "declared machine");
+  } finally { if (saveTok === undefined) delete process.env.LOKI_CONTROL_TOKEN; else process.env.LOKI_CONTROL_TOKEN = saveTok; t.close(); }
+});
+
+await leg("HUB reports here: the spawned run gets this Hub's own loopback URL; discovery prefers it over instance.json when it answers as loki-control, ignores it off loopback, and it never turns on runner reports", async () => {
+  eq(seen().at(-1).hub, "http://127.0.0.1", "the child env names the Hub the click came from");
+  eq([sp.hubEnv("http://127.0.0.1:47999/v1/start"), sp.hubEnv("http://10.0.0.5:47999/v1/start"), sp.hubEnv(undefined)], [{ LOKI_CONTROL_HUB_URL: "http://127.0.0.1:47999" }, {}, {}], "loopback only");
+  const disc = await import(join(CP, "shipper/discover.ts"));
+  const asked: string[] = [];
+  const f = (async (u: string) => { asked.push(u); return new Response(JSON.stringify({ service: "loki-control" })); }) as unknown as typeof fetch;
+  const home = join(T, "no-instance-home");
+  eq(await disc.discoverControlUrl({ HOME: home, LOKI_CONTROL_HUB_URL: "http://127.0.0.1:47999/" }, { fetchImpl: f }), "http://127.0.0.1:47999", "the parent Hub");
+  eq(await disc.discoverControlUrl({ HOME: home, LOKI_CONTROL_HUB_URL: "http://10.0.0.5:47999" }, { fetchImpl: f }), null, "off loopback is ignored (no instance.json here)");
+  eq(await disc.discoverControlUrl({ HOME: home, LOKI_CONTROL_HUB_URL: "http://127.0.0.1:47999" }, { fetchImpl: (async () => new Response("{}")) as unknown as typeof fetch }), null, "a Hub that does not answer as loki-control is not used");
+  eq(asked, ["http://127.0.0.1:47999/health"], "only the loopback URL was asked");
+  // a live instance.json naming another local Hub: the parent Hub still wins; without the parent, instance.json is used as before
+  const ihome = join(T, "instance-home"); mkdirSync(join(ihome, ".loki", "control"), { recursive: true });
+  writeFileSync(join(ihome, ".loki", "control", "instance.json"), JSON.stringify({ pid: 4_242_424, url: "http://127.0.0.1:47998" }));
+  const alive = () => true;
+  eq(await disc.discoverControlUrl({ HOME: ihome, LOKI_CONTROL_HUB_URL: "http://127.0.0.1:47999" }, { fetchImpl: f, alive }), "http://127.0.0.1:47999", "the parent Hub over instance.json");
+  eq(await disc.discoverControlUrl({ HOME: ihome }, { fetchImpl: f, alive }), "http://127.0.0.1:47998", "no parent: instance.json as before");
+  const rr = await import(join(ROOT, "loki-ts/src/e10ext/runner_report.ts"));
+  eq(rr.runnerReportsOn({ LOKI_CONTROL_HUB_URL: "http://127.0.0.1:47999" }), null, "no runner identity for a Hub-spawned run");
+});
+
+await leg("HUB retry carries: a Hub start's own options (provider, model, budget, roles), else the run's provider and a positive recorded cap (never a zero cap); a brief's retry joins its change", async () => {
+  const t = mkHub(), s0 = spawned.length;
+  const R = join(T, "carry-co"); mkdirSync(R, { recursive: true }); git(R, "init", "-q");
+  await put(t, "srcCarry", "w-c1", { repo: "Acme/API", issue: "Acme/API#81", verdict: "FAILED", started: { max_cost_usd: 0 } });
+  await put(t, "srcCarry", "w-c2", { repo: "Acme/API", issue: "Acme/API#82", verdict: "FAILED", started: { max_cost_usd: 4.5, provider: "opencode" } });
+  await put(t, "srcCarry", "w-c3", { repo: "Acme/API", issue: "Acme/API#83", verdict: "FAILED" });
+  await put(t, "srcCarry", "w-c4", { repo: "Acme/API", verdict: "FAILED", task: "tidy the readme", started: { change_id: "chg-brief-1" } });
+  t.db.insert(schema.localRepos).values({ sourceId: "srcCarry", realpath: R, name: "carry-co", discoveredAt: ts() }).run();
+  // the Hub's own record of how w-c3 was started (spawn.ts StartRequests writes it once the run is found)
+  const rq = join(T, `app-${n}`, "requests", "runs"); mkdirSync(rq, { recursive: true });
+  writeFileSync(join(rq, "w-c3.json"), JSON.stringify({ request_id: "rq-x", kind: "run.start", opts: { provider: "claude", model: "sonnet", budget: "3", roles: { plan: "opus" } } }));
+  const one = async (run: string) => { const r = await post(t, `/v1/runs/srcCarry/${run}/retry`); const x = spawned.at(-1)!; x.exit(); return { r, x }; };
+  const c1 = await one("w-c1"), c2 = await one("w-c2"), c3 = await one("w-c3"), c4 = await one("w-c4");
+  eq([c1.r.status, c1.x.argv, c1.r.json.carried], [200, [BIN, "start", "Acme/API#81", "--provider", "claude"], { from: "run", provider: "claude" }], `a zero cap is not a cap ${c1.r.text.slice(0, 200)}`);
+  eq([c2.r.status, c2.x.argv], [200, [BIN, "start", "Acme/API#82", "--provider", "opencode", "--budget", "4.5"]], "the recorded provider and positive cap");
+  eq([c3.r.status, c3.x.argv, c3.x.env.LOKI_SESSION_MODEL, c3.r.json.carried.from], [200, [BIN, "start", "Acme/API#83", "--provider", "claude", "--budget", "3", "--plan-model", "opus"], "sonnet", "hub"], "the Hub's own options");
+  eq([c4.r.status, c4.x.argv.slice(1, 4), c4.x.env.LOKI_CHANGE_ID, c4.r.json.change_id], [200, ["start", "--brief", "tidy the readme"], "chg-brief-1", "chg-brief-1"], `brief joins its change ${c4.r.text.slice(0, 200)}`);
+  ok(!("LOKI_CHANGE_ID" in c3.x.env), "an issue retry sets no change id (the issue names it)");
+  eq(spawned.length - s0, 4, "one spawn each");
+  t.close();
+});
+
+await leg("HUB coded: stop, retry and resume of a run whose folder is not on this machine answer 404 repo_not_local with a sentence that says it ran on another machine and what to do", async () => {
+  const t = mkHub();
+  await put(t, "srcElse", "w-else1", { repo: "Other/Thing", issue: "Other/Thing#5", verdict: "FAILED" });
+  for (const k of ["stop", "retry", "resume"]) {
+    const r = await post(t, `/v1/runs/srcElse/w-else1/${k}`);
+    eq([r.status, r.json.code], [404, "repo_not_local"], `${k} ${r.text.slice(0, 200)}`);
+    ok(String(r.json.error).includes("ran on another machine"), `${k} says where: ${r.json.error}`);
+  }
+  // a run another machine shipped for a repository that does have a record here: no start line here, so never a local start
+  const s0 = spawned.length;
+  await put(t, "srcForeign", "w-for1", { repo: "Acme/API", issue: "Acme/API#97", verdict: "FAILED" });
+  const fr = await post(t, "/v1/runs/srcForeign/w-for1/retry");
+  eq([fr.status, fr.json.code, spawned.length - s0], [404, "repo_not_local", 0], `foreign run of a recorded repository ${fr.text.slice(0, 200)}`);
+  const nf = await post(t, "/v1/runs/srcElse/w-nothing/retry");
+  eq([nf.status, nf.json.code], [404, "run_not_found"], "a run this Hub never saw is named as missing, not as elsewhere");
+  t.close();
+});
+
+await leg("HUB send back: a retry with {note} delivers the note to the new run as a Hub direction addressed to it, once its run has begun; the start request says delivered", async () => {
+  const t = realHub("note-hub");
+  const R = join(T, "note-hub", "repo");
+  await put(t, "srcNote", "w-n1", { repo: "Acme/API", issue: "Acme/API#91", verdict: "PARTIAL" });
+  t.db.insert(schema.localRepos).values({ sourceId: "srcNote", realpath: R, name: "repo", discoveredAt: ts() }).run();
+  mode("run");
+  const r = await post(t, "/v1/runs/srcNote/w-n1/retry", { body: { note: "Restore the original test (weakened tests: a.test.ts) and rerun." } }); tracked(r);
+  eq([r.status, r.json.state, r.json.note_carried], [200, "running", true], `retry ${r.text.slice(0, 300)}`);
+  let v: any = null;
+  for (let i = 0; i < 60; i++) { v = await getJ(t, `/v1/start-requests/${r.json.request_id}`); if (v.note?.status !== "pending") break; await Bun.sleep(100); }
+  eq(v.note, { status: "delivered", reason: null }, `note ${JSON.stringify(v)}`);
+  const inbox = readFileSync(join(R, ".loki", "HUMAN_INPUT.md"), "utf8");
+  ok(inbox.includes(`@${r.json.run_id}`) && inbox.includes("> Restore the original test (weakened tests: a.test.ts) and rerun."), `addressed to the new run: ${inbox.slice(0, 300)}`);
+  eq(audits(t, "run.steer").at(-1)?.target, `${r.json.source_id}/${r.json.run_id}`, "audited as a direction to that run");
+  const bad = await post(t, "/v1/runs/srcNote/w-n1/retry", { body: { note: "x".repeat(2001) } });
+  eq([bad.status, bad.json.code], [400, "note_text_too_long"], "an over-long note is refused, nothing started");
+  t.close();
+});
+
+await leg("HUB send back managed: a retry of a run in Loki's own copy finds the new run through the record's start line (run id, source id), remembers the options it carried, and delivers the note into the new worktree", async () => {
+  const t = realHub("note-mhub");
+  const WO = join(rec.dir, "worktrees", "wt-old95"); mkdirSync(WO, { recursive: true }); git(WO, "init", "-q");
+  const SO = ship.sourceId(WO);
+  startLine("hub-old95", SO, WO, "managed", 95);
+  await put(t, SO, "hub-old95", { repo: "Acme/API", issue: "Acme/API#95", verdict: "PARTIAL" });
+  mode("managed");
+  const r = await post(t, `/v1/runs/${SO}/hub-old95/retry`, { body: { note: "Restore the original test and rerun." } }); tracked(r);
+  eq([r.status, r.json.state, r.json.where, /^e10-fakem-/.test(String(r.json.run_id))], [200, "running", "managed", true], `managed retry ${r.text.slice(0, 300)}`);
+  const wt = join(rec.dir, "worktrees", `wt-${r.json.run_id}`);
+  eq(r.json.source_id, ship.sourceId(wt), "the source id of the new worktree");
+  eq(seen().at(-1).cwd, realpathSync(RR.recordDir(KEY)), "the CLI ran in the record dir");
+  const remembered = JSON.parse(readFileSync(join(T, "note-mhub", "requests", "runs", `${r.json.run_id}.json`), "utf8"));
+  eq(remembered.opts, { provider: "claude" }, "the options it carried are kept for the next retry");
+  let v: any = null;
+  for (let i = 0; i < 60; i++) { v = await getJ(t, `/v1/start-requests/${r.json.request_id}`); if (v.note?.status !== "pending") break; await Bun.sleep(100); }
+  eq(v.note, { status: "delivered", reason: null }, `note ${JSON.stringify(v)}`);
+  ok(readFileSync(join(wt, ".loki", "HUMAN_INPUT.md"), "utf8").includes(`@${r.json.run_id}`), "addressed to the new run, in its worktree");
+  t.close();
+});
+
+// HUB-QUEUE legs (2026-12-10, written with the change and not yet run; the worker is stubbed: it leases and heartbeats over the queue routes).
+const mkQ = (o: { loopback: boolean; token?: string }) => {
+  const dir = join(T, `hubq-${++n}`); mkdirSync(join(dir, "repo"), { recursive: true });
+  git(join(dir, "repo"), "init", "-q");
+  return createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: o.loopback, token: o.token, queue: true, startBin: BIN, spawnImpl: spawnStub as never, checkImpl: (async () => ({ exit: 0, output: "" })) as never, ghImpl: ghStub });
+};
+const QTOK = "owner-test-token-hubq";
+const postR = async (t: App, path: string, o: { body?: unknown; tok?: string; origin?: string; peer?: string } = {}) => {
+  const headers: Record<string, string> = { host: "hub.example.test", "content-type": "application/json" };
+  if (o.tok) headers.authorization = `Bearer ${o.tok}`;
+  if (o.origin) headers.origin = o.origin;
+  const r = await t.app.fetch(new Request(`http://hub.example.test${path}`, { method: "POST", headers, body: JSON.stringify(o.body ?? {}) }), { requestIP: () => ({ address: o.peer ?? "10.0.0.9" }) });
+  const text = await r.text();
+  let json: Record<string, unknown> = {}; try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: r.status, json: json as any };
+};
+const getR = async (t: App, path: string, tok = QTOK) => {
+  const r = await t.app.fetch(new Request(`http://hub.example.test${path}`, { headers: { host: "hub.example.test", authorization: `Bearer ${tok}` } }), { requestIP: () => ({ address: "10.0.0.9" }) });
+  return { status: r.status, json: JSON.parse(await r.text()) as any };
+};
+
+await leg("HUBQ loopback: a start for a repository with no folder here is queued with only the options the user set, never spawned", async () => {
+  const t = mkQ({ loopback: true }), before = spawned.length;
+  const r = await post(t, "/v1/start", { body: { target: "zeta/svc#7", provider: "claude" } });
+  eq([r.status, r.json.state, r.json.queued], [200, "queued", true], `answer ${JSON.stringify(r.json)}`);
+  ok(typeof r.json.item_id === "string" && r.json.poll === `/v1/queue/items/${r.json.item_id}`, "item id and poll path");
+  eq(spawned.length, before, "nothing spawned");
+  const g = await getJ(t, `/v1/queue/items/${r.json.item_id}`);
+  eq([g.item.kind, g.item.ref, g.item.repo, g.item.request], ["start", "zeta/svc#7", "zeta/svc", { via: "start", provider: "claude" }], "the item: no budget the user did not set");
+  eq([g.view.state, g.view.position, g.view.runner], ["queued", 1, null], "view");
+  const again = await post(t, "/v1/start", { body: { target: "zeta/svc#7" } });
+  eq([again.json.item_id, again.json.deduped], [r.json.item_id, true], "a second click answers the open item");
+  const free = await post(t, "/v1/start", { body: { target: "fix the login page", repo: join(T, "acme-api-checkout") } });
+  ok(free.json.state !== "queued", "a task in a folder here is not queued on a loopback Hub");
+  t.close();
+});
+
+await leg("HUBQ LOKI_HUB_WORK=queue: a loopback Hub queues a start even with the folder here; capability flags say so", async () => {
+  process.env.LOKI_HUB_WORK = "queue";
+  try {
+    const t = mkQ({ loopback: true }), before = spawned.length;
+    const r = await post(t, "/v1/start", { body: { target: "Acme/API#3", repo: userCo, budget: 5 } });
+    eq([r.status, r.json.state], [200, "queued"], `answer ${JSON.stringify(r.json)}`);
+    eq(spawned.length, before, "nothing spawned");
+    eq((await getJ(t, `/v1/queue/items/${r.json.item_id}`)).item.request.budget, "5", "the cap the user set is carried");
+    const h = await getJ(t, "/health");
+    eq([h.act, h.queue, h.hub_work], [true, true, "queue"], "health flags");
+    t.close();
+  } finally { delete process.env.LOKI_HUB_WORK; }
+});
+
+await leg("HUBQ remote: a non-loopback Hub queues start and start-issues for the owner token only, refuses a browser and a brief, and has no resume", async () => {
+  const t = mkQ({ loopback: false, token: QTOK }), before = spawned.length;
+  eq((await postR(t, "/v1/start", { body: { target: "zeta/svc#9" } })).status, 401, "no token");
+  eq((await postR(t, "/v1/start", { body: { target: "zeta/svc#9" }, tok: QTOK, origin: "https://evil.example" })).status, 403, "browser origin");
+  const r = await postR(t, "/v1/start", { body: { target: "zeta/svc#9", model: "sonnet" }, tok: QTOK });
+  eq([r.status, r.json.state], [200, "queued"], `start ${JSON.stringify(r.json)}`);
+  const brief = await postR(t, "/v1/start", { body: { target: "write a readme" }, tok: QTOK });
+  eq([brief.status, brief.json.code], [400, "not_queueable"], "a brief is not queueable");
+  const many = await postR(t, "/v1/repos/start-issues", { body: { repo: "zeta/svc", numbers: [10, 11], per_run_usd: 3 }, tok: QTOK });
+  eq([many.status, many.json.issues.map((i: any) => i.status)], [200, ["queued", "queued"]], `start-issues ${JSON.stringify(many.json)}`);
+  eq((await getR(t, `/v1/queue/items/${many.json.issues[0].item_id}`)).json.item.request.budget, "3", "per-run cap carried");
+  eq((await postR(t, "/v1/runs/s1/e10-x/resume", { tok: QTOK })).status, 404, "resume is not registered");
+  eq(spawned.length, before, "nothing spawned");
+  const h = await getR(t, "/health");
+  eq([h.json.act, h.json.hub_work], [false, "queue"], "health flags");
+  const st = await getR(t, "/v1/queue/stats");
+  ok(typeof st.json.runners.sentence === "string" && st.json.runners.quiet === true, `no runner sentence ${JSON.stringify(st.json.runners)}`);
+  t.close();
+});
+
+await leg("HUBQ stop and retry: stop of a remote run cancels its item and the stub worker's next heartbeat is refused; retry queues the issue in the same change", async () => {
+  const t = mkQ({ loopback: false, token: QTOK });
+  const q = await postR(t, "/v1/start", { body: { target: "zeta/svc#21", provider: "claude" }, tok: QTOK });
+  const lease = await postR(t, "/v1/queue/lease", { body: { owner: "pod-1", kinds: ["start", "answer"], repo: "zeta/svc" }, tok: QTOK });
+  eq(lease.json.item?.id, q.json.item_id, "the stub worker leased it");
+  const item = (await getR(t, `/v1/queue/items/${q.json.item_id}`)).json;
+  eq([item.view.state, item.view.runner], ["leased", "pod-1"], "leased view");
+  await put(t, "pod-src", "e10-remote1", { repo: "zeta/svc", issue: "zeta/svc#21", running: true, started: { change_id: item.item.change_id } }, QTOK);
+  eq((await getR(t, "/v1/runs/pod-src/e10-remote1")).json.local_repo, false, "local_repo false");
+  const s = await postR(t, "/v1/runs/pod-src/e10-remote1/stop", { tok: QTOK });
+  eq([s.status, s.json.cancelled, s.json.item_id], [200, true, q.json.item_id], `stop ${JSON.stringify(s.json)}`);
+  const hb = await postR(t, `/v1/queue/items/${q.json.item_id}/heartbeat`, { body: { lease_token: lease.json.lease_token }, tok: QTOK });
+  eq([hb.status, hb.json.code], [409, "lease_lost"], "the worker learns at its heartbeat");
+  await put(t, "pod-src", "e10-remote2", { repo: "zeta/svc", issue: "zeta/svc#21", verdict: "FAILED", started: { change_id: "chg-21", max_cost_usd: 4 } }, QTOK);
+  const rt = await postR(t, "/v1/runs/pod-src/e10-remote2/retry", { tok: QTOK });
+  eq([rt.status, rt.json.state, rt.json.where, rt.json.from_run], [200, "queued", "queue", "e10-remote2"], `retry ${JSON.stringify(rt.json)}`);
+  const ri = (await getR(t, `/v1/queue/items/${rt.json.item_id}`)).json.item;
+  eq([ri.change_id, ri.request.budget, ri.request.provider], ["chg-21", "4", "claude"], "same change, the run's own cap and provider");
+  t.close();
+});
+
+await leg("HUBQ answer: an answer for a run of another machine becomes an answer item for its repository's worker; the worker helpers build the argv", async () => {
+  const t = mkQ({ loopback: true });
+  await put(t, "pod-src", "e10-blocked1", { repo: "zeta/svc", issue: "zeta/svc#30", verdict: "SPEC_CONFLICT" });
+  const a = await post(t, "/v1/runs/pod-src/e10-blocked1/answer", { body: { answer: "use the v2 endpoint" } });
+  eq(a.status, 200, `answer ${JSON.stringify(a.json)}`);
+  ok(typeof a.json.queued?.item_id === "string", `queued ${JSON.stringify(a.json)}`);
+  const it = (await getJ(t, `/v1/queue/items/${a.json.queued.item_id}`)).item;
+  eq([it.kind, it.ref, it.repo, it.request], ["answer", "answer:e10-blocked1", "zeta/svc", { run: "e10-blocked1", source: "pod-src", answer: "use the v2 endpoint" }], "answer item");
+  const Q = await import(join(ROOT, "loki-ts/src/commands/queue.ts"));
+  const lk = join(T, "hubq-worker", ".loki");
+  eq("release" in Q.answerArgv(it, lk), true, "a run that is not in this checkout is handed back");
+  mkdirSync(join(lk, "runs", "e10-blocked1"), { recursive: true });
+  eq(Q.answerArgv(it, lk), { argv: ["answer", "e10-blocked1", "--text", "use the v2 endpoint"], run: "e10-blocked1" }, "answer argv");
+  eq(await Q.itemStartFlags({ provider: "claude", budget: "5" }), { flags: ["--provider", "claude", "--budget", "5"], env: {} }, "start flags");
+  eq(await Q.itemStartFlags({ via: "start" }), { flags: [], env: {} }, "no options, no flags (no cap added)");
+  ok("error" in (await Q.itemStartFlags({ budget: "-1" })), "a bad cap fails the item, never dropped");
+  t.close();
+});
+
+for (const k of kids) { try { process.kill(k, "SIGKILL"); } catch { /* already gone */ } }
+
+for (const l of out) process.stdout.write(`${l}\n`);

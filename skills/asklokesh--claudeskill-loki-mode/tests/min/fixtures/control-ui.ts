@@ -145,6 +145,15 @@ await leg("roles: a workspace run refuses role models", async () => {
   eq((await post({ target: "acme/api#1", repo: ROOT, workspace: "main", roles: { plan: "opus" } })).status, 400, "workspace + roles");
   eq(calls.length, n, "spawn count");
 });
+await leg("start: a repository named by its folder name resolves when the server folder is also a registered project", async () => {
+  const { planStart } = await import("../../../packages/control-plane/src/server/spawn.ts");
+  const name = ROOT.split("/").pop()!;
+  const one = planStart({ target: "acme/api#42", repo: name }, [ROOT, ROOT, ROOT + "/"]);
+  eq(one.ok && one.cwd, ROOT, "the same folder listed twice is one match");
+  const two = planStart({ target: "acme/api#42", repo: "api" }, ["/tmp/a/api", "/tmp/b/api"]);
+  eq(two.ok, false, "two different folders with one name stay refused");
+  eq(!two.ok && two.error.includes("/tmp/a/api") && two.error.includes("/tmp/b/api"), true, "the refusal names both folders");
+});
 await leg("check: the same plan runs with --dry-run appended and starts nothing", async () => {
   const n = calls.length, m = checks.length;
   const r = await postTo("/v1/start/check", { target: "fix the typo in the readme", repo: ROOT, roles: { plan: "opus" } });
@@ -579,9 +588,54 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     if (over.includes("renders search input")) throw new Error("an information line is on the overview");
     for (const s of ["promised", "open", "cost"]) if (!over.includes(`#run/s/r/${s}`)) throw new Error(`no link to the ${s} section`);
     const open = page("open");
-    if (open.indexOf("Weakened or changed tests") > open.indexOf("Tests that were already failing before this change")) throw new Error("the holding group is not first");
-    if (!/<details class="grp hold" open="">/.test(open) || /<details class="grp " open="">/.test(open)) throw new Error("only the holding group is open by default");
+    const held = open.indexOf("An existing test was changed."), info = open.indexOf("Tests that were already failing before this change");
+    if (held < 0 || held > info) throw new Error("the holding item is not first");
+    if (/<details class="grp[^"]*" open="">/.test(open)) throw new Error("an information group is open by default (the holding item is listed above them, open)");
     if (!page("promised").includes("creates an alert") || page("promised").includes("renders search input")) throw new Error("the promised section mixes in other lines");
+  });
+  // Hub review fixes (2026-12-09): one count of what needs a person, a lead sentence that never contradicts the label, the Wall shown before Build,
+  // and "Mark as seen" applied to the server's work list and the sidebar counts.
+  await leg("run page review: the tab badge, the To check tile and the lead card count the same items; a FAILED run counts its unclassed lines, a PARTIAL run only the server's items", async () => {
+    const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+    const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+    const wd = await import(join(ui, "components/WorkDetail.tsx"));
+    const un = ["first unclassed line", "second unclassed line", "third unclassed line"].map((t) => ({ kind: "other", plain: t, holds: "unknown" as const, raw: t }));
+    const at = (verdict: string) => { const d = { ...row({ verdict, status: "completed", title: "Add paging" }), stages: [], stages_completed: [], receipt: null, acceptance: [{ line: "a", status: "met", checks: 1, reason: null }], not_proven: un.map((x) => x.raw), not_proven_plain: un };
+      return renderToStaticMarkup(createElement(wd.RunPage, { r: d, d, err: null, section: "overview", back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {}, checks: { items: [], disclosed: { count: 0, groups: [] } } })) as string; };
+    const html = at("FAILED");
+    if (!html.includes("Check the 3 things")) throw new Error("the lead card does not offer the 3 unclassed lines of a FAILED run");
+    if (html.includes("nothing holds the label")) throw new Error("the To check tile says nothing holds the label while the lead card lists 3 items");
+    if (!/<div class="k">To check<\/div><div class="v warn">3<\/div>/.test(html)) throw new Error("the To check tile does not count 3");
+    if (html.includes("The work is done")) throw new Error("a FAILED run leads with the work is done");
+    const p = at("PARTIAL");
+    if (!/<div class="k">To check<\/div><div class="v">0<\/div>/.test(p) || p.includes("Check the")) throw new Error("a PARTIAL run counted lines the server does not hold");
+  });
+  await leg("run page review: the lead sentence follows the label and the promised lines, never the bare label", async () => {
+    const wd = await import(join(ui, "components/WorkDetail.tsx"));
+    const p = row({ verdict: "PARTIAL", status: "completed" }), rfr = row({ verdict: "PARTIAL", display_label: "READY_FOR_REVIEW", status: "completed" });
+    eq(wd.leadSentence(p, 0, 0, 5), "5 promises were not checked, so this is not verified.", "waiting lines");
+    eq(wd.leadSentence(p, 2, 0, 0), "Not verified yet. 2 things need your eyes.", "PARTIAL with items");
+    eq(wd.leadSentence(rfr, 1, 0, 0), "The work is done. One thing needs your eyes.", "READY FOR REVIEW");
+    eq(wd.leadSentence(p, 0, 0, 0), "Work is unfinished or unproven.", "nothing else to say reads the glossary");
+    eq(wd.leadSentence(p, 1, 2, 3), "2 promises were not met. One thing needs your eyes.", "unmet first");
+  });
+  await leg("running stage review: the Wall shows as Contract with its own sentence, never Verify, and never moves the bar back", async () => {
+    const dt = await import(join(ui, "lib/detail.ts"));
+    const a = dt.runningStage("wall", [{ stage: "intake" }, { stage: "plan" }, { stage: "wall" }]);
+    eq([a.name, a.sentence], ["Contract", "Writing the tests the change must pass, before it is built."], "wall open beside plan");
+    eq(dt.runningStage(null, [{ stage: "intake" }, { stage: "wall" }]).name, "Contract", "no current stage, wall seen");
+    const b = dt.runningStage("wall", [{ stage: "intake" }, { stage: "plan" }, { stage: "wall" }, { stage: "implement" }]);
+    eq([b.name, b.sentence], ["Build", "Finishing the tests written first, before the change is checked."], "wall still open after implement");
+    eq(dt.runningStage("fix", [{ stage: "implement" }, { stage: "verify" }]).name, "Build", "a fix round still steps back to Build");
+    eq(model.stageIndex("wall"), 1, "wall maps to Contract");
+  });
+  await leg("work list review: Mark as seen moves a Needs you item to Delivered in the list and the counts; a newer attempt comes back", () => {
+    const w = (id: string, bucket: string, run: string) => ({ id, bucket, latest: { source_id: "s", run_id: run } });
+    const items = [w("a", "needs", "r1"), w("b", "needs", "r2"), w("c", "running", "r3"), w("d", "delivered", "r4")], seen = new Set(["s/r1", "s/r3"]);
+    eq(items.map((i) => model.workBucketSeen(i, seen)), ["delivered", "needs", "running", "delivered"], "buckets");
+    eq(model.workCountsSeen(items, seen), { needs: 1, running: 1, delivered: 2, all: 4 }, "counts");
+    eq(model.workBucketSeen(w("a", "needs", "r9"), seen), "needs", "a newer attempt has a new key");
+    eq(model.workCountsSeen(items, new Set()), { needs: 2, running: 1, delivered: 1, all: 4 }, "nothing seen");
   });
 }
 
@@ -761,7 +815,8 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
   const { displayFor } = await import(join(ROOT, "packages/control-plane/src/server/runs.ts"));
   const fx = JSON.parse(await Bun.file(join(ROOT, "tests/min/fixtures/display-label-run.json")).text()) as { events: { type: string; stage: string | null; data: Record<string, unknown> }[] };
   const evs = (edit?: (e: { type: string; stage: string | null; data: Record<string, unknown> }) => void) => fx.events.map((e) => { const c = structuredClone(e); edit?.(c); return c; });
-  const at = (v: string | null, list = evs()) => displayFor(null as never, "s", "r", v, list as never);
+  // holds (the Hub's holding items) is checked by the hub actions legs; these legs read the label and its reason.
+  const at = (v: string | null, list = evs()) => { const { holds: _h, ...label } = displayFor(null as never, "s", "r", v, list as never); return label; };
   await leg("F2: the FireLater#101 run reads READY FOR REVIEW, 1 item to check", () => eq(at("PARTIAL"), { display_label: "READY FOR REVIEW", display_reason: "1 item to check" }, "display"));
   await leg("F2: an unmet acceptance line stays PARTIAL with the count", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "seal" && e.type === "stage.completed") (e.data.issue_acceptance as { status: string }[])[3]!.status = "unmet"; })), { display_label: "PARTIAL", display_reason: "1 of 17 acceptance lines not met" }, "unmet"));
   await leg("F2: a check failing on the change stays PARTIAL", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "verify" && e.type === "stage.completed") (e.data.checks as unknown[]).push({ name: "vitest:new.test.ts", result: "fail" }); })), { display_label: "PARTIAL", display_reason: "1 check fails on the change" }, "failing"));
@@ -773,6 +828,567 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq(model.matchesFilter(r, "attention", ""), true, "Not verified filter"); eq(model.matchesFilter(r, "verified", ""), false, "Verified filter");
     eq(model.chipText(row({ verdict: "VERIFIED", effective_verdict: "VERIFIED", status: "completed", display_label: "READY FOR REVIEW" })), "VERIFIED", "a display label never relabels a non-PARTIAL run");
     eq(model.chipText(row({ verdict: "PARTIAL", effective_verdict: "PARTIAL", status: "completed" })), "PARTIAL", "no display label: the verdict");
+  });
+}
+
+// Hub actions (2026-12-09): the run a person looked at (hub-actions-run.json, a trimmed real PARTIAL run with two open reviewer findings, a check that
+// did not run and a pull request that was not opened), ingested into a scratch server and read through its own routes, then drawn. One count of
+// what holds the label everywhere, a reading and real controls per kind, delivery at the top, and the next action as the primary button.
+// Planted defects (run 2026-12-09, each applied alone, this driver run, the file restored from a copy; the legs that went red): A1 model.ts
+// groupHolding keeps the "PR not opened" line (count leg); A2 model.ts holdKindOf drops the reviewer-finding rule (count, controls and delivery
+// legs); A3 model.ts nextAction checks fix before publish (delivery leg); A4 CheckItems.tsx why() back to the one sentence for every kind (count leg).
+// After the lead's count decision (count items, number each item; run 2026-12-09, same method): A5 model.ts holdingCount returns the number of
+// kinds (count leg); A6 CheckItems.tsx HoldList numbers each kind instead of each item (count leg); A7 GitHubCard.tsx the recorded line stays
+// closed for the generic push reason (delivery leg).
+{
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+  const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const wd = await import(join(ui, "components/WorkDetail.tsx"));
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const fx = JSON.parse(await Bun.file(join(ROOT, "tests/min/fixtures/hub-actions-run.json")).text()) as { run_id: string; events: { type: string; stage: string | null; ts: string; data: Record<string, unknown> }[] };
+  const dir = mkdtempSync(join(tmpdir(), "loki-hubact-"));
+  const prevAllow = process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
+  const t = createApp({ dbPath: ":memory:", repoDir: dir, answerDir: join(dir, "a"), loopbackOnly: true });
+  const LOOP = { requestIP: () => ({ address: "127.0.0.1" }) };
+  const send = (method: string, path: string, body?: unknown) => t.app.fetch(new Request(`http://127.0.0.1${path}`, { method, headers: { host: "127.0.0.1", ...(body ? { "content-type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined }), LOOP);
+  await send("POST", "/v1/ingest", { source: "8fc4ef0141d25c4e", run_id: fx.run_id, events: fx.events.map((e, seq) => ({ v: 1, seq, ts: e.ts, run: fx.run_id, type: e.type, stage: e.stage, data: e.data })) });
+  const base = `/v1/runs/8fc4ef0141d25c4e/${fx.run_id}`;
+  const d = await (await send("GET", base)).json(), checks = await (await send("GET", `${base}/checks`)).json(), decisions = await (await send("GET", `${base}/decisions`)).json(), work = await (await send("GET", "/v1/work?bucket=all")).json();
+  const page = (section: string, over: Record<string, unknown> = {}): string => renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...over }, d: { ...d, ...over }, err: null, section, back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {}, checks, decisions, events: [] }));
+  const text = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+  await leg("hub actions: one count everywhere: the list row, the headline, the tab badge, the To check tile and tab all count 3 items, grouped by kind (2 reviewer findings, 1 check did not run); PR not opened is never an item", () => {
+    eq([d.display_reason, checks.items.length], ["2 left to finish, 1 to check", 3], "the run's own reason and the server's three items");
+    const line = "3 things keep it from verified: 2 reviewer findings are still open, and 1 check did not run.";
+    eq(model.workReason(work.work[0]), line, "the work list row");
+    const over = page("overview"), open = page("open");
+    if (!text(over).includes(line) || !text(open).includes(line)) throw new Error("the Overview or To check does not name the two kinds");
+    if (!/To check<i class="hot">3<\/i>/.test(over)) throw new Error("the tab badge is not 3");
+    if (!/<div class="k">To check<\/div><div class="v warn">3<\/div>/.test(over)) throw new Error("the To check tile is not 3");
+    if (!text(open).includes("3 things to check.") || !text(over).includes("Check the 3 things") || !text(over).includes("3 things need your eyes")) throw new Error("To check, the button or the headline does not say 3 things");
+    const nums = (h: string): string[] => [...h.matchAll(/<span class="num">(\d+)<\/span>/g)].map((m) => m[1]!);
+    eq([nums(open), nums(over)], [["1", "2", "3"], ["1", "2", "3"]], "each item numbered 1, 2, 3 on To check and the Overview");
+    if ((open.match(/Have Loki fix these 2 findings/g) ?? []).length !== 1 || open.indexOf("2 reviewer findings are still open</div>") > open.indexOf(">DEFECT</span>")) throw new Error("the two findings are not shown together under their kind with one fix button");
+    const g = model.groupHolding([...checks.items, { kind: "other", plain: "PR not opened: x", raw: "PR not opened: push failed" }]);
+    eq(g.map((x: { kind: string; items: unknown[] }) => [x.kind, x.items.length]), [["finding", 2], ["notrun", 1]], "groups, the delivery line left out");
+    eq(model.holdingLine(model.groupHolding([checks.items[0], checks.items[1]].filter((i: { kind: string }) => i.kind !== "other").concat(checks.items.filter((i: { kind: string }) => i.kind === "other").slice(0, 1)))), "2 things keep it from verified: 1 reviewer finding is still open, and 1 check did not run.", "1 finding and 1 check that did not run are 2 things");
+    for (const h of [over, open]) if (h.includes("Read it and decide whether it should keep the label where it is.")) throw new Error("the old sentence is still drawn");
+  });
+  await leg("hub actions: each kind reads plainly with its controls: findings as text with their tag and a fix action, the check with why and its command, decisions off with the reason on a PARTIAL run", () => {
+    const open = page("open"), t2 = text(open);
+    for (const want of [">DEFECT</span>", ">UNMET</span>", "Have Loki fix these 2 findings", "The start cannot carry a note", "Read the whole finding", "it ends here in the run&#x27;s own record",
+      "The file ran, but no test in it ran: it has no tests, or every test in it was skipped.", "cd backend &amp;&amp; npx --no-install vitest run tests/integration/sla-business-hours.test.ts", ">Copy the command</button>",
+      "Decisions are taken only on a run labelled READY FOR REVIEW. This one reads PARTIAL"]) if (!open.includes(want)) throw new Error(`To check lacks: ${want}`);
+    if (t2.includes("reviewer finding still open after the fix")) throw new Error("the engine prefix is shown");
+    if (!/<button class="btn" disabled="" title="Decisions are taken only[^"]*">It is fair as it is<\/button>/.test(open)) throw new Error("the finding's decision button is not off with its reason");
+    const f = model.findingOf("reviewer finding still open after the fix: UNMET: First sentence here is long enough. And a second part that the record cuts mid-wo");
+    eq([f.tag, f.short, f.more, f.cut], ["UNMET", "First sentence here is long enough.", true, true], "finding reading");
+    eq([model.notRunWhy("no tests executed (ran 0 tests, empty or all skipped)")?.startsWith("The file ran"), model.notRunWhy("odd reason"), model.notRunWhy(null)], [true, "Loki recorded: odd reason", null], "why a check did not run");
+  });
+  await leg("hub actions: delivery is at the top: no pull request names why, the branch, the command and Open the pull request as the primary button; with a pull request it is a link and the next action is the fix", () => {
+    const over = page("overview");
+    const top = over.indexOf("No pull request was opened."), lead = over.indexOf("Not verified yet.");
+    if (top < 0 || top > lead) throw new Error("the delivery card is not above the lead card");
+    for (const want of ["Loki could not push the branch to GitHub: the push was refused or failed.", "engine10-push: push refused or failed (rc=1)", `loki/${fx.run_id}`, `loki start --resume ${fx.run_id}`]) if (!over.includes(want)) throw new Error(`delivery lacks: ${want}`);
+    if (!new RegExp(`<p class="plain">Branch <span class="mono">loki/${fx.run_id}</span> at commit <span class="mono">[0-9a-f]{7}</span>, in this machine`).test(over) && !over.includes(`<p class="plain">Branch <span class="mono">loki/${fx.run_id}</span>, in this machine`)) throw new Error("the branch (and commit) are not on one line");
+    if (!/<details open=""><summary>What the run recorded<\/summary>/.test(over)) throw new Error("the generic push reason does not show the run's own line open");
+    eq((over.match(/class="btn pri"/g) ?? []).length, 1, "one primary button");
+    if (!/<button class="btn pri"[^>]*>Open the pull request<\/button>/.test(over)) throw new Error("Open the pull request is not the primary button");
+    if (!page("promised").includes("No pull request was opened.")) throw new Error("delivery is not shown on another tab");
+    const withPr = page("overview", { pr_url: "https://github.com/asklokesh/FireLater/pull/120", pr_draft: true });
+    if (!withPr.includes(">draft pull request #120 on github.com</a>") || withPr.includes(">Open the pull request</button>")) throw new Error("with a pull request the card is not its link");
+    if (!/<button class="btn pri"[^>]*>Have Loki fix these 2 findings<\/button>/.test(withPr)) throw new Error("with a pull request the fix is not the primary action");
+    eq([model.nextAction({ canPublish: true, canFix: true, findings: 2, holding: 2, canReady: false }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 1, canReady: false }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 1, canReady: true }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 0, canReady: false })], ["publish", "check", "ready", null], "the order");
+    const failed = page("overview", { verdict: "FAILED", effective_verdict: "FAILED", display_label: "FAILED" });
+    if (!/<button class="btn" disabled="" title="Loki opens a pull request only for work labelled[^"]*">Open the pull request<\/button>/.test(failed)) throw new Error("a FAILED run's Open the pull request is not off with its reason");
+  });
+  t.close(); rmSync(dir, { recursive: true, force: true });
+  if (prevAllow === undefined) delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; else process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = prevAllow;
+}
+
+// Hub wiring (rel-hub-final, 2026-12-09): the UI calls the four Hub routes (decisions.ts, steer.ts, contract.ts, runners.ts) with exactly the paths and
+// bodies the server reads, and a refusal reaches the page in the server's own words. fetch is replaced by a recorder for the legs below; the contract
+// legs send the client's request through the real contract and start routes (stub dry run, stub spawn), so a body the route would refuse fails here.
+// Planted defects (each applied uncommitted on top of commit 87d7cdf43, then restored with git checkout of that file; each turned only its own leg
+// red, run 2026-12-09): see tests/min/control-ui.sh.
+{
+  const api = await import(join(ui, "api.ts"));
+  const ci = await import(join(ui, "components/CheckItems.tsx"));
+  const sv = await import(join(ui, "components/Steer.tsx"));
+  const nwc = await import(join(ui, "components/NewWork.tsx"));
+  const rv = await import(join(ui, "components/Runners.tsx"));
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+  const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  type Sent = { method: string; path: string; body: unknown; ct: string | null };
+  let sent: Sent[] = [];
+  let answer: (s: Sent) => Response | Promise<Response> = () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  const realFetch = globalThis.fetch;
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = String(input), h = new Headers(init.headers ?? {});
+    const s: Sent = { method: (init.method ?? "GET").toUpperCase(), path: url.replace(/^https?:\/\/[^/]+/, ""), body: typeof init.body === "string" ? JSON.parse(init.body || "null") : null, ct: h.get("content-type") };
+    sent.push(s);
+    return answer(s);
+  }) as typeof fetch;
+  const html = (el: unknown): string => renderToStaticMarkup(el);
+  const item = (o: Record<string, unknown> = {}) => ({ id: "a1b2c3d4e5f60718", kind: "weakened or changed tests", plain: "An existing test was changed.", file: "src/x.test.ts", raw: "weakened test: src/x.test.ts", decision: null, decided_by: null, decided_at: null, note: null, ...o });
+  const dec = (o: Record<string, unknown> = {}) => ({ source_id: "s", run_id: "r", display_label: "READY FOR REVIEW", decidable: true, receipt_sha256: "f".repeat(64), pr_url: "https://github.com/o/r/pull/7", items: [item()], all_fair: false, decisions: [], ready: null, ...o });
+  const view = (d: unknown, extra: Record<string, unknown> = {}) => html(createElement(ci.DecisionsView, { dec: d, checks: [], busy: false, msg: null, retry: {}, onDecide: () => {}, onReady: () => {}, onSendBack: () => {}, ...extra }));
+
+  await leg("hub wiring: To check calls GET and POST decisions, ready and the returned retry request with the server's paths and bodies", async () => {
+    sent = []; answer = (s) => json(s.path.endsWith("/decisions") && s.method === "POST" ? { ok: true, existing: false, decision: {}, all_fair: false, retry: { method: "POST", path: "/v1/runs/s%201/r/retry", headers: {}, body: {}, note: "n", note_carried: false } } : s.method === "GET" ? dec() : { ok: true });
+    await api.getDecisions("s 1", "r");
+    const r = await api.postDecision("s 1", "r", "a1b2c3d4e5f60718", "not_fair", "  keep the old assertion ");
+    await api.postDecision("s 1", "r", "a1b2c3d4e5f60718", "fair");
+    await api.markReady("s 1", "r");
+    await api.sendBack(r.retry);
+    eq(sent.map((x) => [x.method, x.path, x.body, x.ct]), [
+      ["GET", "/v1/runs/s%201/r/decisions", null, null],
+      ["POST", "/v1/runs/s%201/r/decisions", { item: "a1b2c3d4e5f60718", decision: "not_fair", note: "keep the old assertion" }, "application/json"],
+      ["POST", "/v1/runs/s%201/r/decisions", { item: "a1b2c3d4e5f60718", decision: "fair" }, "application/json"],
+      ["POST", "/v1/runs/s%201/r/ready", {}, "application/json"],
+      ["POST", "/v1/runs/s%201/r/retry", {}, "application/json"],
+    ], "calls");
+    sent = [];
+    let refused = "";
+    await api.sendBack({ method: "POST", path: "/v1/start", headers: {}, body: {}, note: "", note_carried: false }).catch((e: Error) => { refused = e.message; });
+    if (!refused || sent.length) throw new Error("a retry request naming another route was sent");
+  });
+  await leg("hub wiring: To check shows who decided and when, a stale decision as stale, the ready button only when every item is fair, and a refusal in the server's words", async () => {
+    const fresh = view(dec());
+    if (!fresh.includes(">It is fair</button>") || !fresh.includes(">Not fair</button>") || !fresh.includes("Not decided yet.")) throw new Error("an undecided item lacks its two buttons");
+    if (fresh.includes(">Mark the pull request ready</button>")) throw new Error("the ready button shows before every item is fair");
+    const fair = view(dec({ items: [item({ decision: "fair", decided_by: "local", decided_at: "2026-12-09T10:00:00Z" })], all_fair: true }));
+    if (!fair.includes("Decided fair by the owner of this Control Plane") || !fair.includes("2026-12-09 10:00 UTC")) throw new Error("who decided and when are not shown");
+    if (!/<button class="btn pri"[^>]*>Mark the pull request ready<\/button>/.test(fair)) throw new Error("no primary ready button when every item is fair");
+    const stale = view(dec({ decisions: [{ id: 1, item_id: "a1b2c3d4e5f60718", item_kind: "k", item_file: null, decision: "fair", note: null, by: "local", at: "2026-12-08T09:00:00Z", receipt_sha256: "e".repeat(64), stale: true }] }));
+    if (!stale.includes("Stale:") || !stale.includes("decide again")) throw new Error("a decision on an earlier receipt is not shown as stale");
+    const nf = view(dec({ items: [item({ decision: "not_fair", decided_by: "local", decided_at: "2026-12-09T10:00:00Z" })] }), { retry: { a1b2c3d4e5f60718: { method: "POST", path: "/v1/runs/s/r/retry", headers: {}, body: {}, note: "", note_carried: false } } });
+    if (!nf.includes("Send back: restore the original test and rerun") || !nf.includes("does not carry a note")) throw new Error("Not fair does not offer Send back, or hides that the note is not carried");
+    if (view(dec({ decidable: false, display_label: "PARTIAL" })).includes(">It is fair</button>")) throw new Error("decide buttons on a run that cannot take decisions");
+    const text = "only a finished run labelled READY FOR REVIEW with a sealed receipt can be marked ready";
+    answer = () => json({ error: text, code: "not_ready_for_review" }, 409);
+    let m = ""; await api.markReady("s", "r").catch((e: Error) => { m = e.message; });
+    eq(m, text, "the refusal message");
+    if (!view(dec(), { msg: { t: m, bad: true } }).includes(text)) throw new Error("the refusal is not on the page");
+    answer = () => json({ error: "the run has no GitHub pull request", code: "no_pull_request" }, 409);
+    m = ""; await api.markReady("s", "r").catch((e: Error) => { m = e.message; });
+    eq(m, "the run has no GitHub pull request", "no pull request refusal");
+  });
+  await leg("hub wiring: the running view's steer box posts { text } to steer and {} to stop-after-step, shows the 2000 cap, and only what the server allows", async () => {
+    sent = []; answer = (s) => json(s.method === "GET" ? { feed: [], can_steer: true, why_not: null, can_stop_after_step: true } : { ok: true, id: "x", rev: 1, status: "received", feed: "" }, s.method === "GET" ? 200 : 202);
+    await api.getSteer("s", "r"); await api.postSteer("s", "r", "keep the API"); await api.stopAfterStep("s", "r");
+    eq(sent.map((x) => [x.method, x.path, x.body, x.ct]), [["GET", "/v1/runs/s/r/steer", null, null], ["POST", "/v1/runs/s/r/steer", { text: "keep the API" }, "application/json"], ["POST", "/v1/runs/s/r/stop-after-step", {}, "application/json"]], "calls");
+    const st = (o: Record<string, unknown>, text = "") => html(createElement(sv.SteerView, { st: { feed: [], can_steer: true, why_not: null, can_stop_after_step: true, ...o }, text, busy: false, msg: null, onText: () => {}, onSend: () => {}, onStopAfterStep: () => {} }));
+    const open = st({}, "abc");
+    if (!open.includes("3 of 2000 characters") || !open.includes(">Stop after this step</button>") || /<button[^>]*disabled[^>]*>Send</.test(open)) throw new Error("the open box lacks the count, Send or Stop after this step");
+    if (!/<button[^>]*disabled=""[^>]*>Send<\/button>/.test(st({}, "x".repeat(2001)))) throw new Error("Send is not disabled over 2000 characters");
+    eq(api.steerLength("\u{1F600}a"), 2, "the cap counts characters as the server does");
+    const pend = st({ can_steer: false, why_not: "direction_pending", can_stop_after_step: false, feed: [{ kind: "direction", id: "x", at: "2026-12-09T10:00:00Z", actor: "local", status: "received", line: "direction received", preview: "keep the API" }] });
+    if (pend.includes("<textarea") || !pend.includes("Direction received.") || !pend.includes("direction received: &quot;keep the API&quot;")) throw new Error("a pending direction does not read direction received");
+    if (pend.includes("Stop after this step</button>")) throw new Error("Stop after this step is drawn when the server says it cannot");
+    const done = st({ can_steer: false, why_not: "run_not_running", can_stop_after_step: false, feed: [{ kind: "direction", id: "x", at: "2026-12-09T10:00:00Z", actor: "local", status: "not_applied", line: "direction not applied: the run ended before a plan or implement session read it" }] });
+    if (!done.includes("direction not applied: the run ended")) throw new Error("not applied is not shown");
+    answer = () => json({ error: "a direction is already waiting for this run; send the next one after the run has read it", code: "direction_pending" }, 409);
+    let m = ""; await api.postSteer("s", "r", "again").catch((e: Error) => { m = e.message; });
+    eq(m, "a direction is already waiting for this run; send the next one after the run has read it", "steer refusal");
+  });
+
+  const { Hono } = await import(join(ROOT, "packages/control-plane/node_modules/hono/dist/index.js"));
+  const { openDb } = await import(join(ROOT, "packages/control-plane/src/db/migrate.ts"));
+  const auth = await import(join(ROOT, "packages/control-plane/src/server/auth.ts"));
+  const { mount: mountStart } = await import(join(ROOT, "packages/control-plane/src/server/routes/start.ts"));
+  const CT = await import(join(ROOT, "packages/control-plane/src/server/routes/contract.ts"));
+  const { db: cdb } = openDb(":memory:");
+  const ch = new Hono(), cspawns: string[][] = [];
+  let dryOut = { exit: 0 as number | null, stdout: "", stderr: "", timedOut: false };
+  const cctx = { app: ch, act: ch, db: cdb, repoDir: ROOT, peerIsLoopback: auth.peerIsLoopback, startBin: "loki",
+    local: (c: { req: { header: (n: string) => string | undefined } }) => auth.peerIsLoopback(c) && auth.isLoopbackHost(c.req.header("host")) && (c.req.header("content-type") ?? "").toLowerCase().startsWith("application/json"),
+    spawnImpl: async (argv: string[], _cwd: string, onExit: () => void) => { cspawns.push(argv); onExit(); return { pid: 4343 }; } };
+  mountStart(cctx);
+  CT.registerContract(cctx, { runDryRun: async () => dryOut });
+  const { mountRepos } = await import(join(ROOT, "packages/control-plane/src/server/repos.ts"));
+  mountRepos(ch, cdb, auth.peerIsLoopback, ROOT, async () => ({ code: 1, stdout: "", stderr: "gh is not called here" }));
+  const toRoute = async (s: Sent) => ch.fetch(new Request(`http://127.0.0.1${s.path}`, { method: s.method, headers: { host: "127.0.0.1", ...(s.ct ? { "content-type": s.ct } : {}) }, body: s.body === null ? undefined : JSON.stringify(s.body) }), { requestIP: () => ({ address: "127.0.0.1" }) });
+  const contractJson = { ok: true, exit: 0, reason: null, acceptance: [{ line: "GET /health returns 200", source: "task" }], merges: { state: "yes", action: "keep", target: "origin/main", line: null }, estimate: { usd_low: 0.12, usd_high: 0.39, minutes: 4, source: "rough_prior" }, cannot: ["It cannot open a pull request: this checkout has no GitHub origin."] };
+  await leg("hub wiring: Show me the contract first sends { input, repo, options } the contract route accepts, and Start with this contract starts that plan", async () => {
+    sent = []; answer = toRoute; dryOut = { exit: 0, stdout: `${JSON.stringify(contractJson)}\n`, stderr: "", timedOut: false };
+    const base = ROOT.replace(/\/+$/, "").split("/").pop()!;
+    const v = await api.previewContract("add a health route", base, { provider: "claude", budget: "5", roles: { plan: "opus" } });
+    eq(sent[0]!.body, { input: "add a health route", repo: base, options: { provider: "claude", budget: "5", roles: { plan: "opus" } } }, "preview body");
+    eq([v.acceptance.length, v.merges?.state, v.estimate?.usd_high, v.cannot.length, v.state], [1, "yes", 0.39, 1, "ready"], "the contract the route kept");
+    const back = await api.getContract(v.id);
+    eq([sent[1]!.method, sent[1]!.path, back.id, back.command, back.state], ["GET", `/v1/contract/${v.id}`, v.id, v.command, "ready"], "read back");
+    sent.splice(1, 1);
+    const started = await api.startContract(v.id);
+    eq([sent[1]!.method, sent[1]!.path, sent[1]!.body, started.pid, started.contract_id], ["POST", `/v1/contract/${v.id}/start`, {}, 4343, v.id], "start call");
+    if (!cspawns.at(-1)!.includes("add a health route")) throw new Error("the started plan is not the previewed one");
+    const card = html(createElement(nwc.ContractCard, { c: v, busy: false, onStart: () => {}, onChange: () => {} }));
+    for (const t of ["GET /health returns 200", "The branch merges into origin/main", "$0.12 to $0.39, about 4 minutes", "It cannot open a pull request", ">Start with this contract</button>", ">Change something</button>"]) if (!card.includes(t)) throw new Error(`the contract card lacks: ${t}`);
+    if (card.replace(/<details[\s\S]*?<\/details>/g, "").includes(v.id)) throw new Error("the contract id shows outside Details");
+  });
+  await leg("hub wiring: a failed contract preview shows the server's plain reason", async () => {
+    sent = []; answer = toRoute; dryOut = { exit: 1, stdout: `${JSON.stringify({ ...contractJson, ok: false, reason: "this folder is not a git repository" })}\n`, stderr: "", timedOut: false };
+    let m = ""; await api.previewContract("add a health route", undefined, {}).catch((e: Error) => { m = e.message; });
+    eq(m, "this folder is not a git repository", "reason");
+    eq(sent[0]!.body, { input: "add a health route" }, "no empty repo or options keys");
+  });
+  await leg("hub wiring: New work's default repository, and the one Hand in work opens on, is a value both the start route and the contract route accept", async () => {
+    const dw = await import(join(ui, "lib/data.ts"));
+    const nwm = await import(join(ui, "components/NewWork.tsx"));
+    const sql = (cdb as unknown as { $client: { query: (q: string) => { run: (...a: unknown[]) => void } } }).$client;
+    sql.query("insert or ignore into local_repos (source_id, realpath, name, discovered_at) values (?, ?, ?, ?)").run("0123456789abcdef", ROOT, "api", "2026-12-09T00:00:00Z");
+    sent = []; answer = toRoute; dryOut = { exit: 0, stdout: `${JSON.stringify(contractJson)}\n`, stderr: "", timedOut: false };
+    const choices = dw.startChoices(await api.getRepos(), ["acme/api", "o/r"]);
+    const base = ROOT.replace(/\/+$/, "").split("/").pop()!;
+    eq(choices, [{ value: base, label: base }, { value: "api", label: "acme/api" }], "accepted values, origin names as labels, o/r (no checkout) left out");
+    const picks = [nwm.initialRepo(choices, null), nwm.initialRepo(choices, "acme/api"), nwm.initialRepo(choices, "o/r")];
+    eq(picks, [{ value: base, missing: null }, { value: "api", missing: null }, { value: base, missing: "o/r" }], "default, Hand in work on acme/api, Hand in work on a repository with no checkout");
+    for (const p of picks) {
+      const st = await toRoute({ method: "POST", path: "/v1/start", body: { target: "add a health route", repo: p.value }, ct: "application/json" });
+      if (st.status !== 200) throw new Error(`start refused ${p.value}: ${st.status} ${await st.text()}`);
+      await api.previewContract("add a health route", p.value, {});
+    }
+    const bad = await toRoute({ method: "POST", path: "/v1/start", body: { target: "add a health route", repo: "acme/api" }, ct: "application/json" });
+    eq(bad.status, 400, "an origin name is refused, which is why it is never sent");
+  });
+  await leg("hub wiring: Runners reads the registry's fields and Forget is a DELETE with a JSON content type, drawn only on a gone reported runner for the owner", async () => {
+    sent = []; answer = () => json({ ok: true, forgotten: "rn_abcdefghijklmnop" });
+    await api.forgetRunner("rn_abcdefghijklmnop");
+    eq(sent.map((x) => [x.method, x.path, x.ct]), [["DELETE", "/v1/runners/rn_abcdefghijklmnop", "application/json"]], "forget call");
+    const rn = (o: Record<string, unknown>) => ({ id: "rn_abcdefghijklmnop", name: "laptop", kind: "cli", version: "11.211.2", running: 0, capacity: null, holding: null, last_heard_at: "2026-12-09T10:00:00Z", state: "live", version_behind: false, identity: "reported", source: null, ...o });
+    const rows = [rn({}), rn({ id: "rn_qqqqqqqqqqqqqqqq.queue", name: "pool", kind: "queue", running: 1, capacity: 4, holding: 1, version: "11.210.0", version_behind: true, state: "quiet" }), rn({ id: "rn_gggggggggggggggg", name: "old-ci", kind: "ci", state: "gone" }), rn({ id: "source:0123456789abcdef", name: "unnamed runner (older Loki)", kind: "unknown", identity: "none", state: "gone", version: null })];
+    const d = { rows, thresholds: { live_s: 180, gone_s: 86400 }, err: null, missing: false, fleet: null };
+    const page = html(createElement(rv.RunnersView, { d, origin: null, owner: true }));
+    for (const t of ["a person&#x27;s CLI", "queue worker", "behind the newest", "1 run, 1 of 4 slots held", ">live<", ">quiet<", ">gone<", "Live: heard in the last 3 minutes"]) if (!page.includes(t)) throw new Error(`the runners page lacks: ${t}`);
+    eq((page.match(/>Forget<\/button>/g) ?? []).length, 1, "Forget only on the one gone reported runner");
+    eq((html(createElement(rv.RunnersView, { d, origin: null, owner: false })).match(/>Forget<\/button>/g) ?? []).length, 0, "no Forget for a non-owner");
+    answer = () => json({ error: "this runner is live (last heard 2026-12-09T10:00:00Z); only a gone runner can be forgotten", code: "runner_not_gone", state: "live" }, 409);
+    let m = ""; await api.forgetRunner("rn_abcdefghijklmnop").catch((e: Error) => { m = e.message; });
+    if (!m.startsWith("this runner is live")) throw new Error(`refusal: ${m}`);
+    answer = () => json({ error: "runner not found", code: "runner_not_found" }, 404);
+    m = ""; await api.forgetRunner("rn_abcdefghijklmnop").catch((e: Error) => { m = e.message; });
+    eq(m, "runner not found", "a coded 404 reads the server's sentence");
+  });
+  // ---- Repository page: Open issues card (RepoIssues.tsx, lib/issues.ts) against GET /v1/repos/issues and POST /v1/repos/start-issues ----
+  // Planted defects (Builder 4, 2026-12-10; each applied alone to a committed tree, run with a throwaway HOME, restored with git checkout):
+  //   I1 lib/issues.ts startBody always sends checkout (null with managed): the "sends exactly the route's fields" leg turns red.
+  //   I2 lib/issues.ts issueBlock ignores covered_by_pr: the "disabled rows say why" leg turns red.
+  //   I3 lib/issues.ts startBar total ignores the count (cap only): the "selection bar maths" leg turns red.
+  //   I4 api.ts startIssues throws on every 409: the "each result state" leg turns red.
+  //   N3 (NOCAP, 2026-12-10, after commit 5736beda4) lib/issues.ts startBar requires a cap again ("Set a cost cap per run in USD." when empty):
+  //   the "selection bar maths" and "sends exactly the route's fields" legs turn red; N4 startBody returns null without a cap: only the "sends
+  //   exactly the route's fields" leg turns red.
+  // Fixer legs (2026-12-10, review findings on 0b351cd34; each written first and seen red on that commit with a throwaway HOME):
+  //   U1 "repo change": the card was not keyed by repository, so a start in flight filled the next repository's page with the old one's issues.
+  //   U2 "list state": no starting mark, no can_start, no truncated note, Select all past 20, the start bar live under a failed list.
+  //   U3 "folders and cost": folder choices from every run's source id ("Folder 3fa9c2d1"), a per-run promise the engine did not keep, How many at
+  //   once shown for one issue and above the count.
+  //   U4 "plain answers": raw run ids and UTC times in results, "Nothing was started." when every issue was only covered, the browser's
+  //   "Failed to fetch" on a lost start.
+  {
+    const ri = await import(join(ui, "components/RepoIssues.tsx"));
+    const rp = await import(join(ui, "components/Repo.tsx"));
+    const li = await import(join(ui, "lib/issues.ts"));
+    const { checkMany } = await import(join(ROOT, "packages/control-plane/src/server/spawn.ts"));
+    const NOW = Date.parse("2026-12-10T12:00:00Z");
+    const iss = (n: number, o: Record<string, unknown> = {}) => ({ number: n, title: `Issue ${n}`, url: `https://github.com/acme/api/issues/${n}`, labels: [], updated_at: "2026-12-08T12:00:00Z", covered_by_pr: false, live: false, starting: false, leased_by: null, last_run: null, ...o });
+    const data = { repo: "acme/api", key: "github.com/acme/api", prs_checked: true, truncated: false, can_start: true, cannot_start_why: null, checkouts: [] as unknown[], issues: [
+      iss(11, { title: "Login fails on Safari", labels: ["bug", "p1"], updated_at: "2026-12-10T09:00:00Z" }), iss(12, { title: "Add CSV export", labels: ["feature"] }),
+      iss(13, { covered_by_pr: true, title: "Fix typo in README" }), iss(14, { live: true, leased_by: { run_id: "e10-run14", host_id: "h1", expires_at: "2026-12-10T12:10:00Z" }, title: "Slow search" }),
+      iss(15, { title: "Dark mode", updated_at: null, last_run: "e10-old15" })] };
+    const form = (o: Record<string, unknown> = {}) => ({ selected: [], cap: "", parallel: 3, where: "managed", checkout: null, ...o });
+    const noop = () => {};
+    const props = (o: Record<string, unknown> = {}) => ({ repo: "acme/api", st: { data, err: null, loading: false }, form: form(), busy: false, outcome: null, now: NOW, onToggle: noop, onAll: noop, onClear: noop, onForm: noop, onStart: noop, onRefresh: noop, ...o });
+    const view = (o: Record<string, unknown> = {}) => html(createElement(ri.IssuesView, props(o)));
+    const page = (issues: unknown) => html(createElement(rp.RepoView, { name: "acme/api", d: { work: [], workErr: null, workMissing: false, know: null, knowErr: null }, onShowWork: noop, issues }));
+    const ok = (c: unknown, w: string) => { if (!c) throw new Error(w); };
+    const startBtnOff = (h: string, label: string) => new RegExp(`<button class="btn pri"[^>]*disabled=""[^>]*>${label}</button>`).test(h);
+
+    await leg("repo issues: the repository page lists open issues with a check box, labels and when each changed; covered and leased rows are disabled and say why", () => {
+      const h = page(createElement(ri.IssuesView, props()));
+      for (const t of [">Open issues</h3>", "#11 Login fails on Safari", "<span class=\"lbl\">bug</span>", "<span class=\"lbl\">p1</span>", ">3h ago</time>", ">2d ago</time>", "Loki has run on it before", "Another run is working on it now", "An open Loki pull request already covers it", ">Select all</button>", ">Clear</button>"])
+        if (!h.includes(t)) throw new Error(`the page lacks: ${t}`);
+      for (const raw of ["e10-run14", "e10-old15", "2026-12-10T12:10:00Z"]) if (h.includes(raw)) throw new Error(`a raw id or time is shown: ${raw}`);
+      eq((h.match(/type="checkbox"/g) ?? []).length, 5, "one check box per issue");
+      eq([...h.matchAll(/<input type="checkbox" id="iss-(\d+)"[^>]*disabled=""/g)].map((m) => m[1]), ["13", "14"], "covered and leased rows are disabled");
+      if (!h.includes('aria-describedby="iss-13-why"') || !h.includes('id="iss-13-why"')) throw new Error("a disabled row's reason is not tied to its check box");
+      eq(li.selectable(data.issues), [11, 12, 15], "select all picks only the rows that can start");
+      eq(li.keepSelected([11, 13, 99, 15], data.issues), [11, 15], "a refresh drops rows that are gone or can no longer start");
+      if (h.includes("Where to run")) throw new Error("the start bar shows with nothing selected");
+    });
+    await leg("repo issues: empty, loading and error read in plain words; unread pull requests turn Start off", () => {
+      if (!view({ st: { data: null, err: null, loading: true } }).includes("Loading the open issues from GitHub")) throw new Error("loading");
+      if (!view({ st: { data: { ...data, issues: [] }, err: null, loading: false } }).includes("acme/api has no open issues on GitHub.")) throw new Error("empty");
+      const plain = "Loki needs the GitHub CLI (gh) to list issues. Install it, then run gh auth login.";
+      if (!view({ st: { data: null, err: plain, loading: false } }).includes(plain)) throw new Error("the server's plain gh sentence is not shown");
+      const unread = view({ st: { data: { ...data, prs_checked: false }, err: null, loading: false }, form: form({ selected: [11], cap: "5" }) });
+      if (!unread.includes("could not read the open pull requests of acme/api") || !startBtnOff(unread, "Start 1 run")) throw new Error("unread pull requests do not turn Start off");
+    });
+    await leg("repo issues: the selection bar maths and the reason Start is off", () => {
+      const b = (o: Record<string, unknown>, prs = true) => li.startBar(form(o), prs);
+      const three = b({ selected: [11, 12, 15], cap: "5.50" });
+      eq([three.count, three.cap, three.total, three.canStart, three.why], [3, 5.5, 16.5, true, null], "three at 5.50");
+      eq(b({ selected: [11], cap: "$2" }).total, 2, "one at $2");
+      eq(b({ selected: [], cap: "5" }).why, "Select at least one issue.", "nothing selected");
+      const nc = b({ selected: [11, 12], cap: "" });
+      eq([nc.canStart, nc.why, nc.cap, nc.total], [true, null, null, null], "no cap: Start is on (NOCAP: the cap is optional)");
+      for (const bad of ["0", "abc", "5.555", "-1"]) if (b({ selected: [11], cap: bad }).canStart) throw new Error(`cap ${bad} was accepted`);
+      eq(b({ selected: Array.from({ length: 21 }, (_, k) => k + 1), cap: "5" }).why, "Select 20 issues or fewer; this is the most Loki starts at once.", "over 20");
+      eq(b({ selected: Array.from({ length: 20 }, (_, k) => k + 1), cap: "5" }).canStart, true, "20 is allowed");
+      eq(b({ selected: [11], cap: "5", where: "checkout", checkout: null }).why, "Choose the folder to run in.", "checkout with no folder");
+      if (b({ selected: [11], cap: "5" }, false).canStart) throw new Error("Start is on while pull requests are unread");
+      const h = view({ form: form({ selected: [11, 12, 15], cap: "5" }) });
+      for (const t of ["Where to run", "In Loki&#x27;s own copy of the repository on this machine", "Cost cap per run (USD, optional). Leave empty and each run continues until it is done.", "How many at once", ">Start 3 runs</button>"])
+        if (!h.includes(t)) throw new Error(`the bar lacks: ${t}`);
+      eq([...h.matchAll(/<option value="(\d)"/g)].map((m) => m[1]), ["1", "2", "3"], "1 to 3 at once for 3 issues");
+      if (/disabled=""[^>]*>Start 3 runs/.test(h)) throw new Error("Start is disabled with a cap and three selected");
+      const nocap = view({ form: form({ selected: [11, 12, 15] }) });
+      if (/disabled=""[^>]*>Start 3 runs/.test(nocap) || nocap.includes("iss-why")) throw new Error("NOCAP: Start is disabled or gives a reason with no cap typed");
+      if (!nocap.includes("3 runs, no cost cap: each run continues until it is done.")) throw new Error("NOCAP: the cost line does not say there is no cost cap");
+      const badcap = view({ form: form({ selected: [11, 12, 15], cap: "abc" }) });
+      if (badcap.includes("no cost cap") || !badcap.includes("the cost cap is not a USD amount") || !/disabled=""[^>]*>Start 3 runs/.test(badcap)) throw new Error("NOCAP: an invalid cap reads as no cap, or Start is on");
+      if (!view({ form: form({ selected: [11], cap: "5" }) }).includes("<span class=\"hint\">No folder on this machine has run Loki")) throw new Error("the folder choice with no folder does not say why");
+    });
+    await leg("repo issues: Start sends exactly the route's fields, checkout only with a chosen folder, and the server's own check accepts it", async () => {
+      const m = li.startBody("acme/api", form({ selected: [11, 15], cap: "5", parallel: 2 }));
+      eq(m, { repo: "acme/api", numbers: [11, 15], where: "managed", per_run_usd: 5, parallel: 2 }, "managed body");
+      const c = li.startBody("acme/api", form({ selected: [12], cap: "2.50", where: "checkout", checkout: "0123456789abcdef" }));
+      eq(c, { repo: "acme/api", numbers: [12], where: "checkout", per_run_usd: 2.5, parallel: 1, checkout: "0123456789abcdef" }, "checkout body (one issue runs one at once)");
+      const nb = li.startBody("acme/api", form({ selected: [11, 12] }));
+      eq(nb, { repo: "acme/api", numbers: [11, 12], where: "managed", parallel: 2 }, "NOCAP: no cap typed sends no per_run_usd");
+      const nr = checkMany(nb); if (!nr.ok || nr.b.per_run_usd !== null) throw new Error(`NOCAP: the server does not take the UI's capless body as no cap: ${JSON.stringify(nr)}`);
+      eq(li.startBody("acme/api", form({ selected: [11], cap: "abc" })), null, "no body with an invalid cap");
+      eq(li.startBody("acme/api", form({ selected: [11, 12], cap: "5" }), true, "The issue list did not load"), null, "no body while the list blocks it");
+      for (const x of [m, c]) { const r = checkMany(x); if (!r.ok) throw new Error(`the server refuses the UI's body: ${r.error}`); }
+      sent = []; answer = (s) => json(s.method === "GET" ? data : { ok: true, pid: 4242, command: "start acme/api#11 acme/api#15 --parallel 2 --max-cost 10", batch: "hub-1", issues: [{ number: 11, status: "started", reason: null, code: null }, { number: 15, status: "started", reason: null, code: null }] });
+      await api.getRepoIssues("Acme/API");
+      await api.startIssues(m);
+      eq(sent.map((x) => [x.method, x.path, x.body, x.ct]), [["GET", "/v1/repos/issues?repo=Acme%2FAPI", null, null], ["POST", "/v1/repos/start-issues", m, "application/json"]], "calls");
+    });
+    await leg("repo issues: each result state reads in plain words: started, skipped with its reason, refused with its reason, nothing started, and a refusal", async () => {
+      const mixed = [{ number: 11, status: "started", reason: null, code: null }, { number: 13, status: "skipped", reason: "an open Loki pull request already covers this issue", code: "covered_by_pr" }, { number: 14, status: "refused", reason: "run e10-run14 holds this issue (until 2026-12-10T12:10:00Z)", code: "leased", run_id: "e10-run14", until: "2026-12-10T12:10:00Z" }];
+      answer = () => json({ ok: true, pid: 1, command: "x", batch: null, issues: mixed });
+      const ok = await api.startIssues({ repo: "acme/api", numbers: [11, 13, 14], where: "managed", per_run_usd: 5, parallel: 3 });
+      eq([ok.ok, ok.issues.length], [true, 3], "200 answer");
+      const h = view({ outcome: { ok: true, text: li.outcomeText(true, mixed), issues: mixed } });
+      for (const t of ["Started 1 run. They show under All work as they begin.", "<b>#11</b> Started", "<b>#13</b> Skipped: an open Loki pull request already covers it", "<b>#14</b> Refused: another run is working on this issue now"])
+        if (!h.includes(t)) throw new Error(`the result lacks: ${t}`);
+      answer = () => json({ ok: false, error: "nothing was started", issues: [mixed[1], mixed[2]] }, 409);
+      const none = await api.startIssues({ repo: "acme/api", numbers: [13, 14], where: "managed", per_run_usd: 5, parallel: 3 });
+      eq([none.ok, none.issues.map((a: { status: string }) => a.status)], [false, ["skipped", "refused"]], "a 409 with issues is an answer, not a throw");
+      eq(li.outcomeText(false, none.issues, (none as { error: string }).error), "Nothing was started.", "nothing started");
+      const u2 = (n: number) => `$${n.toFixed(2)}`;
+      eq([li.outcomeText(true, mixed, undefined, li.capWords(undefined, 3, u2)), li.outcomeText(true, mixed, undefined, li.capWords(5, 1, u2)), li.capWords(5.55, 3, u2)],
+        ["Started 1 run, no cost cap. They show under All work as they begin.", "Started 1 run, cost cap $5.00. They show under All work as they begin.", "one shared cost cap of $16.65"], "NOCAP: the answer says no cost cap, one run's cap, or the shared total (as the cost line does)");
+      answer = () => json({ error: "per_run_usd must be a positive USD amount per run such as 5 or 5.50, or left empty for no cost cap" }, 400);
+      let m = ""; await api.startIssues({ repo: "acme/api", numbers: [11], where: "managed", per_run_usd: 0, parallel: 3 }).catch((e: Error) => { m = e.message; });
+      eq(m, "per_run_usd must be a positive USD amount per run such as 5 or 5.50, or left empty for no cost cap", "a 400 throws the server's sentence");
+      answer = () => json({ error: "a run is already starting" }, 409);
+      m = ""; await api.startIssues({ repo: "acme/api", numbers: [11], where: "managed", per_run_usd: 5, parallel: 3 }).catch((e: Error) => { m = e.message; });
+      eq(m, "a run is already starting", "a 409 without issues throws");
+      eq(li.answerText({ number: 1, status: "skipped", reason: null, code: "covered_by_pr" }), "Skipped: an open Loki pull request already covers it", "a reason from the code when none is sent");
+    });
+    await leg("repo issues U1 (repo change): the card is keyed by its repository, so another repository's page is a new card", () => {
+      const a = rp.issuesCard?.("acme/api"), b = rp.issuesCard?.("acme/web");
+      eq([a?.key, b?.key, a?.props?.repo, rp.issuesCard?.("") ?? null], ["acme/api", "acme/web", "acme/api", null], "issuesCard keys");
+    });
+    await leg("repo issues U2 (list state): starting now, a repository this machine cannot start, a cut list, Select the first 20, and no start bar under a failed list", () => {
+      const st = view({ st: { data: { ...data, issues: [iss(21, { starting: true }), iss(22)] }, err: null, loading: false } });
+      ok(st.includes("Starting now from this Hub") && /<input type="checkbox" id="iss-21"[^>]*disabled=""/.test(st), "an issue starting from this Hub is disabled with its reason");
+      const why = "Loki has not run on acme/api on this machine yet, so it has no copy to start from. Run loki start once in a clone of it, then come back.";
+      const no = view({ st: { data: { ...data, can_start: false, cannot_start_why: why }, err: null, loading: false }, form: form({ selected: [11], cap: "5" }) });
+      ok(no.includes(why) && startBtnOff(no, "Start 1 run") && (no.match(/type="checkbox"[^>]*disabled=""/g) ?? []).length === 5, "can_start false: reason shown, every box and Start off");
+      const many = { ...data, truncated: true, issues: Array.from({ length: 30 }, (_, k) => iss(100 + k)) };
+      const cut = view({ st: { data: many, err: null, loading: false } });
+      ok(cut.includes("Showing the 30 newest open issues.") && cut.includes(">Select the first 20</button>"), "a cut list says so and Select all takes 20");
+      eq(li.selectFirst(many.issues).length, 20, "selectFirst takes 20");
+      const failed = view({ st: { data: null, err: "GitHub took too long to answer. Try again in a moment.", loading: false }, form: form({ selected: [11, 12], cap: "5" }) });
+      ok(!failed.includes("Where to run") && !failed.includes("Start 2 runs"), "a failed list still draws the start bar");
+      eq(ri.listBlock({ data: null, err: "x", loading: false }), "The issue list did not load, so Loki cannot tell which issues are free. Refresh first.", "the list's own reason");
+    });
+    await leg("repo issues U3 (folders and cost): folders by name from the server, a shared total for several runs, How many at once only for two or more, never above the count", () => {
+      const co = { ...data, checkouts: [{ id: "0123456789abcdef", name: "api-main", last_seen: "2026-12-10T10:00:00Z" }] };
+      const h = view({ st: { data: co, err: null, loading: false }, form: form({ selected: [11, 12], cap: "5", where: "checkout", checkout: "0123456789abcdef" }) });
+      ok(h.includes(">api-main, Loki last ran there 2h ago</option>") && h.includes("each run works in its own copy of it") && !h.includes("Folder 0123"), `folder choice ${h.slice(h.indexOf("Where to run"), h.indexOf("Where to run") + 600)}`);
+      ok(h.includes("2 runs share one cost cap of $10.00 ($5.00 times 2). Loki stops them when together they reach it, so one run may use more than $5.00."), "the cost line promises the shared total only");
+      ok(!h.includes("at most $5.00 each"), "a per-run promise the engine does not keep");
+      eq([...h.matchAll(/<option value="(\d)"/g)].map((m) => m[1]), ["1", "2"], "at once: 1 or 2 for two issues");
+      const one = view({ form: form({ selected: [11], cap: "5" }) });
+      ok(!one.includes("How many at once") && one.includes("1 run, stopped when it reaches $5.00."), "one issue: no at-once field, its own cap");
+      eq(li.parallelFor({ parallel: 3, selected: [1, 2] }), 2, "parallel never above the count");
+    });
+    await leg("repo issues U4 (plain answers): all covered says nothing new to start; a lost start or list says the service could not be reached and runs may have started", async () => {
+      eq(li.outcomeText(false, [{ number: 13, status: "skipped", reason: "x", code: "covered_by_pr" }], "nothing was started"), "Nothing new to start: open Loki pull requests already cover these issues.", "all covered");
+      answer = () => { throw new TypeError("Failed to fetch"); };
+      let m = ""; await api.startIssues({ repo: "acme/api", numbers: [11], where: "managed", per_run_usd: 5, parallel: 1 }).catch((e: Error) => { m = e.message; });
+      eq(m, "Could not reach the Loki service. Check that it is running (loki dashboard). Runs may have started: refresh to see.", "a lost start");
+      m = ""; await api.getRepoIssues("acme/api").catch((e: Error) => { m = e.message; });
+      eq(m, "Could not reach the Loki service. Check that it is running (loki dashboard). Then refresh.", "a lost list");
+    });
+  }
+  globalThis.fetch = realFetch;
+}
+
+// ---- HUB work page (model level; the work route's legs are in control-hub.ts) ----
+const hubRouter = await import(join(ui, "lib/hubRouter.ts"));
+const must = (c: unknown, w: string) => { if (!c) throw new Error(w); };
+await leg("HUB work page: #work/<id> parses and round-trips; #run keeps working", () => {
+  eq(hubRouter.parse("#work/chg-1").work, { id: "chg-1", section: "overview" }, "work route");
+  eq(hubRouter.parse("#work/chg-1/open").work.section, "open", "work section");
+  eq(hubRouter.parse(hubRouter.href.work("a b/c", "cost")).work, { id: "a b/c", section: "cost" }, "round trip");
+  eq(hubRouter.parse("#run/s/r").run, { source: "s", run: "r", section: "overview" }, "pinned run page unchanged");
+  eq(model.workHref({ change_id: "c 1", latest: { source_id: "s", run_id: "r" } }), "#work/c%201", "a row with a change id opens the work page");
+  eq(model.workHref({ latest: { source_id: "s", run_id: "r" } }), "#run/s/r", "an older server's row opens the run page");
+});
+await leg("HUB canDo: a control that cannot succeed is disabled with a plain reason; no caps draws everything as before", () => {
+  const on = { act: true, queue: false, repo_local: true };
+  eq(model.canDo("fix", null).ok, true, "no caps");
+  eq(model.canDo("fix", on, { running: true }).ok, false, "running");
+  must(/Cannot do this because this Hub/.test(model.canDo("stop", { ...on, act: false }).why), "no act routes says why");
+  eq(model.canDo("fix", { ...on, repo_local: false }, { issue: true }).ok, true, "an issue retries in Loki's own copy without the folder");
+  eq(model.canDo("again", { ...on, repo_local: false }, { issue: false }).ok, false, "a brief needs its folder");
+  eq([model.canDo("stop", { ...on, repo_local: false }).ok, model.canDo("publish", { ...on, repo_local: false }).ok], [false, false], "stop and publish need the folder");
+  eq([model.canDo("start", { act: false, queue: true, repo_local: null }).ok, model.canDo("start", { act: false, queue: false, repo_local: null }).ok], [true, false], "start: act or queue");
+});
+await leg("HUB item groups: Loki can fix, Needs your decision (review question included), Notes; class first, kind as fallback", () => {
+  const g = model.itemGroups([
+    { kind: "review open", plain: "a" }, { kind: "check not run", plain: "b" }, { kind: "weakened test", plain: "c" }, { kind: "review question", plain: "d", class: "work" },
+    { kind: "x", class: "disclosure", plain: "e" }, { kind: "config in commit", class: "decision", plain: "f" }, { kind: "app boot", class: "proof", plain: "g" },
+  ]);
+  eq([g.fix.map((i: any) => i.plain), g.decide.map((i: any) => i.plain), g.notes.map((i: any) => i.plain)], [["a", "b", "g"], ["c", "d", "f"], ["e"]], "groups");
+});
+await leg("HUB fix note follows the real pull request state", () => {
+  const b = { can: true, whyNot: null, prUrl: "https://github.com/o/r/pull/1", prDraft: true, prState: "open", issue: true, n: 2 };
+  must(model.fixNote(b).startsWith("This continues the draft pull request with these 2 items"), "draft open continues");
+  must(/starts fresh from the issue, because the pull request is merged/.test(model.fixNote({ ...b, prState: "merged" })), "merged starts fresh");
+  must(/there is no draft pull request/.test(model.fixNote({ ...b, prUrl: null })), "no pull request starts fresh");
+  eq(model.fixNote({ ...b, can: false, whyNot: "Cannot do this because x." }), "Cannot do this because x.", "cannot start says why");
+});
+await leg("HUB start view: only a run that began reads as running; a refusal or an early exit never reads as started", () => {
+  eq(model.startView({ state: "starting" }).phase, "starting", "starting");
+  eq(model.startView({ state: "running", run_id: "r2", source_id: "s" }).run, { source_id: "s", run_id: "r2" }, "running names the run");
+  eq(model.startView({ state: "refused", reason: "issue is leased" }), { phase: "refused", text: "issue is leased", run: null }, "refused");
+  eq(model.startView({ state: "exited", run_id: null, tail: ["", "no such issue"] }).text, "The start ended before a run began: no such issue", "exited before a run");
+  eq(model.startView(null, "The CLI said no.").phase, "refused", "a thrown 409 is a refusal");
+});
+await leg("HUB continued attempt: the intake's continued_from.continues replaces an empty 0 of Y", () => {
+  const evs = [{ type: "stage.completed", stage: "intake", data: { continued_from: { pr_url: "u", continues: { run_id: "r-1", lines_met: 3, lines_total: 5, findings: 2, fix_run: null } } } }];
+  eq(model.continuesLine(model.continuesOf(evs)), "Continues attempt r-1: 2 findings to fix; 3 of 5 lines were met there and are checked again at the end.", "line");
+  eq(model.continuesOf([{ type: "stage.completed", stage: "intake", data: { continued_from: { pr_url: "u" } } }]), null, "an older continue carries none");
+  eq(model.continuesOf([{ type: "stage.completed", stage: "intake", data: { continued_from: { continues: { run_id: "r", lines_met: "3" } } } }]), null, "a malformed one is ignored");
+});
+await leg("HUB work cost and earlier attempts; the older-server list buckets by the latest attempt", () => {
+  const w = { attempts: 2, cost_usd_total: 3.5, latest: { source_id: "s", run_id: "r2", cost_usd: 1 }, runs: [{ source_id: "s", run_id: "r2" }, { source_id: "s", run_id: "r1" }] };
+  eq(model.workCostLine(w), "$3.50 across 2 attempts; the latest attempt $1.00.", "cost line");
+  eq(model.earlierAttempts(w).map((r: any) => r.run_id), ["r1"], "earlier attempts");
+  const old = row({ run_id: "r1", issue_ref: "o/r#1", verdict: "FAILED", started_at: "2026-11-24T09:00:00Z" }), cur = row({ run_id: "r2", issue_ref: "o/r#1", status: "running", started_at: "2026-11-24T10:00:00Z" });
+  const m = model.bucketByLatest([cur, old], (r: any) => model.bucket(r, none, none));
+  eq([m.get("s/r1"), m.get("s/r2")], ["running", "running"], "the earlier attempt follows the latest");
+});
+
+// loki answer on a PARTIAL run's review question: --accept writes the Hub's own "It is fair" row (run_decisions, the item id holdItemId gives) into an
+// existing Hub database once, and never creates one; --accept needs the run id and never mixes with another answer. Plant: recordFair skips the
+// idempotency read (the second call writes a second row).
+await leg("loki answer --accept writes the Hub's fair decision once, only into an existing Hub database that holds the finished run", async () => {
+  const { mkdtempSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const ba = await import(join(ROOT, "loki-ts/src/features/blocked_answer.ts"));
+  const { holdItemId } = await import(join(ROOT, "loki-ts/src/engine10/hold_labels.ts"));
+  const { holdItemId: hubId } = await import(join(ROOT, "packages/control-plane/src/server/runs.ts"));
+  const { openDb } = await import(join(ROOT, "packages/control-plane/src/db/migrate.ts"));
+  const dir = mkdtempSync(join(tmpdir(), "ans-")), dbPath = join(dir, "control.db"), raw = "reviewer finding still open: QUESTION: does the issue ask for rounding?";
+  eq(hubId(raw), holdItemId(raw), "one item id for the Hub and the CLI");
+  const rv = { runId: "e10-20261210T000000Z-rq01", runDir: dir, receipt: "f".repeat(64), items: [{ id: holdItemId(raw), kind: "review question", file: null, raw, what: "w" }] };
+  const none = await ba.recordFair(join(dir, "absent.db"), ROOT, rv); eq([typeof none, existsSync(join(dir, "absent.db"))], ["string", false], "no database is created");
+  const { sqlite } = openDb(dbPath); sqlite.query("insert into runs (source_id, run_id, ended_at, partial_usd, measured_sessions, total_sessions, input_tokens, output_tokens, last_seq, tampered) values (?, ?, ?, 0, 0, 0, 0, 0, 0, 0)").run("src1", rv.runId, "2026-12-10T00:01:00Z"); sqlite.close();
+  const a = await ba.recordFair(dbPath, ROOT, rv), b = await ba.recordFair(dbPath, ROOT, rv);
+  const { Database } = await import("bun:sqlite"); const db = new Database(dbPath), rows = db.query("select source_id, item_id, decision, actor, receipt_sha256 from run_decisions").all(); db.close();
+  eq([a, b, rows], [{ written: 1, existing: 0 }, { written: 0, existing: 1 }, [{ source_id: "src1", item_id: holdItemId(raw), decision: "fair", actor: "local", receipt_sha256: "f".repeat(64) }]], "one fair row");
+  const errs: string[] = [], d = { repoDir: dir, env: {}, answerDir: dir, resume: async () => { throw new Error("resumed"); }, out: () => {}, err: (l: string) => errs.push(l) };
+  eq([await ba.runAnswer(["--accept"], d), await ba.runAnswer([rv.runId, "--accept", "--decide"], d)], [2, 2], "usage");
+  eq([errs[0]?.includes("--accept needs the run id"), errs[1]?.includes("--accept")], [true, true], `messages: ${JSON.stringify(errs)}`);
+await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help, why} from the display label, absent when there is none", async () => {
+  const { holdingItems } = await import(join(ROOT, "packages/control-plane/src/server/runs.ts"));
+  const a = { next: "Rename the field and rerun the check.", can_another_run_help: false, why: "the issue names the field" };
+  const items = holdingItems([{ kind: "work", plain: "p", raw: "r1", holds: "yes" }], [{ kind: "work", class: "work", what: "w", file: "f.ts", todo: a.next, raw: "r1", advice: a }, { kind: "work", class: "work", what: "w2", file: null, todo: "t", raw: "r2" }]);
+  eq(items.map((i: any) => i.advice ?? null), [a, null], "advice carried by raw line");
+});
+// Hub gaps after 11.215.0 (gap-hub): the READY FOR REVIEW decisions list in the three groups, Start wired to canDo with the queue's words, the model's
+// advice per item, the header's one status sentence, and the continued attempt line read from the run detail when the intake event is not on screen.
+{
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
+  const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const ci = await import(join(ui, "components/CheckItems.tsx"));
+  const ri = await import(join(ui, "components/RepoIssues.tsx"));
+  const li = await import(join(ui, "lib/issues.ts"));
+  const nwc = await import(join(ui, "components/NewWork.tsx"));
+  const { continuedFrom } = await import(join(ROOT, "packages/control-plane/src/server/runs.ts"));
+  const text = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const finding = (o: Record<string, unknown> = {}) => ({ id: "f1", kind: "reviewer finding", class: "work", plain: "x", file: null, raw: "reviewer finding still open after the fix: DEFECT: the total is off by one.", holds: true, diff: null, ...o });
+  const question = (o: Record<string, unknown> = {}) => ({ id: "q1", kind: "weakened or changed tests", plain: "An existing test was changed.", file: "src/x.test.ts", raw: "weakened test: src/x.test.ts", holds: true, diff: null, ...o });
+  const note = (o: Record<string, unknown> = {}) => ({ id: "n1", kind: "disclosure", class: "disclosure", plain: "A note.", file: null, raw: "disclosure: a note", holds: true, diff: null, ...o });
+
+  await leg("GAP advice: read defensively; only a literal false withholds the fix; the next step replaces the fixed sentence", () => {
+    eq(model.adviceOf({ advice: { next: " Run the migration first. ", can_another_run_help: false, why: "it needs a secret." } }), { next: "Run the migration first.", canHelp: false, why: "it needs a secret." }, "full advice");
+    eq([model.adviceOf({}), model.adviceOf({ advice: "x" }), model.adviceOf({ advice: [] }), model.adviceOf({ advice: { next: 3, can_another_run_help: "no" } })], [null, null, null, null], "malformed advice is none");
+    eq([model.noRunHelps({ advice: { can_another_run_help: false } }), model.noRunHelps({ advice: { can_another_run_help: "false" } }), model.noRunHelps({})], [true, false, false], "only false withholds");
+    eq(model.noRunLine({ advice: { can_another_run_help: false, why: "the API key is missing." } }), "Another run cannot fix this: the API key is missing. It needs your decision.", "the line says why");
+    eq(model.noRunLine({ advice: { can_another_run_help: false } }), "Another run cannot fix this. It needs your decision.", "no reason given");
+    eq(model.fixableItems([finding(), finding({ id: "f2", advice: { can_another_run_help: false } }), question()]).map((i: { id: string }) => i.id), ["f1"], "fixable items");
+    eq(ci.nextStep(finding({ advice: { next: "Recount the rows." } })), "Recount the rows.", "advice next");
+    if (!ci.nextStep(finding()).startsWith("The reviewer says")) throw new Error("no advice must fall back to the fixed sentence");
+  });
+  await leg("GAP status sentence: from the advised groups, never counting notes; Ready to merge only with an open, mergeable pull request on VERIFIED or READY FOR REVIEW", () => {
+    const s = (items: unknown[], o: Record<string, unknown> = {}) => model.statusSentence({ items, running: false, loaded: true, label: "READY FOR REVIEW", mergeable: true, ...o });
+    eq(s([]), "Ready to merge", "nothing open");
+    eq(s([note()]), "Ready to merge", "notes are not counted");
+    eq(s([question(), note()]), "Ready for your review: 1 question", "only decisions");
+    eq(s([question(), question({ id: "q2" }), note()]), "Ready for your review: 2 questions", "two decisions");
+    eq(s([finding(), finding({ id: "f2" }), question(), note()]), "2 things Loki can still fix", "fixable items win");
+    eq(s([finding({ advice: { can_another_run_help: false } }), question()]), "Ready for your review: 2 questions", "an item another run cannot help is a question");
+    eq(s([question()], { allFair: true }), "Ready to merge", "every item decided fair leaves nothing open");
+    eq([s([], { running: true }), s([], { loaded: false }), s([], { cut: 3 }), s([], { label: "FAILED" }), s([], { label: "PARTIAL" }), s([], { mergeable: false }), s([], { pinned: true })], [null, null, null, null, null, null, null], "no sentence");
+    const g = model.advisedGroups([finding(), finding({ id: "f2", advice: { can_another_run_help: false } }), question(), note()]);
+    eq([g.fix.map((i: { id: string }) => i.id), g.decide.map((i: { id: string }) => i.id), g.notes.length], [["f1"], ["q1", "f2"], 1], "the list and the header group the same way");
+  });
+  await leg("GAP READY FOR REVIEW: the decisions list draws the three groups, every item keeps its posting buttons, and the fix button counts only helpable items", () => {
+    const dec = { source_id: "s", run_id: "r", display_label: "READY FOR REVIEW", decidable: true, receipt_sha256: "f".repeat(64), pr_url: null, all_fair: false, decisions: [], ready: null,
+      items: [finding(), finding({ id: "f2", raw: "reviewer finding still open after the fix: DEFECT: needs a secret.", advice: { next: "Add the key.", can_another_run_help: false, why: "it needs a secret" } }), question(), note()].map((c) => ({ id: c.id, kind: c.kind, plain: c.plain, file: c.file, raw: c.raw, decision: null, decided_by: null, decided_at: null, note: null, ...(c.advice ? { advice: c.advice } : {}) })) };
+    const checks = [finding(), finding({ id: "f2", raw: dec.items[1].raw }), question(), note()];
+    const fix = { can: true, whyNot: null, busy: false, onFix: () => {}, note: "This continues the draft." };
+    const h = renderToStaticMarkup(createElement(ci.DecisionsView, { dec, checks, busy: false, msg: null, onDecide: () => {}, onReady: () => {}, onSendBack: () => {}, fix }));
+    const t = text(h), a = t.indexOf("Loki can fix 1"), b = t.indexOf("Needs your decision 2"), c = t.indexOf("Notes: 1, 1 not decided yet");
+    if (!(a >= 0 && b > a && c > b)) throw new Error("the three groups are not drawn in order with the unhelpable finding under Needs your decision");
+    if (t.indexOf("Add the key.") < b) throw new Error("the finding another run cannot help is not under Needs your decision");
+    eq((h.match(/>It is fair<\/button>/g) ?? []).length, 4, "every item keeps its decision buttons");
+    if (!h.includes(">Have Loki fix this</button>")) throw new Error("the fix button does not count only the one helpable finding");
+    if (!t.includes("Add the key.") || !t.includes("Another run cannot fix this: it needs a secret. It needs your decision.")) throw new Error("the advice is not shown under its item");
+    if (!/<details class="blk" open="">/.test(h)) throw new Error("undecided notes are hidden");
+    const none = renderToStaticMarkup(createElement(ci.DecisionsView, { dec, checks, busy: false, msg: null, onDecide: () => {}, onReady: () => {}, onSendBack: () => {} }));
+    if (none.includes("Have Loki fix")) throw new Error("a fix button without a fix action");
+  });
+  await leg("GAP Start: canDo turns Start off with the plain reason, the queue says a runner will pick it up, and a queued answer reads queued", () => {
+    eq(model.canDo("start", { act: false, queue: false, repo_local: null }).ok, false, "no act and no queue");
+    eq([model.canDo("start", { act: false, queue: true, repo_local: null }).ok, model.canDo("start", null).ok], [true, true], "queue or an older server");
+    eq([model.startQueueLine({ act: false, queue: true, repo_local: null }), model.startQueueLine({ act: true, queue: false, repo_local: null }), model.startQueueLine(null)], ["A runner will pick this up.", null, null], "queue line");
+    eq(model.startView({ state: "queued", queued: true, run_id: null }), { phase: "queued", text: "Queued. A runner will pick this up.", run: null }, "a queued start");
+    eq(model.startView({ state: "running", run_id: "r", source_id: "s" }).phase, "running", "a started run is unchanged");
+    eq([nwc.ackLine({ state: "queued", queued: true, item_id: "q-1" }), nwc.ackLine({ command: "start o/r#1", pid: 7 })], ["queued as q-1", "loki start o/r#1 (pid 7)"], "the Details line");
+    const st = { data: { repo: "o/r", issues: [], prs_checked: true, truncated: false, can_start: true, checkouts: [] }, err: null, loading: false };
+    if (!String(ri.listBlock(st, { act: false, queue: false, repo_local: null })).startsWith("Cannot start because")) throw new Error("the issue list does not take canDo's reason");
+    eq([ri.listBlock(st, null), ri.listBlock(st, { act: false, queue: true, repo_local: null })], [null, null], "a start or a queue is allowed");
+    eq(li.answerText({ number: 3, status: "queued", reason: null, code: null }), "Queued: a runner will pick this up", "a queued issue");
+    eq(li.outcomeText(true, [{ number: 3, status: "queued", reason: null, code: null }, { number: 4, status: "queued", reason: null, code: null }]), "Queued 2 issues. A runner will pick them up, and they show under All work as they begin.", "queued outcome");
+  });
+  await leg("GAP continued attempt: the run detail's continued_from is read when the intake event is not on screen; a checked line stays measured", () => {
+    const cf = continuedFrom({ continued_from: { pr_url: "u", continues: { run_id: "r-1", lines_met: 3, lines_total: 5, findings: 2, fix_run: null, proof_reused: true, extra: "x" } } });
+    eq(cf, { continues: { run_id: "r-1", lines_met: 3, lines_total: 5, findings: 2, fix_run: null, proof_reused: true } }, "the server passes the continues object");
+    eq([continuedFrom({}), continuedFrom({ continued_from: { pr_url: "u" } }), continuedFrom(null)], [null, null, null], "no continues");
+    const heartbeats = [{ type: "heartbeat", stage: null, data: {} }];
+    eq(model.continuesLine(model.continuesOf(heartbeats, { continued_from: cf })), "Continues attempt r-1: 2 findings to fix; 3 of 5 lines were met there and are checked again at the end.", "from the detail");
+    eq(model.continuesOf(heartbeats, null), null, "neither has it");
   });
 }
 

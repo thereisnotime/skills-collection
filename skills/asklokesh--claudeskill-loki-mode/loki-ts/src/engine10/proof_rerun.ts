@@ -428,6 +428,27 @@ export const proofLoopMax = (env: NodeJS.ProcessEnv = process.env): number => { 
 /** On by default; LOKI_E10_PROOF_RERUN=0 opts out (the label then rests on the session's own description again). */
 export const proofRerunOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_PROOF_RERUN"] ?? "").trim());
 
+/** CONTINUE-FIX (a two-finding fix run paid a fresh 16-minute proof session to write the same proof again): a fix run (continue.json `continues.fix_run`)
+ *  puts the previous attempt's kept proof script, with the setup files kept beside it, in this run's folder and the prover's scratch, but only when the
+ *  script's bytes still hash to the sha256 that attempt's own proof re-run recorded (proof-rerun.json `script`). Loki then runs it against the new head
+ *  exactly as it runs a script a prover wrote; seal runs it again as it always does. Returns the attempt it came from, or null (the prover writes anew).
+ *  LOKI_CONTINUE_FIX=0 turns fix runs off. */
+export function reusePriorProof(runDir: string, scratchDir: string): { from: string; sha256: string } | null {
+  try {
+    const c = (JSON.parse(readFileSync(join(runDir, "continue.json"), "utf8")) as { continues?: { run_id?: unknown; fix_run?: unknown; proof?: { path?: unknown; sha256?: unknown } } }).continues;
+    if (/^(0|off|false|no)$/i.test((process.env["LOKI_CONTINUE_FIX"] ?? "").trim())) return null;
+    const from = c?.run_id, path = c?.proof?.path, sha = c?.proof?.sha256;
+    if (c?.fix_run !== true || typeof from !== "string" || typeof path !== "string" || typeof sha !== "string" || !/^[0-9a-f]{64}$/.test(sha)) return null;
+    if (!path.endsWith(`/${from}/${PROOF_SCRIPT}`)) return null; // only the kept script of the attempt it names
+    const bytes = readFileSync(path); if (bytes.length === 0 || bytes.length > MAX_SCRIPT_BYTES || createHash("sha256").update(bytes).digest("hex") !== sha) return null;
+    for (const d of [runDir, scratchDir]) writeFileSync(join(d, PROOF_SCRIPT), bytes, { mode: 0o700 });
+    for (const f of HANDED) { try { const su = join(dirname(path), f); if (existsSync(su)) for (const d of [runDir, scratchDir]) copyFileSync(su, join(d, f)); } catch { /* a script that needs it says so */ } }
+    return { from, sha256: sha };
+  } catch { return null; }
+}
+/** A reused script that could not be run at all (refused, or no check line and no exit 0): the run writes its proof anew. A failing check is a real result. */
+export const reusedProofDidNotStart = (pr: ProofRerun | null): boolean => !pr || !!pr.refused || (pr.proved + pr.failed === 0 && pr.exit !== 0);
+
 /** Copies the session's proof script out of its scratch directory before the scratch is removed. True when a script was kept. */
 export function keepProofScript(scratchDir: string, runDir: string): boolean {
   try {
@@ -832,12 +853,23 @@ export function proofFacts(runDir: string, r: ProofRerun | null, expected: boole
 const recordedBase = (repoDir: string, runDir: string): { repo: string; base: string } | null => { // the base revision the run recorded (baseline.json), or none
   try { const b = (JSON.parse(readFileSync(join(runDir, "baseline.json"), "utf8")) as { revision?: unknown }).revision; return typeof b === "string" && /^[0-9a-f]{7,64}$/i.test(b) ? { repo: repoDir, base: b } : null; } catch { return null; }
 };
-/** OUTSIDE-LINE: the names an acceptance line gives for a product (a capitalized word of 3 or more characters that is not all capitals and not the line's first word, and any word inside backticks), lower case, no repeats. A line Loki added itself gives none. */
-export function outsideNames(line: string): string[] {
+/** LITERAL-DATA (e10-20261210T173128Z-1a40): the text of a backtick span with its quoted string literals blanked, and escape sequences such as \\n with them. A
+ *  string literal in a code span is the data an example passes to the code (`new Error('database exploded')`), never a product the change must integrate:
+ *  read as names, 'database exploded' held a proved line as "names exploded" and 'Invalid input\\nSELECT' as "names nselect". Only a literal with a space
+ *  or an escape in it (a phrase of example data) is blanked: a one-token literal ('stripe', provider: 'sendgrid', a URL) and a module specifier (after
+ *  require(, import(, import or from) are still read. A quote with a letter or digit beside it is an apostrophe, not a literal. Off with LOKI_E10_OWN_CODE_NAMES=0 (the 11.197.0 reading). Pure. */
+export function codeSpanNames(span: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (!ownCodeNamesOn(env)) return span;
+  return span.replace(/(\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|\bimport\s+)?(?<![A-Za-z0-9_$])(['"])((?:\\.|(?!\2)[^\\\n])*)\2(?![A-Za-z0-9_$])/g, (m, pre: string | undefined, _q: string, body: string) => (pre || !/[\s\\]/.test(body) ? m : " ")).replace(/\\+[nrtvf0]/g, " ");
+}
+/** The whole line with every backtick span read through codeSpanNames, so the capitalized-word rule does not read a literal's words either. */
+const blankLiterals = (line: string, env: NodeJS.ProcessEnv = process.env): string => line.replace(/`([^`]+)`/g, (_m, span: string) => `\`${codeSpanNames(span, env)}\``);
+/** OUTSIDE-LINE: the names an acceptance line gives for a product (a capitalized word of 3 or more characters that is not all capitals and not the line's first word, and any word inside backticks outside a string literal, codeSpanNames), lower case, no repeats. A line Loki added itself gives none. */
+export function outsideNames(line: string, env: NodeJS.ProcessEnv = process.env): string[] {
   if (/\(added by Loki\)/i.test(line)) return [];
-  const out = new Set<string>(), words = [...line.matchAll(/[A-Za-z][A-Za-z0-9]*/g)];
+  const out = new Set<string>(), words = [...blankLiterals(line, env).matchAll(/[A-Za-z][A-Za-z0-9]*/g)];
   words.forEach((m, i) => { const w = m[0]; if (i > 0 && /^[A-Z]/.test(w) && w.length >= 3 && w !== w.toUpperCase()) out.add(w.toLowerCase()); });
-  for (const span of line.matchAll(/`([^`]+)`/g)) for (const w of span[1]!.matchAll(/[A-Za-z0-9]+/g)) out.add(w[0].toLowerCase());
+  for (const span of line.matchAll(/`([^`]+)`/g)) for (const w of codeSpanNames(span[1]!, env).matchAll(/[A-Za-z0-9]+/g)) out.add(w[0].toLowerCase());
   return [...out];
 }
 // ---- OWN-CODE-NAMES (#714): a backticked name the change itself declares and the acceptance list writes as a call is the change's own code ----
@@ -853,8 +885,8 @@ export function calledInBackticks(lines: readonly string[]): Set<string> {
  *  from. A name the line also gives as a capitalized word outside backticks is not one: that branch is never released. */
 function backtickOnly(line: string): Map<string, Set<string>> {
   const cap = new Set<string>(), out = new Map<string, Set<string>>();
-  [...line.matchAll(/[A-Za-z][A-Za-z0-9]*/g)].forEach((m, i) => { const w = m[0]; if (i > 0 && /^[A-Z]/.test(w) && w.length >= 3 && w !== w.toUpperCase()) cap.add(w.toLowerCase()); });
-  for (const span of line.matchAll(/`([^`]+)`/g)) for (const tok of span[1]!.matchAll(/[A-Za-z_$][\w$]*/g)) for (const w of tok[0].matchAll(/[A-Za-z0-9]+/g)) { const n = w[0].toLowerCase(); if (!cap.has(n)) out.set(n, (out.get(n) ?? new Set()).add(tok[0])); }
+  [...blankLiterals(line).matchAll(/[A-Za-z][A-Za-z0-9]*/g)].forEach((m, i) => { const w = m[0]; if (i > 0 && /^[A-Z]/.test(w) && w.length >= 3 && w !== w.toUpperCase()) cap.add(w.toLowerCase()); });
+  for (const span of line.matchAll(/`([^`]+)`/g)) for (const tok of codeSpanNames(span[1]!).matchAll(/[A-Za-z_$][\w$]*/g)) for (const w of tok[0].matchAll(/[A-Za-z0-9]+/g)) { const n = w[0].toLowerCase(); if (!cap.has(n)) out.set(n, (out.get(n) ?? new Set()).add(tok[0])); }
   return out;
 }
 /** The names of `line` that are the change's own code, not an outside product: each comes only from inside backticks, and every identifier it was cut from is
@@ -879,8 +911,8 @@ const gitOut = (repo: string, args: string[]): string | null => { try { return e
 const wholeWord = (name: string): RegExp => new RegExp(`(?<![A-Za-z0-9])${name}(?![A-Za-z0-9])`, "i");
 /** OUTSIDE-LINE: the git facts for a line, or null when any call fails (no hold). The base-tree part is kept per repository, base and line; the manifest part is read fresh, because the session may add the package between proof rounds. */
 function outsideFacts(repo: string, base: string, line: string, asks: readonly string[] = [], env: NodeJS.ProcessEnv = process.env): { absent: string[]; inManifest: string[]; manifestAdded: number } | null {
-  const names = outsideNames(line); if (!names.length) return null;
-  const key = `${repo}\0${base}\0${line}`; let absent = ABSENT_MEMO.get(key);
+  const names = outsideNames(line, env); if (!names.length) return null;
+  const key = `${repo}\0${base}\0${line}\0${ownCodeNamesOn(env) ? 1 : 0}`; let absent = ABSENT_MEMO.get(key); // the names read depend on LOKI_E10_OWN_CODE_NAMES (codeSpanNames)
   if (!absent) {
     absent = [];
     for (const n of names) {

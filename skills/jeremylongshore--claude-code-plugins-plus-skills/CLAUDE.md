@@ -28,8 +28,13 @@ Full protocol (loaded by every session under `/home/jeremy`): `/home/jeremy/CLAU
 # Before ANY commit — regenerates marketplace.json, plugin package.jsons, README TOC
 pnpm run sync-marketplace
 
-# Quick sanity check (~30s)
-./scripts/quick-test.sh
+# Local checks for what you changed (seconds). Decided by scripts/ci/change-impact.json.
+# Exit 0 = every applicable check ran and passed; 1 = a check failed; 2 = a check could not run.
+pnpm run check:changed                          # same as ./scripts/quick-test.sh
+pnpm run check:changed -- --explain             # what would run and why; runs nothing
+pnpm run check:changed -- --slow                # add the checks that take minutes (scorecard, curated mirror, ratchets)
+pnpm run check:changed -- --title "fix(ci): …"  # also check a pull request title against .github/.commit-rules.json
+./scripts/quick-test.sh --full                  # install + build packages (not the site) + lint + all of the above
 
 # Build & test
 pnpm install && pnpm build
@@ -38,9 +43,16 @@ pnpm lint
 pnpm run verify                   # Rewrite recorded plugin verification results (score/grade/badge)
 node scripts/run-verification-pipeline.mjs --check   # What CI's `verify` job runs: fails on drift, writes nothing
 
+# Regenerate every projection after a skill, catalog or validator change. Stage your own edits
+# first: it stages only the files each generator wrote, and refuses while tracked files have
+# unstaged changes. (--stage is for CI's disposable checkout: it stages the whole tree.)
+node scripts/regenerate-after-bump.mjs --stage-written   # about 3.5 minutes
+node scripts/regenerate-after-bump.mjs --check           # verify every projection, writes nothing
+
 # Validator (schema 4.1.0 — see 000-docs/SCHEMA_CHANGELOG.md)
 python3 scripts/validate-skills-schema.py --verbose
 python3 scripts/validate-skills-schema.py --marketplace --verbose
+python3 scripts/validate-skills-schema.py --marketplace --jobs 0   # same output, about 3x faster on a whole-corpus run
 python3 scripts/validate-skills-schema.py --marketplace --populate-db freshie/inventory.sqlite
 python3 scripts/validate-skills-schema.py --agents-only --verbose   # agents only (kernel-strict gate)
 
@@ -57,6 +69,17 @@ python3 -m unittest tests.test_validate_unicode_hygiene -v     # regression suit
 cd marketplace/ && npm run dev    # localhost:4321
 cd marketplace/ && npm run build
 cd marketplace/ && npx playwright test
+
+# CI cost baseline (read-only; needs an authenticated `gh`). Compare any CI speed
+# claim against the recorded baseline, 000-docs/835-RA-DATA-ci-baseline-2026-12-10.json.
+node scripts/ci/measure-ci-runs.mjs --repo jeremylongshore/tons-of-skills-marketplace --days 30
+
+# After ANY edit to validate-plugins.yml / secret-scan.yml / skill-conform.yml, or lines
+# inserted into CLAUDE.md: re-bind the swallows register, re-pin the harness hash, then
+# regenerate the Epic 1 scorecard (its --check reads the Git index, so stage inputs first).
+node scripts/refresh-ci-correctness-swallows.mjs            # dry run; --write to save
+node scripts/refresh-ci-correctness-swallows.mjs --accept-site <id> --write   # only after reading that step's diff
+git add <inputs> && pnpm run measure:e1 && git add 000-docs/742-RA-DATA-epic-1-scorecard.json && node scripts/measure-epic-1.mjs --check
 
 # Single test (vitest has no --grep; filter by test name with -t, or pass a file path)
 cd packages/cli && pnpm exec vitest run -t "pattern"
@@ -419,6 +442,33 @@ Key tables: `skill_compliance` (scores, grades, JRig columns) and `forge_proofs`
 ## npm Publish Pipeline
 
 Patch version bumps happen automatically on PR (via `auto-bump-on-pr.yml`). For minor/major bumps, hand-edit the version in the same PR. Merge to main triggers publish + tag + GitHub Release via `publish-changed-packages.yml`. See `RELEASING.md` for the full operator flow.
+
+A publish run picks up every first-party package whose version differs from the floor commit in
+`scripts/ci/publish-window.json`, has no release tag yet and is not already on npm, so a run that is
+cancelled or never approved loses nothing. Versions last changed before the floor are never picked up automatically;
+that backlog is released only through the manual publish-all workflow, which is the owner's call.
+Nothing publishes without the `npm-production` approval.
+
+## Where knowledge lives (one owner per kind)
+
+| Kind of knowledge                                     | Owner                                                                                    |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| Task state, dependencies, closures and their evidence | Beads (`bd`)                                                                             |
+| Decisions, lessons, conventions, architecture         | The maintainers' governed knowledge base (`governed-brain` MCP server). Maintainers only |
+| What anyone needs in order to change this repository  | This file, `AGENTS.md`, `000-docs/`                                                      |
+| How to work with the owner                            | The agent host's own session memory, outside the repository                              |
+
+- **Search the knowledge base before re-deriving a decision**: `brain_search` with one or two strong
+  keywords (for example `Freshie`, `curated mirror`, `sync-external`, `ci-required`, `auto-bump`).
+  Add to it with `brain_capture` then `brain_govern`. Outside contributors and hosted CI have no
+  path to it and do not need one.
+- **Stored tracker notes (`bd remember`) are retired for new knowledge in this repository.** This
+  overrides the `bd remember` line in the generated Beads block below, which `bd setup` rewrites.
+- **Nothing private goes in a tracker note, title or closure.** Tracker data is pushed to a ref on
+  the public remote.
+- Both agent hosts run one pre-flight at session start, `scripts/hooks/session-start.mjs`. Every
+  session and git hook, with its owner, time budget and failure mode, is listed in
+  `000-docs/837-DR-REFF-hook-and-memory-responsibility-register.md`.
 
 <!-- BEGIN BEADS INTEGRATION v:1 profile:minimal hash:7510c1e2 -->
 

@@ -1,6 +1,6 @@
 # Enterprise Setup Guide
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.211.2 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Quick setup guide for enabling Loki Mode enterprise features. All features are opt-in -- set the relevant environment variables to activate.
 
@@ -36,6 +36,13 @@ availability, OIDC sign-in, SCIM. The profiles were rendered and linted, not
 installed on a real cluster. Details:
 [deploy/helm/README.md](https://github.com/asklokesh/loki-mode/blob/main/deploy/helm/README.md)
 and [docs/air-gapped.md](https://github.com/asklokesh/loki-mode/blob/main/docs/air-gapped.md).
+
+To run only the Hub (the Control Plane with no engine and no model keys, while
+builds run on developer machines, queue workers and CI), use the Hub image
+(`deploy/hub/Dockerfile`), its compose file (`deploy/hub/compose.yaml`) or the
+`deploy/helm/control-plane` chart. The three ways, and how a CLI, a queue worker
+and CI point at the Hub:
+[docs/control-plane-container.md](https://github.com/asklokesh/loki-mode/blob/main/docs/control-plane-container.md).
 
 ## Feature Activation Checklist
 

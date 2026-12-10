@@ -48,7 +48,9 @@ Bun-native commands:
                          (flags: --label L --limit N --parallel K --draft --dry-run --json --yes --comment --triage --no-split)
   verify-pr <url|o/r#N>  Verify a PR against its linked issue in a sandbox (LOKI_VERIFY_PR=1)
   answer [run] [text]    Answer a BLOCKED run; it continues under the same run id (text, --text, or the Control Plane answer file)
+                         On a PARTIAL run's review question: loki answer <run> --accept, or --text "<what you want>"
   address <o/r#N> [--post] Answer review comments on a Loki PR: one verified run per comment; --post pushes and replies
+  claim list | --takeover N The issue claims on origin (loki/issue-N branches); take a stopped holder's issue over
   control <subcmd>       Control plane (on by default; LOKI_CONTROL=0 turns it off)
                          (subcmds: open [--no-open] | serve [--port N] [--db PATH] | backfill [DIR] | stop | status)
   dashboard              Open the dashboard in your browser (same as: control open)
@@ -108,6 +110,12 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       // CLI-MODERN-2: `loki status` shows Loki 10 runs only; the legacy box is gone from this path.
       const { runModernStatus } = await import("./commands/run_status.ts");
       return runModernStatus(rest);
+    }
+
+    case "onboard": { // ADR-0007: bin/loki routes only `loki onboard pr` here; plain `loki onboard` is the bash codebase tour
+      if (rest[0] !== "pr") { process.stderr.write("loki onboard: the codebase tour runs in the bash CLI; the onboarding pull request is: loki onboard pr\n"); return 2; }
+      const { runOnboardPr } = await import("./commands/onboard.ts");
+      return runOnboardPr(rest.slice(1));
     }
 
     case "runs": {
@@ -474,6 +482,11 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       const { runIssues } = await import("./commands/issues_run.ts");
       (await import("./contrib/index.ts")).registerContrib();
       return runIssues(rest);
+    }
+
+    case "claim": { // ADR-0007: the issue claims on origin (list) and an explicit takeover
+      const { runClaim } = await import("./commands/issues_run.ts");
+      return runClaim(rest);
     }
 
     case "verify-pr": {

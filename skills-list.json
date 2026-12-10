@@ -23705,11 +23705,11 @@
     },
     {
       "name": "eas-simulator",
-      "description": "\"Run and control a user's app on a remote iOS/Android simulator with Expo Simulators (also called EAS Simulator). Read before running any `eas simulator:*` commands - it has the current syntax and wor",
+      "description": "\"Run, control, and inspect apps on remote iOS simulators or Android emulators with Expo Simulators (EAS Simulator). Read before using eas simulator commands. Use to run a build, drive an app, take scr",
       "path": "expo--skills/plugins/expo/skills/eas-simulator/SKILL.md",
       "remote_path": "plugins/expo/skills/eas-simulator/SKILL.md",
-      "lines": 203,
-      "words": 3758,
+      "lines": 200,
+      "words": 3589,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -25019,7 +25019,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "lines": 329,
-      "words": 2885,
+      "words": 2894,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25111,7 +25111,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
       "lines": 329,
-      "words": 2885,
+      "words": 2894,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25203,7 +25203,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
       "lines": 329,
-      "words": 2885,
+      "words": 2894,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25295,7 +25295,7 @@
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
       "lines": 329,
-      "words": 2885,
+      "words": 2894,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25446,7 +25446,7 @@
       "path": "netlify--context-and-tools/codex/skills/netlify-access-control/SKILL.md",
       "remote_path": "codex/skills/netlify-access-control/SKILL.md",
       "lines": 155,
-      "words": 2040,
+      "words": 2050,
       "code_blocks": 1,
       "languages": [
         "js"
@@ -25458,7 +25458,7 @@
       "path": "netlify--context-and-tools/codex/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "codex/skills/netlify-ai-gateway/SKILL.md",
       "lines": 272,
-      "words": 1886,
+      "words": 1888,
       "code_blocks": 9,
       "languages": [
         "js",
@@ -25505,7 +25505,7 @@
       "path": "netlify--context-and-tools/codex/skills/netlify-forms/SKILL.md",
       "remote_path": "codex/skills/netlify-forms/SKILL.md",
       "lines": 287,
-      "words": 1776,
+      "words": 1777,
       "code_blocks": 9,
       "languages": [
         "html",
@@ -25557,12 +25557,12 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use it whenever someone wants to run an existing Express, Fastify, Hono or Koa app on Netli",
       "path": "netlify--context-and-tools/codex/skills/netlify-server/SKILL.md",
       "remote_path": "codex/skills/netlify-server/SKILL.md",
-      "lines": 384,
-      "words": 3058,
-      "code_blocks": 14,
+      "lines": 352,
+      "words": 3150,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "js",
@@ -25575,8 +25575,8 @@
       "description": "Create, configure, and manage Netlify deploys from code \u2014 reach for this when setting up Git continuous deployment, running netlify deploy or netlify deploy --prod from the CLI, writing netlify.toml d",
       "path": "netlify--context-and-tools/codex/skills/netlify-deploy/SKILL.md",
       "remote_path": "codex/skills/netlify-deploy/SKILL.md",
-      "lines": 207,
-      "words": 2274,
+      "lines": 209,
+      "words": 2340,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25683,7 +25683,7 @@
       "path": "netlify--context-and-tools/skills/netlify-access-control/SKILL.md",
       "remote_path": "skills/netlify-access-control/SKILL.md",
       "lines": 155,
-      "words": 2040,
+      "words": 2050,
       "code_blocks": 1,
       "languages": [
         "js"
@@ -25695,7 +25695,7 @@
       "path": "netlify--context-and-tools/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "skills/netlify-ai-gateway/SKILL.md",
       "lines": 272,
-      "words": 1886,
+      "words": 1888,
       "code_blocks": 9,
       "languages": [
         "js",
@@ -25742,7 +25742,7 @@
       "path": "netlify--context-and-tools/skills/netlify-forms/SKILL.md",
       "remote_path": "skills/netlify-forms/SKILL.md",
       "lines": 287,
-      "words": 1776,
+      "words": 1777,
       "code_blocks": 9,
       "languages": [
         "html",
@@ -25794,12 +25794,12 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use it whenever someone wants to run an existing Express, Fastify, Hono or Koa app on Netli",
       "path": "netlify--context-and-tools/skills/netlify-server/SKILL.md",
       "remote_path": "skills/netlify-server/SKILL.md",
-      "lines": 384,
-      "words": 3058,
-      "code_blocks": 14,
+      "lines": 352,
+      "words": 3150,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "js",
@@ -25812,8 +25812,8 @@
       "description": "Create, configure, and manage Netlify deploys from code \u2014 reach for this when setting up Git continuous deployment, running netlify deploy or netlify deploy --prod from the CLI, writing netlify.toml d",
       "path": "netlify--context-and-tools/skills/netlify-deploy/SKILL.md",
       "remote_path": "skills/netlify-deploy/SKILL.md",
-      "lines": 207,
-      "words": 2274,
+      "lines": 209,
+      "words": 2340,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25910,7 +25910,7 @@
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-access-control/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-access-control/SKILL.md",
       "lines": 155,
-      "words": 2040,
+      "words": 2050,
       "code_blocks": 1,
       "languages": [
         "js"
@@ -25922,7 +25922,7 @@
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-ai-gateway/SKILL.md",
       "lines": 272,
-      "words": 1886,
+      "words": 1888,
       "code_blocks": 9,
       "languages": [
         "js",
@@ -25969,7 +25969,7 @@
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-forms/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-forms/SKILL.md",
       "lines": 287,
-      "words": 1776,
+      "words": 1777,
       "code_blocks": 9,
       "languages": [
         "html",
@@ -26021,12 +26021,12 @@
     },
     {
       "name": "netlify-server",
-      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use this skill whenever someone wants to run an existing Express, Fastify, Hono or Koa app ",
+      "description": "Build and deploy a long-lived Node.js backend on Netlify Server (Early Access) from netlify/server/index.ts. Use it whenever someone wants to run an existing Express, Fastify, Hono or Koa app on Netli",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-server/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-server/SKILL.md",
-      "lines": 384,
-      "words": 3058,
-      "code_blocks": 14,
+      "lines": 352,
+      "words": 3150,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "js",
@@ -26039,8 +26039,8 @@
       "description": "Create, configure, and manage Netlify deploys from code \u2014 reach for this when setting up Git continuous deployment, running netlify deploy or netlify deploy --prod from the CLI, writing netlify.toml d",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-deploy/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-deploy/SKILL.md",
-      "lines": 207,
-      "words": 2274,
+      "lines": 209,
+      "words": 2340,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -29245,8 +29245,8 @@
       "description": ">",
       "path": "stripe--ai/skills/stripe-projects/SKILL.md",
       "remote_path": "skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29299,8 +29299,8 @@
       "description": ">-",
       "path": "stripe--ai/skills/stripe-directory/SKILL.md",
       "remote_path": "skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29358,7 +29358,7 @@
       "path": "stripe--ai/skills/stripe-best-practices/SKILL.md",
       "remote_path": "skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29367,8 +29367,8 @@
       "description": ">",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29421,8 +29421,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29480,7 +29480,7 @@
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29489,8 +29489,8 @@
       "description": ">",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29543,8 +29543,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29602,7 +29602,7 @@
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29611,8 +29611,8 @@
       "description": ">",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29665,8 +29665,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29724,7 +29724,7 @@
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29733,8 +29733,8 @@
       "description": ">",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29787,8 +29787,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29846,7 +29846,7 @@
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29855,8 +29855,8 @@
       "description": ">",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -29909,8 +29909,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -29968,7 +29968,7 @@
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     },
@@ -29987,8 +29987,8 @@
       "description": ">",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 76,
-      "words": 723,
+      "lines": 80,
+      "words": 842,
       "code_blocks": 0,
       "languages": []
     },
@@ -30041,8 +30041,8 @@
       "description": ">-",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-directory/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-directory/SKILL.md",
-      "lines": 230,
-      "words": 2234,
+      "lines": 231,
+      "words": 2238,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -30100,7 +30100,7 @@
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-best-practices/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-best-practices/SKILL.md",
       "lines": 80,
-      "words": 883,
+      "words": 888,
       "code_blocks": 0,
       "languages": []
     }
@@ -31647,6 +31647,19 @@
       "code_blocks": 1,
       "languages": [
         "sh"
+      ]
+    },
+    {
+      "name": "migrate-orjson-to-meteorjson",
+      "description": "Migrates direct Python uses of orjson to meteorjson and identifies packages that still require orjson. Use when implementing or reviewing that migration.",
+      "path": "trailofbits--skills/plugins/migrate-orjson-to-meteorjson/skills/migrate-orjson-to-meteorjson/SKILL.md",
+      "remote_path": "plugins/migrate-orjson-to-meteorjson/skills/migrate-orjson-to-meteorjson/SKILL.md",
+      "lines": 60,
+      "words": 916,
+      "code_blocks": 2,
+      "languages": [
+        "sh",
+        "toml"
       ]
     },
     {
@@ -66516,13 +66529,13 @@
       "description": "'Handle Vercel API rate limits, implement retry logic, and configure",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/vercel-pack/skills/vercel-rate-limits/SKILL.md",
       "remote_path": "plugins/saas-packs/vercel-pack/skills/vercel-rate-limits/SKILL.md",
-      "lines": 243,
+      "lines": 241,
       "words": 991,
       "code_blocks": 5,
       "languages": [
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66539,7 +66552,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66555,7 +66568,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66570,7 +66583,7 @@
         "bash",
         "gitignore"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66585,7 +66598,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66601,7 +66614,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66616,7 +66629,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66633,7 +66646,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66649,7 +66662,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66657,14 +66670,14 @@
       "description": "'Implement reliability patterns for Vercel deployments including circuit",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/vercel-pack/skills/vercel-reliability-patterns/SKILL.md",
       "remote_path": "plugins/saas-packs/vercel-pack/skills/vercel-reliability-patterns/SKILL.md",
-      "lines": 358,
-      "words": 1336,
+      "lines": 361,
+      "words": 1362,
       "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66680,7 +66693,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66689,14 +66702,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/vercel-pack/skills/vercel-migration-deep-dive/SKILL.md",
       "remote_path": "plugins/saas-packs/vercel-pack/skills/vercel-migration-deep-dive/SKILL.md",
       "lines": 266,
-      "words": 1138,
+      "words": 1145,
       "code_blocks": 7,
       "languages": [
         "bash",
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66711,7 +66724,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66728,7 +66741,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66743,7 +66756,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66758,7 +66771,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66772,7 +66785,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66780,13 +66793,13 @@
       "description": "'Build and deploy Vercel Edge Functions for ultra-low latency at the",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/vercel-pack/skills/vercel-edge-functions/SKILL.md",
       "remote_path": "plugins/saas-packs/vercel-pack/skills/vercel-edge-functions/SKILL.md",
-      "lines": 228,
-      "words": 967,
+      "lines": 230,
+      "words": 1032,
       "code_blocks": 5,
       "languages": [
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66801,7 +66814,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66816,7 +66829,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66831,7 +66844,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66845,7 +66858,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66860,7 +66873,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66875,7 +66888,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66890,7 +66903,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66906,7 +66919,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66922,7 +66935,7 @@
         "json",
         "text"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66938,7 +66951,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66955,7 +66968,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66972,7 +66985,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -66986,7 +66999,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67001,7 +67014,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67016,7 +67029,7 @@
         "python",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67030,7 +67043,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67045,7 +67058,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67059,7 +67072,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67071,7 +67084,7 @@
       "words": 522,
       "code_blocks": 2,
       "languages": [],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67079,14 +67092,14 @@
       "description": "'Deploy Hootsuite integrations to Vercel, Fly.io, and Cloud Run platforms.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/hootsuite-pack/skills/hootsuite-deploy-integration/SKILL.md",
       "remote_path": "plugins/saas-packs/hootsuite-pack/skills/hootsuite-deploy-integration/SKILL.md",
-      "lines": 109,
-      "words": 405,
+      "lines": 111,
+      "words": 411,
       "code_blocks": 3,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67100,7 +67113,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67115,7 +67128,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67130,7 +67143,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67145,7 +67158,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67159,7 +67172,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67173,7 +67186,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67187,7 +67200,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67201,7 +67214,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67215,7 +67228,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -67230,7 +67243,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -102774,6 +102787,79 @@
       "license": "MIT"
     },
     {
+      "name": "swiftpm-app-bundle",
+      "description": "Package a Swift Package Manager (SwiftPM) executable target \u2014 an AppKit or SwiftUI app built without an Xcode project \u2014 into a distributable macOS .app bundle and an unsigned .dmg. Use when the user w",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/swift-ship/skills/swiftpm-app-bundle/SKILL.md",
+      "remote_path": "plugins/community/swift-ship/skills/swiftpm-app-bundle/SKILL.md",
+      "lines": 199,
+      "words": 1431,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.1.0",
+      "license": "MIT"
+    },
+    {
+      "name": "swift-ci-portability",
+      "description": "Sets up GitHub Actions CI for Swift Package Manager projects (minimal macOS build+test workflow, Xcode/macOS version matrix, .build caching, runner image selection) and diagnoses/prevents environment-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/swift-ship/skills/swift-ci-portability/SKILL.md",
+      "remote_path": "plugins/community/swift-ship/skills/swift-ci-portability/SKILL.md",
+      "lines": 175,
+      "words": 1110,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "macos-app-icon",
+      "description": "Generates a complete macOS .icns app icon file from a single source image (SVG or PNG at least 1024px). Use when asked to create/build/generate a macOS app icon, .icns file, AppIcon, iconset, or to fi",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/swift-ship/skills/macos-app-icon/SKILL.md",
+      "remote_path": "plugins/community/swift-ship/skills/macos-app-icon/SKILL.md",
+      "lines": 204,
+      "words": 1227,
+      "code_blocks": 8,
+      "languages": [
+        "bash",
+        "xml"
+      ],
+      "version": "1.1.0",
+      "license": "MIT"
+    },
+    {
+      "name": "swift-release-flow",
+      "description": "Drives a clean, end-to-end release of a macOS/Swift app hosted on GitHub \u2014 preflight checks, version bump, CHANGELOG update, DMG build, git tag, and GitHub release. Use when asked to cut a release, pu",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/swift-ship/skills/swift-release-flow/SKILL.md",
+      "remote_path": "plugins/community/swift-ship/skills/swift-release-flow/SKILL.md",
+      "lines": 376,
+      "words": 2266,
+      "code_blocks": 20,
+      "languages": [
+        "bash",
+        "markdown"
+      ],
+      "version": "1.1.0",
+      "license": "MIT"
+    },
+    {
+      "name": "oss-readiness-audit",
+      "description": "Systematic pre-publish audit for a project about to go public on GitHub (open source release or portfolio piece). Use when a repo is about to get its first commit/push, or when the user says things li",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/swift-ship/skills/oss-readiness-audit/SKILL.md",
+      "remote_path": "plugins/community/swift-ship/skills/oss-readiness-audit/SKILL.md",
+      "lines": 419,
+      "words": 2734,
+      "code_blocks": 13,
+      "languages": [
+        "bash",
+        "markdown"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "website-generator",
       "description": "'Use when the user asks to create a website, build a site, generate a",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/community/b12-claude-plugin/skills/website-generator/SKILL.md",
@@ -109413,7 +109499,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -109726,7 +109812,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -111578,13 +111664,13 @@
       "description": "'Handle Vercel API rate limits, implement retry logic, and configure",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-rate-limits/SKILL.md",
       "remote_path": "skills/.curated/vercel-rate-limits/SKILL.md",
-      "lines": 243,
+      "lines": 241,
       "words": 991,
       "code_blocks": 5,
       "languages": [
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -112467,7 +112553,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -113006,7 +113092,7 @@
         "python",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -114777,7 +114863,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -115018,7 +115104,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -115676,7 +115762,7 @@
         "bash",
         "gitignore"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -116381,7 +116467,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -117215,7 +117301,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -117677,7 +117763,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -117978,7 +118064,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -118520,7 +118606,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -119129,7 +119215,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -120502,7 +120588,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -121348,14 +121434,14 @@
       "description": "'Implement reliability patterns for Vercel deployments including circuit",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-reliability-patterns/SKILL.md",
       "remote_path": "skills/.curated/vercel-reliability-patterns/SKILL.md",
-      "lines": 358,
-      "words": 1336,
+      "lines": 361,
+      "words": 1362,
       "code_blocks": 6,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -121640,7 +121726,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -124244,7 +124330,7 @@
       "words": 522,
       "code_blocks": 2,
       "languages": [],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -125358,14 +125444,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-migration-deep-dive/SKILL.md",
       "remote_path": "skills/.curated/vercel-migration-deep-dive/SKILL.md",
       "lines": 266,
-      "words": 1138,
+      "words": 1145,
       "code_blocks": 7,
       "languages": [
         "bash",
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -125877,7 +125963,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -126051,14 +126137,14 @@
       "description": "'Deploy Hootsuite integrations to Vercel, Fly.io, and Cloud Run platforms.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/hootsuite-deploy-integration/SKILL.md",
       "remote_path": "skills/.curated/hootsuite-deploy-integration/SKILL.md",
-      "lines": 109,
-      "words": 405,
+      "lines": 111,
+      "words": 411,
       "code_blocks": 3,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -126349,7 +126435,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -126698,7 +126784,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -126766,7 +126852,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -126905,7 +126991,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -127472,7 +127558,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -127775,7 +127861,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -128203,7 +128289,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -128758,7 +128844,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -130209,7 +130295,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -130238,7 +130324,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -130421,7 +130507,7 @@
         "bash",
         "json"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -131080,7 +131166,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -134484,7 +134570,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -135411,7 +135497,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -135707,7 +135793,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -135805,7 +135891,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -136532,7 +136618,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -137053,7 +137139,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -137229,7 +137315,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -137369,7 +137455,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -138111,7 +138197,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -138336,7 +138422,7 @@
         "json",
         "text"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -139624,7 +139710,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -139989,7 +140075,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.6.0",
+      "version": "1.7.0",
       "license": "MIT"
     },
     {
@@ -141413,7 +141499,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -142074,7 +142160,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.18.0",
+      "version": "1.20.0",
       "license": "MIT"
     },
     {
@@ -148844,8 +148930,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1549,
-      "words": 16447,
+      "lines": 1551,
+      "words": 16661,
       "code_blocks": 76,
       "languages": [
         "bash",
@@ -149611,7 +149697,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/transcript-fixer/SKILL.md",
       "remote_path": "daymade-audio/transcript-fixer/SKILL.md",
       "lines": 223,
-      "words": 2534,
+      "words": 2549,
       "code_blocks": 0,
       "languages": []
     },
@@ -149925,7 +150011,7 @@
       "path": "daymade--claude-code-skills/agent-message/references/protocol-and-discovery.md",
       "remote_path": "agent-message/references/protocol-and-discovery.md",
       "lines": 453,
-      "words": 2530,
+      "words": 2534,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -150438,8 +150524,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1442,
-      "words": 15674,
+      "lines": 1446,
+      "words": 15696,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -169608,16 +169694,6 @@
         "json",
         "sql"
       ]
-    },
-    {
-      "name": "cognitive-toolkit",
-      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
-      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
-      "remote_path": "cognitive-toolkit/skill.md",
-      "lines": 115,
-      "words": 952,
-      "code_blocks": 1,
-      "languages": []
     },
     {
       "name": "palmier-reels",

@@ -26,6 +26,9 @@ function _loki {
                 memory)
                     _loki_memory
                     ;;
+                knowledge)
+                    _loki_knowledge
+                    ;;
                 plan)
                     _loki_plan
                     ;;
@@ -79,6 +82,9 @@ function _loki {
                     ;;
                 agent)
                     _loki_agent
+                    ;;
+                claim)
+                    _loki_claim
                     ;;
                 cost)
                     _arguments \
@@ -359,6 +365,15 @@ function _loki_spec_files {
         'dirs:directory:_files -/'
 }
 
+function _loki_claim {
+    _arguments \
+        '1:claim subcommand:((list\:"Issue claims on origin with tip, holder run, pull request and squat flags"))' \
+        '--json[With list: print the claims as a JSON array]' \
+        '--takeover[Take issue N over from a holder that stopped]:issue number:' \
+        '--yes[With --takeover: skip the confirmation]' \
+        '--help[Show help]'
+}
+
 function _loki_council {
     local -a council_cmds
     council_cmds=(
@@ -435,6 +450,19 @@ function _loki_memory {
         'help:Memory help'
     )
     _describe -t cmds 'memory subcommand' cmds
+}
+
+function _loki_knowledge {
+    local -a cmds
+    cmds=(
+        'show:Print the committed knowledge and KNOWLEDGE.md a run would get'
+        'on:Set knowledge.write true in loki.yaml (you commit it)'
+        'off:Set knowledge.write false in loki.yaml (you commit it)'
+        'export:Write the repo card file'
+        'compact:Fold merged run files into INDEX.md'
+        'standards:Organisation standards packs'
+    )
+    _describe -t cmds 'knowledge subcommand' cmds
 }
 
 function _loki_config {

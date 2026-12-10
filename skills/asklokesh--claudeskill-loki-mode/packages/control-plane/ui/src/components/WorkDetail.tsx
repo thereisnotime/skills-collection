@@ -1,24 +1,46 @@
-// The run page: the big picture first (Overview), then one section at a time. Each section has its own address, #run/<source>/<run>/<section>.
+// The work detail: one run of a piece of work, the big picture first (Overview), then one tab at a time: To check, Promised, Change, Proof, Cost and
+// time, Attempts. Tabs with an address use #run/<source>/<run>/<section>; Proof and Attempts switch in place. A running run shows its timeline with
+// the current stage lit, what it is doing now from the live event stream, promised and spend so far, and Stop. Everything drawn comes from the run
+// detail, its events and stream, its checks, the pr-state route and the work list; a route an older server does not serve leaves its part out.
 import { useEffect, useMemo, useState } from "react";
-import { continueRun, deleteRun, getRunDetail, stopRun, type RunDetail, type RunRow } from "../api";
-import { labelOf, ago, canContinue, duration, groupHolds, holdCounts, hostOf, safeHttpsHref, isRunning, money, promisedText, repoName, runKey, runTitle, SECTIONS, STAGES, stageNow, tone, verdictOf, type Bucket, type HoldGroup, type RunSection } from "../lib/model";
+import { continueRun, deleteRun, getDecisions, getPrState, getRunChecks, getRunDetail, getWork, getWorkItem, notServed, publishRun, stopRun, type CheckItem, type WorkCaps, type PrStateEntry, type RunChecks, type RunDecisions, type RunDetail, type RunRow, type WorkItem } from "../api";
+import { ago, canContinue, canDo, continuesLine, continuesOf, earlierAttempts, fixableItems, fixNote, statusSentence, workCostLine, workHref, duration, groupHolding, groupHolds, holdingCount, holdingLine, hostOf, isRunning, labelOf, money, nextAction, PR_NOT_OPENED, promisedText, publishable, repoName, runKey, runTitle, safeHttpsHref, tone, verdictOf, workChipClass, type Bucket, type HoldGroup, type NextAction, type RunSection } from "../lib/model";
 import { href } from "../lib/router";
+import { GLOSSARY } from "../lib/pages";
+import { clock, downloadReceipt, extrasOf, feedOf, foldStages, getRunEvents, mergeEvents, prNumber, runningStage, shortSha, stageCosts, timelineOf, usd, verifyReceipt, verifySentence, watchRunEvents, type RunEvent } from "../lib/detail";
 import { Chip } from "./WorkList";
 import { Icon } from "./Icon";
+import { Timeline } from "./Timeline";
+import { RunTabs, type RunTab } from "./RunTabs";
+import { Decisions, ItemSections, type FixAction } from "./CheckItems";
+import { useStartWatch, type StartWatch } from "../lib/data";
+import { Steer } from "./Steer";
+import { DeliveryCard, GitHubCard, type PublishAction } from "./GitHubCard";
 import { cardOf, HoldLine, QuestionCard, ReasonLine } from "./QuestionCard";
 
-const LINE_TONE = { met: "ok", unmet: "warn", waiting: "idle" } as const;
 const LINE_WORD = { met: "PROVEN", unmet: "UNMET", waiting: "PENDING" } as const;
 const lineWord = (s: keyof typeof LINE_WORD, running: boolean): string => (s === "waiting" && !running ? "NOT CHECKED" : LINE_WORD[s]);
-const GROUP_PAGE = 25;
+const GROUP_PAGE = 25, FILE_ROWS = 200;
 const num = (n: number | null | undefined): string => (typeof n === "number" ? n.toLocaleString("en-US") : "not recorded");
+type Extra = "proof" | "history";
+type Tab = RunSection | Extra;
 
-export function WorkDetail({ row, source, run, section, tick, bucket, onDismiss, onGone, onBack, backLabel, backHref }: {
+/** workView: the work page (#work/<change_id>) passes the piece of work it read (GET /v1/work/:id) and its caps; source and run are its latest
+ *  attempt, tab links stay on the work page, and onStartedRun reads the work again once a new attempt began. Without it this is the pinned run page. */
+export function WorkDetail({ row, source, run, section, tick, bucket, onDismiss, onGone, onBack, backLabel, backHref, workView = null, onStartedRun }: {
   row: RunRow | null; source: string; run: string; section: RunSection; tick: number; bucket: Bucket | null; onDismiss: (k: string) => void; onGone: () => void; onBack: () => void; backLabel: string; backHref: string;
+  workView?: { work: WorkItem; caps: WorkCaps | null } | null; onStartedRun?: () => void;
 }) {
   const [d, setD] = useState<RunDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { setD(null); setErr(null); }, [source, run]);
+  const [events, setEvents] = useState<RunEvent[] | null>(null);
+  const [eventsCut, setEventsCut] = useState(false);
+  const [checks, setChecks] = useState<RunChecks | null>(null);
+  const [work, setWork] = useState<WorkItem | null>(null);
+  const [pr, setPr] = useState<{ state: PrStateEntry | null; checking: boolean } | null>(null);
+  const [dec, setDec] = useState<RunDecisions | null>(null);
+  const [caps, setCaps] = useState<WorkCaps | null>(null);
+  useEffect(() => { setD(null); setErr(null); setEvents(null); setChecks(null); setWork(null); setPr(null); setDec(null); }, [source, run]);
   useEffect(() => {
     let live = true;
     getRunDetail(source, run).then((x) => { if (live) { setD(x); setErr(null); } }).catch((e: Error) => { if (live) setErr(e.message); });
@@ -26,147 +48,361 @@ export function WorkDetail({ row, source, run, section, tick, bucket, onDismiss,
   }, [source, run, tick]);
 
   const r: RunDetail | RunRow | null = d ?? row;
+  const running = r ? isRunning(r) : false;
+  const verdict = r?.verdict ?? null, issue = r?.issue_ref ?? null, prUrl = r?.pr_url ?? null, known = d !== null;
+
+  // Events: every page once, then, while the run is running, the live stream from the last seq read. A finished run reads its events once.
+  useEffect(() => {
+    if (!known) return;
+    const ctl = new AbortController();
+    let stop: (() => void) | null = null;
+    getRunEvents(source, run, ctl.signal).then((x) => {
+      if (ctl.signal.aborted) return;
+      setEvents(x.events); setEventsCut(!x.complete);
+      if (running) stop = watchRunEvents(source, run, x.last, (add) => setEvents((have) => mergeEvents(have ?? [], add)));
+    }).catch(() => { if (!ctl.signal.aborted) setEvents(null); });
+    return () => { ctl.abort(); stop?.(); };
+  }, [source, run, running, known]);
+
+  // What holds the label, with each named file's edit. Only a finished run has any; an older server's 404 leaves the grouped list in place.
+  useEffect(() => {
+    if (!known || running) { setChecks(null); return; }
+    let live = true;
+    getRunChecks(source, run).then((x) => { if (live) setChecks(x); }).catch(() => { if (live) setChecks(null); });
+    return () => { live = false; };
+  }, [source, run, running, verdict, known]);
+
+  // Whether the decisions route takes decisions on this run and whether every item is decided fair (GET only): the next action reads it.
+  useEffect(() => {
+    if (!known || running) { setDec(null); return; }
+    let live = true;
+    getDecisions(source, run).then((x) => { if (live) setDec(x); }).catch(() => { if (live) setDec(null); });
+    return () => { live = false; };
+  }, [source, run, running, verdict, known, tick]);
+
+  // The piece of work this run belongs to (the Attempts tab, the newer-attempt banner, the caps): the work page passes it; the pinned run page reads
+  // it by the run's change id (GET /v1/work/:id), and on a server without that route searches GET /v1/work as before.
+  const changeId = d?.change_id ?? null;
+  useEffect(() => {
+    if (workView) { setWork(workView.work); setCaps(workView.caps); return; }
+    if (!known) return;
+    let live = true;
+    const fuzzy = (): Promise<void> => getWork({ bucket: "all", repo: r?.origin_repo ?? null, q: issue ?? r?.title ?? run, include_hidden: true })
+      .then((w) => { if (live) { setWork(w.work.find((x) => x.latest.run_id === run || x.runs.some((a) => a.run_id === run && a.source_id === source)) ?? null); setCaps(w.caps ?? null); } });
+    getWorkItem(changeId ?? run).then((w) => { if (live) { setWork(w.work); setCaps(w.caps ?? null); } })
+      .catch((e: unknown) => { if (!live) return; if (notServed(e)) fuzzy().catch(() => { if (live) setWork(null); }); else setWork(null); }); // an older server: the Attempts tab is left out
+    return () => { live = false; };
+  }, [source, run, issue, known, changeId, workView, tick]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!prUrl) { setPr(null); return; }
+    let live = true;
+    getPrState().then((s) => { if (live) setPr({ state: s.states[prUrl] ?? null, checking: s.checking }); }).catch(() => { if (live) setPr(null); });
+    return () => { live = false; };
+  }, [prUrl, tick]);
+
   const back = <a className="back" href={backHref} onClick={(e) => { e.preventDefault(); onBack(); }}><Icon id="back" />{backLabel}</a>;
   if (!r) return <section className="detail" aria-live="polite"><div className="dwrap">{back}{err ? <div className="err">{err}</div> : <div className="empty">Loading</div>}</div></section>;
-  return <RunPage r={r} d={d} err={err} section={section} back={back} bucket={bucket} onDismiss={onDismiss} onGone={onGone} />;
+  const base = workView ? (s: RunSection): string => href.work(workView.work.change_id ?? workView.work.id, s) : undefined;
+  return <RunPage r={r} d={d} err={err} section={section} back={back} bucket={bucket} onDismiss={onDismiss} onGone={onGone} events={events} eventsCut={eventsCut} checks={checks} work={work} pr={pr} decisions={dec}
+    caps={caps} base={base} workPage={!!workView} onStarted={onStartedRun} />;
 }
 
-/** The page for one run, pure in its props so it can be drawn in a test. */
-export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone }: {
-  r: RunDetail | RunRow; d: RunDetail | null; err: string | null; section: RunSection; back: React.ReactNode; bucket: Bucket | null; onDismiss: (k: string) => void; onGone: () => void;
+/** The work page (#work/<change_id>): reads the piece of work (GET /v1/work/:id) on every tick and draws its latest attempt in full with WorkDetail,
+ *  so a new attempt replaces the old one in place and the attempts list stays current. */
+export function WorkPage({ id, section, tick, rows, bucketOf, onDismiss, onGone, onBack, backLabel, backHref }: {
+  id: string; section: RunSection; tick: number; rows: readonly RunRow[]; bucketOf: (r: RunRow) => Bucket; onDismiss: (k: string) => void; onGone: () => void; onBack: () => void; backLabel: string; backHref: string;
 }) {
+  const [w, setW] = useState<{ work: WorkItem; caps: WorkCaps | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [again, setAgain] = useState(0);
+  useEffect(() => { setW(null); setErr(null); }, [id]);
+  useEffect(() => {
+    let live = true;
+    getWorkItem(id).then((x) => { if (live) { setW({ work: x.work, caps: x.caps ?? null }); setErr(null); } }).catch((e: Error) => { if (live) setErr(e.message); });
+    return () => { live = false; };
+  }, [id, tick, again]);
+  // A start that began a run: read the work again now and twice more while the new run reaches this Hub (the event stream's tick also does).
+  const onStartedRun = (): void => { setAgain((n) => n + 1); for (const ms of [2000, 5000]) setTimeout(() => setAgain((n) => n + 1), ms); };
+  if (!w) {
+    const back = <a className="back" href={backHref} onClick={(e) => { e.preventDefault(); onBack(); }}><Icon id="back" />{backLabel}</a>;
+    return <section className="detail" aria-live="polite"><div className="dwrap">{back}{err ? <div className="err">{err}</div> : <div className="empty">Loading</div>}</div></section>;
+  }
+  const l = w.work.latest, row = rows.find((r) => r.source_id === l.source_id && r.run_id === l.run_id) ?? null;
+  return <WorkDetail row={row} source={l.source_id} run={l.run_id} section={section} tick={tick} bucket={row ? bucketOf(row) : null} onDismiss={onDismiss} onGone={onGone} onBack={onBack} backLabel={backLabel} backHref={backHref}
+    workView={w} onStartedRun={onStartedRun} />;
+}
+
+/** A named file in a holding line ("weakened test: backend/x.test.ts"), when the plain sentence does not already name it. */
+function fileOfRaw(raw: string, plain: string): string | null {
+  const m = /^[^:]{1,60}:\s*([^\s:]+(?:\/[^\s]*)?)$/.exec(raw.trim());
+  const f = m?.[1] ?? null;
+  return f && /[/.]/.test(f) && !plain.includes(f) ? f : null;
+}
+
+/** The page for one run, pure in its props so it can be drawn in a test. Every fetched input is optional: without it the page draws from d alone. */
+/** caps: what this Hub can do (canDo draws a control that cannot succeed as disabled, with the reason). base: tab addresses (the work page keeps
+ *  them on #work/<id>). workPage: this is the latest attempt of the work page, so the newer-attempt banner is never drawn and the earlier attempts
+ *  and total cost are. onStarted: a start from this page began a run (the work page reads the work again and shows the new attempt in place). */
+export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, events = null, eventsCut = false, checks = null, work = null, pr = null, decisions = null, caps = null, base, workPage = false, onStarted }: {
+  r: RunDetail | RunRow; d: RunDetail | null; err: string | null; section: RunSection; back: React.ReactNode; bucket: Bucket | null; onDismiss: (k: string) => void; onGone: () => void;
+  events?: RunEvent[] | null; eventsCut?: boolean; checks?: RunChecks | null; work?: WorkItem | null; pr?: { state: PrStateEntry | null; checking: boolean } | null; decisions?: RunDecisions | null;
+  caps?: WorkCaps | null; base?: (s: RunSection) => string; workPage?: boolean; onStarted?: () => void;
+}) {
+  const [extra, setExtra] = useState<Extra | null>(null);
+  const [decAbsent, setDecAbsent] = useState(false);
+  const sw = useStartWatch();
+  const [pub, setPub] = useState<{ busy: boolean; msg: { t: string; bad: boolean } | null; url: string | null }>({ busy: false, msg: null, url: null });
+  useEffect(() => { setExtra(null); }, [section, r.source_id, r.run_id]);
+  useEffect(() => { setDecAbsent(false); sw.clear(); setPub({ busy: false, msg: null, url: null }); }, [r.source_id, r.run_id]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = isRunning(r);
   const stages = d?.stages ?? [];
-  const at = stageNow(stages, r.current_stage);
-  const halted = !running && tone(r) !== "ok";
+  const now = runningStage(r.current_stage, stages);
+  const folded = foldStages(stages, running, r.current_stage, r.pr_url);
   const acc = d?.acceptance ?? [];
-  const proven = acc.filter((a) => a.status === "met").length;
+  const proven = acc.filter((a) => a.status === "met").length, unmet = acc.filter((a) => a.status === "unmet").length;
   const open = useMemo(() => {
     const raw = (d?.not_proven ?? []).filter((n) => !acc.some((a) => a.line === n));
     return raw.map((n) => d?.not_proven_plain?.find((p) => p.raw === n) ?? { kind: "other", plain: n, holds: "unknown" as const, raw: n });
   }, [d]); // eslint-disable-line react-hooks/exhaustive-deps
-  const groups = useMemo(() => groupHolds(open), [open]);
-  const counts = holdCounts(open);
+  const bad = !running && tone(r) !== "ok" && labelOf(r) !== "READY FOR REVIEW"; // READY FOR REVIEW: only the lines that hold the label are items
+  // What holds the label: the checks route when it answered (the server's holding items, the same ones the decisions route and the work list read),
+  // else the items the run detail names (holds), else the holding lines of the run itself. On a run that did not pass and is not PARTIAL, the lines
+  // Loki could not class are added, so a failed run shows what failed. "PR not opened" is never an item: it is the delivery card's.
+  const partial = String(verdictOf(r) ?? "").toUpperCase() === "PARTIAL";
+  const asItem = (h: { kind: string; plain: string; raw: string }): CheckItem => ({ kind: h.kind, plain: h.plain, file: fileOfRaw(h.raw, h.plain), raw: h.raw, holds: true, diff: null });
+  const delivery = (h: { raw: string }): boolean => PR_NOT_OPENED.test(h.raw);
+  const items: CheckItem[] = checks
+    ? [...checks.items, ...(bad && !partial ? open.filter((h) => h.holds === "unknown" && !delivery(h)).map(asItem) : [])]
+    : d?.holds ? d.holds.map((h) => asItem(open.find((o) => o.raw === h.raw) ?? { kind: h.kind, plain: h.raw, raw: h.raw }))
+    : open.filter((h) => (h.holds === "yes" || (h.holds === "unknown" && bad)) && !delivery(h)).map(asItem);
+  // One number for what needs a person, on every part of the page: the holding items (lib/model.ts holdingCount), grouped by kind for display, as
+  // the work list row counts them.
+  const cut = typeof checks?.items_cut === "number" && checks.items_cut > 0 ? checks.items_cut : 0;
+  const hg = groupHolding(items), holding = holdingCount(hg) + cut;
+  const itemRaws = new Set(items.map((i) => i.raw ?? i.plain));
+  // What holds nothing: every line that is not an item and not the delivery line, grouped as before.
+  const rest = groupHolds(open.filter((h) => !itemRaws.has(h.raw) && !delivery(h) && (h.holds === "no" || (h.holds === "unknown" && (!bad || partial)))));
   const why: { k: string; t: string }[] = [...(d?.stop_reason ? [{ k: "STOP", t: d.stop_reason }] : []), ...(r.integrity_reasons ?? []).map((t) => ({ k: "INTEGRITY", t }))];
   const files = r.diff_stat?.files ?? [];
-  const has: Record<RunSection, boolean> = { overview: true, promised: acc.length > 0, open: open.length > 0, change: files.length > 0, cost: true };
-  const shown: RunSection = has[section] ? section : "overview";
-  const to = (s: RunSection): string => href.run(r.source_id, r.run_id, s);
-  const reason = reasonLine(r, d, acc.length, proven, counts.holding);
+  const has: Record<Tab, boolean> = { overview: true, promised: acc.length > 0, open: open.length > 0 || items.length > 0, change: files.length > 0, cost: true, proof: !!(d?.proof || d?.receipt), history: !!work && work.runs.length > 0 };
+  const shown: Tab = extra && has[extra] ? extra : has[section] ? section : "overview";
+  const to = (s: RunSection): string => (base ? base(s) : href.run(r.source_id, r.run_id, s));
+  const reason = reasonLine(r, d, acc.length, proven, holding, holdingLine(hg));
+  // The actions this page offers on a finished run, each with whether the server would take it (a disabled button says why).
+  const label = String(labelOf(r) ?? "").toUpperCase().replace(/_/g, " ");
+  const fixItems = fixableItems(items).length; // only the items a new attempt can help (the advice may say another run cannot)
+  // A later publish writes published-pr.json, not the signed log, so the run's own pr_url stays empty; the detail's delivery carries that link.
+  const prNow = r.pr_url ?? pub.url ?? d?.delivery?.pr_url ?? null;
+  const pubCan = canDo("publish", caps, { running });
+  const pubWhyNot = running ? "The run is still running." : prNow ? null : !pubCan.ok ? pubCan.why : !d?.receipt ? "This run ended without a sealed receipt, so there is nothing to publish."
+    : !publishable(label, r.diff_stat ? files.length : 1) ? (r.diff_stat && files.length === 0 ? "The run changed no files, so there is nothing to publish." : `Loki opens a pull request only for work labelled VERIFIED, READY FOR REVIEW or PARTIAL; this run reads ${label || "no label"}.`) : null;
+  const publish: PublishAction = {
+    can: !running && !prNow && pubWhyNot === null, whyNot: pubWhyNot, busy: pub.busy, msg: pub.msg,
+    onPublish: () => void (async () => {
+      setPub((p) => ({ ...p, busy: true, msg: null }));
+      try { const x = await publishRun(r.source_id, r.run_id); setPub({ busy: false, url: x.pr_url, msg: { t: `The pull request is open: ${x.pr_url}`, bad: false } }); }
+      catch (e) { setPub((p) => ({ ...p, busy: false, msg: { t: (e as Error).message, bad: true } })); }
+    })(),
+  };
+  // Fix, Continue draft and Start again all post the retry route: one start, watched on this screen (starting, then the new attempt, or the refusal).
+  const retry = (): void => void sw.run(() => continueRun(r.source_id, r.run_id)).then((v) => {
+    if (v.phase !== "running" || !v.run) return;
+    if (workPage) onStarted?.();
+    else location.hash = work?.change_id ? workHref(work) : href.run(v.run.source_id, v.run.run_id);
+  });
+  const fc = canDo("fix", caps, { running, issue: !!r.issue_ref });
+  const fix: FixAction = {
+    can: fc.ok, whyNot: fc.why, busy: sw.busy, onFix: retry,
+    note: fixNote({ can: fc.ok, whyNot: fc.why, prUrl: prNow, prDraft: r.pr_draft ?? null, prState: pr?.state?.state ?? null, issue: !!r.issue_ref, n: fixItems }),
+  };
+  const canReady = !!decisions && decisions.decidable && decisions.all_fair && decisions.ready === null;
+  const next: NextAction = running ? null : nextAction({ canPublish: publish.can, canFix: fix.can, findings: fixItems, holding, canReady });
+  const decideOff = decisions && !decisions.decidable ? `Decisions are taken only on a run labelled READY FOR REVIEW. This one reads ${decisions.display_label ?? (label || "no label")}, so the decision buttons are off.` : null;
+  // A continued attempt checks the earlier lines again at the end: while none is checked yet, say so instead of an empty "0 of Y". The run detail
+  // carries continued_from too, so a long run whose intake event is no longer among the events on screen still shows it. A line once checked is
+  // a measured fact and is shown as measured.
+  const cont = continuesOf(events, d);
+  const contLine = cont && proven === 0 && (running || acc.every((a) => a.status === "waiting")) ? continuesLine(cont) : null;
+  // The one calm status sentence on the header, from the item groups (never a count that mixes notes in). "Ready to merge" needs an open pull
+  // request whose branch is not known to conflict.
+  const prOpen = !!prNow && pr?.state?.state !== "merged" && pr?.state?.state !== "closed";
+  const pinned = !workPage && !!work && !(work.latest.source_id === r.source_id && work.latest.run_id === r.run_id);
+  const status = statusSentence({ items, running, loaded: d !== null, label, cut, allFair: !!decisions?.all_fair, mergeable: prOpen && d?.merge?.state !== false, pinned });
+  const tabs: RunTab[] = [
+    { key: "overview", label: "Overview", href: to("overview") },
+    ...(has.open ? [{ key: "open", label: "To check", count: holding, hot: holding > 0, href: to("open") }] : []),
+    ...(has.promised ? [{ key: "promised", label: "Promised", count: contLine ? null : `${proven}/${acc.length}`, hot: unmet > 0, href: to("promised") }] : []),
+    ...(has.change ? [{ key: "change", label: "Change", count: files.length, href: to("change") }] : []),
+    ...(has.proof ? [{ key: "proof", label: "Proof" }] : []),
+    { key: "cost", label: "Cost and time", href: to("cost") },
+    ...(has.history && work ? [{ key: "history", label: "Attempts", count: work.attempts }] : []),
+  ];
+  const pick = (k: string): void => setExtra(k === "proof" || k === "history" ? k : null);
+  const eyebrow = [running ? "Running" : null, r.issue_ref ?? repoName(r), r.task_source, r.model].filter(Boolean).join(" · ");
+  const prSafe = safeHttpsHref(r.pr_url), prNum = prNumber(r.pr_url);
+  const newer = !workPage && work && !(work.latest.source_id === r.source_id && work.latest.run_id === r.run_id) ? work : null;
+  const tl = stages.length > 0 || running ? <Timeline stages={timelineOf(folded, running, r.pr_url)} current={running ? now.name : null} /> : null;
 
   return (
     <section className="detail" aria-live="polite">
       <div className="dhead">
         <div className="dwrap">
           {back}
-          <div className="dh">
-            <Chip r={r} />
-            <h2>{runTitle(r)}</h2>
-            <div className="meta">
-              <span>{repoName(r)}</span>{r.issue_ref ? <span>{r.issue_ref}</span> : null}<span>{ago(r.started_at ?? r.last_event_at)}</span>
-              {running && typeof r.elapsed_s === "number" ? <span>{duration(r.elapsed_s)} elapsed</span> : null}
-              {r.pr_url ? (safeHttpsHref(r.pr_url) ? <a href={safeHttpsHref(r.pr_url)!} target="_blank" rel="noopener noreferrer">{r.pr_draft ? "draft pull request" : "pull request"} on {hostOf(safeHttpsHref(r.pr_url)!)}</a> : <span className="clip">{r.pr_draft ? "draft pull request" : "pull request"}: {r.pr_url.slice(0, 200)}</span>) : null}
-            </div>
+          <div className="eyebrow">{eyebrow}</div>
+          <h2 className="h-title">{runTitle(r)}</h2>
+          <div className="meta">
+            {running ? <span className="chip run">{now.name}</span> : <Chip r={r} />}
+            {running ? <>{typeof r.elapsed_s === "number" ? <span>{duration(r.elapsed_s)} so far</span> : null}<span>{money(r)} spent</span>{r.last_event_at ? <span>last heard from {ago(r.last_event_at)}</span> : null}</>
+              : <span>{r.ended_at ? `finished ${ago(r.ended_at)}` : ago(r.started_at ?? r.last_event_at)}</span>}
+            {r.pr_url && (running || !d) ? (prSafe ? <a href={prSafe} target="_blank" rel="noopener noreferrer">{r.pr_draft ? "draft pull request" : "pull request"}{prNum ? ` #${prNum}` : ""} on {hostOf(prSafe)}</a> : <span className="clip">{r.pr_draft ? "draft pull request" : "pull request"}: {r.pr_url.slice(0, 200)}</span>) : null}
+            {d?.merge?.state === true && d.merge.target ? <span>merges into {d.merge.target}</span> : null}
           </div>
-          <div className="stages" aria-label="Stages">
-            {STAGES.map((s, i) => <div key={s} className={`stg ${running ? (i < at ? "done" : i === at ? "now" : "") : i < at || (!halted && i === at) ? "done" : i === at ? "halt" : ""}`}><b />{s}</div>)}
-          </div>
-          <nav className="tabs" aria-label="Sections of this run">
-            {SECTIONS.filter(([k]) => has[k]).map(([k, label], i) => (
-              <a key={k} href={to(k)} aria-current={shown === k ? "page" : undefined} title={`Press ${i + 1}`}>
-                {label}{k === "promised" ? <i>{proven}/{acc.length}</i> : k === "open" ? (counts.holding ? <i className="hot" title={`${counts.holding} of ${open.length} hold the label`}>{counts.holding}</i> : <i>{open.length}</i>) : k === "change" ? <i>{files.length}</i> : null}
-              </a>
-            ))}
-          </nav>
+          {status ? <p className="plain" role="status">{status}.</p> : null}
+          <RunTabs tabs={tabs} active={shown} onPick={pick} />
         </div>
       </div>
       <div className="dwrap dbody">
         {err ? <div className="err">{err}</div> : null}
+        {newer ? <div className="card lead" role="status"><p className="plain"><b>A newer attempt exists.</b> This page shows an earlier attempt, pinned. <a href={workHref(newer)}>Open the work and its latest attempt</a></p></div> : null}
+        {workPage && work ? <WorkSummary work={work} /> : null}
+        {!running && d ? <DeliveryCard prUrl={prNow} prDraft={r.pr_draft ?? d.delivery?.published?.draft ?? null} prState={pr?.state ?? null} checking={pr?.checking ?? false} delivery={d.delivery} head={r.diff_stat?.head ?? null} publish={publish} primary={next === "publish"} /> : null}
 
-        {shown === "overview" ? (
+        {shown === "overview" && running ? (
           <>
-            <Actions r={r} d={d} running={running} bucket={bucket} reason={reason} onDismiss={onDismiss} onGone={onGone} />
-            <div className="tiles">
-              {has.promised ? <a className={`tile ${proven === acc.length ? "ok" : "warn"}`} href={to("promised")}><small>Promised</small><b>{proven} of {acc.length}</b><span>{proven === acc.length ? "Every promise is proven" : `${acc.length - proven} not proven yet`}</span></a> : null}
-              {has.open ? <a className={`tile ${counts.holding ? "warn" : ""}`} href={to("open")}><small>Open items</small><b>{counts.holding}</b><span>{counts.holding === 1 ? "keeps" : "keep"} it from VERIFIED{counts.info + counts.unknown > 0 ? `, ${counts.info + counts.unknown} more to read` : ""}</span></a> : null}
-              {has.change && r.diff_stat ? <a className="tile" href={to("change")}><small>Change</small><b>{files.length} file{files.length === 1 ? "" : "s"}</b><span><em className="a">+{r.diff_stat.added}</em> <em className="d">-{r.diff_stat.removed}</em> lines</span></a> : null}
-              <a className="tile" href={to("cost")}><small>{running ? "Spent so far" : "Cost and time"}</small><b>{money(r)}</b><span>{!running && typeof r.wall_s === "number" ? duration(r.wall_s) : r.model ?? "see details"}</span></a>
+            {tl}
+            <div className="grid2">
+              <div className="card lead">
+                <h3>What it is doing now</h3>
+                <p className="plain">{now.sentence}</p>
+                {events ? <Feed events={events} /> : null}
+              </div>
+              <div>
+                <div className="card"><h3>Promised</h3>
+                  <p className="plain">{contLine ?? (acc.length ? <><b>{acc.length} line{acc.length === 1 ? "" : "s"} to prove.</b> {proven ? `${proven} proven so far.` : "None is checked yet, which is normal: checking happens in Verify."}</> : "The promise list is set before the build starts. It is not recorded yet.")}</p></div>
+                <div className="card"><h3>Spend so far</h3>
+                  <p className="plain"><b>{money(r)}.</b>{earlierRange(work, r.run_id)}</p></div>
+              </div>
             </div>
-            {why.length > 0 ? <div className="blk"><h4>Why this label</h4>{why.map((w, i) => <div className="find" key={i}><span className="k LIMIT">{w.k}</span><span>{w.t}</span></div>)}</div> : null}
-            {groups.filter((g) => g.holds === "yes" || (g.holds === "unknown" && tone(r) !== "ok")).map((g) => <Group key={g.key} g={g} open />)}
+            <Actions r={r} d={d} running bucket={bucket} reason={null} items={[]} why={[]} onDismiss={onDismiss} onGone={onGone} steer={<Steer source={r.source_id} run={r.run_id} events={events} />} caps={caps} sw={sw} onRetry={retry} />
+          </>
+        ) : null}
+
+        {shown === "overview" && !running ? (
+          <>
+            {tl}
+            <Actions r={r} d={d} running={false} bucket={bucket} reason={reason} items={items} holding={holding} why={why} onDismiss={onDismiss} onGone={onGone} openHref={to("open")} next={next} fix={fixItems > 0 ? fix : null} caps={caps} sw={sw} onRetry={retry} />
+            <div className="tiles">
+              {has.promised ? <a className={`card fact${proven === acc.length ? " t-ac" : ""}`} href={to("promised")}><div className="k">Promised</div><div className={`v${unmet ? " warn" : proven === acc.length ? " ok" : ""}`}>{contLine ? "Checked at the end" : `${proven} of ${acc.length}`}</div><div className="s">{contLine ?? (proven === acc.length ? "every line proven" : unmet ? `${unmet} not met` : `${acc.length - proven} not checked`)}</div></a> : null}
+              {has.open ? <a className={`card fact${holding ? " t-ink" : ""}`} href={to("open")}><div className="k">To check</div><div className={`v${holding ? " warn" : ""}`}>{holding}</div><div className="s">{holding ? `${holding === 1 ? "keeps" : "keep"} it from verified` : "nothing holds the label"}</div></a> : null}
+              {has.change && r.diff_stat ? <a className="card fact" href={to("change")}><div className="k">Change</div><div className="v">{files.length} file{files.length === 1 ? "" : "s"}</div><div className="s"><span className="ok">+{r.diff_stat.added.toLocaleString("en-US")}</span> <span className="bad">-{r.diff_stat.removed.toLocaleString("en-US")}</span> lines</div></a> : null}
+              <a className="card fact" href={to("cost")}><div className="k">Cost and time</div><div className="v">{money(r)}</div><div className="s">{typeof r.wall_s === "number" ? duration(r.wall_s) : r.model ?? "time not recorded"}</div></a>
+            </div>
+            <GitHubCard merge={d?.merge} prUrl={null} prDraft={r.pr_draft} prState={null} checking={false} />
+            <Disclosed rest={rest} openHref={to("open")} />
+          </>
+        ) : null}
+
+        {shown === "open" ? (
+          <>
+            {!running && labelOf(r) === "READY FOR REVIEW" && !decAbsent ? (
+              <div className="card lead">
+                <div className="verdict">{holding} thing{holding === 1 ? "" : "s"} to check.</div>
+                <p className="plain">{holding === 1 ? "This is the only reason" : "These are the only reasons"} the label is not verified. Read each edit and say whether it is fair. When every item is fair you can mark the pull request ready; the signed receipt does not change.</p>
+                <Decisions source={r.source_id} run={r.run_id} checks={checks?.items ?? []} initial={decisions} onAbsent={() => setDecAbsent(true)} fix={fixItems > 0 ? fix : null} primaryFix={next === "fix"} start={sw.view} />
+              </div>
+            ) : items.length > 0 ? (
+              <div className="card lead">
+                <div className="verdict">{onlyAdds(items) ? "Every edit only adds. Nothing was taken out." : `${holding} thing${holding === 1 ? "" : "s"} to check.`}</div>
+                <p className="plain">{holdingLine(hg)} {holding === 1 ? "This is the only reason" : "These are the only reasons"} the label is not verified.</p>
+                <ItemSections items={items} full fix={fixItems > 0 ? fix : null} decideOff={decideOff} primaryFix={next === "fix"} start={sw.view} />
+                {cut ? <p className="msg">{cut} more {cut === 1 ? "item holds" : "items hold"} the label and {cut === 1 ? "is" : "are"} not listed here.</p> : null}
+              </div>
+            ) : null}
+            {rest.length > 0 ? (
+              <details className="blk">
+                <summary><h4 style={{ display: "inline" }}>Notes <span>{rest.reduce((s, g) => s + g.items.length, 0)} for your information, holding nothing</span></h4></summary>
+                {rest.map((g) => <Group key={g.key} g={g} open={false} />)}
+              </details>
+            ) : null}
           </>
         ) : null}
 
         {shown === "promised" ? (
-          <div className="blk first">
-            <h4>What it promised <span>{promisedText(proven, acc.length)}</span></h4>
-            <div className="lines">
+          <div className="card">
+            <h3>What it promised, and whether it kept it</h3>
+            <p className="sub">{acc.length} line{acc.length === 1 ? "" : "s"}{d?.acceptance_source === "issue" ? ", taken from the issue's own acceptance list" : d?.acceptance_source === "plan" ? ", from the plan Loki wrote" : ""}. {acc.some((a) => typeof a.checks === "number") ? `${acc.reduce((s, a) => s + (a.checks || 0), 0)} checks in all. ` : ""}{contLine ?? `${promisedText(proven, acc.length)}.`}</p>
+            <ul className="checks">
               {acc.map((a, i) => (
-                <div className="ln" key={i}>
-                  <span className={`st ${LINE_TONE[a.status]}`}>{a.status === "met" ? <Icon id="done" /> : a.status === "unmet" ? <Icon id="pause" /> : null}</span>
-                  <span>{a.line}</span><span className="ev">{lineWord(a.status, running)}</span>
-                  {a.reason ? <ReasonLine reason={a.reason} /> : null}
-                </div>
+                <li key={i}>
+                  {a.status === "met" ? <Icon id="done" /> : <span className={`st ${a.status === "unmet" ? "warn" : "idle"}`} />}
+                  <span>{a.line} <span className="dim">{[typeof a.checks === "number" ? `${a.checks} check${a.checks === 1 ? "" : "s"}` : "", a.status === "met" ? "" : lineWord(a.status, running).toLowerCase()].filter(Boolean).join(", ")}</span>
+                    {a.reason ? <> <ReasonLine reason={a.reason} /></> : null}</span>
+                </li>
               ))}
-            </div>
-          </div>
-        ) : null}
-
-        {shown === "open" ? (
-          <div className="blk first">
-            <h4>Open items <span>{counts.holding} {counts.holding === 1 ? "holds" : "hold"} the label, {counts.info + counts.unknown} for your information</span></h4>
-            {groups.map((g) => <Group key={g.key} g={g} open={g.holds === "yes"} />)}
+            </ul>
           </div>
         ) : null}
 
         {shown === "change" && r.diff_stat ? (
-          <div className="blk first">
-            <h4>What changed <span>{files.length} file{files.length === 1 ? "" : "s"}, <em className="a">+{r.diff_stat.added}</em> <em className="d">-{r.diff_stat.removed}</em></span></h4>
-            <div className="lines files2">
-              {files.map((f) => {
-                const tot = (f.added ?? 0) + (f.removed ?? 0), max = Math.max(1, ...files.map((x) => (x.added ?? 0) + (x.removed ?? 0)));
-                return <div className="ln" key={f.path}><span /><span className="mono" title={f.path}>{f.path}<u style={{ width: `${Math.max(2, Math.round((tot / max) * 100))}%` }} /></span><span className="ev"><span className="g">+{f.added ?? "?"}</span> <span className="b">-{f.removed ?? "?"}</span></span></div>;
-              })}
+          <div className="card">
+            <h3>The change</h3>
+            <p className="plain">{files.length} file{files.length === 1 ? "" : "s"}, {r.diff_stat.added.toLocaleString("en-US")} lines added, {r.diff_stat.removed.toLocaleString("en-US")} removed, measured against <span className="mono">{shortSha(r.diff_stat.base)}</span>.</p>
+            <div className="tw">
+              <table>
+                <thead><tr><th>File</th><th className="num">Added</th><th className="num">Removed</th><th style={{ width: "22%" }} /></tr></thead>
+                <tbody>
+                  {files.slice(0, FILE_ROWS).map((f) => {
+                    const tot = (f.added ?? 0) + (f.removed ?? 0), max = Math.max(1, ...files.map((x) => (x.added ?? 0) + (x.removed ?? 0)));
+                    return <tr key={f.path}><td className="mono" title={f.path}>{f.path}</td><td className="num ok">+{f.added ?? "?"}</td><td className="num bad">{f.removed ? `-${f.removed}` : f.removed === 0 ? "" : "?"}</td><td><span className="bar"><i style={{ width: `${Math.max(2, Math.round((tot / max) * 100))}%` }} /></span></td></tr>;
+                  })}
+                  {files.length > FILE_ROWS ? <tr><td className="dim">{files.length - FILE_ROWS} more files</td><td /><td /><td /></tr> : null}
+                </tbody>
+              </table>
             </div>
+            {prSafe ? <div className="btns"><a className="btn" href={`${prSafe.replace(/\/+$/, "")}/files`} target="_blank" rel="noopener noreferrer"><Icon id="ext" />Open the diff on {hostOf(prSafe)}</a></div> : null}
           </div>
         ) : null}
 
-        {shown === "cost" ? (
-          <div className="blk first">
-            <h4>Cost and time</h4>
-            <div className="grid2">
-              <div className="card"><small>{running ? "Spent so far" : "Spent"}</small><div className="big">{money(r)}</div>
-                {r.cost_usd === null && r.total_sessions > 0 ? <small style={{ marginTop: 6 }}>{r.measured_sessions} of {r.total_sessions} sessions priced</small> : null}
-                <dl className="kv" style={{ marginTop: 12 }}>
-                  {r.model ? <><dt>Model</dt><dd>{r.model}</dd></> : null}
-                  {r.provider ? <><dt>Provider</dt><dd>{r.provider}</dd></> : null}
-                  <dt>Sessions</dt><dd>{r.total_sessions}</dd>
-                  <dt>Tokens in, uncached</dt><dd>{num(r.input_tokens)}</dd>
-                  <dt>Tokens out</dt><dd>{num(r.output_tokens)}</dd>
-                </dl>
-              </div>
-              <div className="card"><small>Time</small><div className="big">{running ? duration(r.elapsed_s) : duration(r.wall_s)}</div>
-                <dl className="kv" style={{ marginTop: 12 }}>
-                  <dt>Started</dt><dd>{ago(r.started_at ?? r.last_event_at)}</dd>
-                  {d?.receipt?.sha256 ? <><dt>Receipt</dt><dd className="mono">sha256:{d.receipt.sha256.slice(0, 8)}...{d.receipt.sha256.slice(-4)} {d.receipt.signed ? "signed" : "not signed"}</dd></> : <><dt>Receipt</dt><dd>none yet</dd></>}
-                  <dt>Run</dt><dd className="mono">{r.run_id}</dd>
-                </dl>
-              </div>
-            </div>
-            {stages.length > 0 ? (
-              <div className="blk"><h4>Stages</h4>
-                <div className="lines">
-                  {stages.map((s, i) => {
-                    const secs = s.started_at && s.ended_at ? Math.max(0, (Date.parse(s.ended_at) - Date.parse(s.started_at)) / 1000) : null;
-                    return <div className="ln" key={i}><span className={`st ${s.status === "completed" ? "ok" : s.status === "failed" ? "bad" : "idle"}`}>{s.status === "completed" ? <Icon id="done" /> : null}</span><span>{s.stage.replace(/_/g, " ")}</span><span className="ev">{secs !== null ? duration(secs) : String(s.status ?? "")}</span>{s.reason ? <span className="why">{s.reason}</span> : null}</div>;
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {shown === "proof" ? <Proof r={r} d={d} /> : null}
+
+        {shown === "cost" ? <Cost r={r} d={d} folded={folded} events={events} cut={eventsCut} running={running} /> : null}
+
+        {shown === "history" && work ? <Attempts work={work} current={r} /> : null}
+        {sw.view && shown !== "overview" && shown !== "open" ? <p className={`msg${sw.view.phase === "refused" || sw.view.phase === "exited" ? " bad" : ""}`} role="status">{sw.view.text}</p> : null}
       </div>
     </section>
+  );
+}
+
+const onlyAdds = (items: readonly CheckItem[]): boolean => items.length > 0 && items.every((i) => i.diff && !i.diff.truncated && i.diff.removed === 0 && i.diff.added > 0);
+
+function earlierRange(work: WorkItem | null, runId: string): string {
+  const c = (work?.runs ?? []).filter((a) => a.run_id !== runId && a.label !== "RUNNING" && typeof a.cost_usd === "number").map((a) => a.cost_usd as number);
+  if (c.length === 0) return "";
+  const lo = Math.min(...c), hi = Math.max(...c);
+  return c.length === 1 ? ` The earlier attempt of this work cost ${usd(lo)}.` : ` Earlier attempts of this work ended between ${usd(lo)} and ${usd(hi)}.`;
+}
+
+function Feed({ events }: { events: RunEvent[] }) {
+  const lines = feedOf(events);
+  if (lines.length === 0) return <p className="note">No event has arrived yet.</p>;
+  return <ul className="feed" aria-live="polite">{lines.map((l, i) => <li key={`${l.ts}-${i}`}><time dateTime={l.ts}>{clock(l.ts)}</time><span className={l.quiet ? "dim" : undefined}>{l.text}</span></li>)}</ul>;
+}
+
+/** The notes that hold nothing: counts by kind, the lines themselves on the To check tab. */
+function Disclosed({ rest, openHref }: { rest: HoldGroup[]; openHref: string }) {
+  const rows = rest.map((g) => ({ t: g.title, n: g.items.length }));
+  const total = rows.reduce((s, x) => s + x.n, 0);
+  if (total === 0) return null;
+  const top = [...rows].sort((a, b) => b.n - a.n)[0];
+  return (
+    <div className="card">
+      <h3>Also disclosed, holding nothing</h3>
+      <p className="plain">{total} note{total === 1 ? " does" : "s do"} not affect the label.{top && rows.length > 1 ? ` The largest group: ${top.t.replace(/[.\s]+$/, "").toLowerCase()} (${top.n}).` : ""}</p>
+      <details><summary>Details</summary><div className="raw">{rows.map((x) => `${x.t.replace(/[.\s]+$/, "")}: ${x.n}`).join("\n")}</div></details>
+      <div className="btns"><a className="btn" href={openHref}>Read them</a></div>
+    </div>
   );
 }
 
@@ -189,7 +425,26 @@ export function Group({ g, open }: { g: HoldGroup; open: boolean }) {
   );
 }
 
-function Actions({ r, d, running, bucket, reason, onDismiss, onGone }: { reason: string | null; r: RunRow; d: RunDetail | null; running: boolean; bucket: Bucket | null; onDismiss: (k: string) => void; onGone: () => void }) {
+/** The lead verdict sentence for a finished run, from its label, its promised lines (unmet, and waiting: not checked) and what holds it. Only
+ *  READY FOR REVIEW says the work is done; a label with nothing else to say reads its glossary sentence, never the bare label. */
+export function leadSentence(r: RunRow, holding: number, unmet: number, waiting = 0): string {
+  const v = String(verdictOf(r) ?? "").toUpperCase(), shown = String(labelOf(r) ?? "").toUpperCase().replace(/_/g, " ").trim();
+  if (v === "TAMPERED") return "The receipt no longer matches what Loki signed.";
+  if (v === "VERIFIED" || v === "ALREADY_SATISFIED") return v === "VERIFIED" ? "Verified. Nothing needs your eyes." : "Already done. Nothing was built.";
+  if (v.startsWith("FAILED")) return "This attempt did not deliver a change Loki can stand behind.";
+  if (v.startsWith("SPEC_CONFLICT") || v.startsWith("BLOCKED")) return "Loki stopped because the task contradicts itself.";
+  const eyes = holding > 0 ? ` ${holding === 1 ? "One thing needs" : `${holding} things need`} your eyes.` : "";
+  if (unmet > 0) return `${unmet} promise${unmet === 1 ? " was" : "s were"} not met.${eyes}`;
+  if (waiting > 0) return `${waiting} promise${waiting === 1 ? " was" : "s were"} not checked, so this is not verified.${eyes}`;
+  if (holding > 0) return shown === "READY FOR REVIEW" ? `The work is done.${eyes}` : `Not verified yet.${eyes}`;
+  const g = GLOSSARY.find(([k]) => k.replace(/_/g, " ") === shown);
+  return g ? g[1].split(". ")[0]!.replace(/\.?$/, ".") : "Finished, not verified.";
+}
+
+function Actions({ r, d, running, bucket, reason, items, holding = items.length, why, onDismiss, onGone, openHref, steer = null, next = null, fix = null, caps = null, sw, onRetry }: {
+  r: RunRow; d: RunDetail | null; running: boolean; bucket: Bucket | null; reason: string | null; items: CheckItem[]; holding?: number; why: { k: string; t: string }[]; onDismiss: (k: string) => void; onGone: () => void; openHref?: string; steer?: React.ReactNode;
+  next?: NextAction; fix?: FixAction | null; caps?: WorkCaps | null; sw: StartWatch; onRetry: () => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; bad: boolean } | null>(null);
   const [confirm, setConfirm] = useState<"delete" | "stop" | null>(null);
@@ -200,32 +455,183 @@ function Actions({ r, d, running, bucket, reason, onDismiss, onGone }: { reason:
     try { await f(); setMsg({ t: ok, bad: false }); } catch (e) { setMsg({ t: (e as Error).message, bad: true }); } finally { setBusy(false); setConfirm(null); }
   };
   const card = cardOf(d?.question, d?.blocked_question), q = card !== null;
+  const unmet = (d?.acceptance ?? []).filter((a) => a.status === "unmet").length, waiting = (d?.acceptance ?? []).filter((a) => a.status === "waiting").length;
+  const v = String(verdictOf(r) ?? "").toUpperCase();
+  const stopC = canDo("stop", caps), delC = canDo("delete", caps), againC = canDo(canContinue(r) ? "continue" : "again", caps, { running, issue: !!r.issue_ref });
+  const again = !running && !canContinue(r) && !!(r.issue_ref ?? "").trim() && v !== "VERIFIED" && v !== "ALREADY_SATISFIED" && !q;
   return (
-    <div className={`ask${tone(r) === "warn" || q ? " warn" : ""}`}>
-      {card ? <QuestionCard card={card} source={r.source_id} run={r.run_id} /> : <><h3>{running ? "In progress" : bucket === "needs" ? "Waiting on you" : "Actions"}</h3>{reason ? <p>{reason}</p> : null}</>}
-      <div className="acts">
+    <div className={running ? "card" : "card lead"}>
+      {card ? <QuestionCard card={card} source={r.source_id} run={r.run_id} />
+        : running ? <><h3>Step in</h3><p className="plain">You do not have to. Stopping ends the run; usage so far is kept and any work stays on its branch.</p>{steer}</>
+        : <><div className="verdict">{leadSentence(r, holding, unmet, waiting)}</div>{reason ? <p className="plain">{reason}</p> : null}</>}
+      {why.length > 0 ? <div className="blk"><h4>Why this label</h4>{why.map((w, i) => <div className="find" key={i}><span className="k LIMIT">{w.k}</span><span>{w.t}</span></div>)}</div> : null}
+      {items.length > 0 ? <ItemSections items={items} full={false} fix={fix} primaryFix={next === "fix"} start={null} /> : null}
+      <div className="btns">
         {running ? (confirm === "stop"
-          ? <><button className="btn bad" disabled={busy} onClick={() => void act(() => stopRun(r.source_id, r.run_id), "Stop requested.")}>Stop this run</button><button className="btn" onClick={() => setConfirm(null)}>Keep running</button></>
-          : <button className="btn" onClick={() => setConfirm("stop")}><Icon id="pause" />Stop</button>) : null}
-        {safeHttpsHref(r.pr_url) ? <a className="btn pri" href={safeHttpsHref(r.pr_url)!} target="_blank" rel="noopener noreferrer" title={safeHttpsHref(r.pr_url)!}><Icon id="ext" />Open pull request on {hostOf(safeHttpsHref(r.pr_url)!)}</a> : null}
-        {canContinue(r) ? <button className="btn" disabled={busy} title="Runs loki start on the issue again: it builds on this draft's branch, takes its open holds as the task and updates the same pull request" onClick={() => void act(() => continueRun(r.source_id, r.run_id), "Continuing the draft: a new run started on its branch.")}>Continue draft</button> : null}
-        {bucket === "needs" && !q ? <button className="btn" onClick={() => onDismiss(key)}>Mark as seen</button> : null}
+          ? <><button className="btn bad" disabled={busy || !stopC.ok} title={stopC.why ?? undefined} onClick={() => void act(() => stopRun(r.source_id, r.run_id), "Stop requested.")}>Stop this run now</button><button className="btn" onClick={() => setConfirm(null)}>Keep running</button></>
+          : <button className="btn" disabled={!stopC.ok} title={stopC.why ?? undefined} onClick={() => setConfirm("stop")}><Icon id="pause" />Stop</button>) : null}
+        {!running && next === "ready" && openHref ? <a className="btn pri" href={openHref}>Mark the pull request ready</a> : null}
+        {!running && items.length > 0 && openHref ? <a className={`btn${next === "check" ? " pri" : ""}`} href={openHref}>Check {holding === 1 ? "the one thing" : `the ${holding} things`}</a> : null}
+        {canContinue(r) && !fix ? <button className={`btn${next === null ? " pri" : ""}`} disabled={busy || sw.busy || !againC.ok} title={againC.why ?? "Runs loki start on the issue again: it builds on this draft's branch, takes its open holds as the task and updates the same pull request"} onClick={onRetry}>Continue draft</button> : null}
+        {again && !fix ? <button className={`btn${next === null ? " pri" : ""}`} disabled={busy || sw.busy || !againC.ok} title={againC.why ?? `Runs loki start ${r.issue_ref} again in this repository`} onClick={onRetry}>Start again</button> : null}
+        {bucket === "needs" && !q && !running ? <button className="btn" onClick={() => onDismiss(key)}>Mark as seen</button> : null}
         {!running ? (confirm === "delete"
           ? <><button className="btn bad" disabled={busy} onClick={() => void (async () => { setBusy(true); try { await deleteRun(r.source_id, r.run_id); onGone(); } catch (e) { setMsg({ t: (e as Error).message, bad: true }); setConfirm(null); } finally { setBusy(false); } })()}>Delete for good</button><button className="btn" onClick={() => setConfirm(null)}>Cancel</button></>
-          : <button className="btn" onClick={() => setConfirm("delete")}>Delete run</button>) : null}
+          : <button className="btn ghost" disabled={!delC.ok} title={delC.why ?? undefined} onClick={() => setConfirm("delete")}>Delete run</button>) : null}
       </div>
-      {!r.pr_url && !running ? <p className="msg">No pull request was opened for this run.{tone(r) !== "ok" && r.issue_ref ? <> To try again, run <code className="cmd">loki start {r.issue_ref}</code> in the repository.</> : null}</p> : null}
+      {!r.pr_url && !running && tone(r) !== "ok" && r.issue_ref ? <p className="msg">To start this task again from a terminal, run <code className="cmd">loki start {r.issue_ref}</code> in the repository.</p> : null}
+      {!againC.ok && (canContinue(r) || again) && !fix && !running ? <p className="msg">{againC.why}</p> : null}
+      {sw.view ? <p className={`msg${sw.view.phase === "refused" || sw.view.phase === "exited" ? " bad" : ""}`} role="status">{sw.view.text}</p> : null}
       {msg ? <p className={`msg${msg.bad ? " bad" : ""}`} role="status">{msg.t}</p> : null}
     </div>
   );
 }
 
+/** The work page's strip above the latest attempt: the cost across attempts and the latest one's own, and every earlier attempt, collapsed, each
+ *  linking to its pinned page. */
+function WorkSummary({ work }: { work: WorkItem }) {
+  const earlier = earlierAttempts(work);
+  return (
+    <div className="card">
+      <p className="plain"><b>Cost:</b> {workCostLine(work)}</p>
+      {earlier.length > 0 ? (
+        <details>
+          <summary>{earlier.length} earlier attempt{earlier.length === 1 ? "" : "s"}</summary>
+          <ul className="checks">
+            {earlier.map((a) => (
+              <li key={`${a.source_id}/${a.run_id}`}>
+                <span className={workChipClass(a.label)}>{a.label.replace(/_/g, " ")}</span>
+                <span><a href={href.run(a.source_id, a.run_id)}>{ago(a.started_at) || "an unknown time"}</a> <span className="dim">{usd(a.cost_usd)}, {a.run_id}</span></span>
+              </li>
+            ))}
+          </ul>
+          {work.runs.length < work.attempts ? <p className="note">The newest {work.runs.length} of {work.attempts} attempts are listed.</p> : null}
+        </details>
+      ) : null}
+    </div>
+  );
+}
+
+function Proof({ r, d }: { r: RunRow; d: RunDetail | null }) {
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ t: string; bad: boolean } | null>(null);
+  useEffect(() => { setMsg(null); }, [r.source_id, r.run_id]);
+  const p = d?.proof ?? null, rc = d?.receipt ?? null, fix = extrasOf(d).fix_rounds;
+  const signedV = rc?.verdict ?? null, shownLabel = String(labelOf(r) ?? "");
+  const run = async (f: () => Promise<{ t: string; bad: boolean } | null>): Promise<void> => {
+    setBusy(true);
+    try { const m = await f(); if (m) setMsg(m); } catch (e) { setMsg({ t: (e as Error).message, bad: true }); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      {p ? (
+        <div className="grid2">
+          <div className="card fact"><div className="k">Loki's own proof</div><div className={`v ${p.failed ? "bad" : "ok"}`}>{p.proved} passed</div><div className="s">{p.failed} failed, {duration(p.seconds)}, round {p.round}</div></div>
+          <div className="card fact"><div className="k">Fix rounds</div><div className="v">{typeof fix === "number" ? fix : "?"}</div><div className="s">{fix === 0 ? "no fix round was needed" : typeof fix === "number" ? `round${fix === 1 ? "" : "s"} to make the checks pass` : "not recorded"}</div></div>
+        </div>
+      ) : <div className="card"><h3>Loki's own proof</h3><p className="plain">No proof result was recorded for this run.</p></div>}
+      <div className="card">
+        <h3>Signed receipt</h3>
+        {rc ? (
+          <>
+            <p className="plain">{signedV ? <>The receipt says <b>{signedV.replace(/_/g, " ")}</b>, and that is what is {rc.signed ? "signed" : "recorded"}. </> : null}
+              {signedV && shownLabel && shownLabel.toUpperCase() !== signedV.toUpperCase() ? <>{shownLabel} is how the Hub reads it for you. </> : null}
+              The label is a reading of the receipt; every gate reads the signed verdict, never the label.</p>
+            <div className="raw">{`sha256 ${rc.sha256 ?? "not recorded"}\nsigned: ${rc.signed ? "yes" : "no"}\nverdict as signed: ${signedV ?? "not recorded"}`}</div>
+            <div className="btns">
+              <button className="btn" disabled={busy} onClick={() => void run(async () => verifySentence(await verifyReceipt(r.source_id, r.run_id)))}>Verify the signature</button>
+              <button className="btn" disabled={busy} onClick={() => void run(async () => { await downloadReceipt(r.source_id, r.run_id); return null; })}>Download the receipt</button>
+            </div>
+            {msg ? <p className={`msg${msg.bad ? " bad" : ""}`} role="status">{msg.t}</p> : null}
+          </>
+        ) : <p className="plain">{isRunning(r) ? "The receipt is written when the run finishes." : "This run ended without a receipt."}</p>}
+      </div>
+    </>
+  );
+}
+
+function Cost({ r, d, folded, events, cut, running }: { r: RunRow; d: RunDetail | null; folded: ReturnType<typeof foldStages>; events: RunEvent[] | null; cut: boolean; running: boolean }) {
+  const c = events ? stageCosts(events, typeof r.cost_usd === "number" ? r.cost_usd : null) : null;
+  const maxS = Math.max(1, ...folded.map((g) => g.seconds ?? 0));
+  return (
+    <>
+      <div className="card">
+        <h3>Where the time and money went</h3>
+        {folded.map((g, i) => (
+          <div className="tl" key={g.name}>
+            <b>{g.name}</b>
+            <span className="bar"><i style={{ width: `${g.seconds ? Math.max(1, Math.round((g.seconds / maxS) * 100)) : 0}%` }} /></span>
+            <span className="num">{g.status === "skipped" ? "skipped" : g.status === "running" ? "working" : g.seconds !== null ? duration(g.seconds) : g.status === "waiting" ? "" : "not timed"}</span>
+            <span className={`num${c && c.byStage[i] === null ? " dim" : ""}`}>{c ? (c.byStage[i] !== null ? usd(c.byStage[i]) : "none") : ""}</span>
+          </div>
+        ))}
+        <p className="sub" style={{ marginTop: 10 }}>
+          {c && c.proof !== null ? `The proof session cost ${usd(c.proof)}; it runs inside Build. ` : ""}
+          {c && c.other !== null && !cut ? `${usd(c.other)} of the total is not carried by any stage's cost record. ` : ""}
+          {`${running ? "Spent so far" : "Total"} ${money(r)}${r.model ? ` on ${r.model}` : ""}.`}
+          {!c ? " Cost per stage is read from the run's events, which have not loaded." : cut ? " This run has more events than the page reads, so the stage costs may be incomplete." : ""}
+        </p>
+      </div>
+      <div className="grid2">
+        <div className="card"><h3>{running ? "Spent so far" : "Spent"}</h3><div className="big">{money(r)}</div>
+          {r.cost_usd === null && r.total_sessions > 0 ? <p className="note">{r.measured_sessions} of {r.total_sessions} sessions priced</p> : null}
+          <dl className="kv" style={{ marginTop: 12 }}>
+            {r.model ? <><dt>Model</dt><dd>{r.model}</dd></> : null}
+            {r.provider ? <><dt>Provider</dt><dd>{r.provider}</dd></> : null}
+            <dt>Sessions</dt><dd>{r.total_sessions}</dd>
+            {r.token_sessions === 0 ? <><dt>Tokens</dt><dd>not recorded</dd></> : <><dt>Tokens in, uncached</dt><dd>{num(r.input_tokens)}</dd>
+            <dt>Tokens out</dt><dd>{num(r.output_tokens)}</dd></>}
+            {r.token_sessions !== 0 && typeof extrasOf(d).cache_read_tokens === "number" ? <><dt>Read from cache</dt><dd>{num(extrasOf(d).cache_read_tokens)} tokens</dd></> : null}
+          </dl>
+        </div>
+        <div className="card"><h3>Time</h3><div className="big">{(running ? duration(r.elapsed_s) : duration(r.wall_s ?? r.elapsed_s)) || "not recorded"}</div>
+          <dl className="kv" style={{ marginTop: 12 }}>
+            <dt>Started</dt><dd>{ago(r.started_at ?? r.last_event_at)}</dd>
+            {r.ended_at ? <><dt>Finished</dt><dd>{ago(r.ended_at)}</dd></> : null}
+            <dt>Run</dt><dd className="mono">{r.run_id}</dd>
+          </dl>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Attempts({ work, current }: { work: WorkItem; current: RunRow }) {
+  const maxUsd = Math.max(0.01, ...work.runs.map((a) => a.cost_usd ?? 0));
+  return (
+    <div className="card">
+      <h3>This work, attempt by attempt</h3>
+      <p className="sub">{work.attempts} run{work.attempts === 1 ? "" : "s"}, {typeof work.cost_usd_total === "number" ? `${usd(work.cost_usd_total)} in all` : "not every run was priced"}.{work.runs.length < work.attempts ? ` The newest ${work.runs.length} are shown.` : ""}</p>
+      <div className="tw">
+        <table>
+          <thead><tr><th>Started</th><th>Result</th><th className="num">Cost</th><th className="num">Time</th><th style={{ width: "24%" }} /></tr></thead>
+          <tbody>
+            {work.runs.map((a) => {
+              const me = a.run_id === current.run_id && a.source_id === current.source_id;
+              return (
+                <tr key={`${a.source_id}/${a.run_id}`}>
+                  <td>{me ? <b>{ago(a.started_at)}, this one</b> : <a href={href.run(a.source_id, a.run_id)}>{ago(a.started_at)}</a>}</td>
+                  <td><span className={workChipClass(a.label)}>{a.label.replace(/_/g, " ")}</span></td>
+                  <td className="num">{usd(a.cost_usd)}</td>
+                  <td className="num">{duration(a.elapsed_s)}</td>
+                  <td><span className="bar"><i style={{ width: `${Math.round(((a.cost_usd ?? 0) / maxUsd) * 100)}%` }} /></span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 /** One plain sentence on why the run is where it is, from the data the run carries; null when there is nothing to say. */
-export function reasonLine(r: RunRow, d: RunDetail | null, total: number, proven: number, holding = 0): string | null {
+export function reasonLine(r: RunRow, d: RunDetail | null, total: number, proven: number, holding = 0, holdLine = ""): string | null {
   if (d?.blocked_question) return null;
-  if (isRunning(r)) return r.current_stage ? `Working in the ${r.current_stage.replace(/_/g, " ")} stage.` : null;
+  if (isRunning(r)) return runningStage(r.current_stage, d?.stages ?? []).sentence;
   const v = String(verdictOf(r) ?? "").trim();
-  const shown = String(labelOf(r) ?? "").trim(), why = v === "PARTIAL" && r.display_reason ? ` (${r.display_reason})` : "";
-  const parts = [v ? `Loki labelled this ${shown || v}${why}.` : "", d?.stop_reason ?? "", total > 0 ? `${promisedText(proven, total)}.` : "", holding > 0 && v === "PARTIAL" ? `${holding} open item${holding === 1 ? " keeps" : "s keep"} it from VERIFIED.` : ""].filter(Boolean);
+  // A PARTIAL run with its items grouped names them (holdLine, lib/model.ts holdingLine) instead of a second count in other words.
+  const shown = String(labelOf(r) ?? "").trim(), why = v === "PARTIAL" && r.display_reason && !(holdLine && holding > 0) ? ` (${r.display_reason})` : "";
+  const parts = [v ? `Loki labelled this ${shown || v}${why}.` : "", d?.stop_reason ?? "", total > 0 ? `${promisedText(proven, total)}.` : "", holding > 0 && v === "PARTIAL" ? (holdLine || `${holding} open item${holding === 1 ? " keeps" : "s keep"} it from VERIFIED.`) : ""].filter(Boolean);
   return parts.length ? parts.join(" ") : null;
 }

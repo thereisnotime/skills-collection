@@ -1310,6 +1310,7 @@ function createSearchCommand(): Command {
         timeout: options.timeout,
         ignoreInvalidUrls: options.ignoreInvalidUrls,
         highlights: options.highlights,
+        enrichment: options.enrichment,
         scrape: options.scrape,
         scrapeFormats,
         onlyMainContent: onlyMainContentFlag(options),
@@ -1336,6 +1337,14 @@ function createSearchCommand(): Command {
   searchCmd.option(
     '--no-domain-tools',
     'Disable domain matching; source selection still controls semantic tools'
+  );
+  searchCmd.option(
+    '--enrichment',
+    'Enable supplemental structured enrichment (data.additionalResults)'
+  );
+  searchCmd.option(
+    '--no-enrichment',
+    'Disable supplemental structured enrichment for this search'
   );
   searchCmd.addHelpText(
     'after',

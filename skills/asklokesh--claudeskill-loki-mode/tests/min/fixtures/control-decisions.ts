@@ -1,0 +1,449 @@
+// Driver for tests/min/control-ui.sh: Hub decisions on a finished run (packages/control-plane/src/server/routes/decisions.ts, registerDecisions).
+// Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: no fixture owns run decisions; control-tenancy.ts and control-queue.ts each own their lane.
+// In-process on SQLite files under argv[3]: nothing is bound, no run is started, GitHub is never called (gh and the push script are stubs that
+// record their argv; the stub script writes only under argv[3]).
+// Usage: bun control-decisions.ts <repo root> <temp dir>
+//
+// Planted defects (run 2026-12-09, each applied alone to routes/decisions.ts at commit 59caa6cca, run through LOCAL_CI_ONLY=control-ui, then
+// restored with git checkout of that one file; every one turned at least one leg red):
+//   P1 runView keeps every not_proven line, not only holds "yes" (8 legs, among them item_not_holding); P2 POST decisions skips the
+//   READY FOR REVIEW check (the not-ready leg); P3 itemState ignores the receipt sha (the stale leg); P4 scopedRefusal skips runInOrg (the
+//   tenancy handler leg); P5 ready skips all_fair (5 legs, among them "ready is refused until"); P6 ready writes no audit row (the audit leg);
+//   P7 ready sets loki/receipt success (the ready leg, "never success").
+// Head drift (review MUST, 2026-12-09): the repo under argv[3] is a real git checkout holding the sealed commit A, this run's Wall child W of A and a
+// later commit C on A that is not the Wall's; each run has a real receipt.json whose receipt_sha256 is computed, so ready reads the sealed head through
+// the route's own reader. Planted defects for these legs are listed at the head-drift legs below.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const ROOT = process.argv[2]!, T = realpathSync(process.argv[3]!);
+process.env.LOKI_WORKSPACE_FILE = join(T, "workspace.json");
+process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1"; // the stub repository lives under the temp dir; ingest refuses such a source otherwise
+const CP = join(ROOT, "packages/control-plane/src");
+const { createApp } = await import(join(CP, "server/app.ts"));
+const { routeModules } = await import(join(CP, "server/routes/index.ts"));
+const dec = await import(join(CP, "server/routes/decisions.ts"));
+const { computeReceiptHash } = await import(join(ROOT, "loki-ts/src/engine10/verify_cmd.ts"));
+const ten = await import(join(CP, "db/tenancy.ts"));
+const { actorStore } = await import(join(CP, "server/actor.ts"));
+const { Hono } = await import("hono");
+
+const out: string[] = [];
+const leg = (name: string, f: () => void | Promise<void>) => Promise.resolve().then(f).then(() => out.push(`PASS ${name}`), (e: Error) => out.push(`FAIL ${name}: ${e.message}`));
+const eq = (a: unknown, b: unknown, w: string) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
+const ok = (c: unknown, w: string) => { if (!c) throw new Error(w); };
+const realOut = process.stdout.write.bind(process.stdout);
+process.stderr.write = (() => true) as typeof process.stderr.write;
+
+// ---- stubs: the push script logs its argv (one JSON line per call), gh answers pr view from a mutable record ----
+const LOG = join(T, "push.log"), SCRIPT = join(T, "push-stub.sh");
+// A file named fail-<mode> under argv[3] makes that mode exit 1 (the comment-retry leg).
+writeFileSync(SCRIPT, `#!/usr/bin/env bash\nprintf '%s\\n' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@")" >> ${JSON.stringify(LOG)}\n[ -e ${JSON.stringify(T)}/"fail-$1" ] && exit 1\n[ "$1" = pr-ready ] && printf '%s\\n' "$5"\nexit 0\n`);
+chmodSync(SCRIPT, 0o755);
+const pushCalls = (): string[][] => (existsSync(LOG) ? readFileSync(LOG, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]) : []);
+// ---- the checkout: A (the sealed commit), W (this run's Wall child of A), C (a later push on A that is not the Wall's) ----
+const dir = join(T, "app"), REPO = join(dir, "repo"); mkdirSync(REPO, { recursive: true });
+const git = (...args: string[]) => { const r = spawnSync("git", ["-C", REPO, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: T, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+git("init", "-q", "-b", "main"); writeFileSync(join(REPO, "app.txt"), "app\n"); git("add", "app.txt"); git("commit", "-q", "-m", "base");
+writeFileSync(join(REPO, "app.txt"), "app fixed\n"); git("commit", "-q", "-am", "fix"); const HEAD = git("rev-parse", "HEAD");
+const WALL_REL = "tests/wall.test.ts", WALL_BYTES = "test('wall', () => {});\n", WALL_ABS = join(REPO, WALL_REL);
+mkdirSync(join(REPO, "tests"), { recursive: true }); writeFileSync(WALL_ABS, WALL_BYTES); git("add", WALL_REL);
+git("commit", "-q", "-m", "test: loki acceptance checks (Wall)", "-m", "Loki-Wall-Publish: hub-r1\nLoki-Run: hub-r1"); const WALL_CHILD = git("rev-parse", "HEAD");
+git("checkout", "-q", "--detach", HEAD); writeFileSync(join(REPO, "app.txt"), "app pushed later\n"); git("commit", "-q", "-am", "a later push"); const LATER = git("rev-parse", "HEAD");
+git("checkout", "-q", "main");
+const receiptFor = (run: string, over: Record<string, unknown> = {}) => {
+  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD, wall: { files: [{ path: WALL_ABS, sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [], ...over };
+  const hash = computeReceiptHash(body) as string;
+  mkdirSync(join(REPO, ".loki", "runs", run), { recursive: true });
+  writeFileSync(join(REPO, ".loki", "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }, null, 2) + "\n");
+  return hash;
+};
+const PR = "https://github.com/o/r/pull/106";
+const ghCalls: string[][] = [];
+let prState = { url: PR, number: 106, state: "OPEN", isDraft: true, headRefName: "loki/e10-hub-r1", headRefOid: HEAD, body: "## Loki: READY FOR REVIEW\noriginal body" };
+const gh = async (argv: string[]) => { ghCalls.push(argv); return { code: 0, stdout: JSON.stringify(prState), stderr: "" }; };
+let policyMode: "allow" | "approval" | "deny" = "allow";
+const policy = () => (policyMode === "allow" ? { decision: "allow", reason: "no policy file" } : policyMode === "deny" ? { decision: "deny", reason: "pr denied by rule r1" } : { decision: "approval", reason: "needs approval", record: { id: "b".repeat(64) } });
+// The publish route's runner: records argv and cwd, answers what pubOut says. No loki binary is ever run here.
+let pubOut: { exit: number | null; stdout: string; stderr: string } = { exit: 0, stdout: "", stderr: "" };
+const pubCalls: [string[], string][] = [];
+const deps = { pushScript: SCRIPT, gh, policy, originOf: () => "https://github.com/o/r.git", bin: "loki-test-bin", publish: async (argv: string[], cwd: string) => { pubCalls.push([argv, cwd]); return pubOut; } };
+// routes/index.ts registers registerDecisions in routeModules; the legs put the stubbed push script, gh and policy gate in its place.
+const mods = routeModules as unknown as Array<(ctx: unknown) => void>, decAt = mods.indexOf(dec.registerDecisions as never);
+if (decAt < 0) throw new Error("routes/index.ts does not register registerDecisions");
+mods[decAt] = (ctx) => dec.registerDecisions(ctx as never, deps as never);
+
+// ---- the run: FireLater#101 (display-label-run.json, one hold: an edited existing test), with run.started, a receipt sha and run.completed ----
+const fx = JSON.parse(readFileSync(join(ROOT, "tests/min/fixtures/display-label-run.json"), "utf8")) as { events: { type: string; stage: string | null; ts: string; data: Record<string, unknown> }[] };
+const SHA1 = receiptFor("hub-r1"), SHA2 = "2".repeat(64), SHA4 = receiptFor("hub-r4");
+const runEvents = (run: string, edit?: (e: { type: string; stage: string | null; data: Record<string, unknown> }) => void) => {
+  const list = [{ type: "run.started", stage: null, ts: "2026-12-09T15:37:21.000Z", data: { provider: "claude", model: "haiku", task_source: "issue", issue_ref: "o/r#101", origin_repo: "o/r" } }, ...fx.events.map((e) => structuredClone(e))];
+  const sealNp = (list.find((e) => e.type === "stage.completed" && e.stage === "seal")!.data.not_proven as string[]).slice();
+  list.push({ type: "run.completed", stage: null, ts: "2026-12-09T16:10:00.000Z", data: { verdict: "PARTIAL", not_proven: sealNp, pr_url: PR } });
+  for (const e of list) { if (e.type === "receipt.sealed") e.data.receipt_sha256 = SHA1; edit?.(e); }
+  return list.map((e, seq) => ({ v: 1, seq, ts: e.ts, run, type: e.type, stage: e.stage, data: e.data }));
+};
+const OWNER = "owner-test-token-decisions";
+const LOOP = { requestIP: () => ({ address: "127.0.0.1" }) };
+const t = createApp({ dbPath: join(dir, "control.db"), repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: true, token: OWNER, tenancy: true });
+const call = async (app: { fetch: (r: Request, e?: unknown) => Response | Promise<Response> }, method: string, path: string, o: { tok?: string; body?: unknown; headers?: Record<string, string>; peer?: string } = {}) => {
+  const headers: Record<string, string> = { host: "127.0.0.1", ...(o.headers ?? {}) };
+  if (o.tok !== undefined) headers.authorization = `Bearer ${o.tok}`;
+  if (o.body !== undefined && !headers["content-type"]) headers["content-type"] = "application/json";
+  const r = await app.fetch(new Request(`http://127.0.0.1${path}`, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) }), { requestIP: () => ({ address: o.peer ?? "127.0.0.1" }) });
+  const text = await r.text();
+  let json: Record<string, unknown> = {}; try { json = JSON.parse(text) as Record<string, unknown>; } catch { /* not JSON */ }
+  return { status: r.status, text, json };
+};
+const ingest = async (run: string, events: unknown[]) => { const r = await call(t.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: "srcH", run_id: run, events } }); ok(r.status === 200, `ingest ${run}: ${r.status} ${r.text}`); };
+await ingest("hub-r1", runEvents("hub-r1"));
+await ingest("hub-r2", runEvents("hub-r2", (e) => { if (e.type === "stage.completed" && e.stage === "seal") (e.data.issue_acceptance as { status: string }[])[3]!.status = "unmet"; }));
+await ingest("hub-r4", runEvents("hub-r4", (e) => { if (e.type === "receipt.sealed") e.data.receipt_sha256 = SHA4; }));
+t.db.$client.query("insert into local_repos (source_id, realpath, name, discovered_at) values ('srcH', ?, 'r', '2026-12-09T00:00:00Z')").run(REPO);
+const D = "/v1/runs/srcH/hub-r1/decisions", READY = "/v1/runs/srcH/hub-r1/ready";
+const audits = (kind: string) => t.db.$client.query("select actor, kind, target, result, detail from actions where kind = ? order by id").all(kind) as { actor: string; kind: string; target: string; result: string; detail: string }[];
+const rows = () => (t.db.$client.query("select count(*) n from run_decisions").get() as { n: number }).n;
+
+let itemId = "";
+await leg("GET decisions: the READY FOR REVIEW run lists its one holding item (the edited test), undecided, all_fair false", async () => {
+  const r = await call(t.app, "GET", D, { tok: OWNER });
+  eq([r.status, r.json.display_label, r.json.decidable, r.json.receipt_sha256, r.json.all_fair], [200, "READY FOR REVIEW", true, SHA1, false], "summary");
+  const items = r.json.items as { id: string; kind: string; file: string | null; decision: unknown }[];
+  itemId = items[0]?.id ?? "";
+  eq(items.map((i) => [i.kind, i.file, i.decision]), [["weakened or changed tests", "backend/tests/unit/jobs/index.test.ts", null]], "items");
+});
+await leg("a decision on an item that does not hold the label is refused (422 item_not_holding) and nothing is stored", async () => {
+  const before = rows();
+  for (const item of ["one reviewer", "pre red: renders search input", "visual evidence skipped: no changed page files (set LOKI_VISUAL_EVIDENCE=1 for the API transcript)", "nonsense"]) {
+    const r = await call(t.app, "POST", D, { tok: OWNER, body: { item, decision: "fair" } });
+    eq([r.status, r.json.code], [422, "item_not_holding"], item);
+  }
+  eq(rows(), before, "rows stored");
+});
+await leg("a decision on a run that is not READY FOR REVIEW is refused (409 not_ready_for_review)", async () => {
+  const r = await call(t.app, "POST", "/v1/runs/srcH/hub-r2/decisions", { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "fair" } });
+  eq([r.status, r.json.code, r.json.display_label], [409, "not_ready_for_review", "PARTIAL"], "not ready");
+  eq((await call(t.app, "POST", "/v1/runs/srcH/nope/decisions", { tok: OWNER, body: { item: "x", decision: "fair" } })).status, 404, "unknown run");
+});
+await leg("input is bounded and cleaned: bad decision, oversized item, oversized body, non-JSON content type are refused", async () => {
+  eq((await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "approve" } })).json.code, "invalid_decision", "decision enum");
+  eq((await call(t.app, "POST", D, { tok: OWNER, body: { item: "x".repeat(2000), decision: "fair" } })).json.code, "invalid_item", "item cap");
+  eq((await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair", note: "n".repeat(9000) } })).status, 413, "body cap");
+  eq((await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair" }, headers: { "content-type": "text/plain" } })).status, 400, "content type");
+  eq((await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair" }, headers: { origin: "https://evil.example" } })).status, 403, "cross-site origin");
+  eq(rows(), 0, "nothing stored");
+});
+await leg("ready is refused until every holding item is decided fair (409 not_all_fair); GitHub is not called", async () => {
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  eq([r.status, r.json.code], [409, "not_all_fair"], "ready before");
+  eq([pushCalls().length, ghCalls.length], [0, 0], "no GitHub call");
+});
+await leg("not_fair is stored and returns the exact request the retry route accepts, with the restore-the-test note (not started)", async () => {
+  const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "not_fair", note: "the assertion\nwas loosened" } });
+  eq([r.status, r.json.all_fair, (r.json.decision as { decision: string }).decision, (r.json.decision as { note: string }).note], [200, false, "not_fair", "the assertion was loosened"], "stored, note cleaned");
+  const rt = r.json.retry as Record<string, unknown>;
+  eq([rt.method, rt.path, rt.body, rt.headers, rt.note_carried], ["POST", "/v1/runs/srcH/hub-r1/retry", { note: rt.note }, { "content-type": "application/json" }, true], "retry payload: the note rides in the body (HUB-ACTIONS item 6)");
+  ok(String(rt.note).startsWith("Restore the original test (weakened or changed tests: backend/tests/unit/jobs/index.test.ts) and rerun."), `note: ${rt.note}`);
+  // the retry route reads that note and hands it to the new run (control-hub.ts "HUB send back" proves the delivery end to end)
+  const control = readFileSync(join(CP, "server/routes/control.ts"), "utf8");
+  ok(control.includes('guarded("retry"') && control.includes("(b as { note?: unknown } | null)?.note") && control.includes("deliverDirection("), "the retry route reads body.note and delivers it");
+  eq([pushCalls().length, ghCalls.length], [0, 0], "nothing started, no GitHub call");
+});
+await leg("fair is stored; the same decision again is idempotent (existing, no new row); GET reads all_fair true", async () => {
+  const a = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair" } });
+  const n = rows();
+  const b = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair" } });
+  eq([a.status, a.json.existing, a.json.all_fair, b.status, b.json.existing, rows()], [200, false, true, 200, true, n], "fair twice");
+  const g = await call(t.app, "GET", D, { tok: OWNER });
+  eq([g.json.all_fair, (g.json.items as { decision: string }[])[0]!.decision, (g.json.decisions as unknown[]).length], [true, "fair", 2], "GET");
+});
+await leg("policy: a denying policy refuses ready (403 policy_denied), one requiring approval refuses it (409, names the decision id); GitHub not called", async () => {
+  policyMode = "deny"; const d = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  policyMode = "approval"; const a = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  policyMode = "allow";
+  eq([d.status, d.json.code, a.status, a.json.code, a.json.approve], [403, "policy_denied", 409, "policy_requires_approval", `loki policy approve ${"b".repeat(64)}`], "policy");
+  eq([pushCalls().length, ghCalls.length], [0, 0], "no GitHub call");
+});
+await leg("ready on a non-loopback peer is refused (403) before anything else", async () => {
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {}, peer: "10.0.0.5" });
+  eq([r.status, r.json.code], [403, "loopback_only"], "remote peer");
+});
+// Head drift. Planted defects (run 2026-12-09 on rel-hub2 after 8dbe103df through LOCAL_CI_ONLY=control-ui, routes/decisions.ts restored from
+// HEAD after each; the legs that went red): H1 the ready route skips headCovered: both head-drift route legs (and, by order, the edited-receipt
+// and ready legs). H2 headCovered answers true for any head: the same plus the Wall-child leg. H3 sealedHeadOf trusts the receipt's own
+// receipt_sha256 instead of hashing it: the edited-receipt leg alone. R1 any earlier ready row answers "unchanged": the comment-retry leg alone.
+// M1 quiet returns the text as is: the code-span leg.
+const readyRows = (run: string) => (t.db.$client.query("select count(*) n from run_ready where run_id = ?").get(run) as { n: number }).n;
+await leg("head drift: a pull request whose head is a later push on the sealed commit is refused (409 head_moved, both shas); nothing is marked, commented or given a status", async () => {
+  const n = pushCalls().length;
+  prState = { ...prState, headRefOid: LATER };
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  prState = { ...prState, headRefOid: HEAD };
+  eq([r.status, r.json.code, r.json.sealed_head, r.json.pr_head], [409, "head_moved", HEAD, LATER], `later push ${r.text.slice(0, 200)}`);
+  eq([pushCalls().length - n, readyRows("hub-r1")], [0, 0], "no push-script call, no ready row");
+  ok(audits("run.ready").some((x) => x.result === "refused" && x.detail === `head_moved sealed ${HEAD} pr ${LATER}`), "audited with both shas");
+});
+await leg("head drift: a head this checkout does not have (pushed from elsewhere) is refused (409 head_moved)", async () => {
+  prState = { ...prState, headRefOid: "c".repeat(40) };
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  prState = { ...prState, headRefOid: HEAD };
+  eq([r.status, r.json.code, readyRows("hub-r1")], [409, "head_moved", 0], "unknown head");
+});
+await leg("head drift: an edited receipt.json (no longer hashing to its sha) refuses ready before GitHub is called (409 receipt_unverifiable)", async () => {
+  const f = join(REPO, ".loki", "runs", "hub-r1", "receipt.json"), orig = readFileSync(f, "utf8"), g0 = ghCalls.length;
+  writeFileSync(f, orig.replace(HEAD, LATER));
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  writeFileSync(f, orig);
+  eq([r.status, r.json.code, ghCalls.length - g0, readyRows("hub-r1")], [409, "receipt_unverifiable", 0, 0], "edited receipt");
+  eq((dec.sealedHeadOf(REPO, "hub-r1", SHA2) as { error?: string }).error, "the run's receipt.json is not the receipt this server recorded as current", "a receipt that is not the current one");
+});
+await leg("head drift: this run's Wall child of the sealed commit is covered; a Wall child with other bytes, or of another run, is not", async () => {
+  const s = dec.sealedHeadOf(REPO, "hub-r1", SHA1) as { head: string; wallFiles: unknown[] };
+  eq([s.head, s.wallFiles.length], [HEAD, 1], "sealed head read from the receipt");
+  eq([await dec.headCovered(REPO, "hub-r1", s, HEAD), await dec.headCovered(REPO, "hub-r1", s, WALL_CHILD), await dec.headCovered(REPO, "hub-r1", s, LATER)], [true, true, false], "A, W, C");
+  eq(await dec.headCovered(REPO, "hub-r9", s, WALL_CHILD), false, "another run's trailer");
+  eq(await dec.headCovered(REPO, "hub-r1", { ...s, wallFiles: [{ path: WALL_ABS, sha256: "0".repeat(64) }] }, WALL_CHILD), false, "other bytes");
+});
+await leg("ready: marks the draft ready through the push script (pr-ready, pinned origin), comments who accepted which item, sets loki/receipt pending, never success", async () => {
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  eq([r.status, r.json.ok, r.json.was_draft, r.json.comment_posted, r.json.status_set], [200, true, true, true, true], `ready ${r.text.slice(0, 300)}`);
+  eq(ghCalls[0], ["pr", "view", PR, "--repo", "o/r", "--json", "url,number,state,isDraft,headRefName,headRefOid,body"], "gh pr view argv");
+  const calls = pushCalls();
+  eq(calls.map((c) => c[0]), ["pr-ready", "comment", "status"], "push script modes");
+  eq([calls[0]![1], calls[0]![2], calls[0]![4], calls[0]!.length], [REPO, "loki/e10-hub-r1", PR, 5], "pr-ready argv (no --keep-draft)");
+  eq(calls[1]![1], "106", "comment on the PR number");
+  eq(calls[2], ["status", HEAD, "pending", "items accepted by the owner of this Loki Control Plane, ready to merge on your review", "loki/receipt"], "status argv");
+  ok(!calls.some((c) => c.includes("success")), "no success status");
+  const comment = dec.acceptedComment("the owner of this Loki Control Plane", SHA1, [{ kind: "weakened or changed tests", file: "backend/tests/unit/jobs/index.test.ts", plain: "an existing test was changed" }], "2026-12-09T00:00:00Z");
+  ok(comment.includes("backend/tests/unit/jobs/index.test.ts") && comment.includes("receipt is unchanged"), "comment names the item and keeps the receipt");
+});
+await leg("ready again on the same receipt is idempotent: existing, GitHub not called again", async () => {
+  const n = pushCalls().length, g = ghCalls.length;
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  eq([r.status, r.json.existing, pushCalls().length, ghCalls.length], [200, true, n, g], "second ready");
+});
+await leg("a ready whose comment failed is retried on the next POST: only the comment is redone (no second pr-ready or status), then it is idempotent", async () => {
+  const R4 = "/v1/runs/srcH/hub-r4/ready";
+  eq((await call(t.app, "POST", "/v1/runs/srcH/hub-r4/decisions", { tok: OWNER, body: { item: itemId, decision: "fair" } })).status, 200, "decide hub-r4");
+  writeFileSync(join(T, "fail-comment"), "");
+  prState = { ...prState, isDraft: true };
+  const n0 = pushCalls().length;
+  const a = await call(t.app, "POST", R4, { tok: OWNER, body: {} });
+  rmSync(join(T, "fail-comment"));
+  eq([a.status, a.json.comment_posted, a.json.status_set], [200, false, true], `first ${a.text.slice(0, 200)}`);
+  eq(pushCalls().slice(n0).map((c) => c[0]), ["pr-ready", "comment", "status"], "first modes");
+  prState = { ...prState, isDraft: false };
+  const n1 = pushCalls().length;
+  const b = await call(t.app, "POST", R4, { tok: OWNER, body: {} });
+  eq([b.status, b.json.existing, b.json.retried, b.json.comment_posted, b.json.status_set], [200, false, true, true, true], `retry ${b.text.slice(0, 200)}`);
+  eq(pushCalls().slice(n1).map((c) => c[0]), ["comment"], "only the comment is redone");
+  const c = await call(t.app, "POST", R4, { tok: OWNER, body: {} });
+  eq([c.status, c.json.existing, pushCalls().length], [200, true, n1 + 1], "then idempotent");
+  prState = { ...prState, isDraft: true };
+});
+await leg("the accepted comment never notifies or links: @names and #numbers from the receipt or the actor sit in code spans", async () => {
+  const m = dec.acceptedComment("user:alice@acme", SHA1, [{ kind: "k", file: "src/#12.ts", plain: "ping @octocat about #7" }], "2026-12-09T00:00:00Z");
+  ok(m.includes("`user:alice@acme`") && m.includes("`ping @octocat about #7`") && m.includes("`src/#12.ts`"), m);
+  ok(!/(^|[^`\w])@octocat/.test(m.replace(/`[^`]*`/g, "")), "no bare mention outside a code span");
+});
+await leg("the audit log has the decisions and the ready, with who and when", async () => {
+  const d = audits("run.decision"), r = audits("run.ready");
+  ok(d.some((x) => x.result === "ok" && x.detail.startsWith("fair item ") && x.target === "srcH/hub-r1" && x.actor === "local"), `decision rows ${JSON.stringify(d.slice(-3))}`);
+  ok(d.some((x) => x.result === "refused" && x.detail === "item_not_holding"), "a refused decision is audited");
+  ok(r.some((x) => x.result === "ok" && x.detail.includes(PR) && x.detail.includes(itemId)), `ready rows ${JSON.stringify(r)}`);
+  const ts = t.db.$client.query("select ts from actions where kind = 'run.ready' and result = 'ok'").get() as { ts: string };
+  ok(/^\d{4}-\d{2}-\d{2}T/.test(ts.ts), "when");
+});
+await leg("the signed receipt and the run's verdict are unchanged by decisions and ready (GET run: verdict PARTIAL, same receipt, same label)", async () => {
+  const r = await call(t.app, "GET", "/v1/runs/srcH/hub-r1", { tok: OWNER });
+  eq([r.json.verdict, r.json.effective_verdict, r.json.display_label, (r.json.receipt as { sha256: string }).sha256], ["PARTIAL", "PARTIAL", "READY FOR REVIEW", SHA1], "run");
+});
+await leg("a new receipt makes the old decisions stale: all_fair false, ready refused again", async () => {
+  const n = runEvents("hub-r1").length;
+  await ingest("hub-r1", [{ v: 1, seq: n, ts: "2026-12-09T17:00:00.000Z", run: "hub-r1", type: "receipt.sealed", stage: "seal", data: { verdict: "PARTIAL", receipt_sha256: SHA2, not_proven: (fx.events.find((e) => e.type === "receipt.sealed")!.data.not_proven as string[]) } }]);
+  const g = await call(t.app, "GET", D, { tok: OWNER });
+  eq([g.json.receipt_sha256, g.json.all_fair, (g.json.items as { decision: unknown }[])[0]!.decision, (g.json.decisions as { stale: boolean }[]).every((x) => x.stale), g.json.ready], [SHA2, false, null, true, null], "stale");
+  const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
+  eq([r.status, r.json.code], [409, "not_all_fair"], "ready after new receipt");
+});
+
+// ---- tenancy: through the real guard (auth.ts declares GET and POST decisions as runs:read and runs:write, ready as machine) another tenant's
+// token is refused before the handler; with the actor set as the guard sets it, another tenant's token gets the unknown-run 404 and a member cannot approve ----
+await leg("tenancy (real guard): a scoped token of another tenant is refused and nothing is stored", async () => {
+  ten.createOrg(t.db, { id: "acme" }); ten.createOrg(t.db, { id: "beta" });
+  ten.addProjectRepos(t.db, { orgId: "acme", repos: ["o/r"] }); ten.addProjectRepos(t.db, { orgId: "beta", repos: ["beta/web"] });
+  for (const u of ["alice", "ada", "bob"]) ten.createUser(t.db, { id: u });
+  ten.setMembership(t.db, { orgId: "acme", userId: "alice", role: "member" }); ten.setMembership(t.db, { orgId: "acme", userId: "ada", role: "admin" }); ten.setMembership(t.db, { orgId: "beta", userId: "bob", role: "admin" });
+  const bob = ten.createToken(t.db, { orgId: "beta", name: "bob", userId: "bob" });
+  const n = rows();
+  for (const [m, p, b] of [["GET", D], ["POST", D, { item: itemId, decision: "fair" }], ["POST", READY, {}]] as const) {
+    const r = await call(t.app, m, p, { tok: bob.token, body: b });
+    ok(r.status === 403 || r.status === 404, `${m} ${p}: ${r.status}`);
+  }
+  eq(rows(), n, "rows");
+});
+await leg("tenancy (handler): another tenant gets 404 run_not_found; a member decides but cannot mark ready (403 role_cannot_approve); an admin passes the role check", async () => {
+  const resolve = (tok: string) => ten.resolveToken(t.db, tok, new Date());
+  const acme = { alice: ten.createToken(t.db, { orgId: "acme", name: "alice", userId: "alice" }), ada: ten.createToken(t.db, { orgId: "acme", name: "ada", userId: "ada" }) };
+  const bob2 = ten.createToken(t.db, { orgId: "beta", name: "bob2", userId: "bob" });
+  const as = (tok: string) => { const h = new Hono(); const actor = resolve(tok); h.use("*", (_c, next) => actorStore.run(actor, () => next())); dec.registerDecisions({ app: h, act: h, db: t.db, sqlite: t.db.$client, repoDir: REPO, token: OWNER, tenancy: true, peerIsLoopback: () => true, local: () => true } as never, deps as never); return h; };
+  const b = await call(as(bob2.token), "POST", D, { body: { item: itemId, decision: "fair" } });
+  const bg = await call(as(bob2.token), "GET", D);
+  eq([b.status, b.json.code, bg.status], [404, "run_not_found", 404], "other tenant");
+  const a = await call(as(acme.alice.token), "POST", D, { body: { item: itemId, decision: "fair" } });
+  eq([a.status, (a.json.decision as { by: string }).by], [200, "user:alice@acme"], "member decides");
+  const ar = await call(as(acme.alice.token), "POST", READY, { body: {} });
+  eq([ar.status, ar.json.code], [403, "role_cannot_approve"], "member cannot approve");
+  const dr = await call(as(acme.ada.token), "POST", READY, { body: {} });
+  ok(dr.json.code !== "role_cannot_approve" && dr.status !== 404, `admin: ${dr.status} ${dr.text.slice(0, 200)}`);
+});
+await leg("registered: through the real guard an organisation member reads and decides on its run; ready is the owner's (machine, 403 scope_missing)", async () => {
+  const m = ten.createToken(t.db, { orgId: "acme", name: "reg-alice", userId: "alice" });
+  const g = await call(t.app, "GET", D, { tok: m.token });
+  eq([g.status, g.json.display_label], [200, "READY FOR REVIEW"], "member reads");
+  const p = await call(t.app, "POST", D, { tok: m.token, body: { item: itemId, decision: "fair" } });
+  eq([p.status, (p.json.decision as { by?: string } | undefined)?.by], [200, "user:alice@acme"], "member decides");
+  const r = await call(t.app, "POST", READY, { tok: m.token, body: {} });
+  eq([r.status, r.json.code], [403, "scope_missing"], "member on ready");
+});
+await leg("removing a run removes its decisions and ready record, so the same run ingested again starts undecided", async () => {
+  await ingest("hub-r3", runEvents("hub-r3"));
+  const D3 = "/v1/runs/srcH/hub-r3/decisions";
+  eq((await call(t.app, "POST", D3, { tok: OWNER, body: { item: itemId, decision: "fair" } })).status, 200, "decide");
+  const count = () => (t.db.$client.query("select count(*) n from run_decisions where run_id = 'hub-r3'").get() as { n: number }).n;
+  ok(count() > 0, "a decision row exists");
+  eq((await call(t.app, "DELETE", "/v1/runs/srcH/hub-r3", { tok: OWNER, body: {} })).status, 200, "owner removes the run");
+  eq(count(), 0, "decision rows after removal");
+  await ingest("hub-r3", runEvents("hub-r3"));
+  const g = await call(t.app, "GET", D3, { tok: OWNER });
+  eq([g.status, (g.json.items as { decision: unknown }[]).map((i) => i.decision), g.json.all_fair], [200, [null], false], "undecided again");
+});
+// Hub actions: POST /v1/runs/:source/:run/publish on a trimmed copy of a real PARTIAL run whose pull request was not opened (hub-actions-run.json).
+// Planted defects (run 2026-12-09, each applied alone to routes/decisions.ts, this driver run, the file restored from a copy; each turned only the
+// leg named red): U1 drop the loopback and origin checks (guards leg); U2 skip the pr_exists check (guards leg); U3 drop the parsed-link check so
+// any exit 0 is success (failed-publish leg); U4 answer success without the audit row (argv leg). After the argv became loki start --resume
+// (2026-12-10, same method): U5 runs.ts deliveryOf takes a published-pr.json naming another run; U6 publish ignores the published record and runs
+// again (each turned the already-opened leg red).
+const hubFx = JSON.parse(readFileSync(join(ROOT, "tests/min/fixtures/hub-actions-run.json"), "utf8")) as { run_id: string; events: { type: string; stage: string | null; ts: string; data: Record<string, unknown> }[] };
+const HUB = hubFx.run_id, PUB = `/v1/runs/srcH/${HUB}/publish`;
+const hubEvents = (run: string, edit?: (e: { type: string; stage: string | null; data: Record<string, unknown> }) => void) => hubFx.events.map((e, seq) => { const c = structuredClone(e); edit?.(c); return { v: 1, seq, ts: c.ts, run, type: c.type, stage: c.stage, data: c.data }; });
+await ingest(HUB, hubEvents(HUB));
+await ingest("hub-failed", hubEvents("hub-failed", (e) => { if (e.type === "receipt.sealed" || e.type === "run.completed" || (e.type === "stage.completed" && e.stage === "seal")) e.data.verdict = "FAILED"; }));
+await leg("hub actions: the checks route and the decisions route list the same items of the real run, by the same ids, and PR not opened is neither", async () => {
+  const c = await call(t.app, "GET", `/v1/runs/srcH/${HUB}/checks`, { tok: OWNER }), g = await call(t.app, "GET", `/v1/runs/srcH/${HUB}/decisions`, { tok: OWNER });
+  const ci = c.json.items as { id: string; kind: string; raw: string }[], di = g.json.items as { id: string; raw: string }[];
+  eq([ci.length, di.length, g.json.decidable], [3, 3, false], "three items, PARTIAL takes no decisions");
+  eq(ci.map((i) => i.id).sort(), di.map((i) => i.id).sort(), "same ids");
+  ok(![...ci, ...di].some((i) => i.raw.startsWith("PR not opened")), "PR not opened is not an item");
+  const d = await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER });
+  eq([d.json.display_reason, (d.json.holds as unknown[]).length], ["2 left to finish, 1 to check", 3], "the detail carries the same three items");
+});
+await leg("hub actions: publish guards: a remote peer, a cross-site origin, a member token, an unknown run, a run with a pull request and a FAILED run are refused, nothing runs, each is audited", async () => {
+  const n0 = pubCalls.length, a0 = audits("run.publish").length;
+  const remote = await call(t.app, "POST", PUB, { tok: OWNER, body: {}, peer: "10.0.0.5" });
+  const cross = await call(t.app, "POST", PUB, { tok: OWNER, body: {}, headers: { origin: "https://evil.example" } });
+  const m = ten.createToken(t.db, { orgId: "acme", name: "pub-alice", userId: "alice" });
+  const member = await call(t.app, "POST", PUB, { tok: m.token, body: {} });
+  const unknown = await call(t.app, "POST", "/v1/runs/srcH/nope/publish", { tok: OWNER, body: {} });
+  const hasPr = await call(t.app, "POST", "/v1/runs/srcH/hub-r1/publish", { tok: OWNER, body: {} });
+  const failed = await call(t.app, "POST", "/v1/runs/srcH/hub-failed/publish", { tok: OWNER, body: {} });
+  eq([[remote.status, remote.json.code], [cross.status, cross.json.code], [member.status, member.json.code], [unknown.status, unknown.json.code], [hasPr.status, hasPr.json.code, hasPr.json.pr_url], [failed.status, failed.json.code]],
+    [[403, "loopback_only"], [403, "origin_not_allowed"], [403, "scope_missing"], [404, "run_not_found"], [409, "pr_exists", PR], [409, "not_publishable"]], "refusals");
+  eq(pubCalls.length - n0, 0, "nothing ran");
+  ok(audits("run.publish").length - a0 >= 5 && audits("run.publish").slice(a0).every((x) => x.result === "refused"), "each handler refusal is audited as refused");
+});
+await leg("hub actions: publish runs the one argv constant (PUBLISH_ARGV) in the run's checkout; the run page shows the same command", async () => {
+  const sp = await import(join(CP, "server/spawn.ts"));
+  eq(sp.PUBLISH_ARGV("loki", "r1"), ["loki", "start", "--resume", "r1"], "the constant");
+  // What loki start --resume prints on a new pull request (run_outputs.ts publishFinished).
+  pubOut = { exit: 0, stdout: `published run ${HUB}: PR https://github.com/asklokesh/FireLater/pull/120\n`, stderr: "" };
+  const r = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([r.status, r.json.pr_url, r.json.command], [200, "https://github.com/asklokesh/FireLater/pull/120", `start --resume ${HUB}`], `success ${r.text.slice(0, 200)}`);
+  eq(pubCalls.at(-1), [["loki-test-bin", "start", "--resume", HUB], realpathSync(REPO)], "argv and cwd");
+  const a = audits("run.publish").at(-1)!;
+  eq([a.result, a.target, a.detail], ["ok", `srcH/${HUB}`, `start --resume ${HUB} opened https://github.com/asklokesh/FireLater/pull/120`], "audited");
+  const d = await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER });
+  eq(d.json.delivery, { branch: `loki/${HUB}`, pr_url: null, published: null, not_opened: "engine10-push.sh push-pr failed (exit 2): engine10-push: push refused or failed (rc=1)", publish_command: `loki start --resume ${HUB}` }, "delivery on the detail");
+});
+await leg("hub actions: a failed publish answers 502 in git's own words; one that prints no link, or a link to another repository, is not reported as opened", async () => {
+  pubOut = { exit: 1, stdout: "", stderr: "To github.com:asklokesh/FireLater.git\n ! [remote rejected] loki/x -> loki/x (permission denied)\nerror: failed to push some refs\n" };
+  const f = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([f.status, f.json.code], [502, "publish_failed"], "failed");
+  ok(String(f.json.error).includes("[remote rejected] loki/x -> loki/x (permission denied)") && String(f.json.error).includes("(exit 1)"), `git's words: ${f.json.error}`);
+  pubOut = { exit: 0, stdout: "done\n", stderr: "" };
+  const u = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  pubOut = { exit: 0, stdout: "https://github.com/someone/else/pull/9\n", stderr: "" };
+  const o = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([u.status, u.json.code, o.status, o.json.code], [502, "publish_unconfirmed", 502, "publish_unconfirmed"], "unconfirmed");
+  eq([dec.prUrlIn("see https://github.com/a/b/pull/12."), dec.prUrlIn("https://github.com/a/b/pull/12x"), dec.prUrlIn("none")], ["https://github.com/a/b/pull/12", null, null], "link parsing");
+  pubOut = { exit: 0, stdout: "", stderr: "" };
+});
+// Builder 3 (plan 2026-12-09 section 10): ready resolves the run's folder through repos.ts runFolderOf, so a run in a Loki-managed worktree of the
+// machine record (no local_repos row) can be marked ready; the head rule is unchanged. A start line whose folder is outside the record and not
+// registered is refused (404 repo_not_local). The record lives under the throwaway HOME control-ui.sh sets for this block ($T/decisions/home).
+// Planted defect (run 2026-12-10 after commit 99333cc2f, restored with git checkout): P8 ready reads only local_repos again; this leg turned red.
+await leg("B3 ready: a run whose folder is only a managed worktree in the record is marked ready; a forged start line outside the record is refused (404 repo_not_local)", async () => {
+  if (!process.env.HOME || !realpathSync(process.env.HOME).startsWith(T)) throw new Error("HOME is not a throwaway directory under the temp dir; refusing to write a record");
+  process.env.LOKI_RECORD_LOOKUP = "0";
+  const RR = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
+  const ship = await import(join(CP, "shipper/ship.ts"));
+  const rdir = RR.recordDir("github.com/o/r"), W = join(rdir, "worktrees", "wt-hub-rw");
+  mkdirSync(join(rdir, "worktrees"), { recursive: true });
+  const g2 = (cwd: string, ...a: string[]) => { const r = spawnSync("git", ["-C", cwd, ...a], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: T, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+  g2(T, "clone", "-q", REPO, W); g2(W, "remote", "set-url", "origin", "https://github.com/o/r.git");
+  RR.repoRecord(W);
+  const run = "hub-rw", body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: HEAD, wall: { files: [{ path: join(W, WALL_REL), sha256: createHash("sha256").update(WALL_BYTES).digest("hex") }], passed: true }, not_proven: [] };
+  const hash = computeReceiptHash(body) as string;
+  mkdirSync(join(W, ".loki", "runs", run), { recursive: true });
+  writeFileSync(join(W, ".loki", "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }, null, 2) + "\n");
+  const O = join(T, "outside-rw"); mkdirSync(O, { recursive: true });
+  const SW = ship.sourceId(W), SO = ship.sourceId(O);
+  for (const [src, path, kind] of [[SW, W, "managed"], [SO, O, "user"]] as const) {
+    RR.appendRun(rdir, { ev: "start", run_id: run, host_id: "h-test", source_id: src, path, kind, issue: 101, branch: `loki/${run}`, started_at: "2026-12-09T15:37:21.000Z" });
+    const r = await call(t.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: src, run_id: run, events: runEvents(run, (e) => { if (e.type === "receipt.sealed") e.data.receipt_sha256 = hash; }) } });
+    ok(r.status === 200, `ingest ${src}: ${r.status} ${r.text}`);
+    eq((await call(t.app, "POST", `/v1/runs/${src}/${run}/decisions`, { tok: OWNER, body: { item: itemId, decision: "fair" } })).status, 200, `decide ${src}`);
+  }
+  const before = prState;
+  prState = { ...prState, isDraft: true, headRefOid: HEAD };
+  const n0 = pushCalls().length;
+  const forged = await call(t.app, "POST", `/v1/runs/${SO}/${run}/ready`, { tok: OWNER, body: {} });
+  eq([forged.status, forged.json.code, pushCalls().length - n0], [404, "repo_not_local", 0], `forged ${forged.text.slice(0, 200)}`);
+  const r = await call(t.app, "POST", `/v1/runs/${SW}/${run}/ready`, { tok: OWNER, body: {} });
+  prState = before;
+  eq([r.status, r.json.comment_posted, r.json.status_set], [200, true, true], `managed worktree ready ${r.text.slice(0, 300)}`);
+  eq(pushCalls().slice(n0).map((c) => c[0]), ["pr-ready", "comment", "status"], "pushed through the script once");
+});
+await leg("hub actions: \"already opened\" is success with its link; published-pr.json (the signed log is never appended) puts the link on the detail and a second publish answers it without running", async () => {
+  pubOut = { exit: 0, stdout: `publish: run ${HUB} already opened its pull request: https://github.com/asklokesh/FireLater/pull/121\n`, stderr: "" };
+  const a = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([a.status, a.json.pr_url], [200, "https://github.com/asklokesh/FireLater/pull/121"], "already opened");
+  const runDir = join(REPO, ".loki", "runs", HUB); mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, "published-pr.json"), JSON.stringify({ run_id: HUB, url: "https://github.com/asklokesh/FireLater/pull/121", draft: true, existing: false, at: "2026-12-10T00:00:00.000Z" }) + "\n");
+  const d = await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER });
+  eq([d.json.pr_url, (d.json.delivery as { pr_url: string }).pr_url, (d.json.delivery as { published: unknown }).published], [null, "https://github.com/asklokesh/FireLater/pull/121", { url: "https://github.com/asklokesh/FireLater/pull/121", draft: true, at: "2026-12-10T00:00:00.000Z" }], "the run's own pr_url stays null; delivery carries the published link");
+  const n0 = pubCalls.length;
+  const again = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([again.status, again.json.existing, again.json.pr_url, pubCalls.length - n0], [200, true, "https://github.com/asklokesh/FireLater/pull/121", 0], "answered from the record, nothing run");
+  writeFileSync(join(runDir, "published-pr.json"), JSON.stringify({ run_id: "another-run", url: "https://github.com/asklokesh/FireLater/pull/9" }) + "\n");
+  eq((await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER })).json.delivery && ((await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER })).json.delivery as { pr_url: unknown }).pr_url, null, "a record naming another run is ignored");
+  rmSync(join(runDir, "published-pr.json"));
+});
+await leg("a run that never uses decisions reads the same: GET /v1/runs/:source/:run is identical with and without the module registered", async () => {
+  const with1 = (await call(t.app, "GET", "/v1/runs/srcH/hub-r2", { tok: OWNER })).text;
+  mods.splice(decAt, 1);
+  const d2 = join(T, "app2"); mkdirSync(join(d2, "repo"), { recursive: true });
+  const t2 = createApp({ dbPath: join(d2, "control.db"), repoDir: join(d2, "repo"), answerDir: join(d2, "answers"), loopbackOnly: true, token: OWNER, tenancy: true });
+  const r = await call(t2.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: "srcH", run_id: "hub-r2", events: runEvents("hub-r2", (e) => { if (e.type === "stage.completed" && e.stage === "seal") (e.data.issue_acceptance as { status: string }[])[3]!.status = "unmet"; }) } });
+  ok(r.status === 200, "ingest");
+  const without = (await call(t2.app, "GET", "/v1/runs/srcH/hub-r2", { tok: OWNER })).text;
+  const strip = (s: string) => s.replace(/"(elapsed_s|diff_stat)":[^,}]*/g, "");
+  eq(strip(with1), strip(without), "run detail");
+  eq((await call(t2.app, "GET", D, { tok: OWNER })).status, 404, "unregistered: the route does not exist");
+  t2.close();
+});
+
+t.close();
+for (const l of out) realOut(`${l}\n`);
+process.exit(0);

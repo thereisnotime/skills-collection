@@ -4,13 +4,13 @@ import { installOwned, patchDepsInstall } from "../../project_model/install.ts";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { withStagePrefix } from "../../features/lean_prefix.ts"; import { fragmentWriterOn, outOfRepoReask, outOfRepoTests } from "../../project_model/conventions.ts";
-import { knowledgeOn, knowledgePack, loadStandardsPacks, standardsBlock, standardsConfigured, writePackSnapshot } from "../../util/knowledge.ts"; import { standardsEventError } from "../events.ts"; import { learningsBlock, lessonsForBrief, orgKnowledgeBlock } from "../../util/pr_lessons.ts"; export { learningsBlock }; // learningsBlock lives with the other brief-note helpers
+import { runKnowledge as committedKnowledge } from "../../e10ext/knowledge_facts.ts"; import { knowledgeOn, knowledgePack, loadStandardsPacks, standardsBlock, standardsConfigured, writePackSnapshot } from "../../util/knowledge.ts"; import { standardsEventError } from "../events.ts"; import { learningsBlock, lessonsForBrief, orgKnowledgeBlock } from "../../util/pr_lessons.ts"; export { learningsBlock }; // learningsBlock lives with the other brief-note helpers
 import { baseMergeBriefBlock, finishBaseMerge } from "../../util/base_guard.ts"; import { preflightBriefBlock } from "../../features/issue_preflight.ts"; import { bareImplementBrief, CONTRACT_LEAD_BARE, FINISH_LINE, fixedRules, briefRecord, ISSUE_FINISH_LINE, TEXT_FINISH_LINE, issueRunBrief, pinnedTestUpdateEnabled, PLAN_HINT_LEAD, planHintsOn, proveByRunningBlock, thinImplementBrief, thinRoute, contractBlock, CONTRACT_MAX_LINES, type BriefRecord } from "../../e10ext/context.ts"; import { pinnedTestUpdates } from "../../util/test_guard.ts";
 import { fastTierModel } from "../../runner/model_downgrades.ts"; import { noteRoleSkip, resolveClaudeModel, roleModel } from "../../util/claude_model.ts";
-import { cascadeDowngrade, loadRepoMap, namedFiles, sizeTask } from "../sizing.ts";
+import { cascadeDowngrade, loadRepoMap, namedFiles, sizeFor } from "../sizing.ts";
 import { attemptModels, attemptsK, type ExtraAttemptsDeps } from "../../features/attempts.ts";
 import { selectRelevantFiles } from "./plan.ts"; import { changedFiles, checkExcerpt, commandFor, runCheck, type VerifyCheck } from "./verify.ts"; import { loadProjectApi } from "../../project_model/resolve.ts"; import { suiteCmdsOpt } from "../../project_model/package_suite.ts"; import { planStopChecks } from "../../runner/stop_checks.ts";
-import { treeFingerprint } from "../../util/anti_loop.ts"; import { TASK_MEMORY_DIR_ENV, taskMemoryOn } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { baseFacts, keepProofScript, labelAsks, taskMemoryText, writeTaskMemory, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { crossReview, disclosureLines, handBackReasons, rawFindings, issueLineCheck, modelReviewRan, reviewFixOn, type CrossReview, type LineCheckRecord } from "./xreview.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { writeExitCleanup, cleanupSessionScratch, createSessionScratch, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, resolveModel } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
+import { treeFingerprint } from "../../util/anti_loop.ts"; import { projectGuidanceRead, TASK_MEMORY_DIR_ENV, taskMemoryOn } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { baseFacts, keepProofScript, labelAsks, taskMemoryText, writeTaskMemory, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { ADJUDICATE_MIN_CONFIDENCE, ADJUDICATE_QUESTION, adjudicationOf, crossReview, declinedLines, disclosureLines, handBackReasons, linesNamed, rawFindings, issueLineCheck, modelReviewRan, reviewFixOn, type CrossReview, type FindingVerdict, type LineCheckRecord, type ReviewQuestion } from "./xreview.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { writeExitCleanup, cleanupSessionScratch, createSessionScratch, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, resolveModel } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
 import { DECIDE_REFUSED, decideChanges, decideSnapshot, questionCard } from "../../util/conflict_resume.ts"; // #746
 import { NAMED_SITE_LINE, namedSites, namedSitesEnabled, type ContinueRecord, asUnfinishedConflict, compactionsOf, conflictNeedsTestOn, lacksFinishLine, resumeToFinish, type NamedSitesRecord, type RemedyRecord, resumeForNamedSites, resumeForPrecedence, resumeForRemedy, adjudicateWallConflict, coverageFoldLines, coverageMode, coverageResumeEnabled, reaskFoldedClaims, resumeAfterAlreadyDone, resumeForProofScript, resumeForSelfReview, resumeNeverStop, resumeAfterConflict, resumeAfterEmptyDone, resumeForCoverage, runVerifiedFinish } from "../../util/conflict_resume.ts";
 import { INTERRUPTED_BRIEF, interruptedSession, planChain, readSessionId } from "../../runner/session_resume.ts"; import { issueAcceptanceCapOn, issueAcceptanceOf } from "../../util/intent_card.ts";
@@ -18,14 +18,14 @@ import { routeEscalate, routeStart } from "../../runner/router/implement_route.t
 import { routerActive } from "../../runner/router/unit_model.ts";
 import { bareRun, defaultBudgetsOn, noProgressRounds, type ImplementExit, type RunContext, type SessionResult, type SessionRunOptions, type Stage, type StageResult, type TestMap, type TestRef, taskBlock } from "../types.ts";
 import { safeGit } from "../../util/safe_git.ts"; import { runPickedChoice, sha256 } from "./seal.ts";
-import { adviceBlock, assumptionOf, consultEnabled, neverStopActive, runConsult, type NeverStopRecord } from "../../features/opus_consult.ts"; import { currentDiff } from "../../runner/session_resume.ts";
+import { adviceBlock, assumptionOf, consultEnabled, judge, neverStopActive, runConsult, type NeverStopRecord } from "../../features/opus_consult.ts"; import { currentDiff } from "../../runner/session_resume.ts";
 import { assumptionsBlock, rankedRemedyBlock, rankedRemedyEnabled } from "../../features/spec_ambiguity.ts";
 import { loadSpecFile, specBriefBlock, type LoadedSpec } from "../../util/spec_file.ts";
 import { appliedTests, buildPatchBrief, patchCallFor, patchEnabled, runPatchProtocol, testConventions, type PatchCall, type PatchCheck, type PatchOutcome } from "../../features/patch_protocol.ts";
 import { isTestFile } from "../../util/test_file_text.ts";
 import { type FinishRecord, guardReviewTurn, type ReviewItem, reviewTurnGuardOn, selfReviewBrief, verifiedFinishBrief, verifiedFinishMaxTurns, verifiedFinishOn, selfReviewChecks, selfReviewMaxTurns, selfReviewMode, selfReviewWanted, settleItems, stripInventedReleaseRefs, treeStaged, type TurnGuardRecord } from "../../features/self_review.ts";
 import { type DiffEntry, snapshotDiff } from "../../e10ext/treeswap.ts";
-import { restoreTurnPaths, turnChangedPaths } from "../../features/self_review.ts"; import { runProofAuthor, type ProofAuthorRun } from "./prove.ts"; import type { ProofBase, ProofCheck, ProofRerun } from "../proof_rerun.ts"; // THIN-WRAP (#712)
+import { restoreTurnPaths, turnChangedPaths } from "../../features/self_review.ts"; import { runProofAuthor, type ProofAuthorRun } from "./prove.ts"; import type { ProofBase, ProofCheck, ProofRerun } from "../proof_rerun.ts"; import { reusePriorProof, reusedProofDidNotStart } from "../proof_rerun.ts"; // THIN-WRAP (#712)
 
 /** A reviewer's gap on a line that already has a passing check is handed back once per line: `handed` holds the numbers already handed back (and is added to here); a line seen again is a dispute, recorded and not handed back. */
 export function gapOnce(handed: Set<number>, gaps: { n: number; line: string; reason: string }[], round: number): { handBack: { n: number; line: string; reason: string }[]; disputes: { line: string; reason: string; round: number }[] } {
@@ -33,9 +33,41 @@ export function gapOnce(handed: Set<number>, gaps: { n: number; line: string; re
   for (const g of gaps) { if (handed.has(g.n)) disputes.push({ line: g.line, reason: g.reason, round }); else { handed.add(g.n); handBack.push(g); } }
   return { handBack, disputes };
 }
+/** REVIEW-CONVERGE: a finding body without its "cross-review flag (claude): " lead or a receipt hold lead, case folded with spaces collapsed, for matching. */
+const findingKey = (t: string): string => t.replace(/^(?:reviewer finding still open after the fix: |cross-review \w+ \([^)]*\):\s*)/, "").replace(/\s+\(the acceptance check .*$/, "").replace(/\s+/g, " ").trim().toLowerCase();
+/** REVIEW-CONVERGE: true when a finding repeats an open hold carried from the draft this run continues (continue.json holds): it names an acceptance line the hold
+ *  names too (TWO READERS' 60-character rule), or the first 120 characters of one body are in the other. Pure. */
+export function carriedFinding(finding: string, holds: readonly string[], asks: readonly string[]): boolean {
+  const f = findingKey(finding), fl = linesNamed(finding, asks);
+  return holds.some((h) => { const k = findingKey(h); if (!k || !f) return false; if (fl.length && linesNamed(h, asks).some((n) => fl.includes(n))) return true; return k.includes(f.slice(0, 120)) || f.includes(k.slice(0, 120)); });
+}
+/** REVIEW-CONVERGE: the one plain sentence a disagreement is put to the person as: the reviewer's own QUESTION line when it wrote one, else what the reviewer still
+ *  reads as open, what the builder answered, and the two choices. Pure. */
+export function questionSentence(finding: string, answer: string | null, asked: string | null): string {
+  if (asked) return asked.replace(/\s+/g, " ").trim();
+  const f = findingKey(finding) ? finding.replace(/^(?:cross-review \w+ \([^)]*\):\s*)/, "").replace(/\s+/g, " ").trim() : finding;
+  return `The reviewer still reads this as open: "${f.slice(0, 220)}"${answer ? `; the builder left it as it is because: "${answer.replace(/\s+/g, " ").trim().slice(0, 220)}"` : "; the builder answered it in an earlier run and it came back unchanged"}. Accept the change as it is, or say what you want instead.`;
+}
+/** REVIEW-CONVERGE: which of the findings a follow-up read keeps open are a disagreement, not unfinished work: the builder declined it with a written reason, or
+ *  it was already an open hold of the draft this run continues. Each becomes a question for the person; the rest stay findings as before. Pure. */
+export function splitDisagreements(earlier: readonly string[], stillOpen: readonly number[] | null | undefined, answers: ReadonlyMap<number, string>, carried: (f: string) => boolean, asked: Readonly<Record<string, string>> | undefined, asks: readonly string[]): { questions: ReviewQuestion[]; open: number[] } {
+  const questions: ReviewQuestion[] = [], open: number[] = [];
+  for (const k of stillOpen ?? []) { const f = earlier[k - 1]; if (f === undefined) continue; const a = answers.get(k) ?? null; if (a !== null || carried(f)) questions.push({ finding: f, answer: a, question: questionSentence(f, a, asked?.[String(k)] ?? null), lines: linesNamed(f, asks) }); else open.push(k); }
+  return { questions, open };
+}
+/** REVIEW-CONVERGE: the hold line a question becomes on review_state.still_open (closure.ts reviewHolds keeps it, so the label stays PARTIAL; hold_labels.ts shows
+ *  it as a question for the person, never as work to rerun). */
+export const QUESTION_HOLD_LEAD = "QUESTION: ";
+/** COST-REPORT: the reviewer's dollars on its review.early event. A review runs as a child call (util/child_ledger.ts, counted in the run total through the
+ *  ledger), so no `cost` event names it; this field attributes it, read from the result-cost file the reviewer wrote (providers/provider_cost.ts writeReviewerCost).
+ *  Never summed by any total (runCost reads `cost` events and the ledger), so it cannot count twice. Absent when the reviewer reported no figure. */
+export function reviewUsd(repoDir: string, xr: { cost_iteration?: string } | null | undefined): { usd?: number } {
+  if (!xr?.cost_iteration) return {};
+  try { const v = (JSON.parse(readFileSync(join(repoDir, ".loki", "metrics", `result-cost-${xr.cost_iteration}.json`), "utf8")) as { total_cost_usd?: unknown }).total_cost_usd; return typeof v === "number" && Number.isFinite(v) && v >= 0 ? { usd: v } : {}; } catch { return {}; }
+}
 /** The one resume text of a proof-loop round: the independent reviewer's whole findings first, then Loki's unmet acceptance lines. "" when both are empty. */
 export function combinedHandBack(found: string[], unmetText: string): string {
-  const review = found.length ? [`An independent reviewer read your whole change and found ${found.length} problem${found.length === 1 ? "" : "s"}:`, "", ...found.map((n, i) => `${i + 1}. ${n}`), "", "Check each one against the code. Where the reviewer is right, fix the product (and the documentation when the two disagree), add a check for it to $LOKI_SCRATCH/loki-proof.sh under the acceptance item it belongs to, and run the proof again until it passes. Close each finding where the code already is: when a finding says something has no caller, call it at the nearest existing call site or remove it. Add no mechanism the issue does not ask for. When the reviewer gave an input that shows a problem, add that exact input as a test in the repository's own tests, next to the tests for that code, and see it fail before your fix and pass after it. When the code you are fixing reads untrusted input (markup, an address, a query, a path, a file format), use the parser or escaping library this repository already depends on for it; do not replace a library call with matching you wrote yourself, and if the repository has no such dependency, say so in your reply. Where the reviewer is wrong, say why in one line and change nothing for it. Do not remove or loosen an existing check. End with the same finish line as before."].join("\n") : "";
+  const review = found.length ? [`An independent reviewer read your whole change and found ${found.length} problem${found.length === 1 ? "" : "s"}:`, "", ...found.map((n, i) => `${i + 1}. ${n}`), "", "Check each one against the code. Where the reviewer is right, fix the product (and the documentation when the two disagree), add a check for it to $LOKI_SCRATCH/loki-proof.sh under the acceptance item it belongs to, and run the proof again until it passes. Close each finding where the code already is: when a finding says something has no caller, call it at the nearest existing call site or remove it. Add no mechanism the issue does not ask for. When the reviewer gave an input that shows a problem, add that exact input as a test in the repository's own tests, next to the tests for that code, and see it fail before your fix and pass after it. When the code you are fixing reads untrusted input (markup, an address, a query, a path, a file format), use the parser or escaping library this repository already depends on for it; do not replace a library call with matching you wrote yourself, and if the repository has no such dependency, say so in your reply. Where the reviewer is wrong, say why in one line and change nothing for it: write that line as `DECLINED <number>: <why>`, with the finding's number above, so the next review judges your reason. Every finding ends with a change or a DECLINED line. Do not remove or loosen an existing check. End with the same finish line as before."].join("\n") : "";
   return [review, unmetText].filter(Boolean).join("\n\n");
 }
 /** THIN-WRAP (#712): on the thin route the author never writes or repairs the proof. The one fix turn's text is combinedHandBack's with the proof sentence taken
@@ -77,6 +109,11 @@ export function readerFor(s: { reviewOn: boolean; reviewed: boolean; changedSinc
 export const needsLineCheck = (reader: "review" | "follow" | "line-check", reviewRan: boolean): boolean => reader === "line-check" || !reviewRan;
 /** LOKI_E10_REVIEW_FOLLOW_MAX: how many times review findings are handed back to the session (default 1; 0 means they are never handed back). Every fix made in answer to one is read again. */
 export const followMax = (env: NodeJS.ProcessEnv = process.env): number => { const n = Number((env["LOKI_E10_REVIEW_FOLLOW_MAX"] ?? "").trim()); return (env["LOKI_E10_REVIEW_FOLLOW_MAX"] ?? "").trim() !== "" && Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 1; };
+/** REVIEW-ROUNDS (FireLater#102, DELIVER-ENG D): on the thin route, how many more author turns a fix turn gets while the follow-up review of it still names DEFECT or
+ *  UNMET findings (new ones, or earlier ones it lists as still open). LOKI_E10_REVIEW_EXTRA_ROUNDS, default 1 and at most 1 (the fix of the first review is
+ *  read and, when findings remain, handed back once more; the closing read then reads that turn); 0 gives the one-turn route. LOKI_E10_REVIEW_FOLLOW_MAX=0
+ *  turns it off too. The turn starts only while the run's dollar cap is not reached (ctx.overCap) and the implement window has room. */
+export const reviewExtraRounds = (env: NodeJS.ProcessEnv = process.env): number => { const v = (env["LOKI_E10_REVIEW_EXTRA_ROUNDS"] ?? "").trim(), n = Number(v); return followMax(env) === 0 ? 0 : v !== "" && Number.isFinite(n) ? Math.min(1, Math.max(0, Math.floor(n))) : 1; }; // lead decision 2026-12-10: at most one extra turn (two author turns in all), never a loop
 /** True while the review findings may still be handed back: handBacks counts the hand-backs that carried review findings. An unmet acceptance line is handed back whatever this says. Pure. */
 export const mayHandBack = (s: { handBacks: number; max: number }): boolean => s.handBacks < s.max;
 /** SEAL-REUSE: the fields of a model read that seal needs to rebuild the review (notes already capped by xreview). */
@@ -231,10 +268,14 @@ export interface ThinProofDeps {
   review: (tree: string, costTag?: string) => Promise<string[]>; mayHand: () => boolean;
   early?: EarlyReviewDeps; // REVIEW-BESIDE-PROOF: given only when the knob and the review are on; the first review's model call starts before T1
   author: ((found: string[], failing: string, text: string) => Promise<boolean>) | null; reply: () => string;
+  /** REVIEW-ROUNDS: a follow-up review of what the last author turn changed; the findings to hand back (its DEFECT and UNMET findings plus the earlier ones it
+   *  lists as still open), [] when none or when no model review read the tree before. extraRounds: how many such turns (reviewExtraRounds). */
+  follow?: (tree: string) => Promise<string[]>; extraRounds?: number;
 }
 export interface ThinProofResult {
-  proof_author: { status: "script" | "no script" | "not run"; reason?: string; iteration_ids: string[]; restored: string[]; created: string[]; rounds: number };
+  proof_author: { status: "script" | "no script" | "not run"; reason?: string; reused_from?: string; reuse_failed?: string; iteration_ids: string[]; restored: string[]; created: string[]; rounds: number };
   fix_turn: { undone: boolean; regressed?: string[]; paths: string[] } | null; still_open: string[] | null;
+  review_rounds?: { handed: number; undone: boolean; regressed?: string[]; paths: string[] }[]; // REVIEW-ROUNDS: each extra author turn, in order
   review_discarded?: number; // REVIEW-BESIDE-PROOF: the early read was thrown away and the first review ran again in today's order
 }
 /** REVIEW-BESIDE-PROOF (speed): the first review's prompt is the fixed text, the acceptance lines and the diff against base; nothing in it comes from the proof.
@@ -268,16 +309,18 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
   let discarded = 0;
   try {
   // T1: a fresh prover session; it never sees the author's reply and anything it changes in the repository is put back
-  const pa1 = await runProofAuthor(ctx, { ...base, extra: "" }); note(pa1); let rounds = 1;
+  // CONTINUE-FIX: a fix run runs the previous attempt's proof script (its recorded hash checked) in place of a new prover session; one that cannot start falls back
+  let reused = reusePriorProof(ctx.runDir, sd.dir), reuseFailed: string | null = null, pr1: ProofRerun | null = null, pb1: ProofBase | null = null;
+  if (reused && !signal.aborted) { ({ pr: pr1, pb: pb1 } = await measure()); if (reusedProofDidNotStart(pr1)) { for (const f of [join(sd.dir, PROOF_SCRIPT), join(ctx.runDir, PROOF_SCRIPT)]) rmSync(f, { force: true }); reuseFailed = reused.from; reused = null; pr1 = null; pb1 = null; } }
+  const pa1: ProofAuthorRun | null = reused ? null : await runProofAuthor(ctx, { ...base, extra: "" }); if (pa1) note(pa1); let rounds = pa1 ? 1 : 0;
   // T2: Loki keeps its own copy of the prover's script and runs it; the base comparison when it passes in full
-  let pr1: ProofRerun | null = null, pb1: ProofBase | null = null;
-  if (pa1.script && !signal.aborted && keepProofScript(sd.dir, ctx.runDir)) ({ pr: pr1, pb: pb1 } = await measure());
+  if (pa1?.script && !signal.aborted && keepProofScript(sd.dir, ctx.runDir)) ({ pr: pr1, pb: pb1 } = await measure());
   // T3: the first review, whether or not the proof passed. Beside the proof: the early read is recorded here, so review.early still follows proof.rerun round 1;
   // when the prover or Loki's run touched the repository, or the tree moved, it is thrown away (its cost kept) and the review runs again in today's order.
   const tree = await worktreeTree(ctx.repoDir); let found: string[];
   if (early) {
     const xr = await early;
-    if (!signal.aborted && earlyReadUsable({ tree0, tree, restored: pa1.restored, created: pa1.created, runRestored: pr1?.restored ?? [] })) found = d.early!.use(xr, tree0!);
+    if (!signal.aborted && earlyReadUsable({ tree0, tree, restored: pa1?.restored ?? [], created: pa1?.created ?? [], runRestored: pr1?.restored ?? [] })) found = d.early!.use(xr, tree0!);
     else { d.early!.discard(xr); discarded = 1; found = tree && !signal.aborted ? await d.review(tree, "-2") : []; }
   } else found = tree && !signal.aborted ? await d.review(tree) : [];
   // T4: what the author hears: the review findings (while they may be handed back) and each failing check. A line with no check, and a line whose every
@@ -295,6 +338,23 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
       else fix = { undone: false, paths };
     }
   }
+  // T6b REVIEW-ROUNDS (FireLater#102: two concrete reviewer findings were still open after the one fix turn, and the user was told to run loki start again):
+  // while the follow-up review of the last author turn still names findings, up to extraRounds more author turns, each measured and undone like T6 when a
+  // check that passed before it fails after it. Bounded by the count and by the run's own room (an author turn that cannot resume ends it).
+  const revRounds: NonNullable<ThinProofResult["review_rounds"]> = [];
+  for (let k = 0; k < (d.extraRounds ?? 0) && d.follow && d.author && fix && !fix.undone && !signal.aborted && ctx.overCap?.() !== true; k++) {
+    const t = await worktreeTree(ctx.repoDir); if (!t || signal.aborted) break;
+    const again = await d.follow(t); if (!again.length || signal.aborted || ctx.overCap?.() === true) break; // the follow-up read itself costs: check the cap again before the author turn
+    const text = thinHandBack(again, ""), pre = snapshotDiff(ctx.repoDir, ctx.baseSha), before = pr2 ?? pr1;
+    if (!text || !(await d.author(again, "", text))) break;
+    const paths = turnChangedPaths(pre, snapshotDiff(ctx.repoDir, ctx.baseSha)); wrong = [...wrong, ...checkWrongLines(d.reply())];
+    let prN: ProofRerun | null = null, pbN: ProofBase | null = null;
+    if (before && !signal.aborted && existsSync(join(ctx.runDir, PROOF_SCRIPT))) ({ pr: prN, pb: pbN } = await measure());
+    const regressed = before && prN ? regressedChecks(before.checks, prN.checks) : [];
+    if (regressed.length) { try { restoreTurnPaths(ctx.repoDir, ctx.baseSha, pre, paths); } catch { /* the closing read then reads what is left */ } revRounds.push({ handed: again.length, undone: true, regressed, paths }); stillOpen = again.map((f) => f.slice(0, 300)); break; }
+    revRounds.push({ handed: again.length, undone: false, paths }); fix = { undone: false, paths: [...new Set([...fix.paths, ...paths])] };
+    if (prN) { pr2 = prN; pb2 = pbN; }
+  }
   // T7: at most one resume of the prover session (never a new one), with what changed and what Loki found
   if (pr1 && !fix?.undone && !signal.aborted) {
     const last = pr2 ?? pr1, lastBase = pr2 ? pb2 : pb1, asks = labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir).asks;
@@ -310,11 +370,11 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
         ...facts, fault,
       ].filter(Boolean).join("\n\n");
       try { copyFileSync(join(ctx.runDir, PROOF_SCRIPT), join(sd.dir, PROOF_SCRIPT)); } catch { /* the prover rewrites it */ } // Loki's own copy back in place of whatever the author left
-      const pa2 = await runProofAuthor(ctx, { ...base, extra, prior: { opts: pa1.opts, session: pa1.session } });
+      const pa2 = await runProofAuthor(ctx, { ...base, extra, ...(pa1 ? { prior: { opts: pa1.opts, session: pa1.session } } : {}) }); // a reused script has no prover session to resume: a new one, given what Loki found
       if (pa2.ran) { note(pa2); rounds++; if (!signal.aborted && keepProofScript(sd.dir, ctx.runDir)) await measure(); }
     }
   }
-  return { proof_author: { status: pa1.script ? "script" : "no script", iteration_ids: ids, restored: [...new Set(restored)], created: [...new Set(created)], rounds }, fix_turn: fix, still_open: stillOpen, ...(discarded ? { review_discarded: discarded } : {}) };
+  return { proof_author: { status: reused || pa1?.script ? "script" : "no script", ...(reused ? { reused_from: reused.from } : {}), ...(reuseFailed ? { reuse_failed: reuseFailed } : {}), iteration_ids: ids, restored: [...new Set(restored)], created: [...new Set(created)], rounds }, fix_turn: fix, still_open: stillOpen, ...(revRounds.length ? { review_rounds: revRounds } : {}), ...(discarded ? { review_discarded: discarded } : {}) };
   } finally { if (early) await early; }
 }
 
@@ -331,7 +391,7 @@ export async function sealExistingThin(ctx: RunContext, signal: AbortSignal, app
   let lastRead: { level: string; findings: number; tree: string; read: ReviewRead } | null = null, cost: string | null = null; const disclosed: string[] = [], discardedCosts: string[] = [];
   const record = (xr: CrossReview | null, tree: string, beside = false): string[] => {
     if (xr?.cost_iteration) cost = xr.cost_iteration;
-    const found = handBackReasons(xr), soft = disclosureLines(xr).length, raw = rawFindings(xr); ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft, ...(beside ? { beside: true } : {}) });
+    const found = handBackReasons(xr), soft = disclosureLines(xr).length, raw = rawFindings(xr); ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft, ...reviewUsd(ctx.repoDir, xr), ...(beside ? { beside: true } : {}) });
     if (modelReviewRan(xr)) { lastRead = { level: xr!.level, findings: raw, tree, read: readOf(xr!) }; addDisclosed(disclosed, xr); }
     return found;
   };
@@ -388,7 +448,7 @@ export const implementStage: Stage = {
     const implModel = downgrade?.to ?? firstAttemptModel ?? devPin; // the model the first session runs on when one is named (else the run model)
     const thin = thinRoute(ctx.provider, prior.intake?.source, issueAcceptanceOf(prior.intake).length, plan, implModel ?? ctx.model) && !routed && !patchOn && scratch !== null && proofRerunOn(); // THIN-WRAP (#712): LOKI_E10_THIN_WRAP=0 restores the 11.185.0 route
     const lessons = thin || bare ? "" : lessonsForBrief(ctx.repoDir, ctx.runId, task, [...((prior.plan?.relevant_files as string[] | undefined) ?? []), ...impacted], ctx.runDir, ctx.baseSha); // R3: a proposed lesson is read only once approved, approval by merged guidance read from ctx.baseSha. T6: reviewer lessons plus run lessons on the relevant files or their impacted tests (util/pr_lessons.ts), tagged as used by this run and recorded in lessons-injected.json // THIN-WRAP: not sent on the thin route, so not read and not recorded as used
-    const kpOn = !!issue && prior.intake?.source === "issue" && !bare, kpAll = kpOn ? knowledgePack(ctx.repoDir, task) : null, kp = kpAll && kpAll.record.passages > 0 ? kpAll : null; if (kpOn) ctx.emit("knowledge.pack", "implement", { enabled: knowledgeOn(), passages: kpAll?.record.passages ?? 0, chars: kpAll?.record.chars ?? 0, ...(kpAll?.record.skipped ? { skipped: kpAll.record.skipped } : {}) }); /* LOKI_KNOWLEDGE=0 opts out; project docs passages, untrusted, cited */ const repoMap = thin || bare ? "" : bc.text + lessons + learningsBlock(ctx.repoDir) + orgKnowledgeBlock(ctx.repoDir, task, ctx.runDir) + (kp?.text ?? ""); // S41-10: up to 20 relevant files + impacted test commands, not the first 200 paths; FR06 org block is off unless LOKI_ORG_GRAPH=1
+    const kpOn = !!issue && prior.intake?.source === "issue" && !bare, kpAll = kpOn ? knowledgePack(ctx.repoDir, task) : null, kp = kpAll && kpAll.record.passages > 0 ? kpAll : null; const kf = committedKnowledge(ctx.repoDir, ctx.baseSha), kfText = kf?.text ? `\n\n${kf.text}` : ""; if (kpOn || kf) ctx.emit("knowledge.pack", "implement", { enabled: knowledgeOn(), passages: kpAll?.record.passages ?? 0, chars: kpAll?.record.chars ?? 0, ...(kpAll?.record.skipped ? { skipped: kpAll.record.skipped } : {}), ...(kf ? { committed: kf.record } : {}) }); /* KNOWLEDGE: merged .loki-knowledge/ facts at the base on the default branch; null (no field, no event change) when the folder is absent or LOKI_KNOWLEDGE=off */ /* LOKI_KNOWLEDGE=0 opts out; project docs passages, untrusted, cited */ const repoMap = thin || bare ? "" : bc.text + lessons + learningsBlock(ctx.repoDir) + orgKnowledgeBlock(ctx.repoDir, task, ctx.runDir) + (kp?.text ?? "") + kfText; // S41-10: up to 20 relevant files + impacted test commands, not the first 200 paths; FR06 org block is off unless LOKI_ORG_GRAPH=1
     const stdBrief = standardsBriefFor(ctx, [...bc.files, ...impacted, ...((prior.plan?.relevant_files as string[] | undefined) ?? [])]); // D1 STANDARDS PACKS: "" with no pack (one existence check), else the applicable rules as per-task untrusted data after the task block on every route, never in the cache-stable prefix
     const picked = (Array.isArray(prior.intake?.assumptions) ? (prior.intake!.assumptions as unknown[]) : []).filter((a): a is string => typeof a === "string" && runPickedChoice(a)); // LOKI_E10_OPUS_CONSULT trigger open-choice: an either/or the run would settle by itself
     const choiceAdvice = picked.length && !thin && !bare && consultEnabled() && !ownId && !signal.aborted ? await runConsult({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "implement", trigger: "open-choice", task, evidence: picked.join("\n"), diff: null, code: bc.packText ?? bc.text }) : null;
@@ -404,8 +464,8 @@ export const implementStage: Stage = {
     const card = issue ? envCard(ctx) : null; // the small environment card (util/stack_tools.ts envCard): server binaries off PATH that the repository needs
     const contractAsks = issueAcceptanceOf(prior.intake).length > 0 && issue ? (kitAsks.length ? kitAsks : issueAcceptanceOf(prior.intake)) : [], contract = contractBlock(contractAsks, process.env, bare ? CONTRACT_LEAD_BARE : undefined); // E10 FROZEN CONTRACT (LOKI_E10_CONTRACT=0 opts out): the same lines acceptance.txt numbers
     if (contract) ctx.emit("contract.frozen", "implement", { lines: Math.min(contractAsks.filter((a) => a.trim()).length, CONTRACT_MAX_LINES), total: contractAsks.filter((a) => a.trim()).length, thin, chars: contract.length });
-    const fullBrief = withMergeTask(bare ? bareImplementBrief({ quotedTask: taskBlock(task).join("\n\n"), preflight: preflightBriefBlock(prior.intake, process.env, true), contract, route: thin ? "thin" : "full", specBlocks: [specBriefBlock(spec), execSpecBriefOf(ctx.runDir), ...assumptionsBlock(prior.intake?.assumptions)].filter((b): b is string => !!b), repoCard: known?.text ?? null, cardLine: card?.line ?? null, ...(stdBrief ? { standards: stdBrief } : {}), finish: prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE }) // BARE-SESSION D5
-      : thin ? thinImplementBrief([...taskBlock(task), ...preflightBriefBlock(prior.intake)].join("\n\n") + (kp?.text.trimEnd() ?? "") + (stdBrief ? `\n\n${stdBrief}` : ""), card?.line ?? null, contract) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...preflightBriefBlock(prior.intake), specBriefBlock(spec), execSpecBriefOf(ctx.runDir), ...adviceBlock(choiceAdvice), stdBrief, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, rankedRemedyEnabled() ? prior.intake?.ranked_remedy : undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix // LOKI_E10_EXEC_SPEC: the binding and advisory spec cases the lean Wall stage left
+    const fullBrief = withMergeTask(bare ? bareImplementBrief({ quotedTask: taskBlock(task).join("\n\n"), preflight: preflightBriefBlock(prior.intake, process.env, true), contract, route: thin ? "thin" : "full", specBlocks: [specBriefBlock(spec), execSpecBriefOf(ctx.runDir), ...assumptionsBlock(prior.intake?.assumptions)].filter((b): b is string => !!b), repoCard: known?.text ?? null, cardLine: card?.line ?? null, ...(stdBrief ? { standards: stdBrief } : {}), ...(kf?.text ? { knowledge: kf.text } : {}), finish: prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE }) // BARE-SESSION D5
+      : thin ? thinImplementBrief([...taskBlock(task), ...preflightBriefBlock(prior.intake)].join("\n\n") + (kp?.text.trimEnd() ?? "") + kfText + (stdBrief ? `\n\n${stdBrief}` : ""), card?.line ?? null, contract) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...preflightBriefBlock(prior.intake), specBriefBlock(spec), execSpecBriefOf(ctx.runDir), ...adviceBlock(choiceAdvice), stdBrief, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, rankedRemedyEnabled() ? prior.intake?.ranked_remedy : undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix // LOKI_E10_EXEC_SPEC: the binding and advisory spec cases the lean Wall stage left
     try { mkdirSync(ctx.runDir, { recursive: true }); writeFileSync(join(ctx.runDir, ATTEMPT_BRIEF_FILE), fullBrief, "utf8"); } catch { /* best effort: without it the machine starts no extra attempt */ } // EXP-0010: the extra attempts after a red verify start from this exact brief
     const first: SessionRunOptions = {
       stage: "implement",
@@ -422,7 +482,7 @@ export const implementStage: Stage = {
     };
     const unchained = (): SessionRunOptions => { const { resumeSessionId: _chained, ...rest } = first; return ownId ? { ...rest, brief: fullBrief } : rest; }; // read at call time: the router may rewrite first.model; retries and conflict reruns never inherit the chain link
     // ROUTER-1: per-unit ladder from the plan's route record (runner/router/unit_model.ts). Flag off: none of this runs.
-    const size = sizeTask(task, loadRepoMap(prior.intake?.repomap_ref as string | undefined), (prior.intake?.testmap as TestMap | undefined) ?? null).size;
+    const size = sizeFor(ctx.runDir, task, loadRepoMap(prior.intake?.repomap_ref as string | undefined), (prior.intake?.testmap as TestMap | undefined) ?? null).size;
     const rt = routed ? routeStart(ctx, first, prior.plan, size) : null;
     // LOKI_E10_PATCH (default off): lean path only (no plan, no router, no session to continue). Green skips the agentic session; anything else restored the tree and the session below runs as today.
     let patch: PatchOutcome | undefined, patchS = 0, patchNote = ""; // patchNote: the patch reply's lines before its first edit block (its root cause), the green session's summary
@@ -497,6 +557,10 @@ export const implementStage: Stage = {
     }
     const lineRounds: { met: number; unmet: number; usd: number | null; reader?: "review" | "follow" }[] = [];
     let reviewedTree = "", lastFound: string[] = [], followUps = 0, lastReviewRan = false, handBacks = 0, pendingFollow = false, lastReadFound: string[] = [], lastRead: { level: string; findings: number; follow: boolean; still_open: string[] | null; tree: string; read: ReviewRead } | null = null; /* handBacks: hand-backs that carried review findings; pendingFollow: the last such hand-back is not read yet; lastRead: the last model read, for review_state */ const reviewFollow: { round: number; level: string; findings: number }[] = [], followCosts: string[] = [], disclosed: string[] = []; // loki-mode#692: the tree the last review read, what it found, and the follow-ups that read what each fix turn changed
+    // REVIEW-CONVERGE: the builder's written reasons from its last hand-back turn (DECLINED lines, by finding number), the questions the run puts to the person,
+    // and the open holds of the draft this run continues (a finding that repeats one of them is a disagreement the moment it stays open after a builder turn)
+    let lastAnswers = new Map<number, string>(); const questions: ReviewQuestion[] = [];
+    const contHolds: string[] = await import("../../commands/issues_run.ts").then((m) => m.readContinue(ctx.runDir)?.holds ?? []).catch(() => []), convAsks = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir).asks;
     const proofRounds: { exit: number | null; failed: number; seconds: number; base_seconds?: number }[] = []; // PROOF LOOP: Loki runs the proof itself and hands a failure back with its real output, so a session that is wrong is corrected by evidence, not asked to try harder
     let reviewedEarly = false, earlyReviewCost: string | null = null; const discardedCosts: string[] = []; let proofFails = 0, lineTurns = 0; const LINE_TURNS_MAX = 2;
     // NO-DEFAULT-BUDGET: with no time limit the proof and acceptance turn counts are not the bound. A round makes progress when Loki's own proof run fails fewer
@@ -508,7 +572,7 @@ export const implementStage: Stage = {
     const reviewRecord = (xr: CrossReview | null, tree: string, beside = false): string[] => {
       reviewedEarly = true; if (xr?.cost_iteration) earlyReviewCost = xr.cost_iteration;
       const found = handBackReasons(xr), raw = rawFindings(xr); // flags too: a reviewer filed "the default search page fails with a 400 on first load" as a flag, and the session can fix or rebut a flag in one turn; the reviewer's whole findings come first, then its UNMET items, bounded by handBackReasons and not by the receipt's cap of 5
-      ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft: raw - found.length, ...(beside ? { beside: true } : {}) });
+      ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft: raw - found.length, ...reviewUsd(ctx.repoDir, xr), ...(beside ? { beside: true } : {}) });
       lastReviewRan = modelReviewRan(xr); lastFound = found; if (lastReviewRan) { addDisclosed(disclosed, xr); reviewedTree = tree; lastReadFound = found; lastRead = { level: xr!.level, findings: raw, follow: false, still_open: [], tree, read: readOf(xr!) }; }
       return found;
     };
@@ -520,43 +584,94 @@ export const implementStage: Stage = {
     };
     const earlyDeps: EarlyReviewDeps | undefined = reviewBesideProofOn() && reviewFixOn() ? { read: (tree) => crossReview(ctx, "VERIFIED", tree, signal, true), use: (xr, tree) => reviewRecord(xr, tree, true), discard: (xr) => { if (xr?.cost_iteration) discardedCosts.push(xr.cost_iteration); } } : undefined;
     // A follow-up review of what the last fix turn changed (reviewedTree..tree); the earlier findings are named so the reviewer says which are still open. It ends when it finds nothing (lastFound is then empty).
-    const noteFollow = (xr: CrossReview, earlier: string[], found: string[], tree: string): void => { // the follow-up read's record for review_state: which earlier findings it listed as open (null: it gave no STILL OPEN line; [] when there was nothing earlier to list)
+    const fullOf = new Map<string, string>(), keepFull = (xs: readonly string[]): void => { for (const x of xs) fullOf.set(x.slice(0, 300), x); }; // DELIVER-ENG: review_state.still_open keeps 300 characters (what seal reads); the whole finding is kept beside it
+    const noteFollow = (xr: CrossReview, earlier: string[], found: string[], tree: string): ReviewQuestion[] => { keepFull(earlier); // the follow-up read's record for review_state: which earlier findings it listed as open (null: it gave no STILL OPEN line; [] when there was nothing earlier to list)
       reviewedTree = tree; lastReadFound = found; pendingFollow = false;
-      addDisclosed(disclosed, xr); lastRead = { level: xr.level, findings: rawFindings(xr), follow: true, still_open: earlier.length === 0 ? [] : xr.still_open == null ? null : xr.still_open.map((k) => earlier[k - 1]!.slice(0, 300)), tree, read: readOf(xr) };
+      // REVIEW-CONVERGE: an earlier finding the read keeps open that the builder declined with a reason (or that the continued draft already held) is a question for the person, never handed back again
+      const sp = splitDisagreements(earlier, xr.still_open, lastAnswers, (f) => carriedFinding(f, contHolds, convAsks), xr.questions, convAsks); lastAnswers = new Map();
+      for (const q of sp.questions) if (!questions.some((x) => x.finding === q.finding)) questions.push(q);
+      addDisclosed(disclosed, xr); lastRead = { level: xr.level, findings: rawFindings(xr), follow: true, still_open: earlier.length === 0 ? [] : xr.still_open == null ? null : sp.open.map((k) => earlier[k - 1]!.slice(0, 300)), tree, read: readOf(xr) };
+      return sp.questions;
     };
     const followFound = async (tree: string, round: number): Promise<string[]> => {
       const n = ++followUps, earlier = lastReadFound;
-      const xr = await crossReview(ctx, "VERIFIED", tree, signal, true, { from: reviewedTree, earlier, n }); if (xr?.cost_iteration) followCosts.push(xr.cost_iteration);
+      const answers = lastAnswers, xr = await crossReview(ctx, "VERIFIED", tree, signal, true, { from: reviewedTree, earlier, n, answers }); if (xr?.cost_iteration) followCosts.push(xr.cost_iteration);
       const found = handBackReasons(xr), raw = rawFindings(xr);
-      ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft: raw - found.length, follow: n });
-      lastReviewRan = modelReviewRan(xr); lastFound = found; if (lastReviewRan) { noteFollow(xr!, earlier, found, tree); reviewFollow.push({ round, level: xr!.level, findings: rawFindings(xr) }); }
+      lastReviewRan = modelReviewRan(xr); lastFound = found; const asked = lastReviewRan ? noteFollow(xr!, earlier, found, tree) : [];
+      ctx.emit("review.early", "implement", { level: xr?.level ?? "not_run", findings: raw, handed: found.length, soft: raw - found.length, ...reviewUsd(ctx.repoDir, xr), follow: n, ...(answers.size ? { answers: answers.size } : {}), ...(asked.length ? { questions: asked.length, question_lines: [...new Set(asked.flatMap((q) => q.lines))] } : {}) });
+      if (lastReviewRan) reviewFollow.push({ round, level: xr!.level, findings: rawFindings(xr) });
       return found;
+    };
+    // REVIEW-ROUNDS (thin route): a follow-up read of the last fix, and what to hand back from it: its own findings, then the earlier findings it lists as still
+    // open (each once). Nothing when no model review has read a tree yet. lastReadFound becomes that list, so the next read numbers the same findings.
+    const followOpen = async (tree: string): Promise<string[]> => {
+      if (!lastRead || !reviewedTree) return [];
+      const q0 = questions.length, found0 = await followFound(tree, proofRounds.length), r = lastRead as { follow: boolean; still_open: string[] | null } | null;
+      const asked = questions.slice(q0).map((q) => q.finding), found = asked.length ? found0.filter((f) => !carriedFinding(f, asked, convAsks)) : found0; // REVIEW-CONVERGE: a restatement of a finding this read made a question is not handed back again
+      const open = r?.follow && Array.isArray(r.still_open) ? r.still_open.map((x) => fullOf.get(x) ?? x) : [], all = [...found, ...open.filter((x) => !found.some((f) => f.slice(0, 300) === x.slice(0, 300)))];
+      if (lastReviewRan) { lastReadFound = all; lastFound = all; }
+      return all;
     };
     // The closing read: one follow-up read of reviewedTree..tree for a change no review has read (a proof-failure turn, a count-only hand-back, a self review turn). It hands nothing back.
     const closingRead = async (tree: string): Promise<void> => {
       const n = ++followUps, earlier = lastReadFound;
-      const xr = await crossReview(ctx, "VERIFIED", tree, signal, true, { from: reviewedTree, earlier, n }); if (xr?.cost_iteration) followCosts.push(xr.cost_iteration);
-      if (xr === null) { reviewedTree = tree; return; } // an empty diff: nothing changed that a reader could read
-      const found = handBackReasons(xr);
-      ctx.emit("review.early", "implement", { level: xr.level, findings: rawFindings(xr), handed: found.length, soft: rawFindings(xr) - found.length, follow: n, closing: true });
-      if (modelReviewRan(xr)) { noteFollow(xr, earlier, found, tree); reviewFollow.push({ round: proofRounds.length + 1, level: xr.level, findings: rawFindings(xr) }); }
+      const answers = lastAnswers, xr = await crossReview(ctx, "VERIFIED", tree, signal, true, { from: reviewedTree, earlier, n, answers }); if (xr?.cost_iteration) followCosts.push(xr.cost_iteration);
+      if (xr === null) { reviewedTree = tree; return; } // an empty diff and no written reason: nothing changed that a reader could read
+      const found = handBackReasons(xr), asked = modelReviewRan(xr) ? noteFollow(xr, earlier, found, tree) : [];
+      ctx.emit("review.early", "implement", { level: xr.level, findings: rawFindings(xr), handed: found.length, soft: rawFindings(xr) - found.length, ...reviewUsd(ctx.repoDir, xr), follow: n, closing: true, ...(answers.size ? { answers: answers.size } : {}), ...(asked.length ? { questions: asked.length, question_lines: [...new Set(asked.flatMap((q) => q.lines))] } : {}) });
+      if (modelReviewRan(xr)) reviewFollow.push({ round: proofRounds.length + 1, level: xr.level, findings: rawFindings(xr) });
     };
     // The one hand-back resume: the review's findings and any unmet acceptance lines together; true when the session was resumed and the proof must run again.
     const handBackTurn = async (found: string[], unmetText: string, round: number, given?: string): Promise<boolean> => { // given: the thin route's own text (thinHandBack)
-      const text = given ?? combinedHandBack(found, unmetText); if (!text) return false;
+      const text = given ?? combinedHandBack(found, unmetText); if (!text) return false; keepFull(found);
       const r3 = await resumeForProofScript(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, text);
       if (r3.iterationId !== ids[ids.length - 1]) ids.push(r3.iterationId); else return false;
-      if (found.length) { handBacks++; pendingFollow = true; }
+      if (found.length) { handBacks++; pendingFollow = true; lastAnswers = declinedLines(r3.session.summary ?? ""); } // REVIEW-CONVERGE: this turn's own reply only, numbered as the hand-back numbered the findings
       const tag = found.length && unmetText ? `after the independent review and Loki's acceptance check, round ${round + 1}` : unmetText ? `after Loki's acceptance check, round ${round + 1}` : "after the independent review";
       if (r3.session.summary) session = { ...session, summary: `${session.summary ?? ""}\n\n[${tag}]\n${r3.session.summary}` };
       return true;
     };
     const reviewRound = async (tree: string): Promise<boolean> => { const f = await reviewFound(tree); return handBackTurn(mayHandBack({ handBacks, max: followMax() }) ? f : [], "", 0); }; // the later call sites (turns used up, no unmet line): nothing when the review already ran
+    // JUDGE ADJUDICATOR: one verdict per open finding. "decision" at ADJUDICATE_MIN_CONFIDENCE or more becomes a question (the REVIEW-CONVERGE path),
+    // "fixable" keeps the finding and returns its instruction (the hand-back text of a same-run turn, else carried to the next builder in still_open_full),
+    // "note" keeps the finding and adds the judge's reason to the disclosure. null, a low confidence or an unknown number changes nothing (the rule stands).
+    // A finding set is judged once per tree: the end of the stage asks again only when a turn changed the tree since.
+    const judgeIns = new Map<string, string>(), judgedKeys = new Set<string>(); let judgedRec: FindingVerdict[] | null = null, extraFixTurns = 0;
+    const adjudicate = async (openNow: string[], tree: string): Promise<{ finding: string; instruction: string }[]> => {
+      const key = `${tree}\0${openNow.map((f) => f.slice(0, 300)).join("\0")}`;
+      if (!openNow.length || judgedKeys.has(key) || signal.aborted || session.killed) return [];
+      judgedKeys.add(key);
+      const vs = await judge({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "implement", emit: (t, st, d) => ctx.emit(t as "judge", st as "implement" | null, d) }, { key: "review-adjudicate", timeoutMs: 60_000, question: ADJUDICATE_QUESTION, schema: (v) => adjudicationOf(v, openNow.length), evidence: [
+        `Issue (untrusted):\n${task.slice(0, 6000)}`, `Open findings:\n${openNow.map((f, i) => `${i + 1}. ${f.slice(0, 800)}`).join("\n")}`,
+        ...(questions.length ? [`Findings the builder declined with a reason, already put to the person (context only):\n${questions.slice(0, 10).map((q) => `- ${q.finding.slice(0, 300)}${q.answer ? ` DECLINED: ${q.answer.slice(0, 300)}` : ""}`).join("\n")}`] : []),
+        `Diff hunks (bounded):\n${currentDiff(ctx.repoDir, ctx.baseSha, 12000, true) ?? "(no diff)"}`,
+        ...(contHolds.length ? [`Findings an earlier attempt of this task left open:\n${contHolds.slice(0, 10).map((h) => `- ${h.slice(0, 300)}`).join("\n")}`] : [])] });
+      if (vs) judgedRec = [...(judgedRec ?? []), ...vs];
+      const fix: { finding: string; instruction: string }[] = [];
+      for (const v of vs ?? []) {
+        const f = openNow[v.n - 1]; if (f === undefined || v.confidence < ADJUDICATE_MIN_CONFIDENCE) continue;
+        if (v.kind === "decision" && !questions.some((q) => q.finding === f)) questions.push({ finding: f, answer: null, question: `${v.question ?? questionSentence(f, null, null)}${v.choices?.length ? ` Choices: ${v.choices.join("; ")}.` : ""}`, lines: linesNamed(f, convAsks), ...(v.choices?.length ? { choices: v.choices } : {}), judged: true });
+        else if (v.kind === "fixable" && v.instruction) { judgeIns.set(f.slice(0, 300), v.instruction); fix.push({ finding: f, instruction: v.instruction }); }
+        else if (v.kind === "note") disclosed.push(`judge note on a finding that still holds: ${f.slice(0, 160)} (${v.reason})`);
+      }
+      return fix;
+    };
+    // JUDGE SAME-RUN FIX: review findings the hand-back limit would drop go to the adjudicator; its "fixable" ones get one more builder turn in this run while
+    // reviewExtraRounds() allows (default 1, 0 with LOKI_E10_REVIEW_FOLLOW_MAX=0), with the judge's instruction as the hand-back text. Returns the findings
+    // handed back ([] when none: today's behaviour). Non-thin route only: the thin route has its own measured extra rounds.
+    const judgedFixTurn = async (found: string[], tree: string, round: number): Promise<boolean> => {
+      if (thin || !found.length || extraFixTurns >= reviewExtraRounds() || !reviewFixOn()) return false;
+      const fix = await adjudicate(found.map((x) => fullOf.get(x.slice(0, 300)) ?? x), tree); if (!fix.length) return false;
+      extraFixTurns++;
+      const text = [`An independent reviewer's findings below are still open. Loki's judge read them with the diff and says each can be fixed in the code. For each, make the change it names, run your proof script again, and end with the same finish line.`,
+        ...fix.map((x, i) => `${i + 1}. ${x.finding.slice(0, 900)}\n   What to change: ${x.instruction}`)].join("\n\n");
+      return handBackTurn(fix.map((x) => x.finding), "", round, text);
+    };
     const handedGaps = new Set<number>(), disputes: { line: string; reason: string; round: number }[] = []; // a reviewer gap on a line with a passing check is handed back once per line
     let thinRec: ThinProofResult | null = null; // THIN-WRAP T1 to T7 in place of the proof loop; the loop below is unchanged for every other route
     if (thin) thinRec = scratch && !signal.aborted && !session.killed && session.exit === 0 && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)
       ? await thinProof(ctx, signal, { scratch, issue: task, cardLine: card?.line ?? null, knownText: known?.text ?? null, ...(roleModel("test") || !implModel ? {} : { model: implModel }), ...(card?.pathAppend.length ? { pathAppend: card.pathAppend } : {}), limitS: implementStage.limitS, proofRounds,
-          review: reviewFound, ...(earlyDeps ? { early: earlyDeps } : {}), mayHand: () => mayHandBack({ handBacks, max: followMax() }), author: (found, failing, text) => handBackTurn(found, failing, 0, text), reply: () => session.summary ?? "" })
+          review: reviewFound, ...(earlyDeps ? { early: earlyDeps } : {}), mayHand: () => mayHandBack({ handBacks, max: followMax() }), author: (found, failing, text) => handBackTurn(found, failing, 0, text), reply: () => session.summary ?? "", follow: followOpen, extraRounds: reviewExtraRounds() })
       : thinNotRun(session.killed ? "the implement session was stopped" : session.exit !== 0 ? "the implement session did not end cleanly" : session.markers.specConflict ? "the implement session ended with a spec conflict" : session.markers.alreadyDone ? "the implement session said the work was already done" : "the change is empty");
     else for (let round = 0; (noBudget ? proofStill < noProgressRounds() : proofFails < proofLoopMax()) && scratch && proofRerunOn() && existsSync(join(scratch.dir, PROOF_SCRIPT)) && !signal.aborted && !session.killed && session.exit === 0 && !session.markers.specConflict && !session.markers.alreadyDone; round++) {
       if (!keepProofScript(scratch.dir, ctx.runDir)) break;
@@ -574,7 +689,7 @@ export const implementStage: Stage = {
         if (reader === "line-check") lc = lastRead ? null : await lcRun(); // after a model review has read a tree no later round runs the line check; the closing read reads what changed
         else if (followMax() === 0) [lc, found] = await Promise.all([lcRun(), reviewFound(tree)]);
         else { found = reader === "review" ? await reviewFound(tree) : await followFound(tree, round + 1); if (needsLineCheck(reader, lastReviewRan) && !lastRead) lc = await lcRun(); }
-        if (!mayHandBack({ handBacks, max: followMax() })) found = []; // the review's findings are handed back only while handBacks < max; unmet lines below still are
+        if (!mayHandBack({ handBacks, max: followMax() })) { const capped = found; found = []; if (capped.length && await judgedFixTurn(capped, tree, round)) { proofStill = 0; continue; } } // the review's findings are handed back only while handBacks < max; unmet lines below still are. JUDGE SAME-RUN FIX: past that limit the judge's fixable ones get one more turn, and the proof reruns on it
         const byRule = ruleStatus(la.asks, pr), empty = new Set(provesNothing(la.asks, pr, pb)), unmetAll = la.asks.flatMap<{ line: string; reason: string; gap?: number; raw?: string }>((line, i) => { if (optionalAsk(line)) return []; if (byRule[i]!.status !== "met") return [{ line: `${i + 1}. ${line}`, reason: byRule[i]!.reason ?? "" }]; if (empty.has(i + 1)) return [{ line: `${i + 1}. ${line}`, reason: `${provesNothingReason(pb!, i + 1)}. ${PROVES_NOTHING_FIX}` }]; return lc?.marks && !lc.marks.met.includes(i + 1) ? [{ line: `${i + 1}. ${line}`, reason: `it has a passing check, but a reviewer found a gap: ${lc.reasons?.[String(i + 1)] ?? "not stated"}`, gap: i + 1, raw: lc.reasons?.[String(i + 1)] ?? "not stated" }] : []; }); // the count decides; the reviewer's gaps are handed back too, as advice the session should close
         const go = gapOnce(handedGaps, unmetAll.filter((u) => u.gap !== undefined).map((u) => ({ n: u.gap!, line: u.line, reason: u.raw! })), round + 1), again = new Set(go.handBack.map((g) => g.n)); disputes.push(...go.disputes); // the second time a reviewer names the same line it is recorded, not handed back
         const unmet: { line: string; reason: string }[] = unmetAll.filter((u) => u.gap === undefined || again.has(u.gap)).map((u) => ({ line: u.line, reason: u.reason }));
@@ -615,10 +730,20 @@ export const implementStage: Stage = {
     let reviewState: Record<string, unknown> | null = null;
     if (lastRead) {
       const endTree = (await worktreeTree(ctx.repoDir)) ?? "";
-      if (needsClosingRead({ reviewRan: true, tree: endTree, reviewedTree }) && endTree && !signal.aborted && !session.killed) await closingRead(endTree);
+      if ((needsClosingRead({ reviewRan: true, tree: endTree, reviewedTree }) || (pendingFollow && lastAnswers.size > 0 && thinRec?.fix_turn?.undone !== true)) && endTree && !signal.aborted && !session.killed) await closingRead(endTree); // REVIEW-CONVERGE: a hand-back turn that changed nothing but wrote its reasons is read too, so its reasons are judged inside the run and nothing first appears at seal
       const final = lastRead as { level: string; findings: number; follow: boolean; still_open: string[] | null; tree: string; read: ReviewRead };
+      // JUDGE ADJUDICATOR at the end of the stage: the findings a follow-up read still lists open, or, when no follow-up read ran, the first read's findings
+      // the hand-back limit left (no turn here: the gates above already ran on this tree). A set already judged on this tree is not asked again.
+      const openNow = final.follow && Array.isArray(final.still_open) ? final.still_open.map((x) => fullOf.get(x) ?? x) : !final.follow && !pendingFollow ? lastReadFound.map((x) => fullOf.get(x.slice(0, 300)) ?? x) : [];
+      await adjudicate(openNow, endTree);
       reviewState = { level: final.level, findings: final.findings, follow: final.follow, still_open: final.still_open, changed_unread: !!endTree && endTree !== reviewedTree, tree: final.tree, read: final.read, disclosed }; // SEAL-REUSE (#702, #691): the tree the last read saw and what it said, so seal can reuse a block read of the sealed tree
       if (thinRec?.still_open) reviewState = { ...reviewState, still_open: thinRec.still_open, changed_unread: false }; // THIN-WRAP T6: the fix turn was undone, so every finding handed back to it is still open (closure.ts reviewHolds)
+      if (questions.length) { // REVIEW-CONVERGE: each disagreement is held as a question (closure.ts reviewHolds keeps it, hold_labels.ts shows it as one), with its record for the seal review and the Hub
+        const so0 = reviewState["still_open"], qs = questions.map((q) => { const full = QUESTION_HOLD_LEAD + q.question, cut = full.slice(0, 300); fullOf.set(cut, full); return cut; });
+        reviewState = { ...reviewState, questions, ...(Array.isArray(so0) ? { still_open: [...(so0 as string[]).filter((x) => !questions.some((q) => q.finding.slice(0, 300) === x)), ...qs] } : {}) }; // still_open null (no STILL OPEN line) keeps its own hold: fail-safe
+      }
+      if (judgedRec) reviewState = { ...reviewState, judged: judgedRec }; // JUDGE: the adjudicator's verdicts, as given
+      const so = reviewState["still_open"]; if (Array.isArray(so) && so.length) reviewState = { ...reviewState, still_open_full: (so as string[]).map((x) => { const full = fullOf.get(x) ?? x, ins = judgeIns.get(x); return ins ? `${full} (Loki's judge: ${ins})` : full; }) }; // DELIVER-ENG: each open finding uncut, for the Hub and a rerun (seal reads still_open only)
     }
     const iterationId = ids[ids.length - 1]!;
     // E-68 classifies exit codes; a non-killed, marker-less non-zero exit is an error, never "done".
@@ -654,7 +779,7 @@ export const implementStage: Stage = {
       already_done_evidence: session.markers.alreadyDone,
       spec_conflict_reason: conflictReason, ...(qcard ? { spec_conflict_question: qcard } : {}),
       tests_reverted: testsReverted,
-      impacted_tests: impacted, ...(known ? { repo_card: known.record } : {}), ...(plan && planHintsOn() ? { plan_hints: true } : {}), brief_files: bc.files, ...(kp ? { knowledge_pack: kp.record } : {}), ...(bc.pack ? { context_pack: bc.pack } : {}), // L022: the exact files the brief named; L021: pack paths and line ranges
+      impacted_tests: impacted, ...(known ? { repo_card: known.record } : {}), ...(plan && planHintsOn() ? { plan_hints: true } : {}), brief_files: bc.files, ...(kp ? { knowledge_pack: kp.record } : {}), ...((): Record<string, unknown> => { try { const g = projectGuidanceRead(ctx.repoDir).record; return g.files.length ? { instructions: g } : {}; } catch { return {}; } })(), /* READ PATH: the instruction files sessions get, where from (base or tree) and the characters cut per file by the size budget */ ...(bc.pack ? { context_pack: bc.pack } : {}), // L022: the exact files the brief named; L021: pack paths and line ranges
       cascade,
       ...(downgrade ? { model_downgrade: downgrade.note } : {}),
       iteration_ids: earlyReviewCost || discardedCosts.length || followCosts.length || thinRec?.proof_author.iteration_ids.length ? [...ids, ...(thinRec?.proof_author.iteration_ids ?? []), ...discardedCosts, ...(earlyReviewCost ? [earlyReviewCost] : []), ...followCosts] : ids, /* THIN-WRAP: the prover sessions are in the receipt's cost, never in ids (the author's resume chain) */ model: rt ? rt.current : downgrade?.to ?? firstAttemptModel ?? devPin ?? ctx.model, ...(rt ? { route_model: rt.current, route_escalations: rt.escalations } : {}), session_id: readSessionId(ctx.repoDir, iterationId), // MW-2
@@ -667,7 +792,7 @@ export const implementStage: Stage = {
       ...(coverage ? { coverage_resume: coverage } : {}), ...(rankedRemedyRec ? { ranked_remedy: rankedRemedyRec } : {}), ...(precedenceRec ? { precedence_check: precedenceRec } : {}), ...(namedRec ? { named_sites: namedRec } : {}), ...(memDir && memText ? { task_memory: { bytes: Buffer.byteLength(memText), sha256: sha256(memText) } } : {}), ...(pinConflict ? { pin_conflict: pinConflict } : {}), ...(pinnedUpdates.length ? { pinned_test_updates: pinnedUpdates } : {}), ...(claimAbsent ? { claim_absent: claimAbsent } : {}),
       ...(patch ? { patch: { status: patch.status, seconds: Math.round(patchS * 10) / 10, calls: patch.calls, applied: patch.applied, refused: patch.refused, restored: patch.restored, usd: patch.usd, log: patch.log, ...(patch.check ? { check: patch.check } : {}) } } : {}),
       ...(tournament ? { tournament } : {}),
-      ...(thin ? { thin: true, proof_author: thinRec?.proof_author ?? thinNotRun("not reached").proof_author, ...(thinRec?.fix_turn ? { fix_turn: thinRec.fix_turn } : {}), ...(thinRec?.review_discarded ? { review_discarded: thinRec.review_discarded } : {}) } : {}), // THIN-WRAP (#712): seal reads proof_author (proof_rerun.ts noOwnProofNotes)
+      ...(thin ? { thin: true, proof_author: thinRec?.proof_author ?? thinNotRun("not reached").proof_author, ...(thinRec?.fix_turn ? { fix_turn: thinRec.fix_turn } : {}), ...(thinRec?.review_discarded ? { review_discarded: thinRec.review_discarded } : {}), ...(thinRec?.review_rounds ? { review_rounds: thinRec.review_rounds } : {}) } : {}), // THIN-WRAP (#712): seal reads proof_author (proof_rerun.ts noOwnProofNotes)
       ...(noRegression ? { no_regression: noRegression } : {}),
       ...(neverStop || decided ? { never_stop: [...(neverStop ? [neverStop] : []), ...(decided ? [decided] : [])] } : {}),
       ...(contract ? { contract: true } : {}), ...(issueAcceptanceCapOn() && (issueAcceptanceOf(prior.intake).length || issue) && session.summary ? { final_reply: (preReviewReply && preReviewReply !== session.summary ? `${preReviewReply.slice(-12000)}\n\n[then, after the review turn]\n${session.summary.slice(-4000)}` : session.summary.slice(-16000)) } : {}), // Q1 ISSUE-ACCEPTANCE: the final reply the seal's line check reads

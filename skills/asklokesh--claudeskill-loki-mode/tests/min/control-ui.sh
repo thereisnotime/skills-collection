@@ -24,6 +24,12 @@
 #   "bad" for READY FOR REVIEW (chip leg); runs.ts displayFor ignores pre_red_checks in hold_labels.ts displayFactsOf (the FireLater#101 leg
 #   reads PARTIAL, 2 checks fail).
 #   Work queue (lane B1, fixtures/control-queue.ts and the two-process proof below; plants listed in fixtures/control-queue.ts).
+#   Hub wiring (fixtures/control-ui.ts "hub wiring" legs, run 2026-12-09 on rel-hub-final after commit 87d7cdf43, each turned only its own leg red):
+#   api.ts postDecision drops the note (H1); CheckItems.tsx canReady ignores all_fair (H2); api.ts postSteer sends { message } (H3); api.ts
+#   previewContract spreads options into the body, which the contract route refuses (H4); previewContract always sends repo (H5); Runners.tsx
+#   canForget ignores the gone state (H6).
+#   New work repository (after commit ebbca65aa): data.ts startChoices sends the origin name as the value (R1); NewWork.tsx initialRepo keeps a
+#   requested repository with no checkout (R2). Each turned the "New work's default repository" leg red.
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
@@ -107,6 +113,25 @@ done
 so="$(ent env LOKI_OIDC_ISSUER=https://idp.example LOKI_OIDC_CLIENT_ID=x bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
 grep -q 'OIDC/SSO: *Not implemented' <<< "$so" && ! grep -q 'idp.example' <<< "$so" && ! grep -q 'LOKI_OIDC_ISSUER=https' <<< "$so" \
     && ok "truth fix: loki enterprise status no longer reports OIDC as enabled or tells you to configure it" || bad "status with OIDC set: $(head -c 400 <<< "$so")"
+# ---- Loki Hub server routes (/v1/work, /v1/runners, checks, merge): driver tests/min/fixtures/control-hub.ts, in-process, scratch git repos ----
+echo "TEST: control plane Hub routes (work grouping, hidden rule, checks and diff, merge, runners, tenancy)"
+mkdir -p "$T/hub"
+res="$(env HOME="$T/hub" bun "$ROOT/tests/min/fixtures/control-hub.ts" "$ROOT" "$T/hub" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "hub: ${l#PASS }" ;; FAIL\ *) bad "hub: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "hub driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ---- Hub decisions on a finished run (lane DECISIONS): driver tests/min/fixtures/control-decisions.ts, in-process, gh and push script stubbed ----
+echo "TEST: control plane decisions (fair / not fair per holding item, mark ready)"
+mkdir -p "$T/decisions/home"
+# its own throwaway HOME: the B3 ready leg writes a machine record (~/.loki/repos) that no other block should see
+res="$(env HOME="$T/decisions/home" bun "$ROOT/tests/min/fixtures/control-decisions.ts" "$ROOT" "$T/decisions" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "decisions: ${l#PASS }" ;; FAIL\ *) bad "decisions: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "decisions driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 # ---- Control Plane work queue (lane B1, LOKI_QUEUE=control): driver tests/min/fixtures/control-queue.ts, in-process, stub runner ----
 echo "TEST: control plane work queue (store, routes, loki queue with a Control Plane)"
 mkdir -p "$T/queue"
@@ -292,8 +317,44 @@ fi
 for p in "${kpids[@]}"; do kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
 trap _min_cleanup EXIT
 
+# ---- Contract before spending (Hub): driver tests/min/fixtures/control-contract.ts. Route legs in-process with a stub dry run and a stub spawn;
+# the bin/loki legs and one end-to-end leg run the real dry run in a temp repository (no model call, gh and curl shimmed to fail). ----
+echo "TEST: contract preview from the Hub (POST /v1/contract, GET /v1/contract/:id, POST /v1/contract/:id/start)"
+mkdir -p "$T/contract"
+res="$(bun "$ROOT/tests/min/fixtures/control-contract.ts" "$ROOT" "$T/contract" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "contract: ${l#PASS }" ;; FAIL\ *) bad "contract: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "contract driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 eg="$(ent env LOKI_ENTERPRISE_AUTH=true bash "$ROOT/autonomy/loki" enterprise token generate truth-check | sed 's/\x1b\[[0-9;]*m//g')"
 grep -q 'tokens.json are not read by the Control Plane' <<< "$eg" && ! grep -q 'LOKI_TENANCY' <<< "$eg" \
     && ok "truth fix: token generate says the token file is not read (even with LOKI_ENTERPRISE_AUTH=true) and names no tenancy switch" || bad "token generate warning: $(head -c 300 <<< "$eg")"
+
+# ---- Hub steering (lane STEER, routes/steer.ts registerSteer): driver tests/min/fixtures/control-steer.ts, in-process, nothing bound ----
+# The live stub-run leg (a direction reaches a real engine run and is acknowledged) is in tests/min/engine10-e2e-stub.sh, block HUB-STEER.
+# Planted defects (run 2026-12-09, each applied to routes/steer.ts alone through this suite, then the file restored byte for byte; red legs):
+#   P1 lateReason ignores a started implement: S5. P2 the text is not quoted line by line: S4. P3 liveCheck ignores run.completed: S1, S7.
+#   P4 (the pre-check dropped) stays green because the hard link refuses an existing inbox; P4b the pre-check dropped and the link replaced by a
+#   plain write: S3. P5 no length cap: S2. P6 no same-origin check: S6. P7 stop-after-step without the live check: S8. P8 the feed marks any
+#   revision as this direction (source and sha not compared): S7.
+echo "TEST: control plane hub steering (direct a running run, stop after step)"
+mkdir -p "$T/steer"
+res="$(LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/control-steer.ts" "$ROOT" "$T/steer" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "steer: ${l#PASS }" ;; FAIL\ *) bad "steer: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "steer driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ---- Runner registry (lane RUNNERS, routes/runners.ts registerRunners, e10ext/runner_report.ts): driver tests/min/fixtures/control-runners.ts ----
+# In-process routes plus two real loopback servers (the ship hook and `loki queue work --once`, stub runner); throwaway HOME; no model run.
+# Planted defects: listed in the fixture header, each turned its leg red.
+echo "TEST: control plane runner registry (runner identity, GET /v1/runners, forget)"
+mkdir -p "$T/runners"
+res="$(LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/control-runners.ts" "$ROOT" "$T/runners" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "runners: ${l#PASS }" ;; FAIL\ *) bad "runners: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "runners driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
 finish

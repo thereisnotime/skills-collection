@@ -1,6 +1,7 @@
 // #746: one plain sentence per hold kind, for the dashboard and `loki status`. New file: no existing module owns user-facing wording for hold
 // kinds (closure.ts owns their classification and is a calibration-list label file; a display table there would force a calibration run for a
 // change that cannot move a label). Display only: nothing here reads or changes a verdict. The raw receipt line is always kept beside it.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { openItems } from "./closure.ts";
 import { collapseNotProven, firstSentence } from "../util/term_width.ts";
@@ -48,6 +49,7 @@ export const HOLD_LABELS: readonly { kinds: readonly string[]; plain: string }[]
   { kinds: ["verify not proven"], plain: "Checking left something unproven." },
   { kinds: ["config in commit"], plain: "The change edits test, build or lint settings the task did not ask for." },
   { kinds: ["review open"], plain: "Review findings from the coding stage are still open." },
+  { kinds: ["review question"], plain: "The reviewer and the builder disagree on what the issue asks. Loki needs your answer." },
   { kinds: ["review note"], plain: "The reviewer left a note. It does not hold the label." },
   { kinds: ["one reviewer", "reviewer"], plain: "No second reviewer looked at this change." },
   { kinds: ["full suite"], plain: "The full test suite was not run." },
@@ -105,12 +107,12 @@ export const HOLD_CLASS: Readonly<Record<string, HoldClass>> = {
   "app boot": "proof",
   "weakened or changed tests": "decision", "weakened test": "decision", "open choice the issue does not decide": "decision", "open note": "decision", "branch does not merge": "work", "config in commit": "decision",
   "review note": "disclosure", "one reviewer": "disclosure", "reviewer": "disclosure", "full suite": "disclosure", "full test command": "disclosure", "security scan": "disclosure",
-  "conflict claimed, not measured": "disclosure", "disclosure": "disclosure",
+  "conflict claimed, not measured": "disclosure", "disclosure": "disclosure", "review question": "decision",
 };
 export const holdClassOf = (kind: string): HoldClass => HOLD_CLASS[kind] ?? "work";
 export const DISPLAY_READY = "READY FOR REVIEW", MAX_READY_ITEMS = 5;
 /** One item that holds the label, for a person: what it is, the file or check it names (null when it names none), and the one thing to do. */
-export interface DisplayItem { kind: string; class: HoldClass; what: string; file: string | null; todo: string; raw: string }
+export interface DisplayItem { advice?: ItemAdvice /* JUDGE: the end-of-run advice for this item, display only */; kind: string; class: HoldClass; what: string; file: string | null; todo: string; raw: string; n?: number /* DELIVER-ENG C: how many held_by entries read as this same line (printed "x2"); absent is 1 */; name?: string /* the file before a recorded reason was added to it */ }
 export interface DisplayLabel { label: string; reason: string | null; items: DisplayItem[]; reviewerNotes: number; disclosures: number; rest: string[] }
 /** What the receipt and the run already hold. heldBy is receipt.json held_by (null when the receipt could not be read or predates it: then notProven
  *  is classified line by line). baselineLine is verify's baseline_line, which seal lists whole and never holds. prScopeOk false: the pull request
@@ -118,8 +120,60 @@ export interface DisplayLabel { label: string; reason: string | null; items: Dis
 export interface DisplayFacts {
   verdict: string | null; outcome?: string | null; receiptRead?: boolean;
   notProven: readonly string[]; heldBy?: readonly { kind?: unknown; detail?: unknown }[] | null; baselineLine?: string | null;
-  acceptance?: readonly { status?: unknown }[] | null; proofExit?: number | null; failingChecks?: readonly string[];
+  acceptance?: readonly { status?: unknown; line?: unknown; reason?: unknown }[] | null; proofExit?: number | null; failingChecks?: readonly string[];
   prExists?: boolean; branchMerges?: boolean | null; target?: string | null; prScopeOk?: boolean; prScopeReason?: string | null;
+  /** DELIVER-ENG C: the recorded reason of each check that did not run (receipt checks[].reason), by check name, so its line says why. */
+  checkReasons?: Readonly<Record<string, string>>;
+  /** JUDGE: the end-of-run advice by item key (adviceKey), from the run's "judge" event (key end-advice) or <runDir>/advice.json. Display only: it never moves the label. */
+  advice?: Readonly<Record<string, ItemAdvice>> | null;
+}
+/** JUDGE END-OF-RUN ADVICE (features/opus_consult.ts endOfRunAdvice): per held item of class work or decision, whether another run can help, the one next
+ *  step in plain words and why. It replaces the fixed todo sentence for that item only; the fixed sentences stay the fallback. Never signed: it lives on the
+ *  display data (items[].advice), the judge event and <runDir>/advice.json, never in receipt.json. */
+export interface ItemAdvice { can_another_run_help: boolean; next: string; why: string; already_done?: boolean; evidence?: string[] }
+/** ALREADY-DONE (e10-20261210T173128Z-1a40): the next step of an item the judge showed is already done, with the evidence it named. */
+export const alreadyDoneNext = (evidence: readonly string[]): string => `The change already does this: ${evidence.join("; ").replace(/\.$/, "")}. No further run is needed; confirm and mark it fair.`;
+export const ADVICE_FILE = "advice.json", ADVICE_KEY = "end-advice";
+/** The key an item's advice is filed under: its kind and the file or raw line it names. */
+export const adviceKey = (it: Pick<DisplayItem, "kind" | "file" | "raw">): string => `${it.kind}\n${it.file ?? it.raw}`;
+const RERUN_TEXT = /\bloki start\b|\bre-?run\b|\b(run|start|try)\b[^.]*\bagain\b|\brun loki\b/i;
+/** The next step an item gets when the judge says another run cannot help and its sentence still asked for one. */
+export const NO_RERUN_NEXT = "Fix or decide it in the pull request before you merge; another run with the same inputs will not change it";
+const cleanText = (v: unknown, n: number): string | null => (typeof v === "string" && v.trim() ? v.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, n) : null);
+/** The advice schema check: {items: [{key, can_another_run_help, next, why}]} for the keys asked, or null. A next sentence that tells the person to run loki
+ *  start again while can_another_run_help is false is dropped (that item keeps the fixed sentence). Pure. */
+/** `passing` is by item key: the passing check names of THAT item's own acceptance line, given only for an "acceptance line not addressed" item whose line has
+ *  no failing check (features/opus_consult.ts endOfRunAdvice). Any other item, or a quote of another line's check, never reads already done. */
+export function adviceOf(v: unknown, keys: readonly string[], passing: Readonly<Record<string, readonly string[]>> = {}): Record<string, ItemAdvice> | null {
+  const xs = (v as { items?: unknown } | null)?.items; if (!Array.isArray(xs)) return null;
+  const out: Record<string, ItemAdvice> = {};
+  for (const x of xs as Record<string, unknown>[]) {
+    const k = Number.isInteger(x?.["n"]) ? keys[(x["n"] as number) - 1] : undefined, can = x?.["can_another_run_help"], next = cleanText(x?.["next"], 300), why = cleanText(x?.["why"], 300);
+    if (k === undefined || typeof can !== "boolean" || !next || !why) continue;
+    // ALREADY-DONE: accepted only when the judge's evidence quotes a passing check Loki itself gave it (`passing`); a claim with no such check is dropped
+    const ev = Array.isArray(x?.["evidence"]) ? (x["evidence"] as unknown[]).map((e) => cleanText(e, 300)).filter((e): e is string => !!e).slice(0, 4) : [];
+    const pass = (passing[k] ?? []).map((p) => p.toLowerCase().trim()).filter((p) => p.length >= 8);
+    if (x?.["already_done"] === true && ev.length && ev.some((e) => pass.some((p) => e.toLowerCase().includes(p)))) { out[k] = { can_another_run_help: false, next: alreadyDoneNext(ev), why, already_done: true, evidence: ev }; continue; }
+    out[k] = { can_another_run_help: can, next: !can && RERUN_TEXT.test(next) ? NO_RERUN_NEXT : next, why }; // never "run loki start again" when another run cannot help
+  }
+  return out;
+}
+/** The advice a run recorded: the last "judge" event with key end-advice, else <runDir>/advice.json. null when there is none. */
+export function adviceFromEvents(events: readonly Ev[]): Record<string, ItemAdvice> | null {
+  const a = events.findLast((e) => e.type === "judge" && e.data["key"] === ADVICE_KEY && e.data["advice"] && typeof e.data["advice"] === "object")?.data["advice"];
+  return a ? (a as Record<string, ItemAdvice>) : null;
+}
+export function readAdvice(runDir: string): Record<string, ItemAdvice> | null { const j = readReceiptJson(`${runDir}/${ADVICE_FILE}`); return j ? (j as unknown as Record<string, ItemAdvice>) : null; }
+/** The label with each work or decision item's todo replaced by its advice (display only: the label, reason and counts are unchanged). An item the judge
+ *  showed already done (already_done with a passing check as evidence) becomes a decision for the person; its label is never changed here. An item whose advice
+ *  says another run cannot help never keeps a fixed "run loki start again" sentence. Pure. */
+export function applyAdvice(dl: DisplayLabel, advice: Readonly<Record<string, ItemAdvice>> | null | undefined): DisplayLabel {
+  if (!advice) return dl;
+  const items = dl.items.map((it) => {
+    const a = it.class === "work" || it.class === "decision" ? advice[adviceKey(it)] : undefined; if (!a) return it;
+    return { ...it, todo: a.next.replace(/\.$/, ""), advice: a, ...(a.already_done ? { class: "decision" as const } : {}) }; // ALREADY-DONE: a decision for the person, not work
+  });
+  return { ...dl, items };
 }
 const DO_DECIDE: Readonly<Record<string, [string, string]>> = {
   "weakened or changed tests": ["an existing test was changed", "Check the edit in the pull request; if it is right, this is ready"],
@@ -129,31 +183,68 @@ const DO_DECIDE: Readonly<Record<string, [string, string]>> = {
 const lower1 = (t: string): string => t.replace(/\.$/, "").replace(/^(?!Loki\b)[A-Z](?![A-Z])/, (c) => c.toLowerCase());
 /** Kinds whose held_by detail is the file or check name itself. */
 const NAME_DETAIL = new Set(["check fails", "check not run", "weakened test", "Wall test fails at its committed path", "changed symbol not referenced", "public function not exercised", "spec site uncovered"]);
-function itemOf(kind0: string, detail: string): DisplayItem {
+/** DELIVER-ENG C: the lines closure.ts reviewHolds writes. seal.ts lists each one twice in held_by (as an "open note" and as "review open"); both read
+ *  as the one review item, never as "the issue left a choice open". A finding still open names the finding itself. */
+const REVIEW_HOLD = /^(reviewer finding still open after the fix: |review block open: |the follow-up review did not say which earlier findings are closed|changed after the last review: )/;
+const FINDING_OPEN = "reviewer finding still open after the fix: ";
+/** REVIEW-CONVERGE: a finding the builder answered with a reason and the reviewer still disputes (implement.ts QUESTION_HOLD_LEAD on review_state.still_open).
+ *  Another run cannot settle what the issue means, so it is a question for the person (class decision), never "run loki start again". */
+/** The id of one item that holds a run's label: the Hub keys its fair / not fair decisions on it (control-plane runs.ts, routes/decisions.ts) and
+ *  `loki answer --accept` writes the same key. */
+export const holdItemId = (raw: string): string => createHash("sha256").update(raw).digest("hex").slice(0, 16);
+export const QUESTION_OPEN = `${FINDING_OPEN}QUESTION: `;
+export const QUESTION_TODO = "Answer it: accept the change as it is (decide it fair on the Hub, or mark the pull request ready), or write what you want into the issue, then run loki start on it again";
+/** MEASURED-WORDING (e10-20261210T173128Z-1a40): an "acceptance line not addressed" item says what Loki measured for its line (the receipt's
+ *  issue_acceptance row): a failed step names the failure and stays work; a line with no step reads "no check was written for this requirement" (class
+ *  proof: never sent to the end judge, never "run again so it makes it do this"); a line whose steps passed but a rule held names the rule's reason. A line
+ *  with no row keeps the old wording. Display only: the label is decided before this and never reads it. Pure. */
+const NO_STEP_REASON = /^(Loki's own run has no passing check for this line|there is no proof script for Loki to run)/;
+export function measuredAcceptance(row: { status?: unknown; reason?: unknown } | undefined): Pick<DisplayItem, "class" | "what" | "todo"> | null {
+  const reason = typeof row?.reason === "string" ? row.reason.trim() : "";
+  if (!row || row.status === "met" || !reason) return null;
+  if (row.status === "not_checked" || NO_STEP_REASON.test(reason)) return { class: "proof", what: "not checked: no check was written for this requirement", todo: "Check this requirement yourself in the pull request before you merge; Loki has no measured result for it" };
+  if (/^a check failed in Loki's own run/.test(reason)) return { class: "work", what: `a check for this requirement failed in Loki's own run (${firstSentence(reason.replace(/^a check failed in Loki's own run: ?/, ""), 160)})`, todo: "Fix what the failing check shows, or run loki start on this task again" };
+  return { class: "work", what: `this requirement's checks did not count: ${firstSentence(reason, 200)}`, todo: "Read the reason in the pull request; if it does not apply to this change, decide the item fair" };
+}
+function itemOf(kind0: string, detail: string, reasons?: Readonly<Record<string, string>>, acceptance?: DisplayFacts["acceptance"]): DisplayItem {
+  if (detail.startsWith(QUESTION_OPEN)) return { kind: "review question", class: "decision", what: "the reviewer and the builder disagree on what the issue asks, so Loki asks you", file: detail.slice(QUESTION_OPEN.length).trim().slice(0, 400), todo: QUESTION_TODO, raw: detail };
+  if (REVIEW_HOLD.test(detail)) return detail.startsWith(FINDING_OPEN)
+    ? { kind: "review open", class: "work", what: "a reviewer finding is still open", file: detail.slice(FINDING_OPEN.length).trim().slice(0, 160), todo: "Fix it in the pull request before you merge, or run loki start on this task again", raw: detail }
+    : { kind: "review open", class: "work", what: lower1(BY_KIND.get("review open")!.plain), file: null, todo: "Run loki start on this task again to finish it", raw: detail };
   if (detail.startsWith(NO_MERGE_NOTE)) return { kind: "branch does not merge", class: "work", what: detail.slice(0, detail.indexOf(":") > 0 ? detail.indexOf(":") : undefined).trim(), file: detail.includes(": ") ? detail.slice(detail.indexOf(": ") + 2).trim().slice(0, 160) : null, todo: "Bring the target in and resolve the conflicts, or run loki start on this task again", raw: detail };
   const rule = openItems({ not_proven: [detail] })[0], ruled = rule && !rule.kind.startsWith("other: ") ? rule.kind : null;
   const exact = BY_KIND.get(detail.trim())?.kinds[0], kind = ruled ?? exact ?? (kind0 === "verify not proven" ? "other" : BY_KIND.get(kind0)?.kinds[0] ?? kind0), cls = holdClassOf(kind);
-  const file = ruled && /: /.test(detail) ? detail.slice(detail.indexOf(": ") + 2).trim().slice(0, 160) : !ruled && NAME_DETAIL.has(kind0) ? detail.trim().slice(0, 160) : null;
-  const d = DO_DECIDE[kind], row = BY_KIND.get(kind);
+  const name = ruled && /: /.test(detail) ? detail.slice(detail.indexOf(": ") + 2).trim().slice(0, 160) : !ruled && NAME_DETAIL.has(kind0) ? detail.trim().slice(0, 160) : null;
+  const why = kind === "check not run" && name && !name.endsWith(")") ? reasons?.[name] : undefined, file = why ? `${name} (${firstSentence(why, 160)})` : name; // DELIVER-ENG C: say why it did not run when the run knows
+  const unruledNote = !ruled && !exact && kind0 === "open note"; // DELIVER-ENG C: an open note no rule names keeps its own words, never the open-choice sentence
+  const d = unruledNote ? undefined : DO_DECIDE[kind], row = unruledNote ? undefined : BY_KIND.get(kind);
   const what = d ? d[0] : row ? lower1(row.plain) : lower1(firstSentence(detail, 160));
   const todo = d ? d[1] : cls === "proof" ? "Run this check yourself before you merge" : cls === "decision" ? "Check it in the pull request" : "Run loki start on this task again to finish it";
-  return { kind, class: cls, what, file, todo, raw: detail };
+  const m = kind === "acceptance line not addressed" && name && acceptance ? measuredAcceptance(acceptance.find((r) => typeof r?.line === "string" && (r.line === name || r.line.slice(0, 160) === name || r.line.trim().slice(0, 160) === name))) : null;
+  return { kind, class: m?.class ?? cls, what: m?.what ?? what, file, todo: m?.todo ?? todo, raw: detail, ...(name && file !== name ? { name } : {}) };
 }
 const REVIEWER_NOTE = /^reviewer note|^cross-review (flag|note)|^reviewer finding/i;
+/** One item per kind and file; a check that did not run is one item by its name, with or without its reason in parentheses (held_by names the check, a
+ *  verify line carries "name (reason)"). */
+const keyOf = (it: DisplayItem): string => `${it.kind}\n${it.kind === "check not run" && it.file ? it.file.replace(/ \(.*\)$/, "") : it.file ?? it.raw}`;
 /** The display label and its one-clause reason. Pure: the same facts always give the same label. */
 export function displayLabel(f: DisplayFacts): DisplayLabel {
   const base = String(f.verdict ?? ""), seg = new Set((f.baselineLine ?? "").split("; ").map((x) => x.trim()).filter(Boolean));
   const lines = collapseNotProven(f.notProven.filter((l) => typeof l === "string" && l.trim() !== ""));
-  const items: DisplayItem[] = [], seen = new Set<string>();
-  const add = (it: DisplayItem): void => { const k = `${it.kind}\n${it.file ?? it.raw}`; if (it.class !== "disclosure" && !seen.has(k)) { seen.add(k); items.push(it); } };
+  const items: DisplayItem[] = [], seen = new Set<string>(), rs = f.checkReasons, labelKeys = new Set<string>(); // labelKeys: the item keys as 11.212.0 counted them, so merging lines never moves the label (the "more than 5" bar)
+  const add = (it: DisplayItem): void => { // DELIVER-ENG C: one item per kind and file, and one per printed line (a repeat is counted on it, never printed twice)
+    if (it.class !== "disclosure") labelKeys.add(`${it.kind}\n${it.name ?? it.file ?? it.raw}`);
+    const k = keyOf(it); if (it.class === "disclosure" || seen.has(k)) return; seen.add(k);
+    const same = items.find((x) => lineOf(x) === lineOf(it)); if (same) same.n = (same.n ?? 1) + 1; else items.push(it);
+  };
   const isBaseline = (l: string): boolean => (f.baselineLine ?? "") !== "" && (l === f.baselineLine || seg.has(l));
-  if (Array.isArray(f.heldBy)) { for (const h of f.heldBy) { const k = String(h?.kind ?? ""), d = String(h?.detail ?? ""); if (k && k !== "review note" && !isBaseline(d)) add(itemOf(k, d)); } }
-  else for (const l of lines) if (!isBaseline(l) && openItems({ not_proven: [l] }).length) add(itemOf("verify not proven", l));
+  if (Array.isArray(f.heldBy)) { for (const h of f.heldBy) { const k = String(h?.kind ?? ""), d = String(h?.detail ?? ""); if (k && k !== "review note" && !isBaseline(d)) add(itemOf(k, d, rs, f.acceptance)); } }
+  else for (const l of lines) if (!isBaseline(l) && openItems({ not_proven: [l] }).length) add(itemOf("verify not proven", l, rs, f.acceptance));
   if (f.prScopeOk === false) add({ kind: "pull request scope", class: "work", what: "the pull request would merge something this run did not check", file: null, todo: "Run loki start on this task again so it checks what will merge", raw: f.prScopeReason ?? "pull request scope differs" });
-  const held = new Set(items.map((i) => i.raw)), key = (l: string): string => { const it = itemOf("verify not proven", l); return `${it.kind}\n${it.file ?? it.raw}`; };
+  const held = new Set(items.map((i) => i.raw)), key = (l: string): string => keyOf(itemOf("verify not proven", l, rs));
   const rest = lines.filter((l) => !held.has(l) && !seen.has(key(l))); // a line naming the same kind and file as a holding item is that item, not a disclosure
   const reviewerNotes = rest.filter((l) => REVIEWER_NOTE.test(l)).length, disclosures = rest.length - reviewerNotes;
-  if (base !== "PARTIAL") return { label: base, reason: null, items, reviewerNotes, disclosures, rest };
+  if (base !== "PARTIAL") return applyAdvice({ label: base, reason: null, items, reviewerNotes, disclosures, rest }, f.advice);
   const acc = f.acceptance ?? [], met = acc.filter((a) => a?.status === "met").length, failing = f.failingChecks ?? [];
   const work = items.filter((i) => i.class === "work").length;
   const why = (f.outcome ?? "PARTIAL") !== "PARTIAL" || f.receiptRead === false ? "the run did not finish normally"
@@ -162,14 +253,15 @@ export function displayLabel(f: DisplayFacts): DisplayLabel {
     : failing.length ? `${failing.length} check${failing.length === 1 ? " fails" : "s fail"} on the change`
     : f.prExists && f.branchMerges === false ? `does not merge into ${(f.target || "its target").replace(/^origin\//, "")}`
     : typeof f.proofExit === "number" && f.proofExit !== 0 ? "Loki's own proof did not pass"
-    : work ? `${work} item${work === 1 ? "" : "s"} left to finish`
-    : items.length > MAX_READY_ITEMS ? `${items.length} items to check, more than ${MAX_READY_ITEMS}`
+    : work ? `${work} left to finish${items.length > work ? `, ${items.length - work} to check` : ""}` // DELIVER-ENG C: both classes named, so the counts total the item lines printed under it (the work count still decides the label)
+    : labelKeys.size > MAX_READY_ITEMS ? `${labelKeys.size} items to check, more than ${MAX_READY_ITEMS}`
     : items.length === 0 ? "the receipt does not say what held the label"
     : null;
-  return why ? { label: "PARTIAL", reason: why, items, reviewerNotes, disclosures, rest } : { label: DISPLAY_READY, reason: `${items.length} item${items.length === 1 ? "" : "s"} to check`, items, reviewerNotes, disclosures, rest };
+  return applyAdvice(why ? { label: "PARTIAL", reason: why, items, reviewerNotes, disclosures, rest } : { label: DISPLAY_READY, reason: `${items.length} item${items.length === 1 ? "" : "s"} to check`, items, reviewerNotes, disclosures, rest }, f.advice); // JUDGE: advice changes todo text only, after the label is decided
 }
 /** One line per holding item: "<what>: <file>. <todo>" (or "<what>. <todo>" when it names no file). */
-export const itemLine = (i: DisplayItem): string => `${i.what}${i.file ? `: ${i.file}` : ""}. ${i.todo}`;
+const lineOf = (i: DisplayItem): string => `${i.what}${i.file ? `: ${i.file}` : ""}. ${i.todo}`;
+export const itemLine = (i: DisplayItem): string => (i.n ?? 1) > 1 ? `${i.what}${i.file ? `: ${i.file}` : ""} (x${i.n}). ${i.todo}` : lineOf(i);
 /** Lane F1's fact: does the run's branch merge cleanly into its target. null (unknown) until F1 records it; unknown never demotes a label. */
 /** Lane F1's fact branch_merges = { state: true | false | "unknown", target, target_sha, conflicts, behind }. Read order: the run directory file
  *  merge-state.json (latest; written at start, at seal and before the pull request is opened or updated), else the receipt at pr_base.branch_merges,
@@ -193,6 +285,7 @@ export function displayFactsOf(events: readonly Ev[], receipt: Record<string, un
   const preRed = new Set(arr(v?.["pre_red_checks"]).map(String));
   const checks = (receipt ? arr(receipt["checks"]) : arr(v?.["checks"])) as { name?: unknown; result?: unknown; pre_red?: unknown }[];
   const failing = checks.filter((c) => c?.result === "fail" && c.pre_red !== true && !preRed.has(String(c.name ?? ""))).map((c) => String(c.name ?? ""));
+  const checkReasons: Record<string, string> = {}; for (const c of checks as { name?: unknown; result?: unknown; reason?: unknown }[]) if (c?.result === "not_run" && typeof c.name === "string" && typeof c.reason === "string" && c.reason.trim()) checkReasons[c.name] = c.reason.trim();
   const acc = receipt && Array.isArray(receipt["issue_acceptance"]) ? receipt["issue_acceptance"] : Array.isArray(seal?.["issue_acceptance"]) ? seal!["issue_acceptance"] : null;
   const pExit = receipt ? (receipt["proof_rerun"] as { exit?: unknown } | null | undefined)?.exit : events.findLast((e) => e.type === "proof.rerun")?.data["exit"];
   const scope = pr?.["pr_scope"] as { ok?: unknown; reason?: unknown } | undefined;
@@ -204,9 +297,9 @@ export function displayFactsOf(events: readonly Ev[], receipt: Record<string, un
     verdict, outcome, receiptRead: receipt !== null || verdict !== null, notProven: (np as unknown[]).filter((x): x is string => typeof x === "string"),
     heldBy: receipt && Array.isArray(receipt["held_by"]) ? (receipt["held_by"] as { kind?: unknown; detail?: unknown }[]) : null,
     baselineLine: typeof v?.["baseline_line"] === "string" ? (v["baseline_line"] as string) : null,
-    acceptance: acc as { status?: unknown }[] | null, proofExit: typeof pExit === "number" ? pExit : null, failingChecks: failing,
+    acceptance: acc as { status?: unknown; line?: unknown; reason?: unknown }[] | null, proofExit: typeof pExit === "number" ? pExit : null, failingChecks: failing,
     prExists: typeof prUrl === "string" && prUrl !== "", branchMerges: bm.state, target: typeof target === "string" ? target : null,
-    prScopeOk: scope ? scope.ok !== false : true, prScopeReason: typeof scope?.reason === "string" ? scope.reason : null,
+    prScopeOk: scope ? scope.ok !== false : true, prScopeReason: typeof scope?.reason === "string" ? scope.reason : null, checkReasons, advice: adviceFromEvents(events),
   };
 }
 /** receipt.json at a sealed path, or null when there is none or it does not parse (the label then falls back to the events, never to READY on less). */
@@ -214,6 +307,13 @@ export function readReceiptJson(path: unknown): Record<string, unknown> | null {
   if (typeof path !== "string" || path === "") return null;
   try { const r = JSON.parse(readFileSync(path, "utf8")) as unknown; return r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, unknown>) : null; } catch { return null; }
 }
+/** The flaky test names verify recorded (stage data `flaky`), strings only; [] when none. */
+export const flakyOf = (events: readonly Ev[]): string[] => { const f = events.findLast((e) => e.type === "stage.completed" && e.stage === "verify")?.data["flaky"]; return Array.isArray(f) ? f.filter((n): n is string => typeof n === "string") : []; };
+/** #765: the lines that hold nothing, one list for the surfaces that count them (the terminal's count line and HANDOFF.md read it; the Control Plane
+ *  can read it from events alone, as displayFor in its runs.ts already calls displayLabel): the display label's rest (collapseNotProven already folded a
+ *  flood such as 88 "pre red:" tests into one line) plus one line per flaky test. The dashboard's tile counts the raw not_proven lines instead, which gave
+ *  93 where the terminal said 6 for the same run. */
+export const holdsNothingLines = (dl: Pick<DisplayLabel, "rest">, flaky: readonly string[]): string[] => [...dl.rest, ...flaky.map((f) => `flaky test: ${f}`)];
 /** "8 reviewer notes and 3 disclosures" (either part left out at zero; "" when both are zero): the one wording of what holds nothing. */
 export function holdsNothingText(lines: readonly string[]): string {
   const n = lines.filter((l) => REVIEWER_NOTE.test(l)).length, m = lines.length - n;

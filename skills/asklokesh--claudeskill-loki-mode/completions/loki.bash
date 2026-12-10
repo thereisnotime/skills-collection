@@ -66,6 +66,10 @@ _loki_completion() {
             COMPREPLY=( $(compgen -W "${memory_cmds}" -- "$cur") )
             ;;
 
+        knowledge)
+            COMPREPLY=( $(compgen -W "show on off export compact standards --json --help" -- "$cur") )
+            ;;
+
         compound)
             local compound_cmds="list show search run stats help"
             COMPREPLY=( $(compgen -W "${compound_cmds}" -- "$cur") )
@@ -123,6 +127,19 @@ _loki_completion() {
         syslog)
             local syslog_cmds="test status help"
             COMPREPLY=( $(compgen -W "${syslog_cmds}" -- "$cur") )
+            ;;
+
+        claim)
+            # loki claim list [--json] | loki claim --takeover <n> [--yes] (hidden command, ADR-0007 issue claims)
+            if [[ "$prev" == "--takeover" ]]; then
+                return 0
+            fi
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "--takeover --yes --json --help" -- "$cur") )
+            else
+                COMPREPLY=( $(compgen -W "list --takeover" -- "$cur") )
+            fi
+            return 0
             ;;
 
         cost)
@@ -315,8 +332,16 @@ _loki_completion() {
             ;;
 
         onboard)
+            if [[ "${words[2]:-}" == "pr" ]]; then
+                COMPREPLY=( $(compgen -W "--dry-run --help" -- "$cur") )
+                return 0
+            fi
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--depth --format --output --stdout --update --help" -- "$cur") )
+                return 0
+            fi
+            if [[ "$cword" -eq 2 && "$cur" != -* && "$cur" == p* ]]; then
+                COMPREPLY=( $(compgen -W "pr" -- "$cur") )
                 return 0
             fi
             if [[ "$prev" == "--depth" ]]; then

@@ -130,12 +130,12 @@ export function render(s: ModernStatus): string {
   return lines.join("\n");
 }
 
-const CONTROL_DEFAULT_PORT = 47821; // mirrors commands/control.ts DEFAULT_PORT
+const CONTROL_DEFAULT_PORT = 47821; // mirrors commands/control.ts DEFAULT_PORT (and its LOKI_CONTROL_DEFAULT_PORT test knob, below)
 
 /** Fallback when instance.json is missing or stale (a CP started outside `loki control serve`): probe the configured loopback port and accept it only if /health says loki-control. */
 async function probeConfiguredControl(env: NodeJS.ProcessEnv): Promise<string | null> {
   if (env.LOKI_CONTROL === "0") return null;
-  const port = env.LOKI_CONTROL_PORT || String(CONTROL_DEFAULT_PORT);
+  const port = env.LOKI_CONTROL_PORT || env.LOKI_CONTROL_DEFAULT_PORT || String(CONTROL_DEFAULT_PORT);
   if (!/^\d+$/.test(port)) return null;
   const url = `http://127.0.0.1:${port}`;
   try {
@@ -194,6 +194,8 @@ export async function followRun(path: string, json: boolean, signal: AbortSignal
   return 0;
 }
 
+/** The repository record's live runs of this repository in other folders (commands/status.ts otherFoldersLine), one line, or "" when none. */
+const otherFolders = async (repoDir: string): Promise<string> => { try { const l = (await import("./status.ts")).otherFoldersLine(repoDir); return l ? `${l}\n` : ""; } catch { return ""; } };
 export async function runModernStatus(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Promise<number> {
   if (argv.includes("--badge")) return (await import("./status.ts")).runStatus(["--badge"]);
   if (argv.includes("--probe")) return (await import("./status.ts")).runStatus(["--probe"]);
@@ -231,7 +233,7 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
   if (!hit) {
     process.stdout.write(json
       ? `${JSON.stringify({ engine: "loki10", run_id: null, ref: null, state: null, stage: null, elapsed_s: null, cost_usd: null, usd_so_far: null, usd_projected: null, outcome: null, pr_url: null, receipt_path: null, control_plane_url: cp, last_event_ago_s: null, last_event_seq: null, control_plane_run_url: null, hint: NO_RUN_HINT })}\n`
-      : `${NO_RUN_HINT}\n${cp ? `  Control Plane: ${cp}\n` : ""}`);
+      : `${NO_RUN_HINT}\n${cp ? `  Control Plane: ${cp}\n` : ""}${await otherFolders(repoDir)}`);
     return 0;
   }
   const s: ModernStatus = { ...summarize(hit.id, hit.events, root, now), control_plane_url: cp, control_plane_run_url: controlRunLink(cp, repoDir, hit.id) };
@@ -247,7 +249,7 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     } catch { return []; }
   })();
   const withDeploys = deploys.length === 0 ? null : json ? { ...s, deploys: deploys.map((l) => l.trim()) } : `\n  Deploys:\n${deploys.map((l) => `  ${l}`).join("\n")}`;
-  process.stdout.write(json ? `${JSON.stringify(withDeploys ?? s)}\n` : `${render(s)}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n`);
+  process.stdout.write(json ? `${JSON.stringify(withDeploys ?? s)}\n` : `${render(s)}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
   return 0;
 }
 
@@ -324,14 +326,16 @@ export function collectRuns(env: NodeJS.ProcessEnv, nowMs: number): RunRow[] {
 }
 
 /** `loki runs [--json]`: every run across the registered projects (`loki projects`). */
-export function runRunsList(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): number {
-  const usage = "Usage: loki runs [--json]\n";
-  let json = false;
+export function runRunsList(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): number | Promise<number> {
+  const usage = "Usage: loki runs [--json] [--remote]\n";
+  let json = false, remote = false;
   for (const a of argv) {
     if (a === "--json") json = true;
-    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Lists runs across the projects registered with: loki projects add <path>\n`); return 0; }
+    else if (a === "--remote") remote = true; // ADR-0007: this repository's Loki pull requests and their receipts, read from GitHub
+    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Lists runs across the projects registered with: loki projects add <path>\n  --remote lists this repository's Loki pull requests on GitHub with each receipt's verdict and whether it is verified, unchecked or unverified, and adds them to this machine's run record\n`); return 0; }
     else { process.stderr.write(`loki runs: unknown argument ${a}\n${usage}`); return 1; }
   }
+  if (remote) return import("../util/receipt_record.ts").then((m) => m.runRemoteRuns(json, { env }));
   const rows = collectRuns(env, Date.now());
   if (json) { process.stdout.write(`${JSON.stringify(rows)}\n`); return 0; }
   if (rows.length === 0) { process.stdout.write("No runs in registered projects. Register one with: loki projects add <path>\n"); return 0; }

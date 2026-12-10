@@ -154,6 +154,19 @@
 #  CP1. seal.ts proofTried: count a "yes" line as tried (the second tried value reads true: a change that only adds files would be held).
 #  CP2. proof_rerun.ts failsWithoutChange: drop the readersCount test (the CHANGE-PROOF cell reads ["doc","unit"] first).
 #  CP3. seal.ts: drop "|| proofCap" from verdict3a (no cell of this build sees it: add the engine leg when the founder allows runs).
+#  MW1. issues_run.ts managedCleanup: `worktree remove --force`; the MW argv leg fails (a remove ran with --force).
+#  MW2. issues_run.ts managedCleanup: skip the pushed check (no ls-remote, no tip compare); the MW not_pushed and push_differs legs fail (both removed).
+#  MW14. issues_run.ts finishManaged: always compare loki/<run id> (ignore continue.json); the MW continue leg fails (not_pushed, kept).
+#  MW15. issues_run.ts managedCleanup: drop the satisfied path; the MW satisfied removal leg fails (no_pr, kept). Drop the HEAD-equals-base test: the
+#        with-a-commit leg fails (removed).
+#  MW16. issues_run.ts finishManaged: call managedCleanup whatever copyRun returned (drop the copy gate); the MW copy leg fails (the pushed and the
+#        satisfied worktrees are removed with their .loki/runs/<id>). Make copyRun skip the read-back (events.jsonl size) check: the same leg still holds
+#        through the unwritable dir, so the read-back is covered only by reading the code.
+#  R7. issues_run.ts finishManaged: drop the managedTargetRefusal gate at its top; the MW gate leg fails (the other repository's worktree is removed).
+#  R10. issues_run.ts copyRun: accept a "partial" copy again (r === "none"); the MW partial-copy leg fails (the worktree is removed).
+#  R12. issues_run.ts finishManaged: fall through to the cleanup when the reaper cannot be spawned; the MW verify_running leg fails (removed).
+#  MW6. issues_run.ts addManaged: put the worktree root outside <record>/worktrees (a temp-style dir); the MW removed leg fails (not_managed) and the
+#       fixture stops before its last line.
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
@@ -2390,6 +2403,35 @@ wait
 for ver in ${RV_VERSIONS:-2.1.9 5.1.0}; do
     if [ -x "$RVROOT/$ver/node_modules/.bin/vitest" ]; then RV_LIST="$RV_LIST $ver"; elif [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "real vitest $ver: npm could not install it (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else printf '  SKIP: real vitest %s: npm could not install it (offline?)\n' "$ver"; fi
 done
+# ---- MW (Builder 2, plan 2026-12-09 section 5): managed worktree cleanup, on real git with a local bare origin (tests/min/fixtures/managed-worktrees.ts) ----
+# Legs: mirror.git is bare with the heads-to-remotes refspec and no userinfo; a pushed, clean run with a pull request is removed (excluded .loki/ and
+# ignored node_modules/ present), git stops listing it, the local branch stays; the cleanup refuses, keeps and names the reason for: a worktree outside
+# <record>/worktrees, a user checkout (as the worktree and as the base), a symlink, a folder git does not list, no pull request, a branch not on origin,
+# a worktree ahead of origin's copy, a dirty tracked file, an untracked file; a FAILED run keeps its worktree with one end line (kept, no_pr) and a copy
+# in <record>/runs; a pushed run with a pull request is removed and its end line says so; the issue records read failed and pr_open; a live deep
+# verify defers to the detached reaper, which waits and then writes the end line; the reaper refuses a record outside ~/.loki/repos; no git worktree
+# remove ever has --force and no branch is deleted (git argv log); a fetch keeps every local loki/* branch; worktree_prep.py makes ~/.loki/repos 0700
+# and takes a bare mirror as its source. Lead rulings 2026-12-10: a continued draft is checked against the draft branch it pushed (continue.json), an
+# unreadable one is kept (branch_unknown); an ALREADY_SATISFIED run at exactly its base with a clean tree is removed, one with a commit is kept.
+# Ruling 6: with <record>/runs unwritable the pushed, the satisfied and the reaper's runs keep their worktree and run dir (copy_failed), end line written.
+# Rulings 7, 10, 12: another repository's clean worktree survives the never-started exception and the reaper argv (not_managed); a partial copy keeps
+# the worktree (copy_failed); a live deep verify whose reaper cannot start keeps it (verify_running).
+unit_managed() {
+    local D="$T/mw" real_git
+    real_git="$(command -v git)"; mkdir -p "$D/shim" "$D/home"
+    cat > "$D/shim/git" <<SH
+#!/bin/sh
+printf '%s\n' "\$*" >> "$D/git.log"
+exec "$real_git" "\$@"
+SH
+    chmod +x "$D/shim/git"
+    git config --file "$D/gitconfig" user.name mw; git config --file "$D/gitconfig" user.email mw@example.invalid
+    (cd "$ROOT/loki-ts" && env -u GIT_CONFIG_SYSTEM HOME="$D/home" GIT_CONFIG_GLOBAL="$D/gitconfig" PATH="$D/shim:$PATH" MW_T="$D" MW_SET=cleanup MW_GITLOG="$D/git.log" ROOT="$ROOT" LOKI_RECORD_LOOKUP=0 \
+        ${TOM[@]+"${TOM[@]}"} bun --no-env-file --config=/dev/null "$ROOT/tests/min/fixtures/managed-worktrees.ts" 2>&1) > "$D/out"
+    grep -E '^  (PASS|FAIL): ' "$D/out"
+    grep -qx 'MW-DONE' "$D/out" || { bad "MW: the managed-worktree fixture did not finish"; tail -15 "$D/out" | sed 's/^/    | /'; }
+}
+unit_start managed unit_managed
 unit_start monorepo unit_monorepo
 unit_start scope unit_scope
 unit_start envchg unit_envchg

@@ -1,8 +1,13 @@
 // local_repos: the server-side map from source_id to a real repo path. Filled only by local discovery (never by /v1/ingest);
 // the path never leaves the server. The API exposes display names only.
 import { execFile } from "node:child_process";
-import { existsSync, statSync } from "node:fs";
-import { basename, resolve } from "node:path";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve, sep } from "node:path";
+import { coveredIssues, draftHolds } from "../../../../loki-ts/src/commands/issues_run.ts";
+import { findRun, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
+import { sourceId as shipSourceId } from "../shipper/ship.ts";
+import { registryRepos } from "./spawn.ts";
 import { and, asc, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { Db } from "../db/migrate.ts";
@@ -199,22 +204,201 @@ export function mountPrState(act: Hono, db: Db, peerIsLoopback: (c: Context) => 
   });
 }
 
-export function mountRepos(act: Hono, db: Db, peerIsLoopback: (c: Context) => boolean, repoDir?: string, gh: GhRunner = defaultGh): void {
+// ---- the machine record (loki-ts/src/util/repo_record.ts, plan 2026-12-09 section 5): repositories known by key, and run folders found through it ----
+
+/** A repository the Hub can act on: its record key, its GitHub owner/name (null for a local or non-GitHub key) and its record directory (null when
+ *  this machine has no record for it yet, for example a repository known only from runs another machine shipped). */
+export interface KnownRepo { key: string; ownerName: string | null; dir: string | null }
+const HOST_KEY = /^[a-z0-9_][a-z0-9_.-]{0,99}\/[^/]/;
+/** The record directory of a key when record.json is there and names that key; null otherwise (a bad key never throws). */
+export function recordOf(key: string): string | null {
+  try {
+    const dir = recordDir(key);
+    const j = JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { id?: unknown; display?: unknown };
+    return j.id === key ? dir : null;
+  } catch { return null; }
+}
+const recordDisplay = (dir: string): string | null => {
+  try { const d = (JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { display?: unknown }).display; return typeof d === "string" && OWNER_NAME.test(d) ? d : null; } catch { return null; }
+};
+/** Resolves what the Hub page sends: "owner/name" (the GitHub name, any case), a record key ("github.com/owner/name", "local/<root>"), or a registered
+ *  folder's display name (the older form). Known means a record exists for the key, or a run recorded that origin_repo (compared case-insensitively).
+ *  Null for anything else. The record wins for the spelling of owner/name; the path never leaves the server. */
+export function resolveRepo(db: Db, repo: string): KnownRepo | null {
+  const r = repo.trim();
+  if (!r || r.length > 300 || r.includes("\0")) return null;
+  let key: string | null = null, given: string | null = null;
+  if (OWNER_NAME.test(r) && r.split("/").length === 2) { key = parseRemote(`https://github.com/${r}`)?.key ?? null; given = r; }
+  else if (HOST_KEY.test(r) && r.split("/").length >= 2) { key = r === r.toLowerCase() ? r : null; }
+  else { const o = registeredOwnerName(db, r); if (o) { key = parseRemote(`https://github.com/${o}`)?.key ?? null; given = o; } }
+  if (!key) return null;
+  const dir = recordOf(key);
+  const segs = key.split("/"), github = segs[0] === "github.com" && segs.length === 3;
+  const slug = github ? `${segs[1]}/${segs[2]}` : null;
+  const seen = slug ? db.selectDistinct({ o: runs.originRepo }).from(runs).where(sql`lower(${runs.originRepo}) = ${slug}`).all().map((x) => x.o).find((o): o is string => !!o && OWNER_NAME.test(o)) ?? null : null;
+  if (!dir && !seen) return null;
+  return { key, ownerName: slug ? (dir ? recordDisplay(dir) : null) ?? seen ?? given ?? slug : null, dir };
+}
+
+const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const realDir = (p: string): string | null => { try { const r = realpathSync(p); return statSync(r).isDirectory() ? r : null; } catch { return null; } };
+/** The folder a run ran in, for stop, retry, resume, steer, ready and publish. local_repos first (filled by local discovery); else the record index:
+ *  the run's start line in a record's runs.jsonl (findRun), accepted only when the record is under ~/.loki/repos, the folder exists and is a managed
+ *  worktree of that record (under <record>/worktrees/) or a folder registered for this source (the record's checkouts/<source>.json, local_repos or
+ *  the projects registry), and sourceId(folder) equals the source asked for. Anything else is null. Never throws. */
+export function runFolderOf(db: Db, source: string, run: string): string | null {
+  if (!RUN_ID.test(source) || !RUN_ID.test(run) || source.includes("..") || run.includes("..")) return null;
+  try {
+    const row = db.select({ p: localRepos.realpath }).from(localRepos).where(eq(localRepos.sourceId, source)).get();
+    const known = row ? realDir(row.p) : null;
+    if (known) return known;
+    const hit = findRun(source, run);
+    if (!hit) return null;
+    const root = realDir(join(process.env.HOME || homedir(), ".loki", "repos")), rec = realDir(hit.dir), folder = realDir(hit.start.path);
+    if (!root || !rec || !folder || !rec.startsWith(root + sep)) return null;
+    const wt = realDir(join(rec, "worktrees"));
+    const managed = !!wt && folder.startsWith(wt + sep);
+    let registered = false;
+    try { const j = JSON.parse(readFileSync(join(rec, "checkouts", `${source}.json`), "utf8")) as { path?: unknown; source_id?: unknown }; registered = j.source_id === source && typeof j.path === "string" && realDir(j.path) === folder; } catch { /* not registered there */ }
+    if (!registered) registered = [...db.select({ p: localRepos.realpath }).from(localRepos).all().map((x) => x.p), ...registryRepos()].some((p) => realDir(p) === folder);
+    if (!managed && !registered) return null;
+    return shipSourceId(folder) === source ? folder : null;
+  } catch { return null; }
+}
+
+/** HUB-ACTIONS: the one sentence for an action on a run whose folder this machine does not have (code repo_not_local on every action route): the run
+ *  ran on another machine (a runner or a teammate's laptop), or its folder was removed, and what to do instead. */
+export function notLocalSentence(action: "stop" | "retry" | "resume" | "steer" | "publish" | "ready", run?: string): string {
+  const where = "This run ran on another machine, or its folder is no longer on this one, so this Hub cannot reach it.";
+  const what: Record<typeof action, string> = {
+    stop: "Stop it on the machine that runs it (loki stop in its folder).",
+    retry: "Start the issue again from its repository page here, or run loki start on the machine that ran it.",
+    resume: `Run loki answer ${run ?? "<run id>"} in its folder on the machine that ran it.`,
+    steer: "Send the direction on the machine that runs it (loki steer in its folder).",
+    publish: "Publish it on the machine that ran it (loki start --resume <run id> in its folder).",
+    ready: "Mark the pull request ready on GitHub, or from the Hub on the machine that ran it.",
+  };
+  return `${where} ${what[action]}`;
+}
+/** The in-flight key of one issue: its repository's record key and the number, whichever route or folder starts it (routes/start.ts). */
+export const issueKey = (repoKey: string, n: number): string => `issue:${repoKey}#${n}`;
+/** True when a folder is a Loki-managed worktree: under ~/.loki/repos and inside a record's worktrees/ directory. */
+export function managedWorktree(folder: string): boolean {
+  const root = realDir(join(process.env.HOME || homedir(), ".loki", "repos")), f = realDir(folder);
+  return !!root && !!f && f.startsWith(root + sep) && f.slice(root.length + 1).split(sep).includes("worktrees");
+}
+
+/** gh's own failure, said in plain words for the page: not installed, not signed in, or the first line of what gh printed. */
+export function ghTrouble(stderr: string, code: number): string {
+  const t = stderr.trim();
+  if (/ENOENT|command not found|not found: gh|no such file/i.test(t)) return "Loki needs the GitHub CLI (gh) to list issues. Install it, then run gh auth login.";
+  if (/HTTP 401|gh auth login|not logged in|authentication|bad credentials|GH_TOKEN/i.test(t)) return "The GitHub CLI (gh) is not signed in, or its sign-in has expired. Run gh auth login, then refresh.";
+  if (/HTTP 404|could not resolve to a repository/i.test(t)) return "GitHub did not find this repository, or this sign-in cannot see it. Check gh auth status, then refresh.";
+  if (/rate limit|HTTP 403/i.test(t)) return "GitHub refused the request for now (often its rate limit). Try again in a few minutes.";
+  if (code === 124 || /timed out|timeout/i.test(t)) return "GitHub took too long to answer. Try again in a moment.";
+  return `GitHub could not list the issues: ${t.split("\n")[0]!.slice(0, 200) || `gh exited with ${code}`}`;
+}
+
+/** The folders a person ran Loki in for this repository (the record's checkouts/<id>.json, kind user, the folder still there and still a clone of
+ *  this repository, the same checks the start route makes): the id the start route takes, the folder's name (never its path) and when Loki last
+ *  saw it. Newest first. */
+export function userCheckouts(dir: string | null): { id: string; name: string; last_seen: string | null }[] {
+  if (!dir) return [];
+  let key = "";
+  try { const id = (JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { id?: unknown }).id; key = typeof id === "string" ? id : ""; } catch { return []; }
+  const out: { id: string; name: string; last_seen: string | null }[] = [];
+  let files: string[] = [];
+  try { files = readdirSync(join(dir, "checkouts")).filter((f) => /^[0-9a-f]{16}\.json$/.test(f)); } catch { return []; }
+  for (const f of files) {
+    try {
+      const j = JSON.parse(readFileSync(join(dir, "checkouts", f), "utf8")) as { path?: unknown; source_id?: unknown; kind?: unknown; last_seen?: unknown };
+      if (j.kind !== "user" || typeof j.path !== "string" || j.source_id !== f.slice(0, 16)) continue;
+      const real = realDir(j.path);
+      if (!real || shipSourceId(real) !== j.source_id) continue;
+      let k = ""; try { k = repoId(real).key; } catch { k = ""; }
+      if (k !== key) continue;
+      out.push({ id: j.source_id, name: basename(real), last_seen: typeof j.last_seen === "string" ? j.last_seen : null });
+    } catch { /* unreadable: left out */ }
+  }
+  return out.sort((a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""));
+}
+
+/** GET /v1/repos/issues row. updated_at is gh's updatedAt; leased_by is a live lease from the record (never its folder); last_run from the record's issue file. */
+export type IssueRow = { number: number; title: string; url: string; labels: string[]; updated_at: string | null; covered_by_pr: boolean; open_pr: PrCover | null; live: boolean; starting: boolean; leased_by: { run_id: string; host_id: string; expires_at: string } | null; last_run: string | null };
+export const ISSUES_LIMIT = 200, PRS_LIMIT = 500;
+/** The open issue numbers an open Loki pull request already covers (issues_run.ts coveredIssues, the rule `loki issues run` dedupes by), or null when
+ *  gh could not list them. */
+export async function coveredByPr(gh: GhRunner, ownerName: string): Promise<Set<number> | null> {
+  const r = await gh(["pr", "list", "--repo", ownerName, "--state", "open", "--json", "number,headRefName,body,url", "--limit", String(PRS_LIMIT)]);
+  if (r.code !== 0) return null;
+  try { const j = JSON.parse(r.stdout) as unknown; return Array.isArray(j) ? coveredIssues(ownerName, j as { headRefName?: string; body?: string }[]) : null; } catch { return null; }
+}
+/** HUB-ACTIONS: what a start of an issue does when an open Loki pull request already covers it, decided by the CLI's own rerun rule
+ *  (issues_run.ts openLokiPrGuard): a ready pull request is skipped ("ready"); a draft whose body lists open holds is continued by the start
+ *  ("continue", the CLI takes those holds as its task and updates the same pull request); a draft with nothing open is skipped ("nothing_open").
+ *  Only a pull request whose head is owned by the repository's owner counts, as in the CLI (a row with no owner field counts, so an older gh never
+ *  starts a duplicate). Holds are read from the pull request body, as the CLI does in a fresh managed worktree (no local receipt there). */
+export type PrCover = { url: string; draft: boolean; open_holds: number; cover: "ready" | "continue" | "nothing_open" };
+export async function openLokiPrs(gh: GhRunner, ownerName: string): Promise<Map<number, PrCover> | null> {
+  const r = await gh(["pr", "list", "--repo", ownerName, "--state", "open", "--json", "number,headRefName,body,url,isDraft,headRepositoryOwner", "--limit", String(PRS_LIMIT)]);
+  if (r.code !== 0) return null;
+  let list: unknown;
+  try { list = JSON.parse(r.stdout); } catch { return null; }
+  if (!Array.isArray(list)) return null;
+  const owner = ownerName.split("/")[0]!.toLowerCase(), out = new Map<number, PrCover>();
+  for (const p of list as { headRefName?: string; body?: string; url?: string; isDraft?: boolean; headRepositoryOwner?: { login?: string } }[]) {
+    if (!p || typeof p !== "object") continue;
+    const login = p.headRepositoryOwner?.login;
+    if (typeof login === "string" && login.toLowerCase() !== owner) continue;
+    for (const n of coveredIssues(ownerName, [p])) {
+      const draft = p.isDraft === true, holds = draft ? draftHolds("", { runId: null, body: p.body ?? "" }).holds.length : 0;
+      const c: PrCover = { url: p.url ?? p.headRefName ?? "", draft, open_holds: holds, cover: !draft ? "ready" : holds > 0 ? "continue" : "nothing_open" };
+      const prev = out.get(n);
+      if (!prev || (prev.cover === "continue" && c.cover !== "continue")) out.set(n, c); // two pull requests for one issue: the one that blocks wins
+    }
+  }
+  return out;
+}
+/** The live lease on issue n in a record, as the Hub may show it (no pid, no folder), or null. */
+export function liveLease(dir: string | null, n: number): { run_id: string; host_id: string; expires_at: string } | null {
+  if (!dir) return null;
+  const l = readLease(dir, n);
+  return l && l.live ? { run_id: l.lease.run_id, host_id: l.lease.host_id, expires_at: l.lease.expires_at } : null;
+}
+
+export function mountRepos(act: Hono, db: Db, peerIsLoopback: (c: Context) => boolean, repoDir?: string, gh: GhRunner = defaultGh, inflight: ReadonlySet<string> = new Set()): void {
   mountPrState(act, db, peerIsLoopback, gh);
+  // GET /v1/repos/issues?repo=<owner/name | record key | folder name>: { repo, key, issues: IssueRow[], prs_checked, truncated, can_start,
+  // cannot_start_why, checkouts }. Open issues, newest gh order, at most ISSUES_LIMIT (truncated: GitHub has more). A repository with no local folder
+  // is listed when a record or a shipped run names it, but can_start is false until this machine has its record. prs_checked false: gh could not
+  // list the open pull requests, so covered_by_pr is false for every row and the start route refuses until it can. covered_by_pr: a start would
+  // skip the issue (its Loki pull request is ready, or a draft with nothing open); open_pr: that pull request and what a start does with it
+  // (openLokiPrs: "continue" means a start continues the draft, so the issue stays startable). starting: this Hub is starting
+  // a run of the issue now (no lease written yet). checkouts: the folders the start route takes for where "checkout" (name only, never a path).
   act.get("/v1/repos/issues", async (c) => {
     if (!peerIsLoopback(c)) return c.json({ error: "loopback only" }, 403);
-    const repo = c.req.query("repo") ?? "";
-    const ownerName = repo ? registeredOwnerName(db, repo) : null;
-    if (!ownerName) return c.json({ error: "repo is not a registered repo with a known owner/name" }, 400);
-    const r = await gh(["issue", "list", "--repo", ownerName, "--state", "open", "--json", "number,title,url", "--limit", "50"]);
-    if (r.code !== 0) return c.json({ error: `gh issue list failed: ${r.stderr.trim().slice(0, 300) || `exit ${r.code}`}` }, 502);
-    try {
-      const j = JSON.parse(r.stdout) as unknown;
-      if (!Array.isArray(j)) throw new Error("not an array");
-      const issues = j.filter((i): i is { number: number; title: string; url: string } => !!i && Number.isInteger((i as { number?: unknown }).number) && typeof (i as { title?: unknown }).title === "string" && typeof (i as { url?: unknown }).url === "string")
-        .map((i) => ({ number: i.number, title: i.title, url: i.url }));
-      return c.json({ issues });
-    } catch (e) { return c.json({ error: `gh returned unreadable output: ${(e as Error).message}` }, 502); }
+    const known = resolveRepo(db, c.req.query("repo") ?? "");
+    if (!known) return c.json({ error: "repo is not a repository this machine knows (give owner/name of a repository Loki has run on)" }, 400);
+    if (!known.ownerName) return c.json({ error: "issue listing needs a GitHub repository; this one has no GitHub remote" }, 400);
+    const r = await gh(["issue", "list", "--repo", known.ownerName, "--state", "open", "--json", "number,title,url,labels,updatedAt", "--limit", String(ISSUES_LIMIT + 1)]);
+    if (r.code !== 0) return c.json({ error: ghTrouble(r.stderr, r.code) }, 502);
+    let raw: unknown;
+    try { raw = JSON.parse(r.stdout); if (!Array.isArray(raw)) throw new Error("not an array"); } catch (e) { return c.json({ error: `gh returned unreadable output: ${(e as Error).message}` }, 502); }
+    const covered = await openLokiPrs(gh, known.ownerName);
+    const listed = (raw as unknown[]).filter((i): i is { number: number } => !!i && Number.isSafeInteger((i as { number?: unknown }).number) && (i as { number: number }).number > 0);
+    const issues: IssueRow[] = (raw as unknown[]).filter((i): i is { number: number; title: string; url: string; labels?: unknown; updatedAt?: unknown } => !!i && Number.isSafeInteger((i as { number?: unknown }).number) && (i as { number: number }).number > 0 && typeof (i as { title?: unknown }).title === "string" && typeof (i as { url?: unknown }).url === "string")
+      .slice(0, ISSUES_LIMIT).map((i) => {
+        const lease = liveLease(known.dir, i.number);
+        return {
+          number: i.number, title: i.title, url: i.url,
+          labels: Array.isArray(i.labels) ? i.labels.map((l) => (l && typeof (l as { name?: unknown }).name === "string" ? (l as { name: string }).name : null)).filter((x): x is string => x !== null) : [],
+          updated_at: typeof i.updatedAt === "string" ? i.updatedAt : null, covered_by_pr: !!covered?.has(i.number) && covered.get(i.number)!.cover !== "continue", open_pr: covered?.get(i.number) ?? null, live: lease !== null, leased_by: lease,
+          starting: inflight.has(issueKey(known.key, i.number)),
+          last_run: known.dir ? readIssue(known.dir, i.number)?.last_run ?? null : null,
+        };
+      });
+    const why = known.dir ? null : `Loki has not run on ${known.ownerName} on this machine yet, so it has no copy to start from. Run loki start once in a clone of it, then come back.`;
+    return c.json({ repo: known.ownerName, key: known.key, issues, prs_checked: covered !== null, truncated: listed.length > ISSUES_LIMIT, can_start: why === null, cannot_start_why: why, checkouts: userCheckouts(known.dir) });
   });
   // default_repo is the folder name of the directory the service was launched from (what a run with no repo chip uses); the path itself is never sent.
   const defaultRepo = repoDir ? basename(resolve(repoDir)) || null : null;

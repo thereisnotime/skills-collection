@@ -1,5 +1,5 @@
 // Pure view logic for the work views: which bucket a run is in, its chip, its stage bar and the weekly spend table. No fetches, no React.
-import { effectiveVerdict, type ChangeDetail, type ChangeFact, type ChangeRow, type RunRow } from "../api";
+import { effectiveVerdict, type ChangeDetail, type ChangeFact, type ChangeRow, type RunRow, type WorkCaps, type WorkCounts, type WorkItem } from "../api";
 
 export type View = "needs" | "running" | "delivered" | "all" | "causes" | "spend" | "setup" | "overview" | "changes" | "org";
 export const VIEWS: Record<"needs" | "running" | "delivered" | "all", [string, string]> = {
@@ -14,9 +14,9 @@ export const STAGES = ["Preflight", "Contract", "Build", "Verify", "Deliver"] as
 /** The one table that maps engine stage names onto the five shown stages. A name not listed folds into the stage before it. */
 export const STAGE_MAP: Record<string, number> = {
   start: 0, boot: 0, intake: 0, already_done: 0, preflight: 0,
-  plan: 1, planned: 1, spec_interrogation: 1, contract: 1,
+  plan: 1, planned: 1, spec_interrogation: 1, contract: 1, wall: 1, // wall writes the tests first, beside plan and before implement (engine10 FLOW)
   implement: 2, fix: 2, agent: 2,
-  prove: 3, verify: 3, review: 3, test_suite: 3, code_review: 3, wall: 3,
+  prove: 3, verify: 3, review: 3, test_suite: 3, code_review: 3,
   commit: 4, seal: 4, pr: 4, teardown: 4,
 };
 export function stageIndex(name: string | null | undefined, prev = 0): number {
@@ -92,6 +92,7 @@ export const ago = (iso: string | null | undefined, now = Date.now()): string =>
 export const duration = (s: number | null | undefined): string => {
   if (typeof s !== "number" || !Number.isFinite(s)) return "";
   const m = Math.floor(s / 60), sec = Math.round(s % 60);
+  if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
   return m ? `${m}m ${String(sec).padStart(2, "0")}s` : `${sec}s`;
 };
 export const runTitle = (r: Pick<RunRow, "title" | "issue_ref" | "run_id">): string => r.title || r.issue_ref || r.run_id;
@@ -207,6 +208,100 @@ export function groupHolds(list: readonly HoldItem[]): HoldGroup[] {
 export const holdCounts = (list: readonly HoldItem[]): { holding: number; unknown: number; info: number } => ({
   holding: list.filter((h) => h.holds === "yes").length, unknown: list.filter((h) => h.holds === "unknown").length, info: list.filter((h) => h.holds === "no").length,
 });
+// ---- Hub: what holds a run's label, grouped by kind. The one reading the work list row, the Overview headline, the To check badge and tab use. ----
+/** The receipt line seal writes when the pull request was not opened. A delivery fact, never a thing to check: it is never an item. */
+export const PR_NOT_OPENED = /^PR not opened:\s*/;
+/** A reviewer finding the fix round left open, as the receipt words it. */
+export const REVIEW_FINDING = /^reviewer finding still open after the fix:\s*/i;
+export type HoldKindKey = "finding" | "notrun" | "other";
+export interface HoldKindGroup<T> { key: string; kind: HoldKindKey; title: string; items: T[] }
+/** The words for a kind with n items: "2 reviewer findings are still open", "1 check did not run". */
+function kindWords(kind: HoldKindKey, n: number, first: { kind: string; plain?: string; raw?: string }): string {
+  if (kind === "finding") return n === 1 ? "1 reviewer finding is still open" : `${n} reviewer findings are still open`;
+  if (kind === "notrun") return n === 1 ? "1 check did not run" : `${n} checks did not run`;
+  const what = String(first.plain ?? first.raw ?? first.kind ?? "something else").replace(/[.\s]+$/, "").slice(0, 160);
+  return n === 1 ? what.charAt(0).toLowerCase() + what.slice(1) : `${what.charAt(0).toLowerCase() + what.slice(1)} (${n})`;
+}
+/** The kind an item belongs to: a reviewer finding, a check that did not run, or its own kind. */
+export function holdKindOf(h: { kind: string; raw?: string; plain?: string }): { key: string; kind: HoldKindKey } {
+  const raw = h.raw ?? h.plain ?? "";
+  if (REVIEW_FINDING.test(raw) || h.kind === "review block or UNMET" || h.kind === "review open") return { key: "finding", kind: "finding" };
+  if (h.kind === "check not run") return { key: "notrun", kind: "notrun" };
+  // "other" and "disclosure" name no kind (a line no rule knows): each such line is its own thing, never folded with another under one title.
+  return { key: h.kind && h.kind !== "other" && h.kind !== "disclosure" ? `kind:${h.kind}` : `line:${raw}`, kind: "other" };
+}
+/** The items that hold the label, grouped by kind: reviewer findings first, then checks that did not run, then every other kind in the run's own
+ *  order. "PR not opened" is never an item (it is shown as delivery). The count is the items (holdingCount), the groups are only the display. */
+export function groupHolding<T extends { kind: string; raw?: string; plain?: string }>(items: readonly T[]): HoldKindGroup<T>[] {
+  const groups = new Map<string, HoldKindGroup<T>>();
+  for (const it of items) {
+    if (PR_NOT_OPENED.test(it.raw ?? it.plain ?? "")) continue;
+    const k = holdKindOf(it);
+    let g = groups.get(k.key);
+    if (!g) groups.set(k.key, (g = { key: k.key, kind: k.kind, title: "", items: [] }));
+    g.items.push(it);
+  }
+  const rank = (g: HoldKindGroup<T>): number => (g.kind === "finding" ? 0 : g.kind === "notrun" ? 1 : 2);
+  const out = [...groups.values()].sort((a, b) => rank(a) - rank(b));
+  for (const g of out) { const w = kindWords(g.kind, g.items.length, g.items[0]!); g.title = w.charAt(0).toUpperCase() + w.slice(1); }
+  return out;
+}
+/** The one count the Hub shows for a run: the holding items (the server's holdingItems), never the kinds they are grouped under. */
+export const holdingCount = (groups: readonly HoldKindGroup<unknown>[]): number => groups.reduce((n, g) => n + g.items.length, 0);
+/** One sentence that counts the items and names every kind: "3 things keep it from verified: 2 reviewer findings are still open, and 1 check did not run." */
+export function holdingLine(groups: readonly HoldKindGroup<{ kind: string; raw?: string; plain?: string }>[]): string {
+  if (groups.length === 0) return "";
+  const n = holdingCount(groups);
+  const parts = groups.map((g) => kindWords(g.kind, g.items.length, g.items[0]!));
+  const list = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
+  return n === 1 ? `One thing keeps it from verified: ${list}.` : `${n} things keep it from verified: ${list}.`;
+}
+/** The work list row's sentence: the latest attempt's holding items named by kind (the same reading as its run page), else the server's reason. */
+export const workReason = (i: Pick<WorkItem, "reason" | "holds">): string | null => { const g = groupHolding(i.holds ?? []); return g.length ? holdingLine(g) : i.reason; };
+/** A reviewer finding as a person reads it: its tag (DEFECT, UNMET, ...) apart, the text without the engine's prefix, a short form cut at a word, and
+ *  whether the run's own record of it was cut short (it does not end a sentence), so the page can say there is no more to read. */
+export function findingOf(raw: string): { tag: string | null; text: string; short: string; more: boolean; cut: boolean } {
+  const body = raw.replace(REVIEW_FINDING, "").trim();
+  const m = /^([A-Z][A-Z ]{1,20}):\s*/.exec(body);
+  const tag = m ? m[1]!.trim() : null, text = m ? body.slice(m[0].length).trim() : body;
+  const first = /^(.{20,220}?[.!?])(\s|$)/.exec(text)?.[1] ?? null;
+  let short = first ?? text;
+  if (short.length > 220) { const at = short.lastIndexOf(" ", 200); short = `${short.slice(0, at > 80 ? at : 200).replace(/[,;:\s]+$/, "")}...`; }
+  return { tag, text, short, more: short !== text, cut: !/[.!?)"'`\]]$/.test(text) };
+}
+/** Why a check did not run, in plain words, from what the run recorded (test.result reason). Unknown wording is shown as recorded. */
+export function notRunWhy(why: string | null | undefined): string | null {
+  const w = (why ?? "").trim();
+  if (!w) return null;
+  if (/ran 0 tests|no tests executed/i.test(w)) return "The file ran, but no test in it ran: it has no tests, or every test in it was skipped.";
+  if (/timed? ?out|time limit/i.test(w)) return `It was stopped before it finished (${w}).`;
+  return `Loki recorded: ${w}`;
+}
+/** The generic reading of a failed push: the run's own line says no more, so the page shows that line open beside it. */
+export const PUSH_FAILED = "Loki could not push the branch to GitHub: the push was refused or failed.";
+/** Why the pull request was not opened, in plain words, from the receipt's own line (the words themselves are shown beside it). */
+export function notOpenedPlain(line: string | null | undefined): string {
+  const w = (line ?? "").toLowerCase();
+  if (!w) return "The run did not say why.";
+  if (w.includes("secret")) return "The branch was not pushed because something in it looks like a secret.";
+  if (w.includes("push refused or failed") || w.includes("push failed") || w.includes("rejected")) return PUSH_FAILED;
+  if (w.includes("gh ") || w.includes("auth")) return "Loki could not reach GitHub with this machine's login.";
+  return "Loki could not open it.";
+}
+/** The single most useful next action for a finished run, in this order: open the pull request when none exists, have Loki fix the open reviewer
+ *  findings, check the items, mark the pull request ready. Null when none applies. */
+export type NextAction = "publish" | "fix" | "check" | "ready" | null;
+export function nextAction(o: { canPublish: boolean; canFix: boolean; findings: number; holding: number; canReady: boolean }): NextAction {
+  if (o.canPublish) return "publish";
+  if (o.canFix && o.findings > 0) return "fix";
+  if (o.holding > 0 && !o.canReady) return "check";
+  if (o.canReady) return "ready";
+  return null;
+}
+/** Whether a finished run has something to publish: a sealed result Loki stands behind (verified, ready for review, or partial) with a change.
+ *  files: the changed files counted, or 1 when the change was not measured (an unmeasured change is not called empty). */
+export const publishable = (label: string | null | undefined, files: number): boolean => files > 0 && ["VERIFIED", "READY FOR REVIEW", "PARTIAL"].includes(String(label ?? "").toUpperCase().replace(/_/g, " "));
+
 /** "17 of 17 promises proven": promises are the acceptance lines only, never the information lines. */
 export const promisedText = (proven: number, total: number): string => (total === 0 ? "No promise list" : `${proven} of ${total} promise${total === 1 ? "" : "s"} proven`);
 
@@ -343,4 +438,203 @@ export const day = (iso: string | null | undefined): string => (iso ? iso.slice(
 export function pageOf<T>(list: readonly T[], page: number, size = 50): { rows: T[]; pages: number; page: number } {
   const pages = Math.max(1, Math.ceil(list.length / size)), p = Math.min(Math.max(0, page), pages - 1);
   return { rows: list.slice(p * size, p * size + size), pages, page: p };
+}
+
+// ---- Hub work list (GET /v1/work): one row per piece of work. The server buckets and labels; these only word and colour what it sent. ----
+export type WorkTone = Tone | "rev";
+/** The colour of a piece of work's label as the server wrote it (the latest attempt's display label, or RUNNING). Same rule as tone, plus READY FOR REVIEW. */
+export function workTone(label: string | null | undefined): WorkTone {
+  const v = workLabelText(label);
+  if (v === "RUNNING") return "run";
+  if (v === "READY FOR REVIEW") return "rev";
+  if (v === "VERIFIED") return "ok";
+  if (/^(PARTIAL|SPEC CONFLICT|UNVERIFIED)/.test(v) || v.includes("NOT CHECKED") || v.includes("UNATTESTED")) return "warn";
+  if (/^(FAILED|TAMPERED)/.test(v)) return "bad";
+  return "idle";
+}
+/** A work label in the one spelling the chip shows (upper case, spaces for underscores); "" when the server sent none. */
+export function workLabelText(label: string | null | undefined): string { return String(label ?? "").trim().toUpperCase().replace(/_/g, " "); }
+/** The chip class for a work label: ok, warn, bad, run and idle are the run chip's classes; READY FOR REVIEW uses the accent (c-rev). */
+export const workChipClass = (label: string | null | undefined): string => { const t = workTone(label); return t === "rev" ? "chip c-rev" : `chip ${t}`; };
+
+/** The label pills over a list. They filter the rows the server returned (the route takes no label parameter). */
+export type WorkFilter = "all" | "review" | "work" | "verified";
+export const WORK_FILTERS: [WorkFilter, string][] = [["all", "All"], ["review", "Ready for review"], ["work", "Needs work"], ["verified", "Verified"]];
+export function workMatches(label: string | null | undefined, f: WorkFilter): boolean {
+  const t = workTone(label);
+  if (f === "review") return t === "rev";
+  if (f === "work") return t === "warn" || t === "bad";
+  if (f === "verified") return t === "ok";
+  return true;
+}
+/** The list a piece of work is in once "Mark as seen" is applied: a Needs you item whose latest run the person marked seen is delivered, the rule
+ *  bucket() applies to runs. A newer attempt has a new run key, so the work comes back. The seen set lives in this browser, so the server cannot apply it. */
+export function workBucketSeen(i: Pick<WorkItem, "bucket" | "latest">, seen: ReadonlySet<string>): Bucket {
+  return i.bucket === "needs" && seen.has(`${i.latest.source_id}/${i.latest.run_id}`) ? "delivered" : i.bucket;
+}
+/** The sidebar counts from the pieces of work GET /v1/work?bucket=all returned, with "Mark as seen" applied: the same units and rule as the list. */
+export function workCountsSeen(items: readonly Pick<WorkItem, "bucket" | "latest">[], seen: ReadonlySet<string>): WorkCounts {
+  const c: WorkCounts = { needs: 0, running: 0, delivered: 0, all: items.length };
+  for (const i of items) c[workBucketSeen(i, seen)]++;
+  return c;
+}
+/** A piece of work is in a repository given by its full name (owner/name) or its short name (a checkout folder) when its origin, or the repository
+ *  its issue names, is that name or ends in /name. */
+export const workInRepo = (i: Pick<WorkItem, "origin_repo" | "issue_ref">, name: string): boolean => { const r = repoName(i); return r === name || r.endsWith(`/${name}`); };
+/** Total spend of a piece of work: the server's sum, or "unpriced" when it sent none (never $0 for an unpriced attempt). */
+export const workMoney = (usd: number | null | undefined): string => (typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)} in all` : "unpriced");
+export const attemptsText = (n: number): string => `${n} attempt${n === 1 ? "" : "s"}`;
+/** The list a title names (App passes the VIEWS titles), or null for any other title. */
+export const bucketOfTitle = (title: string): "needs" | "running" | "delivered" | "all" | null =>
+  (Object.entries(VIEWS) as ["needs" | "running" | "delivered" | "all", [string, string]][]).find(([, v]) => v[0] === title)?.[0] ?? null;
+/** The line under a list's heading from the rows on screen: "3 pieces of work. The 11 runs behind them are folded into these 3." */
+export function workSub(items: number, runs: number, fallback: string): string {
+  if (items === 0) return fallback;
+  const head = `${items} piece${items === 1 ? "" : "s"} of work.`;
+  return runs > items ? `${head} The ${runs} runs behind ${items === 1 ? "it are folded into this one" : `them are folded into these ${items}`}.` : head;
+}
+/** The line for rows that are not work (a Loki command recorded as a run). */
+export const hiddenText = (count: number, shown: boolean): string =>
+  shown ? `Showing ${count} row${count === 1 ? "" : "s"} that ${count === 1 ? "is" : "are"} not work.` : `Hidden: ${count} row${count === 1 ? "" : "s"} that ${count === 1 ? "is" : "are"} not work.`;
+/** A string that changes when any run on screen changes: refetch on it, never on a rows array (App makes a new one each render). */
+export const rowsSignature = (rows: readonly Pick<RunRow, "source_id" | "run_id" | "last_seq" | "status" | "verdict">[]): string =>
+  rows.map((r) => `${r.source_id}/${r.run_id}:${r.last_seq}:${r.status ?? ""}:${r.verdict ?? ""}`).join("|");
+
+// ---- The work page (#work/<change_id>): what a control can do, the three item groups, a start's state, a continued attempt ----
+export type WorkAction = "fix" | "continue" | "again" | "stop" | "publish" | "delete" | "start";
+const NO_ACT = "this Hub is not open on the machine that serves it with actions on, so it can only show work. Open it there, or run the command in a terminal";
+/** Whether a control can succeed, from the server's capability flags (GET /v1/work and /v1/work/:id caps). No caps (an older server): every control
+ *  is drawn as before. A retry of an issue run is never disabled for a missing folder: the server starts it in Loki's own copy instead. */
+export function canDo(action: WorkAction, caps: WorkCaps | null | undefined, o: { running?: boolean; issue?: boolean } = {}): { ok: boolean; why: string | null } {
+  const no = (why: string): { ok: false; why: string } => ({ ok: false, why: `Cannot ${action === "start" ? "start" : "do this"} because ${why}.` });
+  const retry = action === "fix" || action === "continue" || action === "again";
+  if (retry && o.running) return no("the latest attempt is still running");
+  if (action === "publish" && o.running) return no("the run is still running");
+  if (!caps) return { ok: true, why: null };
+  if (action === "start") return caps.act || caps.queue ? { ok: true, why: null } : no(NO_ACT);
+  if (!caps.act) return no(NO_ACT);
+  if (retry && caps.repo_local === false && !o.issue) return no("this task ran from a folder that is not on this machine, so it can only be started again where it ran");
+  if ((action === "stop" || action === "publish") && caps.repo_local === false) return no("this run's repository folder is not on this machine");
+  return { ok: true, why: null };
+}
+
+/** The line under a Start button when the work queue is on: a start may go to a runner rather than start on this machine. */
+export const RUNNER_PICKS_UP = "A runner will pick this up.";
+export const startQueueLine = (caps: WorkCaps | null | undefined): string | null =>
+  !caps?.queue ? null : caps.act ? `The work queue is on. ${RUNNER_PICKS_UP.replace(/\.$/, "")} when this machine does not start it itself.` : RUNNER_PICKS_UP;
+
+/** The model's advice on one open item (items[].advice: next, can_another_run_help, why), read defensively: a field of the wrong type is dropped, and
+ *  only a literal false withholds the fix. Null when the item carries no usable advice, so the fixed sentence is shown instead. */
+export interface ItemAdvice { next: string | null; canHelp: boolean | null; why: string | null }
+export function adviceOf(it: { advice?: unknown } | null | undefined): ItemAdvice | null {
+  const a = it?.advice;
+  if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+  const o = a as Record<string, unknown>, s = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().slice(0, 600) : null);
+  const out: ItemAdvice = { next: s(o["next"]), canHelp: typeof o["can_another_run_help"] === "boolean" ? (o["can_another_run_help"] as boolean) : null, why: s(o["why"]) };
+  return out.next === null && out.canHelp === null && out.why === null ? null : out;
+}
+/** True when the advice says another run cannot help this item, so its fix is not offered. */
+export const noRunHelps = (it: { advice?: unknown }): boolean => adviceOf(it)?.canHelp === false;
+/** The line an item shows when another run cannot help it: the model's reason, else a plain fallback. */
+export const noRunLine = (it: { advice?: unknown }): string => { const w = adviceOf(it)?.why; return `Another run cannot fix this${w ? `: ${w.replace(/[.\s]+$/, "")}` : ""}. It needs your decision.`; };
+
+export type ItemClass = "work" | "proof" | "decision" | "disclosure";
+const CLASSES = new Set<string>(["work", "proof", "decision", "disclosure"]);
+const DECIDE_KINDS = /weaken|changed test|open choice|open note|config in commit/i;
+/** An item's class: the server's (checks route class), else read from its kind the way hold_labels.ts HOLD_CLASS does. A "review question" is always
+ *  the person's decision. */
+export function itemClass(it: { kind: string; class?: string; raw?: string; plain?: string }): ItemClass {
+  if (it.kind.trim().toLowerCase() === "review question") return "decision";
+  if (it.class && CLASSES.has(it.class)) return it.class as ItemClass;
+  const k = holdKindOf(it).kind;
+  if (k === "finding") return "work";
+  if (k === "notrun") return "proof";
+  if (it.kind === "disclosure") return "disclosure";
+  return DECIDE_KINDS.test(it.kind) ? "decision" : "work";
+}
+/** The three groups the To check tab shows. "Loki can fix": work, and proof (a check that did not run: a new attempt runs it). "Needs your decision":
+ *  decision, never with a fix button. "Notes": disclosures, shown collapsed as a count. */
+export function itemGroups<T extends { kind: string; class?: string; raw?: string; plain?: string }>(items: readonly T[]): { fix: T[]; decide: T[]; notes: T[] } {
+  const g = { fix: [] as T[], decide: [] as T[], notes: [] as T[] };
+  for (const it of items) { const c = itemClass(it); (c === "decision" ? g.decide : c === "disclosure" ? g.notes : g.fix).push(it); }
+  return g;
+}
+/** The three groups with the model's advice applied: a "Loki can fix" item whose advice says another run cannot help moves to "Needs your decision",
+ *  so the list, the fix button and the header count the same items. */
+export function advisedGroups<T extends { kind: string; class?: string; raw?: string; plain?: string; advice?: unknown }>(items: readonly T[]): { fix: T[]; decide: T[]; notes: T[] } {
+  const g = itemGroups(items);
+  return { fix: g.fix.filter((it) => !noRunHelps(it)), decide: [...g.decide, ...g.fix.filter(noRunHelps)], notes: g.notes };
+}
+/** The "Loki can fix" items a new attempt can help: the advice did not say another run cannot. These are what the fix button and its count use. */
+export const fixableItems = <T extends { kind: string; class?: string; raw?: string; plain?: string; advice?: unknown }>(items: readonly T[]): T[] => advisedGroups(items).fix;
+
+/** The one calm status sentence of a finished run, from its item groups (advisedGroups). Notes are never counted; every item decided fair (allFair)
+ *  leaves nothing open. Null while the run is running, before its detail loads, when items are cut from the list, or on an earlier attempt
+ *  (pinned). "Ready to merge" only when nothing is open, the label is VERIFIED or READY FOR REVIEW, and there is an open pull request whose branch is
+ *  not known to conflict (mergeable); otherwise nothing is said rather than a sentence that could be false. */
+export function statusSentence<T extends { kind: string; class?: string; raw?: string; plain?: string; advice?: unknown }>(o: { items: readonly T[]; running: boolean; loaded: boolean; label: string | null | undefined; cut?: number; allFair?: boolean; mergeable?: boolean; pinned?: boolean }): string | null {
+  if (o.running || !o.loaded || o.pinned || (o.cut ?? 0) > 0) return null;
+  const g = advisedGroups(o.items), fix = o.allFair ? 0 : g.fix.length, ask = o.allFair ? 0 : g.decide.length;
+  if (fix > 0) return `${fix} thing${fix === 1 ? "" : "s"} Loki can still fix`;
+  if (ask > 0) return `Ready for your review: ${ask} question${ask === 1 ? "" : "s"}`;
+  const l = String(o.label ?? "").toUpperCase().replace(/_/g, " ");
+  return (l === "VERIFIED" || l === "READY FOR REVIEW") && o.mergeable === true ? "Ready to merge" : null;
+}
+
+/** The note under the fix button, worded from the real pull request state. */
+export function fixNote(o: { can: boolean; whyNot: string | null; prUrl: string | null; prDraft: boolean | null; prState: "open" | "merged" | "closed" | null; issue: boolean; n: number }): string {
+  if (!o.can) return o.whyNot ?? "Cannot start because this Hub cannot start runs from here.";
+  const these = o.n === 1 ? "this item" : `these ${o.n} items`;
+  if (o.prUrl && o.prDraft === true && o.prState !== "merged" && o.prState !== "closed" && o.issue) return `This continues the draft pull request with ${these}: the new attempt works on its branch and takes ${these} as its task.`;
+  const why = o.prState === "merged" ? "the pull request is merged" : o.prState === "closed" ? "the pull request is closed" : o.prUrl ? "the pull request is not a draft Loki can continue" : "there is no draft pull request to continue";
+  return `This starts fresh from the ${o.issue ? "issue" : "task"}, because ${why}. The new attempt is checked from the start.`;
+}
+
+/** A start's state on screen. Only a run that began is "running"; a refusal or an exit before a run began says so in the CLI's words. */
+/** "queued": the work queue took the start (the server answers state "queued"); a runner picks it up, so nothing on this screen waits for it. */
+export type StartPhase = "starting" | "running" | "refused" | "exited" | "queued";
+export const QUEUED_TEXT = "Queued. A runner will pick this up.";
+export function startView(a: { state?: string; run_id?: string | null; source_id?: string | null; reason?: string | null; tail?: string[]; queued?: boolean } | null, error: string | null = null): { phase: StartPhase; text: string; run: { source_id: string; run_id: string } | null } {
+  const last = (a?.tail ?? []).filter((l) => l.trim()).slice(-1)[0] ?? null;
+  if (error) return { phase: "refused", text: error, run: null };
+  if ((a?.state === "queued" || (a?.queued === true && a?.state !== "refused")) && !a?.run_id) return { phase: "queued", text: QUEUED_TEXT, run: null };
+  if (a?.state === "refused") return { phase: "refused", text: a.reason ?? last ?? "Loki refused to start this.", run: null };
+  if (a?.state === "exited" && !a.run_id) { const why = a.reason ?? last; return { phase: "exited", text: `The start ended before a run began${why ? `: ${why}` : "."}`, run: null }; }
+  if ((a?.state === "running" || a?.state === "exited") && a.run_id && a.source_id) return { phase: "running", text: "The new attempt is running.", run: { source_id: a.source_id, run_id: a.run_id } };
+  return { phase: "starting", text: "Starting. Waiting for Loki to begin the run.", run: null };
+}
+
+/** What a continued attempt carries over (the intake event's continued_from.continues), when the run recorded it. */
+export interface Continues { run_id: string; lines_met: number; lines_total: number; findings: number; fix_run: string | null }
+/** detail: the run detail's continued_from (the server reads it from the same intake event). It is used when the events on screen do not carry
+ *  the intake event: the page keeps only the newest events, so a long run's intake event can fall off. */
+export function continuesOf(events: readonly { type: string; stage: string | null; data: Record<string, unknown> }[] | null, detail?: { continued_from?: unknown } | null): Continues | null {
+  return continuesFrom((events ?? []).find((x) => x.type === "stage.completed" && x.stage === "intake")?.data?.["continued_from"]) ?? continuesFrom(detail?.continued_from);
+}
+function continuesFrom(cf: unknown): Continues | null {
+  const c = cf && typeof cf === "object" ? (cf as Record<string, unknown>)["continues"] : null;
+  if (!c || typeof c !== "object") return null;
+  const o = c as Record<string, unknown>, n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null);
+  const met = n(o["lines_met"]), total = n(o["lines_total"]), findings = n(o["findings"]), id = o["run_id"];
+  if (typeof id !== "string" || !id || met === null || total === null || findings === null) return null;
+  return { run_id: id.slice(0, 120), lines_met: met, lines_total: total, findings, fix_run: typeof o["fix_run"] === "string" ? (o["fix_run"] as string) : null };
+}
+export const continuesLine = (c: Continues): string =>
+  `Continues attempt ${c.run_id}: ${c.findings} finding${c.findings === 1 ? "" : "s"} to fix; ${c.lines_met} of ${c.lines_total} line${c.lines_total === 1 ? " was" : "s were"} met there and ${c.lines_total === 1 ? "is" : "are"} checked again at the end.`;
+
+/** The cost line of a piece of work: the total across attempts and the latest attempt's own. */
+export function workCostLine(w: Pick<WorkItem, "attempts" | "cost_usd_total" | "latest">): string {
+  const m = (v: number | null): string => (typeof v === "number" ? `$${v.toFixed(2)}` : "unpriced");
+  return w.attempts > 1 ? `${m(w.cost_usd_total)} across ${w.attempts} attempts; the latest attempt ${m(w.latest.cost_usd)}.` : `${m(w.cost_usd_total)}.`;
+}
+/** The attempts of a piece of work other than the latest, newest first. */
+export const earlierAttempts = (w: Pick<WorkItem, "runs" | "latest">): WorkItem["runs"] => w.runs.filter((r) => !(r.source_id === w.latest.source_id && r.run_id === w.latest.run_id));
+/** The address of a piece of work: its work page when the server gave a change id, else its latest run's page. */
+export const workHref = (w: { change_id?: string; latest: { source_id: string; run_id: string } }): string =>
+  w.change_id ? `#work/${encodeURIComponent(w.change_id)}` : `#run/${encodeURIComponent(w.latest.source_id)}/${encodeURIComponent(w.latest.run_id)}`;
+/** The older-server list: every run takes the bucket of its piece of work's latest attempt, so an earlier attempt never sits in another list. */
+export function bucketByLatest(rows: readonly RunRow[], b: (r: RunRow) => Bucket): Map<string, Bucket> {
+  const out = new Map<string, Bucket>();
+  for (const g of groupRuns(rows)) { const x = b(g.latest); out.set(runKey(g.latest), x); for (const r of g.earlier) out.set(runKey(r), x); }
+  return out;
 }
