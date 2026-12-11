@@ -107,7 +107,7 @@ Success: Endpoint works, tests pass, matches OpenAPI spec.
 
 ## Specialist Review Pattern (v5.30.0)
 
-**Code review uses 3 specialist reviewers selected from a pool of 6 named experts.**
+**A manual review pattern: 3 specialist reviewers selected from a pool of 6 named experts.** Loki 10 does not run this pool; its own review is the single cross-review described in `quality-gates.md`.
 
 See `quality-gates.md` for full specialist definitions, selection rules, and prompt templates.
 
@@ -149,7 +149,7 @@ Task(
 - WAIT for all 3 before aggregating
 - IF unanimous PASS: run Devil's Advocate reviewer (anti-sycophancy)
 - Critical/High = BLOCK, Medium = TODO, Low = informational
-- IF every reviewer returns no usable verdict (all NO_OUTPUT / unparseable): the round is INCONCLUSIVE and BLOCKS, never silently passes (v7.41.1, bounded retry first; opt out `LOKI_REVIEW_INCONCLUSIVE_BLOCK=0`). The reviewer diff excludes `.loki/` and `.git/` so a tracked `.loki/` cannot overflow the prompt into the empty-output that caused the original silent pass. See `skills/quality-gates.md` for the env knobs.
+- IF every reviewer returns no usable verdict (all NO_OUTPUT / unparseable): the round is INCONCLUSIVE and BLOCKS, never silently passes (v7.41.1, bounded retry first). The reviewer diff excludes `.loki/` and `.git/` so a tracked `.loki/` cannot overflow the prompt into the empty-output that caused the original silent pass.
 
 ---
 

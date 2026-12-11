@@ -7,8 +7,7 @@ This document shows how all Loki Mode tools work together to create a unified au
 | Tool | Entry Point | Purpose | Communication |
 |------|-------------|---------|---------------|
 | **CLI** | `loki` | User interface for all operations | File-based state |
-| **API** | `loki api start` | Remote control, SSE events (dashboard API, not the Control Plane UI) | HTTP/REST |
-| **VS Code** | Extension | IDE integration | API client |
+| **Hub API** | `loki control serve` (`loki api start`) | Runs, start, stop, events, metrics (the Control Plane) | HTTP `/v1/*` |
 | **MCP** | Claude tools | Claude Code integration | STDIO/MCP protocol |
 | **SKILL** | SKILL.md | Autonomy rules and behavior | File reads |
 | **Memory** | `memory/` | Cross-session learning | File storage |
@@ -25,14 +24,14 @@ This document shows how all Loki Mode tools work together to create a unified au
          |         |         |         |         |
          v         v         v         v         v
      +------+  +------+  +------+  +------+  +------+
-     | CLI  |  |VSCode|  | API  |  | MCP  |  |SKILL |
+     | CLI  |  | Hub  |  | API  |  | MCP  |  |SKILL |
      +--+---+  +--+---+  +--+---+  +--+---+  +--+---+
         |         |         |         |         |
         |         +---------+---------+---------+
         |                   |
         v                   v
     +---+---+         +-----+-----+
-    |run.sh |         | Event Bus |
+    |engine |         | Event Bus |
     +---+---+         +-----+-----+
         |                   |
         +-------------------+
@@ -59,7 +58,7 @@ This document shows how all Loki Mode tools work together to create a unified au
 The CLI (`autonomy/loki`) is the primary entry point and can:
 
 ```bash
-# Start autonomous execution (triggers run.sh -> Memory -> Events)
+# Start autonomous execution (runs the Loki 10 engine)
 loki start ./prd.md
 
 # Control session (triggers Events)
@@ -78,39 +77,14 @@ loki api start
 loki dashboard open
 ```
 
-### 2. API -> State + Events
+### 2. Hub API -> runs
 
-The API server (`api/server.ts`) bridges external tools to internal state:
-
-```
-HTTP Request -> API Server -> State Files -> Response
-                    |
-                    +-> Event Bus -> Other Tools
-```
-
-**Key Endpoints:**
-- `POST /api/sessions` - Start session (emits session:start event)
-- `GET /api/events` - SSE stream (subscribes to Event Bus)
-- `GET /api/memory/*` - Memory access (reads from Memory Engine)
-- `POST /api/sessions/:id/input` - Inject input (writes to .loki/messages/)
-
-### 3. VS Code -> API -> State
-
-VS Code Extension communicates via the API:
-
-```typescript
-// extension.ts
-const response = await apiRequest('/api/sessions', 'POST', {
-    provider: 'claude',
-    prd: '/path/to/prd.md'
-});
-```
-
-**Features:**
-- Session tree view (polls `/api/sessions`)
-- Task list (polls `/api/tasks`)
-- Status bar (subscribes to `/api/events`)
-- Chat panel (uses `/api/sessions/:id/input`)
+The Control Plane (`loki control serve`, also started by `loki dashboard` and
+`loki api start`) serves the HTTP API under `/v1/*`: runs and their events,
+`POST /v1/start` to start a run, stop and steer, `/v1/audit` and `/v1/metrics`.
+See docs/control-plane-migration.md. The older Deno API server (`api/`,
+`autonomy/serve.sh`) was removed: nothing started it, and the Hub covers what
+it offered.
 
 ### 4. MCP -> State + Memory
 
@@ -125,14 +99,14 @@ async def loki_memory_retrieve(query: str, task_type: str) -> str:
 
 @mcp.tool()
 async def loki_state_get() -> str:
-    # Reads from .loki/state/
+    # Reads the newest run (.loki/runs/<id>/events.jsonl)
     return json.dumps(state)
 ```
 
 **Tools Available to Claude:**
 - `loki_memory_retrieve` - Search memories
 - `loki_task_queue_list` - View tasks
-- `loki_state_get` - Get current state
+- `loki_state_get` - The newest run (stage, verdict, times) and memory stats
 - `loki_consolidate_memory` - Run consolidation
 
 ### 5. Event Bus -> All Tools
@@ -183,40 +157,14 @@ Tool Action -> Memory Store -> Pattern Consolidation -> Tool Query
 
 | File | Primary Writer | Readers |
 |------|---------------|---------|
-| `.loki/state/orchestrator.json` | run.sh | All |
-| `.loki/queue/*.json` | SKILL/run.sh | All |
+| `.loki/queue/*.json` | SKILL | All |
 | `.loki/CONTINUITY.md` | SKILL | SKILL, MCP |
 | `.loki/memory/*` | Memory Engine | All |
 | `.loki/events/*` | Event Bus | All |
-| `.loki/autonomy-state.json` | run.sh | CLI, API |
 
 ## Synergy Examples
 
-### Example 1: User Edits File in VS Code
-
-```
-1. User edits file
-2. VS Code extension detects change (workspace watcher)
-3. Extension emits 'user:file_edit' event via API
-4. Event Bus propagates to Memory Engine
-5. Memory stores as episodic trace
-6. Later: MCP retrieves "user was editing auth.ts"
-7. Claude prioritizes auth-related suggestions
-```
-
-### Example 2: CLI Starts Session
-
-```
-1. User runs: loki start ./prd.md
-2. CLI emits 'session:start' event
-3. run.sh loads SKILL.md, starts Claude
-4. Hooks load memory context (session-init.sh)
-5. API server sees event, updates /status
-6. VS Code sees SSE event, updates tree view
-7. Dashboard shows new session
-```
-
-### Example 3: Claude Queries Memory via MCP
+### Example 2: Claude Queries Memory via MCP
 
 ```
 1. Claude needs context about previous errors
@@ -233,7 +181,7 @@ Tool Action -> Memory Store -> Pattern Consolidation -> Tool Query
 |------|---------|---------|
 | `.mcp.json` | MCP server config | Claude Code |
 | `.claude/settings.json` | Hook configuration | Claude Code |
-| `.loki/config/` | Provider settings | CLI, run.sh |
+| `.loki/config/` | Provider settings | CLI |
 
 ---
 

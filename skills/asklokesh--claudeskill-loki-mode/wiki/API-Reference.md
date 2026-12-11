@@ -25,8 +25,6 @@ loki dashboard start
 LOKI_DIR=.loki PYTHONPATH=/path/to/loki-mode python3 -m uvicorn dashboard.server:app --host 127.0.0.1 --port 57374
 ```
 
-The server is started automatically when you run `loki start` or `./autonomy/run.sh`.
-
 ### Configuration
 
 | Environment Variable | Default | Description |
@@ -34,7 +32,6 @@ The server is started automatically when you run `loki start` or `./autonomy/run
 | `LOKI_DASHBOARD_PORT` | `57374` | Server port |
 | `LOKI_DASHBOARD_HOST` | `127.0.0.1` | Bind address (localhost-only by default) |
 | `LOKI_DIR` | `.loki` | State directory |
-| `LOKI_DASHBOARD_CORS` | `http://localhost:57374,http://127.0.0.1:57374` | Comma-separated allowed CORS origins |
 | `LOKI_TLS_CERT` | - | PEM certificate file path (enables HTTPS) |
 | `LOKI_TLS_KEY` | - | PEM private key file path (enables HTTPS) |
 
@@ -66,7 +63,7 @@ Get detailed session status. Reads from `.loki/` flat files (dashboard-state.jso
 ```json
 {
   "status": "running",
-  "version": "11.216.1",
+  "version": "11.244.0",
   "uptime_seconds": 1234.5,
   "active_sessions": 1,
   "running_agents": 3,
@@ -77,38 +74,11 @@ Get detailed session status. Reads from `.loki/` flat files (dashboard-state.jso
   "complexity": "standard",
   "mode": "autonomous",
   "provider": "claude",
-  "current_task": "implement-auth",
-  "claude_session_id": "1c92381f-8899-58e5-b77f-d8f822f158fb"
+  "current_task": "implement-auth"
 }
 ```
 
-`claude_session_id` (v7.34.1) is the deterministic per-run UUID stamped at run-start, a stable identifier for the run (correlation-only). With `LOKI_SESSION_STAMP=1`, Loki derives per-iteration UUIDs from it and passes them to Claude as `--session-id`, so the iteration JSONLs under `~/.claude/projects/` are predictably named and correlate back to this run id. Empty string when the run predates the field or uses a non-Claude provider.
-
-**`loki status --json` Phase 1 block (v7.5.5+):**
-
-The `loki status --json` CLI emits a `phase1` block summarizing Phase 1
-RARV-C closure artifacts. It is present even when the session is
-inactive (with zeroed counts).
-
-```json
-{
-  "phase1": {
-    "findings_iters": 3,
-    "learnings_count": 12,
-    "escalations_count": 1,
-    "pause_signal": false,
-    "gate_failure_counts": {"code_review": 2}
-  }
-}
-```
-
-| Field | Description |
-|-------|-------------|
-| `findings_iters` | Count of `findings-*.json` files in `.loki/state/` |
-| `learnings_count` | Entries in `.loki/state/relevant-learnings.json` |
-| `escalations_count` | `.md` files in `.loki/escalations/` |
-| `pause_signal` | `true` if `.loki/PAUSE` exists |
-| `gate_failure_counts` | Per-gate failure counters from `.loki/quality/gate-failure-count.json` |
+There is no `claude_session_id` field: it came from `.loki/state/claude-session.json`, and nothing writes that file now.
 
 **Status Values:**
 | Status | Description |
@@ -518,89 +488,7 @@ curl -X POST http://localhost:57374/api/checkpoints \
 
 ### Completion Council Endpoints
 
-#### `GET /api/council/state`
-Get current Completion Council state including whether the council is enabled, total votes cast, and recent verdicts.
-
-**Response:**
-```json
-{
-  "enabled": true,
-  "total_votes": 6,
-  "verdicts": [
-    {
-      "iteration": 10,
-      "result": "continue",
-      "votes_complete": 1,
-      "votes_continue": 2,
-      "timestamp": "2026-02-02T12:00:00Z"
-    }
-  ]
-}
-```
-
-#### `GET /api/council/verdicts`
-Get council vote history (decision log).
-
-**Query Parameters:**
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `limit` | number | 20 | Maximum verdicts to return |
-
-**Response:**
-```json
-{
-  "verdicts": [],
-  "details": [
-    {
-      "iteration": "10",
-      "evidence_preview": "...",
-      "members": [{"member": "member-1", "content": "..."}],
-      "contrarian": "..."
-    }
-  ]
-}
-```
-
-#### `GET /api/council/convergence`
-Get convergence tracking data for visualization. Tracks git diff hashes between iterations to detect stagnation.
-
-**Response:**
-```json
-{
-  "dataPoints": [
-    {
-      "timestamp": "2026-02-02T12:00:00",
-      "iteration": 5,
-      "files_changed": 3,
-      "no_change_streak": 0,
-      "done_signals": 1
-    }
-  ]
-}
-```
-
-#### `GET /api/council/report`
-Get the final council completion report (markdown format).
-
-**Response:**
-```json
-{
-  "report": "# Completion Council Report\n\n## Summary\n..."
-}
-```
-
-Returns `{"report": null}` if no report has been generated yet.
-
-#### `POST /api/council/force-review`
-Force an immediate council review by writing a signal file. The council will evaluate completion criteria on the next iteration.
-
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Council review requested"
-}
-```
+The completion council belonged to the removed legacy loop, and nothing writes `.loki/council/` any more. `GET /api/council/state`, `/verdicts`, `/convergence`, `/report`, `/transcripts` and `POST /api/council/force-review` answer `410 Gone`; the `/v1/council/*` routes were removed. A Loki 10 run reviews its own change before it seals.
 
 ---
 
@@ -712,10 +600,10 @@ List all API tokens.
 Revoke or delete a token.
 
 #### `GET /api/enterprise/audit`
-Query audit logs (requires `LOKI_ENTERPRISE_AUDIT=true`).
+Legacy path. The Control Plane's legacy route table maps it to `GET /v1/audit`, which returns the Hub's `actions` table (actions taken through the Control Plane); call `/v1/audit` directly. It is not the removed dashboard audit log, and `LOKI_ENTERPRISE_AUDIT` no longer exists. See [[Audit Logging]].
 
 #### `GET /api/enterprise/audit/summary`
-Get audit activity summary.
+Legacy path mapped to `GET /v1/audit/summary`: counts of run removals by action and actor over `days`.
 
 ---
 
@@ -726,44 +614,22 @@ Prometheus/OpenMetrics compatible metrics endpoint. Returns plain text in OpenMe
 
 **Response (text/plain):**
 ```
-# HELP loki_session_status Current session status (0=stopped, 1=running, 2=paused)
-# TYPE loki_session_status gauge
-loki_session_status 1
+# HELP loki_run_active 1 while the newest run in this repository is running, else 0
+# TYPE loki_run_active gauge
+loki_run_active 1
 
-# HELP loki_iteration_current Current iteration number
-# TYPE loki_iteration_current gauge
-loki_iteration_current 12
+# HELP loki_runs_total Runs with a sealed receipt (.loki/runs/<id>/receipt.json)
+# TYPE loki_runs_total gauge
+loki_runs_total 12
 
-# HELP loki_iteration_max Maximum configured iterations
-# TYPE loki_iteration_max gauge
-loki_iteration_max 1000
+# HELP loki_runs_by_verdict Sealed receipts by verdict
+# TYPE loki_runs_by_verdict gauge
+loki_runs_by_verdict{verdict="partial"} 3
+loki_runs_by_verdict{verdict="verified"} 9
 
-# HELP loki_tasks_total Number of tasks by status
-# TYPE loki_tasks_total gauge
-loki_tasks_total{status="pending"} 3
-loki_tasks_total{status="in_progress"} 1
-loki_tasks_total{status="completed"} 8
-loki_tasks_total{status="failed"} 0
-
-# HELP loki_agents_active Number of currently active agents
-# TYPE loki_agents_active gauge
-loki_agents_active 2
-
-# HELP loki_agents_total Total number of agents registered
-# TYPE loki_agents_total gauge
-loki_agents_total 5
-
-# HELP loki_cost_usd Estimated total cost in USD
+# HELP loki_cost_usd Estimated total cost in USD from the per-session efficiency records
 # TYPE loki_cost_usd gauge
 loki_cost_usd 1.234567
-
-# HELP loki_events_total Total number of events recorded
-# TYPE loki_events_total counter
-loki_events_total 142
-
-# HELP loki_uptime_seconds Seconds since session started
-# TYPE loki_uptime_seconds gauge
-loki_uptime_seconds 3601.5
 ```
 
 **Usage with Prometheus:**
@@ -976,29 +842,6 @@ Get information about enabled authentication methods.
 
 ---
 
-## CORS
-
-CORS is restricted to localhost by default for security:
-```
-Access-Control-Allow-Origin: http://localhost:57374, http://127.0.0.1:57374
-Access-Control-Allow-Methods: *
-Access-Control-Allow-Headers: *
-```
-
-To allow additional origins, use the `LOKI_DASHBOARD_CORS` environment variable:
-
-```bash
-# Allow specific origins (comma-separated)
-export LOKI_DASHBOARD_CORS="http://localhost:57374,https://dashboard.example.com"
-```
-
-| Environment Variable | Default | Description |
-|---------------------|---------|-------------|
-| `LOKI_DASHBOARD_CORS` | `http://localhost:57374,http://127.0.0.1:57374` | Comma-separated list of allowed CORS origins |
-| `LOKI_DASHBOARD_HOST` | `127.0.0.1` | Server bind address (localhost-only by default) |
-
----
-
 ## Error Responses
 
 FastAPI returns errors in this format:
@@ -1050,9 +893,6 @@ curl http://localhost:57374/api/tasks
 
 # Get memory summary
 curl http://localhost:57374/api/memory/summary
-
-# Council state
-curl http://localhost:57374/api/council/state
 
 # Get cost data
 curl http://localhost:57374/api/cost

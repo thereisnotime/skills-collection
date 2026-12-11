@@ -1,16 +1,14 @@
-// loki-ts/src/commands/trust.ts -- R4 `loki trust` subcommand.
+// loki-ts/src/commands/trust.ts -- `loki trust` subcommand.
 //
-// Visible trust trajectory: shows whether the agent is EARNING autonomy on THIS
-// repo over time (council pass-rate, gate pass-rate, iterations-to-completion,
-// human interventions), each trending up/down/flat. Derived read-only from the
-// per-run proof-of-run history under .loki/proofs/. No new instrumentation.
-//
-// `loki kpis` stays a single-run snapshot; `loki trust` is the across-runs
-// trajectory. They are complementary, not duplicates.
+// Shows whether the agent is EARNING autonomy on THIS repo over time, read
+// from the signed receipts Loki 10 seals at .loki/runs/<run id>/receipt.json:
+// run labels over time (all and recent), the VERIFIED rate and check pass rate
+// trend, checks passed, and recorded cost. Read-only; no new instrumentation.
 //
 // Usage:
 //   loki trust            -- pretty-print the trajectory
 //   loki trust --json     -- machine-readable JSON
+//   loki trust --check    -- earned-merge decision per stdin path (merge gate)
 //   loki trust --help     -- usage
 //
 // Exit codes: 0 on success (including insufficient/empty history), 1 only on a
@@ -41,10 +39,12 @@ function currentAutonomy(lokiDir: string): AutonomyLevel | null {
   }
 }
 
-// README badge for the newest proof whose honesty.headline is recognized (same
-// renderer as `loki proof badge`, so green is VERIFIED only). Null when none.
+// README badge for the newest sealed receipt (.loki/runs/<id>/receipt.json
+// verdict; same renderer as `loki proof badge`, so green is VERIFIED only).
+// Run ids start with their UTC start time, so the reverse sort is newest first.
+// Null when no receipt carries a verdict the renderer recognizes.
 function lastSealedBadge(lokiDir: string): string | null {
-  const dir = join(lokiDir, "proofs");
+  const dir = join(lokiDir, "runs");
   let ids: string[] = [];
   try {
     ids = readdirSync(dir, { withFileTypes: true })
@@ -57,11 +57,8 @@ function lastSealedBadge(lokiDir: string): string | null {
   }
   for (const id of ids) {
     try {
-      const d = JSON.parse(readFileSync(join(dir, id, "proof.json"), "utf8")) as {
-        honesty?: { headline?: unknown };
-      };
-      const h = d.honesty?.headline;
-      const md = renderProofBadge(typeof h === "string" ? h : null);
+      const v = (JSON.parse(readFileSync(join(dir, id, "receipt.json"), "utf8")) as { verdict?: unknown }).verdict;
+      const md = renderProofBadge(typeof v === "string" ? v : null);
       if (md) return md;
     } catch {
       continue;
@@ -111,13 +108,16 @@ function revertCounts(repoDir: string): Map<string, number> | null {
   return counts;
 }
 
-// Per-path Seal record: each proof.json lists the paths it changed in
-// files_changed.files[].path (the list the generator already records); the verdict is honesty.headline (else verdict). Reverts come
-// from git history. Read-only; paths no receipt names are not listed.
+// Per-path Seal record, from the receipts Loki 10 seals at .loki/runs/<run id>/receipt.json. A receipt does not list the
+// paths it changed; they are derived with git from its own base_sha and head_sha (`git diff --name-only`), so nothing new
+// is written. A receipt whose commits git cannot resolve here (another clone, a garbage-collected branch) adds nothing:
+// unknown history never counts toward an earned merge. The verdict is the receipt's verdict field; reverts come from git
+// history. Read-only; paths no receipt touched are not listed.
+const SHA = /^[0-9a-f]{40}$/;
 export function computePathSeals(lokiDir: string, repoDir: string = dirname(lokiDir)): PathSeal[] {
   const byPath = new Map<string, PathSeal>();
   const reverts = revertCounts(repoDir);
-  const dir = join(lokiDir, "proofs");
+  const dir = join(lokiDir, "runs");
   let ids: string[] = [];
   try {
     ids = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
@@ -125,19 +125,22 @@ export function computePathSeals(lokiDir: string, repoDir: string = dirname(loki
     return [];
   }
   for (const id of ids) {
-    let d: { files_changed?: { files?: unknown }; honesty?: { headline?: unknown }; verdict?: unknown };
+    let d: { verdict?: unknown; base_sha?: unknown; head_sha?: unknown };
     try {
-      d = JSON.parse(readFileSync(join(dir, id, "proof.json"), "utf8"));
+      d = JSON.parse(readFileSync(join(dir, id, "receipt.json"), "utf8"));
     } catch {
       continue;
     }
-    const files = d.files_changed?.files;
-    if (!Array.isArray(files)) continue;
-    const h = d.honesty?.headline ?? d.verdict;
-    const ok = typeof h === "string" && h.trim().toUpperCase() === "VERIFIED";
-    for (const f of files) {
-      const p = (f as { path?: unknown } | null)?.path;
-      if (typeof p !== "string" || p === "") continue;
+    const base = typeof d.base_sha === "string" ? d.base_sha.trim() : "", head = typeof d.head_sha === "string" ? d.head_sha.trim() : "";
+    if (!SHA.test(base) || !SHA.test(head) || base === head) continue;
+    let names: string;
+    try {
+      names = safeGit(repoDir, ["diff", "-z", "--name-only", "--no-renames", base, head, "--"]);
+    } catch {
+      continue;
+    }
+    const ok = typeof d.verdict === "string" && d.verdict.trim().toUpperCase() === "VERIFIED";
+    for (const p of new Set(names.split("\0").filter((l) => l.length > 0 && !l.startsWith(".loki/")))) {
       const e = byPath.get(p) ?? { path: p, verified: 0, other: 0, reverts: reverts === null ? null : (reverts.get(p) ?? 0) };
       if (ok) e.verified++;
       else e.other++;
@@ -255,10 +258,6 @@ function protectedReason(path: string, policy: EarnedPolicy): string | null {
   return null;
 }
 
-export function isProtectedPath(path: string, policy: EarnedPolicy): boolean {
-  return protectedReason(path, policy) !== null;
-}
-
 // Order is the gate's order: protected, no record, reverts, then the floor.
 export function earnedMergeDecision(path: string, seal: PathSeal | undefined, policy: EarnedPolicy): EarnedDecision {
   const refuse = (code: EarnedCode, reason: string, needed: number): EarnedDecision => ({ path, eligible: false, code, reason, needed });
@@ -305,7 +304,7 @@ function formatChecks(paths: string[], seals: PathSeal[], policy: EarnedPolicy):
     .join("");
 }
 
-const HELP = `loki trust -- visible trust trajectory (R4)
+const HELP = `loki trust -- trust trajectory from your run receipts
 
 Usage:
   loki trust             Pretty-print the per-project trust trajectory
@@ -314,27 +313,27 @@ Usage:
                          earned-merge decision for each (used by the merge gate)
   loki trust --help      Show this help
 
-Shows whether the agent is earning autonomy on THIS repo over time:
-  - Council pass rate        (higher is better)
-  - Gate pass rate           (higher is better)
-  - Iterations to completion (lower is better)
-  - Human interventions      (lower is better, when recorded)
+Reads the signed receipt each Loki 10 run seals at
+.loki/runs/<run id>/receipt.json (runs that stopped before seal have none and
+are not counted) and shows:
+  - Labels (VERIFIED, PARTIAL, ALREADY_SATISFIED, SPEC_CONFLICT, FAILED) over
+    all receipts and over the last 10
+  - VERIFIED rate and check pass rate, earlier half against later half
+  - Checks passed, failed and not run; recorded cost and cost per VERIFIED run
+    (n/a when any cost is unmeasured)
 
-It also prints a "Per-path Seal record" (VERIFIED receipts and git reverts
-per changed path; proof.json files_changed) with each path's progress toward
-the earned-merge policy (LOKI_EARNED_MERGE_MIN_VERIFIED, default 20, and zero
-reverts) and why a path is refused (protected, reverted, reverts unknown), and an "Outcome effort" block: accepted outcomes, misleading
-completion rate (false VERIFIED over VERIFIED claims), cost per accepted
-(n/a when any cost is unmeasured), interventions by type, and minutes per
-accepted (waited, upper bound; active minutes are not measured). Definitions:
-docs/EVALUATING.md "Outcome analytics".
-
-Derived read-only from proof-of-run history in .loki/proofs/. With fewer
-than 2 recorded runs it reports "not enough history yet" rather than a
+With fewer than 2 receipts it reports "not enough history yet" rather than a
 fabricated trend. Also prints advisory earned-autonomy advice (eligible for the
-next level after 10+ runs with recorded verdicts, zero false VERIFIED and no
-regressing axis); it never writes the policy file. Complements 'loki kpis' (single-run snapshot). Also prints a copyable README badge
-snippet for the last sealed run (or the next step when there is none).
+next level after 10+ VERIFIED receipts, no receipt with another verdict and no
+regressing trend); it never writes the policy file. Prints a copyable README
+badge for the newest sealed run (or the next step when there is none).
+
+The "Per-path Seal record" block and --check count, per changed path, the
+receipts whose run changed it (git diff of the receipt's base and head
+commits; a receipt whose commits are not in this clone counts for nothing),
+and apply the earned-merge policy. It counts VERIFIED receipts for the path; it
+does not check that the run's pull request was merged. The policy:
+LOKI_EARNED_MERGE_MIN_VERIFIED (default 20) and zero reverts.
 `;
 
 /** `extra` (D3, only with LOKI_OUTCOMES_SOURCE=control, through runTrustControl): a key added to the --json object and a block appended after the

@@ -58,29 +58,27 @@ Written for a Kubernetes Job, an ECS task, or a systemd unit that has to decide
 whether retrying is worth anything. The distinction it draws is **will running
 this again produce a different result**.
 
+With `LOKI_DURABLE_STATE=1` a run that ends FAILED, PARTIAL, BUDGET_STOP,
+BLOCKED (spec conflict) or STALLED exits **20** instead of 1, 6, 3, 4 or 5
+(`exitCodeOf`, `loki-ts/src/engine10/output.ts`); VERIFIED and
+ALREADY_SATISFIED still exit 0, and a signal cancel (130, or 143 for SIGTERM)
+keeps its code.
+
 | Code | Meaning | Should the platform retry? |
 |---|---|---|
-| 0 | Completed, or a human stopped it (council approved, completion promise, force-stop, paused, interrupted, stopped) | No. It is done, or a person is driving. |
-| 20 | Deterministic terminal failure (failed a gate, max iterations, max retries, **budget exceeded**, **wall-clock cap reached**, policy blocked, contradictory spec) | **No.** The same inputs fail the same way; a retry only spends money to arrive here again. |
-| any other nonzero | Crash (SIGKILL, eviction, node loss) | Yes. The restarted run resumes from the durable volume. |
+| 0 | VERIFIED or ALREADY_SATISFIED | No. It is done. |
+| 20 | FAILED, PARTIAL, BUDGET_STOP, BLOCKED or STALLED | **No.** The same inputs end the same way; a retry only spends money to arrive here again. |
+| 130, 143 | Cancelled by a signal | Your call: a person or the platform stopped it. |
+| any other nonzero | Crash (SIGKILL, eviction, node loss) | Yes. |
 
-`budget_exceeded` sits with the failures deliberately. It used to exit 0 on the
-reasoning that a human would raise the cap and resume, which is true at a
-terminal and false inside a Job: there is no human, so a build stopped mid-work
-by the cost breaker was reported as a success. Exit 0 must mean the work is
-finished or a person chose to stop it.
+A cap reached (BUDGET_STOP) sits with the failures deliberately: inside a Job
+there is no human to raise the cap, so a build stopped mid-work must not read
+as a success. Exit 0 means VERIFIED or ALREADY_SATISFIED. Without the variable
+the ladder above is unchanged.
 
 Helm wires this up for you: `worker.exitCodes.terminalFailure` (default 20)
 feeds the Job's `podFailurePolicy`, so a deterministic failure fails the Job
 immediately instead of burning `backoffLimit`. Requires Kubernetes 1.31+.
-
-The bash runner implements this contract.
-
-The default engine honors the same opt-in: with `LOKI_DURABLE_STATE=1` a run that
-ends FAILED, PARTIAL, BUDGET_STOP, BLOCKED (spec conflict) or STALLED exits 20
-instead of 1, 3, 4, 5 or 6, and a success still exits 0. A signal cancel (130, or 143
-for SIGTERM) stays nonzero and retryable. Without the variable the ladder above is
-unchanged.
 
 ## `loki quick`
 
@@ -92,9 +90,9 @@ unchanged.
 | 64 | Usage error: no task description, or an unknown leading `--option` (from 11.5.0; before that it was taken as task text and started a paid run) |
 | other nonzero | The run itself failed; this code is passed through unchanged (a 6 means PARTIAL, see the `loki start` run outcomes table) |
 
-`loki quick` has no `--json` flag; its structured result is `loki why --json`, schema: `schemas/why-result.schema.json` (`state.lastExitCode` carries the ladder above).
+`loki quick` has no `--json` flag; its structured result is `loki status --json`.
 
-Code 3 only ever raises an exit of 0, in quiet and `LOKI_VERBOSE=1` modes alike;
+Code 3 only ever raises an exit of 0, in quiet and `--verbose` modes alike;
 it never lowers another nonzero code. Edited assertion lines are disclosed in
 the receipt (`tests_integrity:assertions_edited`) and keep exit 0. A NOT VERIFIED
 headline caused by unproven gates alone also keeps exit 0. The signal is the
@@ -125,33 +123,14 @@ not rank above UNCHECKED.
 | Engine | UNSIGNED without the flag | With `--allow-unsigned` or `LOKI_VERIFY_ALLOW_UNSIGNED=1` |
 |---|---|---|
 | Engine10 (`loki-ts`, `verify_cmd.ts`) | exit 3, `attestation: UNSIGNED, integrity not attested; refusing (pass --allow-unsigned to accept)` | exit 0, `attestation: UNSIGNED (accepted by --allow-unsigned; integrity not attested)` |
-| Legacy shell (`autonomy/verify.sh`) | BLOCKED (non-zero) | the receipt line passes with the same accepted line |
 
-### UNCHECKED attestations and a missing run-id pointer on legacy (D76)
+### Receipts on the shell verifier
 
-Legacy `loki verify` (`autonomy/verify.sh`) no longer passes a receipt whose
-attestation it cannot evaluate. A well-formed token whose kid matches no local key
-(and no `LOKI_RECEIPT_RETIRED_PUBKEYS` entry) prints `attestation: UNCHECKED`,
-exits 2 (BLOCKED) and the `VERDICT:` line is not VERIFIED, matching engine10.
-Anyone can mint a token with a foreign kid, so exit 0 was a downgrade path. The
-output names the honest cross-machine path: `loki verify --pubkey FILE <run-id>`
-checks a Loki 10 run receipt against the signer's public key, but it does not read
-a legacy `.loki/proofs/<id>/proof.json`; for a legacy receipt signed elsewhere, add
-the signer's public key (PEM) to `LOKI_RECEIPT_RETIRED_PUBKEYS`. A token signed by
-the local key still verifies with exit 0.
-
-Run standalone (`bash autonomy/verify.sh`, outside the `loki` CLI), the script
-has no attestation verdict helper, so every receipt prints
-`attestation: UNCHECKED (run via loki verify)` and the receipt check fails. This
-holds even with `--allow-unsigned`, which accepts only a receipt the CLI has
-classified as UNSIGNED. Run `loki verify` to evaluate the attestation.
-
-A missing `.loki/state/last-proof-id.txt` no longer skips the receipt check. If
-proofs exist under `.loki/proofs` the run is `receipt: NOT VERIFIED` (exit 2); a
-pointer naming a missing proof is the same. A tree that never recorded a proof
-prints `receipt: NONE (no proof was recorded in this tree; no receipt was checked)`
-and is not failed for it, because there is nothing to verify; that line is not a
-receipt pass.
+Legacy `loki verify` (`autonomy/verify.sh`: `--fast`, `--pr`, `--json` and the
+other flags) checks the diff in front of it, not a run's receipt, and its banner
+says `receipt: not checked by this verifier (a run's receipt is checked by: loki
+verify <run id>)`. A Loki 10 run receipt is checked by `loki verify <run-id>`
+(`--pubkey FILE` checks it against the signer's public key).
 
 Engine10 `loki verify [run-id]` exits: 0 verified, 1 tampered, 2 unchecked,
 3 unsigned (refused), 4 run outcome not verified (a sealed receipt of a FAILED or
@@ -188,7 +167,7 @@ that used to return a misleading code now return the table's value:
 |---|---|---|---|
 | Empty diff (a repo with no changes vs base) | `loki verify` | 3 | Nothing to check is a verifier error, never a pass. VERDICT line still reads CONCERNS. |
 | Not a git directory | `loki verify` | 2 | Could not check. VERDICT line still reads CONCERNS. |
-| Unknown option or unexpected argument | `loki verify --no-such-flag` | 64 | Usage error, as in `proof verify`. |
+| Unknown option or unexpected argument | `loki verify --no-such-flag` | 64 | Usage error, as in `receipt verify`. |
 
 A real finding keeps precedence: an empty diff that also carries a below-threshold
 finding (for example spec drift) still exits 1, and a blocking finding still exits 2.
@@ -204,120 +183,28 @@ CI gates that tested `[ $rc -eq 1 ]` for these inputs must move to `[ $rc -ne 0 
 | 3 | INCONCLUSIVE: nothing was scanned (0 files) |
 | 64 | Unknown option (`--path DIR` and `--help` are supported; `--help` exits 0) |
 
-## `loki proof verify <id>`
+## `loki receipt verify <run-id>`
 
-Re-checks one Evidence Receipt against the repo (tamper and drift). The same
-codes on the Bun route and the bash route (`LOKI_LEGACY_BASH=1`).
-
-| Code | Meaning |
-|---|---|
-| 0 | Clean: the integrity hash matches and the recorded diff still matches the repo (and, with `--jwks`, the attestation is VERIFIED) |
-| 1 | Tampered, or genuinely drifted (the working tree really changed since the recorded base); or, with `--jwks`, the attestation FAILED, or is ABSENT (the receipt is unsigned while a key set was supplied) |
-| 2 | Could not check: the receipt is present but unusable (malformed JSON), the verifier itself is missing, drift could not be re-derived (verified outside a git tree, or the recorded base ref no longer resolves, with every other check passing) rather than genuinely found, or, with `--jwks`, the attestation is NOT CHECKED (key set unreadable, empty, or a verifier dependency missing) |
-| 64 | Usage error: no proof id, more than one proof id, an unknown option (a mistyped `--jwk` must never skip the check), `--jwks` with no value or an empty one, or `-h`/`--help` (verify never exits 0 without a verdict; full help is `loki proof help`). `--` ends options, so `loki proof verify -- <id>` checks an id that begins with `-` |
-| 66 | Input missing: no `.loki/proofs/<id>/proof.json` for that id |
-
-64 and 66 are not verdicts. They say the question was never asked, so neither
-one is a pass, and neither one accuses the receipt the way 1 does. Before this
-contract a missing id exited 2 and an unknown id exited 1, which made a typo
-look like "could not check" and a wrong id look like a tampered receipt. An
-empty `--jwks` value used to skip the attestation check and exit 0.
-
-`proof verify` ranks 1 above 2: when the receipt fails one check and another
-could not run (a drift finding plus an unreadable `--jwks` key set, say), it
-exits 1, because a definite failure of this one receipt is never softened into
-"could not check". `proof chain` ranks 2 above 1 on
-purpose: it rolls up many stages, and an operator who fixes the named FAILED
-stage and re-runs would see green while still blind on the stage that never
-ran (`tools/verify-chain.py`, rule 4).
-
-## `loki start --remote` receipt check (not a verify command)
-
-This is a documented DIVERGENCE from `proof verify`, not a bug. `loki start
---remote <url>` submits a build to a deployed cluster (`loki_remote_submit`,
-`autonomy/loki`), and after the job finishes it fetches the Evidence Receipt
-and runs an internal check (`loki_remote_verify_receipt`) that prints one of
-several verdict words also used elsewhere in `loki proof`: VERIFIED, UNSIGNED,
-NOT CHECKED, TAMPERED, plus its own NOT VERIFIED when the verifier itself is
-unavailable (a fifth, distinct string -- see the last row below). Despite the
-shared vocabulary, this is not the `proof verify` contract and does not return
-its codes.
-
-`loki_remote_verify_receipt` is an internal helper, never a standalone
-command. Its return value feeds `_receipt_rc` inside `loki_remote_submit` via
-`loki_remote_fetch_receipt` (`autonomy/loki`), whose own last statement is the
-verify call with no `||` to reset the status -- so the helper's return code
-propagates out unchanged. `loki_remote_submit` then checks `_receipt_rc`
-BEFORE ever looking at job status:
-
-| Receipt verdict | Helper return | Process exit |
-|---|---|---|
-| VERIFIED (gpg or attestation) | 0 | Governed by the job status below |
-| UNSIGNED | 0 | Governed by the job status below |
-| NOT CHECKED -- gpg unavailable on this machine, or an attestation present but unreachable/uncheckable (JWKS unreachable, crypto missing) | 0 | Governed by the job status below |
-| NOT CHECKED -- signed, but the signing key is not in the verifier's keyring (gpg `nopubkey`), and no valid attestation covers it | 1 | 1, unconditionally |
-| NOT VERIFIED -- the local verifier itself is unavailable (no python3, or `lib/proof-verify.py` missing) | 0 | Governed by the job status below |
-| TAMPERED (bad hash, bad gpg signature, bad attestation) | 1 | 1, unconditionally |
-
-The exit code `loki start --remote` actually returns is gated on the job's own
-terminal status (`passed` / `failed` / `unknown`) in most cases, but there are
-TWO deliberate overrides that fail the whole submit regardless of job status,
-not one:
-
-- **TAMPERED** (bad hash, bad gpg signature, bad attestation): an accusation
-  that the receipt itself was altered.
-- **NOT CHECKED / nopubkey** (signed, but the verifying machine does not hold
-  the signing public key, and no attestation proves it another way): per the
-  code's own comment at this branch (`autonomy/loki:1081-1084`), this is
-  "Non-zero: a caller who asked for a signed receipt did not get proof, and in
-  CI that must not pass silently." It is explicitly NOT an accusation of
-  tampering -- the message says plainly that nothing is wrong with the
-  contents -- but it still fails the submit, because a signed remote build
-  whose signature could never be checked is exactly the case this override
-  exists to catch. Concretely: a build can be genuinely signed, actually pass,
-  and still make `loki start --remote` exit 1, if the verifying machine simply
-  never imported the publisher's key and no JWKS attestation is available to
-  cover the gap.
-
-Every other outcome -- VERIFIED by either gpg or attestation, UNSIGNED, the
-gpg-unavailable/attestation-uncheckable NOT CHECKED case, and the
-verifier-unavailable NOT VERIFIED case -- returns 0 from the helper and
-defers entirely to job status, because none of those contradicts the job's
-reported outcome.
-
-This is why remote NOT CHECKED can exit 0 in some branches and 1 in others,
-while `loki proof verify`'s NOT CHECKED always exits 2: they answer different
-questions. `proof verify` IS the verdict -- its only output is "was this
-receipt proven", so an unproven result can never exit 0. The remote helper's
-verdict is a secondary integrity check bolted onto a job-status command whose
-primary question is "did the build pass"; most unprovable outcomes do not
-change that answer, but the nopubkey case is carved out by the code itself as
-a hard failure, and TAMPERED always is. (`_deploy_receipt_verdict`'s own
-header comment, elsewhere in `autonomy/loki`, makes the same point about this
-helper for the UNSIGNED case specifically -- "that function returns 0 for
-UNSIGNED, which is right for its caller (submit) and wrong here (integrity is
-not provenance)" -- it does not speak to NOT CHECKED, whose nopubkey behavior
-is documented at its own branch as cited above.)
-
-To get the `proof verify` exit-code contract (0/1/2/64/66) against a receipt
-fetched from a remote build, run `loki proof verify <job-id>` afterward
-against the written `.loki/proofs/<job-id>/proof.json` -- that is a genuine
-verify call and returns the codes documented above, not the ones in this
-section.
-
-## `loki proof chain [workspace]`
-
-Runs the whole verification chain (`tools/verify-chain.py`) and passes its exit
-code through unchanged.
+`loki receipt verify <run-id>` (also `loki proof verify`) is `loki verify
+<run-id>`: it checks `.loki/runs/<run-id>/receipt.json` and passes on `loki
+verify`'s options (`--pubkey`, `--explain`, `--json`, `--max-age`,
+`--allow-unsigned`) and its codes.
 
 | Code | Meaning |
 |---|---|
-| 0 | Every stage was checked and passed |
-| 1 | A stage FAILED |
-| 2 | A stage could not be evaluated (UNAVAILABLE outranks FAILED) |
-| 3 | Nothing to check anywhere: zero receipts is not a pass |
-| 64 | Usage error: an unknown flag, or `-h`/`--help` (a verifier never exits 0 without a verdict; full help is `loki proof help`) |
-| 66 | The workspace does not exist |
+| 0 | VERIFIED: the signature, the event log and the run's own verdict all check out |
+| 1 | TAMPERED: the receipt, its event log or a sealed file changed after the seal |
+| 2 | Could not check (UNCHECKED: for example a key that cannot be found, or a receipt older than `--max-age`) |
+| 3 | UNSIGNED, refused (pass `--allow-unsigned` to accept an intact unsigned receipt) |
+| 4 | The receipt is intact but the run did not verify (its outcome was not VERIFIED or ALREADY_SATISFIED) |
+| 64 | Usage error: no run id, more than one, `-h`/`--help`, or `--jwks`/`--human` (options of the old proof pages, refused rather than ignored). Nothing was checked |
+| 66 | No receipt for that id. An old proof id gets one line saying receipts are named by run id and how to list them |
+
+64 and 66 are not verdicts: they say the question was never asked, so neither
+is a pass, and neither accuses the receipt the way 1 does.
+
+`loki receipt chain` and `loki receipt passport` were removed with the
+legacy proof pages; each prints one line and exits 2.
 
 ## `loki ci`
 
@@ -441,13 +328,13 @@ loki route quick <args> --json
 loki --explain-route <flag-first args>
 ```
 
-The JSON carries `engine`, `adapter`, `provider`, `model`, `input_type`, `input`, `reason` and `capability_differences`. `capability_differences` is an empty list only for the full Claude Code path on the Loki 10 engine. Any compatibility route (the legacy bash loop, or a provider other than Claude) lists at least one difference.
+The JSON carries `engine`, `adapter`, `provider`, `model`, `input_type`, `input`, `reason` and `capability_differences`. `capability_differences` is an empty list only for the full Claude Code path on the Loki 10 engine. A provider other than Claude lists at least one difference.
 
 ### Rules
 
 - Argument order never changes the route: flags first or last, `--prd FILE` or a positional file, `--provider X` or `LOKI_PROVIDER=X`, `--engine X` or `LOKI_ENGINE=X` all resolve identically (the flag wins over the env var).
 - Default engine is `engine10` for a PRD file (`.md`, `.json`, `.yaml`), an issue reference (`owner/repo#N` or an issue URL), a multi-word task and a one-word brief.
-- The legacy engine runs only on `--engine legacy` or `LOKI_ENGINE=legacy`, or for a PRD larger than 100000 bytes (engine10 carries the task in single strings, capped at 128 KiB on Linux). Under `LOKI_SDK_MODE=full`, `LOKI_SDK=full` or `LOKI_SDK_LOOP=1` with the claude provider, each of these exits 2 with one line instead: the bash loop has no SDK path. A flag engine10 does not support, a provider with no engine10 invoker, and a machine with no working bun each exit 2 with the fix. Inside a repository, `loki start` or `loki quick` with no task exits 64 with the `loki "<goal>"` usage (after offering to resume an interrupted run); outside one, a bare `loki start` shows the offline sample receipt and exits 0.
+- There is one engine. `--engine legacy` and `LOKI_ENGINE=legacy` exit 2 with one line saying what to do instead: the legacy engine was removed. A PRD of any size runs engine10: one larger than 100000 bytes is passed as its file (`--prd PATH`), because Linux caps one argument or environment string at 128 KiB, and the sessions read the file with their own tools. A flag engine10 does not support, a provider with no engine10 invoker, and a machine with no working bun each exit 2 with the fix. Inside a repository, `loki start` or `loki quick` with no task exits 64 with the `loki "<goal>"` usage (after offering to resume an interrupted run); outside one, a bare `loki start` shows the offline sample receipt and exits 0.
 - `--engine engine10` with an unsupported flag is refused (exit 2) instead of rerouted.
 - A removed provider (`codex`, `cline`, `aider`, `gemini`), from `--provider` or `LOKI_PROVIDER`, exits 2 before any routing, for every command, with one line:
 
@@ -455,7 +342,7 @@ The JSON carries `engine`, `adapter`, `provider`, `model`, `input_type`, `input`
   loki: provider 'codex' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK) and opencode (any model, including OpenRouter via OPENROUTER_API_KEY). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
   ```
 - A missing PRD file path is a usage error (exit 2).
-- Adapter is `<engine>:<provider>`, with the legacy engine written `legacy-bash:<provider>`.
+- Adapter is `<engine>:<provider>`.
 - Claude Code is the primary provider. The `loki chat` surface does not use this router; it is a separate interactive entry point.
 
 ### Invocation table
@@ -481,10 +368,7 @@ The table below is rendered from live `loki route --json` output.
 | `start https://github.com/owner/repo/issues/5` | engine10 | engine10:claude | none | default: issue input runs on engine10 regardless of flag order |
 | `start hello` | engine10 | engine10:claude | none | default: brief input runs on engine10 regardless of flag order |
 | `start p.md --provider opencode` | engine10 | engine10:opencode | 1 listed | default: prd input runs on engine10 regardless of flag order |
-| `start p.md --engine legacy` | legacy | legacy-bash:claude | 1 listed | explicit: --engine legacy or LOKI_ENGINE=legacy |
-| `start --engine legacy p.md` | legacy | legacy-bash:claude | 1 listed | explicit: --engine legacy or LOKI_ENGINE=legacy |
-| `LOKI_ENGINE=legacy start p.md` | legacy | legacy-bash:claude | 1 listed | explicit: --engine legacy or LOKI_ENGINE=legacy |
 | `start p.md --engine engine10` | engine10 | engine10:claude | none | explicit: --engine engine10 |
 | `LOKI_ENGINE=engine10 start p.md` | engine10 | engine10:claude | none | explicit: --engine engine10 |
-| `start big.md` | legacy | legacy-bash:claude | 1 listed | PRD is larger than 100000 bytes (engine10 carries the task in single strings, capped at 128 KiB on Linux) |
+| `start big.md` (over 100000 bytes, passed as its file) | engine10 | engine10:claude | none | default: prd input runs on engine10 regardless of flag order |
 <!-- route-table:end -->

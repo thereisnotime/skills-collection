@@ -30,13 +30,13 @@ Loki Mode includes an enterprise layer (since v5.51.0) for organizations that ne
 
 ### Observability (OTEL)
 
-OpenTelemetry instrumentation with zero-dependency OTLP/HTTP+JSON export. Provides distributed traces across the RARV cycle, quality gates, agent lifecycle, and completion council. Metrics include task duration histograms, quality gate counters, active agent gauges, and token consumption tracking.
+OpenTelemetry traces over OTLP/HTTP, sent by the OTEL bridge (`src/observability/otel-bridge.js`), a process you start by hand beside your runs. With `LOKI_OTEL_GENAI=1` it exports each finished run under `.loki/runs/` as a span for the run, one per stage and one per tool call; all runs exported by one bridge process share one trace id. `loki start` does not export traces by itself, a run is exported only after it finishes, and no metrics are exported.
 
-**Activate:** `export LOKI_OTEL_ENDPOINT="http://your-collector:4318"`
+**Activate:** `LOKI_OTEL_ENDPOINT="http://your-collector:4318" LOKI_OTEL_GENAI=1 node "$(npm root -g)/loki-mode/src/observability/otel-bridge.js"` (details: docs/OTEL-COLLECTOR.md)
 
 ### Policy Engine
 
-Governance-as-code through a declarative YAML or JSON policy file, evaluated by `src/policies/engine.js` (entry `src/policies/check.js`) with three results: allow, require_approval, deny. It is consulted before a `loki start` run opens its pull request (deny: no PR; require_approval: a draft PR), by `loki deploy --execute`, and by `loki merge pr`, `run` and `watch` (only when the policy names `merge`). The legacy route also calls it before each iteration (`check_policy` in `autonomy/run.sh`).
+Governance-as-code through a declarative YAML or JSON policy file, evaluated by `src/policies/engine.js` (entry `src/policies/check.js`) with three results: allow, require_approval, deny. It is consulted before a `loki start` run opens its pull request (deny: no PR; require_approval: a draft PR), by `loki deploy --execute`, and by `loki merge pr`, `run` and `watch` (only when the policy names `merge`).
 
 Every decision has a record: action, scope matched, rule matched, decision, reason, inputs, the policy file revision (sha256) and an id. A run's PR decision is a `policy.decided` event in its `events.jsonl`; merge and deploy decisions, and approvals, go to `.loki/policy/events.jsonl`, a change stream the Control Plane can fold into the Change.
 
@@ -86,13 +86,13 @@ rules:
 
 ### Audit Trail
 
-Hash-chained logging with SHA-256. Every API call is recorded in JSONL format. Supports log rotation, syslog forwarding, and chain integrity verification.
+Each run writes an append-only event log (`.loki/runs/<run id>/events.jsonl`) and, at the end, a receipt that records the SHA-256 of that log and is signed with an Ed25519 key; `loki verify <run id>` checks both. On a Control Plane, actions taken through the Hub are rows in its `actions` table, read with `GET /v1/audit` (owner token). See [Audit Logging](Audit-Logging).
 
-The chain detects corruption and truncation. It is NOT tamper-proof: the hash is unkeyed and the genesis value is a constant (`dashboard/audit.py:58,194-200`), so anyone who can write the log can recompute a consistent chain over invented history. This is reproduced in `docs/AUDIT-CHAIN-THREAT-MODEL.md`. An intact chain is not evidence of integrity against a motivated writer; a broken one is good evidence of a problem.
+Gaps: no syslog, file or SIEM export of the Hub rows other than paging `GET /v1/audit`; no retention setting for them; no streaming. The receipt key normally lives on the machine that ran the run, so a receipt does not protect against someone who controls that machine (`docs/AUDIT-CHAIN-THREAT-MODEL.md`).
 
-`GET /api/compliance` summarizes the agent audit log. It is a log summary, not a compliance certification or attestation; Loki Mode holds none.
+Removed: the hash-chained dashboard audit log under `~/.loki/dashboard/audit/`, its log rotation and syslog forwarding (`LOKI_AUDIT_SYSLOG_HOST` and the other `LOKI_AUDIT_*` settings), and `GET /api/compliance`, which now answers 410. `python3 dashboard/audit.py verify <dir>` still checks a log an older install left behind; that chain is unkeyed, so it detects corruption and truncation but not a deliberate rewrite.
 
-**Activate:** Enabled by default. Configure syslog with `LOKI_AUDIT_SYSLOG_HOST`.
+**Activate:** Nothing to turn on.
 
 ### Integrations
 
@@ -134,7 +134,7 @@ New in this release, off by default, and exercised against stub runs only (no mo
 
 **Resumable:** a campaign is rows in the Control Plane store. Every lease a worker takes tops each running campaign up to its concurrency, and every finished or cancelled item records its end, so stopping every process and starting the server and workers again continues it. A create is sent in batches and is idempotent: run again after it was cut off, it finishes the same campaign, and a campaign whose items are not all stored cannot start. Two people creating or starting the same campaign at once make one campaign and start it once.
 
-**One instruction across repositories:** `loki queue campaign create <name> --instruction-file change.md --repos repos.txt --map checkouts.txt` applies one instruction in each listed repository. `repos.txt` lists owner/repo, one per line; `checkouts.txt` maps each to a checkout already on this machine (`owner/repo /path/to/checkout` per line). Each path must be an existing directory that is the top of a git checkout whose GitHub origin is that repository, and each repository may appear once; anything else is refused with the line named. The instruction is stored once on the campaign, at most 8000 characters, and is refused when it is empty, holds a control character other than newline and tab, holds a secret-looking value, or starts with a dash (start it with a word: a run could read a lone dash-leading word as a flag). Trailing newlines at the end of the file are dropped; every other byte is kept. Run the items with `loki queue campaign work` on the machine that holds the checkouts: it checks the instruction and the checkout again, takes that checkout's queue lock, and runs `loki start --brief=<instruction>` there, with the checkout as the working directory and nothing else taken from the campaign onto the command line. Each item has its own Change.
+**One instruction across repositories:** `loki queue campaign create <name> --instruction-file change.md --repos repos.txt --map checkouts.txt` applies one instruction in each listed repository. `repos.txt` lists owner/repo, one per line; `checkouts.txt` maps each to a checkout already on this machine (`owner/repo /path/to/checkout` per line). Each path must be an existing directory that is the top of a git checkout whose GitHub origin is that repository, and each repository may appear once; anything else is refused with the line named. The instruction is stored once on the campaign, at most 8000 characters, and is refused when it is empty, holds a control character other than newline and tab, or holds a secret-looking value. An instruction may start with a dash: the run receives it as task text after `--`, never as a flag. Trailing newlines at the end of the file are dropped; every other byte is kept. Run the items with `loki queue campaign work` on the machine that holds the checkouts: it checks the instruction and the checkout again, takes that checkout's queue lock, and runs `loki start --brief=<instruction>` there, with the checkout as the working directory and nothing else taken from the campaign onto the command line. Each item has its own Change.
 
 **Limits of this release:** a campaign does not clone or check out anything: issue items need a `loki queue work` worker in a checkout of each repository, and instruction items need `loki queue campaign work` on the machine that holds the mapped checkouts. The effective concurrency is the smallest of the campaign's limit, `LOKI_QUEUE_MAX_ACTIVE` (4) and `LOKI_QUEUE_MAX_ACTIVE_PER_REPO` (1) per repository; `--dry-run` and `status` print it. An issue already open in the queue outside the campaign is skipped and named, never cancelled by it. There is no spend cap on a campaign (a run cap, `--max-runs`, counts runs started). The routes are owner only, like the work queue's.
 

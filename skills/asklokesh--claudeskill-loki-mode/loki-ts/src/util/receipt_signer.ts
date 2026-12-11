@@ -45,10 +45,10 @@ export function canonicalJson(x: unknown): string {
 }
 
 const b64u = (b: Buffer | string): string => Buffer.from(b).toString("base64url");
-/** RFC 7638 thumbprint, the same kid receipt_jwt.compute_kid derives. */
+/** RFC 7638 thumbprint of the Ed25519 public key: the receipt kid. */
 export const kidOf = (pub: KeyObject): string => b64u(createHash("sha256").update(`{"crv":"Ed25519","kty":"OKP","x":"${pub.export({ format: "jwk" }).x}"}`).digest());
 
-/** Same precedence and file rules as receipt_jwt.load_signing_key: inline PEM, then KEY_FILE, then ~/.loki/keys/receipt-ed25519.pem
+/** Key precedence and file rules: inline PEM, then KEY_FILE, then ~/.loki/keys/receipt-ed25519.pem
  *  (0600 key, 0700 dir, O_EXCL temp then link, so a concurrent first run reads the winner). Never logs or returns key bytes. */
 export function loadSigningKey(generate = true): KeyObject | null {
   lastProblem = null;
@@ -88,7 +88,7 @@ let lastProblem: string | null = null;
 /** Why the last loadSigningKey returned null, or null when it was only absent. Never holds key bytes. */
 export const signingKeyProblem = (): string | null => lastProblem;
 
-/** Signs a compact EdDSA JWT with node:crypto, byte-compatible with receipt_jwt.sign_attestation. Null jwt means UNSIGNED. */
+/** Signs a compact EdDSA JWT with node:crypto, the token `loki verify` checks. Null jwt means UNSIGNED. */
 export function signReceipt(runId: string, hash: string): { jwt: string | null; kid: string | null } {
   const key = loadSigningKey();
   if (!key) {
@@ -110,11 +110,7 @@ function toolVersion(bin: string): string | null {
   } catch { return null; }
 }
 let probeRuns = 0;
-/** Times the default probe spawned its tool processes this process; the memo keeps it at one per process. */
-export const toolchainProbeRuns = (): number => probeRuns;
 let memo: Toolchain | null = null;
-/** Drops the per-process memo (tests only). */
-export const resetToolchainMemo = (): void => { memo = null; probeRuns = 0; };
 /** node, python3 and git probed together in one shell with concurrent jobs; each prints one atomic `bin=line` record. */
 function probeAll(): Record<string, string | null> {
   const out: Record<string, string | null> = { node: null, python3: null, git: null };

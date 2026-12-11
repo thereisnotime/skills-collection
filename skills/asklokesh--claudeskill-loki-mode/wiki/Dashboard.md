@@ -1,6 +1,6 @@
 # Dashboard
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Web-based dashboard for monitoring and managing Loki Mode sessions.
 
@@ -13,7 +13,6 @@ The Loki Mode dashboard features a dark Vercel/Linear-inspired design with purpl
 - Real-time session monitoring with overview cards
 - Sidebar navigation for all views
 - Kanban-style task management
-- Completion Council monitoring (votes, convergence, decision log)
 - Cross-project learnings view
 - Log streaming with filtering
 - Agent management (pause, resume, kill)
@@ -88,19 +87,6 @@ Browse cross-project learnings:
 - Search learnings
 - View statistics
 
-### Completion Council
-
-Council monitoring with four tabs:
-
-| Tab | Description |
-|-----|-------------|
-| **Overview** | Current council state, enabled status, vote counts |
-| **Decision Log** | History of council verdicts (continue vs. complete) |
-| **Convergence** | Git diff hash tracking chart showing progress stagnation |
-| **Agents** | Active agent list with pause/resume/kill controls |
-
-The council uses a 3-member voting system with 2/3 majority required for completion decisions. When all members vote unanimously, an anti-sycophancy devil's advocate review is triggered to confirm the decision.
-
 ### Context Window (v5.40.0)
 
 Real-time context window monitoring with three tabs:
@@ -135,7 +121,7 @@ The dashboard exposes a `/metrics` endpoint compatible with Prometheus, Grafana,
 curl http://localhost:47821/v1/metrics
 
 # Or via CLI
-loki metrics
+loki metrics prometheus
 ```
 
 See [[API Reference]] for the full metrics schema.

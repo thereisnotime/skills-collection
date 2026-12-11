@@ -28,7 +28,7 @@ _loki_completion() {
             # If the word starts with a dash, show flags
             # Rule: list every flag bin/loki routes (Bun/engine10 ones such as --model, --max-cost, --spec, --no-pr too), not only cmd_start's own.
             if [[ "$cur" == -* ]]; then
-                local flags="--provider --max-iterations --parallel --background --bg --simple --complex --github --no-dashboard --sandbox --skip-memory --cost --spec --spec-first --dry-run --yes --budget --attempts --model --isolation --max-cost --label --limit --answer --no-pr --explain-route --brief --worktree --pr --ship --detach --workspace --deploy --health-url --auto-rollback --destination --canary --domain --env-file --resume --fresh --help"
+                local flags="--provider --parallel --background --bg --github --no-dashboard --cost --spec --spec-first --dry-run --yes --budget --attempts --model --isolation --max-cost --label --limit --answer --no-pr --explain-route --brief --worktree --pr --detach --workspace --deploy --health-url --auto-rollback --destination --canary --domain --env-file --resume --fresh --help"
                 COMPREPLY=( $(compgen -W "${flags}" -- "$cur") )
                 return 0
             fi
@@ -52,11 +52,6 @@ _loki_completion() {
             fi
             ;;
 
-        council)
-            local council_cmds="status verdicts convergence force-review report config help"
-            COMPREPLY=( $(compgen -W "${council_cmds}" -- "$cur") )
-            ;;
-
         memory)
             local memory_cmds="list show search stats export clear dedupe index timeline consolidate economics retrieve lessons learn promote forget episode pattern skill vectors brief help"
             if [[ "$cur" == -* ]]; then
@@ -70,10 +65,6 @@ _loki_completion() {
             COMPREPLY=( $(compgen -W "show on off export compact standards --json --help" -- "$cur") )
             ;;
 
-        compound)
-            local compound_cmds="list show search run stats help"
-            COMPREPLY=( $(compgen -W "${compound_cmds}" -- "$cur") )
-            ;;
 
         provider)
             if [[ $cword -ge 3 && ( "${words[2]}" == "list" || "${words[2]}" == "info" ) ]]; then
@@ -122,11 +113,6 @@ _loki_completion() {
         agent)
             local agent_cmds="list info run start help"
             COMPREPLY=( $(compgen -W "${agent_cmds}" -- "$cur") )
-            ;;
-
-        syslog)
-            local syslog_cmds="test status help"
-            COMPREPLY=( $(compgen -W "${syslog_cmds}" -- "$cur") )
             ;;
 
         claim)

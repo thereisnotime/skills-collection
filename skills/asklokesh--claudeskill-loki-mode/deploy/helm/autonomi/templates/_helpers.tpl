@@ -160,7 +160,7 @@ airgap (on top of enterprise):
     override), and with it the NetworkPolicy;
   - config.airgap is true (allow.nonessentialTraffic);
   - every outbound host the chart passes on (config.otelEndpoint,
-    storage.endpoint, workspace.initClone.repo when the init clone is on) is
+    workspace.initClone.repo when the init clone is on) is
     an entry of airgap.allowedHosts or below one (allow.unlistedHosts);
   - airgap.registry is set and every image the chart renders is under it and
     pinned by digest: image.digest, tests.image, and workspace.initClone.image
@@ -176,7 +176,7 @@ airgap (on top of enterprise):
 {{- if not (and .Values.secrets.existingSecret .Values.secrets.controlTokenFromExistingSecret) }}
 {{- fail "profile: the Control Plane token must come from an existing Secret. Create it (kubectl create secret generic <name> --from-literal=LOKI_CONTROL_TOKEN=...) and set secrets.existingSecret=<name> and secrets.controlTokenFromExistingSecret=true." }}
 {{- end }}
-{{- range $k := list "controlToken" "anthropicApiKey" "openaiApiKey" "googleApiKey" "slackBotToken" "githubToken" }}
+{{- range $k := list "controlToken" "anthropicApiKey" "openaiApiKey" "googleApiKey" "slackBotToken" "slackSigningSecret" "teamsSecurityToken" "githubToken" }}
 {{- if get $.Values.secrets $k }}
 {{- fail (printf "profile: secrets.%s is set as a plain value, which would put it in the rendered manifests and the Helm release record. Put it in the Secret named by secrets.existingSecret and leave secrets.%s empty." $k $k) }}
 {{- end }}
@@ -238,7 +238,7 @@ airgap (on top of enterprise):
 {{- fail "profile.airgap: config.airgap must be true (it turns off telemetry, the update check and the Claude Code CLI's nonessential traffic). To leave that traffic on on purpose, set profile.allow.nonessentialTraffic=true." }}
 {{- end }}
 {{- $allowed := ternary .Values.airgap.allowedHosts (list) (and (kindIs "map" .Values.airgap) (kindIs "slice" (get .Values.airgap "allowedHosts"))) }}
-{{- $urls := list (list "config.otelEndpoint" (toString .Values.config.otelEndpoint)) (list "storage.endpoint" (toString .Values.storage.endpoint)) }}
+{{- $urls := list (list "config.otelEndpoint" (toString .Values.config.otelEndpoint)) }}
 {{- if .Values.workspace.initClone.enabled }}{{ $urls = append $urls (list "workspace.initClone.repo" (toString .Values.workspace.initClone.repo)) }}{{ end }}
 {{- range $u := $urls }}
 {{- $url := index $u 1 }}
@@ -305,40 +305,26 @@ multiple templates is harmless (the first failing one stops the render).
 {{- if and .Values.worker.autoscaling.enabled .Values.keda.enabled }}
 {{- fail "Set only one of worker.autoscaling.enabled or keda.enabled (KEDA manages its own HPA)." }}
 {{- end }}
+{{- if and (has .Values.worker.mode (list "deployment" "serverless")) (not (include "autonomi.hubQueueOn" .)) (not .Values.queue.command) }}
+{{- fail (printf "worker.mode=%s takes its work from the Hub queue: set worker.hubQueue.enabled=true, or set queue.command to your own consumer." .Values.worker.mode) }}
+{{- end }}
+{{- if and (has .Values.worker.mode (list "deployment" "serverless")) .Values.workspace.initClone.enabled }}
+{{- fail (printf "workspace.initClone applies to worker.mode=job only; in mode %s each item is cloned by loki queue work into an emptyDir. Set workspace.initClone.enabled=false." .Values.worker.mode) }}
+{{- end }}
+{{- if and (has .Values.worker.mode (list "deployment" "serverless")) .Values.persistence.checkpoints.existingClaim }}
+{{- fail (printf "persistence.checkpoints.existingClaim applies to worker.mode=job only; in mode %s the work folder is an emptyDir and the Hub queue holds the work. Unset it." .Values.worker.mode) }}
+{{- end }}
 {{- end }}
 
 {{/*
-Control-plane preflight. Fails the render on a control-plane topology that would
-silently break instead of erroring, so the misconfiguration surfaces at
-`helm template`/`helm install` time rather than as stuck-Pending pods or a
-silently-corrupt audit log. Included once by the control-plane Deployment.
-
-  H1: controlplane.replicas > 1 with the chart-created audit PVC at its default
-      ReadWriteOnce access mode. The audit volume is a single RWO claim; a RWO
-      volume attaches to exactly one node, so the 2nd/3rd replica (spread by the
-      HA pod-anti-affinity) is stuck Pending with a Multi-Attach error and the
-      documented HA path never comes up.
-
-      Sharing the volume RWM is NOT a safe fix: the hash chain in
-      dashboard/audit.py keeps the chain head in a per-PROCESS module global
-      (_last_hash). Each replica advances its own private head and appends to the
-      shared file, so the interleaved on-disk entries do not verify -- a silently
-      corrupt audit log. The hash-chain audit is single-writer by construction.
-
-      Resolve by one of: run a single audit writer (controlplane.replicas=1);
-      supply your own ReadWriteMany claim via persistence.auditLogs.existingClaim
-      ONLY if you also give each replica an independent chain (the chart does not
-      do this for you); or disable the shared audit volume
-      (persistence.auditLogs.enabled=false) and collect per-replica audit logs
-      out of band.
+Control-plane preflight, included once by the control-plane Deployment: more
+than one replica is refused in every configuration (see the comment inside).
 */}}
 {{- define "autonomi.controlplane.preflight" -}}
-{{- /* Checked first so this, not the audit message below, is what a persisted store with more than one replica prints. */}}
-{{- if and .Values.persistence.controlDb.enabled (gt (int .Values.controlplane.replicas) 1) }}
-{{- fail (printf "controlplane.replicas=%d with persistence.controlDb.enabled: the Control Plane store is one SQLite file with a single writer on a ReadWriteOnce volume, so it runs exactly one replica. Set controlplane.replicas=1. High availability is not built." (int .Values.controlplane.replicas)) }}
-{{- end }}
-{{- if and (gt (int .Values.controlplane.replicas) 1) .Values.persistence.auditLogs.enabled (not .Values.persistence.auditLogs.existingClaim) (eq .Values.persistence.auditLogs.accessMode "ReadWriteOnce") }}
-{{- fail (printf "controlplane.replicas=%d with the chart-created ReadWriteOnce audit volume cannot run HA: a RWO volume attaches to one node, so extra replicas hang Pending (Multi-Attach), and the hash-chain audit log is single-writer (sharing it RWM corrupts the chain). Set controlplane.replicas=1, or supply persistence.auditLogs.existingClaim with an independent per-replica chain, or set persistence.auditLogs.enabled=false." (int .Values.controlplane.replicas)) }}
+{{- /* #835: every Hub replica opens its own SQLite store (on the persisted volume, or in its own pod filesystem when persistence is off), so
+  two replicas are two Hubs with different data behind one Service. Refused whatever the profile or the volume settings. */}}
+{{- if gt (int .Values.controlplane.replicas) 1 }}
+{{- fail (printf "controlplane.replicas=%d: the Control Plane stores its data in one SQLite file with a single writer, so it runs exactly one replica; a second replica would be a second Hub with its own data. Set controlplane.replicas=1. High availability is not built." (int .Values.controlplane.replicas)) }}
 {{- end }}
 {{- end }}
 
@@ -467,6 +453,19 @@ or serverless mode).
 {{- end }}
 {{- end }}
 
+{{- /* The KEDA stats token: worker.hubQueue.statsTokenSecret when both its name
+and key are set (a token with only the Hub's queue:stats scope), else the worker
+token above. */}}
+{{- define "autonomi.hubQueueStatsSecretName" -}}
+{{- $s := .Values.worker.hubQueue.statsTokenSecret }}
+{{- if and $s $s.name $s.key }}{{ $s.name }}{{ else }}{{ include "autonomi.hubQueueTokenSecretName" . }}{{ end }}
+{{- end }}
+
+{{- define "autonomi.hubQueueStatsKey" -}}
+{{- $s := .Values.worker.hubQueue.statsTokenSecret }}
+{{- if and $s $s.name $s.key }}{{ $s.key }}{{ else }}{{ include "autonomi.hubQueueTokenKey" . }}{{ end }}
+{{- end }}
+
 {{- define "autonomi.hubQueueTokenKey" -}}
 {{- if and .Values.worker.hubQueue .Values.worker.hubQueue.tokenSecret .Values.worker.hubQueue.tokenSecret.key }}
 {{- .Values.worker.hubQueue.tokenSecret.key }}
@@ -495,8 +494,6 @@ queue is on and a secret is named there, else the chart's control token.
 {{- define "autonomi.hubQueueEnv" -}}
 {{- if include "autonomi.hubQueueOn" . -}}
 - name: LOKI_QUEUE
-  value: "control"
-- name: LOKI_QUEUE_BACKEND
   value: "control"
 {{- if .Values.worker.hubQueue.anyRepo }}
 - name: LOKI_QUEUE_ANY_REPO

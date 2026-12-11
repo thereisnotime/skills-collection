@@ -124,16 +124,16 @@ log_error() {
 #===============================================================================
 # A5: ALLOWED_PATHS + BLOCKED_COMMANDS enforcement (sandbox-local)
 #
-# sandbox.sh runs as its own process (set -euo pipefail) and does NOT source
-# run.sh, so the run.sh helpers are out of scope. These are self-contained
-# mirrors that read the same env vars (LOKI_ALLOWED_PATHS / LOKI_BLOCKED_COMMANDS)
-# so the sandbox -- the real security boundary -- enforces them at the point
-# where run.sh/sandbox.sh actually controls the surface: which host paths get
+# sandbox.sh runs as its own process (set -euo pipefail) and sources no other
+# engine helpers. These are self-contained checks that read the env vars
+# LOKI_ALLOWED_PATHS / LOKI_BLOCKED_COMMANDS (once mirrored from the removed
+# run.sh) so the sandbox -- the real security boundary -- enforces them at the
+# point where sandbox.sh actually controls the surface: which host paths get
 # bind-mounted, and the operator-supplied `loki sandbox run <cmd>` argv.
 #
 # HONEST SCOPE: this does NOT restrict provider-driven agent writes inside the
 # container (those are contained by cap-drop/seccomp/read-only mounts, not a
-# path allowlist). It is defense-in-depth on the surfaces run.sh owns.
+# path allowlist). It is defense-in-depth on the surfaces sandbox.sh owns.
 #===============================================================================
 
 # Return 0 if target is within LOKI_ALLOWED_PATHS (or the allowlist is unset/
@@ -182,7 +182,7 @@ _sandbox_path_within_allowed() {
 }
 
 # Return 1 (block) if the command string contains a blocked pattern. Mirrors
-# run.sh check_command_allowed; default list matches run.sh's BLOCKED_COMMANDS.
+# check_command_allowed and the BLOCKED_COMMANDS default of the removed run.sh.
 _sandbox_command_allowed() {
     local command="$1"
     # NOTE: the default list is assigned to a separate var first. It cannot be an
@@ -479,7 +479,7 @@ start_worktree_sandbox() {
     log_info "  Provider: $provider"
 
     # Build loki command
-    local loki_cmd="$SKILL_DIR/autonomy/run.sh"
+    local loki_cmd="$SKILL_DIR/bin/loki start" # the Loki 10 engine (the legacy run loop was removed)
     if [[ -n "$prd_path" ]]; then
         if [[ -f "$sandbox_path/$prd_path" ]]; then
             loki_cmd="$loki_cmd $prd_path"
@@ -816,8 +816,8 @@ start_docker_desktop_sandbox() {
     _desktop_build_env_args
 
     # Build loki command - use SKILL_DIR (the loki-mode install directory) rather than
-    # PROJECT_DIR, which is the user's project and may not contain autonomy/run.sh
-    local loki_cmd="bash ${SKILL_DIR}/autonomy/run.sh"
+    # PROJECT_DIR, which is the user's project and may not contain bin/loki
+    local loki_cmd="bash ${SKILL_DIR}/bin/loki start"
     if [[ -n "$prd_path" ]]; then
         local abs_prd
         abs_prd=$(cd "$(dirname "$prd_path")" && pwd)/$(basename "$prd_path")
@@ -1201,6 +1201,21 @@ if __name__ == "__main__":
 PYEOF
 }
 
+# Echo the docker run hardening flags, one token per line: resource limits
+# (LOKI_SANDBOX_CPUS, LOKI_SANDBOX_MEMORY, swap off, 256 processes), no new
+# privileges, every capability dropped, and the seccomp profile when it is
+# there. The one list for `loki sandbox start` and for the container session
+# tier (#828, loki-ts engine10/session.ts reads it through `sandbox.sh
+# hardening-flags` and refuses a session when the seccomp line is missing).
+_sandbox_hardening_args() {
+    printf '%s\n' "--cpus=$SANDBOX_CPUS" "--memory=$SANDBOX_MEMORY" "--memory-swap=$SANDBOX_MEMORY" "--pids-limit=256" \
+        "--security-opt=no-new-privileges:true" "--cap-drop=ALL"
+    local seccomp_profile="$SKILL_DIR/autonomy/seccomp-sandbox.json"
+    if [[ -f "$seccomp_profile" ]]; then
+        printf '%s\n' "--security-opt" "seccomp=$seccomp_profile"
+    fi
+}
+
 # Echo the docker run argv fragments the sandbox container needs when the
 # allowlist is on: one token per line (network override first, then proxy env).
 _sandbox_egress_container_args() {
@@ -1372,6 +1387,8 @@ start_sandbox() {
     log_info "  Memory:   $SANDBOX_MEMORY"
 
     # Build docker run command
+    local hardening=() line
+    while IFS= read -r line; do hardening+=("$line"); done < <(_sandbox_hardening_args)
     local docker_args=(
         "run"
         "--name" "$CONTAINER_NAME"
@@ -1379,15 +1396,9 @@ start_sandbox() {
         "--interactive"
         "--tty"
 
-        # Resource limits
-        "--cpus=$SANDBOX_CPUS"
-        "--memory=$SANDBOX_MEMORY"
-        "--memory-swap=$SANDBOX_MEMORY"  # Disable swap
-        "--pids-limit=256"
-
-        # Security hardening
-        "--security-opt=no-new-privileges:true"
-        "--cap-drop=ALL"
+        # Resource limits and security hardening: one list, shared with the
+        # container session tier (_sandbox_hardening_args, `hardening-flags`)
+        "${hardening[@]}"
         "--cap-add=CHOWN"
         # SETUID/SETGID intentionally omitted: container runs as non-root (UID 1000)
         # and should not be able to change UID/GID, which would undermine isolation
@@ -1400,12 +1411,7 @@ start_sandbox() {
         log_info "  Egress:   allowlist only ($(echo "$egress_hosts" | paste -sd, -)); private and link-local ranges blocked"
     fi
 
-    # Add seccomp profile if available
-    local seccomp_profile="$SKILL_DIR/autonomy/seccomp-sandbox.json"
-    if [[ -f "$seccomp_profile" ]]; then
-        docker_args+=("--security-opt" "seccomp=$seccomp_profile")
-        log_info "  Seccomp:  enabled"
-    fi
+    [[ -f "$SKILL_DIR/autonomy/seccomp-sandbox.json" ]] && log_info "  Seccomp:  enabled"
 
     # A5+: workspace-mount allowlist enforcement (opt-in via LOKI_ALLOWED_PATHS).
     #
@@ -1518,7 +1524,7 @@ start_sandbox() {
                 if [[ -e "$c_host" ]]; then
                     # A5: when LOKI_ALLOWED_PATHS is set, reject a custom mount
                     # whose host path is outside the allowlist. This is a write
-                    # surface run.sh/sandbox.sh genuinely controls (we decide what
+                    # surface sandbox.sh genuinely controls (we decide what
                     # to bind into the container), so the allowlist is enforced
                     # here rather than only documented.
                     if ! _sandbox_path_within_allowed "$c_host"; then
@@ -2264,6 +2270,9 @@ main() {
             ;;
         expose)
             sandbox_expose ${args[@]+"${args[@]}"}
+            ;;
+        hardening-flags) # the container session tier (#828) reads the shared flag list here; prints only, starts nothing
+            _sandbox_hardening_args
             ;;
         help|--help|-h)
             show_help

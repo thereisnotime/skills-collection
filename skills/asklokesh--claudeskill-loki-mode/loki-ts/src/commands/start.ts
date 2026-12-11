@@ -15,6 +15,7 @@ import type { ProviderName, SessionTier } from "../runner/types.ts";
 import { resolveRunProvider } from "../runner/state.ts";
 import { tokenFreeEnv, safeGitRun } from "../util/safe_git.ts";
 import { REPO_ROOT } from "../util/paths.ts";
+import { SPEC_INLINE_MAX, specTaskText } from "../util/spec_file.ts";
 import { GENERIC_TIERS, ROLE_FLAG_ENV, rolePreview, roleSettings, VALID_TIERS } from "../util/claude_model.ts";
 import { applyCostProfile, COST_PROFILES, routerKeptNote } from "../util/cost_profile.ts";
 import { lokiYamlTexts, yamlKey } from "../util/yaml_key.ts";
@@ -37,16 +38,11 @@ const ROLE_FLAGS = ROLE_FLAG_ENV;
 // RUNNER value-flags: consume the next token, map to a ParsedStartOpts field.
 const VALUE_FLAGS = new Set([
   ...ROLE_FLAGS.keys(),
-  "--max-iterations",
-  "--max-retries",
   "--budget-limit",
   "--budget", // alias of --budget-limit (bash uses --budget); closes the divergence
   "--provider",
   "--session-model",
   "--session", // BARE-SESSION: the build-session mode (full|bare|auto), exported as LOKI_SESSION; engine10's supervisor validates it
-  "--completion-promise",
-  "--base-wait",
-  "--max-wait",
   "--prd", // explicit spec path (overrides positional)
   "--brief", // one-liner spec text
   "--cost", // TEN-COST-01: cost profile (lean|off); also LOKI_COST_PROFILE
@@ -56,19 +52,11 @@ const VALUE_FLAGS = new Set([
 
 // TEN-STABILITY-33: free-text value flags. A missing, empty or dash-leading value is an error (use --flag=-x for a dash-leading value).
 // TEN-UX-48: --provider, --session-model, --cost and --spec take a required value too.
-const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--completion-promise", "--provider", "--session-model", "--session", "--cost", "--spec", ...ROLE_FLAGS.keys()]);
+const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--provider", "--session-model", "--session", "--cost", "--spec", ...ROLE_FLAGS.keys()]);
 
-// RUNNER boolean env-mapping flags: no value token; set an env var the runner
-// already reads (or, for --skip-memory, now reads -- see build_prompt/runner).
+// Boolean env-mapping flags: no value token; each sets an env var engine10 reads. The legacy loop's
+// --simple, --complex, --skip-memory and --allow-haiku are not here: autonomy/route.sh refuses them on a plain start.
 const BOOL_ENV_FLAGS = new Map<string, [string, string]>([
-  ["--allow-haiku", ["LOKI_ALLOW_HAIKU", "true"]],
-  ["--simple", ["LOKI_COMPLEXITY", "simple"]],
-  ["--complex", ["LOKI_COMPLEXITY", "complex"]],
-  ["--regen-prd", ["LOKI_PRD_REGEN", "1"]],
-  ["--regenerate-prd", ["LOKI_PRD_REGEN", "1"]],
-  ["--regen", ["LOKI_PRD_REGEN", "1"]],
-  ["--fresh-prd", ["LOKI_PRD_REGEN", "1"]],
-  ["--skip-memory", ["LOKI_SKIP_MEMORY", "true"]],
   ["--fresh", ["LOKI_NO_RESUME", "1"]], // SB-12: skip the interrupted-run offer; engine10 reads LOKI_NO_RESUME
   ["--base-current", ["LOKI_BASE_CURRENT", "1"]], // PR-BASE: build on the current branch; the pull request targets that branch (util/base_guard.ts prBasePlan)
 ]);
@@ -138,13 +126,8 @@ export interface ParsedStartOpts {
   /** --fresh: no resume offer (LOKI_NO_RESUME), and an issue with an open Loki draft starts over; its pull request names the one it replaces. */
   fresh?: boolean;
   provider?: ProviderName;
-  maxIterations?: number;
-  maxRetries?: number;
   budgetLimit?: number;
   sessionModel?: SessionTier;
-  completionPromise?: string;
-  baseWaitSeconds?: number;
-  maxWaitSeconds?: number;
   attempts?: number; // set only by --attempts; selects the engine10 attempts path
   specPath?: string; // SPEC-FIRST-INTENT: --spec FILE, forwarded to engine10
   specFirst?: boolean; // --spec-first: write the spec for editing and stop
@@ -154,18 +137,16 @@ export interface ParsedStartOpts {
 }
 
 export const START_USAGE =
-  "usage: loki start <spec> [--max-iterations N] [--max-retries N] [--budget-limit USD] [--max-time DUR] [--verify-max-time DUR]\n" +
+  "usage: loki start <spec> [--budget-limit USD] [--max-time DUR] [--verify-max-time DUR]\n" +
   "                        [--provider claude|opencode] [--session-model small|medium|high|opus|sonnet|haiku] [--session full|bare|auto]\n" +
-  "                        [--completion-promise TEXT] [--base-wait S] [--max-wait S]\n" +
-  "                        [--prd FILE | --brief TEXT] [--simple|--complex] [--allow-haiku]\n" +
-  "                        [--regen-prd] [--skip-memory] [--cost lean|off] [--haiku]\n" +
+  "                        [--prd FILE | --brief TEXT] [--cost lean|off] [--haiku]\n" +
   "                        [--spec FILE | --spec-first] [--dry-run]\n" +
   "                        [--plan-model M] [--dev-model M] [--test-model M] [--review-model M] [--advisor-model M]\n" +
   "                        [--helper-model M] [--escalate-model M] [--models plan=M,dev=M,...]\n" +
   "                        [--workspace NAME | --deploy [--health-url URL [--health-match STR]] [--auto-rollback]\n" +
   "                                  [--destination preview|staging|production] [--canary] [--env-file FILE] [--domain HOST] [--github]]\n" +
-  "  <spec> = a PRD path, or a one-line brief. (Issue refs / --github / --parallel /\n" +
-  "  --sandbox, opencode, and other shell-adapter paths run on the bash route automatically.)\n" +
+  "  <spec> = a PRD path, an issue ref, or a one-line brief. Every spec runs on the Loki 10\n" +
+  "  engine; --workspace and --deploy go through the bash front end (autonomy/loki start).\n" +
   "  --workspace NAME  run the loki.yaml workspace NAME for the brief; --deploy deploys after the run through the gated loki deploy --execute\n" +
   "  --cost lean|off   opt-in cost profile (also LOKI_COST_PROFILE=lean): sets LOKI_ROUTER=auto, LOKI_E10_TRIM=1, LOKI_E10_SMALL_NO_RUNNER=1 and LOKI_E10_SMALL_MAX_CHARS=1200 unless already set; recorded in .loki/cost-profile.json\n" +
   "  --haiku          opt in to Haiku for implement and fix (LOKI_ROUTER=auto, the lean levers, plus LOKI_COST_FIRST=1). A failed check climbs to Sonnet. Without it the model is the provider default, same as a raw session\n" +
@@ -246,7 +227,7 @@ export function parseStartArgs(
       if (!accepted.has(name)) {
         if (attemptsMode || specMode) {
           err(`start: flag ${name} is not supported by loki start ${attemptsMode ? "--attempts" : "--spec"} (attempts run only the Loki 10 engine).\n`);
-          err("Runner and orchestration flags were only honored by the legacy loop; remove them or drop --attempts.\n");
+          err("Runner and orchestration flags were only honored by the removed legacy loop; remove them or drop --attempts.\n");
           return 2;
         }
         const near = suggestWord(name, [...accepted].filter((f) => f.startsWith("--")));
@@ -328,7 +309,7 @@ export function parseStartArgs(
   }
   // Generic capability vocabulary (small|medium|high) is translated onto the
   // canonical tier names before validation. Mirrors loki_tier_alias() in
-  // providers/models.sh and run.sh's entry-point case.
+  // providers/models.sh.
   const tierRaw = GENERIC_TIERS[argVal(args, "--session-model") ?? ""]
     ?? argVal(args, "--session-model");
   if (tierRaw && !VALID_TIERS.has(tierRaw)) {
@@ -338,7 +319,7 @@ export function parseStartArgs(
     );
     return 2;
   }
-  // Export the pin the way run.sh does (translated, e.g. high -> planning), so
+  // Export the pin translated (e.g. high -> planning), as the former run.sh did, so
   // the provider's opus pin and every child process read the same value.
   if (tierRaw) applyEnv("LOKI_SESSION_MODEL", tierRaw);
   const sessionMode = argVal(args, "--session"); if (sessionMode !== undefined) applyEnv("LOKI_SESSION", sessionMode); // BARE-SESSION: validated in one place, engine10/supervisor.ts
@@ -370,7 +351,7 @@ export function parseStartArgs(
   }
 
   // TEN-COST-36: a present numeric flag with a missing, non-numeric, zero or negative value is an error, not a silent default.
-  for (const f of ["--max-iterations", "--max-retries", "--budget-limit", "--budget", "--base-wait", "--max-wait"]) {
+  for (const f of ["--budget-limit", "--budget"]) {
     if (!accepted.has(f) || !args.some((a) => a === f || a.startsWith(`${f}=`))) continue;
     const v = argVal(args, f);
     if (posNum(v) === undefined) {
@@ -410,13 +391,8 @@ export function parseStartArgs(
     prdPath: resolvedSpec,
     ...(prdFlag === undefined && briefFlag !== undefined ? { brief: true as const } : {}),
     provider: providerRaw as ProviderName | undefined,
-    maxIterations: posNum(argVal(args, "--max-iterations")),
-    maxRetries: posNum(argVal(args, "--max-retries")),
     budgetLimit: budget,
     sessionModel: tierRaw as SessionTier | undefined,
-    completionPromise: argVal(args, "--completion-promise"),
-    baseWaitSeconds: posNum(argVal(args, "--base-wait")),
-    maxWaitSeconds: posNum(argVal(args, "--max-wait")),
   };
 }
 
@@ -524,7 +500,7 @@ export function textSpecPath(spec: string, cwd: string, env: NodeJS.ProcessEnv =
   return { path: resolve(out) };
 }
 
-/** FC-BINARY-SPEC-READ-AS-UTF8: the bash-diverted start (--workspace/--deploy) takes its spec as a positional arg; every .pdf/.docx arg is swapped for its extracted text path, so autonomy/run.sh never reads binary bytes. */
+/** FC-BINARY-SPEC-READ-AS-UTF8: the bash-diverted start (--workspace/--deploy) takes its spec as a positional arg; every .pdf/.docx arg is swapped for its extracted text path, so the bash front end (autonomy/loki start) never reads binary bytes. */
 export function textifyBashArgs(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): { args: string[] } | { error: string } {
   const out: string[] = [];
   for (const a of args) {
@@ -556,8 +532,6 @@ export function writebackEnv(task: string, env: NodeJS.ProcessEnv): NodeJS.Proce
   return m ? { ...env, LOKI_WRITEBACK_ISSUE: m[2]!.toUpperCase(), LOKI_WRITEBACK_KIND: m[1]! } : env;
 }
 
-/** The largest PRD engine10 takes (mirrors _ROUTE_PRD_MAX in autonomy/route.sh): it carries the task in single strings, capped at 128 KiB on Linux. */
-export const PRD_MAX = 100000;
 
 /** The engine10 argv for one start (pure; the cap flag reaches the plan route too). */
 export function engineArgv(o: ParsedStartOpts, task: string, forceNoPr: boolean): string[] {
@@ -575,11 +549,14 @@ export function engineArgv(o: ParsedStartOpts, task: string, forceNoPr: boolean)
 }
 /** One engine10 run (FC-38: the only engine `start --attempts` may reach; it seals a receipt). */
 async function runEngine10(cwd: string, o: ParsedStartOpts, env: NodeJS.ProcessEnv, forceNoPr: boolean): Promise<number> {
-  const { existsSync, readFileSync, statSync } = await import("node:fs");
-  const spec = o.prdPath;
-  const task = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
+  const { existsSync, readFileSync, realpathSync, statSync } = await import("node:fs");
+  const spec = o.prdPath, isFile = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile();
+  const big = isFile && statSync(spec).size > SPEC_INLINE_MAX; // BIG-SPEC: a spec of any size runs; a big one goes to engine10 as its file (--prd), never as one argv string
+  const task = big ? (o.specFirst ? specTaskText(realpathSync(spec), readFileSync(spec, "utf8")) : "") : isFile ? readFileSync(spec, "utf8") : spec; // `plan --spec` takes the task as words: the bounded pointer form
   if (o.brief !== true) env = writebackEnv(task, env); // #765: a --brief value that reads "jira:X-1" is words, never a tracker ref to write back to
-  return await spawnEngine(cwd, engineArgv(o, task, forceNoPr), env);
+  const argv = engineArgv(o, task, forceNoPr);
+  if (big && !o.specFirst) argv.push("--prd", realpathSync(spec));
+  return await spawnEngine(cwd, argv, env);
 }
 
 async function spawnEngine(cwd: string, argv: string[], env: NodeJS.ProcessEnv): Promise<number> {
@@ -697,8 +674,8 @@ export const startRecoveryHooks: { deps?: import("../util/run_outputs.ts").Resum
 export async function offerInterruptedRun(o: ParsedStartOpts, cwd: string): Promise<number | null> {
   if (process.env["LOKI_NO_RESUME"] === "1") return null;
   try {
-    const { existsSync, readFileSync, statSync } = await import("node:fs"), { safeGit } = await import("../util/safe_git.ts"), { startRecovery } = await import("../util/run_outputs.ts");
-    const spec = o.prdPath, task = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile() ? readFileSync(spec, "utf8") : spec;
+    const { existsSync, readFileSync, realpathSync, statSync } = await import("node:fs"), { safeGit } = await import("../util/safe_git.ts"), { startRecovery } = await import("../util/run_outputs.ts");
+    const spec = o.prdPath, task = !o.brief && spec !== "" && existsSync(spec) && statSync(spec).isFile() ? specTaskText(realpathSync(spec), readFileSync(spec, "utf8")) : spec; // the same task text the engine gets
     const rec = await startRecovery(safeGit(cwd, ["rev-parse", "--show-toplevel"]).trim(), task, o.noPr === true || o.attempts !== undefined, startRecoveryHooks.deps ?? {});
     if (rec !== null) return rec;
   } catch { /* not a repo: nothing to offer */ }
@@ -796,16 +773,6 @@ export async function runStart(args: readonly string[]): Promise<number> {
     const t = v ? textSpecPath(v, process.cwd(), process.env) : null;
     if (t && "error" in t) { process.stderr.write(t.error); return 2; }
     if (t) parsed[k] = t.path;
-  }
-  { // PRD_MAX: this command runs only engine10 (attempts, --spec, or the --dry-run preview of one), which cannot carry a bigger PRD.
-    const p = parsed.brief ? "" : parsed.prdPath, sz = p !== "" && pathExists(p) && statSync(p).isFile() ? statSync(p).size : 0;
-    if (sz > PRD_MAX) {
-      const how = parsed.attempts !== undefined || parsed.specPath !== undefined || parsed.specFirst
-        ? "trim it below 100 KB, or run it without --attempts or --spec (the legacy engine takes it)"
-        : "a run without --dry-run takes it on the legacy engine (refused under LOKI_SDK_MODE=full with claude), or trim it below 100 KB";
-      process.stderr.write(`start: this PRD is ${sz} bytes, over the ${PRD_MAX}-byte limit of the Loki 10 engine; ${how}\n`);
-      return 2;
-    }
   }
   if (parsed.dryRun) return parsed.json ? (await import("./dry_run_contract.ts")).dryRunContract(parsed, process.cwd(), process.env) : dryRunStart(parsed, process.cwd(), process.env);
   { const rec = await offerInterruptedRun(parsed, process.cwd()); if (rec !== null) return rec; }

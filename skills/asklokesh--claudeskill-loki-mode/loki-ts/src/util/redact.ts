@@ -14,11 +14,12 @@ const KEYWORDS = ["password", "passwd", "secret", "token"].map(ci).join("|") + `
  *  Same name-start guard as ASSIGNMENT keeps it linear; the value is never an already-redacted marker, which keeps the rule idempotent. The keyword is case-insensitive via explicit
  *  classes (not the i flag) so the IDENT exemption stays case-sensitive; a bare IDENT value (nextToken: RIGHT_PAREN_TOKEN, existingSecret=autonomi-secrets) stays readable. */
 const GLUED_ASSIGNMENT = new RegExp(String.raw`((?<![A-Za-z0-9_.-])[_.-]*(?:[A-Za-z0-9]+[_.-]+)*[A-Za-z0-9]*(?:${KEYWORDS})["']?\s*[:=]\s*(?:["'](?=[A-Za-z0-9_-]{16})|(?!["'])(?!${IDENT})(?=[A-Za-z0-9_-]{16})))[A-Za-z0-9_-]{16,}[^\s"',;&]*`, "g");
-/** camelCase and privateKey names ASSIGNMENT cannot see (adminPassword, clientSecret, privateKey, private_key): the name ends in Password, Secret or private key. Floor: 8 characters bare
+/** camelCase and privateKey names ASSIGNMENT cannot see (adminPassword, clientSecret, refreshToken, privateKey, private_key): the name ends in Password, Secret, Token
+ *  (#738: a 12-character refreshToken value was below GLUED_ASSIGNMENT's 16) or private key; maxTokens and nextToken: RIGHT_PAREN_TOKEN stay readable. Floor: 8 characters bare
  *  (the NIST 800-63B minimum password length; keeps "password: none", "secret=true" readable), 6 when the value has a digit (hunter2, abc123: a digit makes a short value a likely password,
  *  and a bare 6-char digit-bearing identifier is rare), 4 inside quotes (a quote marks a literal). Placeholders (${VAR}, <value>, {{x}}, [REDACTED]), calls (createPrivateKey({) and IDENT
  *  values stay readable. */
-const CAMEL_ASSIGNMENT = new RegExp(String.raw`((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:[a-z0-9](?:Password|Secret)|[Pp]rivate[_-]?[Kk]ey)["']?\s*[:=]\s*)((?:"(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^"\\\n]){4,}")|(?:'(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^'\\\n]){4,}')|(?!${IDENT}|["'\[$<{]|[\w.$]+[({])(?:(?=[^\s"',;&]*[0-9])[^\s"',;&]{6,}|[^\s"',;&]{8,}))`, "g");
+const CAMEL_ASSIGNMENT = new RegExp(String.raw`((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:[a-z0-9](?:Password|Secret|Token)|[Pp]rivate[_-]?[Kk]ey)["']?\s*[:=]\s*)((?:"(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^"\\\n]){4,}")|(?:'(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^'\\\n]){4,}')|(?!${IDENT}|["'\[$<{]|[\w.$]+[({])(?:(?=[^\s"',;&]*[0-9])[^\s"',;&]{6,}|[^\s"',;&]{8,}))`, "g");
 const RULES: [RegExp, string | ((...a: string[]) => string)][] = [
   [/sk-ant-[A-Za-z0-9_-]{20,}/g, "[REDACTED:ANTHROPIC_KEY]"],
   [/github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED:GITHUB_TOKEN]"],
@@ -35,6 +36,7 @@ const RULES: [RegExp, string | ((...a: string[]) => string)][] = [
   [/dapi[a-f0-9]{32}(?:-\d)?\b/g, "[REDACTED:DATABRICKS_TOKEN]"],
   [/(?<![A-Za-z0-9])key-[a-f0-9]{32}\b/g, "[REDACTED:MAILGUN_KEY]"],
   [/dckr_pat_[A-Za-z0-9_-]{20,}/g, "[REDACTED:DOCKER_TOKEN]"],
+  [/lkr_[A-Za-z0-9._-]{20,}/g, "[REDACTED:LOKI_RUN_TOKEN]"], // #792: a queue worker's run token (packages/control-plane/src/db/tenancy.ts mintRunToken); a cut one is a CUT_RULES shape
   [/dop_v1_[a-f0-9]{64}\b/g, "[REDACTED:DIGITALOCEAN_TOKEN]"],
   [/ya29\.[A-Za-z0-9_-]{20,}/g, "[REDACTED:GOOGLE_OAUTH_TOKEN]"],
   [/AIza[A-Za-z0-9_-]{35}/g, "[REDACTED:GOOGLE_KEY]"],
@@ -141,13 +143,12 @@ export const UNSAFE_TERMINAL_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\
 export const cleanQuoted = (t: string, max: number): string => { const x = redactSecrets(t.replace(/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\u061c\u180e\ufeff]+/g, " ")).replace(/\s+/g, " ").trim(); return x.length > max ? `${x.slice(0, max - 3)}...` : x; };
 /** Caps on an instruction (stored once on its campaign): at most 8000 characters. */
 export const INSTRUCTION_MAX = 8000;
-/** B2 campaigns: why an instruction is refused, or null (the Control Plane at create, `loki queue campaign` at create and before a run). Empty, over the cap, a control character other than newline and tab, a first non-blank character that is
- *  a dash (the engine would read a lone dash-leading word as a flag; lead ruling: refused, not changed in loki start), or text the redactor changes. */
+/** B2 campaigns: why an instruction is refused, or null (the Control Plane at create, `loki queue campaign` at create and before a run). Empty, over the cap, a control character other than newline and tab, or text the redactor changes. A
+ *  dash-leading instruction is task text like any other: the router passes a --brief value after `--` (#759, autonomy/route.sh), so it is never a flag. */
 export function instructionProblem(text: unknown): string | null {
   if (typeof text !== "string" || text.trim() === "") return "the instruction is empty";
   if (text.length > INSTRUCTION_MAX) return `the instruction is ${text.length} characters; at most ${INSTRUCTION_MAX}`;
   if (/[\x00-\x08\x0b-\x1f\x7f]/.test(text)) return "the instruction holds a control character (only newline and tab are allowed)";
-  if (text.trimStart().startsWith("-")) return "the instruction starts with a dash, which a run could read as a flag; start the instruction with a word";
   if (redactSecrets(text) !== text) return "a secret-looking value (a token, a key or a password) was found in the instruction; remove it";
   return null;
 }

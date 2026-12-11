@@ -1,20 +1,23 @@
 # Loki 10 engine guide
 
-Default: Loki 10 engine for `loki start`, `loki "<task>"`, `loki owner/repo#N` and `loki quick "<task>"`. `loki legacy` was removed in 11.0.0; the previous loop runs only on an explicit `--engine legacy` or `LOKI_ENGINE=legacy` (see Routing). <!-- loki10-default -->
+Default: Loki 10 engine for `loki start`, `loki "<task>"`, `loki owner/repo#N` and `loki quick "<task>"`. `loki legacy` was removed in 11.0.0 and the previous loop itself later; `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line (see Routing). <!-- loki10-default -->
 
 Loki 10 is the rewritten engine. Since the D48 flip it
 runs `loki "<task>"`, `loki owner/repo#N` (issue mode) and `loki quick
 "<task>"`, each printing one start line beginning `Loki 10 engine`, then the
 summary below. `loki start <issue ref | issue URL | "multi-word task">` takes
 the same v10 path as `loki <ref>`. `loki keys` and `loki verify --pubkey`
-always run on Loki 10. Bare `loki verify` follows the newest run: when the
-newest entry in .loki/runs/ is a v10 run newer than the newest legacy proof
-it runs the v10 verify, otherwise the legacy verify. If bun is missing or
-LOKI_PROVIDER is unsupported, the default mode falls back to the bash path
-and prints one stderr line saying why. In 11.0.0 (LEGACY-ZERO W1-01) `loki
-legacy` was removed (it exits 2 with a removal message). From 11.4.0
-`--engine legacy|engine10` and LOKI_ENGINE select the engine explicitly (see
-Routing below).
+always run on Loki 10. Bare `loki verify` (or `loki verify e10-<id>`)
+follows the newest run: when .loki/runs/ holds a v10 run, it re-checks that
+run's signed receipt;
+otherwise, and for a bare call with no bun, it runs the bash verifier
+(autonomy/verify.sh), a check of the working tree against a base ref
+(default origin/main). If bun is missing or
+LOKI_PROVIDER is unsupported, the run exits 2 with one stderr line saying
+why. In 11.0.0 (LEGACY-ZERO W1-01) `loki
+legacy` was removed (it exits 2 with a removal message), and later the
+previous loop itself: `--engine legacy` and `LOKI_ENGINE=legacy` are refused
+(see Routing below).
 
 ## Routing
 
@@ -52,9 +55,10 @@ machine with no working bun, also exits 2 with the fix. The removed providers
 loki: provider 'codex' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK) and opencode (any model, including OpenRouter via OPENROUTER_API_KEY). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
 ```
 
-The previous loop (autonomy/run.sh) runs only when you pass `--engine legacy`
-or set `LOKI_ENGINE=legacy` (the flag wins over the variable), or when the PRD
-is larger than 100000 bytes (one stderr line says why).
+The previous loop (autonomy/run.sh) was removed. `--engine legacy` and
+`LOKI_ENGINE=legacy` are refused with one stderr line saying what to do
+instead. A PRD of any size runs Loki 10: one larger than 100000 bytes is
+handed over as its file.
 
 `loki <word>` with a single bare word stays the command namespace (`loki doctor`),
 so use `loki start <word>` for a one-word brief. A first argument starting with
@@ -196,9 +200,7 @@ Flags, from the engine's own `--help`:
   starts and each session is limited to what is left; the closing stages seal
   what exists (PARTIAL with the work on `loki/<runId>`, or BUDGET_STOP with exit
   code 3 when no receipt was sealed; see docs/cost-controls.md). Sessions with no
-  provider price never count toward the cap. On the previous loop the same cap
-  is `LOKI_BUDGET_LIMIT` (default 100.00 USD; set it to an empty string for
-  unlimited), and a breach pauses the run instead of killing it.
+  provider price never count toward the cap.
 
 `--no-pr`, `--deep` and `--provider` are parsed by the supervisor
 (`loki-ts/src/engine10/supervisor.ts`) and take effect on a real run.
@@ -313,7 +315,7 @@ an empty diff or a non-git directory.
 
 ## The summary
 
-Every run on both engines also ends with one unified block: `Result:`
+Every run also ends with one unified block: `Result:`
 (verified, done-unverified, failed or stopped), `Files:` (N changed, +ins
 -del), `Cost:` (`$X.XX`, marked `(estimated)` when not provider-reported,
 `not measured` when unknown), `Elapsed:`, `Receipt:` (path, when one exists)
@@ -321,8 +323,7 @@ and one `next:` line naming the suggested command (`loki diff`, `loki verify`,
 `loki undo`, `loki status`, `loki doctor`, or `loki chat --attach`). Pass
 `--quiet` to print only this block and `--json` to add a `summary` object to
 the JSON output. `NO_COLOR=1` disables color, which is also off when stdout is
-not a TTY. On the previous loop, `LOKI_SUMMARY_JSON=1` prints the summary as
-one JSON line, and its cost is always an estimate from the context tracker.
+not a TTY.
 
 A finished engine10 run prints the start line, then one label per line (Outcome,
 PR, Receipt, NOT PROVEN, Cost, Time; a Reason line is added for any
@@ -411,9 +412,9 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write
-    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.216.1
+    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.244.0
     with:
-      version: '11.216.1'
+      version: '11.244.0'
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```
@@ -585,7 +586,7 @@ included. Explicit `LOKI_MODEL_OVERRIDE`, `LOKI_CLAUDE_MODEL_DEVELOPMENT`,
 win and bypass the router. `LOKI_SESSION_MODEL` and `LOKI_MODEL_DEVELOPMENT`
 joined this list in the auto-preset change, so a `LOKI_ROUTER=1` run with
 `--model` set now runs every session on that model instead of routing. The other knobs are `LOKI_ROUTER_EXECUTOR` (post-flip
-default sonnet; haiku only by earned evidence), `LOKI_ROUTER_ESCALATE` (default sonnet) and `LOKI_ROUTER_ADVISOR`
+default sonnet; haiku only by earned evidence) and `LOKI_ROUTER_ADVISOR`
 (default opus; `off` disables the advisor). The router engine itself lands in
 11.2.0; the pieces below marked "shipped in 11.1.0" are already in the code.
 
@@ -659,9 +660,8 @@ fallback reason are also printed on the start line.
 
 D48 made v10 the default for `loki start`, `loki "<task>"`,
 `loki owner/repo#N` and `loki quick "<task>"`. 11.0.0 removed `loki legacy`
-(it exits 2 with a removal message). From 11.4.0, `--engine legacy|engine10`
-and `LOKI_ENGINE` select the engine explicitly, and PRD-file starts, flag-first
+(it exits 2 with a removal message). From 11.4.0 PRD-file starts, flag-first
 calls, one-word briefs and the opencode provider run on Loki 10 (see Routing).
-The previous bash loop runs only in the cases listed under Routing. The marked
+The previous bash loop was removed; there is one engine. The marked
 line near the top of this file and of README.md's Loki 10 section records the
 current state.

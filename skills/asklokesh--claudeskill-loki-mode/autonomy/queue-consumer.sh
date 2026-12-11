@@ -61,7 +61,8 @@
 #   LOKI_QUEUE_DIR       file backend root   (default: .loki/queue)
 #   LOKI_QUEUE_POLL_SEC  loop-mode empty-poll wait, seconds (default: 5)
 #   LOKI_QUEUE_BLOCK_SEC redis BLPOP block timeout, seconds (default: 5)
-#   LOKI_TERMINAL_EXIT   run.sh terminal-failure exit code (default: 20)
+#   LOKI_TERMINAL_EXIT   `loki start` terminal-failure exit code (default: 20, the
+#                        engine10 code under LOKI_DURABLE_STATE=1)
 #===============================================================================
 
 set -uo pipefail
@@ -179,10 +180,6 @@ run_build() {
 # =============================================================================
 # Redis backend
 # =============================================================================
-redis_cli() {
-    redis-cli -u "$QUEUE_URL" "$@"
-}
-
 # Pop one item from the redis list. In loop mode use BLPOP (blocks up to
 # BLOCK_SEC, then returns empty so we can check the stop flag); in one-shot use
 # LPOP (non-blocking, exits immediately on an empty queue).

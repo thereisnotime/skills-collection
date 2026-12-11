@@ -1,25 +1,19 @@
-// Budget tracking and rate-limit detection for the autonomous loop.
-// Mirrors bash autonomy/run.sh:
-//   - check_budget_limit
+// Budget pricing and rate-limit detection for the autonomous loop.
+// Ported from the bash autonomy/run.sh (removed in v11.232.0; "bash" below means
+// that former code, and this module is now the only implementation):
+//   - the check_budget_limit() cost calculation
 //   - is_rate_limited
 //   - parse_retry_after
 //   - calculate_rate_limit_backoff
 // Spec: loki-ts/docs/phase4-research/checkpoint_budget.md sections 6-9.
-//
-// State file format (.loki/metrics/budget.json) is byte-identical to bash:
-// the JSON object is written via cat-heredoc with no JSON encoder, but the
-// fields and ordering here match the heredoc layout in run.sh check_budget_limit()
-// (the BUDGET_EOF heredocs).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import pricingJson from "../../data/model-pricing.json" with { type: "json" };
-import { atomicWriteText } from "../util/atomic.ts";
 import { inferenceGeoMultiplier } from "../providers/model_routes.ts";
-import { lokiDir } from "../util/paths.ts";
 import { type CostResult, type EfficiencySessionInfo, num, writeEfficiencyRecord } from "../engine10/cost.ts";
 
-// LM-002: the default per-run cap (default_max_cost_usd) lives in loki-ts/data/model-pricing.json, also read by autonomy/run.sh and autonomy/loki.
+// LM-002: the default per-run cap (default_max_cost_usd) lives in loki-ts/data/model-pricing.json.
 // Read from the imported JSON (bundled at build time, so it cannot be missing at run time).
 export function loadDefaultMaxCostUsd(): number {
   const v: unknown = pricingJson.default_max_cost_usd;
@@ -30,7 +24,7 @@ export function loadDefaultMaxCostUsd(): number {
 // The one price table: loki-ts/data/model-pricing.json, imported so the bundle carries it. A runtime read
 // resolved ../../data from dist/loki.js, a path that does not exist, so every shipped build priced from a
 // hand-copied fallback table that had drifted from the JSON (no gpt-5.6 or claude-fable-5 rows).
-// autonomy/run.sh, the dashboard and the Python tools read the same file at run time.
+// The Python tools (autonomy/lib/efficiency_cost.py, tools/estimate-run.py) read the same file at run time.
 type PricingEntry = {
   input: number;
   output: number;
@@ -70,24 +64,14 @@ export const PRICING: Readonly<Record<string, PricingEntry>> = Object.freeze(pri
 
 const DEFAULT_PRICING_KEY = "sonnet";
 
-// .loki/metrics/budget.json schema. exceeded_at only present when exceeded=true.
-export interface BudgetState {
-  limit: number;
-  budget_limit: number;
-  budget_used: number;
-  exceeded: boolean;
-  exceeded_at?: string;
-  created_at?: string;
-}
-
-// Per-iteration efficiency record produced elsewhere (run.sh track_iteration_complete()).
+// Per-iteration efficiency record produced elsewhere (providers/provider_cost.ts writeEfficiencyRecord).
 // Either cost_usd is present (use directly) or input/output_tokens + model.
 export interface EfficiencyRecord {
   cost_usd?: number;
   model?: string;
   input_tokens?: number;
   output_tokens?: number;
-  // Cache tiers. Writers have emitted these since v6.82.0 (run.sh check_budget_limit() cost calc) and
+  // Cache tiers. Writers have emitted these since v6.82.0 (the former run.sh check_budget_limit() cost calc) and
   // they dominate real traffic -- a measured iteration shows 797,496 cache-read
   // against 10,272 plain input tokens. Omitting them from this type is what
   // made the fallback price them at zero.
@@ -95,46 +79,17 @@ export interface EfficiencyRecord {
   cache_creation_tokens?: number;
 }
 
-export interface CheckBudgetResult {
-  exceeded: boolean;
-  // R3 anti-surprise warn: true when spend is in [80%, 100%) of the cap, OR
-  // (S-131) when a cap is set but spend could not be measured at all (no
-  // efficiency records found). The orchestrator logs this without pausing;
-  // the hard stop is `exceeded`.
-  warn: boolean;
-  current_cost: number;
-  limit: number | null;
-  // S-131: false when no efficiency records exist, so current_cost is an
-  // unmeasured $0 rather than a confirmed zero spend. A cap must never be
-  // silently treated as satisfied by an absence of data.
-  measured: boolean;
-}
-
-// Budget warn threshold: warn at 80% of the cap, before the hard stop at 100%.
-// Mirrors run.sh check_budget_limit() and dashboard _BUDGET_WARN_FRACTION.
-const BUDGET_WARN_FRACTION = 0.8;
-
-export interface CheckBudgetOptions {
-  budgetLimit?: number | string | null;
-  iteration?: number;
-  efficiencyDir?: string;
-  budgetFile?: string;
-  pauseFile?: string;
-  signalsDir?: string;
-  now?: () => Date;
-}
-
 // ---------------------------------------------------------------------------
 // Cost calculation
 // ---------------------------------------------------------------------------
 
-// Round to 4 decimals (matches Python `round(total, 4)` at run.sh check_budget_limit()).
+// Round to 4 decimals (matches Python `round(total, 4)` in the former run.sh check_budget_limit()).
 // Uses Number.EPSILON-style rounding via toFixed for consistency.
 function round4(n: number): number {
   return Math.round((n + Number.EPSILON) * 10000) / 10000;
 }
 
-// Resolve pricing for a model name, defaulting to sonnet (run.sh check_budget_limit()).
+// Resolve pricing for a model name, defaulting to sonnet (as the former run.sh check_budget_limit() did).
 function pricingFor(model: string | undefined): {
   input: number;
   output: number;
@@ -160,7 +115,7 @@ function exactIdKey(m: string): string | undefined {
 }
 
 // Calculate total cost from a list of efficiency records.
-// Mirrors the run.sh check_budget_limit() Python block.
+// Ported from the former run.sh check_budget_limit() Python block.
 export function calculateCostFromRecords(records: readonly EfficiencyRecord[], env: Record<string, string | undefined> = process.env): number {
   let total = 0;
   // LOKI_INFERENCE_GEO=us bills 1.1x. Applies to token-priced records only; a recorded cost_usd is the provider's own figure.
@@ -212,7 +167,7 @@ export function cacheSavings(records: readonly Pick<EfficiencyRecord, "model" | 
 }
 
 // Read all .loki/metrics/efficiency/*.json files; bad files are skipped
-// (matches Python `except: pass` in run.sh check_budget_limit()). Pass `stats` to learn how
+// (matches Python `except: pass` in the former run.sh check_budget_limit()). Pass `stats` to learn how
 // many were skipped.
 export function readEfficiencyDir(dir: string, stats?: { skipped: number }): EfficiencyRecord[] {
   if (!existsSync(dir)) return [];
@@ -242,209 +197,18 @@ export function readEfficiencyDir(dir: string, stats?: { skipped: number }): Eff
 }
 
 // ---------------------------------------------------------------------------
-// Budget state I/O (atomic write via tmp + rename)
-// ---------------------------------------------------------------------------
-
-// Runtime validator for parsed budget.json content. Mirrors BudgetState shape.
-// Required: limit, budget_limit, budget_used (finite numbers), exceeded (bool).
-// Optional: exceeded_at, created_at (strings if present).
-function isValidBudgetState(v: unknown): v is BudgetState {
-  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
-  const o = v as Record<string, unknown>;
-  if (typeof o["limit"] !== "number" || !Number.isFinite(o["limit"])) return false;
-  if (typeof o["budget_limit"] !== "number" || !Number.isFinite(o["budget_limit"])) return false;
-  if (typeof o["budget_used"] !== "number" || !Number.isFinite(o["budget_used"])) return false;
-  if (typeof o["exceeded"] !== "boolean") return false;
-  if (o["exceeded_at"] !== undefined && typeof o["exceeded_at"] !== "string") return false;
-  if (o["created_at"] !== undefined && typeof o["created_at"] !== "string") return false;
-  return true;
-}
-
-const warnedCorruptBudget = new Set<string>();
-
-// A corrupt budget.json must not reset spend to zero and disarm the cap. Rebuild
-// budget_used from the efficiency records beside it; null only when there is
-// nothing to rebuild from. Warns once per file.
-function rebuildBudgetState(fp: string, efficiencyDir?: string): BudgetState | null {
-  const stats = { skipped: 0 };
-  const records = readEfficiencyDir(efficiencyDir ?? join(dirname(fp), "efficiency"), stats);
-  if (!warnedCorruptBudget.has(fp)) {
-    warnedCorruptBudget.add(fp);
-    console.warn(`[budget] malformed budget state at ${fp}; rebuilding spend from ${records.length} efficiency record(s), skipped ${stats.skipped} malformed`);
-  }
-  if (records.length === 0) return null;
-  const used = calculateCostFromRecords(records);
-  const limit = parseBudgetLimit(process.env["BUDGET_LIMIT"] ?? null) ?? 0;
-  return { limit, budget_limit: limit, budget_used: used, exceeded: limit > 0 && used >= limit };
-}
-
-export function readBudgetState(file?: string, efficiencyDir?: string): BudgetState | null {
-  const fp = file ?? join(lokiDir(), "metrics", "budget.json");
-  if (!existsSync(fp)) return null;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(fp, "utf8"));
-  } catch {
-    return rebuildBudgetState(fp, efficiencyDir);
-  }
-  if (!isValidBudgetState(parsed)) return rebuildBudgetState(fp, efficiencyDir);
-  return parsed;
-}
-
-export function writeBudgetState(state: BudgetState, file?: string): void {
-  const fp = file ?? join(lokiDir(), "metrics", "budget.json");
-  mkdirSync(dirname(fp), { recursive: true });
-  // Build JSON manually to mirror bash heredoc field ordering exactly.
-  const lines: string[] = [];
-  lines.push("{");
-  lines.push(`  "limit": ${formatNumber(state.limit)},`);
-  lines.push(`  "budget_limit": ${formatNumber(state.budget_limit)},`);
-  lines.push(`  "budget_used": ${formatNumber(state.budget_used)},`);
-  if (state.exceeded) {
-    lines.push(`  "exceeded": true,`);
-    const ts = state.exceeded_at ?? isoNow();
-    lines.push(`  "exceeded_at": "${ts}"`);
-  } else {
-    lines.push(`  "exceeded": false`);
-  }
-  lines.push("}");
-  const body = lines.join("\n") + "\n";
-  // Atomic: write tmp then rename. Bash uses cat-heredoc directly (not atomic),
-  // but rename is safer for concurrent reads from dashboard.
-  atomicWriteText(fp, body);
-}
-
-// Format a number to match bash heredoc output. Integers stay integers.
-function formatNumber(n: number): string {
-  if (Number.isInteger(n)) return n.toString();
-  return n.toString();
-}
-
-function isoNow(d: Date = new Date()): string {
-  // Match bash `date -u +%Y-%m-%dT%H:%M:%SZ` (no millis).
-  return d.toISOString().replace(/\.\d{3}Z$/, "Z");
-}
-
-// ---------------------------------------------------------------------------
-// Budget circuit breaker
-// ---------------------------------------------------------------------------
-
-// Parse BUDGET_LIMIT input. Bash strips non-numeric chars then float()-checks
-// (run.sh check_budget_limit() -- `python3 -c "float('${BUDGET_LIMIT//[^0-9.]/}')"`). Returns
-// null when no limit set / invalid.
-//
-// Parity (bug-hunt): bash validates the CLEANED string with python `float()`,
-// which REJECTS a multi-dot string (e.g. "10.0.0", "1.2.3.4", "1..2" all raise
-// ValueError -> check_budget_limit returns 1 = no limit, breaker disabled).
-// `Number.parseFloat` is lenient: it stops at the second dot and returns a
-// truncated number ("10.0.0" -> 10), which would ENFORCE a limit the user never
-// validly set and trip the circuit breaker wrongly. Mirror python `float()` by
-// rejecting any cleaned string that does not parse as a single decimal (at most
-// one dot). `Number(cleaned)` (unlike parseFloat) is whole-string and yields NaN
-// for multi-dot input, exactly matching python's all-or-nothing float().
-function parseBudgetLimit(v: number | string | null | undefined): number | null {
-  if (v === null || v === undefined || v === "") return null;
-  if (typeof v === "number") return Number.isFinite(v) ? v : null;
-  const cleaned = v.replace(/[^0-9.]/g, "");
-  if (!cleaned) return null;
-  // Number() is whole-string (rejects "10.0.0" as NaN) where parseFloat would
-  // truncate to 10. This matches bash's python float() all-or-nothing parse.
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
-}
-
-// Equivalent of check_budget_limit() in bash. Returns whether the budget was
-// exceeded plus the computed cost. When exceeded, writes PAUSE/BUDGET_EXCEEDED
-// signals and updates budget.json (run.sh check_budget_limit()).
-//
-// NOTE: this is a pure side-effecting helper; orchestrator decides what to do
-// with the result. It does NOT emit events (event bus is C1's surface).
-export function checkBudgetLimit(opts: CheckBudgetOptions = {}): CheckBudgetResult {
-  const root = lokiDir();
-  const limit = parseBudgetLimit(opts.budgetLimit ?? process.env["BUDGET_LIMIT"] ?? null);
-  if (limit === null) {
-    return { exceeded: false, warn: false, current_cost: 0, limit: null, measured: false };
-  }
-
-  const efficiencyDir = opts.efficiencyDir ?? join(root, "metrics", "efficiency");
-  const budgetFile = opts.budgetFile ?? join(root, "metrics", "budget.json");
-  const pauseFile = opts.pauseFile ?? join(root, "PAUSE");
-  const signalsDir = opts.signalsDir ?? join(root, "signals");
-  const now = opts.now ?? (() => new Date());
-
-  const records = readEfficiencyDir(efficiencyDir);
-  const measured = records.length > 0;
-  const current = calculateCostFromRecords(records);
-
-  // S-131: a cap is set but nothing has been measured yet -- there is no
-  // efficiency data to compute spend from. $0 here is an absence of
-  // measurement, not a confirmed zero cost, so never pause and never mark
-  // exceeded on it; just surface it as a warning for a human to notice.
-  if (!measured) {
-    return { exceeded: false, warn: true, current_cost: 0, limit, measured: false };
-  }
-
-  // Greater-than-OR-equal (run.sh check_budget_limit()).
-  const exceeded = current >= limit;
-
-  if (exceeded) {
-    const ts = isoNow(now());
-    // PAUSE marker (run.sh check_budget_limit()).
-    mkdirSync(dirname(pauseFile), { recursive: true });
-    writeFileSync(pauseFile, "");
-    // Signal payload (run.sh check_budget_limit(), BUDGET_EXCEEDED).
-    mkdirSync(signalsDir, { recursive: true });
-    const signal = {
-      type: "BUDGET_EXCEEDED",
-      limit,
-      current,
-      timestamp: ts,
-    };
-    writeFileSync(join(signalsDir, "BUDGET_EXCEEDED"), JSON.stringify(signal));
-    writeBudgetState(
-      {
-        limit,
-        budget_limit: limit,
-        budget_used: current,
-        exceeded: true,
-        exceeded_at: ts,
-      },
-      budgetFile,
-    );
-    return { exceeded: true, warn: false, current_cost: current, limit, measured: true };
-  }
-
-  // Update budget.json with current usage when non-zero (run.sh check_budget_limit()).
-  if (current > 0) {
-    writeBudgetState(
-      {
-        limit,
-        budget_limit: limit,
-        budget_used: current,
-        exceeded: false,
-      },
-      budgetFile,
-    );
-  }
-  // R3 anti-surprise warn: spend is in [80%, 100%) of the cap. Non-pausing;
-  // the orchestrator logs it so the user sees it before the hard stop.
-  const warn = current >= BUDGET_WARN_FRACTION * limit;
-  return { exceeded: false, warn, current_cost: current, limit, measured: true };
-}
-
-// ---------------------------------------------------------------------------
 // Rate-limit detection
 // ---------------------------------------------------------------------------
 
-// Generic patterns from run.sh detect_rate_limit() (case-insensitive grep -E).
+// Generic patterns from the former run.sh detect_rate_limit() (case-insensitive grep -E).
 const RATE_LIMIT_PATTERN = /(\b429\b|rate.?limit|too many requests|quota exceeded|request limit|retry.?after)/i; // \b429\b: a bare 429 inside a hash, run id or cost figure (sha256:...a429f..., $0.0429) is not a rate limit
-// Claude-specific reset format (run.sh parse_claude_reset_time()).
+// Claude-specific reset format (from the former run.sh parse_claude_reset_time()).
 const CLAUDE_RESET_PATTERN = /resets [0-9]+[ap]m/;
 // Retry-After header (case-insensitive).
 const RETRY_AFTER_PATTERN = /retry.?after:?\s*([0-9]+)/gi;
 
 // Test stdout/stderr text for any rate-limit indicator. Mirrors is_rate_limited
-// (run.sh detect_rate_limit()). Accepts a single string or an array (we'll concat).
+// (the former run.sh detect_rate_limit()). Accepts a single string or an array (we'll concat).
 export function isRateLimited(text: string | readonly string[]): boolean {
   const haystack = Array.isArray(text) ? text.join("\n") : (text as string);
   if (!haystack) return false;
@@ -453,7 +217,7 @@ export function isRateLimited(text: string | readonly string[]): boolean {
   return false;
 }
 
-// Parse Retry-After value (seconds) from log text (run.sh parse_retry_after()).
+// Parse Retry-After value (seconds) from log text (from the former run.sh parse_retry_after()).
 // Returns the LAST match (bash uses `tail -1`).
 export function parseRetryAfter(text: string): number {
   if (!text) return 0;
@@ -470,7 +234,7 @@ export function parseRetryAfter(text: string): number {
   return last;
 }
 
-// Calculate fallback backoff from provider RPM (run.sh calculate_rate_limit_backoff()).
+// Calculate fallback backoff from provider RPM (from the former run.sh calculate_rate_limit_backoff()).
 // Formula: (120 * 60) / rpm, clamped to [60, 300] seconds.
 export function calculateRateLimitBackoff(retryAfter?: number, providerRpm?: number): number {
   // If a retry-after value was supplied and is positive, prefer it directly.

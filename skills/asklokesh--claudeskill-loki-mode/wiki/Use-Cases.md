@@ -1,6 +1,6 @@
 # Use Cases
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Real-world examples and patterns for using Loki Mode effectively.
 
@@ -198,7 +198,6 @@ loki enterprise token generate ci-pipeline \
 
 # Configure environment
 export LOKI_ENTERPRISE_AUTH=true
-export LOKI_ENTERPRISE_AUDIT=true
 export LOKI_SANDBOX_MODE=true
 export LOKI_STAGED_AUTONOMY=true
 ```
@@ -211,7 +210,6 @@ pipeline {
     environment {
         LOKI_API_TOKEN = credentials('loki-ci-token')
         LOKI_ENTERPRISE_AUTH = 'true'
-        LOKI_ENTERPRISE_AUDIT = 'true'
     }
 
     stages {
@@ -236,8 +234,8 @@ pipeline {
 
     post {
         always {
-            sh 'loki enterprise audit tail > audit-log.txt'
-            archiveArtifacts artifacts: 'audit-log.txt'
+            // each run's event log and signed receipt
+            archiveArtifacts artifacts: '.loki/runs/*/events.jsonl, .loki/runs/*/receipt.json', allowEmptyArchive: true
         }
     }
 }
@@ -273,10 +271,7 @@ loki projects sync
 ```bash
 # Maximum security settings
 export LOKI_ENTERPRISE_AUTH=true
-export LOKI_ENTERPRISE_AUDIT=true
 export LOKI_SANDBOX_MODE=true
-export LOKI_STAGED_AUTONOMY=true
-export LOKI_AUTONOMY_MODE=supervised
 # SANDBOX-SCOPED: restricts which host paths the sandbox mounts writable.
 # Does NOT restrict agent writes inside /app. Needs LOKI_SANDBOX_MODE=true
 # (set above); without it this line enforces nothing.
@@ -293,14 +288,15 @@ export LOKI_PHASE_WEB_RESEARCH=false
 
 **Audit Export:**
 ```bash
-# Export audit logs for compliance review
-loki enterprise audit summary > monthly-audit.json
+# Every run receipt whose head commit is in a range, with index.csv and a verify.sh
+loki receipt bundle --audit v1.4.0..v1.5.0 --out monthly-audit.tgz
 
-# Forward to SIEM
-curl -X POST https://siem.company.com/api/logs \
-  -H "Authorization: Bearer $SIEM_TOKEN" \
-  -d @monthly-audit.json
+# Actions taken through the Control Plane (page with next_cursor for more than 200)
+curl -s -H "Authorization: Bearer $LOKI_CONTROL_TOKEN" \
+  "http://127.0.0.1:47821/v1/audit?since=2026-11-01&until=2026-12-01&limit=200" > hub-actions.json
 ```
+
+Loki does not forward these to a SIEM; ship the files with your own tooling (see [[Audit Logging]]).
 
 ---
 
@@ -395,11 +391,8 @@ export LOKI_COMPLETION_PROMISE="DEPLOYMENT COMPLETE"
 ### Human-in-the-Loop
 
 ```bash
-# Enable supervised mode
-export LOKI_AUTONOMY_MODE=supervised
-
-# Or checkpoint mode for less interruption
-export LOKI_AUTONOMY_MODE=checkpoint
+# Confirm the plan's intent before the run builds (on a terminal)
+LOKI_CONFIRM=1 loki start owner/repo#123
 ```
 
 ### Cross-Project Learning

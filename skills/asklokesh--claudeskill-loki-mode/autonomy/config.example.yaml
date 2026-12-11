@@ -42,16 +42,18 @@ resources:
 security:
   # Require approval before execution (staged autonomy)
   staged_autonomy: false
-  # Enable audit logging
-  audit_log: false
   # Limit concurrent agent spawning
   max_parallel_agents: 10
   # Run in sandboxed container (requires Docker)
   sandbox_mode: false
   # Comma-separated paths agents can modify (empty = all)
   allowed_paths: ""
-  # Comma-separated blocked shell commands
-  blocked_commands: "rm -rf /,dd if=,mkfs,:(){ :|:& };:"
+  # Comma-separated command substrings `loki sandbox run` refuses. Unset, the
+  # sandbox blocks: rm -rf /, dd if=, mkfs and the bash fork bomb. A value may
+  # not contain $ ` | ; & < > ( ) { } [ ] or a backslash (config values are
+  # exported to the environment), so a pattern like the fork bomb can only come
+  # from that built-in default.
+  # blocked_commands: "rm -rf /,dd if=,mkfs"
 
 #===============================================================================
 # Testing Phases (enable/disable specific test phases)
@@ -68,56 +70,6 @@ phases:
   accessibility: true
   regression: true
   uat: true
-
-#===============================================================================
-# Completion & Iteration Control
-#===============================================================================
-completion:
-  # EXPLICIT stop condition text (empty = runs until stopped)
-  promise: ""
-  # Max loop iterations before exit
-  max_iterations: 1000
-  # Ignore ALL completion signals (runs forever)
-  perpetual_mode: false
-
-  # Uncertainty-gated escalation (v7.19.2, default-on).
-  # When >=2 of 3 stuck-proxies (no-change counter, diff-hash oscillation,
-  # persistent council split) co-occur for `uncertainty.rounds` consecutive
-  # rounds, Loki escalates proactively via PAUSE + notification + handoff
-  # instead of silently burning iterations.
-  # IMPORTANT: when autonomy_mode is "perpetual" (the default), PAUSE is
-  # auto-cleared by the consumer so escalation degrades to notify-only; it
-  # does NOT halt the run. These are heuristics, not true metacognition.
-  #
-  # uncertainty:
-  #   # Master toggle. Set to 0 to disable (byte-identical when off).
-  #   escalation: 1
-  #
-  #   # Consecutive rounds where >=2 of 3 proxies must co-occur before
-  #   # escalating. Recommended range 2-3. Higher = less noise, later warning.
-  #   rounds: 2
-  #
-  #   # Proxy 1 threshold: consecutive_no_change must reach this value to mark
-  #   # the no-change proxy hot. Default is COUNCIL_STAGNATION_LIMIT - 1
-  #   # (one below the circuit-breaker limit). Leave unset to use the default.
-  #   # nochange_min: 4
-  #
-  #   # Proxy 3 threshold: trailing council verdicts that must be
-  #   # REJECTED-with-at-least-one-approver (split) to mark the split proxy hot.
-  #   split_rounds: 2
-
-#===============================================================================
-# Model & Routing Settings
-#===============================================================================
-model:
-  # Enable prompt repetition for Haiku agents
-  prompt_repetition: true
-  # Enable confidence-based routing
-  confidence_routing: true
-  # Autonomy level: perpetual, checkpoint, or supervised
-  autonomy_mode: perpetual
-  # Suggest compaction every N iterations
-  compaction_interval: 25
 
 #===============================================================================
 # Parallel Execution (Git Worktrees)

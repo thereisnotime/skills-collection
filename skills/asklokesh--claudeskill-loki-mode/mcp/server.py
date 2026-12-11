@@ -618,20 +618,15 @@ _UNTRUSTED_FIELDS = {
     "mem_timeline": ("actions", "episodes", "decisions"),
     "mem_get": ("entries",),
     "loki_code_search": ("results",),
-    "loki_learnings": ("learnings",),
-    "loki_findings": ("findings",),
     "loki_graph_query": ("answer",),
     "loki_task_queue_list": ("tasks",),
     "loki_task_queue_update": ("task",),
     "loki_project_status": ("orchestrator", "project"),
-    "loki_counter_evidence_template": ("template",),
     "loki_quality_report": ("*",),
     "loki_state_get": ("*",),
     "loki_agent_metrics": ("agents", "aggregate", "token_economics"),
     "loki_checkpoint_restore": ("checkpoints",),
     "loki_get_doc_coverage": ("stale_docs", "missing_docs"),
-    "loki_get_hotspots": ("hotspots",),
-    "loki_get_co_changes": ("co_changed_with",),
     "loki_metrics_efficiency": ("tool_breakdown",),
     "loki_v10_status": ("run_id", "phase", "verdict", "blocked_question"),
     "cp_run_events": ("events",),
@@ -1337,39 +1332,52 @@ async def loki_task_queue_update(
 @mcp.tool()
 async def loki_state_get() -> str:
     """
-    Get the current Loki Mode state including phase, metrics, and status.
-    Use it for a quick read of the current phase, autonomy state and memory presence
-    from the .loki directory. Do not use it for task counts and agent activity (use
-    loki_project_status) or for token and cost numbers (use
-    loki_metrics_efficiency).
+    Get the current Loki Mode state: the newest run and memory presence.
+    Use it for a quick read of the newest run (run_id, the stage it reached, its
+    verdict, start and end times) and memory stats from the .loki directory. Do
+    not use it for task counts and agent activity (use loki_project_status) or
+    for token and cost numbers (use loki_metrics_efficiency).
 
     Returns:
-        JSON object with current state information
+        JSON object with current state information. latest_run is null when no
+        run exists. (autonomy_state and continuity_exists were removed: they read
+        the legacy loop's autonomy-state.json and CONTINUITY.md, which Loki 10
+        does not write.)
     """
     _emit_tool_event_async('loki_state_get', 'start', parameters={})
     try:
-        continuity_path = safe_path_join('.loki', 'CONTINUITY.md')
         loki_dir = safe_path_join('.loki')
 
         state = {
             "initialized": os.path.exists(loki_dir),
-            "autonomy_state": None,
-            "continuity_exists": os.path.exists(continuity_path),
+            "latest_run": None,
             "timestamp": datetime.now(timezone.utc).isoformat()
         }
 
-        # Use StateManager for autonomy state if available
-        manager = _get_mcp_state_manager()
-        if manager and STATE_MANAGER_AVAILABLE:
-            autonomy_data = manager.get_state(ManagedFile.AUTONOMY)
-            if autonomy_data:
-                state["autonomy_state"] = autonomy_data
-        else:
-            # Fallback to direct file read
-            state_path = safe_path_join('.loki', 'autonomy-state.json')
-            if os.path.exists(state_path):
-                with safe_open(state_path, 'r') as f:
-                    state["autonomy_state"] = json.load(f)
+        # The newest Loki 10 run, from its own event log (.loki/runs/<id>/events.jsonl).
+        runs_dir = safe_path_join('.loki', 'runs')
+        try:
+            ids = sorted(d for d in os.listdir(runs_dir) if os.path.isfile(os.path.join(runs_dir, d, 'events.jsonl')))
+        except OSError:
+            ids = []
+        if ids:
+            run = {"run_id": ids[-1], "stage": None, "verdict": None, "started_at": None, "ended_at": None}
+            with safe_open(os.path.join(runs_dir, ids[-1], 'events.jsonl'), 'r') as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(e, dict):
+                        continue
+                    if isinstance(e.get('stage'), str) and e['stage']:
+                        run["stage"] = e['stage']
+                    if e.get('type') == 'run.started':
+                        run["started_at"] = e.get('ts')
+                    elif e.get('type') == 'run.completed':
+                        run["ended_at"] = e.get('ts')
+                        run["verdict"] = (e.get('data') or {}).get('verdict')
+            state["latest_run"] = run
 
         # Get memory stats
         try:
@@ -2214,8 +2222,7 @@ async def loki_quality_report() -> str:
     """
     Get quality gate results including blind review scores, council verdicts, and test coverage.
     Use it for gate results, council verdicts and coverage for the project. Do not
-    use it for the individual review findings of one iteration (use loki_findings)
-    or for overall progress (use loki_project_status).
+    use it for overall progress (use loki_project_status).
 
     Returns:
         JSON with quality gate status, review results, and coverage metrics
@@ -2827,162 +2834,14 @@ async def mem_get(
 
 
 # ============================================================
-# GIT INTELLIGENCE TOOLS (Phase 4 - Repowise native equivalent)
+# DOCUMENTATION COVERAGE TOOL
 # ============================================================
-
-@mcp.tool()
-async def loki_get_hotspots(
-    limit: int = 10,
-) -> str:
-    """Get the most frequently changed files in the repository.
-    Use it to find the files that change most often so you can take extra care
-    there. Do not use it to find which files change with a given file (use
-    loki_get_co_changes) or to check documentation (use loki_get_doc_coverage).
-
-    Identifies code hotspots based on git commit frequency analysis.
-    These files deserve extra care during changes (higher risk of regressions).
-
-    Args:
-        limit: Number of top hotspot files to return (default 10, max 30)
-    """
-    _emit_tool_event_async('loki_get_hotspots', 'start',
-                           parameters={'limit': limit})
-
-    limit = min(max(1, limit), 30)
-
-    try:
-        hotspots_path = safe_path_join('.loki', 'intelligence', 'hotspots.txt')
-    except PathTraversalError:
-        _emit_tool_event_async('loki_get_hotspots', 'complete',
-                               result_status='error', error='Access denied')
-        raise
-
-    if not os.path.exists(hotspots_path):
-        _emit_tool_event_async('loki_get_hotspots', 'complete',
-                               result_status='error', error='Not available')
-        raise LokiToolError(
-            "not_found", "Git intelligence not yet generated",
-            "Run 'loki start' or wait for the next autonomous iteration",
-        )
-
-    try:
-        results = []
-        with safe_open(hotspots_path, 'r') as f:
-            for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                # Format: "  42 path/to/file.py"
-                parts = line.split(None, 1)
-                if len(parts) == 2:
-                    try:
-                        changes = int(parts[0])
-                    except ValueError:
-                        continue
-                    results.append({"file": parts[1], "changes": changes})
-                if len(results) >= limit:
-                    break
-
-        _emit_tool_event_async('loki_get_hotspots', 'complete',
-                               result_status='success', result_count=len(results))
-        return json.dumps({"hotspots": results, "total": len(results)})
-    except Exception as e:
-        logger.error(f"loki_get_hotspots failed: {e}")
-        _emit_tool_event_async('loki_get_hotspots', 'complete',
-                               result_status='error', error=str(e))
-        raise
-
-
-@mcp.tool()
-async def loki_get_co_changes(
-    file_path: str,
-) -> str:
-    """Find files that frequently change together with a given file.
-    Use it before editing a file to learn which other files usually change with it.
-    Do not use it to rank the riskiest files overall (use loki_get_hotspots) or to
-    read code relationships (use loki_graph_query).
-
-    Uses git co-change analysis to identify coupling between files.
-    Useful for understanding hidden dependencies and ensuring related
-    files are updated together.
-
-    Args:
-        file_path: Path to the file to find co-change partners for
-    """
-    _emit_tool_event_async('loki_get_co_changes', 'start',
-                           parameters={'file_path': file_path})
-
-    try:
-        co_changes_path = safe_path_join('.loki', 'intelligence', 'co-changes.json')
-    except PathTraversalError:
-        _emit_tool_event_async('loki_get_co_changes', 'complete',
-                               result_status='error', error='Access denied')
-        raise
-
-    if not os.path.exists(co_changes_path):
-        _emit_tool_event_async('loki_get_co_changes', 'complete',
-                               result_status='error', error='Not available')
-        raise LokiToolError(
-            "not_found", "Git intelligence not yet generated",
-            "Run 'loki start' or wait for the next autonomous iteration",
-        )
-
-    try:
-        with safe_open(co_changes_path, 'r') as f:
-            pairs = json.load(f)
-
-        # Filter pairs involving the requested file. The co-changes.json
-        # producer lives outside this repo, so treat its shape as an external
-        # contract: skip malformed entries (not a 2-element pair) instead of
-        # letting one bad row raise and abort the whole tool, and skip
-        # self-pairs (a file is not its own co-change partner) which would
-        # otherwise report file_path against itself.
-        results = []
-        for entry in pairs:
-            try:
-                pair_files, count = entry
-            except (ValueError, TypeError):
-                continue
-            if not isinstance(pair_files, (list, tuple)) or len(pair_files) != 2:
-                continue
-            # Coerce the count to int so a mixed-type producer (one row's
-            # count a string, another's an int) does not raise TypeError when
-            # results are sorted below. Skip rows whose count is not numeric.
-            try:
-                count = int(count)
-            except (ValueError, TypeError):
-                continue
-            a, b = pair_files[0], pair_files[1]
-            if a == b:
-                continue
-            if a == file_path:
-                results.append({"partner": b, "co_changes": count})
-            elif b == file_path:
-                results.append({"partner": a, "co_changes": count})
-
-        # Sort by co-change count descending
-        results.sort(key=lambda x: x["co_changes"], reverse=True)
-
-        _emit_tool_event_async('loki_get_co_changes', 'complete',
-                               result_status='success', result_count=len(results))
-        return json.dumps({
-            "file": file_path,
-            "co_changed_with": results,
-            "total": len(results)
-        })
-    except Exception as e:
-        logger.error(f"loki_get_co_changes failed: {e}")
-        _emit_tool_event_async('loki_get_co_changes', 'complete',
-                               result_status='error', error=str(e))
-        raise
-
 
 @mcp.tool()
 async def loki_get_doc_coverage() -> str:
     """Get documentation coverage status for the project.
     Use it to decide where documentation work is needed, based on the docs manifest.
-    Do not use it to find risky code (use loki_get_hotspots) or to search code (use
-    loki_code_search).
+    Do not use it to search code (use loki_code_search).
 
     Reads from the docs manifest to report which files are documented,
     which have stale documentation, and which are missing docs entirely.
@@ -3031,140 +2890,6 @@ async def loki_get_doc_coverage() -> str:
         logger.error(f"loki_get_doc_coverage failed: {e}")
         _emit_tool_event_async('loki_get_doc_coverage', 'complete',
                                result_status='error', error=str(e))
-        raise
-
-
-# ============================================================
-# Phase 1 artifact tools (v7.5.3) -- expose findings + learnings +
-# counter-evidence templates produced by the Bun runner under .loki/.
-# ============================================================
-
-@mcp.tool()
-async def loki_findings(iteration: int = -1) -> str:
-    """Read structured code-review findings for a given iteration.
-    Use it to read the structured review findings of one iteration, newest by
-    default. Do not use it for gate and council summaries (use loki_quality_report)
-    or to prepare counter-evidence (use loki_counter_evidence_template).
-
-    Args:
-        iteration: iteration number (default -1 = most recent).
-    Returns: JSON {iteration, review_id, findings: [...]}.
-    """
-    _emit_tool_event_async('loki_findings', 'start',
-                           parameters={'iteration': iteration})
-    try:
-        import re as _re
-        state_dir = safe_path_join('.loki', 'state')
-        if iteration >= 0:
-            persisted = safe_path_join('.loki', 'state', f'findings-{iteration}.json')
-            if os.path.exists(persisted):
-                with safe_open(persisted, 'r') as f:
-                    data = json.load(f)
-                _emit_tool_event_async('loki_findings', 'complete', result_status='success')
-                return json.dumps(data)
-        if iteration < 0 and os.path.exists(state_dir):
-            files = [n for n in os.listdir(state_dir) if _re.fullmatch(r'findings-\d+\.json', n)]
-            if files:
-                files.sort(key=lambda n: int(_re.sub(r'\D', '', n) or '0'))
-                with safe_open(safe_path_join('.loki', 'state', files[-1]), 'r') as f:
-                    data = json.load(f)
-                _emit_tool_event_async('loki_findings', 'complete', result_status='success')
-                return json.dumps(data)
-        reviews_dir = safe_path_join('.loki', 'quality', 'reviews')
-        if not os.path.exists(reviews_dir):
-            _emit_tool_event_async('loki_findings', 'complete', result_status='success')
-            return json.dumps({"iteration": iteration, "review_id": None, "findings": []})
-        candidates = sorted([d for d in os.listdir(reviews_dir)
-                             if d.startswith('review-')
-                             and os.path.isdir(os.path.join(reviews_dir, d))])
-        if iteration >= 0:
-            candidates = [c for c in candidates if c.endswith(f'-{iteration}')]
-        if not candidates:
-            _emit_tool_event_async('loki_findings', 'complete', result_status='success')
-            return json.dumps({"iteration": iteration, "review_id": None, "findings": []})
-        latest = candidates[-1]
-        review_path = safe_path_join('.loki', 'quality', 'reviews', latest)
-        sev_re = _re.compile(r'\[(Critical|High|Medium|Low)\]\s*(.+)', _re.IGNORECASE)
-        file_re = _re.compile(r'([\w./\-]+\.[a-zA-Z]+):(\d+)')
-        findings = []
-        for entry in os.listdir(review_path):
-            if not entry.endswith('.txt'):
-                continue
-            if entry in ('diff.txt', 'files.txt', 'anti-sycophancy.txt'):
-                continue
-            if entry.endswith('-prompt.txt'):
-                continue
-            reviewer = entry[:-4]
-            try:
-                entry_path = safe_path_join(review_path, entry)
-            except PathTraversalError:
-                # Skip listdir entries that resolve outside the review dir
-                # (defensive against e.g. "../etc/passwd"-style names).
-                continue
-            with safe_open(entry_path, 'r') as f:
-                body = f.read()
-            for line in body.splitlines():
-                stripped = line.strip().lstrip('-* ').strip()
-                m = sev_re.match(stripped)
-                if not m:
-                    continue
-                sev_raw, desc = m.group(1), m.group(2).strip()
-                sev = sev_raw[:1].upper() + sev_raw[1:].lower()
-                fl = file_re.search(desc)
-                findings.append({
-                    "severity": sev, "reviewer": reviewer, "description": desc,
-                    "file": fl.group(1) if fl else None,
-                    "line": int(fl.group(2)) if fl else None,
-                    "raw": stripped,
-                })
-        result = {"iteration": iteration, "review_id": latest, "findings": findings}
-        _emit_tool_event_async('loki_findings', 'complete', result_status='success')
-        return json.dumps(result)
-    except Exception as e:
-        logger.error(f"loki_findings failed: {e}")
-        _emit_tool_event_async('loki_findings', 'complete', result_status='error', error=str(e))
-        raise
-
-
-@mcp.tool()
-async def loki_learnings(limit: int = 50) -> str:
-    """Read recent learnings (newest first) from relevant-learnings.json.
-    Use it to read recent learnings recorded in relevant-learnings.json, newest
-    first, to avoid repeating past mistakes. Do not use it to search or rank memory
-    (use loki_memory_retrieve or mem_search) or to save a new lesson (use
-    loki_memory_store_pattern).
-    """
-    _emit_tool_event_async('loki_learnings', 'start', parameters={'limit': limit})
-    try:
-        path = safe_path_join('.loki', 'state', 'relevant-learnings.json')
-        if not os.path.exists(path):
-            _emit_tool_event_async('loki_learnings', 'complete', result_status='success')
-            return json.dumps({"version": 1, "learnings": [], "total": 0})
-        try:
-            with safe_open(path, 'r') as f:
-                data = json.load(f)
-        except (json.JSONDecodeError, ValueError) as je:
-            # Surface corruption explicitly rather than masking it as empty.
-            logger.error(f"loki_learnings corrupt file at {path}: {je}")
-            _emit_tool_event_async('loki_learnings', 'complete',
-                                   result_status='error', error=str(je))
-            raise LokiToolError(
-                "corrupt_state", "Learning file corrupted",
-                f"Repair or delete {path}, then retry.",
-            )
-        learnings = data.get('learnings', []) if isinstance(data, dict) else []
-        if not isinstance(learnings, list):
-            learnings = []
-        sliced = list(reversed(learnings))[:max(1, int(limit))]
-        result = {"version": data.get('version', 1) if isinstance(data, dict) else 1,
-                  "total": len(learnings), "learnings": sliced}
-        _emit_tool_event_async('loki_learnings', 'complete', result_status='success')
-        return json.dumps(result)
-    except LokiToolError:
-        raise
-    except Exception as e:
-        logger.error(f"loki_learnings failed: {e}")
-        _emit_tool_event_async('loki_learnings', 'complete', result_status='error', error=str(e))
         raise
 
 
@@ -3329,68 +3054,6 @@ async def loki_verify_fast(path: str = ".", diff_base: str = "") -> str:
         raise LokiToolError(
             'internal_error', str(exc) or type(exc).__name__,
             'Verification did not run; treat the verdict as INCONCLUSIVE and retry.')
-
-
-@mcp.tool()
-async def loki_counter_evidence_template(iteration: int) -> str:
-    """Generate a counter-evidence file template for the given iteration.
-    Use it when you disagree with review findings and need a pre-filled file to
-    argue each one. Do not use it to read the findings themselves (use
-    loki_findings); it only generates the template for the iteration.
-
-    Pre-fills canonical findingId for each Critical/High finding so the
-    user only has to fill in `claim` + `proofType`. Save the template
-    body to .loki/state/counter-evidence-<iteration>.json to dispute
-    findings via the override council.
-    """
-    _emit_tool_event_async('loki_counter_evidence_template', 'start',
-                           parameters={'iteration': iteration})
-    try:
-        findings_data = json.loads(await loki_findings(iteration=iteration))
-        if 'error' in findings_data:
-            _emit_tool_event_async('loki_counter_evidence_template', 'complete',
-                                   result_status='error',
-                                   error=findings_data.get('error'))
-            return json.dumps(findings_data)
-        findings = findings_data.get('findings', [])
-        if not findings:
-            _emit_tool_event_async('loki_counter_evidence_template', 'complete',
-                                   result_status='success')
-            return json.dumps({"iteration": iteration, "template": None,
-                               "message": f"No findings for iteration {iteration}."})
-        evidence = []
-        for f in findings:
-            if f.get('severity') not in ('Critical', 'High'):
-                continue
-            head = (f.get('raw') or '').strip()[:80]
-            evidence.append({
-                "findingId": f"{f.get('reviewer', '')}::{head}",
-                "claim": "(describe why this finding is wrong, in one sentence)",
-                "proofType": "duplicate-code-path",
-                "artifacts": ["(file path or command output backing your claim)"],
-                "_finding_for_reference": {
-                    "severity": f.get('severity'),
-                    "description": f.get('description'),
-                    "file": f.get('file'),
-                    "line": f.get('line'),
-                },
-            })
-        result = {
-            "iteration": iteration,
-            "template": {"iteration": iteration, "evidence": evidence},
-            "usage": (f"Save to .loki/state/counter-evidence-{iteration}.json "
-                      "after filling in `claim` and `proofType`. proofType MUST "
-                      "be one of: file-exists, test-passes, grep-miss, "
-                      "reviewer-misread, duplicate-code-path, out-of-scope."),
-        }
-        _emit_tool_event_async('loki_counter_evidence_template', 'complete',
-                               result_status='success')
-        return json.dumps(result)
-    except Exception as e:
-        logger.error(f"loki_counter_evidence_template failed: {e}")
-        _emit_tool_event_async('loki_counter_evidence_template', 'complete',
-                               result_status='error', error=str(e))
-        raise
 
 
 # ============================================================
@@ -3573,7 +3236,7 @@ def _run_http_transport(port):
 # ============================================================
 # READ-ONLY MODE (CP-ASK slice 1)
 # ============================================================
-# `--read-only` (or LOKI_MCP_READ_ONLY=1) keeps ONLY the tools named here.
+# `--read-only` keeps ONLY the tools named here.
 # Everything else is removed from the registry, so a tool added later is absent
 # in read-only mode until someone classifies it and adds it to this list (fail
 # closed). Tools that spawn processes or write, even ones that sound like a
@@ -3590,11 +3253,7 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
     "mem_search",
     "mem_timeline",
     "mem_get",
-    "loki_get_hotspots",
-    "loki_get_co_changes",
     "loki_get_doc_coverage",
-    "loki_findings",
-    "loki_learnings",
     # CP data tools (CP-ASK slice 2): GET-only over the Control Plane read API.
     "cp_runs_search",
     "cp_run_get",
@@ -3605,12 +3264,6 @@ READ_ONLY_TOOL_ALLOWLIST = frozenset({
     "cp_cost",
     "cp_repos_list",
 })
-
-
-def read_only_env_enabled() -> bool:
-    """LOKI_MCP_READ_ONLY accepts 1, true, yes (case-insensitive)."""
-    return os.environ.get('LOKI_MCP_READ_ONLY', '').strip().lower() in (
-        '1', 'true', 'yes')
 
 
 def apply_read_only_mode(server=None):
@@ -3653,8 +3306,7 @@ def main():
                              'Does not start a server.'))
     parser.add_argument('--read-only', action='store_true',
                        help=('Register only the read allowlist '
-                             '(READ_ONLY_TOOL_ALLOWLIST). Also enabled by '
-                             'LOKI_MCP_READ_ONLY=1.'))
+                             '(READ_ONLY_TOOL_ALLOWLIST).'))
     args = parser.parse_args()
 
     # --check-sdk: if we reached here, the module-level loader already imported
@@ -3667,7 +3319,7 @@ def main():
             sys.exit(0)
         sys.exit(1)
 
-    if args.read_only or read_only_env_enabled():
+    if args.read_only:
         apply_read_only_mode()
 
     # Register cleanup to prevent file handle leaks on shutdown/restart

@@ -153,8 +153,8 @@ elif [ -f "$REPO_ROOT/loki-ts/dist/loki.js" ]; then
         BUN_CLI="$REPO_ROOT/loki-ts/src/cli.ts"
     fi
 elif [ -f "$REPO_ROOT/loki-ts/src/cli.ts" ]; then
-    # Git clone: loki-ts/dist is built, never committed. Build it once (autonomy/run.sh and the
-    # control plane call dist/loki.js directly), then run it. The build is atomic, so a failure
+    # Git clone: loki-ts/dist is built, never committed. Build it once (the control plane
+    # calls dist/loki.js directly), then run it. The build is atomic, so a failure
     # leaves no dist and the run falls back to src as it always did.
     BUN_CLI="$REPO_ROOT/loki-ts/src/cli.ts"
     if command -v bun >/dev/null 2>&1; then
@@ -441,7 +441,7 @@ _loki_print_autonomy() {
 # WHY HERE. This shim runs for BOTH routes before any exec, so one emit at this
 # point covers all four dispositions of a start: the Bun SDK fork, the
 # needs-bash divert, LOKI_LEGACY_BASH, and the no-Bun fallthrough. An emit down
-# in run.sh would be bash-route-only and would report installs climbing while
+# in autonomy/loki would be bash-route-only and would report installs climbing while
 # starts sat near zero under LOKI_SDK_MODE=full, which is exactly the blind spot
 # this is meant to close. Placed after the removed-provider guard (that path exits) and
 # before the LOKI_LEGACY_BASH check (which execs).
@@ -522,7 +522,7 @@ _loki_role_preview() {
 }
 # FR02: --detach/-d on a Loki 10 run. Re-launches the same engine10 argv in its own session, so closing the terminal
 # sends it no SIGHUP (a foreground run stops on SIGHUP by design, runner/worker_proc.ts). stdin /dev/null, output to a log.
-# Same launcher ladder as autonomy/loki _loki_new_session_exec and run.sh (legacy copies bin/loki cannot source).
+# Same launcher ladder as autonomy/loki _loki_new_session_exec (a copy, since bin/loki cannot source it).
 _loki_e10_detach() { # $1 = bun, rest = engine10 args with --detach/-d already removed
     local lb="$1" top ldir log pid rc=0 settle i=0
     shift
@@ -821,10 +821,6 @@ if [ -f "$REPO_ROOT/autonomy/route.sh" ]; then
     loki_route_dispatch "$@" || _r_rc=$?
     case "$_r_rc" in 7) exit 0 ;; 8) exit 2 ;; esac
     if [ "$R_DECIDED" = "1" ]; then
-        if [ "$_LOKI_START_ATTEMPTS" = "1" ] && [ "$R_ENGINE" = "legacy" ]; then
-            echo "loki: --attempts runs only the Loki 10 engine, but this call routes to the legacy engine ($R_REASON); drop --attempts or the legacy request." >&2
-            exit 2
-        fi
         _R_APPLIED=1
         if [ -n "$R_SESSION_MODEL" ]; then
             case "$R_SESSION_MODEL" in small) R_SESSION_MODEL=fast ;; medium) R_SESSION_MODEL=development ;; high) R_SESSION_MODEL=planning ;; esac
@@ -836,6 +832,7 @@ if [ -f "$REPO_ROOT/autonomy/route.sh" ]; then
         unset _r_kv
         if [ "$R_E10" = "1" ] && [ -n "${R_E10_CAP_S:-}" ]; then export LOKI_E10_CAP_S="$R_E10_CAP_S"; fi
         if [ "$R_E10" = "1" ] && [ -n "${R_DEADLINE_S:-}" ]; then export LOKI_RUN_DEADLINE_S="$R_DEADLINE_S"; fi # --max-time
+        if [ "$R_E10" = "1" ] && [ -n "${R_VERIFY_MAX_S:-}" ]; then export LOKI_E10_VERIFY_MAX_S="$R_VERIFY_MAX_S"; fi # --verify-max-time
         if [ "$R_E10" = "1" ] && [ "${R_COST:-}" = "lean" ]; then # --cost lean: the --haiku levers without LOKI_COST_FIRST; an explicit env value wins
             : "${LOKI_ROUTER:=auto}"; : "${LOKI_E10_TRIM:=1}"; : "${LOKI_E10_SMALL_NO_RUNNER:=1}"; : "${LOKI_E10_SMALL_MAX_CHARS:=1200}"
             export LOKI_ROUTER LOKI_E10_TRIM LOKI_E10_SMALL_NO_RUNNER LOKI_E10_SMALL_MAX_CHARS LOKI_COST_PROFILE=lean
@@ -884,15 +881,13 @@ case "v10" in
                     done
                     unset _pk
                 fi
-                # Bare `loki verify` follows the newest run: a v10 run newer than the newest
-                # legacy proof is verified by v10, so a FAILED default run is never VERIFIED.
-                # Only a bare call or a v10 run id (e10-*) goes there; any flag (--fast, --pr, --json, unknown) stays on legacy verify.
+                # Bare `loki verify` (or a v10 run id, e10-*) follows the newest run when one exists, so a
+                # FAILED default run is never VERIFIED. Any flag (--fast, --pr, --json, unknown) stays on legacy verify.
                 if [ "$1" = "verify" ] && [ "$_e10" = "0" ] && case "${2:-}" in ""|e10-*) true ;; *) false ;; esac; then
-                    _r10=""; _p10=""
+                    _r10=""
                     for _d in "${LOKI_DIR:-.loki}"/runs/e10-*/; do [ -d "$_d" ] && _r10="$_d"; done
-                    for _d in "${LOKI_DIR:-.loki}"/proofs/*/proof.json; do [ -f "$_d" ] && { [ -z "$_p10" ] || [ "$_d" -nt "$_p10" ]; } && _p10="$_d"; done
-                    if [ -n "$_r10" ] && { [ -z "$_p10" ] || [ "$_r10" -nt "$_p10" ]; }; then _e10=1; fi
-                    unset _r10 _p10 _d
+                    if [ -n "$_r10" ]; then _e10=1; fi
+                    unset _r10 _d
                 fi
                 ;;
             # SPEC-FIRST-INTENT: only `plan ... --spec` is a v10 command; every other plan call stays on the legacy CLI.
@@ -995,25 +990,6 @@ if [ "${1:-}" = "start" ] && [ "$_LOKI_START_ATTEMPTS" = "1" ]; then
     exec bun "${_LOKI_BUN_SAFE[@]}" "$BUN_CLI" "$@"
 fi
 
-# CLI consolidation (Phase A): `trust detail` is the grouped form of the
-# trust-metrics breakdown. The Bun `trust` handler only knows the trajectory
-# view (it rejects unknown args), and Phase A moves no handler logic, so the
-# `detail` subcommand lives only in bash (cmd_trust -> cmd_trust_metrics).
-# Force the bash route whenever `detail` appears as a trust arg (flag-anywhere:
-# `trust detail`, `trust --json detail`, `trust detail --json` all resolve
-# identically to the bash `trust-metrics` breakdown). Without this, only the
-# exact `trust detail` order routed to bash and `trust --json detail` hit the
-# Bun handler, which rejected `detail` to stderr while bash rejects to stdout --
-# divergent error channels for the same malformed input. Bare `trust` /
-# `trust --json` (no `detail`) stay on the Bun-native trajectory path above.
-if [ "${1:-}" = "trust" ]; then
-    for _trust_arg in "${@:2}"; do
-        if [ "$_trust_arg" = "detail" ]; then
-            exec "$BASH_CLI" "$@"
-        fi
-    done
-fi
-
 # `doctor --airgap` (egress audit) lives only in bash (_loki_airgap_audit).
 # The Bun doctor rejected the flag, so the default route had no audit at all.
 # Routed here, flag-anywhere, so the committed dist needs no rebuild and bash
@@ -1050,8 +1026,7 @@ fi
 # while the deprecated `kpis` alias actually worked, inverting the deprecation.
 # Route `report kpis` to Bun when `kpis` is the report SUBCOMMAND, i.e. the FIRST
 # non-flag token after `report`. This satisfies `report kpis`, `report kpis
-# --json`, and `report --json kpis` (the flag-anywhere orderings the trust-detail
-# precedent established), while NOT hijacking `kpis` when it appears as a
+# --json`, and `report --json kpis` (every flag-anywhere ordering), while NOT hijacking `kpis` when it appears as a
 # positional VALUE of a different report subcommand. `report export json kpis`
 # (kpis = the export output filename) must keep working exactly as on main
 # (v7.31.0): exit 0, file `kpis` created. So we scan past leading flags, take the
@@ -1100,7 +1075,7 @@ if [ "${1:-}" = "onboard" ] && [ "${2:-}" = "pr" ]; then _loki_onboard_bun="onbo
 case "${1:-}" in
     version|--version|-v|status|stats|doctor|provider|memory|lessons|knowledge|ask|rollback|internal|kpis|estimate|trust|proof|receipt|wiki|crash|control|contract|slack|queue|outbox|issues|claim|answer|address|undo|runs|verify-pr|improve|completion|__complete|"$_loki_onboard_bun")
         # v7.5.2: rollback added (wires loki-ts/src/commands/rollback.ts).
-        # v7.5.3: internal added for autonomy/run.sh phase1-hooks calls.
+        # v7.5.3: internal added (hidden runtime hooks for Loki's own bash commands).
         # v7.5.28: kpis added (Phase K MVP: read-only KPI snapshot).
         # R4: trust added (visible trust trajectory; Bun route, bash fallback).
         # crash added (Crash Reporting Phase 0: inspect/manually submit local

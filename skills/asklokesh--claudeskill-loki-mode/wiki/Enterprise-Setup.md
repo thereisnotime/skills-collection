@@ -1,6 +1,6 @@
 # Enterprise Setup Guide
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Quick setup guide for enabling Loki Mode enterprise features. All features are opt-in -- set the relevant environment variables to activate.
 
@@ -50,21 +50,29 @@ Check the features you need and set the corresponding environment variables.
 
 ### Observability (OTEL)
 
+`loki start` does not export traces by itself. The OTEL bridge does: a process
+you start by hand in the project directory and leave running.
+
 ```bash
-# Required: Point to your OTEL collector
+# Required: your OTLP/HTTP collector, and the per-run spans
 export LOKI_OTEL_ENDPOINT="http://localhost:4318"
+export LOKI_OTEL_GENAI=1
 
-# Optional: Custom service name (default: loki-mode)
+# Optional: custom service name (default: loki-mode)
 export LOKI_SERVICE_NAME="loki-mode-prod"
+
+node "$(npm root -g)/loki-mode/src/observability/otel-bridge.js"
 ```
 
-**What you get:** Distributed traces for the RARV cycle, quality gates, agent lifecycle, and council reviews. Prometheus-compatible metrics (task duration, gate results, token consumption).
+**What you get:** for every finished run under `.loki/runs/`, a span for the
+run (`invoke_agent loki`), one per stage (`stage <name>`) and one per tool call
+(`execute_tool <name>`). All runs exported by one bridge process share one trace
+id (`LOKI_TRACE_ID` when set, otherwise random per bridge start). A run is exported once it has finished,
+not while it runs. No metrics are exported.
 
-**Verify:**
-```bash
-# Check OTEL is active
-curl http://127.0.0.1:47821/health | python3 -c "import sys,json; print(json.load(sys.stdin))"
-```
+**Verify:** after a run finishes, its spans appear in your collector or tracing
+backend. Collector config and vendor setup (Grafana, Honeycomb, Datadog):
+[docs/OTEL-COLLECTOR.md](https://github.com/asklokesh/loki-mode/blob/main/docs/OTEL-COLLECTOR.md).
 
 ### Policy Engine
 
@@ -93,27 +101,23 @@ loki policy check pr
 
 ### Audit Logging
 
-Enabled by default. Configure optional features:
-
-```bash
-# Syslog forwarding
-export LOKI_AUDIT_SYSLOG_HOST="syslog.company.com"
-export LOKI_AUDIT_SYSLOG_PORT="514"
-export LOKI_AUDIT_SYSLOG_PROTO="udp"
-
-# Log rotation (defaults shown)
-export LOKI_AUDIT_MAX_SIZE_MB="10"
-export LOKI_AUDIT_MAX_FILES="10"
-```
+Nothing to configure. Every run writes its event log and signed receipt to
+`.loki/runs/<run id>/`, and the Control Plane records actions taken through it
+in its `actions` table. There is no syslog or SIEM forwarding and no retention
+setting for those rows; see [Audit Logging](Audit-Logging) for how to read and
+export each record. The old dashboard audit log and its settings
+(`LOKI_AUDIT_SYSLOG_*`, `LOKI_AUDIT_MAX_SIZE_MB`, `LOKI_AUDIT_MAX_FILES`) were
+removed with the Python dashboard server.
 
 **Verify:**
 ```bash
 # Recent actions recorded by the Control Plane: dashboard actions (start, stop, retry, resume, settings, workspace, merge, checkpoints),
 # answers given with an API token, and every tenancy command that changes the store (organisations, teams, users, members, tokens);
 # the full list of kinds is in Enterprise-Features, Tracked Actions
-curl "http://127.0.0.1:47821/v1/audit?limit=5"
+curl -H "Authorization: Bearer $LOKI_CONTROL_TOKEN" "http://127.0.0.1:47821/v1/audit?limit=5"
 
-# There is no HTTP route that verifies the hash chain: that chain is written only on the legacy engine route
+# A run's event log and receipt
+loki verify <run id>
 ```
 
 ### Authentication
@@ -169,31 +173,20 @@ export LOKI_GITHUB_SYNC="true"
 # GITHUB_TOKEN is typically set by GitHub Actions automatically
 ```
 
-### Slack Notifications
+### Slack
+
+`loki slack serve` needs both; the `loki trigger` server's `/slack` endpoint
+needs the signing secret (see `docs/slack.md`).
 
 ```bash
-export LOKI_SLACK_BOT_TOKEN="xoxb-your-bot-token"
-export LOKI_SLACK_SIGNING_SECRET="your-signing-secret"
-export LOKI_SLACK_CHANNEL="#loki-alerts"
+export SLACK_BOT_TOKEN="xoxb-your-bot-token"
+export SLACK_SIGNING_SECRET="your-signing-secret"
 ```
 
 **Verify:**
 ```bash
-curl -H "Authorization: Bearer $LOKI_SLACK_BOT_TOKEN" \
+curl -H "Authorization: Bearer $SLACK_BOT_TOKEN" \
   https://slack.com/api/auth.test
-```
-
-### Microsoft Teams Notifications
-
-```bash
-export LOKI_TEAMS_WEBHOOK_URL="https://your-tenant.webhook.office.com/..."
-```
-
-**Verify:**
-```bash
-curl -X POST "$LOKI_TEAMS_WEBHOOK_URL" \
-  -H "Content-Type: application/json" \
-  -d '{"text": "Loki Mode test"}'
 ```
 
 ## Environment Variable Reference
@@ -202,26 +195,22 @@ curl -X POST "$LOKI_TEAMS_WEBHOOK_URL" \
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `LOKI_OTEL_ENDPOINT` | -- | OTLP/HTTP endpoint |
+| `LOKI_OTEL_ENDPOINT` | -- | OTLP/HTTP endpoint for the OTEL bridge |
+| `LOKI_OTEL_GENAI` | -- | `1`: the bridge exports each finished run's spans |
 | `LOKI_SERVICE_NAME` | `loki-mode` | OTEL service name |
 | `LOKI_CONTROL_TOKEN` | -- | Owner bearer token for the Control Plane `/v1` API |
 | `LOKI_TENANCY` | -- | `1` turns on organisations, roles and scoped API tokens (off by default) |
 | `LOKI_TLS_CERT` | -- | TLS certificate path |
 | `LOKI_TLS_KEY` | -- | TLS key path |
-| `LOKI_DASHBOARD_CORS` | localhost | Allowed CORS origins (comma-separated) |
 
 ### Audit
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_AUDIT_DISABLED` | `false` | Disable audit logging |
-| `LOKI_ENTERPRISE_AUDIT` | -- | Force-enable audit |
-| `LOKI_AUDIT_NO_INTEGRITY` | `false` | Disable hash chain |
-| `LOKI_AUDIT_MAX_SIZE_MB` | `10` | Log rotation size |
-| `LOKI_AUDIT_MAX_FILES` | `10` | Max rotated files |
-| `LOKI_AUDIT_SYSLOG_HOST` | -- | Syslog host |
-| `LOKI_AUDIT_SYSLOG_PORT` | `514` | Syslog port |
-| `LOKI_AUDIT_SYSLOG_PROTO` | `udp` | Syslog protocol |
+No audit settings. The removed dashboard audit log's variables
+(`LOKI_AUDIT_DISABLED`, `LOKI_ENTERPRISE_AUDIT`, `LOKI_AUDIT_NO_INTEGRITY`,
+`LOKI_AUDIT_MAX_SIZE_MB`, `LOKI_AUDIT_MAX_FILES`, `LOKI_AUDIT_SYSLOG_HOST`,
+`LOKI_AUDIT_SYSLOG_PORT`, `LOKI_AUDIT_SYSLOG_PROTO`) are read by nothing.
+`LOKI_AUDIT_VERIFIER` and `LOKI_AUDIT_EXPECT_KID` configure the `verify.sh` in
+a `loki receipt bundle --audit` archive (see Environment Variables).
 
 ### OIDC
 
@@ -235,17 +224,12 @@ login; on a Control Plane without `LOKI_CONTROL_TOKEN` they only make the legacy
 | `LOKI_JIRA_URL` | -- | Jira base URL |
 | `LOKI_JIRA_EMAIL` | -- | Jira user email for the API token |
 | `LOKI_JIRA_TOKEN` | -- | Jira API token |
-| `LOKI_JIRA_EPIC_KEY` | -- | Epic to attach updates to |
 | `LOKI_LINEAR_TOKEN` | -- | Linear API key |
-| `LOKI_LINEAR_TEAM_ID` | -- | Linear team ID |
-| `LOKI_LINEAR_PROJECT_ID` | -- | Linear project ID |
 | `LOKI_GITHUB_SYNC` | -- | Enable GitHub sync |
-| `LOKI_SLACK_BOT_TOKEN` | -- | Slack bot token |
-| `LOKI_SLACK_SIGNING_SECRET` | -- | Slack signing secret |
-| `LOKI_SLACK_CHANNEL` | -- | Default Slack channel |
+| `SLACK_BOT_TOKEN` | -- | Slack bot token (`loki slack serve`) |
+| `SLACK_SIGNING_SECRET` | -- | Slack signing secret (`loki slack serve`, `loki trigger` `/slack`) |
 | `LOKI_SLACK_WEBHOOK` | -- | Slack webhook URL |
-| `LOKI_TEAMS_WEBHOOK_URL` | -- | Teams webhook URL |
-| `LOKI_TEAMS_WEBHOOK_SECRET` | -- | Teams webhook secret |
+| `TEAMS_SECURITY_TOKEN` | -- | Teams outgoing webhook security token (`loki trigger` `/teams`) |
 
 ## SDKs
 

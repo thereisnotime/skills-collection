@@ -30,16 +30,17 @@ egress severed:
 | `loki version` | works |
 | `loki doctor --json` | works |
 | `loki plan <spec> --json` | works -- full cost and complexity estimate |
-| `loki proof list` | works |
-| `loki proof verify <id>` | works, and correctly reported `tree_drift: true` |
 | `loki heal <repo> --assess --json` | works -- maturity, ranked targets, runtime |
 
 The whole evaluate-before-you-buy path runs disconnected. You can assess a
 legacy codebase, estimate what a build would cost, and verify an existing
 receipt without a single packet leaving the machine.
 
-`loki proof verify` deserves emphasis: an auditor can re-check a receipt against
-the repository offline and get a genuine verdict, including detecting drift.
+Checking a receipt is offline too: `loki verify <run id>` reads only the run
+directory (`.loki/runs/<run id>/`) and the signing key, or the key given with
+`--pubkey`, so an auditor gets a genuine verdict with no network. It makes a
+network call only with `--url`. (The two receipt rows this table used to carry
+were measured on the proof pages of the removed legacy loop.)
 
 ## The one required egress, stated plainly
 
@@ -137,7 +138,7 @@ install or start, and what the profile does about each:
 | Ask (`LOKI_CP_ASK=1`) runs the `claude` CLI from the Control Plane | on request | off unless set; the profile's egress policy would block its model call; the doctor check reports it |
 | A run started from the dashboard in the Control Plane pod | on request | needs a model endpoint like any build; the profile's egress policy blocks it. Start runs where Loki runs and ship them here |
 | Dashboard fonts, scripts, styles | page load | none: the UI loads nothing from another host (a leg in `tests/min/docker-and-zip-sources.sh` keeps it so) |
-| OTEL (`config.otelEndpoint`) and object-store sync (`storage.endpoint`) | only when configured | the render refuses a host not in `airgap.allowedHosts` (exception: `profile.allow.unlistedHosts`) |
+| OTEL (`config.otelEndpoint`) | only when configured | the render refuses a host not in `airgap.allowedHosts` (exception: `profile.allow.unlistedHosts`) |
 | Slack, Teams, Jira, syslog, webhooks | only when configured through `extraEnv` | not checked by the render (env names vary); `loki doctor --airgap` names each one that is set |
 | Delegate PR, issue mode, app runner, quality-gate `npx`, dashboard venv | worker builds | not in this profile (no worker); switches as listed above: `LOKI_DELEGATE_PR=0`, `LOKI_APP_RUNNER=false`, `LOKI_DASHBOARD=false`. Issue mode (`owner/repo#N`) needs GitHub |
 | Compose: the `autonomi` image `${LOKI_IMAGE:-asklokesh/loki-mode:latest}` | `docker compose up` | pulled from Docker Hub by the `latest` tag unless `LOKI_IMAGE` names your registry image by digest |

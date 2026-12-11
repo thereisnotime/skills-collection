@@ -151,7 +151,7 @@ export function claudeThinkingHasAdaptive(model: string): boolean {
   return Array.isArray(types) && types.includes("adaptive");
 }
 
-/** Session-pin values run.sh's LOKI_SESSION_MODEL case accepts: the three tier names plus the Claude aliases (opus is the top-only setting; bash dispatches it as opus, not as the sonnet-defaulted planning tier). */
+/** Session-pin values LOKI_SESSION_MODEL accepts (the same set the former run.sh case took): the three tier names plus the Claude aliases (opus is the top-only setting; it is dispatched as opus, not as the sonnet-defaulted planning tier). */
 export const VALID_TIERS = new Set(["planning", "development", "fast", "opus", "sonnet", "haiku", "fable"]);
 
 /** Generic capability tiers: small|medium|high -> the canonical tier names, so downstream consumers only ever see the names in VALID_TIERS. Mirrors loki_tier_alias() in providers/models.sh. */
@@ -162,7 +162,7 @@ export const GENERIC_TIERS: Record<string, string> = {
 };
 
 /**
- * The canonical session pin for a raw LOKI_SESSION_MODEL: trim and lowercase (run.sh's session-pin rule), generic tiers translated.
+ * The canonical session pin for a raw LOKI_SESSION_MODEL: trim and lowercase (the former run.sh session-pin rule), generic tiers translated.
  * Undefined when unset or blank. Throws on any other value, naming the valid set, so a pin is run or refused and never replaced by the provider default.
  */
 export function canonicalSessionPin(raw: string | undefined): string | undefined {
@@ -396,7 +396,6 @@ export const roleModelsUsed = (): Partial<Record<Role, string[]>> => Object.from
 /** ROLE-MODELS: a model call this run skipped on opencode, with the reason, in call order: { call, reason }. Read by the seal into tool_calls_skipped. */
 const roleSkips: { call: string; reason: string }[] = [];
 export function noteRoleSkip(call: string, reason: string): void { if (!roleSkips.some((x) => x.call === call && x.reason === reason)) roleSkips.push({ call, reason }); }
-export const __resetRoleModelsForTests = (): void => { roleUsed.clear(); roleSkips.length = 0; };
 /** ROLE-MODELS: { pinSource: "specific" } when an older per-call variable chose this call's model and its role is also set, so the narrower setting
  *  wins in the session runner; {} otherwise (with no role set the call's options are unchanged). */
 export const specificPin = (role: Role, varName: string, e: NodeJS.ProcessEnv = process.env): { pinSource?: "specific" } => ((e[varName] ?? "").trim() !== "" && roleModel(role, e) !== undefined ? { pinSource: "specific" } : {});

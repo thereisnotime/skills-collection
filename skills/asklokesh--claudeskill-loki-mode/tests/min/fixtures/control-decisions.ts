@@ -139,9 +139,12 @@ await leg("ready is refused until every holding item is decided fair (409 not_al
   eq([r.status, r.json.code], [409, "not_all_fair"], "ready before");
   eq([pushCalls().length, ghCalls.length], [0, 0], "no GitHub call");
 });
+// E4: the note is a realistic sentence (long, double quotes, an apostrophe, a colon, parentheses, an ellipsis, a slash, two lines): accepted, its lines
+// joined with a space. Red if clean() or the note check gains a character allowlist (the note is stored as data, never run).
 await leg("not_fair is stored and returns the exact request the retry route accepts, with the restore-the-test note (not started)", async () => {
-  const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "not_fair", note: "the assertion\nwas loosened" } });
-  eq([r.status, r.json.all_fair, (r.json.decision as { decision: string }).decision, (r.json.decision as { note: string }).note], [200, false, "not_fair", "the assertion was loosened"], "stored, note cleaned");
+  const S = `The assertion was loosened: it's checking "any error" now (see backend/tests/unit/jobs/index.test.ts)... so a wrong status code would still pass.\nSecond line: restore expect(res.status).toBe(404) and keep the new fixture.`;
+  const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "not_fair", note: S } });
+  eq([r.status, r.json.all_fair, (r.json.decision as { decision: string }).decision, (r.json.decision as { note: string }).note], [200, false, "not_fair", S.replace("\n", " ")], "stored, note cleaned");
   const rt = r.json.retry as Record<string, unknown>;
   eq([rt.method, rt.path, rt.body, rt.headers, rt.note_carried], ["POST", "/v1/runs/srcH/hub-r1/retry", { note: rt.note }, { "content-type": "application/json" }, true], "retry payload: the note rides in the body (HUB-ACTIONS item 6)");
   ok(String(rt.note).startsWith("Restore the original test (weakened or changed tests: backend/tests/unit/jobs/index.test.ts) and rerun."), `note: ${rt.note}`);
@@ -435,6 +438,8 @@ await leg("a run that never uses decisions reads the same: GET /v1/runs/:source/
   mods.splice(decAt, 1);
   const d2 = join(T, "app2"); mkdirSync(join(d2, "repo"), { recursive: true });
   const t2 = createApp({ dbPath: join(d2, "control.db"), repoDir: join(d2, "repo"), answerDir: join(d2, "answers"), loopbackOnly: true, token: OWNER, tenancy: true });
+  // The same machine as the first app: srcH's folder is on it (local_repos), so local_repo (HUB-QUEUE) reads true in both and only the module differs.
+  t2.db.$client.query("insert into local_repos (source_id, realpath, name, discovered_at) values ('srcH', ?, 'r', '2026-12-09T00:00:00Z')").run(REPO);
   const r = await call(t2.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: "srcH", run_id: "hub-r2", events: runEvents("hub-r2", (e) => { if (e.type === "stage.completed" && e.stage === "seal") (e.data.issue_acceptance as { status: string }[])[3]!.status = "unmet"; }) } });
   ok(r.status === 200, "ingest");
   const without = (await call(t2.app, "GET", "/v1/runs/srcH/hub-r2", { tok: OWNER })).text;

@@ -12,9 +12,11 @@
 //
 // The dispatch table always returns an invoker; an unknown name throws.
 
-import { mkdirSync, existsSync, readFileSync, realpathSync, appendFileSync, writeFileSync, lstatSync, readdirSync } from "node:fs";
-import { delimiter, dirname, join, isAbsolute, relative, resolve, sep } from "node:path";
+import { mkdirSync, existsSync, readFileSync, appendFileSync, writeFileSync, lstatSync, readdirSync } from "node:fs";
+import { dirname, join, isAbsolute, resolve } from "node:path";
 import { run as shellRun, shellQuote } from "../util/shell.ts";
+import { spawnSync } from "node:child_process";
+import { ARGV_PROMPT_MAX, defaultBudgetsOn } from "../engine10/types.ts";
 import { envWithPwd, MAX_TURNS_EXIT } from "./worker_proc.ts";
 import { neutralizeEngineMarkers } from "./retry_class.ts"; // FC-AGENT-TEXT-FORGES-ENGINE-MARKER: a provider CLI stdout is agent text
 import {
@@ -41,7 +43,10 @@ import { BARE_SYSTEM_PROMPT, LEAN_PREFIX } from "../features/lean_prefix.ts";
 import { consumeSdkStream, createTurnMeter, meterOn, type StopRules, type StreamMsg } from "./sdk_stream_parser.ts";
 import { writeSessionId } from "./session_resume.ts";
 import { createTrimHook } from "./trim.ts";
-import { createConfigFenceHook, createHostGuardHook, HOST_GUARD_SCRIPT, hookTimeoutSeconds } from "./host_guard.ts";
+import { createConfigFenceHook, createHostGuardHook, HOST_GUARD_SCRIPT, hookTimeoutSeconds, hostGuardConfig, type HostGuardConfig } from "./host_guard.ts";
+import { credentialStorePaths } from "../util/credential_env.ts";
+import { REPO_ROOT } from "../util/paths.ts";
+import { getVersion } from "../version.ts";
 import { fenceEnabled, fencedDenyRules, harnessOutputs, stateDenyRules } from "../util/config_fence.ts";
 import { createStopChecksHook, parseStopChecks, STOP_HOOK_MARGIN_S } from "./stop_checks.ts";
 import { compactCardOn, createCompactCardHook, createPostCompactRecordHook, TASK_CARD_ENV } from "./compact_card.ts";
@@ -57,17 +62,28 @@ import type {
 import { PROVIDER_DEFAULT_MODEL, canonicalSessionPin, claudeContextWindow, claudeEffortLevels, explicitSetupModel, resolveClaudeModel } from "../util/claude_model.ts";
 import { applyAliasPin, effortArgv, modelRouteEnv, modelRouteModel, otelPassthroughEnv } from "../providers/model_routes.ts";
 import { opencodeProvider } from "./provider_opencode.ts";
+import type { SandboxSettings } from "@anthropic-ai/claude-agent-sdk";
 import { cacheTtlFor } from "../util/cost_breakdown.ts";
 import { filesAtRef, instructionRef } from "../e10ext/knowledge_facts.ts"; import { stripInvisible } from "../util/redact.ts";
 
 // Q18-04: the stage deny list (LOKI_E10_DISALLOWED_TOOLS) is added to the policy deny list, never replaces it.
-/** ULTRACODE (LOKI_E10_ULTRACODE=1, off by default): the main implement session asks Claude Code for `--effort ultracode`, which sets xhigh and lets
- *  the session plan its own dynamic workflows. Only where the model's catalog lists xhigh (ultracode is unavailable without it) and the CLI takes
- *  --effort; otherwise the tier's effort stays. Claude Code below v2.1.203 prints "Unknown --effort value" and starts at its default, never an error.
- *  Off by default until measured: nested workflows multiply sessions and their spend inside one Loki session. */
+/** ULTRACODE: a session asks Claude Code for ultracode (xhigh effort, and the session may plan its own dynamic workflows of nested agents). An engine10
+ *  session runs it only when engine10/session.ts set ULTRACODE_SESSION_ENV for that call: the implement stage of a task the run judged large, or every
+ *  stage with LOKI_E10_ULTRACODE=1; LOKI_E10_ULTRACODE=0 never (session.ts ultracodeDecision, recorded on session.started). Any other main-loop call runs
+ *  it only with LOKI_E10_ULTRACODE=1, as before. Never where the model's catalog lists no xhigh (ultracode is unavailable without it). The CLI route
+ *  sends `--effort ultracode`; the SDK route sets the SDK's Settings.ultracode with effort xhigh (sdk.d.ts: it needs Workflows enabled and a model that
+ *  supports it). Claude Code below ULTRACODE_MIN_CLAUDE_CODE prints "Unknown --effort value" and starts at its default. Its cost is not measured yet. */
+export const ULTRACODE_SESSION_ENV = "LOKI_E10_ULTRACODE_SESSION"; // internal: set and cleared by engine10/session.ts childEnv only, never inherited
+export const ULTRACODE_MIN_CLAUDE_CODE = "2.1.203";
 export function ultracodeOn(env: NodeJS.ProcessEnv = process.env): boolean { return /^(1|on|true|yes)$/i.test((env["LOKI_E10_ULTRACODE"] ?? "").trim()); }
+export function ultracodeOff(env: NodeJS.ProcessEnv = process.env): boolean { return /^(0|off|false|no)$/i.test((env["LOKI_E10_ULTRACODE"] ?? "").trim()); }
+/** True when this main-loop call runs with ultracode (see above). */
+export function ultracodeCall(mainLoop: boolean, model: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!mainLoop || !(env["LOKI_E10_STAGE"] ? env[ULTRACODE_SESSION_ENV] === "1" : ultracodeOn(env))) return false;
+  return (claudeEffortLevels(model) ?? []).includes("xhigh");
+}
 export function ultracodeArgv(flags: string[], mainLoop: boolean, model: string, env: NodeJS.ProcessEnv = process.env): string[] {
-  if (!mainLoop || !ultracodeOn(env) || !(claudeEffortLevels(model) ?? []).includes("xhigh")) return flags;
+  if (!ultracodeCall(mainLoop, model, env)) return flags;
   const i = flags.indexOf("--effort");
   return i >= 0 ? [...flags.slice(0, i), "--effort", "ultracode", ...flags.slice(i + 2)] : flags;
 }
@@ -208,14 +224,14 @@ export function claudeTierToModel(tier: SessionTier): string {
 // Resolve the model one claude call dispatches. Shared by claudeProvider and
 // sdkQueryProvider so the two cannot fork.
 //
-// Opus session pin (run.sh main loop, v7.104.0): no tier defaults to opus, so a
+// Opus session pin (from the former run.sh main loop, v7.104.0): no tier defaults to opus, so a
 // session pinned to opus maps to the planning tier and would silently dispatch
-// SONNET. Like run.sh, the pin sets the model to opus directly: main loop only,
+// SONNET. As in the former run.sh, the pin sets the model to opus directly: main loop only,
 // never under LOKI_LEGACY_TIER_SWITCHING, not complexity-routed, and still
 // clamped by LOKI_MAX_TIER at the planning level. It applies only while the tier
 // is still planning, so a capability-router or recovery tier change wins.
 // Known divergence: LOKI_MODEL_OVERRIDE (below) still wins over the pin here;
-// run.sh lets the pin overwrite the override.
+// the former run.sh let the pin overwrite the override.
 // TEN-COST-12: engine10 stage sessions last 10-17s, so the 1-hour cache TTL ($4/M write) buys nothing over
 // 5 minutes ($2.50/M). Claude Code honors FORCE_PROMPT_CACHING_5M=1. Engine10 children only (LOKI_E10_STAGE is
 // set by engine10/session.ts); the main RARV loop is untouched.
@@ -330,47 +346,30 @@ function applyMaxTierCeiling(tier: SessionTier, model: string): string {
   }
 }
 
-// Ensure parent dir exists for the captured-output path. Bash equivalent is
-// the implicit `mkdir -p` in run.sh prior to teeing into the log file.
+// Ensure parent dir exists for the captured-output path (the former run.sh
+// relied on an implicit `mkdir -p` before teeing into the log file).
 function ensureParentDir(path: string): void {
   const parent = dirname(path);
   if (!parent || parent === "." || parent === "/") return;
   mkdirSync(parent, { recursive: true });
 }
 
-function physicalPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
+function hostGuardRequired(_cwd: string): boolean {
+  return truthy(process.env["LOKI_HOST_GUARD"]);
 }
 
-function hostGuardRequired(cwd: string): boolean {
-  if (truthy(process.env["LOKI_HOST_GUARD"])) return true;
-  const target = process.env["LOKI_TARGET_DIR"];
-  const roots = process.env["LOKI_WORKSPACE_ROOTS"];
-  if (!target || !roots || physicalPath(target) !== physicalPath(cwd)) return false;
-  const candidate = physicalPath(cwd);
-  return roots.split(delimiter).some((root) => {
-    if (!root) return false;
-    const fromRoot = relative(physicalPath(root), candidate);
-    return fromRoot === "" || (
-      fromRoot !== ".." &&
-      !fromRoot.startsWith(`..${sep}`) &&
-      !isAbsolute(fromRoot)
-    );
-  });
-}
-
-export function hostGuardSettingsJson(): string {
+/** The CLI route's guard hook. With a config (runner/host_guard.ts hostGuardConfig) the hook is the config's argv: the absolute bash Loki resolved
+ *  at start, in -p mode, on the script with `--config <file> --sha256 <digest>`, so the session's environment no longer decides the guard; without
+ *  one, `bash <script>` as before (other callers). */
+export function hostGuardSettingsJson(config?: HostGuardConfig): string {
   const hookPath = HOST_GUARD_SCRIPT;
   if (!existsSync(hookPath)) throw new Error(`host command guard hook is missing: ${hookPath}`);
+  const command = config ? config.argv.map((a) => shellQuote(a)).join(" ") : `bash ${shellQuote(hookPath)}`;
   return JSON.stringify({
     hooks: {
       PreToolUse: [{
         matcher: "Bash",
-        hooks: [{ type: "command", command: `bash ${shellQuote(hookPath)}`, timeout: hookTimeoutSeconds() }],
+        hooks: [{ type: "command", command, timeout: hookTimeoutSeconds() }],
       }],
     },
   });
@@ -494,11 +493,167 @@ export function planRouterSession(args: {
 }
 
 // One --settings JSON for the CLI route: the host guard hooks (when required) merged with the router's
-// advisor settings (when the router is on and the advisor is available).
-function cliSettingsJson(hostGuard: boolean, router: (Partial<NonNullable<RouterSessionPlan["settings"]>> & { autoMemoryDirectory?: string }) | undefined, fence?: WriteFence): string {
-  if (!router && !fence) return hostGuardSettingsJson();
-  const guard = hostGuard ? (JSON.parse(hostGuardSettingsJson()) as Record<string, unknown>) : {};
-  return JSON.stringify({ ...guard, ...router, ...fence });
+// advisor settings (when the router is on and the advisor is available) and the native sandbox block (LOKI_OS_SANDBOX).
+function cliSettingsJson(hostGuard: boolean, router: (Partial<NonNullable<RouterSessionPlan["settings"]>> & { autoMemoryDirectory?: string }) | undefined, fence?: WriteFence, sandbox?: SandboxSettings, guardConfig?: HostGuardConfig): string {
+  if (!router && !fence && !sandbox) return hostGuardSettingsJson(guardConfig);
+  const guard = hostGuard ? (JSON.parse(hostGuardSettingsJson(guardConfig)) as Record<string, unknown>) : {};
+  return JSON.stringify({ ...guard, ...router, ...fence, ...(sandbox ? { sandbox } : {}) });
+}
+
+/** ISOLATION TIER (#827, fleet lane 3): where a session runs and what confines it, named so a run never works under a weaker sandbox than the person
+ *  was told. Two executors exist (engine10/session.ts launchSession): a process on this machine, and a container per session (#828, fleet lane 7);
+ *  the microVM tier is a later lane. */
+export type IsolationTier = "process, no OS sandbox" | "process with OS sandbox" | `container (${string})`;
+/** CONTAINER TIER (#828): the image every container session starts from. The same name autonomy/sandbox.sh uses (SANDBOX_IMAGE), so `loki sandbox
+ *  build` makes it and LOKI_SANDBOX_IMAGE, which `loki sandbox` already reads, overrides it. */
+export const SANDBOX_IMAGE_DEFAULT = "loki-mode:sandbox";
+export const sandboxImage = (env: Readonly<Record<string, string | undefined>>): string => (env["LOKI_SANDBOX_IMAGE"] ?? "").trim() || SANDBOX_IMAGE_DEFAULT;
+/** One isolation value (--isolation or LOKI_ISOLATION) as its two independent parts: where the run works (its own git worktree, or this checkout)
+ *  and where each session process runs (a container, or a process here). "worktree,container" (or "worktree+container") asks for both; "none" stands alone. */
+export function parseIsolation(raw: string): { worktree: boolean; container: boolean } | { error: string } {
+  const toks = raw.toLowerCase().split(/[,+]/).map((t) => t.trim()).filter(Boolean);
+  let worktree = false, container = false;
+  for (const t of toks) {
+    if (/^(none|off|0|false|no)$/.test(t)) { if (toks.length > 1) return { error: `none cannot be combined with another value, got '${raw}'` }; }
+    else if (/^(worktree|wt|on|1|true|yes)$/.test(t)) worktree = true;
+    else if (/^(container|docker)$/.test(t)) container = true;
+    else return { error: `got '${raw}'` };
+  }
+  return { worktree, container };
+}
+/** True when the run asked for container sessions. The supervisor writes the run's normalized value back into LOKI_ISOLATION once, so every child
+ *  run and session reads the same answer the run printed. */
+export const containerAsked = (env: Readonly<Record<string, string | undefined>>): boolean => { const p = parseIsolation((env["LOKI_ISOLATION"] ?? "").trim()); return !("error" in p) && p.container; };
+export type ContainerProbe = (image: string) => { ok: true; runtime: string; imageVersion: string } | { ok: false; why: string; imageMissing?: boolean };
+/** Whether a container runtime answers here and the image is on this machine: `docker info` (the daemon, not only the client) and `docker image
+ *  inspect` (the Loki version the image was built from, its org.opencontainers.image.version label). run: the docker call (tests replace it). */
+export function containerAvailable(image: string, run: (argv: string[]) => { status: number | null; out: string } = (argv) => {
+  const r = spawnSync("docker", argv, { encoding: "utf8", timeout: 20000, stdio: ["ignore", "pipe", "ignore"] });
+  return { status: r.error ? null : r.status, out: (r.stdout ?? "").trim() };
+}): ReturnType<ContainerProbe> {
+  const info = run(["info", "--format", "{{.ServerVersion}}"]);
+  if (info.status === null) return { ok: false, why: "no container runtime answered (the docker command was not found or timed out)" };
+  if (info.status !== 0 || info.out === "") return { ok: false, why: "Docker is installed but its daemon is not running (docker info failed)" };
+  const img = run(["image", "inspect", "--format", "{{index .Config.Labels \"org.opencontainers.image.version\"}}", image]);
+  if (img.status !== 0) return { ok: false, why: `the image ${image} is not on this machine`, imageMissing: true };
+  return { ok: true, runtime: `docker ${info.out}`, imageVersion: img.out === "<no value>" ? "" : img.out };
+}
+/** The docker run hardening flags, read from their one source: `autonomy/sandbox.sh hardening-flags` (_sandbox_hardening_args, the list `loki
+ *  sandbox start` uses: cpu, memory and swap limits from LOKI_SANDBOX_CPUS and LOKI_SANDBOX_MEMORY, 256 processes, no-new-privileges, every
+ *  capability dropped, the seccomp profile). An error string when the list cannot be read or misses one of them (the profile file gone): a
+ *  container session is then refused, never started with less. Read once per process. */
+let hardening: string[] | string | null = null;
+export function sandboxHardeningFlags(run?: () => { status: number | null; out: string }): string[] | string {
+  if (run === undefined && hardening !== null) return hardening; // a supplied run (tests) is never cached
+  const r = (run ?? (() => {
+    const x = spawnSync("bash", [join(REPO_ROOT, "autonomy", "sandbox.sh"), "hardening-flags"], { encoding: "utf8", timeout: 10000, stdio: ["ignore", "pipe", "ignore"] });
+    return { status: x.error ? null : x.status, out: x.stdout ?? "" };
+  }))(), flags = r.out.split("\n").map((l) => l.trim()).filter(Boolean);
+  const need = ["--cap-drop=ALL", "--security-opt=no-new-privileges:true"].filter((f) => !flags.includes(f));
+  if (!flags.some((f) => f.startsWith("--pids-limit="))) need.push("--pids-limit"); if (!flags.some((f) => f.startsWith("--memory="))) need.push("--memory");
+  if (!flags.some((f) => f.startsWith("seccomp="))) need.push("the seccomp profile (autonomy/seccomp-sandbox.json)");
+  const out = r.status !== 0 ? "autonomy/sandbox.sh hardening-flags did not run" : need.length > 0 ? `the hardening flags miss ${need.join(", ")}` : flags;
+  if (run === undefined) hardening = out;
+  return out;
+}
+let ctrProbed: ReturnType<ContainerProbe> | null = null;
+const containerAvailableOnce: ContainerProbe = (image) => (ctrProbed ??= containerAvailable(image)); // one probe per process; buildSandboxImage forgets it
+/** Builds the missing default image through `loki sandbox build` (autonomy/sandbox.sh build_sandbox_image: the same Dockerfile, context and tag),
+ *  its output on stderr. A named image (LOKI_SANDBOX_IMAGE) is never built over. true when the build exited 0. */
+export function buildSandboxImage(env: NodeJS.ProcessEnv = process.env): boolean {
+  if (sandboxImage(env) !== SANDBOX_IMAGE_DEFAULT) return false;
+  const r = spawnSync("bash", [join(REPO_ROOT, "autonomy", "sandbox.sh"), "build"], { stdio: ["ignore", 2, 2], env: { ...env, LOKI_SANDBOX_IMAGE: SANDBOX_IMAGE_DEFAULT } });
+  ctrProbed = null;
+  return r.status === 0;
+}
+/** The login a container session can use, or null. Claude Code keeps an interactive login in the macOS Keychain (or ~/.claude on Linux), which the
+ *  container never sees (measured: the image's claude answers "Not logged in" with no token), so only a login carried in the environment reaches it:
+ *  the names Claude Code reads (an API key, a `claude setup-token` token, a gateway token) or Bedrock with keys in the environment. They are passed by
+ *  name (`docker run --env NAME`), never written into argv, an image layer or a log. Vertex and Foundry read credential files: not supported here yet. */
+export function containerLogin(env: Readonly<Record<string, string | undefined>>): string | null {
+  const all: Record<string, string | undefined> = { ...userAuthSettings(env).env, ...env };
+  for (const k of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN"]) if ((all[k] ?? "").trim() !== "") return k;
+  if (truthy(all["CLAUDE_CODE_USE_BEDROCK"]) && ((all["AWS_BEARER_TOKEN_BEDROCK"] ?? "") !== "" || ((all["AWS_ACCESS_KEY_ID"] ?? "") !== "" && (all["AWS_SECRET_ACCESS_KEY"] ?? "") !== ""))) return "CLAUDE_CODE_USE_BEDROCK";
+  return null;
+}
+/** The container tier, or the refusal: never a process run when a container was asked for. Sessions run in the container; Loki's own checks
+ *  (verify, proof reruns, the closing check) still run on this machine, and the line says so. */
+function containerTier(provider: string, env: Readonly<Record<string, string | undefined>>, ctr: ContainerProbe, flags: () => string[] | string = () => sandboxHardeningFlags()): { tier: IsolationTier; asked: "off" | "auto" | "on"; line: string; refuse?: string } {
+  const none: IsolationTier = "process, no OS sandbox", asked = sandboxMode(env), image = sandboxImage(env);
+  const refuse = (why: string) => ({ tier: none, asked, line: `isolation: ${none}`, refuse: `--isolation container runs each session in a container, but ${why}. Nothing was run.` });
+  if (provider !== "claude") return refuse(`${provider} sessions cannot run there yet (the container tier runs claude sessions only); drop container or use --provider claude`);
+  if (asked === "on") return refuse("LOKI_OS_SANDBOX=on also asks for Claude Code's OS sandbox, which does not run inside the container; set LOKI_OS_SANDBOX=off (the container is the boundary) or drop container");
+  const c = ctr(image);
+  if (!c.ok) return refuse(c.imageMissing ? `${c.why}; build it with \`loki sandbox build\` and run again` : `${c.why}; start Docker and run again, or drop container`);
+  const want = getVersion();
+  if (c.imageVersion !== want) return refuse(`the image ${image} was built for Loki ${c.imageVersion || "(no version label)"} and this is Loki ${want}; rebuild it with \`loki sandbox build\``);
+  const h = flags(); if (typeof h === "string") return refuse(`${h}; reinstall Loki so autonomy/sandbox.sh and autonomy/seccomp-sandbox.json are whole`);
+  if (!containerLogin(env)) return refuse("no Claude login reaches a container: the CLI keeps its login in the macOS Keychain or ~/.claude, which the container cannot read. Run `claude setup-token` and export CLAUDE_CODE_OAUTH_TOKEN, or export ANTHROPIC_API_KEY, then run again");
+  const tier: IsolationTier = `container (${c.runtime} ${image})`;
+  return { tier, asked, line: `isolation: ${tier}; sessions in container, checks on host` };
+}
+export type SandboxProbe = () => { ok: true } | { ok: false; why: string };
+/** Whether Claude Code's own Bash sandbox can run on this host: macOS needs /usr/bin/sandbox-exec, Linux needs bubblewrap (bwrap) and socat on PATH
+ *  (what Claude Code's sandbox uses); any other platform has none. When the tools are there, one trivial command is run inside them (Seatbelt with an
+ *  allow-all profile, or bwrap over a read-only root), so a host whose kernel refuses user namespaces (many containers and CI runners) reads as
+ *  unavailable instead of being refused session by session. Still a probe, not a proof: a host that passes it where Claude Code cannot start the
+ *  sandbox refuses the session (failIfUnavailable is always sent); it never runs it unconfined. try: the trial run (tests replace it). */
+export function osSandboxAvailable(platform: string = process.platform, has: (name: string) => boolean = (n) => Bun.which(n) !== null, exists: (p: string) => boolean = existsSync,
+  trial: (argv: string[]) => boolean = (argv) => spawnSync(argv[0]!, argv.slice(1), { stdio: "ignore", timeout: 5000 }).status === 0): { ok: true } | { ok: false; why: string } {
+  if (platform === "darwin") {
+    if (!exists("/usr/bin/sandbox-exec")) return { ok: false, why: "/usr/bin/sandbox-exec is missing" };
+    return trial(["/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true"]) ? { ok: true } : { ok: false, why: "sandbox-exec could not run a command on this host" };
+  }
+  if (platform === "linux") {
+    const miss = ["bwrap", "socat"].filter((n) => !has(n));
+    if (miss.length > 0) return { ok: false, why: `${miss.join(" and ")} not found (install bubblewrap and socat)` };
+    return trial(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "true"]) ? { ok: true } : { ok: false, why: "bwrap is installed but could not start a sandbox here (user namespaces may be off)" };
+  }
+  return { ok: false, why: `Claude Code has no OS sandbox on ${platform}` };
+}
+let probed: ReturnType<typeof osSandboxAvailable> | null = null;
+const osSandboxAvailableOnce = (): ReturnType<typeof osSandboxAvailable> => (probed ??= osSandboxAvailable()); // one trial per process
+const sandboxMode = (env: Readonly<Record<string, string | undefined>>): "off" | "auto" | "on" => {
+  const m = (env["LOKI_OS_SANDBOX"] ?? "").trim().toLowerCase();
+  return m === "" || m === "off" || m === "0" || m === "false" || m === "no" ? "off" : m === "auto" ? "auto" : "on"; // any other value counts as on
+};
+/** The tier a run's sessions work at, from LOKI_OS_SANDBOX (off, auto or on; default off) and the provider. off: no OS sandbox. on: the sandbox, or
+ *  refuse (the sandbox is Claude Code's, so an opencode session or a host without it is refused with the reason). auto: the sandbox when this host
+ *  has it, else no OS sandbox with the reason in the line; never a silent fallback. line: what the run prints and records. */
+export function isolationTier(provider: string, env: Readonly<Record<string, string | undefined>> = process.env, avail: SandboxProbe = osSandboxAvailableOnce, ctr: ContainerProbe = containerAvailableOnce):
+  { tier: IsolationTier; asked: "off" | "auto" | "on"; line: string; refuse?: string } {
+  if (containerAsked(env)) return containerTier(provider, env, ctr); // #828: the container tier is decided on its own, never mixed with the OS sandbox
+  const asked = sandboxMode(env), none: IsolationTier = "process, no OS sandbox", boxed: IsolationTier = "process with OS sandbox";
+  if (asked === "off") return { tier: none, asked, line: `isolation: ${none}` };
+  const a = provider === "claude" ? avail() : { ok: false as const, why: `the OS sandbox is Claude Code's own and ${provider} sessions have none` };
+  if (a.ok) return { tier: boxed, asked, line: `isolation: ${boxed} (private-registry installs and SSH git inside a session will not work at this tier: their credential files are unreadable in the sandbox)` };
+  if (asked === "on") return { tier: none, asked, line: `isolation: ${none}`, refuse: `LOKI_OS_SANDBOX=on asks for the OS sandbox, but ${a.why}. Nothing was run. Set LOKI_OS_SANDBOX=off to run with no OS sandbox, or use \`loki sandbox start\` to run inside a Docker container.` };
+  return { tier: none, asked, line: `isolation: ${none} (LOKI_OS_SANDBOX=auto: ${a.why})` };
+}
+/** The tier one session runs at, for session.started: "process with OS sandbox" exactly when osSandboxSettings sends a sandbox (a claude session with
+ *  LOKI_OS_SANDBOX on, or auto with the host probe passing; the run start turns auto into on or off once), else "process, no OS sandbox". */
+export function sessionIsolationTier(provider: string, env: Readonly<Record<string, string | undefined>> = process.env, avail?: SandboxProbe): IsolationTier {
+  if (containerAsked(env)) return isolationTier(provider, env).tier; // #828: the run start refused anything but a ready container, so this is the container line
+  return provider === "claude" && osSandboxSettings(env, undefined, undefined, avail) !== undefined ? "process with OS sandbox" : "process, no OS sandbox";
+}
+/** #291: Claude Code's native Bash sandbox for a worker session, from isolationTier. off, or auto on a host without it: undefined, so nothing is sent.
+ *  Otherwise enabled, failIfUnavailable always true (a session that cannot be sandboxed is refused, never run unconfined: auto already fell back
+ *  above, with its reason printed), no escape for the model (allowUnsandboxedCommands false), the run-owned scratch ($LOKI_SCRATCH) writable, and
+ *  the user's credential stores (util/credential_env.ts credentialStorePaths) plus the guard config folder unreadable to sandboxed commands (the
+ *  folder unwritable too). Shape: SandboxSettings in @anthropic-ai/claude-agent-sdk sdk.d.ts (Options.sandbox, and the sandbox key of the --settings JSON). */
+export function osSandboxSettings(env: Readonly<Record<string, string | undefined>> = process.env, cwd?: string, guardDir?: string, avail?: SandboxProbe): SandboxSettings | undefined {
+  if (containerAsked(env)) return undefined; // #828: inside a container session the container is the boundary; Claude Code's OS sandbox is not sent
+  const t = isolationTier("claude", env, avail);
+  if (t.tier !== "process with OS sandbox" && !t.refuse) return undefined;
+  const scratch = env["LOKI_SCRATCH"], denied = [...credentialStorePaths(env as NodeJS.ProcessEnv, cwd), ...(guardDir ? [guardDir] : [])];
+  return { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, filesystem: { ...(scratch ? { allowWrite: [scratch] } : {}), denyRead: denied, ...(guardDir ? { denyWrite: [guardDir] } : {}) } };
+}
+/** SESSION-SECRETS item 2: Read and Edit deny rules for the credential stores (and the guard config folder), for an engine10 session on both routes.
+ *  Read rules cover the Read, Grep and Glob tools; a Bash command naming one is refused by the command guard's credential rule (validate-bash.sh). */
+export function credentialDenyRules(cwd: string | undefined, guardDir?: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const out: string[] = [];
+  for (const p of [...credentialStorePaths(env, cwd), ...(guardDir ? [guardDir] : [])]) out.push(`Read(/${p})`, `Read(/${p}/**)`, `Edit(/${p})`, `Edit(/${p}/**)`);
+  return out;
 }
 
 // SAFE-3a: an engine10 implement session may Write/Edit only inside its working directory (call.cwd, the unit worktree).
@@ -507,8 +662,8 @@ function cliSettingsJson(hostGuard: boolean, router: (Partial<NonNullable<Router
 // E1: implement and fix sessions on the CLI route also get a deny rule per existing config or lockfile the task does not name (Edit rules cover Edit, Write
 // and MultiEdit); a file the session creates is not covered here, the restore after the session (engine10/session.ts) removes it.
 type WriteFence = { permissions: { blockWritesOutsideWorkingDirectories?: true; additionalDirectories?: string[]; deny?: string[] } };
-function implementWriteFence(cwd?: string): WriteFence | undefined { // cwd given: the CLI route, which has no in-process hook (the SDK route denies through createConfigFenceHook)
-  const stage = process.env["LOKI_E10_STAGE"], deny = [...(cwd && stage ? stateDenyRules(cwd, harnessOutputs(cwd, process.env)) : []), ...(cwd && fenceEnabled(stage) ? fencedDenyRules(cwd, process.env) : [])]; // .loki/ run state in every engine10 stage, except the exact files the stage brief names (HARNESS-OUTPUTS)
+function implementWriteFence(cwd?: string, guardDir?: string, credCwd?: string): WriteFence | undefined { // cwd given: the CLI route, which has no in-process hook (the SDK route denies through createConfigFenceHook)
+  const stage = process.env["LOKI_E10_STAGE"], deny = [...(cwd && stage ? stateDenyRules(cwd, harnessOutputs(cwd, process.env)) : []), ...(cwd && fenceEnabled(stage) ? fencedDenyRules(cwd, process.env) : []), ...(stage ? credentialDenyRules(cwd ?? credCwd, guardDir) : [])]; // SESSION-SECRETS: credential stores, every engine10 stage, both routes // .loki/ run state in every engine10 stage, except the exact files the stage brief names (HARNESS-OUTPUTS)
   if (stage !== "implement" && deny.length === 0) return undefined;
   const scratch = process.env["LOKI_SCRATCH"]; // the run-owned scratch directory is a working directory too (both routes): the brief asks for the proof script there, and a session that uses Write for it must not be refused
   return { permissions: { ...(stage === "implement" ? { blockWritesOutsideWorkingDirectories: true as const, ...(scratch ? { additionalDirectories: [scratch] } : {}) } : {}), ...(deny.length > 0 ? { deny } : {}) } };
@@ -523,7 +678,7 @@ async function writeCaptured(
   stderr: string,
 ): Promise<void> {
   ensureParentDir(path);
-  // stderr first then stdout matches the run.sh `2>&1 | tee` ordering well
+  // stderr first then stdout matches the former run.sh `2>&1 | tee` ordering well
   // enough for downstream regex scans (rate-limit messages typically arrive
   // on stderr; completion-promise text on stdout).
   const body = stderr.length > 0 ? `${stderr}\n${stdout}` : stdout;
@@ -536,14 +691,12 @@ async function writeCaptured(
 
 // Flags for a text-only call (ProviderInvocation.textOnly): no tools, no
 // setting sources, no MCP, no slash commands, plus the review tool denylist as
-// defence in depth. LOKI_LEAN_CHILDREN=0 must not re-enable tools here, so the
-// lean flags are built with it forced on. Mirrors the bash check_author role
-// (loki_lean_child_flags emits --tools= and grill adds --disallowedTools) but
-// is not byte-identical: bash and bun both probe the CLI, but this path sets no
-// setting sources and forces the lean flags on.
+// defence in depth. Mirrors the bash check_author role (loki_lean_child_flags
+// emits --tools= and grill adds --disallowedTools) but is not byte-identical:
+// bash and bun both probe the CLI, but this path sets no setting sources.
 export function textOnlyArgv(): string[] {
   return [
-    ...leanReviewerFlags({ env: { ...process.env, LOKI_LEAN_CHILDREN: "1" }, settingSources: "" }),
+    ...leanReviewerFlags({ settingSources: "" }),
     "--disallowedTools",
     REVIEW_GUARD_DENYLIST,
   ];
@@ -583,7 +736,19 @@ export function claudeProvider(): ProviderInvoker {
         await writeCaptured(call.iterationOutputPath, "", message);
         return { exitCode: 1, capturedOutputPath: call.iterationOutputPath };
       }
-      const fence = claudeFlagSupported("--settings") ? implementWriteFence(call.cwd) : undefined; // an older CLI without --settings runs unfenced
+      const guardConfig = hostGuard ? hostGuardConfig(call.cwd, process.env["LOKI_SCRATCH"]) ?? undefined : undefined; // GUARD-CONFIG: written before the session starts
+      if (hostGuard && !guardConfig) {
+        const message = "host command guard could not write its configuration file";
+        await writeCaptured(call.iterationOutputPath, "", message);
+        return { exitCode: 1, capturedOutputPath: call.iterationOutputPath };
+      }
+      const fence = claudeFlagSupported("--settings") ? implementWriteFence(call.cwd, guardConfig?.dir) : undefined; // an older CLI without --settings runs unfenced
+      const sandbox = osSandboxSettings(process.env, call.cwd, guardConfig?.dir);
+      if (sandbox && !claudeFlagSupported("--settings")) { // a session told it runs sandboxed never runs without the sandbox
+        const message = "the OS sandbox (LOKI_OS_SANDBOX) requires Claude CLI --settings support";
+        await writeCaptured(call.iterationOutputPath, "", message);
+        return { exitCode: 1, capturedOutputPath: call.iterationOutputPath };
+      }
       const autoFlags = ultracodeArgv(buildAutoFlags({
         tier: call.tier,
         complexity: process.env["LOKI_COMPLEXITY"] ?? "standard",
@@ -594,19 +759,19 @@ export function claudeProvider(): ProviderInvoker {
       // v7.34.0 Phase 1 (correlation-only): per-iteration --session-id, OPT-IN
       // via LOKI_SESSION_STAMP=1. Default OFF keeps this argv byte-identical to
       // v7.33. Distinct deterministic UUIDv5("<run-id>:<iteration>") per
-      // iteration (never a pinned id), gated on CLI support. Mirrors the run.sh
-      // main-loop block; run id + iteration read from env exactly as bash does.
+      // iteration (never a pinned id), gated on CLI support. Ported from the former
+      // run.sh main-loop block; run id + iteration read from env as it did.
       // Session stamp attaches ONLY to the main RARV-loop call (call.mainLoop),
       // never to subcalls like the override-council judge (council R1: the Bun
       // claudeProvider backs both, so an ungated stamp leaked the same
       // --session-id onto the judge subcall, breaking the main-loop-only
-      // invariant). Mirrors the bash route confining it to _loki_claude_argv.
+      // invariant). The former bash route confined it to _loki_claude_argv the same way.
       //
       // Session-continuity Phase 2 (GitHub #165): on the FIRST main-loop call of
       // a RESTARTED run (call.resumeFirstCall) with LOKI_RESUME_SESSION=1, emit
       // `--resume <stored-uuid>` (+ optional --fork-session) INSTEAD of the stamp
       // (--session-id and --resume are mutually exclusive on one invocation).
-      // Both default OFF -> []. Mirrors the run.sh main-loop resume-or-stamp
+      // Both default OFF -> []. Ported from the former run.sh main-loop resume-or-stamp
       // decision. resumeFirstCall is set by the caller only on that one call.
       let sessionArgv: string[] = [];
       if (call.mainLoop) {
@@ -629,15 +794,19 @@ export function claudeProvider(): ProviderInvoker {
         // The run-owned scratch directory is a working directory of the session: the write fence above blocks Write and Edit outside the working
         // directories, and a session that reaches for Write (not a shell heredoc) to leave its proof script there was refused and ended unfinished.
         ...(process.env["LOKI_SCRATCH"] && claudeFlagSupported("--add-dir") ? ["--add-dir", process.env["LOKI_SCRATCH"]] : []),
-        ...(hostGuard || sessionSettings || fence
-          ? ["--settings", cliSettingsJson(hostGuard, sessionSettings, fence)]
+        ...(hostGuard || sessionSettings || fence || (sandbox && claudeFlagSupported("--settings"))
+          ? ["--settings", cliSettingsJson(hostGuard, sessionSettings, fence, sandbox, guardConfig)]
           : []),
         // claude.sh:32 PROVIDER_PROMPT_FLAG
         "-p",
-        legacyUserSource && !sessionArgv.includes("--resume") ? projectGuidance(call.cwd) + call.prompt : call.prompt, // #668: the instruction files the dropped project source used to load (a resumed session already holds them)
       ];
+      const prompt = legacyUserSource && !sessionArgv.includes("--resume") ? projectGuidance(call.cwd) + call.prompt : call.prompt; // #668: the instruction files the dropped project source used to load (a resumed session already holds them)
+      // #827: a prompt over ARGV_PROMPT_MAX bytes goes on stdin (`claude -p` with no prompt argument reads it there), never as one argument, so a large
+      // issue body, brief or context pack never meets the operating system's per-argument limit (128 KiB on Linux). A smaller one stays an argument.
+      const onStdin = Buffer.byteLength(prompt) > ARGV_PROMPT_MAX;
+      if (!onStdin) argv.push(prompt);
 
-      // caveman output-token compression. Mirrors the run.sh main-loop wiring.
+      // caveman output-token compression. Ported from the former run.sh main-loop wiring.
       // The MAIN RARV loop (call.mainLoop) is FREE-FORM generation -> ACTIVATE
       // at the configured level (when warranted). Every OTHER claudeProvider
       // call is a parsed-output subcall (council judge, etc.) -> HARD-SUPPRESS
@@ -647,21 +816,21 @@ export function claudeProvider(): ProviderInvoker {
       let cavemanEnv: Record<string, string> | undefined;
       if (call.mainLoop) {
         // #593: pass the RARV tier so the level is inferred from the work (the
-        // same signal the bash route reads from LOKI_CURRENT_TIER). Keeps both
-        // routes inferring identically; an explicit LOKI_CAVEMAN_LEVEL overrides.
+        // same signal the former bash route read from LOKI_CURRENT_TIER); an
+        // explicit LOKI_CAVEMAN_LEVEL overrides.
         const lvl = cavemanActivateEnv(call.tier);
         if (lvl) cavemanEnv = { CAVEMAN_DEFAULT_MODE: lvl };
       } else {
         cavemanEnv = { CAVEMAN_DEFAULT_MODE: cavemanSuppressEnv() };
       }
 
-      // Bound the provider call, matching the bash route.
+      // Bound the provider call, as the former bash route did.
       //
       // This called shellRun with no timeoutMs, so the Bun route had NO upper
       // bound on a provider call: a hung provider ran forever, and because
       // .loki/STOP is only read at the top of an iteration, a STOP file was
-      // never observed either. The bash route has always honored
-      // LOKI_PROVIDER_CALL_TIMEOUT (autonomy/run.sh _loki_with_deadline(), default 7200s).
+      // never observed either. The former bash route honored
+      // LOKI_PROVIDER_CALL_TIMEOUT (run.sh _loki_with_deadline(), default 7200s).
       // shellRun already implements SIGTERM then SIGKILL after a 2s grace;
       // it just was not being asked to. See docs/stop-latency.md.
       //
@@ -673,6 +842,7 @@ export function claudeProvider(): ProviderInvoker {
         cwd: call.cwd,
         env: { ...otelPassthroughEnv(process.env), ...cavemanEnv, ...modelRouteEnv(process.env), ...engine10CacheTtlEnv(process.env), ...autoMemoryEnv(process.env, memory !== undefined) },
         timeoutMs: _callTimeoutMs,
+        ...(onStdin ? { input: prompt } : {}),
       });
       await writeCaptured(call.iterationOutputPath, neutralizeEngineMarkers(r.stdout), neutralizeEngineMarkers(r.stderr));
 
@@ -688,8 +858,11 @@ export function claudeProvider(): ProviderInvoker {
 // Resolve LOKI_PROVIDER_CALL_TIMEOUT (seconds) to ms. Unset gives 7200s, 0 or
 // negative gives undefined (deliberate no timeout), a non-numeric value warns
 // once on stderr and uses the 7200s default instead of dropping the safety cap.
+// NO-DEFAULT-BUDGET (plan L6): unset, an engine session (LOKI_E10_STAGE) gets no call timeout unless LOKI_E10_DEFAULT_BUDGETS is on; the session runner's
+// silence and loop kills (engine10/session.ts) still end a hung session.
 export function providerCallTimeoutMs(env: NodeJS.ProcessEnv): number | undefined {
   const raw = env["LOKI_PROVIDER_CALL_TIMEOUT"];
+  if (raw === undefined && env["LOKI_E10_STAGE"] && !defaultBudgetsOn(env)) return undefined;
   let sec = Number(raw ?? "7200");
   if (!Number.isFinite(sec)) {
     process.stderr.write(
@@ -757,6 +930,7 @@ export interface SdkLoopExtraOptions {
   model?: string;
   settings?: { advisorModel?: string; autoCompactWindow?: number; permissions?: WriteFence["permissions"]; autoMemoryDirectory?: string } & Record<string, unknown>;
   authEnv?: Record<string, string>; // the user's auth and proxy env from ~/.claude/settings.json, for a session that does not load the user source
+  sandbox?: SandboxSettings; // #291: Options.sandbox, from LOKI_OS_SANDBOX (osSandboxSettings)
   noAppend?: boolean;
   systemPrompt?: string;
   excludeDynamic?: boolean;
@@ -865,8 +1039,11 @@ export function buildSdkLoopOptions(args: {
   if (window) out.settings = { ...window, ...out.settings };
   const memory = taskMemorySettings(out.model ?? args.model); // TASK MEMORY: the same helper as the CLI route
   if (memory) out.settings = { ...out.settings, ...memory };
-  const fence = implementWriteFence();
+  const guardDir = hostGuardRequired(args.cwd) ? hostGuardConfig(args.cwd, process.env["LOKI_SCRATCH"])?.dir : undefined; // the same per-process config the SDK hook hands the guard
+  const fence = implementWriteFence(undefined, guardDir, args.cwd);
   if (fence) out.settings = { ...out.settings, ...fence };
+  const sandbox = osSandboxSettings(process.env, args.cwd, guardDir);
+  if (sandbox) out.sandbox = sandbox;
   const engine10 = Boolean(process.env["LOKI_E10_STAGE"]);
   if (engine10) {
     const sp = engine10StaticPrefix(process.env[BARE_SESSION_ENV] === "1" && !bareSessionCall(process.env) ? { ...process.env, [BARE_SESSION_ENV]: undefined } : process.env); // BARE-SESSION F5: the marker counts on an implement session only
@@ -912,6 +1089,7 @@ export function buildSdkLoopOptions(args: {
   } catch {
     // omit
   }
+  if (ultracodeCall(true, out.model ?? args.model)) { out.settings = { ...out.settings, ultracode: true }; out.effort = "xhigh"; } // ULTRACODE on the SDK route: the setting, at the effort `--effort ultracode` gives the CLI route
   // USD budget backstop: only when a limit is configured AND spend remains.
   try {
     const rem = remainingBudget(args.cwd);
@@ -1006,17 +1184,13 @@ export function sdkQueryProvider(): ProviderInvoker {
         if (extra.settings?.autoMemoryDirectory) delete env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]; // TASK MEMORY: a session with Loki's task memory drops an inherited off switch; every other session's env is unchanged
         for (const [k, v] of Object.entries(extra.authEnv ?? {})) if (env[k] === undefined) env[k] = v; // user-settings auth and proxy env, never over a value the process has
 
-        // SLICE 6b note: the Agent SDK query() prompt contract is a plain
-        // string (or a stream of SDKUserMessage objects), NOT raw content
-        // blocks, so the sdk_invoker buildUserContent([CACHE_BREAKPOINT]) split
-        // does not apply here. The Agent SDK/CLI already applies prompt caching
-        // to the system prompt and conversation history internally. Explicit
-        // per-block cache_control is only wired on the raw-SDK judge path
-        // (sdk_invoker.ts) where messages.create accepts content blocks.
+        // The Agent SDK query() prompt is a plain string; the Agent SDK/CLI applies prompt caching to the system prompt and history itself.
         // MW-2: LOKI_E10_RESUME_SESSION is set only by engine10 session.ts from a per-call resumeSessionId: the default spec-conflict
         // (FC-19) and empty-done (FC-43) resumes on claude, and the CH-03 chain (plan -> implement default on, fix rounds opt-in via LOKI_E10_FIX_RESUME=1). It is read from process.env here, before the LOKI_E10_* strip above applies to the child's env.
         const resumeId = process.env["LOKI_E10_RESUME_SESSION"] || undefined;
         const permissionOpts = sdkPermissionOptions(call.cwd);
+        const sdkGuardConfig = hostGuardRequired(call.cwd) ? hostGuardConfig(call.cwd, process.env["LOKI_SCRATCH"]) ?? undefined : undefined; // GUARD-CONFIG: written before the session starts
+        if (hostGuardRequired(call.cwd) && !sdkGuardConfig) throw new Error("host command guard could not write its configuration file");
         const stopSpec = process.env["LOKI_E10_STAGE"] ? parseStopChecks(process.env["LOKI_E10_STOP_CHECKS"]) : null; // read here, before the LOKI_E10_* strip applies to the child's env
         const bareCall = bareSessionCall(process.env), meter = bareCall && meterOn(process.env) ? createTurnMeter(Date.now()) : null, postHooks = postToolUseHooks({ bare: bareCall, trim: process.env["LOKI_E10_TRIM"] === "1", meter }); // BARE-SESSION: read before the strip, as stopSpec
         // L034: LOKI_SDK_NODE_MODULES (test seam, also read by doctor's sdkBinaryPresent) names the node_modules whose platform binary
@@ -1051,7 +1225,7 @@ export function sdkQueryProvider(): ProviderInvoker {
                           PreToolUse: [
                             ...(hostGuardRequired(call.cwd) ? [{
                               matcher: "Bash",
-                              hooks: [createHostGuardHook(call.cwd, process.env, undefined, process.env["LOKI_SCRATCH"])], // in-process; the session's own scratch ($LOKI_SCRATCH, the child env copies it) is a working directory too; validate-bash.sh runs only for a command one of its rules could deny
+                              hooks: [createHostGuardHook(call.cwd, process.env, undefined, process.env["LOKI_SCRATCH"], sdkGuardConfig)], // GUARD-CONFIG: the script reads its settings and credential list from the config file; // in-process; the session's own scratch ($LOKI_SCRATCH, the child env copies it) is a working directory too; validate-bash.sh runs only for a command one of its rules could deny
                               onFailure: "block", // SDK 0.3.317: a guard that throws or returns invalid output blocks the call (SDK default lets it run)
                             }] : []),
                             ...(process.env["LOKI_E10_STAGE"] ? [{
@@ -1086,6 +1260,7 @@ export function sdkQueryProvider(): ProviderInvoker {
             ...(extra.taskBudget ? { taskBudget: extra.taskBudget } : {}),
             ...(extra.fallbackModel ? { fallbackModel: extra.fallbackModel } : {}),
             ...(extra.settings ? { settings: extra.settings } : {}),
+            ...(extra.sandbox ? { sandbox: extra.sandbox } : {}),
             ...(stageMaxTurns() ? { maxTurns: stageMaxTurns() } : {}), // engine10 liveness: a stage cannot loop forever
           },
           // biome-ignore lint/suspicious/noExplicitAny: SDK Options type is broader than our subset
@@ -1148,7 +1323,7 @@ export function sdkQueryProvider(): ProviderInvoker {
       // from the captured-text `[rate_limit]` marker (budget.ts::isRateLimited),
       // not this field, so it is presently a no-op consumer-side. We still emit
       // it because it is part of the ProviderResult contract (types.ts) and the
-      // bash route's structured signal; a future runner that prefers the
+      // former bash route's structured signal; a future runner that prefers the
       // structured value over the text scan gets it for free. Harmless when unread.
       if (rateLimit?.resetSeconds && rateLimit.resetSeconds > 0) {
         out.rateLimitWaitSeconds = rateLimit.resetSeconds;

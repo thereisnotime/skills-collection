@@ -73,7 +73,7 @@ Options:
 
 Start autonomous execution from a spec. Works with or without one -- if no spec is provided, Loki analyzes the existing codebase and generates one. A spec is typically a PRD markdown file, but can also be sourced from a GitHub issue (`loki issue`).
 
-**v7.25.0 behaviors:** For interactive foreground sessions, `loki start` automatically opens the dashboard in the default browser after the run starts (cross-platform: macOS `open`, Linux `xdg-open`/`wslview`, Windows `start`). Automatically skipped in CI (`CI=true`), with `--detach`/`--background`, over SSH without a TTY, or with piped stdin. Set `LOKI_NO_AUTO_OPEN=1` to opt out. The run completion summary (`.loki/COMPLETION.txt`) now includes "Your app is live at <url>" plus the dashboard URL when the built app is running. The autonomous loop passes `--effort`, `--max-budget-usd`, and `--fallback-model` to Claude Code on every iteration for resilience; each is individually opt-out via `LOKI_AUTO_EFFORT=off`, `LOKI_AUTO_BUDGET=off`, `LOKI_AUTO_FALLBACK=off`.
+**v7.25.0 behaviors:** For interactive foreground sessions, `loki start` automatically opens the dashboard in the default browser after the run starts (cross-platform: macOS `open`, Linux `xdg-open`/`wslview`, Windows `start`). Automatically skipped in CI (`CI=true`), with `--detach`/`--background`, over SSH without a TTY, or with piped stdin. Set `LOKI_NO_AUTO_OPEN=1` to opt out. The run completion summary (`.loki/COMPLETION.txt`) now includes "Your app is live at <url>" plus the dashboard URL when the built app is running.
 
 ```bash
 loki start [SPEC_FILE] [OPTIONS]
@@ -84,17 +84,14 @@ loki start [SPEC_FILE] [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--provider {claude\|opencode}` | Select AI provider (default: claude). codex, cline, aider and gemini were removed and exit 2 |
-| `--parallel` | Enable parallel mode with git worktrees |
-| `--bg, --background` | Run in background |
-| `--simple` | Force simple complexity (3 phases) |
-| `--complex` | Force complex complexity (8 phases) |
-| `--github` | Enable GitHub issue import |
-| `--no-dashboard` | Disable web dashboard |
-| `--sandbox` | Run in Docker sandbox |
-| `--yes, -y` | Skip confirmation prompt |
+| `--parallel K` | With `--label` or several issue refs: K issues at once (a bare `--parallel` is refused) |
+| `--bg, --background` | Run in background (same as `--detach`) |
+| `--github` | With `--deploy`: run `loki github publish` after a good deploy (refused without `--deploy`) |
+| `--no-dashboard` | Accepted and ignored |
+| `--yes, -y` | Accepted and ignored |
 | `--budget AMOUNT` | Cost budget limit in USD |
-| `--skip-memory` | Skip memory context loading at startup |
-| `--fresh-prd` | Force a fresh generated PRD on a no-spec run, overriding staleness-aware reuse (v7.8.1; `--fresh-prd` name added v7.32.2). This is the name shown in the runtime reuse disclosure. Aliases: `--regen-prd`, `--regenerate-prd`, `--regen`, or `LOKI_PRD_REGEN=1` |
+
+`--simple`, `--complex`, `--sandbox`, `--skip-memory`, `--max-iterations`, `--allow-haiku` and `--ship` belonged to the removed legacy loop: a plain `loki start` refuses them with exit 2.
 
 **Examples:**
 
@@ -108,20 +105,20 @@ loki start
 # Use opencode with an OpenRouter model (needs OPENROUTER_API_KEY)
 loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.2
 
-# Run in background with parallel mode
-loki start ./prd.md --background --parallel
+# Run in the background
+loki start ./prd.md --background
 
-# Run in Docker sandbox for isolation
-loki start ./prd.md --sandbox
+# Run in its own git worktree
+loki start ./prd.md --isolation worktree
 
 # Set a $5 budget limit
 loki start ./prd.md --budget 5.00
 
-# Import GitHub issues and work on them with sync-back
-LOKI_GITHUB_SYNC=true loki start --github
+# Work on a GitHub issue
+loki start owner/repo#123
 
-# Full featured: background, parallel, GitHub, budget
-loki start ./prd.md --bg --parallel --github --budget 10.00
+# Every open issue labelled bug, three at a time, with a budget
+loki start owner/repo --label bug --parallel 3 --budget 10.00
 ```
 
 ---
@@ -172,7 +169,7 @@ loki demo --dry-run   # estimate only, never spends
 
 ### `loki mcp` (v7.30.0)
 
-Launch the Loki Mode MCP server (48 tools) over stdio from any project
+Launch the Loki Mode MCP server (43 tools) over stdio from any project
 directory. Checks python3 and the MCP SDK; when dependencies are missing it
 offers a consent-gated bootstrap into the project-local `.loki/mcp-venv`
 (interactive terminals only: non-TTY and CI runs never install, printing the
@@ -234,34 +231,6 @@ Example MCP client config entry that authorizes the bootstrap:
   }
 }
 ```
-
----
-
-### `loki ultracode` (v7.38.0)
-
-Run a task as a native Claude Code Dynamic Workflow (a background multi-agent
-fan-out) from inside Loki. This is a PASSTHROUGH: Loki prepends the `ultracode`
-keyword and lets Claude Code orchestrate the workflow; Loki adds no orchestration
-of its own and does not touch the council, the 8 quality gates, the evidence
-gate, or the RARV loop.
-
-Claude-provider-only and opt-in. Requires the claude CLI >= 2.1.154 with
-workflows enabled. On opencode, an older CLI, or with workflows
-disabled, it prints an honest message and exits cleanly without invoking
-anything. A cost-class disclosure prints every time (workflows spawn many agents
-and cost meaningfully more than a normal run; no dollar figure is shown because
-there is no price API). A non-interactive shell without `--yes` refuses with
-exit 2 and makes zero calls.
-
-```bash
-loki ultracode "audit every API endpoint under src/routes for missing auth checks"
-loki ultracode "migrate all callers of the old client" --yes   # non-interactive
-loki ultracode --help
-```
-
-Related: set `LOKI_USE_CLAUDE_WORKFLOWS=1` to opt the first-run read-only
-codebase-analysis pass into a workflow fan-out (Claude provider only; default
-off; deterministic fallback otherwise).
 
 ---
 
@@ -336,12 +305,12 @@ is still running, and is stopped only when no project remains.
 ```bash
 loki stop          # stop ONLY the current folder's session
 loki stop 52       # stop only session #52 in this folder
-loki stop --all    # stop EVERY loki runner on this machine (legacy behavior)
+loki stop --all    # the kill switch (same as loki control stop --all): mark open programs stopped, stop every live Loki 10 run you own
 ```
 
-Use `loki stop --all` for the old machine-wide behavior (also reaps orphaned
-runners from crashed sessions). `loki cleanup` also reaps orphans when no
-session is running in the current folder.
+`loki stop --all` stops each run through the pid its supervisor recorded
+(`.loki/runs/<id>/run.pid`), never by process name, and also stops loki-mode
+Docker containers on this machine.
 
 ---
 
@@ -725,7 +694,6 @@ loki memory [SUBCOMMAND] [OPTIONS]
 | `export [FILE]` | Export learnings to JSON |
 | `clear {patterns\|mistakes\|successes\|all}` | Clear learnings |
 | `dedupe` | Remove duplicate entries |
-| `compound [SUBCOMMAND]` | Knowledge compounding (see [`loki memory compound`](#loki-memory-compound)) |
 
 **Examples:**
 
@@ -759,56 +727,6 @@ loki memory clear mistakes
 
 ---
 
-### `loki memory compound`
-
-Knowledge compounding -- structured solutions extracted from session learnings (v5.30.0).
-Grouped under the `memory` noun in the Phase B CLI consolidation; the top-level
-`loki compound` still works as a deprecated alias (see [Deprecated Command
-Aliases](#deprecated-command-aliases)).
-
-```bash
-loki memory compound [SUBCOMMAND]
-```
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `list` | List solutions by category |
-| `show CATEGORY` | Show solutions in a category |
-| `search QUERY` | Search across all solutions |
-| `run` | Manually trigger compounding |
-| `stats` | Show solution statistics |
-
-**Examples:**
-
-```bash
-# List all solution categories
-loki memory compound list
-
-# Show security solutions
-loki memory compound show security
-
-# Show performance solutions
-loki memory compound show performance
-
-# Search for Docker-related solutions
-loki memory compound search "docker"
-
-# Manually trigger compounding
-loki memory compound run
-
-# View statistics
-loki memory compound stats
-
-# Deprecated alias (still works, prints a stderr pointer)
-loki compound list
-```
-
-**Categories:** security, performance, architecture, testing, debugging, deployment, general
-
----
-
 ## Knowledge Commands (grouped surface)
 
 The CLI consolidation (Phase B) groups the repo-intelligence commands under a
@@ -819,8 +737,6 @@ top-level command; the old names still work as deprecated aliases (see
 ```bash
 loki analyze explain [path]   # explain a codebase architecture in prose (was: loki explain)
 loki analyze onboard [path]   # analyze a repo and generate CLAUDE.md      (was: loki onboard)
-loki analyze code [query]     # codebase intelligence queries             (was: loki code)
-loki analyze context [cmd]    # context-window management                 (was: loki context)
 
 loki analyze --help           # lists all subcommands
 loki analyze <subcommand> --help
@@ -828,7 +744,7 @@ loki analyze <subcommand> --help
 
 `loki analyze` is a thin dispatcher: no handler logic moved during the
 consolidation, so each subcommand behaves exactly like its former top-level
-command. The short alias `ctx` maps to `loki analyze context`.
+command.
 
 ---
 
@@ -856,46 +772,7 @@ no handler logic moved during the consolidation.
 
 ## Completion Council
 
-### `loki council`
-
-Manage the Completion Council -- multi-agent voting system that decides when a project is done (v5.25.0).
-
-```bash
-loki council [SUBCOMMAND]
-```
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `status` | Show council state and vote summary |
-| `verdicts` | Display decision log (vote history) |
-| `convergence` | Show convergence tracking data |
-| `force-review` | Force an immediate council review |
-| `report` | Display the final completion report |
-| `config` | Show council configuration |
-
-**Examples:**
-
-```bash
-# Check council status
-loki council status
-
-# View vote history
-loki council verdicts
-
-# Check convergence data
-loki council convergence
-
-# Force immediate review (useful if you think it's done)
-loki council force-review
-
-# View the final report
-loki council report
-
-# View council config
-loki council config
-```
+`loki council` served the legacy loop and was removed; it exits 2 with a pointer to `loki start`. See [[Completion Council]].
 
 ---
 
@@ -1130,7 +1007,7 @@ loki projects remove my-saas-app
 
 ### `loki enterprise`
 
-Manage enterprise features: organisations, users and scoped API tokens (with `LOKI_TENANCY=1`), and audit trails. OIDC login is not implemented.
+Manage enterprise features: organisations, users and scoped API tokens (with `LOKI_TENANCY=1`). OIDC login is not implemented.
 
 ```bash
 loki enterprise [SUBCOMMAND]
@@ -1146,8 +1023,7 @@ loki enterprise [SUBCOMMAND]
 | `token list [--all]` | List tokens |
 | `token revoke {ID\|NAME}` | Revoke token |
 | `token delete {ID\|NAME}` | Delete token |
-| `audit summary` | Audit summary |
-| `audit tail` | Recent audit entries |
+| `audit` | Removed; prints where the audit records are now and exits 2 |
 
 **Examples:**
 
@@ -1164,13 +1040,9 @@ loki enterprise token list --all
 
 # Revoke a token
 loki enterprise token revoke ci-bot
-
-# View audit summary
-loki enterprise audit summary
-
-# View recent audit entries
-loki enterprise audit tail
 ```
+
+`loki enterprise audit` was removed (it read the dashboard audit log, which nothing writes any more); it prints a pointer and exits 2. A run's record is `.loki/runs/<run id>/events.jsonl` and its receipt (`loki verify <run id>`); actions taken through the Control Plane are at `GET /v1/audit`. See [[Audit Logging]].
 
 ---
 
@@ -1196,8 +1068,7 @@ that change set. Emits a single verdict plus a machine-readable evidence
 document. Designed as a CI gate: the exit code maps to the verdict.
 
 This MVP is DETERMINISTIC-ONLY. There is no LLM code review in this slice; the
-single-reviewer LLM stage and the blind multi-reviewer council are sequenced
-for a later phase. The evidence document records `llm_review.status = "skipped"`
+single-reviewer LLM stage is sequenced for a later phase. The evidence document records `llm_review.status = "skipped"`
 honestly.
 
 ```bash
@@ -1434,35 +1305,9 @@ loki grill docs/prd.md
 loki grill --apply prd.md
 ```
 
-### `loki trust-metrics`
+### `loki trust-metrics` (removed)
 
-Aggregate the trust-layer metrics of the CURRENT project from its `.loki/`
-artifacts and the durable `.loki/metrics/trust-events.jsonl` event log.
-
-```bash
-loki trust-metrics            # human-readable table + writes JSON
-```
-
-**Metrics reported** (definitions match the published benchmark program):
-
-| Metric | Meaning |
-|--------|---------|
-| Evidence-gate block rate | How often a completion claim was refused (empty diff or red tests) per instrumented run |
-| Gate failure distribution | Per-gate failure counts with median and p90 across runs |
-| Council rejection / split rate | Completion-council votes: rejections, and splits among rejections |
-| Cost per verified task | Spend divided by the verified-completion denominator |
-
-**Output:** `.loki/metrics/trust-metrics.json` plus a terminal table.
-
-**Honesty rule:** denominators count only instrumented runs. A project with no
-instrumentation reports `available: false` ("not instrumented"); it never
-fabricates a zero as if it were a measurement. Single project only
-(`--all-projects` is rejected).
-
-`loki trust detail` is the grouped form of `loki trust-metrics` (same output).
-The `detail` token is accepted in any position, so `loki trust detail --json`
-and `loki trust --json detail` behave identically on both the Bun and bash
-routes.
+`loki trust-metrics` read the event log the legacy loop wrote (`.loki/metrics/trust-events.jsonl`). Nothing writes it since that loop was removed, so the command was removed too and exits 2 with a pointer to `loki status --json`. `loki trust detail` was its grouped form and is gone with it: `loki trust` now prints the trust trajectory from the receipts Loki 10 seals, and `detail` is an unknown argument there (exit 1).
 
 ---
 
@@ -1475,11 +1320,9 @@ Aliases](#deprecated-command-aliases)).
 
 ```bash
 loki report session          # session statistics      (was: loki stats)
-loki report metrics          # efficiency/reward metrics (was: loki metrics)
+loki report metrics prometheus  # Prometheus text from the Control Plane (was: loki metrics)
 loki report cost             # token cost breakdown     (was: loki cost)
 loki report export json      # export session data      (was: loki export)
-loki report share            # share session assets     (was: loki share)
-loki report dogfood          # self-development stats   (was: loki dogfood)
 
 loki report --help           # lists all subcommands
 loki report <subcommand> --help
@@ -1489,11 +1332,6 @@ loki report <subcommand> --help
 and `timeline`. For the machine-readable formats (`json`, `csv`, `timeline`),
 the deprecation pointer is suppressed so a combined `2>&1` capture stays a clean
 machine stream.
-
-`loki report dogfood` reads `scripts/dogfood-stats.sh`, a development-only
-helper that is NOT shipped in the published npm package. On a packaged install
-it degrades honestly: human output explains it is unavailable (to stderr),
-`--json` returns `{"available": false, ...}` on stdout, and the exit code is 0.
 
 ---
 
@@ -1533,23 +1371,14 @@ the live table.
 | `loki metrics` | `loki report metrics` |
 | `loki cost` | `loki report cost` |
 | `loki export` | `loki report export` |
-| `loki share` | `loki report share` |
-| `loki dogfood` | `loki report dogfood` |
+| `loki share` | `loki receipt share <run id>` (the session report it shared was removed) |
 | `loki kpis` | `loki report kpis` |
-| `loki trust-metrics` | `loki trust detail` |
 | `loki run` | `loki start <issue-ref>` |
-| `loki open` | `loki preview` |
 | `loki serve` | `loki api start` |
 | `loki cp` | `loki checkpoint` |
-| `loki wt` | `loki worktree` |
 | `loki otel` | `loki telemetry` |
-| `loki rc` | `loki remote` |
-| `loki compound` | `loki memory compound` |
 | `loki explain` | `loki analyze explain` |
 | `loki onboard` | `loki analyze onboard` |
-| `loki code` | `loki analyze code` |
-| `loki context` | `loki analyze context` |
-| `loki ctx` | `loki analyze context` |
 | `loki heal` | `loki modernize heal` |
 | `loki migrate` | `loki modernize migrate` |
 
@@ -1563,44 +1392,33 @@ already exists, so a deprecated alias run in a fresh directory leaves no trace.
 
 ### `loki audit`
 
-View agent action audit trail (v5.38.0).
+Quality checks on the project. Subcommands: `scan`, `lint`, `test`.
 
 ```bash
-loki audit [SUBCOMMAND]
+loki audit scan [--preset default|healthcare|fintech|government] [--export]   # quality scan
+loki audit lint                                                                # static analysis
+loki audit test                                                                # test coverage check
 ```
 
-**Examples:**
-
-```bash
-# View recent audit entries
-loki audit log
-
-# Count total entries
-loki audit count
-```
+`loki audit log`, `loki audit count`, `loki audit link-manifest` and `loki audit verify-manifest` were removed: the files they read (`.loki/logs/agent-audit.jsonl`, `.loki/loki-run.json`) have no writer. A run's record is `.loki/runs/<run id>/events.jsonl` and its signed receipt; check both with `loki verify <run id>`. See [[Audit Logging]].
 
 ---
 
 ### `loki metrics`
 
-Fetch Prometheus/OpenMetrics metrics from dashboard.
-
-```bash
-loki metrics [OPTIONS]
-```
+`loki metrics prometheus` prints the Control Plane's Prometheus text
+(`/v1/metrics`). The session productivity report `loki metrics` used to print
+read the removed legacy loop's state files and is gone; run figures are
+`loki report kpis` and `loki runs`.
 
 **Examples:**
 
 ```bash
-# Display all metrics
-loki metrics
+# Prometheus text from the running Control Plane
+loki metrics prometheus
 
-# Filter specific metric
-loki metrics | grep loki_cost_usd
-loki metrics | grep loki_iteration
-
-# Custom host/port
-loki metrics --port 8080
+# Filter one metric
+loki metrics prometheus | grep loki_runs_by_verdict
 
 # Use with Prometheus (add to prometheus.yml)
 # - job_name: 'loki-mode'
@@ -1613,12 +1431,10 @@ loki metrics --port 8080
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `loki_session_status` | gauge | 0=stopped, 1=running, 2=paused |
-| `loki_iteration_current` | gauge | Current iteration number |
-| `loki_tasks_total` | gauge | Tasks by status |
-| `loki_agents_active` | gauge | Currently active agents |
+| `loki_run_active` | gauge | 1 while the newest run is running, else 0 |
+| `loki_runs_total` | gauge | Runs with a sealed receipt |
+| `loki_runs_by_verdict{verdict}` | gauge | Sealed receipts by verdict |
 | `loki_cost_usd` | gauge | Estimated total cost in USD |
-| `loki_uptime_seconds` | gauge | Session uptime |
 
 ---
 
@@ -1714,138 +1530,71 @@ Checks: Node.js, Python 3, jq, git, curl, Claude CLI, opencode CLI, bash 4.0+
 
 ---
 
-## Proof of Run
+## Receipts
 
-Every `loki start` run writes a self-contained, redacted proof artifact under
-`.loki/proofs/<run_id>/` when it finishes (`proof.json` and `index.html`).
-The HTML page is zero-egress by default: no external assets, no network calls
-on generate or open. A branded summary card and opt-in share buttons
-(X/Twitter, LinkedIn, Copy link) are included in the page starting in
-v7.19.3. The buttons are inert until you click them; nothing leaves your
-machine on its own.
+Every `loki start` run seals a signed receipt at
+`.loki/runs/<run_id>/receipt.json`, beside the run's event log
+(`events.jsonl`). The receipt names the base and head commits, every check
+and its result, what was not proven, the cost and the run's verdict. Every
+`loki receipt` subcommand takes that run id. (`loki proof` is the old name and
+still works.)
 
-Opt out of proof generation entirely with `LOKI_PROOF=0`.
-
-### `loki proof`
+### `loki receipt`
 
 ```bash
-loki proof <subcommand> [args]
+loki receipt <subcommand> [args]
 ```
 
 **Subcommands:**
 
 | Subcommand | Description |
 |-----------|-------------|
-| `list` | List all proof artifacts in `.loki/proofs/` |
-| `show <id>` | Pretty-print `.loki/proofs/<id>/proof.json` |
-| `open <id>` | Open `.loki/proofs/<id>/index.html` in a browser |
-| `share <id>` | Publish the proof page as a GitHub Gist (opt-in) |
-| `badge <id>` | Print a copy-paste "Verified by Loki" markdown badge |
+| `key` | Print the public key that signs receipts (same as `loki keys export`) |
+| `list [--json]` | List the sealed receipts in `.loki/runs/` (run id, sealed time, verdict, cost) |
+| `show <run_id> [--json]` | Check the receipt as `loki verify <run_id>` does; `--json` prints it as stored |
+| `verify <run_id> [options]` | `loki verify <run_id>`, with its options (`--pubkey <file>`, `--explain`, `--json`, `--max-age`, `--allow-unsigned`) and exit codes |
+| `open <run_id>` | Open the receipt file |
+| `share <run_id>` | Publish the receipt bundle (receipt, event log, public key, VERIFY.md) as a GitHub Gist after a secret scan |
+| `md <run_id>` | Paste-able Markdown summary for a PR comment or Slack |
+| `badge <run_id>` | Print a copy-paste "Verified by Loki" markdown badge |
+| `bundle <run_id>` | Write a portable receipt bundle for offline verification |
+
+An id that has no receipt (for example a proof id from a release before
+Loki 10) prints one line saying receipts are named by run id and how to list
+them.
 
 **Options for `share`:**
 
 | Option | Description |
 |--------|-------------|
-| `--yes` | Skip the redaction-preview confirmation prompt |
+| `--yes` | Skip the confirmation prompt |
 | `--public` | Create a PUBLIC gist, visible to anyone with the URL |
 | `--private` | Create a secret gist (default: secret; accepted for compatibility) |
-| `--hosted` | Publish to `LOKI_HOSTED_ENDPOINT` (no official backend yet; operators supply their own) |
+| `--dry-run` | Run the secret scan and list what would be published; publish nothing |
 
 **Examples:**
 
 ```bash
-# List all proofs
-loki proof list
-
-# Inspect the JSON data for a specific run
-loki proof show <run_id>
-
-# Open the proof page locally in your browser
-loki proof open <run_id>
-
-# Publish to a secret GitHub Gist (shows a redaction preview first)
-loki proof share <run_id>
-
-# Publish as a public gist without the confirmation prompt
-loki proof share --public --yes <run_id>
-
-# Print a copy-paste "Verified by Loki" markdown badge
-loki proof badge <run_id>
+loki receipt list
+loki receipt verify <run_id>
+loki receipt md <run_id>
+loki receipt share <run_id>
+loki receipt share --public --yes <run_id>
+loki receipt badge <run_id>
 ```
 
 ### Shareable "Verified by Loki" badge
 
-`loki proof share <id>` prints a copy-paste markdown badge after publishing,
-and `loki proof badge <id>` prints the same badge without publishing (paste it
-into a README, PR, or post). The badge is DISPLAY-ONLY: its color and text
-derive ONLY from the receipt's honest `honesty.headline`, read from the same
-redacted `proof.json` the share path uses:
+`loki receipt badge <run_id>` prints a copy-paste markdown badge, and
+`loki receipt share <run_id>` and `loki receipt md <run_id>` print the same
+badge, linked to the gist after a share. The badge is printed only when the
+receipt's signature verifies and its verdict is `VERIFIED` (green "Verified by
+Loki") or `ALREADY_SATISFIED` (blue "Already satisfied"); for anything else
+`badge` prints why and exits 1.
 
-| `honesty.headline` | Badge |
-|--------------------|-------|
-| `VERIFIED` | green "Verified by Loki" |
-| `VERIFIED WITH GAPS` | amber "Verified with gaps" |
-| `NOT VERIFIED` | red "Not verified" |
-| absent / empty / unrecognized | no badge (an honest note is printed; never a fabricated green) |
-
-Green is produced ONLY when the headline is exactly `VERIFIED` -- there is no
-path that renders a green badge from anything else (the anti-fake-green
-discipline). When the receipt was shared, the badge image links to the shared
-gist/hosted URL so a click shows the full receipt.
-
-Note: the badge uses a shields.io static-badge image URL
-(`https://img.shields.io/badge/...`). shields.io is an external image host, so
-rendering the badge fetches the image from `img.shields.io`. This mirrors the
-npm/Docker/license badges already in the project README.
-
-Both routes print a share badge on `loki proof share`: the Bun route
-(`loki-ts`, live whenever bun is installed) and the `LOKI_LEGACY_BASH=1` bash
-route. They differ only in badge format (bash: shields static-v1 URL, lowercase
-message; Bun: shields badge-path, "Verified by Loki", trimmed). Both render a
-VERIFIED headline as green. Only the standalone `loki proof badge <id>`
-subcommand and the image-only rendering are Bun-only.
-
-### Sharing a proof (v7.19.3)
-
-The proof HTML page contains a branded summary card built from the redacted
-run data (files changed, cost, council verdict, wall-clock time) and a row
-of share buttons. Buttons are rendered from the redacted JSON embedded in the
-page; no external URL appears in the static HTML until a button is clicked.
-
-**What the share buttons do:**
-
-- **X/Twitter:** opens `twitter.com/intent/tweet` with a pre-filled one-line
-  hook (derived from redacted run data) and the public URL if one is set.
-- **LinkedIn:** opens the LinkedIn share dialog with the public URL.
-  LinkedIn ignores prefilled text and scrapes the destination page instead.
-- **Copy link:** copies the public URL to your clipboard.
-
-When no public URL is configured (the default local case), the buttons
-degrade: X copies the hook text only; LinkedIn and Copy link are hidden.
-No broken `url=` parameter is ever emitted.
-
-**Rich social preview (og:image):** a rich card preview in X/LinkedIn
-requires an HTML-serving public URL. Publishing to a GitHub Gist
-(`loki proof share <id>`) does NOT produce a rich proof preview: the gist
-page shows GitHub's own profile og tags, and the raw gist URL serves
-`text/plain`. A rich preview is only possible when the proof page is served
-from a real HTML host that returns a public URL (via `LOKI_HOSTED_ENDPOINT`
-or any static host the operator configures). There is no official Loki hosted
-backend at this time.
-
-**Zero-egress guarantee:** generating and opening a proof locally makes zero
-network calls. The branded card renders from embedded JSON. Share buttons are
-inert markup until you click one. Setting `LOKI_PROOF_SHARE_BUTTONS=0`
-removes the buttons entirely.
-
-**Environment variables:**
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_PROOF` | `1` | Set to `0` to skip proof generation entirely |
-| `LOKI_PROOF_SHARE_BUTTONS` | `1` | Set to `0` to omit share buttons from the proof page |
-| `LOKI_PROOF_PUBLIC_URL` | (unset) | When set, embeds this URL as the share/copy target in the generated proof page. Use only when you know the page will be served from that URL (for example, after uploading to a static host). |
-| `LOKI_HOSTED_ENDPOINT` | (unset) | Operator-supplied HTTP endpoint for `loki proof share --hosted`. No official Loki backend exists; set this to your own HTML-serving host. |
+The badge uses a shields.io static-badge image URL
+(`https://img.shields.io/badge/...`), so rendering it fetches the image from
+`img.shields.io`.
 
 ---
 
@@ -1888,21 +1637,6 @@ loki completions zsh >> ~/.zshrc
 # Or source directly
 source <(loki completions zsh)
 ```
-
-### `loki dogfood`
-
-Show self-development statistics (how Loki Mode was used to build itself). Now
-also available as `loki report dogfood` (see [Reporting Commands](#reporting-commands-grouped-surface-v731)).
-The underlying `scripts/dogfood-stats.sh` is a development-only helper not
-shipped in the published package; on a packaged install the command degrades
-honestly rather than erroring.
-
-```bash
-loki dogfood
-loki report dogfood
-```
-
----
 
 ## Common Workflows
 
@@ -1991,7 +1725,6 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 | `LOKI_WEBHOOK_URL` | (none) | Custom webhook URL |
 | `LOKI_WEBHOOK_SECRET` | (none) | HMAC-SHA256 key for the `X-Loki-Signature` header; without it nothing is sent |
 | `LOKI_COMPLETION_PROMISE` | (none) | Explicit stop condition text |
-| `LOKI_MAX_WS_CONNECTIONS` | 100 | Max WebSocket connections |
 | `LOKI_TELEMETRY` | (unset) | Anonymous diagnostics. `on` opts in; `off` opts out (opt-out wins). Unset: ON for an individual interactive install, auto-off in CI / non-interactive / `LOKI_ENTERPRISE=true` / `LOKI_AIRGAP=true`. |
 | `LOKI_TELEMETRY_DISABLED` | (unset) | Set to `true` to hard-disable all anonymous diagnostics (always wins). |
 | `DO_NOT_TRACK` | (unset) | Community convention: set to `1` to hard-disable all anonymous diagnostics. |
@@ -2015,4 +1748,5 @@ Precedence: any opt-out flag wins; else any opt-in flag enables; else OFF in
 CI / non-interactive / enterprise / `LOKI_AIRGAP=true` contexts; else ON. See
 [PRIVACY.md](https://github.com/asklokesh/loki-mode/blob/main/docs/PRIVACY.md)
 for the exact data sent (os, arch, version, channel, anonymous distinct id; no
-code, prompts, paths, keys, repo names, emails, or IPs).
+code, prompts, paths, keys, repo names, or emails; the payload has no IP field,
+but the analytics service sees each request's source address).

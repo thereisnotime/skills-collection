@@ -4,7 +4,7 @@
 # aider and gemini were removed. Asserts:
 #   removed:  each removed name exits 2 with the one migration line, through
 #             --provider X, --provider=X, LOKI_PROVIDER=X, `loki provider show|info|models X`
-#             and `loki estimate --provider X`; api/ restates the same lists and message; the bash and Bun messages are
+#             and `loki estimate --provider X`; the bash and Bun messages are
 #             byte-identical; an unknown name still gets the supported list.
 #   saved:    a removed name saved in .loki/state/provider gets the same line plus how to clear it
 #             (`loki provider set claude`) from `loki start`, `loki quick`, `--engine engine10`, `loki route`
@@ -56,6 +56,11 @@
 #  19. sdk_invoker.ts toolLessThinking: off no longer disabled; drop `tools: []`; drop the ledger append on the SDK route; drop the cap
 #      refusal; drop maxBudgetUsd; drop the fixed title; drop the max-output env; meter a cap without a run id (each fails the toolless leg).
 #  20. sdk_invoker.ts classifyToolLessFailure: drop the output-cap branch (the T201 cap leg reads cap=transport, not truncated).
+#  21. sdk_invoker.ts judgeJsonOutcome: send params.schema instead of the transformed schema (judgeschema reads sent=raw), or drop
+#      the schemaViolation check (the confidence 1.5 answer reads ok).
+#  22. providers.ts osSandboxSettings: return undefined for every mode (the ossandbox leg reads sdk:on=none), send failIfUnavailable
+#      false under auto (auto:yes reads false), drop denyRead (sdk:on ends false), or drop
+#      `...(extra.sandbox ? { sandbox: extra.sandbox } : {})` from the query() options (the wiring grep fails).
 #   9. tests/min/providers-supported.sh run_engine: keep XDG_CONFIG_HOME from the caller and give the no-key leg an
 #      opencode.json with provider.openrouter there (the no-key leg starts a session; proves the isolation matters).
 
@@ -131,26 +136,6 @@ sh="$(bash -c '. "$1/providers/loader.sh"; for p in codex cline aider gemini; do
 ts_list="$(cd "$ROOT/loki-ts" && bun -e 'const t = await import("./src/runner/types.ts"); console.log([...t.VALID_PROVIDERS].join(" ") + "|" + [...t.REMOVED_PROVIDERS].join(" "))' 2>&1)"
 sh_list="$(bash -c '. "$1/providers/loader.sh"; echo "${SUPPORTED_PROVIDERS[*]}|${REMOVED_PROVIDERS[*]}"' _ "$ROOT")"
 [ "$ts_list" = "$sh_list" ] && [ "$sh_list" = "claude opencode|codex cline aider gemini" ] && ok "one provider list on both sides: $sh_list" || bad "lists differ: ts=$ts_list sh=$sh_list"
-# Restatements in files that ship without loki-ts/src or providers/ (api/): same lists, same bytes.
-# Read from source without importing (the servers start on import): the TS/JS template and the Python function via ast.
-rest="$(python3 -I - "$ROOT" "$sh_list" "$sh" <<'PY'
-import ast, re, sys
-root, want_list, want_msg = sys.argv[1], sys.argv[2], sys.argv[3]
-names = ["codex", "cline", "aider", "gemini"]
-def arr(src, name):
-    m = re.search(r"const %s(?:: string\[\])? = \[([^\]]*)\]" % name, src)
-    return " ".join(re.findall(r"['\"]([a-z]+)['\"]", m.group(1))) if m else "?"
-out = []
-for f in ("api/routes/sessions.ts", "api/server.js"):
-    src = open(f"{root}/{f}").read()
-    m = re.search(r"removedProviderMessage = \(\w+(?:: string)?\)(?:: string)? =>\s*`([^`]*)`", src)
-    msg = "".join(re.sub(r"\$\{\w+\}", n, m.group(1)) + "\n" for n in names) if m else "?"
-    lst = arr(src, "SUPPORTED_PROVIDERS" if f.endswith(".ts") else "VALID_PROVIDERS") + "|" + arr(src, "REMOVED_PROVIDERS")
-    out.append(f"{f}: list={'ok' if lst == want_list else lst} msg={'ok' if msg.rstrip(chr(10)) == want_msg.rstrip(chr(10)) else 'DIFF'}")
-print("\n".join(out))
-PY
-)"
-[ "$(printf '%s\n' "$rest" | grep -c 'list=ok msg=ok')" -eq 2 ] && ok "api/ restates the same lists and byte-identical message" || { bad "restated provider lists or message drifted:"; printf '%s\n' "$rest" | sed 's/^/    | /'; }
 out="$(cd "$T/empty" && bash "$ROOT/bin/loki" estimate --provider foo </dev/null 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && grep -q "use one of: claude, opencode" <<< "$out" && ok "unknown provider: the supported list (estimate exit 1)" || bad "unknown provider: rc=$rc out=$out"
 
@@ -428,11 +413,87 @@ classify=output_cap,transient,transient,transient,fatal,fatal,fatal'
 [ "$t201" = "$want_t201" ] && ok "T201 toolless: a failed call records its class, message, HTTP status, CLI stderr and timeout; the output-cap error is truncated and not retried; 529, 429 and a reset connection retry with backoff up to 3 calls; auth, no result and our own timeout stop at once" || { bad "T201 toolless gave:"; printf '%s\n' "$t201" | sed 's/^/    | /'; }
 grep -q 'export const REMEDY_MAX_TOKENS = 256;' "$ROOT/loki-ts/src/util/conflict_resume.ts" && grep -q '{ maxTokens: REMEDY_MAX_TOKENS, thinking: "off", role: "helper" }' "$ROOT/loki-ts/src/util/conflict_resume.ts" && grep -q 'if (client() === null) return toolLessViaAgentSdkRetrying(p, ledger, remaining);' "$ROOT/loki-ts/src/runner/sdk_invoker.ts" && ok "T201 wiring: toolLessCall takes the retrying Agent SDK route, and the remedy check runs at a 256-token cap" || bad "T201 wiring: the retrying route or the remedy cap is not wired"
 
+# --- judgeschema: judgeJsonOutcome sends the SDK's strict schema and re-checks the answer against the original (#250) ---
+# No network: a stub client records the request body. Every shipped data/*-schema.json must transform with no keyword the
+# API rejects; an answer that breaks an original bound (confidence 1.5) is schema_violation, an in-bounds one is ok.
+js="$(cd "$ROOT/loki-ts" && env -u LOKI_SDK_OAUTH_DEV -u LOKI_E10_MAX_COST_USD bun -e '
+import { readFileSync, readdirSync } from "node:fs";
+import { judgeJsonOutcome, __setSdkClientForTests, __resetSdkClientForTests } from "./src/runner/sdk_invoker.ts";
+const { transformJSONSchema } = await import("@anthropic-ai/sdk/lib/transform-json-schema");
+const out = [], noStrict = (n) => Array.isArray(n) ? n.every(noStrict) : n && typeof n === "object" ? Object.entries(n).every(([k, v]) => !["minLength", "maxLength", "minimum", "maximum", "maxItems"].includes(k) && (k !== "type" || v !== "object" || n.additionalProperties === false) && noStrict(v)) : true;
+const files = readdirSync("data").filter((f) => f.endsWith("-schema.json"));
+out.push(`strict=${files.length > 0 && files.every((f) => noStrict(transformJSONSchema(JSON.parse(readFileSync(`data/${f}`, "utf8")))))}`);
+const schema = JSON.parse(readFileSync("data/finding-schema.json", "utf8"));
+let sent = null, answer = "";
+__setSdkClientForTests({ baseURL: "https://api.anthropic.com", messages: { create: async (b) => { sent = b.output_config?.format?.schema; return { content: [{ type: "text", text: answer }], stop_reason: "end_turn", model: "claude-haiku-5-5", usage: { input_tokens: 1, output_tokens: 1 } }; } } });
+const f = { role: "r", vote: "APPROVE", reason: "the change is covered by a passing test", confidence: 0.9 };
+answer = JSON.stringify({ findings: [f] });
+const a = await judgeJsonOutcome({ prompt: "p", schema, model: "claude-haiku-5-5" });
+out.push(`sent=${JSON.stringify(sent) === JSON.stringify(schema) ? "raw" : noStrict(sent) ? "strict" : "other"}`);
+out.push(`ok=${a.kind}`);
+answer = JSON.stringify({ findings: [{ ...f, confidence: 1.5 }] });
+const b = await judgeJsonOutcome({ prompt: "p", schema, model: "claude-haiku-5-5" });
+out.push(`bound=${b.kind}:${b.path ?? ""}`);
+__resetSdkClientForTests();
+console.log(out.join("\n"));' 2>/dev/null)"
+want_js='strict=true
+sent=strict
+ok=ok
+bound=schema_violation:$.findings[0].confidence (range)'
+[ "$js" = "$want_js" ] && ok "judgeschema: every shipped judge schema transforms to the API-strict form, the request carries it, and an answer past an original bound is schema_violation" || { bad "judgeschema gave:"; printf '%s\n' "$js" | sed 's/^/    | /'; }
+
+# --- ossandbox: LOKI_OS_SANDBOX passes Claude Code's native Bash sandbox to worker sessions (#291), as an explicit tier (#827) ---------
+# Off (unset or off) sends nothing. on sends SandboxSettings on the SDK route (Options.sandbox) and in the CLI route's --settings JSON
+# (cliSettingsJson), always with failIfUnavailable true, the scratch writable and the credential stores (the receipt key folder first)
+# unreadable. auto is the sandbox when the host probe passes and nothing at all (no silent unconfined session) when it fails, with the reason
+# on the tier line. on refuses with a reason on a host without the sandbox and for an opencode run.
+mkdir -p "$T/osb" "$T/osbhome"
+osb="$(cd "$ROOT/loki-ts" && OSBDIR="$T/osb" HOME="$T/osbhome" env -u LOKI_OS_SANDBOX -u LOKI_SCRATCH -u LOKI_E10_STAGE -u LOKI_HOST_GUARD -u LOKI_RECEIPT_SIGNING_KEY_FILE -u CLAUDE_CONFIG_DIR -u LOKI_CONTROL_DB bun -e '
+const p = await import("./src/runner/providers.ts");
+const o = { tier: "development", model: "claude-sonnet-5-5", cwd: process.env.OSBDIR }; // buildSdkLoopOptions writes .loki/mcp-config.json under cwd
+const off = p.buildSdkLoopOptions(o);
+process.env.LOKI_OS_SANDBOX = "on"; process.env.LOKI_SCRATCH = "/s";
+const on = p.buildSdkLoopOptions(o);
+const yes = () => ({ ok: true }), no = () => ({ ok: false, why: "bwrap not found" });
+const key = `${process.env.HOME}/.loki/keys`;
+console.log([
+  `sdk:off=${"sandbox" in off ? "sent" : "none"}`,
+  `sdk:on=${on.sandbox ? [on.sandbox.enabled, on.sandbox.failIfUnavailable, on.sandbox.allowUnsandboxedCommands, JSON.stringify(on.sandbox.filesystem.allowWrite), on.sandbox.filesystem.denyRead.includes(key)].join(",") : "none"}`,
+  `auto:yes=${JSON.stringify(p.osSandboxSettings({ LOKI_OS_SANDBOX: "auto", HOME: process.env.HOME }, undefined, undefined, yes)?.failIfUnavailable)}`,
+  `auto:no=${p.osSandboxSettings({ LOKI_OS_SANDBOX: "auto" }, undefined, undefined, no) === undefined}`,
+  `offword=${p.osSandboxSettings({ LOKI_OS_SANDBOX: "off" }) === undefined}`,
+  `tier:off=${p.isolationTier("claude", {}, no).line}`,
+  `tier:auto=${p.isolationTier("claude", { LOKI_OS_SANDBOX: "auto" }, no).line}`,
+  `tier:on=${p.isolationTier("claude", { LOKI_OS_SANDBOX: "on" }, yes).tier}`,
+  `refuse:on=${/^LOKI_OS_SANDBOX=on asks for the OS sandbox, but bwrap not found\. Nothing was run\./.test(p.isolationTier("claude", { LOKI_OS_SANDBOX: "on" }, no).refuse ?? "")}`,
+  `refuse:opencode=${(p.isolationTier("opencode", { LOKI_OS_SANDBOX: "on" }, yes).refuse ?? "").includes("opencode sessions have none")}`,
+  `probe:linux-missing=${JSON.stringify(p.osSandboxAvailable("linux", () => false, () => true, () => true))}`,
+  `probe:linux-nouserns=${p.osSandboxAvailable("linux", () => true, () => true, () => false).ok}`,
+  `probe:win=${p.osSandboxAvailable("win32").ok}`,
+].join("\n"));' 2>/dev/null)"
+want_osb='sdk:off=none
+sdk:on=true,true,false,["/s"],true
+auto:yes=true
+auto:no=true
+offword=true
+tier:off=isolation: process, no OS sandbox
+tier:auto=isolation: process, no OS sandbox (LOKI_OS_SANDBOX=auto: bwrap not found)
+tier:on=process with OS sandbox
+refuse:on=true
+refuse:opencode=true
+probe:linux-missing={"ok":false,"why":"bwrap and socat not found (install bubblewrap and socat)"}
+probe:linux-nouserns=false
+probe:win=false'
+[ "$osb" = "$want_osb" ] && grep -q '...(extra.sandbox ? { sandbox: extra.sandbox } : {}),' "$ROOT/loki-ts/src/runner/providers.ts" \
+    && grep -q 'cliSettingsJson(hostGuard, sessionSettings, fence, sandbox, guardConfig)' "$ROOT/loki-ts/src/runner/providers.ts" \
+    && ok "ossandbox: off sends no sandbox; on sends it on both routes with failIfUnavailable and the key folder unreadable; auto falls back only by saying so; on refuses a host or provider without it" \
+    || { bad "ossandbox gave:"; printf '%s\n' "$osb" | sed 's/^/    | /'; }
+
 # --- no removed provider name in shipped code ------------------------------
 # Allowed: the removed lists and message, GEMINI.md (an agent-rules file name), and model-family price/key rows
 # that opencode reaches through OpenRouter (gemini models, GEMINI_API_KEY).
 # Plain grep -w (BSD and GNU agree on it; git grep -E has no \b on macOS), plus the LOKI_<NAME>_ env vars -w cannot see.
-SHIPPED=(bin providers autonomy loki-ts/src loki-ts/data/child-env.json mcp dashboard packages
+SHIPPED=(bin providers autonomy loki-ts/src mcp dashboard packages
          scripts tools api magic src completions docker deploy integrations sdk schemas learning agents)
 hits="$( { grep -rnIiwE 'codex|cline|aider|gemini' "${SHIPPED[@]}"; grep -rnIE 'LOKI_(CODEX|CLINE|AIDER|GEMINI)_' "${SHIPPED[@]}"; } 2>/dev/null \
     | grep -vE '^[^:]*(/dist/|/node_modules/|\.md:|dashboard/static/|__pycache__)' \

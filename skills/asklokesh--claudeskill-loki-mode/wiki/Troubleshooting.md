@@ -1,6 +1,6 @@
 # Troubleshooting
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Common issues and solutions.
 
@@ -375,17 +375,22 @@ loki memory clear patterns
 
 ### Audit Logs Missing
 
-**Solutions:**
+`~/.loki/dashboard/audit/` is no longer written: that log belonged to the removed Python dashboard server, and `LOKI_ENTERPRISE_AUDIT` no longer exists. The records now are:
 
-1. **Ensure enabled:**
+1. **A run's event log and receipt:**
    ```bash
-   export LOKI_ENTERPRISE_AUDIT=true
+   ls .loki/runs/<run id>/      # events.jsonl and receipt.json
+   loki verify <run id>
    ```
+   No receipt means the run did not reach its seal stage.
 
-2. **Check directory:**
+2. **Actions taken through the Control Plane:**
    ```bash
-   ls -la ~/.loki/dashboard/audit/
+   curl -H "Authorization: Bearer $LOKI_CONTROL_TOKEN" "http://127.0.0.1:47821/v1/audit?limit=20"
    ```
+   A `loki start` on a laptop is not in this table. Without `LOKI_TENANCY=1` every row's actor is `local`.
+
+See [[Audit Logging]].
 
 ---
 

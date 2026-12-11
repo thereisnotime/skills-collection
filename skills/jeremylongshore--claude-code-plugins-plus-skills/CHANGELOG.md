@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The CI collector measures where run time goes and what a pull request costs.**
+  `scripts/ci/measure-ci-runs.mjs` now splits each sampled run into queue, setup and work time, and reports,
+  for pull requests merged in the window, validated heads per pull request, the wait between the last green
+  validation and the merge, and merges whose head never had a green validation run. Result for the 30 days to
+  2026-12-10 (`000-docs/839-RA-DATA-ci-metrics-2026-12-11.json`): setup is 41% of measured job time (median
+  533 s of setup against 795 s of work per run), the longest queue wait is 33 s at the median, half of the 56
+  merged pull requests needed one validated head (90th percentile 3), the median wait from green to merge was
+  40 s, and none merged without a green validation run on its head.
+- **The documentation check now catches two kinds of guide drift.** `validate:doc-fact-assertions` (run in the
+  `doc-governance` job and by `pnpm run check:changed`) fails when a live guide cites, in backticks, a workflow
+  file that is not tracked, and when the curated sources `CLAUDE.md` names differ from the `curated: true`
+  entries in `sources.yaml`. Both happened on 2026-12-10 and were found by a person reading, not by a check.
+  To mention a file that was removed on purpose, name it without backticks.
+- **A frozen ten-question benchmark for agent context, with its baseline.** `scripts/context/benchmark/` holds
+  the questions and key, the prompt, the scorer instructions, the scores and the run recipe. Three sessions
+  with read, search and the shell scored 30 of 30, so no index is being built on accuracy grounds; the
+  summary says what the run did expose.
 - **One session-start pre-flight for both agent hosts.** `scripts/hooks/session-start.mjs` runs the local
   pre-flight checks for Claude Code and now for Codex too, which had none. It reports each check as passed,
   failed or could not run; the old inline hook printed "a plaintext credential sits on this box" for any
@@ -31,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Commits are a little faster.** The lint-staged tasks now call `prettier` and `eslint` directly instead of
+  through the package runner. On the eight files of a recent pull request the lint step went from 6.5 s to 4.9 s
+  (three rounds each). Same tools, same versions.
+- **`CLAUDE.md` lists the knowledge-base subject keys** maintainers use for this repository, and the fixed header
+  a captured lesson carries.
 - **The plugin-test job no longer builds the whole site.** On an ordinary pull request `test (mcp-plugins)` ran
   the workspace-wide build, which rebuilt all 3,590 site pages that `marketplace-validation` builds and audits
   anyway. It now builds every workspace package except the site. The plugin and package builds took 13 s of
@@ -55,6 +77,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Auto-bump works again on pull requests that change plugins.** Since 2026-12-01 the bump job read its
+  skip directive from a one-file sparse checkout of the base commit in the workspace root, then checked out the
+  pull request head into the same directory. Files equal in both commits stayed unwritten, so the job failed with
+  "Cannot find module scripts/auto-bump-changed-plugins.mjs" and the merge tool refused the pull request. The
+  base copy now goes in its own directory and is removed once read.
+- **The local generated-content check now covers the search index.** CI has checked the unified search
+  projection for drift since 2026-08-17, but `pnpm run validate:generated-content` (which
+  `pnpm run check:changed -- --slow` runs) never did, so a stale search index passed locally and failed in CI.
+  The local command now runs the same projection checks as the `generated-content-drift` job, and a test fails
+  if the two lists ever differ.
+- **Guides corrected where the repository had moved on.** `CLAUDE.md`: no automated reviewer posts here now
+  (Greptile's last review was 2026-08-26; the MiniMax workflow file was removed), four sources are frozen with
+  `curated: true`, 45 sources are registered and 40 directories carry a mirror marker. `CONTRIBUTING.md` no
+  longer promises an AI review or a Slack ping. `GOVERNANCE.md` no longer names a MiniMax coach lane.
+  `RELEASING.md` now shows tag, release, then npm publish, and says `packages/` is not released by this pipeline.
+- **Scheduled jobs name a bad bot token.** The daily stats refresh, the weekly curated-mirror refresh and the
+  weekly external sync push a branch and open a pull request with `BOT_PR_TOKEN`. An expired token used to fail
+  the stats job at checkout with a generic authentication error, and the other two fell back to the built-in
+  token, whose pull requests start no required checks and can never merge. All three now run
+  `scripts/ci/bot-token-preflight.sh` first: a missing, expired or revoked token fails the job by name with the
+  fix, and none falls back. It cannot tell whether a valid token has enough permissions. Auto-bump on pull
+  requests is unchanged.
 - **A failed title check recovers when you fix the title and re-run the job.** The check read the title from
   the event that created the run, and a re-run reuses that event, so a corrected title was never seen without a
   new push. It now reads the live title, and falls back to the event's title if that read fails.

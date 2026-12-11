@@ -7,18 +7,16 @@ does not.
 
 ## Why this matters
 
-Loki's Evidence Receipt is checkable by default: `loki proof verify <id>`
-re-hashes the receipt (tamper) and re-derives the diff from the recorded base
-SHA (drift). But on the **unsigned** path the generator is TRUSTED. A forger who
-rewrites both the facts and the headline into a mutually consistent lie and
-recomputes the integrity hash still passes verification, and the verifier
-honestly reports `generator_trusted: true`.
+Every `loki start` run seals `.loki/runs/<run id>/receipt.json`, and
+`loki verify <run id>` (also `loki receipt verify <run id>`) checks it: the
+receipt hash, the event log it binds, any sealed file and the signature. Without
+a signature the hash proves nothing against a forger, who can rewrite the
+receipt and recompute it, so an unsigned receipt is refused by default (exit 3,
+UNSIGNED; `--allow-unsigned` accepts an intact one).
 
-That limitation is stated here rather than papered over.
-
-**Signing is what closes that gap.** An Ed25519 attestation over the receipt
-digest lets a third party who holds your public key set confirm the receipt came
-from a holder of your key and has not been altered since.
+**Signing is what closes that gap.** An Ed25519 signature over the receipt
+digest lets anyone who holds your public key confirm the receipt came from a
+holder of your key and has not been altered since.
 
 ## Migrating from `LOKI_PROOF_GPG_KEY`
 
@@ -26,14 +24,20 @@ The gpg signing layer was deleted. There is one signing family for both engines:
 `LOKI_RECEIPT_SIGNING_KEY` and `LOKI_RECEIPT_SIGNING_KEY_FILE`. A process that
 still sets the old variable gets one warning naming the replacement and keeps
 running; the receipt is signed with the default key. Old receipts that carry a
-`verification.gpg_signature` still verify for integrity, and the deploy gate reads them as UNSIGNED for
-provenance.
+`verification.gpg_signature` belong to the removed legacy loop's proof pages, which nothing
+reads now.
 
 ## What the deploy gate trusts
 
-`loki deploy --execute` verifies a receipt against the local signing key plus
-`LOKI_RECEIPT_RETIRED_PUBKEYS`. That proves only "a holder of this key signed
-it", not an independent build. A receipt signed by a key the gate does not hold
+`loki deploy --execute` (and `loki github publish`) consider every receipt in
+`.loki/runs` whose `head_sha` is the commit being deployed (or whose run's own
+Wall test commit is HEAD), require its recorded `tree` to be that commit's tree
+and the base-to-head change re-derived here to hash to its `diff_sha256`, and run `loki verify <run id>` on it: the signature against the local signing key
+plus `LOKI_RECEIPT_RETIRED_PUBKEYS`, the event log, and the run's own outcome
+VERIFIED or ALREADY_SATISFIED. When several receipts record that commit, the
+newest one that passes authorizes the deploy; if none passes, the refusal gives
+the newest one's reason. That proves only "a holder of this key signed it", not
+an independent build. A receipt signed by a key the gate does not hold
 (another machine, a rotated-away key, a key set only at generate time) reads
 UNCHECKED and refuses; it is never reported as TAMPERED. Keep retired public
 keys listed after a rotation so old receipts stay VERIFIED.
@@ -60,59 +64,49 @@ non-JSON or oversize body, or an unknown kid is UNCHECKED (2), never VERIFIED.
 ## Honest limits
 
 - A signature proves **provenance and integrity**, not correctness. The
-  receipt's own headline (VERIFIED / VERIFIED WITH GAPS / NOT VERIFIED) is
-  computed from facts and remains the correctness statement.
+  receipt's own verdict (VERIFIED, PARTIAL, FAILED and the rest) is computed
+  from the checks it records and remains the correctness statement; `loki
+  verify` exits 4 for an intact receipt of a run that did not verify.
 - Signing does not retroactively protect receipts generated unsigned.
 - If the signing key is compromised, receipts from that key are worth exactly
   what the key is worth. Normal key hygiene applies.
-- Without the python `cryptography` package no attestation is attached and
-  `loki doctor` says so.
+- If the signing key cannot be created or read, the receipt is sealed
+  unsigned and `loki verify` reads it as UNSIGNED.
 
-## Attestation: provenance without a key exchange
+## Checking a receipt on another machine
 
-A local key settles the local case, where the operator already holds it. It
-does not survive the remote path. A submitter who ran `loki start --remote`
-never had access to the cluster, so "import the publisher's public key" is the
-step where independent verification stops happening in practice.
-
-A receipt served by `trigger-server.py` therefore also carries an **attestation**
-under `verification.attestation`: an Ed25519 JWT signed by the receiver, with
-the signing keys published, unauthenticated, at `/.well-known/jwks.json`.
+`loki verify` on the machine that sealed the receipt checks the signature
+against that machine's key. Anyone else needs your public key, which is not a
+secret:
 
 ```bash
-# Third party, offline. Needs proof.json and jwks.json -- nothing else.
-curl -s https://loki.example.com/.well-known/jwks.json > jwks.json
-loki proof verify <id> --jwks ./jwks.json
+# On the machine that signs: print the public key (a JWK with its kid).
+loki receipt key > loki-receipt-key.jwk
 
-# Or fetch the key set directly from the server that produced the receipt.
-loki proof verify <id> --jwks https://loki.example.com
+# Anywhere else, with the run directory (or a bundle from `loki receipt bundle`):
+loki verify --pubkey ./loki-receipt-key.jwk <run id>
 ```
 
-Four outcomes, deliberately kept distinct:
+With `--pubkey` the signature is checked against that key only, never the
+local one, and an unsigned receipt is refused.
 
 | Verdict | Exit | Meaning |
 |---|---|---|
-| `VERIFIED` | 0 | The token is valid **and** covers these exact bytes (a tamper or drift finding still exits 1). |
-| `FAILED` | 1 | The token does not cover these bytes: altered after signing, or lifted from another run. |
-| `ABSENT` | 1 | This receipt carries no attestation. A fact about the receipt; a key set was supplied, so it is not verified. |
-| `NOT CHECKED` | 2 | The key set could not be read, or a verifier dependency (such as `cryptography`) is missing. **Not** a verdict, in either direction, and it never softens a tamper or drift 1. |
+| `VERIFIED` | 0 | The signature is valid for these exact bytes and the event log matches. |
+| `TAMPERED` | 1 | The receipt, its event log or a sealed file changed after the seal, or the receipt was copied under another run id. |
+| `UNCHECKED` | 2 | The check could not run (for example the signature's key is not the one supplied). **Not** a verdict in either direction. |
+| `UNSIGNED` | 3 | The receipt carries no signature; refused unless `--allow-unsigned`. |
 
-`--jwks` with no value, or an empty one (`--jwks ''`, `--jwks=`), is a usage
-error and exits 64; it never skips the check. Full table: `docs/exit-codes.md`.
-
-`ABSENT` and `NOT CHECKED` are never collapsed. One is a property of the
-receipt; the other is an absent measurement, and reporting an unchecked receipt
-as merely unattested would overstate what was established.
-
-The JWT binds `job_id`, `run_id` and `receipt_sha256`, and the verifier
+The signature binds `run_id` and `receipt_sha256`, and the verifier
 **recomputes** that digest from the receipt body rather than trusting the
-recorded `verification.hash`. Editing the body and rewriting the hash to match
-therefore still fails: the signed claim is the anchor, not the field in the file.
+recorded field. Editing the body and rewriting the hash to match therefore still
+fails. Full table: `docs/exit-codes.md`.
 
 ### Key rotation
 
-Every token carries a `kid`, and JWKS serves the active key plus any retired
-ones (`LOKI_RECEIPT_RETIRED_PUBKEYS`, a colon-separated list of PEM paths). This
+Every signature carries a `kid`, and `loki verify` checks it against the active
+key plus any retired ones (`LOKI_RECEIPT_RETIRED_PUBKEYS`, a colon-separated
+list of PEM paths). This
 is required rather than optional: with a single unlabeled key, the first
 rotation would make every previously-issued receipt fail verification -- and a
 receipt that stops verifying is indistinguishable from a tampered one.
@@ -158,38 +152,21 @@ Export rules:
 
 ### In a Kubernetes cluster
 
-The Helm chart wires this for you. Generate a key and pass it as a file:
-
-```bash
-openssl genpkey -algorithm ed25519 -out receipt-signing-key.pem
-helm upgrade --install loki ./helm/loki-mode \
-  --set-file secrets.receiptSigningKey=receipt-signing-key.pem
-```
-
-The chart mounts it **into the receiver only**, read-only at mode `0400`, and
-sets `LOKI_RECEIPT_SIGNING_KEY_FILE` to the projected path. The worker never
-receives it, and that asymmetry is enforced by the chart rather than left to
-convention: a worker runs model-directed code, so a key there would let a build
-sign its own receipt.
-
-Left unset, the receiver never auto-generates a key (a container-layer key would be lost on `docker compose down/up`, orphaning old receipts). It serves receipts unsigned and `/.well-known/jwks.json`
-returns an empty key set -- honest, but a `--remote` submitter then has no way
-to prove who produced their receipt without an out-of-band key import.
+The chart (`deploy/helm/autonomi`) does not wire a receipt signing key today.
+The older `helm/loki-mode` chart mounted one into its receiver only; that chart
+was removed, and in the current shape the worker pods seal the receipts, so a
+key given to them would sit next to model-directed code. With no key set, each
+worker pod signs with a machine-local key it generates on first use
+(`~/.loki/keys/receipt-ed25519.pem` in the pod), which is gone with the pod, so
+those signatures cannot be checked against a key you hold. A cluster-wide
+signer that is not the worker is not offered yet.
 
 ### With docker-compose
 
-Opt-in, and deliberately shipped commented out. Docker has no optional bind
-mount: a bind to a missing path is a hard container start failure, so enabling
-it by default would stop the receiver from starting for everyone who has not
-generated a key.
-
-```bash
-openssl genpkey -algorithm ed25519 -out ./receipt-signing-key.pem
-```
-
-Then uncomment the two lines the compose file points at (the
-`LOKI_RECEIPT_SIGNING_KEY_FILE` env var and the `receipt-signing-key.pem`
-mount) on the `receiver` service. Never commit that key file.
+The Compose worker (`docker/docker-compose.yml`, profile `service`) seals the
+receipts of the runs it executes. To sign them with your own key instead of a
+per-container key, set `LOKI_RECEIPT_SIGNING_KEY_FILE` on the `worker` service
+and mount the key file read-only; the compose file does not do this for you.
 
 ### Configuration
 
@@ -204,14 +181,15 @@ missing). If the key cannot be created or read, no attestation is attached and
 the receipt keeps its existing verdict.
 
 The same two variables also work for a **local** build. Set
-`LOKI_RECEIPT_SIGNING_KEY_FILE` before `loki start` and the generator attests
-the receipt directly, so a laptop or CI receipt is checkable by the same
-`--jwks` path a cluster receipt uses. Publish the matching JWKS wherever your
-consumers can reach it (or hand them `jwks.json` alongside the receipt).
+`LOKI_RECEIPT_SIGNING_KEY_FILE` before `loki start` and the seal stage signs
+the receipt with that key, so a laptop or CI receipt is checkable with
+`loki verify --pubkey`. Give consumers the public key (`loki receipt key`)
+alongside the receipt.
 
-**In a cluster, the receiver signs -- never the worker.** A worker runs
-model-directed code and already holds provider credentials, so a key there would
-let a build sign its own receipt, which attests to nothing. The local case is
+**In a cluster, the worker that ran the build seals and signs its receipt**
+(see "In a Kubernetes cluster" above). A worker runs model-directed code and
+holds provider credentials, so a key there lets a build sign its own receipt;
+a signer separate from the worker is not offered yet. The local case is
 different in kind, not an exception to this: there is no separation between
 submitter and builder on your own machine, and the attestation says "this
 receipt came from a holder of this key" rather than "an independent party
@@ -219,9 +197,8 @@ witnessed this build."
 
 ## Source
 
-- Signing: `autonomy/lib/proof-generator.py` (attestation block) and
-  `autonomy/receipt_jwt.py` (`load_signing_key`)
-- Verification: `autonomy/lib/proof-verify.py`
-- Attestation: `autonomy/receipt_jwt.py`; served by `autonomy/trigger-server.py`
-  (`_attest`, `_handle_jwks`); checked by `loki_proof_attestation_check` and
-  `loki_remote_attestation_status` in `autonomy/loki`. `tests/min/receipt-roundtrip.sh` covers sign, verify and tamper.
+- Signing: the Loki 10 seal stage (`loki-ts/src/engine10/stages/seal.ts`) and
+  `loki-ts/src/util/receipt_signer.ts` (`loadSigningKey`, `signReceipt`)
+- Verification: `loki-ts/src/engine10/verify_cmd.ts` (`loki verify`); the
+  receipt subcommands are `loki-ts/src/commands/proof.ts`.
+  `tests/min/receipt-roundtrip.sh` covers sign, verify and tamper.

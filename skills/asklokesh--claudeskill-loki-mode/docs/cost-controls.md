@@ -13,27 +13,23 @@ never bill you, because we are never in the payment path. What we owe you
 instead is a hard ceiling and an honest account of what was spent -- which is
 what this page describes.
 
-## The three caps
+## The caps
 
-They bound different things, and a run that stalls needs all three.
+There are two, and neither is set by default:
 
-| Cap | Bounds | Default |
+| Cap | Bounds | Set with |
 |---|---|---|
-| `LOKI_BUDGET_LIMIT` | Total spend, in USD | none on the Loki 10 engine; `100.00` on the previous loop (breaching pauses the run) |
-| `LOKI_MAX_ITERATIONS` | Number of iterations | 1000 |
-| `LOKI_MAX_DURATION` | Wall-clock time | unset (no cap) |
+| Cost | Total spend, in USD | `--max-cost USD` (or `--budget`), `LOKI_BUDGET_LIMIT`, `budgets.per_run` in loki.yaml |
+| Time | Wall-clock time | `--max-time 90m` (an outer limit the run finishes inside), `--max-duration`, `LOKI_E10_CAP_S`, `budgets.run_cap_s` |
 
 ```sh
-LOKI_BUDGET_LIMIT=25 loki start ./prd.md
-loki start ./prd.md --max-duration 90m
-loki config set budget 25
+loki start ./prd.md --max-cost 25
+loki start ./prd.md --max-time 90m
 ```
 
-**Why three and not one.** Spend and iterations both assume forward progress. A
-run that *stalls* -- a hung provider call, a wedged subprocess -- burns hours
-while spending almost nothing and completing no iteration, so neither of those
-breakers ever trips. The wall-clock cap is the one that catches it. We added it
-after a run burned $34 reaching an external timeout.
+There is no iteration cap: `LOKI_MAX_ITERATIONS` belonged to the removed legacy
+loop and is read by nothing. Without a cap, a Loki 10 run ends on its verdict or
+on the no-progress guards below.
 
 ## Time and progress (Loki 10 engine)
 
@@ -68,27 +64,15 @@ An API-key run prints: "no cost limit is set: the run stops when it is done or m
 one)". A limit you set (`--max-cost`, `LOKI_BUDGET_LIMIT`, `budgets.per_run`) is enforced exactly as before, and an
 unusable value fails closed.
 
-**Previous loop (`autonomy/run.sh`): 100 USD per run.**
-
-The number lives in one file, `loki-ts/data/model-pricing.json`
-(`default_max_cost_usd`). Only the previous loop applies it:
-
-- Bash: `autonomy/run.sh` (`BUDGET_LIMIT`) and the `--engine legacy` part of the
-  help text through `loki_budget_default_usd` in `autonomy/loki`.
-- TypeScript: `loki-ts/src/e10ext/budget_cap.ts` reads it into
-  `DEFAULT_MAX_COST_USD`; `resolveCap` returns no cap when none is set, and
-  `runnerBudget` uses the number only as the fail-closed fallback for a limit
-  that is set but unusable.
-
-This document, the JSON file, the bash default and the legacy half of the CLI
-help all state the same number. Change the JSON file and the document together.
+`loki-ts/data/model-pricing.json` (`default_max_cost_usd`) holds 100 USD: `loki-ts/src/e10ext/budget_cap.ts` reads it into
+`DEFAULT_MAX_COST_USD`; `resolveCap` returns no cap when none is set, and `runnerBudget` uses the number only as the
+fail-closed fallback for a limit that is set but unusable. (The previous bash loop, which applied it as a default cap, was removed.)
 
 Where the default applies:
 
 | Route | Default applies | What the cap does |
 | --- | --- | --- |
 | engine10 (`loki "<task>"`, the Loki 10 engine) | Never: no default dollar cap, with or without an API key. A cap you set stops starting stages and seals what exists. | Stops starting stages and seals what exists (see "What you keep at the cap"). |
-| Bash loop (`loki start --engine legacy`, `autonomy/run.sh`) | Always, key or not. | Pauses the run (writes `.loki/PAUSE` and `.loki/signals/BUDGET_EXCEEDED`); remove both to resume. |
 
 The README and the engine guide have shown different figures in the past (100 and
 20). The figure above is the code's, and the two guides follow it.
@@ -97,12 +81,9 @@ The README and the engine guide have shown different figures in the past (100 an
 
 Highest first. The first one set wins.
 
-1. `--max-cost USD` (engine10) or `--budget USD` (bash route). `loki start --budget`
-   is forwarded to engine10 as `--max-cost`.
-2. The environment variable `LOKI_BUDGET_LIMIT`. On the bash route an empty value
-   (`LOKI_BUDGET_LIMIT=`) means unlimited.
-3. Config file: `budgets.per_run` in `loki.yaml` (engine10), or the budget setting in
-   the settings file loaded by `autonomy/run.sh` (bash route).
+1. `--max-cost USD`. `loki start --budget` is forwarded to engine10 as `--max-cost`.
+2. The environment variable `LOKI_BUDGET_LIMIT`.
+3. Config file: `budgets.per_run` in `loki.yaml`.
 4. The default above (subject to the API-key rule for engine10).
 
 ### Run-start line
@@ -113,10 +94,6 @@ Every start prints the active cap and where it came from.
   is `--max-cost`, `env`, `loki.yaml` or `default`, or `no dollar cap (subscription)`.
   The same line carries the cost and time quote (see "Preview the cost before
   spending anything"). The default output stays within its 8-line limit.
-- bash route: `Budget limit set: $X.XX (source: flag|env|config|default)`.
-
-A cap set through the bash settings file is reported as `config`; the `--config`
-file loader exports the variable, so it reports as `env`.
 
 ### Scope
 
@@ -142,9 +119,6 @@ bounded per session. The plan and wall stages can run together, so up to two ses
 be in flight when the cap is crossed. Time caps and the per-session time limit still apply
 inside a stage. A provider that reports no cost (opencode) has no dollar enforcement; the
 start line warns about it.
-
-The bash route checks after each iteration (`check_budget_limit`), so the overshoot is
-up to one iteration.
 
 ### What you keep at the cap
 
@@ -204,20 +178,14 @@ SIGINT or SIGTERM during an engine10 run:
 This is driven with a stub
 provider that sleeps.
 
-## Hitting a cap is a FAILURE, not a success
+## Hitting a cap is not a success
 
-This is the part that matters for anyone automating against us.
-
-All three caps produce a **terminal failure**: exit 20 under
-`LOKI_DURABLE_STATE=1`, with a distinct status (`budget_exceeded`,
-`max_iterations_reached`, `max_duration_reached`) so the receipt and `loki why`
-can tell you *which* ceiling you hit and therefore which one to raise.
-
-`budget_exceeded` used to exit **0**, on the reasoning that a human would raise
-the cap and resume. That is true at a terminal and false inside a Kubernetes
-Job, where there is no human: the Job went Complete, the pipeline went green,
-and an incomplete build looked finished. Exit 0 now means the work is finished
-or a person deliberately stopped it -- never that we ran out of money mid-task.
+A run that reaches a cap before it seals ends with the outcome `BUDGET_STOP` and
+exits **3** (`loki-ts/src/engine10/output.ts`), so a CI job or a Kubernetes Job
+never reads it as finished. The run summary prints `Outcome: BUDGET_STOP`, the
+cap is recorded at `.loki/runs/<run id>/budget.json`, and the work done so far
+is kept as a commit on the run's branch. Exit 0 always means VERIFIED or
+ALREADY_SATISFIED.
 
 See [exit codes](./exit-codes.md) for the full contract.
 
@@ -288,13 +256,13 @@ consume your tokens.
 What we do instead:
 
 - the caps above bound the total, so a doom loop has a hard ceiling
-- the Evidence Receipt records iteration count and cost, so a re-run is visible
+- the receipt records the run's cost, tokens and sessions, so a re-run is visible
   rather than buried
 - reaching a cap reports as a failure with the reason named, so you know whether
   to raise the ceiling or narrow the spec
 
-If a run cost more than you expected, `loki proof show <id>` tells you where it
-went.
+If a run cost more than you expected, `loki receipt show <run id> --json` prints
+its `cost` block (dollars, tokens and measured sessions).
 
 ## Backend capability contract (LM-004)
 

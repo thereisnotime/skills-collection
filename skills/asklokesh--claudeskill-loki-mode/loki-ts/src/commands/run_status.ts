@@ -1,15 +1,16 @@
 // CLI-MODERN-2: `loki status` on the Loki 10 engine. Reads only .loki/runs/<id>/events.jsonl (the
 // engine's own record), never STATUS.txt or any legacy state.
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { discoverControlUrl } from "../../../packages/control-plane/src/shipper/discover.ts";
 import { fold, readEvents, runCostUsd } from "../engine10/events.ts";
 import { formatDuration } from "../engine10/output.ts";
 import type { EventEnvelope } from "../engine10/types.ts";
 import { STALE_S, STAGE_ORDER, controlRunLink, statusNextStep, workItemBlockers, workItemId, workItemState, type WorkItemState } from "../util/run_outputs.ts";
-import { readRunControl, writeRunControl, type RunControlAction } from "../util/run_control.ts";
+import { liveRun, liveRuns, readRunControl, stopRunNow, writeRunControl, type RunControlAction } from "../util/run_control.ts";
 import { readRunPid, runOwnerAlive } from "../util/run_pid.ts";
 import { isRunId } from "./undo.ts";
+import { registeredCheckouts } from "../util/repo_record.ts";
 import { cardWithIssueLines, INTENT_ANSWER_FILE, issueAcceptanceOf, renderIntent } from "../util/intent_card.ts";
 
 export const NO_RUN_HINT = "No Loki 10 runs here yet. Start one with: loki \"<task>\" or loki owner/repo#N";
@@ -230,10 +231,11 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
   let cp: string | null = null;
   try { cp = await discoverControlUrl(env); } catch { cp = null; }
   if (cp === null) cp = await probeConfiguredControl(env);
+  const prog = await (await import("./status.ts")).programStatus(repoDir, env, now), progText = prog ? `${prog.text}\n` : "", withProg = <T extends object>(o: T): T => (prog ? { ...o, program: prog.status } : o); // a long goal run as a program; none: output unchanged
   if (!hit) {
     process.stdout.write(json
-      ? `${JSON.stringify({ engine: "loki10", run_id: null, ref: null, state: null, stage: null, elapsed_s: null, cost_usd: null, usd_so_far: null, usd_projected: null, outcome: null, pr_url: null, receipt_path: null, control_plane_url: cp, last_event_ago_s: null, last_event_seq: null, control_plane_run_url: null, hint: NO_RUN_HINT })}\n`
-      : `${NO_RUN_HINT}\n${cp ? `  Control Plane: ${cp}\n` : ""}${await otherFolders(repoDir)}`);
+      ? `${JSON.stringify(withProg({ engine: "loki10", run_id: null, ref: null, state: null, stage: null, elapsed_s: null, cost_usd: null, usd_so_far: null, usd_projected: null, outcome: null, pr_url: null, receipt_path: null, control_plane_url: cp, last_event_ago_s: null, last_event_seq: null, control_plane_run_url: null, hint: NO_RUN_HINT }))}\n`
+      : `${progText || `${NO_RUN_HINT}\n`}${cp ? `  Control Plane: ${cp}\n` : ""}${await otherFolders(repoDir)}`);
     return 0;
   }
   const s: ModernStatus = { ...summarize(hit.id, hit.events, root, now), control_plane_url: cp, control_plane_run_url: controlRunLink(cp, repoDir, hit.id) };
@@ -249,7 +251,7 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     } catch { return []; }
   })();
   const withDeploys = deploys.length === 0 ? null : json ? { ...s, deploys: deploys.map((l) => l.trim()) } : `\n  Deploys:\n${deploys.map((l) => `  ${l}`).join("\n")}`;
-  process.stdout.write(json ? `${JSON.stringify(withDeploys ?? s)}\n` : `${render(s)}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
+  process.stdout.write(json ? `${JSON.stringify(withProg((withDeploys ?? s) as object))}\n` : `${progText}${render(s)}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
   return 0;
 }
 
@@ -292,6 +294,53 @@ export function runControlVerb(verb: RunControlAction, env: NodeJS.ProcessEnv = 
   return 0;
 }
 
+/** The folders `loki stop --all` looks in for live Loki 10 runs: this folder, every registered checkout (util/repo_record.ts registeredCheckouts), every
+ *  registered project (~/.loki/dashboard/projects.json), and Loki's own clones and repository records (~/.loki/checkouts, ~/.loki/repos), down to
+ *  MANAGED_DEPTH levels. Only folders holding .loki/runs count. */
+const MANAGED_DEPTH = 4;
+export function stopAllRoots(env: NodeJS.ProcessEnv, cwd: string): string[] {
+  const out = new Set<string>(), add = (repo: string): void => { const r = join(repo, ".loki", "runs"); try { if (statSync(r).isDirectory()) out.add(realpathSync(r)); } catch { /* none */ } };
+  add(cwd);
+  for (const c of registeredCheckouts(env)) add(c);
+  for (const p of registeredProjects(env)) add(p.path);
+  const walk = (dir: string, depth: number): void => {
+    add(dir);
+    if (depth >= MANAGED_DEPTH) return;
+    let kids: string[] = [];
+    try { kids = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !d.isSymbolicLink() && d.name !== ".loki" && d.name !== ".git" && d.name !== "node_modules").map((d) => d.name); } catch { return; }
+    for (const k of kids) walk(join(dir, k), depth + 1);
+  };
+  const home = env.HOME ?? "";
+  if (home) for (const m of ["checkouts", "repos"]) { const d = join(home, ".loki", m); if (existsSync(d)) walk(d, 0); }
+  return [...out];
+}
+
+/** The run half of the one kill switch (`loki stop --all` = `loki control stop --all`, commands/control.ts killSwitch): stops every live Loki 10 run in stopAllRoots now, each through its verified run.pid (stopRunNow); never by name or pattern. */
+export function runStopAllVerb(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): number {
+  let stopped = 0, failed = 0;
+  for (const root of stopAllRoots(env, cwd)) for (const r of liveRuns(root)) {
+    const res = stopRunNow(r.dir, r.id);
+    if (res.ok) { stopped++; process.stdout.write(`Stopped run ${r.id} (SIGTERM to pid ${res.pid}) in ${dirname(dirname(root))}\n`); }
+    else { failed++; process.stderr.write(`loki stop --all: run ${r.id}: ${res.reason}\n`); }
+  }
+  if (stopped === 0 && failed === 0) process.stdout.write("No live Loki 10 run found in this folder, the registered projects or Loki's own checkouts\n");
+  return failed > 0 ? 1 : 0;
+}
+
+/** `loki stop` (no --graceful) on a Loki 10 run: stops this folder's live run now (run_control.ts stopRunNow). 1 when no run is live or the signal failed. */
+export async function runStopVerb(env: NodeJS.ProcessEnv = process.env, repoDir: string = env.LOKI_E10_REPO_DIR ?? process.cwd()): Promise<number> {
+  try { // #827: an open program here is marked stopped first, so the unattended helper never resumes it; its driver then stops its own part runs
+    const rg = await import("../features/speed/run_group.ts"), p = rg.openProgramFor(repoDir);
+    if (p && (await import("./control.ts")).setProgramFields(p.path, p.rec.spec_sha256, { wanted: "stopped", stop_reason: "stopped by loki stop" })) process.stdout.write(`Program ${p.rec.spec_sha256.slice(0, 16)} marked stopped\n`);
+  } catch { /* an unreadable record never blocks a stop */ }
+  const live = liveRun(runsRoot(env, repoDir));
+  if (live === null) { process.stderr.write("loki stop: no live Loki 10 run in this folder\n"); return 1; }
+  const r = stopRunNow(live.dir, live.id);
+  if (!r.ok) { process.stderr.write(`loki stop: run ${live.id}: ${r.reason}\n`); return 1; }
+  process.stdout.write(`Stopped run ${live.id} (SIGTERM to pid ${r.pid})\n`);
+  return 0;
+}
+
 export interface RunRow { id: string; repo: string; state: WorkItemState; usd: number | null; verdict: string | null }
 
 /** Registered project dirs from ~/.loki/dashboard/projects.json (the `loki projects` registry), deduplicated by path; unreadable entries are skipped (a missing dir has no runs). */
@@ -327,14 +376,20 @@ export function collectRuns(env: NodeJS.ProcessEnv, nowMs: number): RunRow[] {
 
 /** `loki runs [--json]`: every run across the registered projects (`loki projects`). */
 export function runRunsList(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): number | Promise<number> {
-  const usage = "Usage: loki runs [--json] [--remote]\n";
-  let json = false, remote = false;
+  const usage = "Usage: loki runs [--json] [--remote | --outcomes [--no-refresh] | --compare knowledge|outcomes]\n";
+  let json = false, remote = false, outcomes = false, refresh = true, compareArg: string | null = null;
+  for (let i = 0; i < argv.length; i++) if (argv[i] === "--compare") { compareArg = argv[i + 1] ?? ""; argv = [...argv.slice(0, i), ...argv.slice(i + 2)]; break; } // #773: --compare takes one value
   for (const a of argv) {
     if (a === "--json") json = true;
+    else if (a === "--outcomes") outcomes = true; // #772: what happened to this repository's Loki pull requests after delivery
+    else if (a === "--no-refresh") refresh = false;
     else if (a === "--remote") remote = true; // ADR-0007: this repository's Loki pull requests and their receipts, read from GitHub
-    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Lists runs across the projects registered with: loki projects add <path>\n  --remote lists this repository's Loki pull requests on GitHub with each receipt's verdict and whether it is verified, unchecked or unverified, and adds them to this machine's run record\n`); return 0; }
+    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Lists runs across the projects registered with: loki projects add <path>\n  --remote lists this repository's Loki pull requests on GitHub with each receipt's verdict and whether it is verified, unchecked or unverified, and adds them to this machine's run record\n  --outcomes shows what happened to this repository's Loki pull requests after delivery: merged as delivered or edited (files and line counts), closed, reverted, check results; it reads GitHub first (reads only, only when gh is signed in) unless --no-refresh\n  --compare knowledge|outcomes compares this repository's recorded runs with and without shared knowledge (.loki-knowledge/) or the earlier-outcomes block: finish rate, cost, time, fix rounds, merged as delivered; it says plainly when there are too few runs (LOKI_COMPARE_ID pairs two runs of one issue)\n`); return 0; }
     else { process.stderr.write(`loki runs: unknown argument ${a}\n${usage}`); return 1; }
   }
+  if (compareArg !== null) { if (outcomes || remote) { process.stderr.write(`loki runs: --compare is its own view\n${usage}`); return 1; } return import("../metrics/compare_arms.ts").then((m) => m.runCompare(compareArg!, json, { env })); }
+  if (outcomes && remote) { process.stderr.write(`loki runs: --outcomes and --remote are separate views\n${usage}`); return 1; }
+  if (outcomes) return import("../util/receipt_record.ts").then((m) => m.runOutcomes(json, refresh, { env }));
   if (remote) return import("../util/receipt_record.ts").then((m) => m.runRemoteRuns(json, { env }));
   const rows = collectRuns(env, Date.now());
   if (json) { process.stdout.write(`${JSON.stringify(rows)}\n`); return 0; }

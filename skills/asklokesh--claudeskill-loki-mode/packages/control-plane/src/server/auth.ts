@@ -5,7 +5,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import type { Db } from "../db/migrate.ts";
 import { actorStore, type Actor } from "./actor.ts";
 import { apiTokens, runs } from "../db/schema.ts";
-import { orgRepos, resolveToken, tenancyOn, TOKEN_PREFIX, type Scope, type ScopedActor } from "../db/tenancy.ts";
+import { orgRepos, ownerTokenSha256, resolveToken, RUN_TOKEN_PREFIX, runTokenItem, tenancyOn, TOKEN_PREFIX, type Scope, type ScopedActor } from "../db/tenancy.ts";
 export { tenancyOn };
 
 const LOOPBACK_BINDS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -55,15 +55,21 @@ export function insecureBindWarning(env: Record<string, string | undefined>): st
 export function hostGuard(): MiddlewareHandler {
   return async (c, next) => {
     if (!isLoopbackHost(c.req.header("host"))) return c.json({ error: "host not allowed" }, 403);
-    await next();
+    return next();
   };
 }
 
-/** Bearer guard. Register it with app.use("/v1/*", ...) so Hono's decoded route matching decides coverage, never the raw URL. */
+/** Bearer guard. Register it with app.use("/v1/*", ...) so Hono's decoded route matching decides coverage, never the raw URL. The owner token passes;
+ *  a run token (#792) made with this owner token's hash is a run actor that reaches only the routes its scope declares; anything else is a 401. */
 export function tokenGuard(token: string): MiddlewareHandler {
+  const ownerSha = ownerTokenSha256(token);
   return async (c, next) => {
-    if (!tokenMatches(c.req.header("authorization"), token)) return c.json({ error: "unauthorized" }, 401, { "www-authenticate": "Bearer" });
-    await next();
+    const header = c.req.header("authorization");
+    if (tokenMatches(header, token)) return next();
+    const run = runActorOf(/^Bearer (.+)$/i.exec(header ?? "")?.[1] ?? "", ownerSha, new Date());
+    if (!run) return c.json({ error: "unauthorized" }, 401, { "www-authenticate": "Bearer" });
+    const no = scopeRefusal(c, run); if (no) return no;
+    return actorStore.run(run, () => next());
   };
 }
 
@@ -91,6 +97,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/runs/:source/:run/answer", "runs:write"],
   // Loki Hub reads: /v1/work and /v1/runners filter by the token's organisation's repositories; checks is one run (runOfPath), its diff owner only
   ["GET", "/v1/work", "runs:read"],
+  ["GET", "/v1/work/:id", "runs:read"], // one piece of work, filtered to the token's organisation's repositories like the list
   ["GET", "/v1/runners", "runs:read"],
   ["GET", "/v1/runs/:source/:run/checks", "runs:read"],
   // the token's own organisation
@@ -105,9 +112,9 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/runs/:source/:run/retry", "machine"],
   ["POST", "/v1/runs/:source/:run/resume", "machine"],
   ["POST", "/v1/runs/:source/:run/verify", "machine"],
-  // ingest is the owner's in this release (lead decision after review 3): runs reach the store only through the owner token; scoped tokens
-  // read and answer. A scoped token is refused here before the body is read.
-  ["POST", "/v1/ingest", "machine"],
+  // ingest (#792): the owner, or a run token a queue worker derived for the run it started (runs:ingest, which no role and so no API token holds);
+  // a scoped API token is refused here before the body is read.
+  ["POST", "/v1/ingest", "runs:ingest"],
   ["DELETE", "/v1/runs/:source/:run", "machine"],
   ["POST", "/v1/runs", "machine"],
   ["POST", "/v1/import", "machine"],
@@ -134,7 +141,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/config", "machine"],
   ["PUT", "/v1/config", "machine"],
   ["GET", "/v1/cost/repos", "machine"],
-  ["GET", "/v1/cost/usage", "machine"], // lane B3: owner only in this release; not filtered by organisation for scoped tokens
+  ["GET", "/v1/cost/usage", "runs:ingest"], // lane B3: the owner, or a run token for its budget read (#792); no API token holds runs:ingest
   ["GET", "/v1/cost/metering", "machine"],
   ["GET", "/v1/cost/snapshot", "machine"],
   ["GET", "/v1/cost/timeline", "machine"],
@@ -158,11 +165,6 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/memory/patterns/:id", "machine"],
   ["GET", "/v1/memory/skills", "machine"],
   ["GET", "/v1/memory/economics", "machine"],
-  ["GET", "/v1/council/state", "machine"],
-  ["GET", "/v1/council/verdicts", "machine"],
-  ["GET", "/v1/council/convergence", "machine"],
-  ["GET", "/v1/council/report", "machine"],
-  ["GET", "/v1/council/transcripts", "machine"],
   ["DELETE", "/v1/focus", "machine"],
   ["GET", "/v1/merge/queue", "machine"],
   ["POST", "/v1/merge/queue", "machine"],
@@ -179,17 +181,21 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["GET", "/v1/workspace", "machine"],
   ["PUT", "/v1/workspace", "machine"],
   ["GET", "/v1/repo/knowledge", "machine"],
-  // lane B1 work queue (mounted only with LOKI_QUEUE=control on the server): owner only in this release; items are not filtered by organisation
+  // lane B1 work queue (mounted only with LOKI_QUEUE=control on the server). #828: a worker token (role worker) holds queue:work for the lease
+  // cycle, its lease limited to its organisation's repositories (routes/queue.ts), and queue:stats for depth; enqueue, cancel, settings and
+  // reading items stay the owner's.
   ["GET", "/v1/queue/items", "machine"],
-  ["POST", "/v1/queue/items", "machine"],
+  ["POST", "/v1/queue/items", "queue:enqueue"], // #828: the owner, or an intake token (its own organisation's repositories, routes/queue.ts)
   ["GET", "/v1/queue/items/:id", "machine"],
-  ["GET", "/v1/queue/stats", "machine"],
-  ["POST", "/v1/queue/lease", "machine"],
-  ["POST", "/v1/queue/items/:id/heartbeat", "machine"],
-  ["POST", "/v1/queue/items/:id/complete", "machine"],
-  ["POST", "/v1/queue/items/:id/fail", "machine"],
+  ["GET", "/v1/queue/stats", "queue:stats"],
+  ["POST", "/v1/queue/lease", "queue:work"],
+  ["POST", "/v1/queue/items/:id/heartbeat", "queue:work"],
+  ["POST", "/v1/queue/items/:id/complete", "queue:work"],
+  ["POST", "/v1/queue/items/:id/fail", "queue:work"],
   ["POST", "/v1/queue/items/:id/cancel", "machine"],
-  ["POST", "/v1/queue/items/:id/release", "machine"],
+  ["POST", "/v1/queue/items/:id/release", "queue:work"],
+  ["GET", "/v1/queue/settings", "machine"], // F4 (#828): the Hub halt switch and open-item caps, owner only
+  ["POST", "/v1/queue/settings", "machine"],
   // lane B2 campaigns (mounted only with LOKI_QUEUE=control on the server, behind the queue's guard): owner only in this release
   ["GET", "/v1/campaigns", "machine"],
   ["POST", "/v1/campaigns", "machine"],
@@ -212,8 +218,10 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   ["POST", "/v1/runs/:source/:run/publish", "machine"],
   // runner registry (routes/runners.ts RUNNER_ROUTE_SCOPES): a scoped token reads the list filtered to its organisation; report and forget are the owner's
   ["GET", "/v1/runners", "runs:read"],
-  ["POST", "/v1/runners/report", "machine"],
+  ["POST", "/v1/runners/report", "runs:ingest"], // the owner, or a run token reporting its run (#792); the handler refuses any other scoped actor
   ["DELETE", "/v1/runners/:id", "machine"],
+  ["GET", "/v1/runners/keys", "machine"], // F5 (#828): the runners' receipt keys and their trust; the owner marks one trusted or revoked
+  ["POST", "/v1/runners/:id/key", "machine"],
   // contract before spending (routes/contract.ts): it spawns a dry run and starts a run, as /v1/start does, so the owner's
   ["POST", "/v1/contract", "machine"],
   ["GET", "/v1/contract/:id", "machine"],
@@ -225,7 +233,7 @@ export const ROUTE_SCOPES: ReadonlyArray<readonly [method: string, pattern: stri
   // HUB-ACTIONS (routes/start.ts): what became of a start this Hub spawned; its output tail is this machine's, so the owner's, as the start is
   ["GET", "/v1/start-requests/:id", "machine"],
 ];
-const SCOPE_RANK: Record<Scope, number> = { "org:read": 1, "runs:read": 2, "runs:write": 4, "org:admin": 5, machine: 6 };
+const SCOPE_RANK: Record<Scope, number> = { "org:read": 1, "queue:stats": 1, "runs:read": 2, "runs:ingest": 3, "queue:work": 3, "queue:enqueue": 3, "runs:write": 4, "org:admin": 5, machine: 6 };
 const toRe = (p: string): RegExp => new RegExp(`^${p.split("/").map((seg) => (seg === "*" ? ".*" : seg.startsWith(":") ? "[^/]+" : seg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))).join("/")}/?$`);
 const COMPILED = ROUTE_SCOPES.map(([m, p, s]) => ({ m, re: toRe(p), s }));
 /** The scope a request needs, or null when no route declares it. Where several declarations match, the strictest wins. HEAD is GET. */
@@ -255,17 +263,33 @@ export function runInOrg(db: Db, source: string, run: string, orgId: string): bo
  *  before tenancy). */
 export const anyToken = (db: Db): boolean => { try { return !!db.select({ id: apiTokens.id }).from(apiTokens).limit(1).get(); } catch { return false; } };
 const UNAUTHORIZED = (c: Context) => c.json({ error: "unauthorized" }, 401, { "www-authenticate": "Bearer" });
+/** The run actor a presented run token stands for (#792), or null. It carries the item id the token was made for, so a route can later require the run
+ *  to be that item's; today the guard enforces only the routes runs:ingest declares. Its label (run:<item id>) is what an audit row records. */
+export function runActorOf(bearer: string, ownerSha256: string | undefined, at: Date): ScopedActor | null {
+  if (!bearer.startsWith(RUN_TOKEN_PREFIX)) return null;
+  const item = runTokenItem(ownerSha256, bearer, at);
+  return item ? { kind: "service", label: `run:${item}`, orgId: "", tokenId: "", userId: null, role: "viewer", scopes: ["runs:ingest"], item } : null; // role is unused: the scope is fixed here
+}
+/** The 403 for a scoped actor on a route its scopes do not reach, or null. */
+function scopeRefusal(c: Context, actor: ScopedActor): Response | null {
+  const need = requiredScope(c.req.method, c.req.path);
+  if (!need) return c.json({ error: "this route is not open to API tokens", code: "scope_undeclared" }, 403);
+  if (!actor.scopes.includes(need)) return c.json({ error: `this token lacks the ${need} scope`, code: "scope_missing" }, 403);
+  return null;
+}
 /** The /v1 guard when tenancy is on (in place of tokenGuard). The owner token passes as before. An lkt_ token resolves to a scoped actor or is a
  *  401 with no reason. With no LOKI_CONTROL_TOKEN set, a request without an lkt_ token is the owner, as it was before; so is one with an lkt_ token
  *  while the store holds no token at all (nothing was created, so every request is answered as before tenancy). A scoped actor then needs
  *  the route's declared scope (an undeclared route is refused), and a route naming one run needs that run to be in its organisation (else the
  *  same 404 an unknown run gets). The actor is carried to audit rows through actorLabel. */
 export function tenancyGuard(o: { db: Db; ownerToken?: string; now?: () => Date }): MiddlewareHandler {
+  const ownerSha = ownerTokenSha256(o.ownerToken);
   return async (c, next) => {
     const header = c.req.header("authorization");
     const bearer = /^Bearer (.+)$/i.exec(header ?? "")?.[1] ?? "";
     let actor: Actor;
     if (o.ownerToken && tokenMatches(header, o.ownerToken)) actor = OWNER;
+    else if (o.ownerToken && bearer.startsWith(RUN_TOKEN_PREFIX)) { const a = runActorOf(bearer, ownerSha, o.now?.() ?? new Date()); if (!a) return UNAUTHORIZED(c); actor = a; }
     else if (bearer.startsWith(TOKEN_PREFIX) && (o.ownerToken || anyToken(o.db))) {
       const a = resolveToken(o.db, bearer, o.now?.() ?? new Date());
       if (!a) return UNAUTHORIZED(c);
@@ -273,9 +297,7 @@ export function tenancyGuard(o: { db: Db; ownerToken?: string; now?: () => Date 
     } else if (!o.ownerToken) actor = OWNER;
     else return UNAUTHORIZED(c);
     if (actor.kind !== "owner") {
-      const need = requiredScope(c.req.method, c.req.path);
-      if (!need) return c.json({ error: "this route is not open to API tokens", code: "scope_undeclared" }, 403);
-      if (!actor.scopes.includes(need)) return c.json({ error: `this token lacks the ${need} scope`, code: "scope_missing" }, 403);
+      const no = scopeRefusal(c, actor); if (no) return no;
       const r = runOfPath(c.req.path);
       if (r && !(c.req.method === "POST" && c.req.path.replace(/\/$/, "") === "/v1/runs") && !runInOrg(o.db, r.source, r.run, actor.orgId)) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     }

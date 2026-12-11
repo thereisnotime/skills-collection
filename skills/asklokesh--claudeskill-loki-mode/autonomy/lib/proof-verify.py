@@ -249,9 +249,10 @@ _ADVISORY_GATES = frozenset((
 def _gate_key(name):
     """Normalize a gate name for provenance lookup (mirrors the generator).
 
-    run.sh emits the same gate under multiple spellings (`static-analysis` vs
-    `static_analysis`) and track_gate_failure appends `_PAUSED`/`_ESCALATED`,
-    so an exact-match lookup would misfile real gates.
+    Gate names arrive under multiple spellings (`static-analysis` vs
+    `static_analysis`) and the removed legacy loop's track_gate_failure
+    appended `_PAUSED`/`_ESCALATED`, so an exact-match lookup would misfile
+    real gates.
     """
     s = str(name or "").strip().lower().replace("-", "_")
     return re.sub(r"_(paused|escalated|not_run|blocked)$", "", s)
@@ -301,12 +302,6 @@ def _compute_headline(facts, degraded):
 
     sec = facts.get("security") or {}
     sec_high = bool(sec.get("ran") and (sec.get("high_active") or 0) > 0)
-    fn = facts.get("functional") or {}
-    fn_failed = bool(
-        os.environ.get("LOKI_FV_GATE") == "1"
-        and fn.get("ran")
-        and fn.get("functional_status") == "failed"
-    )
     execution = facts.get("execution") or {}
     execution_outcome = str(execution.get("outcome") or "").lower()
     failed_run_statuses = {
@@ -337,7 +332,6 @@ def _compute_headline(facts, degraded):
                for g in (facts.get("quality_gates") or [])
                if _is_exogenous(g))
         or sec_high
-        or fn_failed
         or bool((facts.get("tests_integrity") or {}).get("weakened"))
     )
     if any_failed:

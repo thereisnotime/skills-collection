@@ -285,8 +285,10 @@ export interface CommandProfile {
   created_at: string;
   commands: ProfileCommand[];
   baseline: { ran: boolean; command: string | null; exit_code: number | null; duration_s: number | null; timed_out: boolean; failing_ids: string[]; attributable: boolean; reason?: string; zero_tests?: boolean; failing_unhandled?: string[]; failing_errors?: Record<string, string[]> /* FireLater#21: errorsById of the run, so a full suite is excused only for the same errors */; failing_shape?: string /* BASE-RED-SHAPE: failureShape of a red run whose ids were not parseable */; flaky_ids?: string[] /* ids that failed on exactly one of two base passes */; out_file?: string /* SILENT-IDS: the red run's whole output (secrets redacted), a file name under .loki/state/base-out */; out_sha256?: string /* of that file, checked on read: a later record of the same command writes the same name */; failed?: number /* SILENT-IDS: the failed count that run printed */; flaky_probe?: string /* "done", or why the second pass was skipped; absent on an entry written before the probe */; executed?: number /* EXOGENOUS-RED: tests the base run executed */; load_errors?: string[] /* EXOGENOUS-RED: its module-resolution lines, one per module */;
-    start?: StartFacts /* UNRUNNABLE-CHECK: the error lines of a red, finished run and whether any is a start failure; absent on an entry written before the field */ };
+    start?: StartFacts /* UNRUNNABLE-CHECK: the error lines of a red, finished run and whether any is a start failure; absent on an entry written before the field */
+    tried_run?: string /* #823: the run that measured this entry; a timed-out entry is not rerun by the same run */ };
   suites?: (CommandProfile["baseline"] & { name: string })[]; // FC-BASELINE-PER-PACKAGE: one per full-suite command verify runs; `command` is the check's cmd
+  tsc_base?: Record<string, string>; // #823: `tsc --noEmit` output on `revision`, per package dir (repo-relative), so a red type check does not rerun it on the base
 }
 export interface BaselineRun { code: number | null; timedOut: boolean; out: string; missing?: boolean }
 export type BaselineRunner = (cmd: string, cwd: string, timeoutMs: number) => BaselineRun;
@@ -763,7 +765,8 @@ export async function baselineSuiteOnDemand(repoDir: string, baseSha: string, sp
     if (!p || !baseSha || p.revision !== baseSha || timeoutS < 1) return false;
     const usable = (b: CommandProfile["baseline"] | undefined): boolean => !!b?.ran && !cutShort(b, timeoutS) && (b.failing_ids.length === 0 || (!!b.failing_errors && b.flaky_probe !== undefined));
     const root = spec.cwd === "." && (repoRelCmd(repoDir, spec.run) === repoRelCmd(repoDir, p.baseline.command ?? "") || repoRelCmd(baseDir, spec.run) === repoRelCmd(repoDir, p.baseline.command ?? ""));
-    if (usable(root ? p.baseline : p.suites?.find((o) => o.command === spec.cmd))) return true;
+    const rec = root ? p.baseline : p.suites?.find((o) => o.command === spec.cmd), run = process.env["LOKI_E10_RUN_ID"] ?? "";
+    if (usable(rec) || (rec?.timed_out && run !== "" && rec.tried_run === run)) return true; // #823: a base run this run already cut short at its time limit is not run again
     if (root && p.baseline.ran && p.baseline.reason !== BASE_DEFERRED) return true; // intake measured the root command itself: that record stands, usable or not
     // the base worktree's own path is rewritten to the checkout's, so an error line or an output shape that carries an absolute path reads as it would have from a run in the checkout
     const dirs = [baseDir]; try { dirs.push(realpathSync(baseDir)); } catch { /* the spelled path only */ }
@@ -776,6 +779,7 @@ export async function baselineSuiteOnDemand(repoDir: string, baseSha: string, sp
     else { b = probeMerge(b, (await one()).b); if (stopped()) return false; }
     const cur = loadProfile(repoDir);
     if (!cur || cur.revision !== baseSha) return false;
+    if (run) b = { ...b, tried_run: run };
     if (root) cur.baseline = { ...b, command: cur.baseline.command };
     else cur.suites = [...(cur.suites ?? []).filter((o) => o.command !== spec.cmd), { name: spec.name, ...b, command: spec.cmd }];
     save(repoDir, cur);
@@ -807,6 +811,11 @@ export function writeBaselineRecord(repoDir: string, runDir: string): void {
 
 export function loadProfile(repoDir: string): CommandProfile | null {
   try { const p = JSON.parse(readFileSync(commandProfilePath(repoDir), "utf8")) as CommandProfile; return p?.version === 1 && Array.isArray(p.commands) && p.baseline ? p : null; } catch { return null; }
+}
+/** #823: the base type check output recorded for this base commit and package dir, or undefined when none is (or the profile is for another commit). */
+export const baseTscRecorded = (repoDir: string, baseSha: string, rel: string): string | undefined => { const p = loadProfile(repoDir); return p && p.revision === baseSha ? p.tsc_base?.[rel] : undefined; };
+export function recordBaseTsc(repoDir: string, baseSha: string, rel: string, out: string): void {
+  try { const p = loadProfile(repoDir); if (p && p.revision === baseSha) save(repoDir, { ...p, tsc_base: { ...(p.tsc_base ?? {}), [rel]: out } }); } catch { /* the record is evidence, never a reason to stop a run */ }
 }
 function save(repoDir: string, p: CommandProfile): void {
   const path = commandProfilePath(repoDir), tmp = `${path}.${process.pid}.tmp`;
@@ -847,7 +856,8 @@ export interface Attribution { preExistingChecks: string[]; preExistingIds: stri
 export function attribute(repoDir: string, baseSha: string, failing: { name: string; ids?: string[]; eligible: boolean; suite?: string; rerun?: "same" | "differs"; errors?: Map<string, string[]> | Record<string, string[]> }[]): Attribution {
   const p = loadProfile(repoDir), none: Attribution = { preExistingChecks: [], preExistingIds: [], introducedChecks: failing.map((f) => f.name), line: null };
   if (!p || p.revision !== baseSha || failing.length === 0) return none;
-  const rec = (name?: string) => (name ? p.suites?.find((x) => x.name === name && x.ran && x.attributable) : undefined), root = p.baseline.attributable ? p.baseline.failing_ids : [], own = (name?: string): string[] => rec(name)?.failing_ids ?? root;
+  // a base run that could not load modules measured no test: its ids never make a failure "introduced" (#803; exogenousState reads it as not comparable)
+  const rec = (name?: string) => (name ? p.suites?.find((x) => x.name === name && x.ran && x.attributable && !x.load_errors?.length) : undefined), root = p.baseline.attributable && !p.baseline.load_errors?.length ? p.baseline.failing_ids : [], own = (name?: string): string[] => rec(name)?.failing_ids ?? root;
   // the absent rerun: the same error lines as the suite recorded on base, or nothing (ids alone only under the explicit, unsafe =1)
   const sameWay = (f: (typeof failing)[number]): boolean => { const be = rec(f.suite)?.failing_errors; return !!be && !!f.errors && sameErrors(f.errors instanceof Map ? f.errors : new Map(Object.entries(f.errors)), be, comparableIds(f.ids ?? [])); };
   const absent = (f: (typeof failing)[number]): boolean => f.rerun === undefined && !!f.suite && (baseRedByIdOn() || (!baseRedSuiteOff() && sameWay(f)));
@@ -1087,6 +1097,8 @@ function attributeFullSuiteById(repoDir: string, baseSha: string, full: FullChec
   // A base run that was cut off (its time or the shared baseline budget ran out) says nothing about which failures were already there: record it, never blame silently.
   const cut = bad.filter((c) => { const b = baseFor(repoDir, p, c.cmd, false); return !!b && (b.timed_out || b.reason === "baseline budget used up"); });
   if (cut.length) return { ...none, line: `NOT PROVEN: base run incomplete for ${cut.map((c) => `"${c.cmd}"`).join(", ")} (cut off on the original code), so its failures are not excusable` };
+  const noLoad = bad.filter((c) => { const hm = new Set((c.load_errors ?? []).map(loadErrorModule)); return (baseFor(repoDir, p, c.cmd, false)?.load_errors ?? []).some((l) => !hm.has(loadErrorModule(l))); }); // #803: a base that could not load a module the change's run loaded is not measured, never "introduced"
+  if (noLoad.length) return { ...none, line: `NOT PROVEN: the base run of ${noLoad.map((c) => `"${c.cmd}"`).join(", ")} could not load a module the change's run loaded, so its failures are not measured on base` };
   const ids = (cmd: string): string[] => { const b = of(cmd); return b?.attributable ? [...b.failing_ids, ...(b.flaky_ids ?? [])] : []; }, miss = bad.find((c) => !of(c.cmd));
   if (miss) return { ...none, line: `baseline: ran ${runs.map((b) => `"${b.command}"`).join(", ") || "nothing"}, not the full suite command "${miss.cmd}", ids not comparable, full suite failures not excused` };
   const massive = (cmd: string): boolean => (of(cmd)?.failing_ids.length ?? 0) >= MASSIVE_RED_IDS, known = new Set(bad.flatMap((c) => ids(c.cmd))), block = new Set(blocked), sameAsBase = (c: (typeof bad)[number]): boolean => { const b = of(c.cmd), be = b?.failing_errors, hu = c.unhandled ?? [], bu = b?.failing_unhandled ?? []; /* every id, flaky or not, must repeat its stored base error (a flaky id keeps the error of the pass it failed on), at the same multiplicity, whatever the suite size */ return !!be && !!c.errors && hu.length === bu.length && hu.every((x, n) => x === bu[n]) /* an unhandled-errors block names no id: it must repeat on base */ && silentOf(c).same; }, /* SILENT-IDS: ids with no error line on either side are compared by the lines naming the change */ silentOf = (c: (typeof bad)[number]): { same: boolean; silent: number } => { const b = of(c.cmd); return b?.failing_errors && c.errors ? sameFailures(new Map(Object.entries(c.errors)), b.failing_errors, comparableIds(c.ids ?? []), { lines: c.change_lines ?? null, failed: c.failed ?? null }, baseSideFacts(repoDir, b, changedForLines(repoDir, baseSha, changed), symbols)) : { same: false, silent: 0 }; },

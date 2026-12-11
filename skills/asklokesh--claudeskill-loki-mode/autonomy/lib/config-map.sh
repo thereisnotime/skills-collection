@@ -2,11 +2,11 @@
 # config-map.sh -- single-source config mapping + config-file loader (FEAT-CONFIG, #691)
 #
 # This library is the ONE home of the YAML/config-file key mapping and the
-# parse-and-export logic. It is sourced by BOTH:
-#   - autonomy/loki main() pre-pass  (loki_maybe_apply_config_file, override=1)
-#   - autonomy/run.sh YAML parsers   (loki_config_export_key, override=0)
-# collapsing the formerly-3 tables (parse_simple_yaml, parse_yaml_with_yq,
-# config.example.yaml) to ONE canonical array.
+# parse-and-export logic. It is sourced by autonomy/loki, whose main() pre-pass
+# calls loki_maybe_apply_config_file (override=1). The second caller, the
+# removed autonomy/run.sh YAML parsers (override=0), is gone. It collapsed the
+# formerly-3 tables (parse_simple_yaml, parse_yaml_with_yq, config.example.yaml)
+# to ONE canonical array.
 #
 # DESIGN CONSTRAINT: SIDE-EFFECT-FREE ON SOURCE. Sourcing this file only DEFINES
 # the array + functions. It exports nothing and runs nothing. Callers invoke the
@@ -15,7 +15,7 @@
 #
 # Precedence (the keystone): an `override` parameter on the shared per-key export
 # decides config-vs-env. override=1 (pre-pass) -> config BEATS ambient env;
-# override=0 (run.sh auto-discovery) -> ambient env wins (shipped contract).
+# override=0 -> ambient env wins (the removed run.sh auto-discovery contract).
 
 # Double-source guard. Re-sourcing must not redefine or re-cost anything.
 if [ -n "${_LOKI_CONFIG_MAP_SOURCED:-}" ]; then
@@ -24,10 +24,10 @@ fi
 _LOKI_CONFIG_MAP_SOURCED=1
 
 #===============================================================================
-# 2a. Canonical mapping array (64 keys)
+# 2a. Canonical mapping array (47 keys)
 #
-# Copied verbatim from parse_simple_yaml's set_from_yaml calls (run.sh:271-354)
-# so env-var names are guaranteed correct. model.compaction_interval is EXCLUDED
+# Copied verbatim from parse_simple_yaml's set_from_yaml calls in the removed
+# autonomy/run.sh, so env-var names matched the legacy loop. model.compaction_interval is EXCLUDED
 # (no runtime consumer). This is the YAML/config-file surface ONLY; the
 # settings.json schema (_load_json_settings) stays separate by design.
 #===============================================================================
@@ -46,7 +46,6 @@ LOKI_CONFIG_MAP=(
     "resources.mem_threshold:LOKI_RESOURCE_MEM_THRESHOLD"
     # security
     "security.staged_autonomy:LOKI_STAGED_AUTONOMY"
-    "security.audit_log:LOKI_AUDIT_LOG"
     "security.max_parallel_agents:LOKI_MAX_PARALLEL_AGENTS"
     "security.sandbox_mode:LOKI_SANDBOX_MODE"
     "security.allowed_paths:LOKI_ALLOWED_PATHS"
@@ -64,25 +63,8 @@ LOKI_CONFIG_MAP=(
     "phases.regression:LOKI_PHASE_REGRESSION"
     "phases.uat:LOKI_PHASE_UAT"
     # completion
-    "completion.promise:LOKI_COMPLETION_PROMISE"
-    "completion.max_iterations:LOKI_MAX_ITERATIONS"
-    "completion.perpetual_mode:LOKI_PERPETUAL_MODE"
-    # completion.council
-    "completion.council.enabled:LOKI_COUNCIL_ENABLED"
-    "completion.council.size:LOKI_COUNCIL_SIZE"
-    "completion.council.threshold:LOKI_COUNCIL_THRESHOLD"
-    "completion.council.check_interval:LOKI_COUNCIL_CHECK_INTERVAL"
-    "completion.council.min_iterations:LOKI_COUNCIL_MIN_ITERATIONS"
-    "completion.council.stagnation_limit:LOKI_COUNCIL_STAGNATION_LIMIT"
     # completion.uncertainty
-    "completion.uncertainty.escalation:LOKI_UNCERTAINTY_ESCALATION"
-    "completion.uncertainty.rounds:LOKI_UNCERTAINTY_ROUNDS"
-    "completion.uncertainty.nochange_min:LOKI_UNCERTAINTY_NOCHANGE_MIN"
-    "completion.uncertainty.split_rounds:LOKI_UNCERTAINTY_SPLIT_ROUNDS"
     # model (model.planning/development/fast are T1-only; verified env vars)
-    "model.prompt_repetition:LOKI_PROMPT_REPETITION"
-    "model.confidence_routing:LOKI_CONFIDENCE_ROUTING"
-    "model.autonomy_mode:LOKI_AUTONOMY_MODE"
     "model.planning:LOKI_MODEL_PLANNING"
     "model.development:LOKI_MODEL_DEVELOPMENT"
     "model.fast:LOKI_MODEL_FAST"
@@ -124,7 +106,6 @@ LOKI_CONFIG_COMMENTS=(
     "resources.cpu_threshold:CPU percentage threshold to warn"
     "resources.mem_threshold:Memory percentage threshold to warn"
     "security.staged_autonomy:Require approval before execution (staged autonomy)"
-    "security.audit_log:Enable audit logging"
     "security.max_parallel_agents:Limit concurrent agent spawning"
     "security.sandbox_mode:Run in sandboxed container (requires Docker)"
     "security.allowed_paths:Comma-separated paths agents can modify (empty = all)"
@@ -140,22 +121,6 @@ LOKI_CONFIG_COMMENTS=(
     "phases.accessibility:Enable accessibility phase"
     "phases.regression:Enable regression phase"
     "phases.uat:Enable UAT phase"
-    "completion.promise:Explicit stop condition text (empty = runs until stopped)"
-    "completion.max_iterations:Max loop iterations before exit"
-    "completion.perpetual_mode:Ignore ALL completion signals (runs forever)"
-    "completion.council.enabled:Enable completion council voting"
-    "completion.council.size:Number of council reviewers"
-    "completion.council.threshold:Approval threshold for council stop"
-    "completion.council.check_interval:Run the council every N iterations"
-    "completion.council.min_iterations:Minimum iterations before council can stop"
-    "completion.council.stagnation_limit:No-change rounds before circuit-breaker"
-    "completion.uncertainty.escalation:Uncertainty-gated escalation toggle (0/1)"
-    "completion.uncertainty.rounds:Consecutive rounds before escalating"
-    "completion.uncertainty.nochange_min:No-change proxy threshold"
-    "completion.uncertainty.split_rounds:Council-split proxy threshold"
-    "model.prompt_repetition:Enable prompt repetition for Haiku agents"
-    "model.confidence_routing:Enable confidence-based routing"
-    "model.autonomy_mode:Autonomy level: perpetual, checkpoint, or supervised"
     "model.planning:Model for the planning tier"
     "model.development:Model for the development tier"
     "model.fast:Model for the fast tier"
@@ -196,28 +161,44 @@ LOKI_CONFIG_COMMENTS=(
 # runtime consumer and are legitimately set via .env in enterprise/durable
 # deployments. Each entry below cites its consumer; do NOT add a var here without
 # one.
+# Removed settings that an existing config file may still hold: accepted and ignored with one line, so the file
+# still validates. Each entry is <yaml key prefix>|<env var prefix>|<why it does nothing>.
+LOKI_CONFIG_IGNORED=(
+    "completion.council|LOKI_COUNCIL_|the completion council was removed with the legacy loop; nothing reads it"
+    "completion|LOKI_COMPLETION_PROMISE|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion|LOKI_MAX_ITERATIONS|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion|LOKI_UNCERTAINTY_|the completion section (promise, max_iterations, uncertainty) belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "completion.perpetual_mode|LOKI_PERPETUAL_MODE|perpetual mode belonged to the removed legacy loop; a Loki 10 run ends at its verdict"
+    "model.prompt_repetition|LOKI_PROMPT_REPETITION|prompt repetition was read only by the removed legacy loop; nothing reads it"
+    "model.confidence_routing|LOKI_CONFIDENCE_ROUTING|confidence routing was read only by the removed legacy loop, which never acted on it; nothing reads it"
+    "model.autonomy_mode|LOKI_AUTONOMY_MODE|autonomy modes belonged to the removed legacy loop; nothing reads this"
+    "security.audit_log|LOKI_AUDIT_LOG|the dashboard audit log was removed; a run's record is .loki/runs/<id>/events.jsonl and its receipt"
+)
+
+# The ignored entry for a dotted YAML key or a LOKI_ env name, or nothing.
+loki_config_ignored_reason() {
+    local key="$1" entry yk ek
+    for entry in "${LOKI_CONFIG_IGNORED[@]}"; do
+        yk="${entry%%|*}"; ek="${entry#*|}"; ek="${ek%%|*}"
+        case "$key" in "$yk"|"$yk".*|"$ek"*) printf '%s\n' "${entry##*|}"; return 0 ;; esac
+    done
+    return 1
+}
+
 LOKI_ENV_EXTRA_ALLOWLIST=(
-    LOKI_DURABLE_STATE       # run.sh:9583 (durable-state opt-in)
-    LOKI_STORAGE_BACKEND     # checkpoint_sync.py:48, lokistore/factory.py:51
-    LOKI_STORAGE_BUCKET      # lokistore/factory.py:54
-    LOKI_STORAGE_PREFIX      # lokistore/factory.py:57
-    LOKI_STORAGE_REGION      # lokistore/factory.py:60
-    LOKI_METADATA_BACKEND    # lokistore/factory.py:164
-    LOKI_METADATA_URL        # lokistore/factory.py:181
-    LOKI_DATA_DIR            # lokistore/factory.py:169
-    LOKI_RUN_ID              # checkpoint_sync.py:56 (per-run object-store namespace)
-    LOKI_SESSION_ID          # checkpoint_sync.py:56, run.sh session paths
-    LOKI_DIR                 # checkpoint_sync.py:61, lokistore/factory.py:41
-    LOKI_BUDGET_LIMIT        # run.sh:484 (cost cap)
-    LOKI_PROVIDER            # run.sh:837 (provider select)
-    LOKI_ISSUE_PROVIDER      # run.sh:455 settings mapping (issue provider)
-    LOKI_MAX_TIER            # run.sh:448 settings mapping (model tier cap)
-    LOKI_SLACK_WEBHOOK       # run.sh:452 settings mapping (notify)
-    LOKI_DISCORD_WEBHOOK     # run.sh:453 settings mapping (notify)
-    LOKI_BLIND_VALIDATION    # run.sh:456 settings mapping
-    LOKI_ADVERSARIAL_TESTING # run.sh:457 settings mapping
-    LOKI_SPAWN_TIMEOUT       # run.sh:458 settings mapping
-    LOKI_SPAWN_RETRIES       # run.sh:459 settings mapping
+    LOKI_DURABLE_STATE       # engine10/output.ts exitCodeOf (durable-state opt-in)
+    LOKI_DATA_DIR            # autonomy/loki delivery.json and receipt key lookup (default ~/.loki)
+    LOKI_SESSION_ID          # autonomy/loki session paths
+    LOKI_DIR                 # the .loki directory (loki-ts/src/util/paths.ts, autonomy/loki)
+    LOKI_BUDGET_LIMIT        # e10ext/budget_cap.ts (cost cap)
+    LOKI_PROVIDER            # engine10/supervisor.ts (provider select)
+    LOKI_MAX_TIER            # util/claude_model.ts, providers/claude.sh (tier cap)
+    LOKI_SLACK_WEBHOOK       # autonomy/notify.sh (notify)
+    LOKI_DISCORD_WEBHOOK     # autonomy/notify.sh (notify)
+    LOKI_BLIND_VALIDATION    # autonomy/loki config show (consumer was run.sh)
+    LOKI_ADVERSARIAL_TESTING # autonomy/loki config show (consumer was run.sh)
+    LOKI_SPAWN_TIMEOUT       # no consumer since run.sh was removed
+    LOKI_SPAWN_RETRIES       # no consumer since run.sh was removed
 )
 
 # Return 0 if an .env LOKI_ key is a recognized var (config-map member OR an
@@ -235,15 +216,15 @@ loki_env_key_is_known() {
 }
 
 #===============================================================================
-# Self-contained validators (the loki process has no run.sh validate_yaml_value)
+# Self-contained validators (validate_yaml_value lived in the removed run.sh)
 #===============================================================================
 
 # Validate a resolved config value before export. Rejects empty, over-length,
 # newlines, and shell metacharacters.
 #
-# NOTE: this intentionally does NOT reuse run.sh's validate_yaml_value regex
-# verbatim. That shipped regex (run.sh:358, a bash `[[ =~ [\$\`...] ]]` bracket
-# expression) silently matches NOTHING -- the backslash-escapes inside the
+# NOTE: this intentionally did NOT reuse the removed run.sh validate_yaml_value
+# regex. That regex (a bash `[[ =~ [\$\`...] ]]` bracket expression) silently
+# matched NOTHING -- the backslash-escapes inside the
 # character class are taken literally, so it never rejects a metachar. On this
 # NEW security-sensitive config-file surface, the injection contract (#691 SS7
 # case 8) requires real rejection, so we use a `case` glob character class,
@@ -283,12 +264,6 @@ loki_validate_value() {
     fi
 
     return 0
-}
-
-# Mirror of run.sh escape_regex (run.sh:387) for the grep/sed YAML fallback.
-loki_escape_regex() {
-    local input="$1"
-    printf '%s' "$input" | sed 's/[.[\*?+^${}|()\\]/\\&/g'
 }
 
 # YAML scalar extractor for the no-yq fallback. Resolves a FULL nested dotted
@@ -404,11 +379,11 @@ loki_expand_refs() {
 # 2a-0. The keystone: shared per-key export with override-mode precedence
 #===============================================================================
 # loki_config_export_key <env_var> <value> <override>
-#   override != 1 AND env already set -> return 0 (env-wins guard; run.sh path)
+#   override != 1 AND env already set -> return 0 (env-wins guard)
 #   else: ${VAR}-expand -> validate -> export
 # Returns non-zero (without exporting) on unresolved ref or validation failure,
 # so callers can warn. A "null"/empty post-strip value is skipped silently
-# (matches run.sh's existing behavior).
+# (matches the removed run.sh behavior).
 loki_config_export_key() {
     local env_var="$1"
     local value="$2"
@@ -446,8 +421,8 @@ loki_config_export_key() {
 #===============================================================================
 # Returns 0 if VALUE (a single literal, NOT a ${VAR} ref) looks like a secret.
 # A ${VAR}-ref value is correctly IGNORED (handled by the deny filter, same as
-# run.sh _commit_scan_secret_file). Used by config-file load (warn) and
-# `config validate` (error).
+# _commit_scan_secret_file in autonomy/lib/secret-scan.sh). Used by config-file
+# load (warn) and `config validate` (error).
 loki_value_looks_secret() {
     local value="${1:-}"
     [ -n "$value" ] || return 1
@@ -471,7 +446,7 @@ loki_value_looks_secret() {
         fi
     done
 
-    # Deny filter (same as run.sh): ${VAR} refs and placeholders are NOT secrets.
+    # Deny filter (same as secret-scan.sh): ${VAR} refs and placeholders are NOT secrets.
     local deny='(\$\{|\$[A-Za-z_]|process\.env|os\.(environ|getenv)|%[A-Za-z_]+%|your[-_]|redacted|changeme|change[-_]me|placeholder|example|dummy|sample|fake|<[^>]*>|x{4,}|\*{4,})'
     local tier2='(api[_-]?key|secret|token|password|passwd|access[_-]?key|client[_-]?secret|auth)[A-Za-z0-9_]*[[:space:]]*[:=][[:space:]]*["'"'"']?[A-Za-z0-9_/+.=-]{16,}'
     local bearer='[Bb]earer[[:space:]]+[A-Za-z0-9_.\-]{20,}'
@@ -520,7 +495,7 @@ loki_detect_config_format() {
 # rejected with a visible warning (never a silent skip).
 loki_parse_env_file() {
     local file="$1"
-    local override="${2:-1}"
+    local override="${2:-1}" _ign
     local line key val
     while IFS= read -r line || [ -n "$line" ]; do
         # Skip blank and comment lines.
@@ -552,6 +527,10 @@ loki_parse_env_file() {
         # is a typo or an unadvertised key; warn and skip it rather than export.
         if [[ ! "$key" =~ ^LOKI_[A-Z0-9_]+$ ]]; then
             printf 'loki: config: ignoring non-allowlisted key %s (only LOKI_* keys are accepted)\n' "$key" >&2
+            continue
+        fi
+        if _ign="$(loki_config_ignored_reason "$key")"; then
+            printf 'loki: config: %s is ignored: %s\n' "$key" "$_ign" >&2
             continue
         fi
         if ! loki_env_key_is_known "$key"; then
@@ -601,9 +580,10 @@ loki_parse_yaml_file() {
 # 4. JSON parsing (yq native, else audited python3 pattern from _load_json_settings)
 #===============================================================================
 # Emits "env_var<TAB>value" lines for nested.path keys present in the file.
-# Modeled on run.sh:_load_json_settings (json.load, isinstance(str) guard). The
-# shell side then routes each value through loki_config_export_key, so ${VAR}
-# expansion / validation / secret-warning happen uniformly with the other formats.
+# Modeled on _load_json_settings in the removed run.sh (json.load,
+# isinstance(str) guard). The shell side then routes each value through
+# loki_config_export_key, so ${VAR} expansion / validation / secret-warning
+# happen uniformly with the other formats.
 loki_parse_json_file() {
     local file="$1"
     local override="${2:-1}"
@@ -1054,9 +1034,13 @@ loki_config_validate_file() {
                     "$path" "$fmt" >&2
             fi
             if [ -n "$unknown_keys" ]; then
-                local ukey
+                local ukey _ign
                 while IFS= read -r ukey; do
                     [ -n "$ukey" ] || continue
+                    if _ign="$(loki_config_ignored_reason "$ukey")"; then
+                        printf 'loki: config validate: %s is ignored: %s\n' "$ukey" "$_ign" >&2
+                        continue
+                    fi
                     printf 'loki: config validate: ERROR unknown key %s (not a recognized config key -- typo?)\n' "$ukey" >&2
                     rc=1
                 done <<UNKNOWN_KEYS
@@ -1077,6 +1061,10 @@ UNKNOWN_KEYS
             if [[ ! "$env_var" =~ ^LOKI_[A-Z0-9_]+$ ]]; then
                 printf 'loki: config validate: ERROR non-allowlisted key %s\n' "$env_var" >&2
                 rc=1
+                continue
+            fi
+            if _ign="$(loki_config_ignored_reason "$env_var")"; then
+                printf 'loki: config validate: %s is ignored: %s\n' "$env_var" "$_ign" >&2
                 continue
             fi
             if ! loki_env_key_is_known "$env_var"; then

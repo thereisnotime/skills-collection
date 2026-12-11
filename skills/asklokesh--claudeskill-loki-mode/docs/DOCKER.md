@@ -66,7 +66,7 @@ The host `loki dashboard` lists every project whether it runs via local `loki st
 
 Note: `loki docker` builds run with the dashboard off by default (so concurrent runs never fight over one port). The unified view is the host `loki dashboard`. To bring up the dashboard for a single containerized run instead, use `loki docker start --api prd.md`, which publishes the container's dashboard on `127.0.0.1:47822` (the first free port from 47822, or `LOKI_DASHBOARD_PORT`) for that one container. Open it with `#token=<token>` appended; the token is in `./.loki/dashboard/control-token` (0600) unless you set `LOKI_CONTROL_TOKEN`.
 
-Stopping a containerized build: the dashboard Stop button (and `loki stop`) signals a `loki docker` project by writing `.loki/STOP` into the bind-mounted workspace, which the in-container runner honors at the next iteration boundary. So Stop is reliable but not instant for Docker projects: a build can take up to one provider iteration to wind down, versus the immediate signal a host process receives. To stop a container immediately, use `docker stop loki-<hash-of-path>`.
+Stopping a containerized build: `loki stop` in the project folder stops its container (`docker stop loki-<hash-of-path>`, the same thing you can run yourself). The run inside the container is not stopped through a file in the workspace: the Loki 10 engine reads no `.loki/STOP`.
 
 ## Quick Start (docker compose)
 
@@ -208,7 +208,7 @@ docker run -d \
   -v "$(pwd)":/workspace \
   asklokesh/loki-mode start --bg prd.md
 
-# Quick single-task mode (max 3 iterations)
+# Quick single-task mode
 docker run -it \
   -e ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" \
   -v "$(pwd)":/workspace \
@@ -217,14 +217,11 @@ docker run -it \
 # Check status
 docker run -it -v "$(pwd)":/workspace asklokesh/loki-mode status
 
-# Build a PRD interactively from templates
-docker run -it -v "$(pwd)":/workspace asklokesh/loki-mode init
-
-# Generate PRD from a GitHub issue
+# Build a GitHub issue (init and issue were removed; start takes the issue)
 docker run -it \
   -e GITHUB_TOKEN="$GITHUB_TOKEN" \
   -v "$(pwd)":/workspace \
-  asklokesh/loki-mode issue https://github.com/org/repo/issues/42
+  asklokesh/loki-mode start https://github.com/org/repo/issues/42
 ```
 
 ## Providers
@@ -291,65 +288,40 @@ docker run -it \
 | `OPENROUTER_API_KEY` | OpenRouter key (for the opencode provider with an `openrouter/...` model, in a derived image) |
 | `GITHUB_TOKEN` | GitHub personal access token |
 
-### Core Configuration
+### Settings the image reads
 
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `LOKI_PROVIDER` | AI provider: `claude` or `opencode` | `claude` |
-| `LOKI_MAX_ITERATIONS` | Max autonomous iteration cycles | `1000` |
-| `LOKI_MAX_RETRIES` | Max retry attempts per iteration | `50` |
-| `LOKI_DASHBOARD` | Enable dashboard server | `true` |
+| `LOKI_BUDGET_LIMIT` | Per-run spend cap in USD (the run stops at it); `--max-cost` wins over it | unset (no cap) |
+| `LOKI_DASHBOARD` | `true` asks for the dashboard and its API (the container wrappers set it) | unset |
 | `LOKI_DASHBOARD_PORT` | Host port for a container's dashboard (`loki docker start --api`, `loki sandbox`, compose); the Control Plane listens on 47821 inside | `47822` |
 | `LOKI_CONTROL_TOKEN` | Dashboard/API bearer token; unset: one is written to `.loki/dashboard/control-token` (0600) | unset |
-| `LOKI_BUDGET_LIMIT` | Max USD spend before auto-pause (e.g. `50.00`) | unset |
-| `LOKI_NOTIFICATIONS` | Desktop notifications | `false` |
+| `LOKI_NOTIFICATIONS` | Desktop and webhook notifications (`autonomy/notify.sh`) | `true` |
 
-### Execution Control
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `LOKI_AUTONOMY_MODE` | `perpetual`, `checkpoint`, or `supervised` | `perpetual` |
-| `LOKI_COMPLETION_PROMISE` | Stop condition text (AI outputs this to halt) | unset |
-| `LOKI_PARALLEL_MODE` | Enable git worktree parallelism | `false` |
-| `LOKI_MAX_PARALLEL_AGENTS` | Limit concurrent sub-agents | `10` |
-| `LOKI_SKIP_MEMORY` | Skip loading memory context | `false` |
-| `LOKI_SKIP_PREREQS` | Skip prerequisite checks | `false` |
-
-### Security (Enterprise)
+### Sandbox (`loki sandbox`)
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `LOKI_STAGED_AUTONOMY` | Require approval before each action | `false` |
-| `LOKI_AUDIT_LOG` | Enable audit logging | `true` |
-| `LOKI_ALLOWED_PATHS` | SANDBOX-SCOPED: host paths the sandbox may mount writable (does NOT restrict agent writes) | all |
-| `LOKI_BLOCKED_COMMANDS` | SANDBOX-SCOPED: blocked `loki sandbox run` argv (does NOT filter agent commands) | `rm -rf /,dd if=,mkfs,...` |
-| `LOKI_SANDBOX_MODE` | Run in Docker-in-Docker sandbox | `false` |
+| `LOKI_SANDBOX_MODE` | Set inside the sandbox image | set by the image |
+| `LOKI_ALLOWED_PATHS` | Host paths the sandbox may mount writable (does NOT restrict agent writes) | all |
+| `LOKI_BLOCKED_COMMANDS` | Blocked `loki sandbox run` argv (does NOT filter agent commands) | `rm -rf /,dd if=,mkfs,...` |
 
-### SDLC Phases (all enabled by default, set to `false` to skip)
-
-`LOKI_PHASE_UNIT_TESTS`, `LOKI_PHASE_API_TESTS`, `LOKI_PHASE_E2E_TESTS`, `LOKI_PHASE_SECURITY`, `LOKI_PHASE_INTEGRATION`, `LOKI_PHASE_CODE_REVIEW`, `LOKI_PHASE_WEB_RESEARCH`, `LOKI_PHASE_PERFORMANCE`, `LOKI_PHASE_ACCESSIBILITY`, `LOKI_PHASE_REGRESSION`, `LOKI_PHASE_UAT`
-
-### Completion Council
-
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `LOKI_COUNCIL_ENABLED` | Multi-agent verification council | `true` |
-| `LOKI_COUNCIL_SIZE` | Number of council members | `3` |
-| `LOKI_COUNCIL_THRESHOLD` | Votes required to pass | `2` |
-
-### TLS/HTTPS (Dashboard)
-
-| Variable | Description |
-|----------|-------------|
-| `LOKI_TLS_CERT` | Path to PEM certificate |
-| `LOKI_TLS_KEY` | Path to PEM private key |
+The legacy loop's settings that earlier versions of this page listed
+(`LOKI_MAX_ITERATIONS`, `LOKI_MAX_RETRIES`, `LOKI_AUTONOMY_MODE`,
+`LOKI_COMPLETION_PROMISE`, `LOKI_PARALLEL_MODE`, `LOKI_MAX_PARALLEL_AGENTS`,
+`LOKI_SKIP_MEMORY`, `LOKI_SKIP_PREREQS`, `LOKI_STAGED_AUTONOMY`,
+`LOKI_AUDIT_LOG`, the `LOKI_PHASE_*` switches and `LOKI_TLS_CERT` /
+`LOKI_TLS_KEY`) change nothing in a Loki 10 run: the engine does not read
+them. The full list of settings is
+[docs/environment-variables.md](environment-variables.md).
 
 ## CLI Commands
 
 | Command | Description |
 |---------|-------------|
 | `start [PRD]` | Start autonomous execution |
-| `quick "task"` | Quick single-task mode (max 3 iterations) |
+| `quick "task"` | Quick single-task mode |
 | `stop` | Stop execution |
 | `pause` / `resume` | Pause/resume execution |
 | `status [--json]` | Show current status |
@@ -359,7 +331,6 @@ docker run -it \
 | `dashboard <cmd>` | Dashboard server: start, stop, status, url, open |
 | `provider <cmd>` | Manage provider: show, set, list, info |
 | `memory <cmd>` | Cross-project learnings |
-| `council <cmd>` | Completion council status |
 | `config <cmd>` | Configuration: show, init, edit, path |
 | `docker <cmd>` | Run any loki command inside the published image (host wrapper, zero config) |
 | `sandbox <cmd>` | Docker sandbox: start, stop, status, logs, shell |
@@ -372,16 +343,13 @@ docker run -it \
 
 ```
 --provider NAME     AI provider: claude (default) or opencode
---parallel          Enable parallel mode with git worktrees
---bg, --background  Run in background
---simple            Force simple complexity tier
---complex           Force complex complexity tier
---github            Enable GitHub issue import
---no-dashboard      Disable web dashboard
---sandbox           Run in Docker sandbox
---skip-memory       Skip loading memory context
+--parallel K        With --label or several issue refs: K issues at once
+--bg, --background  Run in background (same as --detach)
 --budget USD        Set cost budget limit
---yes, -y           Skip confirmation prompts
+--max-cost USD      Spend cap in USD
+--no-pr             Build and verify without opening a pull request
+--dry-run           Print the provider, model and cap; spend nothing
+--yes, -y           Accepted and ignored
 ```
 
 ## Docker Compose Reference

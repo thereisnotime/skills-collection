@@ -42,7 +42,7 @@ loki modernize <repo> --to "<target>" [--budget USD] [--workers N] [--remote URL
 | `<repo>` | Required. Path to the repo to convert. |
 | `--to` | Required. Target: `python3` or `java21`. An unrecognized target exits 2 and lists the supported ones. |
 | `--budget` | USD hard cap for the whole run. Dispatch stops once spend plus the in-flight estimate would exceed it. |
-| `--workers` | Concurrent unit workers. Default 4. Max 32 without `--remote`; use `--remote` for more. |
+| `--workers` | Concurrent unit workers. Default 4. Any positive whole number is used as given, locally or with `--remote`. |
 | `--remote` | Dispatches units to a remote worker cluster at the given URL instead of running them locally. |
 | `--resume` | Resumes a prior run from its modernization id (`mod-<utc>-<short>`), picking up where the event log left off. |
 | `--dry-run` | Runs inventory only: prints the unit count, wave plan and estimate, then exits 0 with zero model spend. |
@@ -94,5 +94,3 @@ loki modernize ./legacy-service --to python3 --resume mod-20260928T143022Z-ab12c
 - A unit is claimed proven only when its captured-case equivalence rate is
   100%, including held-out cases. Anything short of that stays NOT PROVEN
   with its reason; the tool never claims more than the evidence supports.
-- `--workers` above 32 requires `--remote`; without it, the run fails
-  rather than silently capping the value.

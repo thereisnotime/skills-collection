@@ -4,8 +4,8 @@
 // detail, its events and stream, its checks, the pr-state route and the work list; a route an older server does not serve leaves its part out.
 import { useEffect, useMemo, useState } from "react";
 import { continueRun, deleteRun, getDecisions, getPrState, getRunChecks, getRunDetail, getWork, getWorkItem, notServed, publishRun, stopRun, type CheckItem, type WorkCaps, type PrStateEntry, type RunChecks, type RunDecisions, type RunDetail, type RunRow, type WorkItem } from "../api";
-import { ago, canContinue, canDo, continuesLine, continuesOf, earlierAttempts, fixableItems, fixNote, statusSentence, workCostLine, workHref, duration, groupHolding, groupHolds, holdingCount, holdingLine, hostOf, isRunning, labelOf, money, nextAction, PR_NOT_OPENED, promisedText, publishable, repoName, runKey, runTitle, safeHttpsHref, tone, verdictOf, workChipClass, type Bucket, type HoldGroup, type NextAction, type RunSection } from "../lib/model";
-import { href } from "../lib/router";
+import { ago, canContinue, canDo, continuesLine, continuesOf, earlierAttempts, fixableItems, fixNote, statusSentence, workCostLine, workHref, duration, groupHolding, groupHolds, holdingCount, holdingLine, hostOf, isRunning, labelOf, money, nextAction, spentPhrase, unpricedWhy, PR_NOT_OPENED, promisedText, publishable, repoName, runKey, runTitle, safeHttpsHref, tone, verdictOf, workChipClass, type Bucket, type HoldGroup, type NextAction, type RunSection } from "../lib/model";
+import { href, withQuery } from "../lib/router";
 import { GLOSSARY } from "../lib/pages";
 import { clock, downloadReceipt, extrasOf, feedOf, foldStages, getRunEvents, mergeEvents, prNumber, runningStage, shortSha, stageCosts, timelineOf, usd, verifyReceipt, verifySentence, watchRunEvents, type RunEvent } from "../lib/detail";
 import { Chip } from "./WorkList";
@@ -18,6 +18,16 @@ import { Steer } from "./Steer";
 import { DeliveryCard, GitHubCard, type PublishAction } from "./GitHubCard";
 import { cardOf, HoldLine, QuestionCard, ReasonLine } from "./QuestionCard";
 
+/** RELEASE B2: the sentence for a promise list before its lines are checked (Loki's own run proves them in Verify and the label is computed from them) and the words for what can check each line. */
+const PROMISE_NOT_PROVED = "Loki's own run proves each line in Verify, and the label is computed from them; a line marked not checkable holds the run.";
+/** RELEASE C: who started a run and which runner ran it, from the run row (run.started); null when an older Loki recorded neither. Pure. */
+export function ranOn(r: Pick<RunRow, "runner" | "actor" | "started_by">): { name: string; detail: string; by: string; href: string | null } | null {
+  if (!r.runner && !r.started_by && !r.actor) return null;
+  const sb = r.started_by ?? "", by = sb.startsWith("hub:") ? `the Hub (${sb.slice(4)})` : sb.startsWith("queue:") ? `the work queue (item ${sb.slice(6)})` : sb === "cli" ? "the CLI" : "not recorded";
+  const x = r.runner, detail = x ? [x.where, x.pool ? `pool ${x.pool}` : null, x.version ? `Loki ${x.version}` : null].filter(Boolean).join(", ") : "no runner identity recorded";
+  return { name: x?.name || (x ? `runner ${x.id.slice(-6)}` : "not reported"), detail, by: `${by}${r.actor ? `, ${r.actor}` : ""}`, href: x ? withQuery("#runners", { q: x.id }) : null };
+}
+const PROMISE_CHECK_WORD: Record<string, string> = { test: "a test can check it", command: "a command can show it", read: "reading the code shows it", none: "not checkable", unclassified: "what checks it was not stated" };
 const LINE_WORD = { met: "PROVEN", unmet: "UNMET", waiting: "PENDING" } as const;
 const lineWord = (s: keyof typeof LINE_WORD, running: boolean): string => (s === "waiting" && !running ? "NOT CHECKED" : LINE_WORD[s]);
 const GROUP_PAGE = 25, FILE_ROWS = 200;
@@ -151,6 +161,7 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
 }) {
   const [extra, setExtra] = useState<Extra | null>(null);
   const [decAbsent, setDecAbsent] = useState(false);
+  const [askedOpen, setAskedOpen] = useState(false); // CLEAN-TITLE: "What was asked" past its first lines
   const sw = useStartWatch();
   const [pub, setPub] = useState<{ busy: boolean; msg: { t: string; bad: boolean } | null; url: string | null }>({ busy: false, msg: null, url: null });
   useEffect(() => { setExtra(null); }, [section, r.source_id, r.run_id]);
@@ -160,6 +171,7 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
   const now = runningStage(r.current_stage, stages);
   const folded = foldStages(stages, running, r.current_stage, r.pr_url);
   const acc = d?.acceptance ?? [];
+  const promise = !acc.length && d?.promise && "lines" in d.promise ? d.promise : null, promiseNone = !acc.length && d?.promise && "none" in d.promise ? d.promise.none : null; // RELEASE B: shown only when the run has no acceptance list
   const proven = acc.filter((a) => a.status === "met").length, unmet = acc.filter((a) => a.status === "unmet").length;
   const open = useMemo(() => {
     const raw = (d?.not_proven ?? []).filter((n) => !acc.some((a) => a.line === n));
@@ -185,7 +197,7 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
   const rest = groupHolds(open.filter((h) => !itemRaws.has(h.raw) && !delivery(h) && (h.holds === "no" || (h.holds === "unknown" && (!bad || partial)))));
   const why: { k: string; t: string }[] = [...(d?.stop_reason ? [{ k: "STOP", t: d.stop_reason }] : []), ...(r.integrity_reasons ?? []).map((t) => ({ k: "INTEGRITY", t }))];
   const files = r.diff_stat?.files ?? [];
-  const has: Record<Tab, boolean> = { overview: true, promised: acc.length > 0, open: open.length > 0 || items.length > 0, change: files.length > 0, cost: true, proof: !!(d?.proof || d?.receipt), history: !!work && work.runs.length > 0 };
+  const has: Record<Tab, boolean> = { overview: true, promised: acc.length > 0 || !!promise || !!d?.split_note, open: open.length > 0 || items.length > 0, change: files.length > 0, cost: true, proof: !!(d?.proof || d?.receipt), history: !!work && work.runs.length > 0 };
   const shown: Tab = extra && has[extra] ? extra : has[section] ? section : "overview";
   const to = (s: RunSection): string => (base ? base(s) : href.run(r.source_id, r.run_id, s));
   const reason = reasonLine(r, d, acc.length, proven, holding, holdingLine(hg));
@@ -232,7 +244,7 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
   const tabs: RunTab[] = [
     { key: "overview", label: "Overview", href: to("overview") },
     ...(has.open ? [{ key: "open", label: "To check", count: holding, hot: holding > 0, href: to("open") }] : []),
-    ...(has.promised ? [{ key: "promised", label: "Promised", count: contLine ? null : `${proven}/${acc.length}`, hot: unmet > 0, href: to("promised") }] : []),
+    ...(has.promised ? [{ key: "promised", label: "Promised", count: promise ? `${promise.lines.length}` : contLine ? null : `${proven}/${acc.length}`, hot: unmet > 0, href: to("promised") }] : []),
     ...(has.change ? [{ key: "change", label: "Change", count: files.length, href: to("change") }] : []),
     ...(has.proof ? [{ key: "proof", label: "Proof" }] : []),
     { key: "cost", label: "Cost and time", href: to("cost") },
@@ -250,15 +262,17 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
         <div className="dwrap">
           {back}
           <div className="eyebrow">{eyebrow}</div>
-          <h2 className="h-title">{runTitle(r)}</h2>
+          <h2 className="h-title">{r.title_full ?? runTitle(r)}</h2>
           <div className="meta">
             {running ? <span className="chip run">{now.name}</span> : <Chip r={r} />}
-            {running ? <>{typeof r.elapsed_s === "number" ? <span>{duration(r.elapsed_s)} so far</span> : null}<span>{money(r)} spent</span>{r.last_event_at ? <span>last heard from {ago(r.last_event_at)}</span> : null}</>
+            {running ? <>{typeof r.elapsed_s === "number" ? <span>{duration(r.elapsed_s)} so far</span> : null}<span title={unpricedWhy(r) ?? undefined}>{spentPhrase(r)}</span>{r.last_event_at ? <span>last heard from {ago(r.last_event_at)}</span> : null}</>
               : <span>{r.ended_at ? `finished ${ago(r.ended_at)}` : ago(r.started_at ?? r.last_event_at)}</span>}
             {r.pr_url && (running || !d) ? (prSafe ? <a href={prSafe} target="_blank" rel="noopener noreferrer">{r.pr_draft ? "draft pull request" : "pull request"}{prNum ? ` #${prNum}` : ""} on {hostOf(prSafe)}</a> : <span className="clip">{r.pr_draft ? "draft pull request" : "pull request"}: {r.pr_url.slice(0, 200)}</span>) : null}
             {d?.merge?.state === true && d.merge.target ? <span>merges into {d.merge.target}</span> : null}
           </div>
           {status ? <p className="plain" role="status">{status}.</p> : null}
+          {d?.asked ? (() => { const a = d.asked, lines = a.split("\n"), long = lines.length > 4 || a.length > 360, head = long && !askedOpen ? `${lines.slice(0, 4).join("\n").slice(0, 360).replace(/\s+\S*$/, "")}...` : a; // CLEAN-TITLE: the whole request, under its short title
+            return <div className="card"><div className="eyebrow">What was asked</div><p className="plain" style={{ whiteSpace: "pre-wrap" }}>{head}</p>{long ? <button className="more" onClick={() => setAskedOpen((o) => !o)}>{askedOpen ? "Show less" : "Show more"}</button> : null}</div>; })() : null}
           <RunTabs tabs={tabs} active={shown} onPick={pick} />
         </div>
       </div>
@@ -279,9 +293,10 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
               </div>
               <div>
                 <div className="card"><h3>Promised</h3>
-                  <p className="plain">{contLine ?? (acc.length ? <><b>{acc.length} line{acc.length === 1 ? "" : "s"} to prove.</b> {proven ? `${proven} proven so far.` : "None is checked yet, which is normal: checking happens in Verify."}</> : "The promise list is set before the build starts. It is not recorded yet.")}</p></div>
+                  {d?.split_note ? <p className="sub">{d.split_note}</p> : null}
+                  <p className="plain">{contLine ?? (acc.length ? <><b>{acc.length} line{acc.length === 1 ? "" : "s"} to prove.</b> {proven ? `${proven} proven so far.` : "None is checked yet, which is normal: checking happens in Verify."}</> : promise ? <><b>{promise.lines.length} line{promise.lines.length === 1 ? "" : "s"} promised before the build.</b> {PROMISE_NOT_PROVED}</> : promiseNone ? `No promise list was written: ${promiseNone}.` : "The promise list is set before the build starts. It is not recorded yet.")}</p></div>
                 <div className="card"><h3>Spend so far</h3>
-                  <p className="plain"><b>{money(r)}.</b>{earlierRange(work, r.run_id)}</p></div>
+                  <p className="plain"><b>{money(r) !== "unpriced" ? `${money(r)}.` : "No dollar price."}</b>{unpricedWhy(r) ? ` ${unpricedWhy(r)}` : ""}{earlierRange(work, r.run_id)}</p></div>
               </div>
             </div>
             <Actions r={r} d={d} running bucket={bucket} reason={null} items={[]} why={[]} onDismiss={onDismiss} onGone={onGone} steer={<Steer source={r.source_id} run={r.run_id} events={events} />} caps={caps} sw={sw} onRetry={retry} />
@@ -293,10 +308,12 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
             {tl}
             <Actions r={r} d={d} running={false} bucket={bucket} reason={reason} items={items} holding={holding} why={why} onDismiss={onDismiss} onGone={onGone} openHref={to("open")} next={next} fix={fixItems > 0 ? fix : null} caps={caps} sw={sw} onRetry={retry} />
             <div className="tiles">
-              {has.promised ? <a className={`card fact${proven === acc.length ? " t-ac" : ""}`} href={to("promised")}><div className="k">Promised</div><div className={`v${unmet ? " warn" : proven === acc.length ? " ok" : ""}`}>{contLine ? "Checked at the end" : `${proven} of ${acc.length}`}</div><div className="s">{contLine ?? (proven === acc.length ? "every line proven" : unmet ? `${unmet} not met` : `${acc.length - proven} not checked`)}</div></a> : null}
+              {promise ? <a className="card fact" href={to("promised")}><div className="k">Promised</div><div className="v">{promise.lines.length} line{promise.lines.length === 1 ? "" : "s"}</div><div className="s">written before the build, proved in Verify</div></a> : null}
+              {has.promised && !promise ? <a className={`card fact${proven === acc.length ? " t-ac" : ""}`} href={to("promised")}><div className="k">Promised</div><div className={`v${unmet ? " warn" : proven === acc.length ? " ok" : ""}`}>{contLine ? "Checked at the end" : `${proven} of ${acc.length}`}</div><div className="s">{contLine ?? (proven === acc.length ? "every line proven" : unmet ? `${unmet} not met` : `${acc.length - proven} not checked`)}</div></a> : null}
+              {(() => { const ro = ranOn(r); return ro ? <a className="card fact" href={ro.href ?? undefined}><div className="k">Ran on</div><div className="v" style={{ fontSize: 15 }}>{ro.name}</div><div className="s">{ro.detail}; started by {ro.by}</div></a> : null; })()}
               {has.open ? <a className={`card fact${holding ? " t-ink" : ""}`} href={to("open")}><div className="k">To check</div><div className={`v${holding ? " warn" : ""}`}>{holding}</div><div className="s">{holding ? `${holding === 1 ? "keeps" : "keep"} it from verified` : "nothing holds the label"}</div></a> : null}
               {has.change && r.diff_stat ? <a className="card fact" href={to("change")}><div className="k">Change</div><div className="v">{files.length} file{files.length === 1 ? "" : "s"}</div><div className="s"><span className="ok">+{r.diff_stat.added.toLocaleString("en-US")}</span> <span className="bad">-{r.diff_stat.removed.toLocaleString("en-US")}</span> lines</div></a> : null}
-              <a className="card fact" href={to("cost")}><div className="k">Cost and time</div><div className="v">{money(r)}</div><div className="s">{typeof r.wall_s === "number" ? duration(r.wall_s) : r.model ?? "time not recorded"}</div></a>
+              <a className="card fact" href={to("cost")}><div className="k">Cost and time</div><div className="v" title={unpricedWhy(r) ?? undefined}>{money(r) === "unpriced" ? "No dollar price" : money(r)}</div><div className="s">{typeof r.wall_s === "number" ? duration(r.wall_s) : r.model ?? "time not recorded"}</div></a>
             </div>
             <GitHubCard merge={d?.merge} prUrl={null} prDraft={r.pr_draft} prState={null} checking={false} />
             <Disclosed rest={rest} openHref={to("open")} />
@@ -328,7 +345,17 @@ export function RunPage({ r, d, err, section, back, bucket, onDismiss, onGone, e
           </>
         ) : null}
 
-        {shown === "promised" ? (
+        {shown === "promised" && d?.split_note ? <div className="card"><p className="sub">{d.split_note}</p></div> : null}
+        {shown === "promised" && promise ? (
+          <div className="card">
+            <h3>What it promised before the build</h3>
+            <p className="sub">{promise.lines.length} line{promise.lines.length === 1 ? "" : "s"}, {promise.source === "plan" ? "from the plan Loki wrote" : "written by a model reading the task and the repository"}. {PROMISE_NOT_PROVED}</p>
+            <ul className="checks">
+              {promise.lines.map((l, i) => (<li key={i}><span className="st idle" /><span>{l.line} <span className="dim">{PROMISE_CHECK_WORD[l.check] ?? PROMISE_CHECK_WORD.unclassified}</span></span></li>))}
+            </ul>
+          </div>
+        ) : null}
+        {shown === "promised" && !promise ? (
           <div className="card">
             <h3>What it promised, and whether it kept it</h3>
             <p className="sub">{acc.length} line{acc.length === 1 ? "" : "s"}{d?.acceptance_source === "issue" ? ", taken from the issue's own acceptance list" : d?.acceptance_source === "plan" ? ", from the plan Loki wrote" : ""}. {acc.some((a) => typeof a.checks === "number") ? `${acc.reduce((s, a) => s + (a.checks || 0), 0)} checks in all. ` : ""}{contLine ?? `${promisedText(proven, acc.length)}.`}</p>
@@ -568,13 +595,15 @@ function Cost({ r, d, folded, events, cut, running }: { r: RunRow; d: RunDetail 
         <p className="sub" style={{ marginTop: 10 }}>
           {c && c.proof !== null ? `The proof session cost ${usd(c.proof)}; it runs inside Build. ` : ""}
           {c && c.other !== null && !cut ? `${usd(c.other)} of the total is not carried by any stage's cost record. ` : ""}
-          {`${running ? "Spent so far" : "Total"} ${money(r)}${r.model ? ` on ${r.model}` : ""}.`}
+          {`${running ? "Spent so far" : "Total"} ${money(r) === "unpriced" ? "has no dollar price" : money(r)}${r.model ? ` on ${r.model}` : ""}.`}{unpricedWhy(r) ? ` ${unpricedWhy(r)}` : ""}
           {!c ? " Cost per stage is read from the run's events, which have not loaded." : cut ? " This run has more events than the page reads, so the stage costs may be incomplete." : ""}
         </p>
+        {(() => { const sp = [...(events ?? [])].reverse().find((e) => e.type === "stage.completed" && e.stage === "implement")?.data?.["cost_split"] as { phases?: { phase: string; sessions: number; usd: number | null }[] } | undefined; // IMPLEMENT-COST: Build split by why each session ran
+          return sp?.phases?.length ? <p className="sub">Build by phase: {sp.phases.map((p) => `${p.phase.replace(/_/g, " ")} ${p.usd !== null ? usd(p.usd) : "not measured"} (${p.sessions})`).join("; ")}.</p> : null; })()}
       </div>
       <div className="grid2">
-        <div className="card"><h3>{running ? "Spent so far" : "Spent"}</h3><div className="big">{money(r)}</div>
-          {r.cost_usd === null && r.total_sessions > 0 ? <p className="note">{r.measured_sessions} of {r.total_sessions} sessions priced</p> : null}
+        <div className="card"><h3>{running ? "Spent so far" : "Spent"}</h3><div className="big">{money(r) === "unpriced" ? "No dollar price" : money(r)}</div>
+          {unpricedWhy(r) ? <p className="note">{unpricedWhy(r)}</p> : null}
           <dl className="kv" style={{ marginTop: 12 }}>
             {r.model ? <><dt>Model</dt><dd>{r.model}</dd></> : null}
             {r.provider ? <><dt>Provider</dt><dd>{r.provider}</dd></> : null}

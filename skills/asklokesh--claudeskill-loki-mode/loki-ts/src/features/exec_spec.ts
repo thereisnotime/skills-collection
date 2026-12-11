@@ -253,9 +253,6 @@ export const EMITTERS: Record<SpecRunner, Emitter> = {
   },
 };
 
-/** Atom id a case covers, read from its name (TestLokiSpec_S3_X, test_loki_spec_s3_x, LokiSpec_S3_X). */
-export const atomIdOf = (e: Emitter, name: string): string => (name.slice(e.prefix.length).split("_")[0] ?? "").toUpperCase();
-
 export function buildGeneratorBrief(e: Emitter, atoms: SpecAtom[], sites: ResolvedSite[], header: string, styleSample: string): string {
   const atomLines = atoms.filter((a) => a.kind !== "location").map((a) => `[${a.id}] ${a.kind}${a.section ? ` (section: ${a.section})` : ""}: ${a.kind === "example" ? `\n${a.text}` : a.text}`);
   const siteLines = sites.map((s) => `--- ${s.symbol} at ${s.file}:${s.line}\n${s.source}`);
@@ -634,10 +631,10 @@ function generatorAsk(pre: { e: Emitter; atoms: SpecAtom[]; sites: ResolvedSite[
   const brief = [buildGeneratorBrief(pre.e, pre.atoms, pre.sites, pre.plan.header, pre.plan.style), ...(withProbe && probing ? [probing.rules, ...(probing.ledger ? [probing.ledger(pre.sites, repoDir)] : [])].filter(Boolean) : [])].join("\n\n");
   return { brief, ...(withProbe && probing ? { maxTokens: 16384 } : {}) }; // a cap, not a typical size: spec plus probe measured 5.3k to 14k output tokens on Haiku
 }
-/** SPEED-EXEC-SPEC-PREFETCH (LOKI_E10_EXEC_SPEC_PREFETCH=0 opts out): intake starts the first generator call as soon as the repo map and the test map exist, so the model writes the
+/** SPEED-EXEC-SPEC-PREFETCH: intake starts the first generator call as soon as the repo map and the test map exist, so the model writes the
  *  spec while intake runs the baseline. The Wall stage's call takes it only when its brief, model and cap are byte-identical (the same call, made earlier); any difference makes a fresh
  *  call, so what the spec is built from never changes. The tool-less generator only: a session generator would run a Wall session during intake. One pending call per repo. */
-export const execSpecPrefetchOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.LOKI_E10_EXEC_SPEC_PREFETCH !== "0" && env.LOKI_E10_INVOKER !== "cli" && execSpecEnabled(env);
+export const execSpecPrefetchOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.LOKI_E10_INVOKER !== "cli" && execSpecEnabled(env);
 interface Prefetched { key: string; reply: Promise<string | null | { none: string }>; meter: { usd?: number | null } }
 const prefetched = new Map<string, Prefetched>(); // repoDir -> the one pending call
 const prefetchKey = (model: string, maxTokens: number | undefined, brief: string): string => `${model}\0${maxTokens ?? ""}\0${brief}`;
@@ -654,8 +651,6 @@ export function prefetchExecSpec(o: ExecSpecInput, env: NodeJS.ProcessEnv = proc
     return true;
   } catch { return false; }
 }
-/** Test seam: forget any pending prefetch. */
-export const resetExecSpecPrefetch = (): void => { prefetched.clear(); };
 /** `probe` (features/tournament.ts probeIntake, passed by wall.ts only when LOKI_E10_TOURNAMENT is not 0): for Go, its rules are appended to the generator brief and the reply may carry a second block of probe cases, kept apart from the spec. */
 export async function execSpecAuthor(o: { task: string; repoDir: string; runners: string[]; existingTests: string[]; sessions: Parameters<typeof sessionGenerator>[0]; iterationId: string; signal: AbortSignal; probe?: { rules: string; /** dynamic lines appended after the rules (the no-regression keep ledger), "" for none */ ledger?(sites: ResolvedSite[], repoDir: string): string; take(reply: string, pkg: string): { reply: string; probe?: string; refused?: string } } }): Promise<ExecSpecOutcome> {
   let priced: number | null | undefined; // the generator call's dollars when it prices itself (toolLessCall); undefined: read from the session's iteration id

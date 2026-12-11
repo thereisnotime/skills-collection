@@ -158,7 +158,7 @@ describe('metrics', () => {
     expect(totalTokens(b.tokens)).toBe(107_900_000)
     expect(b.tokens.output).toBe(250_000)
     // A band that already counted more keeps its own numbers and name.
-    const ahead: Band = { ...BASE, busyMs: 4_000_000, tokens: { input: 0, output: 1, cacheRead: 200_000_000, cacheWrite: 0 } }
+    const ahead: Band = { ...BASE, spent: 50, turns: 35, busyMs: 4_000_000, tokens: { input: 0, output: 1, cacheRead: 200_000_000, cacheWrite: 0 } }
     expect(resume(ahead, csv, '4c69e3db-7')).toEqual({ ...ahead, ledgerKey: '4c69e3db-7' })
     expect(resume(fresh, csv, 'missing-1')).toEqual(fresh)
     expect(resume(fresh, '', '4c69e3db-7')).toEqual(fresh)
@@ -399,10 +399,10 @@ test('a resumed Windows session sends its old totals and both keys to the locked
   on('session.repo', () => ({ value: { root: 'C:/repo/shop' } }) as never)
   const session = 'abcd1234-1111-4111-8111-111111111111'
   on('session.id', () => ({ value: session }))
-  on('session.turns', () => ({ value: 1 }))
+  on('session.turns', () => ({ value: 2 }))
   on('session.usage', () => ({ value: { startedAt: 0, cost: { usd: 0.5 } } }) as never)
-  let ledger: { file: string; key: string; legacyKey: string; restoredKey: string; row: string } | undefined
-  const old = CSV_HEADER + '\nabcd1234-0,1970-01-01 00:00,shop,Previous\rtask,0.40,1,1.5,120,20,,,,,,full,model\n'
+  let ledger: { file: string; key: string; legacyKey: string; restoredKey: string; row: string; transcript: string } | undefined
+  const old = CSV_HEADER + '\nabcd1234-0,1970-01-01 00:00,shop,Previous\rtask,0.40,1,1.5,120,20,50,2,2,1,7 passed,full,model\n'
   on('process.run', ($, e) => {
     if (e.argv[0] === 'mkdir') return { deny: 'mkdir: not found' }
     if (e.argv[0] === 'node') {
@@ -411,14 +411,15 @@ test('a resumed Windows session sends its old totals and both keys to the locked
       if (input.read) {
         expect(input.key).toBe(session + '-0')
         expect(input.claimLegacy).toBe(true)
-        return { value: { exitCode: 0, stdout: old.replace(input.legacyKey, input.key), stderr: '' } } as never
+        return { value: { exitCode: 0, stdout: JSON.stringify({ csv: old.replace(input.legacyKey, input.key), changed: false }), stderr: '' } } as never
       }
       ledger = input
       return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
     }
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
-  on('fs.exists', ($, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('/shop.csv') }))
+  on('fs.exists', ($, e) => ({ value: e.path.replace(/\\/g, '/').endsWith('/shop.csv') || e.path.endsWith(session + '.jsonl') }))
+  on('session.root', () => ({ value: 'C:/repo/shop' }))
   on('fs.read', () => ({ deny: 'file too large' }) as never)
   on('fs.list', () => ({ value: [] }))
   const written: string[] = []
@@ -434,7 +435,25 @@ test('a resumed Windows session sends its old totals and both keys to the locked
   })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('turn.complete', () => ({ text: '' }))
+  on('tool.call', { tool: 'Bash' }, () => ({ result: { stdout: '1 failed', stderr: '', interrupted: false }, text: '1 failed', isError: true }) as never)
+  let copied = ''
+  on('ui.copy', ($, e) => { copied = e.text; return { value: { isCopied: true as const } } })
+  on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: 'C:/repo/shop', surface: null } as never)
+  const ui = await $.ui.mount({ plugin: 'ponytail', surface: 'terminal', ...BAND })
+  await ui.press({ key: 'details' })
+  expect(await ui.find({ type: 'Text', text: /^7 passed$/ })).toBeDefined()
+  await ui.press({ key: 'copy' })
+  expect(copied).toContain('| Tests | 7 passed |')
+  await $.tool.call({ tool: 'Bash', command: 'npm test' } as never)
+  expect(await ui.find({ type: 'Text', text: /^1 failed$/ })).toBeDefined()
+  await ui.press({ key: 'copy' })
+  expect(copied).toContain('| Tests | 1 failed |')
+  await ui.unmount()
+  await $.turn.complete({ answer: '', agentId: 'worker-a', durationMs: 60000,
+    usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as never)
+  expect(ledger?.transcript.endsWith(session + '.jsonl')).toBe(true)
+  expect(parseCsv(ledger!.row)[0].slice(4, 16)).toEqual(['0.40', '1', '2.5', '132', '22', '50', '2', '2', '1', '1 failed', 'full', 'model'])
   await $.turn.complete({ answer: '', durationMs: 6000, usage: { input_tokens: 10, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as never)
   expect(JSON.stringify(status)).not.toContain('could not write the task ledger')
   // Off Windows a C: path is relative, so the working dir comes in front of it: compare the end.
@@ -445,38 +464,41 @@ test('a resumed Windows session sends its old totals and both keys to the locked
   const [values] = parseCsv(ledger!.row)
   expect(values[0]).toBe(session + '-0')
   expect(values[3]).toBe('Previous\rtask')
-  expect(values.slice(6, 9)).toEqual(['1.6', '132', '22'])
-  expect(written.length).toBe(1)
+  expect(values.slice(6, 9)).toEqual(['2.6', '144', '24'])
+  expect(written.length).toBe(2)
   expect(written[0]?.endsWith('C:/Users/u/.config/ponytail/band/board.html')).toBe(true)
 })
 
-async function ledgerTurn(engine: Engine, on: On, opts: { usd: number; tokens?: number; prompt?: string; fail?: 'ledger' | 'list' | 'read' | 'board' }) {
+async function ledgerTurn(engine: Engine, on: On, opts: { usd: number; tokens?: number; durationMs?: number; prompt?: string; fail?: 'ledger' | 'list' | 'read' | 'board' | 'startup' | 'restore' }) {
   mock.clock(on)
   mock.store(on)
   const basename = (file: string) => file.split(/[\\/]/).pop() ?? ''
   const written: string[] = []
-  let localRow = ''
+  const snapshots: { row: string; agentId?: string }[] = []
   on('env.get', ($, e) => ({ value: e.name === 'XDG_CONFIG_HOME' ? '/cfg' : undefined }))
   on('session.repo', () => ({ value: { root: '/repo/shop' } }) as never)
   on('session.id', () => ({ value: 's1' }))
   on('session.turns', () => ({ value: 1 }))
-  on('session.usage', () => ({ value: { startedAt: 0, cost: { usd: opts.usd } } }) as never)
+  let lookups = 0
+  on('session.usage', () => opts.fail === 'startup' && lookups++ === 0 ? { deny: 'temporarily unavailable' } as never
+    : { value: { startedAt: 0, cost: { usd: opts.usd } } } as never)
   on('process.run', ($, e) => {
     if (e.argv[0] === 'node' && opts.fail !== 'ledger') {
       const ledger = JSON.parse(e.init!.stdin!)
-      localRow = ledger.row
+      if (ledger.read) return { value: { exitCode: opts.fail === 'restore' ? 1 : 0, stdout: JSON.stringify({ csv: '', changed: false }), stderr: '' } } as never
+      snapshots.push(ledger)
       written.push(basename(ledger.file))
       return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
     }
     return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
   })
-  on('fs.exists', ($, e) => ({ value: basename(e.path) === 'band' }))
+  on('fs.exists', ($, e) => ({ value: basename(e.path) === 'band' || (opts.fail === 'restore' && basename(e.path) === 'shop.csv') }))
   on('fs.list', ($, e) => {
     if (basename(e.path) !== 'band') return { value: [] }
     if (opts.fail === 'list') return { deny: 'cannot list ledger directory' } as never
     return { value: [{ kind: 'file', name: 'shop.csv' }] } as never
   })
-  on('fs.read', ($, e) => basename(e.path) === 'shop.csv' && opts.fail !== 'read'
+  on('fs.read', ($, e) => basename(e.path) === 'shop.csv' && opts.fail !== 'read' && opts.fail !== 'restore'
     ? { value: CSV_HEADER }
     : { deny: 'cannot read' } as never)
   on('fs.write', ($, e) => {
@@ -493,11 +515,78 @@ async function ledgerTurn(engine: Engine, on: On, opts: { usd: number; tokens?: 
   on('turn.complete', () => ({ text: '' }))
   await engine.session.start({ cwd: '/repo/shop', surface: null } as never)
   if (opts.prompt) await engine.prompt.submit({ text: opts.prompt, wait: false, origin: { kind: 'composer' } })
-  await engine.turn.complete({ answer: '', durationMs: 1000, usage: opts.tokens === undefined ? undefined : {
+  await engine.turn.complete({ answer: '', durationMs: opts.durationMs ?? 1000, usage: opts.tokens === undefined ? undefined : {
     input_tokens: opts.tokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
   } } as never)
-  return { written, status, localRow }
+  return { written, status, snapshots, get localRow() { return snapshots.at(-1)?.row ?? '' } }
 }
+
+for (const enabled of [true, false]) {
+  const options = { ledger: enabled, webhookUrl: 'https://board.example.test/tasks' }
+  test(`the live band shows 310 seconds, 44 tokens and one main turn (ledger: ${enabled})`, { options }, async ($, on) => {
+    const sent: { key: string; agentMs: number; turns: number; tokens: Band['tokens'] }[] = []
+    on('http.fetch', ($, e) => {
+      sent.push(JSON.parse(e.init!.body as string))
+      return { value: { ok: true, status: 200, headers: {}, body: '' } } as never
+    })
+    const ledger = await ledgerTurn($, on, { usd: 0, tokens: 22, durationMs: 10_000 })
+    await $.turn.complete({ answer: '', agentId: 'worker', durationMs: 300_000, usage: {
+      input_tokens: 20, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
+    } } as never)
+    expect(sent.map(row => [row.key, row.agentMs, totalTokens(row.tokens), row.turns])).toEqual([
+      ['s1-0', 10000, 22, 1], ['s1-0', 310000, 44, 1],
+    ])
+    if (enabled) {
+      const [task] = tasksFrom(CSV_HEADER + '\n' + ledger.localRow)
+      expect([task?.agentMinutes, task?.tokens, task?.turns]).toEqual([5.2, 44, 1])
+    } else expect(ledger.written).toEqual([])
+    const ui = await $.ui.mount({ plugin: 'ponytail', surface: 'terminal', ...BAND })
+    await ui.press({ key: 'details' })
+    for (const text of [/^5m 10s$/, /^44$/, /^1 turn$/]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
+    await ui.unmount()
+  })
+}
+
+test('overlapping completions save each worker with its own counters', async ($, on) => {
+  const ledger = await ledgerTurn($, on, { usd: 0, tokens: 22, durationMs: 6000 })
+  const workers = [{ agentId: 'first', durationMs: 60000, tokens: 11 }, { agentId: 'second', durationMs: 120000, tokens: 22 }]
+  await Promise.all(workers.map(({ agentId, durationMs, tokens }) => $.turn.complete({ answer: '', agentId, durationMs,
+    usage: { input_tokens: tokens, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+  } as never)))
+  let tenths = 1, tokens = 22
+  expect(ledger.snapshots.length).toBe(3)
+  for (const saved of ledger.snapshots.slice(1)) {
+    const worker = workers.find(w => w.agentId === saved.agentId)!
+    tenths += worker.durationMs / 6000
+    tokens += worker.tokens
+    const [task] = tasksFrom(CSV_HEADER + '\n' + saved.row)
+    expect([task?.agentMinutes, task?.tokens, task?.turns]).toEqual([tenths / 10, tokens, 1])
+  }
+})
+
+test('a slow team board receives the main snapshot before the final subagent totals', {
+  options: { webhookUrl: 'https://board.example.test/tasks' },
+}, async ($, on) => {
+  let release!: () => void, delivered!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  const finished = new Promise<void>(resolve => { delivered = resolve })
+  const sent: number[] = [], applied: number[] = []
+  on('http.fetch', async ($, e) => {
+    const { agentMs } = JSON.parse(e.init!.body as string)
+    sent.push(agentMs)
+    if (agentMs === 10000) await wait
+    applied.push(agentMs)
+    if (agentMs === 310000) delivered()
+    return { value: { ok: true, status: 200, headers: {}, body: '' } } as never
+  })
+  const ledger = await ledgerTurn($, on, { usd: 0, tokens: 22, durationMs: 10000 })
+  await $.turn.complete({ answer: '', agentId: 'worker', durationMs: 300000 } as never)
+  expect(tasksFrom(CSV_HEADER + '\n' + ledger.localRow)[0]?.agentMinutes).toBe(5.2)
+  expect(sent).toEqual([10000])
+  release()
+  await finished
+  expect(applied).toEqual([10000, 310000])
+})
 
 test('a session that used no tokens and cost nothing writes no ledger row or board', async ($, on) => {
   const { written, status } = await ledgerTurn($, on, { usd: 0 })
@@ -508,6 +597,25 @@ test('a session that used no tokens and cost nothing writes no ledger row or boa
 test('a zero-cost session with tokens still updates the ledger and board', async ($, on) => {
   const { written } = await ledgerTurn($, on, { usd: 0, tokens: 1 })
   expect(written).toEqual(['shop.csv', 'board.html'])
+})
+
+test('an unavailable start time prevents an unverified local write', async ($, on) => {
+  const { written, status } = await ledgerTurn($, on, { usd: 1, tokens: 44, fail: 'startup' })
+  expect(written).toEqual([])
+  expect(status.join(' ')).toContain('session start time unavailable')
+})
+
+test('a webhook-only session reports its turn even if the old ledger cannot be read', {
+  options: { ledger: false, webhookUrl: 'https://board.example.test/tasks' },
+}, async ($, on) => {
+  let tokens = 0
+  on('http.fetch', ($, e) => {
+    tokens = totalTokens(JSON.parse(e.init!.body as string).tokens)
+    return { value: { ok: true, status: 200, headers: {}, body: '' } } as never
+  })
+  const { written } = await ledgerTurn($, on, { usd: 1, tokens: 44, fail: 'restore' })
+  expect(written).toEqual([])
+  expect(tokens).toBe(44)
 })
 
 test('a failed ledger write reports the ledger error and skips the board', async ($, on) => {
@@ -554,6 +662,64 @@ for (const sendNames of [undefined, false, true]) {
     const { localRow } = await ledgerTurn($, on, { usd: 0.5, prompt: name + '\nUse the sample order.' })
     expect(tasksFrom(CSV_HEADER + '\n' + localRow).map(task => task.name)).toEqual([name])
     expect(sentNames).toEqual([sendNames ? name : ''])
+  })
+}
+
+for (const [before, after] of [['old', 'shop'], ['my app', 'my_app'], ['shop', '/']]) {
+  test(`a task moving from ${before} to ${after} keeps its counters and project on a worker save`, async ($, on) => {
+    mock.clock(on)
+    mock.store(on)
+    const dir = '/home/u/.config/ponytail/band'
+    const file = (name: string) => `${dir}/${name.replace(/[^\w.-]/g, '_')}.csv`
+    const row = `s1-0,1970-01-01 00:00,${before},Fix cart,0.50,3,12.0,9000,100,,0,0,0,not run,full`
+    const files: Record<string, string> = { [file(before)]: CSV_HEADER + '\n' + row }
+    const projects: string[] = []
+    let project = before, saved = ''
+    const pages: string[] = []
+    on('env.get', ($, e) => ({ value: e.name === 'XDG_CONFIG_HOME' ? '/home/u/.config' : undefined }))
+    on('session.repo', () => ({ value: { root: project === '/' ? '/' : '/repo/' + project } }) as never)
+    on('session.id', () => ({ value: 's1' }))
+    on('session.usage', () => ({ value: { startedAt: 0, cost: { usd: 0.5 } } }) as never)
+    on('process.run', ($, e) => {
+      if (e.argv[0] !== 'node') return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
+      const input = JSON.parse(e.init!.stdin!)
+      if (input.read) {
+        projects.push(input.project)
+        const csv = CSV_HEADER + '\n' + row.replace(',' + before + ',', ',' + input.project + ',')
+        const changed = input.project !== before
+        if (changed) {
+          files[file(before)] = CSV_HEADER
+          files[file(project)] = csv
+        }
+        return { value: { exitCode: 0, stdout: JSON.stringify({ csv, changed }), stderr: '' } } as never
+      }
+      saved = input.row
+      return { value: { exitCode: 0, stdout: '', stderr: '' } } as never
+    })
+    on('fs.exists', ($, e) => ({ value: e.path in files }))
+    on('fs.read', ($, e) => (e.path in files ? { value: files[e.path] } : { deny: 'missing' }) as never)
+    on('fs.list', ($, e) => ({ value: e.path === dir ? Object.keys(files).map(p => ({ name: p.slice(dir.length + 1), kind: 'file' })) : [] }) as never)
+    on('fs.write', ($, e) => {
+      if (e.path.endsWith('/board.html')) pages.push(e.text)
+      return { value: undefined }
+    })
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('turn.complete', () => ({ text: '' }))
+    await $.session.start({ cwd: '/repo/' + before, surface: null } as never)
+    project = after
+    await $.session.start({ cwd: '/repo/' + after, surface: null } as never)
+    expect(projects).toEqual([before, after])
+    expect(pages.length).toBe(1)
+    const data = JSON.parse(/<script type="application\/json" id="board-data">([\s\S]*?)<\/script>/.exec(pages[0])?.[1] ?? 'null')
+    expect(data?.tasks.map((t: { project: string }) => t.project)).toEqual([after])
+    const ui = await $.ui.mount({ plugin: 'ponytail', surface: 'terminal', ...BAND })
+    await ui.press({ key: 'details' })
+    for (const text of [/^12m 0s$/, /^9k$/, /^3 turns$/]) expect(await ui.find({ type: 'Text', text })).toBeDefined()
+    await ui.unmount()
+    await $.turn.complete({ answer: '', agentId: 'worker', durationMs: 60000,
+      usage: { input_tokens: 44, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } as never)
+    const [task] = tasksFrom(CSV_HEADER + '\n' + saved)
+    expect([task?.project, task?.agentMinutes, task?.tokens, task?.turns]).toEqual([after, 13, 9044, 3])
   })
 }
 

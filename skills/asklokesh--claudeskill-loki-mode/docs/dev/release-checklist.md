@@ -6,7 +6,7 @@ Release steps and local CI details for maintainers.
 
 `bash scripts/local-ci.sh` runs the hermetic tests under `tests/min/` (see `docs/TESTING.md`); it
 is the pre-push gate and the only test gate (GitHub runs distribution workflows only). `.githooks/pre-push`
-enforces the repo-identity check, `bash -n` on `autonomy/run.sh` and `autonomy/loki`, the secret scan,
+enforces the repo-identity check, `bash -n` on `autonomy/loki`, the secret scan,
 and the red-main warning; a push is not "done" until `git ls-remote origin refs/heads/main` matches
 the local HEAD. `scripts/release.sh` runs no test gate: run `bash scripts/local-ci.sh` before
 cutting a release.
@@ -73,11 +73,11 @@ entirely rather than patched again.
 ### 2. Build Control Plane
 
 `npm publish`'s `prepublishOnly` builds the Control Plane (`packages/control-plane`) automatically. Purple Lab (`web-app/`) was removed in 11.178.0.
+A leftover `web-app/` folder with no tracked file (an old build or local copy) makes `tests/min/pack-contents.sh` fail with "environment, not the product: web-app/ is an untracked local folder"; delete the folder and run again. A failure that names tracked files under `web-app/` is a product fault.
 
 ### 3. Run Tests
 
 ```bash
-bash -n autonomy/run.sh
 bash -n autonomy/loki
 python3 -c "import ast, os; [ast.parse(open(f'dashboard/{f}').read()) for f in os.listdir('dashboard') if f.endswith('.py')]"
 python3 -c "import json; json.load(open('package.json')); print('JSON OK')"
@@ -100,6 +100,10 @@ rm -f loki-mode-*.tgz
 If any check fails, do not release; fix the root cause first.
 
 Calibration gate (VERIFY-PLAN V1): when the release changes loki-ts/src/engine10/stages/verify.ts, loki-ts/src/engine10/stages/seal.ts, loki-ts/src/runner/repo_profile.ts, loki-ts/src/engine10/failures.ts, loki-ts/src/util/check_result.ts or loki-ts/src/engine10/closure.ts, run `cd benchmarks/h2h && bash run.sh --suite replay --configs loki-cal-merged,loki-cal-nofix,loki-cal-plant,loki-cal-inert --jobs 1 --timeout 1800 --out results/calibration-<version>.json` (no model, one case at a time, each started at a 1-minute load of 12 or below) and commit it. `scripts/release.sh --ship` refuses the release (SHIP_NO_CALIBRATION) when no calibration file was added or changed since the last tag, (SHIP_CALIBRATION_FEWER_RUNS) when it has fewer valid runs than the previous committed calibration file, and (SHIP_CALIBRATION_WORSE) when its `calibration.false_verified` is higher, or its `calibration.verifier_right` lower, than the previous file's. The first calibration file has no previous one, so only its presence is checked. `bash scripts/release.sh --check-calibration` runs the same check alone.
+
+False VERIFIED set (GitHub issue 771): `tests/min/false-verified.sh` runs 10 known-wrong changes and 2 correct controls delivered by the stub provider through the real verify and seal path (no model call, no network, about 10 seconds a row). `bash scripts/release.sh --check-false-verified --notes <notes file>` runs it, records the result (commit, time, sentence, gaps) under `~/.loki-dev/release-evidence/false-verified/`, and refuses (exit 4) as below. `--ship` runs it only when `false-verified` is a required evidence kind (see Evidence below); otherwise it never runs the set and the notes get a computed `### Evidence` line from the last recorded result whose commit has runtime files identical to the candidate, or "not run on this candidate". When it runs, paste its `FALSE-VERIFIED-SET:` sentence into the notes as a `- ` bullet. It refuses with SHIP_FALSE_VERIFIED when a wrong change that is not a named gap reads VERIFIED or ALREADY_SATISFIED, when one is held by a different rule than the one it targets, when a control is not VERIFIED, when any row is INVALID (a timeout, no receipt, no stub session, a patch that did not apply), or when a named gap starts being caught ("gap closed"); and with SHIP_FALSE_VERIFIED_NOTES, printing the exact bullet, when the notes lack the sentence. A "gap closed" refusal after a label fix is good news: move that row from `GAPS` to its held kind in the same change, so a later regression of that kind refuses. The known gaps (`FALSE-VERIFIED-GAPS:`) are printed on every path. The set measures the label rules with lenient stand-ins for the model roles (line check MET, review PASS), so it does not measure how often real sessions catch the gap rows.
+
+Evidence (GitHub issue 776): `--ship` appends a computed `### Evidence` section to the notes, after the Truth meter section. For the candidate (HEAD) it has one bullet per kind, each "yes, on <commit> at <time>" or "not run on this candidate" (release notes are public, so a bullet never carries a machine path or an internal directory name; `--check-evidence --verbose` prints where each kind was read to stderr): `suite`, a full `bash scripts/local-ci.sh` run (LOCAL_CI_ONLY unset) that passed, recorded by local-ci under `~/.loki-dev/release-evidence/suite/`; `false-verified`, the newest `--check-false-verified` record under `~/.loki-dev/release-evidence/false-verified/`; `score`, a blind score in `~/.loki-dev/truth/scores/` (the truth meter's files); `real-run`, rows in the `lever.py userrun` ledger (`~/.loki-dev/db/user-runs.csv`) whose version is the version being shipped. A suite, false VERIFIED or score result counts only when it was recorded on a clean tree at a commit whose runtime files are identical to the candidate (the truth meter's comparison), so a later commit that changes no runtime file keeps it. The ledger records a version, not a commit: to count a real run of the candidate build, record it with `lever.py userrun --version <the version being shipped>`. `bash scripts/release.sh --check-evidence --notes <notes file>` prints the section. Refusing is opt-in: `--require-evidence suite,false-verified,score,real-run` (any subset) makes `--ship` exit 4 with SHIP_EVIDENCE_MISSING when a named kind is not "yes" (real-run needs at least 5 rows, `LOKI_RELEASE_REAL_RUNS_MIN`), and false-verified runs the set at ship. Without the flag the list comes from `~/.loki-dev/release-require-evidence` (kinds separated by commas, spaces or lines, `#` comments); the file is absent today, so the section only reports, because suites run once at the end by founder order. An unknown kind refuses with SHIP_EVIDENCE_UNKNOWN.
 
 ### 4. Commit and land
 

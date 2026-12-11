@@ -23,6 +23,9 @@ export const deepCapS = (env: NodeJS.ProcessEnv = process.env): number => (defau
  *  A run ends when it is done or makes no progress (NO_PROGRESS_ROUNDS, SILENCE_KILL_S, LOOP_KILL_S, HANG_SILENCE_S below). A user time limit (LOKI_E10_CAP_S,
  *  loki.yaml budgets.run_cap_s, LOKI_RUN_DEADLINE_S or `loki start --max-time`) restores every budget exactly as before, and so does LOKI_E10_DEFAULT_BUDGETS=1
  *  (the control arm). Inside the worker "no limit" is capS = Infinity; a timer is never armed with it (util/run_cap.ts armTimer: Bun fires a delay over 2^31-1 ms at once). */
+/** #827: the largest prompt or brief carried as one argv or environment string (bytes); a bigger one goes on stdin (the claude CLI) or in a file (the
+ *  session child). Linux caps one such string at 131072 bytes. */
+export const ARGV_PROMPT_MAX = 100_000;
 export const defaultBudgetsOn = (env: NodeJS.ProcessEnv = process.env): boolean => /^(1|on|true|yes)$/i.test((env["LOKI_E10_DEFAULT_BUDGETS"] ?? "").trim());
 /** True when this process runs with budgets: the control knob, or LOKI_E10_CAP_S set at all (the supervisor sets it from every user time limit, and only then).
  *  A set but unusable value fails closed: budgets stay on and the cap falls back to DEFAULT_CAP_S with a warning, as before. */
@@ -88,13 +91,14 @@ export const MAX_FIX_ROUNDS = 2;
 export const VERIFY_STOPPED_NOTE = { limit: "verify stopped at its time limit before all checks ran", cap: "verify stopped at the run time cap before all checks ran" } as const;
 export const EVENT_TYPES = [
   "run.started", "run.resumed", "stage.started", "stage.completed", "stage.failed", "stage.skipped",
-  "heartbeat", "session.started", "session.ended", "session.stalled", "session.looping", "cost", "budget", "wall.sealed", "wall.reauthor", "wall.arbitrated",
+  "heartbeat", "session.started", "session.ended", "session.stalled", "session.looping", "session.waiting", "cost", "budget", "wall.sealed", "wall.reauthor", "wall.arbitrated",
   "tests.restored", "test.result", "test.scoped_out", "test.skipped_on_base", "fix.round", "already.satisfied", "already.vetoed", "spec.conflict",
   "session.group_reaped",
   "escalated", "cap.hit", "cap.sized", "tamper.detected", "receipt.sealed", "pr.opened",
-  "proof.rerun", "proof.base", "proof.relevance", "acceptance.round", "review.early", "judge", "repo.card", "knowledge.pack", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "already.attested", "cancel_requested", "cancel_effective", "loop.repeat", "deps.install", "scaffold.applied", "watchdog.silent", "sysedit.kept", "sysedit.undone", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "test.weakening", "drift.report", "issue.preflight",
+  "proof.rerun", "proof.base", "proof.relevance", "acceptance.round", "review.early", "judge", "repo.card", "knowledge.pack", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "already.attested", "cancel_requested", "cancel_effective", "loop.repeat", "deps.install", "scaffold.applied", "watchdog.silent", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "test.weakening", "drift.report", "issue.preflight",
   "policy.decided", "approval.recorded", "deploy.recorded", "change.linked",
   "standards.brief", "standards.check", "standards.checked", // D1 standards packs: reported only (STANDARDS_EVENT_REQUIRED below)
+  "receipt.unsigned", // pr stage: the receipt comment carries no signed envelope; data.reason says why
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
@@ -207,6 +211,9 @@ export interface SessionResult {
   exit: number | null; // null when killed before exiting
   markers: SessionMarkers;
   durationS: number; killed: boolean;
+  /** Which watchdog kill stopped the session (session.ts): "stalled" no output and no tree change for the silence limit, "looping" output with no tree change for
+   *  the loop limit. Absent for every other end (its own exit, the stage limit, a cancel, the run cap). S1b continues only these two (conflict_resume.ts). */
+  killCause?: "stalled" | "looping";
   /** Optional tail of the agent's own final message (its diagnosis), fed to an escalated fix round. */
   summary?: string;
   /** Tail of the provider's stderr; set by the real runner, read on error exits. */

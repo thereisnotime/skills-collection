@@ -316,8 +316,9 @@ check_case sigterm CANCELLED
 has "sigterm: the summary names the branch holding the run's work" "$OUT" "the run's work is on branch loki/"
 }
 
-# ---- 8: a provider usage limit pauses the run (USAGE-LIMIT) ----------------------------------------------------------
-# A session that ends on a plan usage limit ("You've hit your weekly limit · resets ...") is not a failure: the run stops at that
+# ---- 8: a provider usage limit pauses a CAPPED run (USAGE-LIMIT) ----------------------------------------------------
+# USAGE-WAIT (L1 2026-12-11): a run with no time or dollar cap waits the limit out and goes on by itself (the USAGE-WAIT legs at the end of this file);
+# these legs set a time cap (LOKI_E10_CAP_S), so they keep the pause. A session that ends on a plan usage limit ("You've hit your weekly limit · resets ...") is not a failure: the run stops at that
 # point as a resumable stop (outcome CANCELLED, run.completed paused=usage_limit), records no result for the cut stage (no fix round,
 # no implement), seals no receipt, names the limit and its reset on the Reason line, and the next loki start of the same task
 # resumes it. Unit-level: the SDK stream parser writes the engine-only usage-limit line from the structural rate_limit frame,
@@ -358,18 +359,19 @@ console.log("reruns=" + reruns);
     has "usage limit: a rejected rate_limit_event names the reset it carries" "$U" 'event={"line":"usage limit reached, resets 2026-11-17T17:00:00.000Z'
     has "usage limit: an allowed rate_limit_event heartbeat writes no limit line" "$U" "allowed=none"
     has "usage limit: the incident's old log carried no engine line (why the parser line exists)" "$U" "incident_old_log=null"
-    has "usage limit: rerunOnQuota runs the limited call once, never waits and reruns it" "$U" "reruns=1"
+    has "usage limit: with no usage wait passed (a capped run), rerunOnQuota runs the limited call once, never waits and reruns it" "$U" "reruns=1"
 
-    # e2e (CLI invoker, stub claude): the limit cuts a fix round, then an implement session; each run pauses and the next start resumes it
+    # e2e (CLI invoker, stub claude, a 1800 s time cap): the limit cuts a fix round, then an implement session; each run pauses and the next start resumes it
     for name in fix implement; do
         stage="$name"; mode=wrong; [ "$name" = implement ] && mode=done
         R="$T/repo-ul-$name"; new_repo "$R"
-        OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
+        OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" LOKI_E10_CAP_S=1800 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
         ev="$(ls "$R"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
         [ -f "$T/ul-$name.mark" ] && ok "usage limit ($name): the stub's $stage session hit the limit" || { bad "usage limit ($name): the $stage session never ran"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; continue; }
         grep -Eq '^Outcome:[[:space:]]+CANCELLED' <<< "$OUT" && ok "usage limit ($name): the run stops as a resumable stop (rc $RC), never FAILED or STALLED" || { bad "usage limit ($name): outcome is not CANCELLED (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
         has "usage limit ($name): the Reason line names the stage, the limit and its reset" "$OUT" "paused by a provider usage limit at stage $stage (You've hit your weekly limit · resets Nov 18 at 12pm (America/New_York))"
         has "usage limit ($name): the Reason line says the next start resumes it" "$OUT" "next loki start offers to resume it (settled stages are kept)"
+        has "usage limit ($name): the Reason line says why a capped run did not wait" "$OUT" "a time or cost limit is set for this run, so it did not wait for the reset"
         [ "$(grep -c 'hit your weekly limit' <<< "$OUT")" = 1 ] && ok "usage limit ($name): the provider's limit line is printed once" || bad "usage limit ($name): the limit line is printed $(grep -c 'hit your weekly limit' <<< "$OUT") times"
         ls "$R"/.loki/runs/*/receipt.json >/dev/null 2>&1 && bad "usage limit ($name): a receipt was sealed" || ok "usage limit ($name): no receipt was sealed"
         python3 -I - "$ev" "$stage" <<'PY' > "$T/ul-$name.check" 2>&1
@@ -387,7 +389,7 @@ PY
         has "usage limit ($name): commit and seal never ran" "$(cat "$T/ul-$name.check")" "tail="$'\n'
         has "usage limit ($name): run.completed is a resumable pause" "$(cat "$T/ul-$name.check")" "paused=usage_limit:True"
         [ "$(git -C "$R" branch --show-current)" = feature ] && ok "usage limit ($name): checkout is back on its start branch" || bad "usage limit ($name): checkout is on '$(git -C "$R" branch --show-current)'"
-        OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
+        OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" LOKI_E10_CAP_S=1800 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
         has "usage limit ($name): the next loki start of the same task resumes the paused run" "$OUT" "resumed run $(basename "$(dirname "$ev")"): VERIFIED"
         python3 -I - "$ev" "$stage" <<'PY' > "$T/ul-$name.resume" 2>&1
 import json, sys
@@ -507,7 +509,8 @@ rm -f "$M/.loki/CONTINUITY.md" "$M/.loki/STATUS.txt" "$M/.loki/autonomy-state.js
 git -C "$M" checkout -q -b loki/e10-20261101T000000Z-dead # a cancelled run's branch, no commits of its own
 BEFORE="$(git -C "$M" status --porcelain)"
 cp -R "$M" "$T/mono2" # the same start, for the run whose fix round moves the Wall
-OUT="$(cd "$M" && PATH="$FIX/vitest-bin:$PATH" FAKE_VITEST_LOG="$T/vitest.log" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts \
+# LOKI_E10_ONE_ROAD=0 on every E2E_STUB_MODE=stack run in this suite: stack leg: tests the stack's checks, the stub writes no proof for this language (frontend and packages TypeScript files, not calc.ts)
+OUT="$(cd "$M" && LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" FAKE_VITEST_LOG="$T/vitest.log" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts \
     E2E_STUB_SNIPPET='export function useSearch(q: string): string { return api.get(`/search?q=${q}`); }' E2E_STUB_WALL=vitestred LOKI_E10_WALL=1 E2E_STUB_PROJECT="$PROJ" \
     LOKI_E10_PLAN=1 LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "add a useSearch(q) hook that calls GET /search through the api client" --no-pr </dev/null 2>&1)"; RC=$?
 EV="$(ls "$M"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
@@ -894,7 +897,7 @@ console.log(out.join(" | "));
 # The same monorepo, but the fix round moves the Wall (E2E_STUB_FIX=rank makes C2 pass, C3 still fails): that round made progress on the Wall, so
 # the next round runs; round 2 changes nothing on the Wall, and only then is the work delivered PARTIAL.
 M2="$T/mono2"
-OUT2="$(cd "$M2" && PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts E2E_STUB_FIX=rank \
+OUT2="$(cd "$M2" && LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts E2E_STUB_FIX=rank \
     E2E_STUB_SNIPPET='export function useSearch(q: string): string { return api.get(`/search?q=${q}`); }' E2E_STUB_WALL=vitestred LOKI_E10_WALL=1 E2E_STUB_PROJECT="$PROJ" \
     LOKI_E10_PLAN=1 LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "add a useSearch(q) hook that calls GET /search through the api client" --no-pr </dev/null 2>&1)"; RC2=$?
 EV2="$(ls "$M2"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
@@ -927,7 +930,7 @@ for leg in same same0 conflict changed unnamed; do cp -R "$M3" "$T/mono3-$leg"; 
 m3() { # m3 <leg> <task> <snippet> [VAR=value...]: one run, then one summary line per fact
     local leg="$1" task="$2" snip="$3"; shift 3
     local d="$T/mono3-$leg"
-    M3OUT="$(cd "$d" && env PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/lib/api.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_PROJECT="$PROJ" \
+    M3OUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/lib/api.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_PROJECT="$PROJ" \
         LOKI_E10_NO_FETCH=1 "$@" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr </dev/null 2>&1)"; M3RC=$?
     local ev; ev="$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
     M3S="$( [ -n "$ev" ] && python3 -I - "$ev" <<'PY'
@@ -1594,15 +1597,15 @@ Y6="same 1:false | noise 1:true | value 1,1 | shape 1 | names-file 1 | names-sym
 F18="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
 const bg = await import(process.env.ROOT + "/loki-ts/src/util/base_guard.ts"), { MANIFESTS } = await import(process.env.ROOT + "/loki-ts/src/contrib/wall_snapshot.ts");
 const { readFileSync } = await import("node:fs"), fx = JSON.parse(readFileSync(process.env.ROOT + "/tests/min/fixtures/replay/firelater18-fix-conflict.json", "utf8"));
-const ch = fx.verify.changed_files, man = (f) => MANIFESTS.test(f), blk = (c, cwd, env = {}) => bg.manifestBlocksBaseLink(c, cwd, man, env);
+const ch = fx.verify.changed_files, man = (f) => MANIFESTS.test(f), blk = (c, cwd) => bg.manifestBlocksBaseLink(c, cwd, man);
 const r = [];
-r.push("link " + [blk(ch, "frontend"), blk(ch, "backend"), blk(ch, "."), blk([...ch, "frontend/package-lock.json"], "frontend"), blk(["package.json"], "frontend"), blk(["packages/a/package.json"], "packages"), blk(["frontend/package.json"], "frontend/src"), blk(ch, "frontend", { LOKI_E10_BASE_LINK_SCOPE: "0" }), blk(["frontend/src/x.ts"], ".")].join(","));
+r.push("link " + [blk(ch, "frontend"), blk(ch, "backend"), blk(ch, "."), blk([...ch, "frontend/package-lock.json"], "frontend"), blk(["package.json"], "frontend"), blk(["packages/a/package.json"], "packages"), blk(["frontend/package.json"], "frontend/src"), blk(["frontend/src/x.ts"], ".")].join(","));
 const vsrc = readFileSync(process.env.ROOT + "/loki-ts/src/engine10/stages/verify.ts", "utf8");
 r.push("wiring " + [(vsrc.match(/manifestBlocksBaseLink\(changed, relative\(/g) ?? []).length, vsrc.includes("base_compared: [...new Set(preRed.compared)]"), vsrc.includes("changed.some((f) => MANIFESTS.test(f)) ? null")].join(","));
 console.log(r.join(" | "));
 ' 2>&1)"
-YF18="link false,true,true,true,true,true,true,true,false | wiring 2,true,false"
-[ "$F18" = "$YF18" ] && ok "FL18 replay: on the stored #18 changed files a backend manifest no longer blocks the frontend's base run; root, own-package, lockfile, nested and workspace manifests still do; =0 restores the global gate; verify records base_compared" \
+YF18="link false,true,true,true,true,true,true,false | wiring 2,true,false"
+[ "$F18" = "$YF18" ] && ok "FL18 replay: on the stored #18 changed files a backend manifest no longer blocks the frontend's base run; root, own-package, lockfile, nested and workspace manifests still do; verify records base_compared" \
     || bad "FL18 replay gave: $F18 (want: $YF18)"
 
 # FireLater#24 on 2026-11-17, synthetic and modeled on its verify record: untouched page tests (a bare title and a full id per failure) whose every failing
@@ -1733,7 +1736,7 @@ console.log(removeOwnWallFiles(w, "e10-x").join(","), ["a", "b", "tracked"].map(
 unit_carry() {
 # ---- CARRY-FAILURES (#761) unit: what a quick or stopped verify carries from the verify before it (e10ext/select.ts carriedChecks) ---------------------------
 # A check rerun to a pass is cleared; one rerun to a fail is this verify's own; a fail or not_run not rerun is carried with its ids, base-red status and
-# exogenous attribution; a not_run already present now is not doubled; the mark survives a second carry; LOKI_E10_CARRY_FAILURES=0 carries nothing.
+# exogenous attribution; a not_run already present now is not doubled; the mark survives a second carry; with no earlier verify nothing is carried.
 CU="$(cd "$ROOT/loki-ts" && bun -e '
 import { carriedChecks, CARRIED_FROM_COMPLETE } from "./src/e10ext/select.ts";
 const ck = (name, result, extra = {}) => ({ name, cmd: "x", result, duration_s: 1, ...extra });
@@ -1743,9 +1746,9 @@ const now = [ck("vitest:a.test.ts", "pass"), ck("vitest:b.test.ts", "fail"), ck(
 const r = carriedChecks(prev, now), names = r.checks.map((c) => c.name).join(",");
 const again = carriedChecks({ verify_scope: "quick", checks: r.checks }, []);
 console.log([names, r.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), r.checks.find((c) => c.name === "full suite: web").ids.join("/"), r.preRed.join(","), r.preRedIds.join(","), Object.keys(r.exo).join(","), r.indep.join(","),
-  again.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), carriedChecks(prev, now, { LOKI_E10_CARRY_FAILURES: "0" }).checks.length, carriedChecks(undefined, now).checks.length].join("|"));' 2>&1)"
-[ "$CU" = "full suite: web,vitest:old.test.ts,full suite: api|true|s1|vitest:old.test.ts|o1|full suite: web|full suite: web|true|0|0" ] \
-    && ok "carry unit: a check the quick verify reran to a pass is cleared, one it reran to a fail is its own, every other fail or not_run of the earlier verify is carried with its ids, base-red status and attribution, marked carried from the complete verify (kept on a second carry); =0 carries nothing" \
+  again.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), carriedChecks(undefined, now).checks.length].join("|"));' 2>&1)"
+[ "$CU" = "full suite: web,vitest:old.test.ts,full suite: api|true|s1|vitest:old.test.ts|o1|full suite: web|full suite: web|true|0" ] \
+    && ok "carry unit: a check the quick verify reran to a pass is cleared, one it reran to a fail is its own, every other fail or not_run of the earlier verify is carried with its ids, base-red status and attribution, marked carried from the complete verify (kept on a second carry); with no earlier verify nothing is carried" \
     || bad "carry unit gave: $CU"
 }
 unit_envchg() {
@@ -1789,7 +1792,7 @@ ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-fil
 #   changed: the change makes p1 throw a TypeError (same id): p1 is never excused and the run is not delivered.
 #   p8new:   p8 passes on base and the change breaks it with a new error; only the full suite runs it, and base-red p1 (excused after one round) stays red.
 #   delpkg0: delpkg with LOKI_E10_COLLATERAL_RERUN=0, so the base-red pages draw a fix round and the quick re-verify after it excuses them; the suite failure the
-#            complete verify saw (a deleted package) stays in force (#761: it used to vanish, PARTIAL). delpkg0off: the same with LOKI_E10_CARRY_FAILURES=0 (old result).
+#            complete verify saw (a deleted package) stays in force (#761: it used to vanish, PARTIAL).
 #   fixdel:  every default; the change breaks api.get and deletes a package; the fix round repairs api.get; the suite failure stands (verify 2 is complete).
 #   fixstuck: as fixdel, but the fix rounds change nothing: the same reds twice, so the full suite reruns (settle), not only carried.
 #   fixdel0: the same as fixdel with LOKI_E10_COLLATERAL_RERUN=0: base-red p1 keeps verify 2 quick; it reruns api.test and p2 to p4 to a pass (cleared) and carries the suite.
@@ -1826,7 +1829,7 @@ rv_fixture() { # rv_fixture <dir> <0: p1 and p2 red | 1: only p8 red | 2: only p
 }
 rv_run() { # rv_run <dir> <replace text or ""> <snippet> [target task]
     local d="$1" rep="$2" snip="$3" tgt="${4:-frontend/src/lib/api.ts}" task="${5:-$NAMED}" ev
-    RVOUT="$(cd "$d" && env E2E_STUB_MODE=stack E2E_STUB_TARGET="$tgt" E2E_STUB_SNIPPET="$snip" ${rep:+E2E_STUB_REPLACE="$rep"} E2E_STUB_PROJECT="$PROJ" E2E_STUB_RM="${RVRM:-}" \
+    RVOUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 E2E_STUB_MODE=stack E2E_STUB_TARGET="$tgt" E2E_STUB_SNIPPET="$snip" ${rep:+E2E_STUB_REPLACE="$rep"} E2E_STUB_PROJECT="$PROJ" E2E_STUB_RM="${RVRM:-}" \
         LOKI_RISK_TIER=medium LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr </dev/null 2>&1)"; RVRC=$?
     ev="$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
     RVS="$( [ -n "$ev" ] && python3 -I - "$ev" <<'PY'
@@ -1951,13 +1954,6 @@ unit_rv() { # unit_rv <version> <case>
         && ok "real vitest $ver fixdel: every setting at its default, a fix round repairs the test the change broke while a deleted package still fails the suite; the suite failure stands, not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver fixdel: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
-    delpkg0off)
-    rv_fixture "$T/rv-$ver-delpkg0off" 0 "$RVROOT/$ver" dep; LOKI_E10_CARRY_FAILURES=0 LOKI_E10_COLLATERAL_RERUN=0 RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg0off" "" 'export const del = (p: string): string => `DELETE ${p}`;'
-    printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg0off: /"
-    grep -qx 'fix_rounds 1' <<< "$RVS" && grep -qx 'verdict PARTIAL' <<< "$RVS" && grep -qx 'suite_last absent' <<< "$RVS" \
-        && ok "real vitest $ver delpkg0off: LOKI_E10_CARRY_FAILURES=0 restores the old result for comparison: the quick re-verify drops the suite failure and the run is PARTIAL" \
-        || { bad "real vitest $ver delpkg0off: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
-    ;;
     delpkg0)
     rv_fixture "$T/rv-$ver-delpkg0" 0 "$RVROOT/$ver" dep; LOKI_E10_COLLATERAL_RERUN=0 RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg0" "" 'export const del = (p: string): string => `DELETE ${p}`;'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg0: /"
@@ -2034,7 +2030,7 @@ SCOPE_THROW='(a: number, b: number, c = 0): number => { if (a === b) throw new T
 SCOPE_SHIFT='(a: number, b: number, c = 0): number => (a === b ? 5 : a + b + c);' # only legacy's base-red test calls add(1, 1): its assertion now receives "5" where base received "2", and no failure line names core.ts
 scope_run() { # scope_run <dir> <the new text of add> [env assignments...]
     local d="$1" snip="$2" ev; shift 2
-    SCOUT="$(cd "$d" && env E2E_STUB_MODE=stack E2E_STUB_TARGET=packages/core/src/core.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_REPLACE="$SCOPE_OLD" \
+    SCOUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 E2E_STUB_MODE=stack E2E_STUB_TARGET=packages/core/src/core.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_REPLACE="$SCOPE_OLD" \
         LOKI_RISK_TIER=medium LOKI_E10_NO_FETCH=1 "$@" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$SCOPE_TASK" --no-pr </dev/null 2>&1)"; SCRC=$?
     ev="$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
     SCS="$( [ -n "$ev" ] && python3 -I - "$ev" <<'PY'
@@ -2436,7 +2432,7 @@ unit_start monorepo unit_monorepo
 unit_start scope unit_scope
 unit_start envchg unit_envchg
 unit_start carry unit_carry
-for c in same one backend changed p8 p8new pathnorm unhandled delpkg delpkg0 delpkg0off fixdel fixdel0 fixstuck; do
+for c in same one backend changed p8 p8new pathnorm unhandled delpkg delpkg0 fixdel fixdel0 fixstuck; do
     for ver in $RV_LIST; do unit_start "rv-$ver-$c" unit_rv "$ver" "$c"; done
 done
 unit_start failed unit_failed_and_cancelled
@@ -2450,8 +2446,10 @@ help_bad="$(cat "$T"/help-bad.* 2>/dev/null)"
 [ -z "$help_bad" ] && ok "all $count commands with --help (separate and as one argument) started no run" || bad "--help started a run or moved the checkout:$help_bad"
 # --- RW-03 CLOSURE ROUNDS: what a round works on, when it stops, when it is kept, what the receipt records -------------------------------------
 # Planted defects: closurePlan works a class c hold (1st field 3) or does not report it (2nd field ba|null); closureMoved accepts the same count (3rd field has true first); closureStop ignores
-# the dollar bound (4th field null); CLOSURE_ROUNDS_BUILT false (5th); machine.ts runs the rounds without --verified (6th false); fix.ts keeps the
-# exhausted-rounds skip for a closure session (7th false); the undo uses a reset (8th false).
+# the dollar bound (4th field null); CLOSURE_ROUNDS_BUILT false (5th); machine.ts runs the rounds with neither --verified nor the judge (6th false); fix.ts keeps the
+# exhausted-rounds skip for a closure session or applies the fix-round count with no budgets set (7th false); the undo loses its soft reset or revert fallback, or a
+# flat closure round ends closure at once again with no budgets set (8th false). L1 2026-12-11: fields 6, 7 and 8 read substrings that no longer existed at
+# 2fbde8bd9 (three of them grep to 0 there); they now read the code as it is.
 CR="$(cd "$ROOT/loki-ts" && bun -e '
 import * as c from "./src/engine10/closure.ts";
 import { buildClosureBrief } from "./src/engine10/stages/fix.ts";
@@ -2465,11 +2463,11 @@ const brief = buildClosureBrief("add x", [{ kind: "no fail-then-pass test", why:
 console.log([items.length, `${items.map((i) => i.class).join("")}|${plan.blocked}|${free.items.length}${free.blocked}`, [c.closureMoved(2, 2, "PARTIAL"), c.closureMoved(2, 1, "PARTIAL"), c.closureMoved(2, 0, "VERIFIED"), c.closureMoved(2, 0, "FAILED")].join("/"),
   `${c.closureStop(inf, { rounds: 99, elapsedS: 9e9, usd: 9e9, tokens: 9e9 })}|${c.closureStop({ ...inf, usd: 5 }, { rounds: 0, elapsedS: 0, usd: 5, tokens: 0 })}|${c.closureStop({ ...inf, usd: 5 }, { rounds: 0, elapsedS: 0, usd: null, tokens: 0 })}|${c.closureStop({ ...inf, rounds: 2 }, { rounds: 2, elapsedS: 0, usd: 0, tokens: 0 })}`,
   c.CLOSURE_ROUNDS_BUILT && c.verifiedReceiptBlock({ LOKI_VERIFIED: "1" }).verified_mode.rounds.length === 1 && c.verifiedReceiptBlock({}).verified_mode === undefined,
-  m.includes("if (todo[0] === \"seal\" && CLOSURE_ROUNDS_BUILT && verifiedOn() && !jumped && !capHit && !fatal && stopped === null") && m.includes("if (\"failed\" in ev || ev.verdict !== \"PARTIAL\") return;"),
-  f.includes("if (!replan && !closure && priorRound >= MAX_FIX_ROUNDS") && f.includes("round >= 2 && !closure && !signal.aborted") && m.includes("if (plan.blocked !== null)") && brief.includes("1. no fail-then-pass test\n   w1") && brief.trimEnd().endsWith(FINISH_LINE.trimEnd()),
-  m.includes("\"revert\", \"--no-edit\", head1]") && !m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (!moved || !read) return;")).includes("\"reset\"")].join(","));' 2>&1)"
+  m.includes("if (todo[0] === \"seal\" && CLOSURE_ROUNDS_BUILT && (verifiedOn() || !judgeOff()) && !jumped && !capHit && !fatal") && m.includes("if (\"failed\" in ev) { sealKept = null; return false; }"),
+  f.includes("if (defaultBudgetsOn() && !replan && !closure && priorRound >= MAX_FIX_ROUNDS") && f.includes("round >= 2 && !closure && !signal.aborted") && m.includes("if (legacy.blocked !== null)") && brief.includes("1. no fail-then-pass test\n   w1") && brief.trimEnd().endsWith(FINISH_LINE.trimEnd()),
+  ((c) => c.includes("\"revert\", \"--no-edit\", head1]") && c.includes("[\"reset\", \"-q\", \"--soft\", head0]") && c.includes("const flatGoOn = unbounded && !moved && read !== null && !untouched && !commitFail && measured && cleanUndo && flatRounds < noProgressRounds();") && c.includes("if (!moved || !read) break;"))(m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (judged.size)")))].join(","));' 2>&1)"
 [ "$CR" = '2,ba|open choice the issue does not decide|1null,false/true/true/false,null|dollar limit ($5.00)|null|round limit (2),true,true,true,true' ] \
-    && ok "closure rounds: a round works on class a and b holds only, once each, and not at all while a hold only a person can close is open; a reviewer note is not a hold; it is kept only when the label reaches VERIFIED or fewer holds stay open; bounds stop it only when set, dollars only when priced; the receipt records the rounds; nothing runs without --verified; a closure session is not cut by the fix-round limit; the undo is a revert" \
+    && ok "closure rounds: a round works on class a and b holds only, once each, and not at all while a hold only a person can close is open; a reviewer note is not a hold; it is kept only when the label reaches VERIFIED or fewer holds stay open; bounds stop it only when set, dollars only when priced; the receipt records the rounds; nothing runs with neither --verified nor the judge; a closure session is not cut by the fix-round limit, which applies only with budgets on; the undo is a soft reset with a revert fallback, and with no budgets a flat round that was undone cleanly is followed by another up to noProgressRounds()" \
     || bad "closure rounds gave: $CR"
 # RM1 begin
 # RETRY-WATCHDOG: a claude session on a 2.1.336 or newer binary waits out a short 429/529 or usage limit inside the session. The five values are set only for claude, only on a
@@ -2539,12 +2537,11 @@ has "retry watchdog: a later different error marker is that failure, not a limit
 # raw description (drop the redactSecrets call; the parser cell fails).
 RM5P="$(cd "$ROOT/loki-ts" && RD="$T/rm5p" bun -e '
 import { consumeSdkStream, readRunning, runningNow } from "./src/runner/sdk_stream_parser.ts";
-import { mkdirSync, existsSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { formatHeartbeatLine } from "./src/engine10/output.ts";
 const out: string[] = [];
-const run = async (name: string, msgs: (look: () => unknown) => AsyncGenerator<Record<string, unknown>>, env: string | undefined) => {
+const run = async (name: string, msgs: (look: () => unknown) => AsyncGenerator<Record<string, unknown>>) => {
   const cwd = `${process.env.RD}-${name}`; mkdirSync(cwd, { recursive: true });
-  if (env === undefined) delete process.env["LOKI_E10_RUNNING_LINE"]; else process.env["LOKI_E10_RUNNING_LINE"] = env;
   const look = () => { const st = readRunning(cwd, "i1"); const r = runningNow(st, Date.now()); return r ? `${r.tool}/${r.elapsed_s >= 30 && r.elapsed_s <= 32}/${r.what ?? "-"}` : "none"; };
   let bytes = 0;
   await consumeSdkStream(msgs(look) as never, { cwd, iteration: "i1", hookEventsEnabled: false, write: (x) => { bytes += x.length; } });
@@ -2562,13 +2559,11 @@ const a = await run("a", async function* (look) {
   yield { type: "tool_progress", tool_use_id: "t3", tool_name: "Bash", elapsed_time_seconds: 60 }; seen.push(look() as string);
   yield { type: "tool_progress", tool_use_id: "t4", tool_name: "Task", elapsed_time_seconds: 150 };
   yield { type: "result", subtype: "success", is_error: false, result: "ok" };
-}, undefined);
+});
 const cm = readRunning(a.cwd, "i1")!.commands;
 out.push(seen.join(" "), `${a.bytes}`, JSON.stringify(cm.map((c) => [c.tool, c.seconds, (c.what ?? "-").length <= 80, (c.what ?? "").includes(secret)])), (cm[1]?.what ?? "-").slice(0, 28));
-const b = await run("b", async function* () { yield { type: "result", subtype: "success", is_error: false, result: "ok" }; }, undefined);
+const b = await run("b", async function* () { yield { type: "result", subtype: "success", is_error: false, result: "ok" }; });
 out.push(`${readRunning(b.cwd, "i1")}`);
-const c = await run("c", async function* () { yield { type: "tool_progress", tool_use_id: "t1", tool_name: "Bash", elapsed_time_seconds: 30 }; yield { type: "result", subtype: "success", is_error: false, result: "ok" }; }, "0");
-out.push(`${existsSync(`${c.cwd}/.loki/sessions/e10-running-i1.json`)}`);
 const h = (running: { tool: string; elapsed_s: number; what?: string } | null) => formatHeartbeatLine({ clockS: 65, stage: "implement", waitingOn: "claude session", elapsedS: 60, etaS: null, diff: { files: 3, insertions: 41, deletions: 2 }, running });
 out.push(h(null), h({ tool: "Bash", elapsed_s: 95, what: "npm test" }), h({ tool: "Task", elapsed_s: 95 }));
 console.log(out.join("|"));' 2>&1)"
@@ -2585,7 +2580,7 @@ const one = async (name: string, script: string, env: Record<string, string | un
   const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d });
   return { ev, res };
 };
-const base = { LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_RUNNING_LINE: undefined };
+const base = { LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2" };
 const hb = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type === "heartbeat").map((e) => e.data);
 const stall = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type === "session.stalled").map((e) => Math.floor(Number(e.data["idle_s"])));
 const out: string[] = [];
@@ -2595,8 +2590,6 @@ out.push(`quiet:${hb(q).every((d) => !("running" in d))}:${strip(hb(q)[0]!)}`);
 out.push(`frames:${hb(f).some((d) => (d["running"] as { tool?: string; what?: string } | undefined)?.tool === "Bash" && (d["running"] as { what?: string }).what === "npm test")}`);
 out.push(`stall:${q.res.killed}/${f.res.killed}:${stall(q).join(",")}/${stall(f).join(",")}:${q.res.durationS < 3.5}/${f.res.durationS < 3.5}`);
 out.push(`cmds:${JSON.stringify(f.ev.filter((e) => e.type === "session.commands").map((e) => e.data["commands"]))}:${q.ev.some((e) => e.type === "session.commands")}`);
-const off = await one("o", frames + "; sleep 5", { ...base, LOKI_E10_RUNNING_LINE: "0" });
-out.push(`off:${hb(off).every((d) => !("running" in d))}:${off.ev.some((e) => e.type === "session.commands")}:${off.res.killed}`);
 console.log(out.join("|"));' 2>&1)"
 IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5A[0]}" = "Bash/true/npm test with [REDACTED:ANTHROPIC_KEY] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx none Bash/false/-" ] \
@@ -2605,14 +2598,13 @@ IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5A[1]}" = 0 ] && ok "RM5: tool_progress and task frames write nothing to the session's output, so the byte counter the watchdog reads is unchanged" || bad "RM5: the parser wrote ${RM5A[1]:-?} bytes for frames"
 [ "${RM5A[2]}" = '[["Task",150,true,false],["Bash",95,true,false],["Bash",60,true,false],["Bash",4,true,false]]' ] && [ "${RM5A[3]}" = "npm test with [REDACTED:ANTH" ] \
     && ok "RM5: the longest commands keep their seconds (duration_ms from usage or the frame, the longest wins), longest first, no secret in them" || bad "RM5 commands gave: ${RM5A[2]} ${RM5A[3]}"
-[ "${RM5A[4]}|${RM5A[5]}" = "null|false" ] && ok "RM5: no frame writes no file, and LOKI_E10_RUNNING_LINE=0 writes none either" || bad "RM5 absent/knob gave: ${RM5A[4]}|${RM5A[5]}"
-[ "${RM5A[6]}" = "[01:05] implement   waiting on claude session  1m00s  (3 files, +41 -2)" ] && [ "${RM5A[7]}" = "[01:05] implement   waiting on a command: npm test, 95 s  1m00s  (3 files, +41 -2)" ] && [ "${RM5A[8]}" = "[01:05] implement   waiting on the Task tool, 95 s  1m00s  (3 files, +41 -2)" ] \
-    && ok "RM5: the heartbeat line says what it waits on in plain words, and is the old line byte for byte when nothing runs" || bad "RM5 lines gave: ${RM5A[6]} / ${RM5A[7]} / ${RM5A[8]}"
+[ "${RM5A[4]}" = "null" ] && ok "RM5: no frame writes no file" || bad "RM5 absent gave: ${RM5A[4]}"
+[ "${RM5A[5]}" = "[01:05] implement   waiting on claude session  1m00s  (3 files, +41 -2)" ] && [ "${RM5A[6]}" = "[01:05] implement   waiting on a command: npm test, 95 s  1m00s  (3 files, +41 -2)" ] && [ "${RM5A[7]}" = "[01:05] implement   waiting on the Task tool, 95 s  1m00s  (3 files, +41 -2)" ] \
+    && ok "RM5: the heartbeat line says what it waits on in plain words, and is the old line byte for byte when nothing runs" || bad "RM5 lines gave: ${RM5A[5]} / ${RM5A[6]} / ${RM5A[7]}"
 [ "${RM5B[0]}" = 'quiet:true:{"waiting_on":"implement","diff":{"files":0,"insertions":0,"deletions":0},"progress":"progressing"}' ] && [ "${RM5B[1]}" = "frames:true" ] \
     && ok "RM5: a session with no frame emits today's heartbeat (no running key); one with a fresh frame emits running with tool and what" || bad "RM5 heartbeat gave: ${RM5B[0]} ${RM5B[1]}"
 [ "${RM5B[2]}" = "stall:true/true:1/1:true/true" ] && ok "RM5: the stall flag and the silence stop fire at the same second with and without frames (a running tool never counts as output)" || bad "RM5 stall gave: ${RM5B[2]}"
 [ "${RM5B[3]}" = 'cmds:[[{"tool":"Bash","seconds":120,"what":"npm test"}]]:false' ] && ok "RM5: the session records its longest commands once at its end, and none when it ran no command" || bad "RM5 commands event gave: ${RM5B[3]}"
-[ "${RM5B[4]}" = "off:true:false:true" ] && ok "RM5: LOKI_E10_RUNNING_LINE=0 gives today's heartbeats and no commands event, and the stop rules are unchanged" || bad "RM5 knob gave: ${RM5B[4]}"
 # BARE-SESSION C3: a bare session waiting on a Bash call whose tool_progress frames are fresh is alive, so a quiet long command is not ended as a stalled session;
 # a truly dead session still ends. Same harness as above, on a claude bare implement call (stage implement, the scratch, LOKI_E10_SESSION_MODE=bare). (a) fresh
 # frames for 5 s: not killed, no session.stalled; (b) no frame: killed at the same second as a full session; (c) one frame 80 s old, then silence: killed;
@@ -2626,7 +2618,7 @@ const frame = (ago: number) => `mkdir -p .loki/sessions; printf "{\\"running\\":
 const fresh = `for i in $(seq 1 50); do ${frame(0)}; sleep 0.1; done`;
 const one = async (name: string, script: string, mode: string | undefined) => {
   const d = `${process.env.RD}-${name}`; mkdirSync(join(d, ".loki"), { recursive: true }); execSync("git init -q", { cwd: d });
-  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_RUNNING_LINE: undefined, LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   const ev: { type: string; data: Record<string, unknown> }[] = [];
   const rn = createSessionRunner({ provider: "claude", lokiRoot: join(d, ".loki"), heartbeatMs: 200, emit: (type: string, _s: string | null, data: Record<string, unknown>) => ev.push({ type, data }), childCommand: ["bash", ["-c", script]] });
   const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d, sessionEnv: { LOKI_SCRATCH: d } });
@@ -2668,4 +2660,226 @@ console.log([turns.join(","), JSON.stringify(lines), meterOn({}), meterOn({ LOKI
     && ok "BARE-SESSION meter: one line per turn with the turn, the elapsed time and the context size, nothing before the first turn or twice in a turn, off with LOKI_SESSION_METER=0; a full session keeps the single trim entry, a bare one gets only the meter on Bash" \
     || bad "BARE-SESSION meter gave: $MTR"
 # RM5 end
+
+# RELEASE D1 and D3 (written 2026-12-10, not run: suites deferred to the final pass).
+# D1: a base worktree whose plain dependency link is refused (here a workspace member linked inside node_modules; on a large repo the 50,000-entry walk
+# bound) gets baseDepsView: the member re-pointed at the base tree, third-party packages at the checkout's, in a real node_modules directory. Plant: base_guard.ts baseDepsLinker returns false again on refusal (linked reads false).
+# D3: workspace-wide files alone are judged; a judgment names only known package dirs; "not every package" runs the owned and named packages and their
+# dependents. Plants: workspaceWideFiles drops the quoted-path guard (judgeable reads true); scopeJudgmentOf keeps unknown dirs (packages reads nope).
+D13="$(cd "$ROOT/loki-ts" && T="$T" bun --no-env-file --config=/dev/null -e '
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const fs = await import("node:fs"), { join } = await import("node:path"), bg = await import("./src/util/base_guard.ts"), ps = await import("./src/project_model/package_suite.ts");
+const T = fs.realpathSync(process.env.T), repo = join(T, "d1-repo"), base = join(T, "d1-base");
+for (const d of [join(repo, "packages/a"), join(repo, "node_modules/lodash"), join(base, "packages/a")]) fs.mkdirSync(d, { recursive: true });
+fs.symlinkSync(join(repo, "packages/a"), join(repo, "node_modules/a"));
+const ok = bg.baseDepsLinker(base, repo)(base), nm = join(base, "node_modules");
+const d1 = [ok, fs.realpathSync(join(nm, "a")) === join(base, "packages/a"), fs.realpathSync(join(nm, "lodash")) === join(repo, "node_modules/lodash")];
+const specs = [{ cwd: "packages/a" }, { cwd: "packages/b" }, { cwd: "packages/c" }, { cwd: "." }], roots = specs.map((s) => s.cwd), dep = (r) => (r === "packages/c" ? ["packages/b"] : []);
+const ww = ps.workspaceWideFiles(specs, ["package-lock.json", "packages/a/x.ts"], roots), q = ps.workspaceWideFiles(specs, ["\"we ird\""], roots).judgeable;
+const jd = ps.scopeJudgmentOf({ full: false, packages: ["packages/b/", "nope"], reason: "r" }, roots), narrow = ps.scopedSuites(specs, ["packages/a/x.ts", ...jd.packages.map((d) => `${d}/.loki-scope`)], dep, roots);
+console.log([d1.join(","), ww.files.join(","), q, jd.packages.join(","), narrow.run.map((s) => s.cwd).join(","), String(ps.scopeJudgmentOf({ full: "no" }, roots))].join("|"));' 2>&1)"
+[ "$D13" = "true,true,true|package-lock.json|false|packages/b|packages/a,packages/b,packages/c|null" ] \
+    && ok "D1 base dependencies through the view when the plain link is refused; D3 workspace-wide files judged, unknown dirs dropped, the narrowed scope keeps owned, named and dependent packages" || bad "D1/D3 gave: $D13"
+# RELEASE D3 scope reason (written, not run): every verify that runs package suites records why they were in scope, so a run that checked the whole
+# workspace says whether a workspace-wide file, an unreadable path or the dependency closure did it. Plant: scopeLine drops the dependents part (row 1 lacks it).
+D3S="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const ps = await import("./src/project_model/package_suite.ts"), all = [{ cwd: "packages/a" }, { cwd: "packages/b" }, { cwd: "packages/c" }, { cwd: "." }], roots = all.map((s) => s.cwd), dep = (r) => (r === "packages/c" ? ["packages/a"] : []);
+console.log([["packages/a/x.ts"], ["yarn.lock"]].map((ch) => ps.scopeLine(all, ps.scopedSuites(all, ch, dep, roots).run, ch, roots)).join("|"));' 2>&1)"
+[ "$D3S" = "n/a: verify scope: 2 of 4 package suites checked; owned: packages/a; dependents of those: 1 (packages/c)|n/a: verify scope: 4 of 4 package suites checked; every suite: workspace-wide file yarn.lock" ] && ok "D3 scope reason: the receipt says how many suites ran and why" || bad "D3 scope reason gave: $D3S"
+# RELEASE D3 dependents (written, not run): a package in scope only as a dependent of a touched one does not run its whole suite when its tests that reach
+# the change already ran per file or the judge reads the change as not reaching it; an owned package always runs in full; each skip says why; the surface
+# evidence keeps declarations, exports and the hunk headers that name a changed body's function. Plants: applyDependentPlan applies the plan to every suite
+# (core reads skipped); splitDependents counts an owned package as a dependent (owned reads []); deep.ts dependentSurface drops the hunk
+# headers (the surface row reads 2).
+D3D="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const ps = await import("./src/project_model/package_suite.ts"), dp = await import("./src/engine10/stages/deep.ts"), j = JSON.stringify;
+const run = [{ cwd: "packages/core", name: "core", cmd: "c" }, { cwd: "packages/web/", name: "web", cmd: "w" }, { cwd: "packages/cli", name: "cli", cmd: "l" }];
+const sp = ps.splitDependents(run, ["packages/core/a.ts"], run.map((s) => s.cwd), (r) => (r === "packages/web" ? ["packages/core"] : []));
+const plan = new Map([["packages/web", { action: "skip", why: "ran per file" }], ["packages/core", { action: "skip", why: "x" }], ["packages/cli", { action: "full", why: "f" }]]);
+const r = ps.applyDependentPlan(run, sp.dependents, plan), surf = dp.dependentSurface(["+++ b/a.ts", "@@ -1 +1 @@ export function area(r) {", "-  return r;", "+export const U = 1;"]);
+console.log([j(sp.owned), sp.dependents.map((d) => d.cwd + ":" + d.edge.join("+")).join(","), r.run.map((s) => s.name).join(","), j(r.skipped), surf.length].join("|"));' 2>&1)"
+[ "$D3D" = '["packages/core"]|packages/web:packages/core,packages/cli:|core,cli|[{"name":"web","cmd":"w","why":"ran per file"}]|3' ] \
+    && ok "D3 dependents: owned runs in full, a dependent marked skip leaves the run with its reason, full or no entry stays; the surface keeps exports and hunk headers" || bad "D3 dependents gave: $D3D"
+
+# ---- L1 USAGE-WAIT (2026-12-11): an uncapped run waits out a provider usage limit and goes on by itself ------------------------------------------
+# Unit, fake clock (its sleep advances its now): rerunOnQuota with a UsageWait sleeps to a reset that parses to a future time plus 60 s, in 5 s steps with
+# a heartbeat every beatMs, then calls usage.rerun once; an unparsed reset (the CLI's "Nov 18 at 12pm (America/New_York)") polls 30 s then 60 s; a reset
+# that has passed while the limit holds ends the wait after pastResetLimit reruns with the limit result (the caller's resumable pause); a cancel ends it
+# at the first step; credit exhaustion keeps its deadline (a UsageWait never makes quota_exhausted wait without bound); usageResetAtMs reads the ISO
+# reset of the rate_limit_event marker even when the wording marker is quoted first. Plants: drop the "+ USAGE_RESET_SLACK_MS" (wait reads 7200);
+# make usageResetAtMs return any parse (past reads a number); drop the pastReset return (the passed leg never ends: the timeout fails it);
+# drop the cancelled check (cancel reads reruns=1); count backoff waits toward pastReset (cli reads limit).
+UW="$(cd "$ROOT/loki-ts" && ${TO[@]+"${TO[@]}"} bun --no-env-file --config=/dev/null -e '
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const rc = await import("./src/runner/retry_class.ts"), NOW = Date.parse("2026-12-11T10:00:00.000Z"), H = 3600000;
+const clockAt = () => { let t = NOW; return { now: () => t, sleep: async (ms) => { t += ms; } }; };
+const iso = (ms) => new Date(ms).toISOString(), lim = (ms) => ({ exit: 1, killed: false, stderrTail: "[sdk-loop error: usage limit: usage limit reached, resets " + iso(ms) + "]" });
+const ok = { exit: 0, killed: false, stderrTail: "" }, cliLine = "You" + String.fromCharCode(39) + "ve hit your weekly limit " + String.fromCharCode(183) + " resets Nov 18 at 12pm (America/New_York)", cli = { exit: 1, stderrTail: cliLine };
+const kind = (r) => rc.sessionKind(r);
+const go = async (first, seq, extra = {}) => { const c = clockAt(), ev = []; let n = 0; const r = await rc.rerunOnQuota(async () => first, kind, c, undefined, NOW + 1800000, undefined, { limitOf: (x) => rc.usageLimitOf(x), resetAtMs: (x, now) => rc.usageResetAtMs(x, now), onWait: (w) => ev.push(w), rerun: async () => seq[Math.min(n++, seq.length - 1)], beatMs: 300000, pastResetLimit: 2, ...extra }); return { kind: kind(r) ?? "ok", reruns: n, waitedS: (c.now() - NOW) / 1000, starts: ev.filter((w) => !w.beat).length, beats: ev.filter((w) => w.beat).length, first: ev[0] }; };
+const a = await go(lim(NOW + 2 * H), [ok]);
+console.log("parsed=" + [a.kind, a.reruns, a.waitedS, a.starts, a.beats, a.first.resetAtMs === NOW + 2 * H].join(","));
+const b = await go(cli, [cli, ok]);
+console.log("cli=" + [b.kind, b.reruns, b.waitedS, b.starts, b.first.resetAtMs].map(String).join(","));
+const p = await go(lim(NOW + H), [lim(NOW + H)]);
+console.log("passed=" + [p.kind, p.reruns, p.waitedS].join(","));
+const x = await go(lim(NOW + H), [ok], { cancelled: () => true });
+console.log("cancel=" + [x.kind, x.reruns, x.waitedS].join(","));
+const q = { exit: 1, stderrTail: "[sdk-loop error: credit balance is too low]" }; let qn = 0; const qc = clockAt();
+const qr = await rc.rerunOnQuota(async () => { qn++; return q; }, kind, qc, undefined, NOW + 1800000, undefined, { limitOf: (y) => rc.usageLimitOf(y), resetAtMs: (y, now) => rc.usageResetAtMs(y, now), onWait: () => {}, rerun: async () => ok, beatMs: 300000, pastResetLimit: 2 });
+console.log("quota=" + [kind(qr), (qc.now() - NOW) / 1000 <= 1800, qn > 1].join(","));
+const both = { exit: 1, stderrTail: "[sdk-loop error: usage limit: " + cliLine + "]\n[sdk-loop error: usage limit: usage limit reached, resets " + iso(NOW + H) + "]" };
+console.log("reset=" + [rc.usageResetAtMs(both, NOW) === NOW + H, rc.usageResetAtMs(lim(NOW - H), NOW), rc.usageResetAtMs(cli, NOW), rc.usageResetAtMs(ok, NOW)].map(String).join(","));
+' 2>&1)"
+has "usage wait: a parsed future reset is waited to plus 60 s, in heartbeats at most every 5 min, then the call goes on once" "$UW" "parsed=ok,1,7260,1,24,true"
+has "usage wait: an unparsed reset (CLI wording) polls 30 s then 60 s and never counts toward giving up" "$UW" "cli=ok,2,90,2,null"
+has "usage wait: a reset that has passed while the limit holds ends after noProgressRounds reruns with the limit (the resumable pause)" "$UW" "passed=usage_limit,2,"
+has "usage wait: a cancel ends the wait at the first step, no rerun" "$UW" "cancel=usage_limit,0,5"
+has "usage wait: credit exhaustion keeps its deadline (never waits without bound)" "$UW" "quota=quota_exhausted,true,true"
+has "usage wait: the ISO reset of the rate_limit_event marker is read past the wording marker; a past, unparsed or absent reset is null" "$UW" "reset=true,null,null,null"
+
+# e2e (CLI invoker, stub claude, no cap): the stub's implement session hits the weekly limit once; the run waits (the reset does not parse: 30 s backoff),
+# records session.waiting, starts the implement session again with the note that work is already in the tree, and ends VERIFIED in the same run, its
+# Reason line saying it waited and went on by itself. Plant: pass no UsageWait in machine.ts (the run pauses CANCELLED again).
+UWR="$T/repo-uw"; new_repo "$UWR"
+UWOUT="$(cd "$UWR" && E2E_STUB_MODE=done E2E_STUB_LIMIT=implement E2E_STUB_LIMIT_MARK="$T/uw.mark" E2E_STUB_PROMPT_LOG="$T/uw.prompt" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"
+UWEV="$(ls "$UWR"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
+grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$UWOUT" && ok "usage wait (e2e): an uncapped run hit by a usage limit in implement ends VERIFIED in the same start" || { bad "usage wait (e2e): outcome is not VERIFIED"; printf '%s\n' "$UWOUT" | tail -12 | sed 's/^/    | /'; }
+has "usage wait (e2e): the Reason line says the run waited for the usage limit and went on by itself" "$UWOUT" "for a provider usage limit to reset, then went on by itself"
+has "usage wait (e2e): stderr says at the start of the wait that the run goes on by itself" "$UWOUT" "the run goes on by itself"
+[ "$(ls "$UWR"/.loki/runs | wc -l | tr -d ' ')" = 1 ] && ok "usage wait (e2e): one run, no second start needed" || bad "usage wait (e2e): $(ls "$UWR"/.loki/runs | wc -l | tr -d ' ') run dirs"
+if [ -f "$UWEV" ]; then
+    UWC="$(python3 -I - "$UWEV" <<'PY'
+import json, sys
+ev = [json.loads(l) for l in open(sys.argv[1])]
+w = [e for e in ev if e["type"] == "session.waiting"]
+print("waiting=" + ",".join("%s:%s:%s" % (e["stage"], e["data"].get("reason"), e["data"].get("heartbeat")) for e in w))
+done = [e for e in ev if e["type"] == "run.completed"]
+print("paused=" + str(done[-1]["data"].get("paused") if done else "none"))
+PY
+)"
+    has "usage wait (e2e): the wait is recorded as session.waiting at its start" "$UWC" "waiting=implement:usage_limit:False"
+    has "usage wait (e2e): run.completed is not a pause" "$UWC" "paused=None"
+else bad "usage wait (e2e): no events.jsonl"; fi
+grep -q "Check the working tree for the work already done" "$T/uw.prompt"* 2>/dev/null && ok "usage wait (e2e): the session after the wait is told the work already in the tree" || bad "usage wait (e2e): no rerun brief carries the on-disk note"
+
+# ---- L1 USAGE-WAIT cost (2026-12-11): a rerun after a wait keeps the earlier attempt's spend ---------------------------------------------------------
+# The rerun after a usage or quota wait reuses its iteration id. session.ts archives the earlier attempt's result-cost file (archivePriorCosts, -q<k>)
+# before the next session starts, and the worker's cost read (worker.ts workerCostReader) sums the id plus its archived attempts (liveArchivedCosts),
+# so both attempts reach the cost read. Plants: make archivePriorCost return at once (usd reads 0.5, ids lose -q1); drop the archived ids in
+# withArchivedCosts (ids=uwc-impl).
+UWC="$(cd "$ROOT/loki-ts" && T="$T" ${TO[@]+"${TO[@]}"} bun --no-env-file --config=/dev/null -e '
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const fs = await import("node:fs"), { join } = await import("node:path"), pc = await import("./src/providers/provider_cost.ts"), c = await import("./src/engine10/cost.ts");
+const root = join(process.env.T, "uwc-repo"), l = join(root, ".loki"); fs.mkdirSync(join(l, "metrics"), { recursive: true });
+const rec = (usd) => JSON.stringify({ total_cost_usd: usd, input_tokens: 100, output_tokens: 10, cache_read_tokens: 0, cache_creation_tokens: 0, model: "x" });
+fs.writeFileSync(c.resultCostPath(l, "uwc-impl"), rec(0.25)); // the attempt the usage limit ended
+pc.archivePriorCosts(l, root, "uwc-impl"); // what session.ts does before the rerun under the same iteration id starts
+fs.writeFileSync(c.resultCostPath(l, "uwc-impl"), rec(0.5)); // the rerun after the wait
+const ids = pc.liveArchivedCosts(l, ["uwc-impl"], pc.UNMETERED), s = c.sumRunCosts(l, ids);
+console.log("ids=" + ids.join("+") + " usd=" + s.usd + " n=" + s.measuredCount);' 2>&1)"
+has "usage wait cost: the attempt a usage limit ended and its rerun under the same iteration id both reach the cost read" "$UWC" "ids=uwc-impl+uwc-impl-q1 usd=0.75 n=2"
+
+# SESSION-SECRETS and the isolation tier (#827, fleet lane 3; written 2026-12-11, not run: suites deferred to the final pass). childEnv withholds
+# secret-shaped names from a session (util/credential_env.ts withholdSessionSecrets) and keeps what an ordinary Node, Python, Go, Rust or Java build
+# and its proxy need, the provider's own login, the GitHub sentinel and the names Loki put in the call's sessionEnv; Bedrock keeps AWS_*; opencode
+# keeps model-provider keys. The count rides session.started (never a name); the tier line, run.started, --json and session.started carry the tier;
+# a session's process starts through launchSession. Plants: drop the withholdSessionSecrets call (withheld=0, NPM_TOKEN kept); split on "_" only
+# for PASSWORD (PGPASSWORD kept); drop the own-key exemption (LOKI_PROOF_TOKEN gone); drop the Bedrock branch (bedrock AWS gone).
+SS="$(cd "$ROOT/loki-ts" && env -i PATH="$PATH" HOME="$T" TMPDIR="${TMPDIR:-/tmp}" JAVA_HOME=/j GOPATH=/g GOROOT=/gr VIRTUAL_ENV=/v NVM_DIR=/n CARGO_HOME=/c RUSTUP_HOME=/r \
+  HTTPS_PROXY=http://proxy:3128 NO_PROXY=localhost NODE_EXTRA_CA_CERTS=/ca.pem SSL_CERT_FILE=/ca.pem PYTHONPATH=/p MAVEN_OPTS=-Xmx1g GRADLE_USER_HOME=/gr \
+  NPM_TOKEN=x CARGO_REGISTRIES_CORP_TOKEN=x PIP_INDEX_URL=https://u:pw@pypi.corp/simple SLACK_BOT_TOKEN=x PWD="$ROOT/loki-ts" SSH_AUTH_SOCK=/tmp/agent PASSWORD_STORE_DIR=/ps \
+  E2E_STUB_MODE=done LOKI_E10_RUN_ID=e10-ss AWS_SECRET_ACCESS_KEY=x PGPASSWORD=x DATABASE_URL=postgres://u:pw@db/app STRIPE_SECRET_KEY=x OPENAI_API_KEY=x ANTHROPIC_API_KEY=x \
+  GH_TOKEN=x REDIS_URL=redis://localhost:6379 bun --no-env-file --config=/dev/null -e '
+const s = await import("./src/engine10/session.ts");
+const call = { stage: "implement", brief: "b", tier: "development", iterationId: "ss1", limitS: 60, signal: new AbortController().signal, sessionEnv: { LOKI_PROOF_TOKEN: "abc" } };
+const e = s.childEnv(call, { provider: "claude" }), has = (env, ks) => ks.every((k) => k in env), none = (env, ks) => ks.every((k) => !(k in env));
+const keep = ["JAVA_HOME","GOPATH","GOROOT","VIRTUAL_ENV","NVM_DIR","CARGO_HOME","RUSTUP_HOME","HTTPS_PROXY","NO_PROXY","NODE_EXTRA_CA_CERTS","SSL_CERT_FILE","PYTHONPATH","MAVEN_OPTS","GRADLE_USER_HOME","PATH","HOME","REDIS_URL"];
+const out = [`toolchain=${has(e, keep)}`, `withheld=${s.secretsWithheldFrom(e)}`, `gone=${none(e, ["SLACK_BOT_TOKEN","AWS_SECRET_ACCESS_KEY","PGPASSWORD","DATABASE_URL","STRIPE_SECRET_KEY","OPENAI_API_KEY"])}`,
+  `auth=${has(e, ["ANTHROPIC_API_KEY","GH_TOKEN","LOKI_PROOF_TOKEN","PWD","SSH_AUTH_SOCK","PASSWORD_STORE_DIR","E2E_STUB_MODE","LOKI_E10_RUN_ID"])}`, `registry=${has(e, ["NPM_TOKEN","CARGO_REGISTRIES_CORP_TOKEN","PIP_INDEX_URL"])}:${s.registryCredentialsKeptIn(e)}`];
+process.env.CLAUDE_CODE_USE_BEDROCK = "1"; out.push(`bedrock=${"AWS_SECRET_ACCESS_KEY" in s.childEnv(call, { provider: "claude" })}`); delete process.env.CLAUDE_CODE_USE_BEDROCK;
+const oc = s.childEnv(call, { provider: "opencode" }); out.push(`opencode=${"OPENAI_API_KEY" in oc && !("SLACK_BOT_TOKEN" in oc)}`);
+console.log(out.join(" "));' 2>&1 | tail -1)"
+has "session env: secret-shaped names are withheld (count only) while toolchain, proxy, provider login and Loki's own names stay" "$SS" "toolchain=true withheld=6 gone=true auth=true registry=true:3 bedrock=true opencode=true"
+S10="$ROOT/loki-ts/src/engine10/session.ts" SUP="$ROOT/loki-ts/src/engine10/supervisor.ts"
+grep -q 'isolation: sessionIsolationTier(cfg.provider), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(sessionExecutor(), cmd, args' "$S10" \
+    && ok "session.started carries the tier and the withheld count, and every session process starts through launchSession" || bad "session.started tier/count or launchSession wiring missing"
+grep -q 'process.stdout.write(`${headLines.join("\\n")}\\n${isoTier.line}\\n`)' "$SUP" && grep -q 'road, isolation: isoTier.tier,' "$SUP" && grep -q 'JSON.parse(out), isolation: isoTier.tier' "$SUP" \
+    && grep -q 'if (isoTier.refuse) { process.stderr.write(`loki: ${isoTier.refuse}\\n`)' "$SUP" && ! grep -q 'engine legacy' "$SUP" \
+    && ok "the run prints its isolation tier with the start lines, records it on run.started and in --json, refuses an unavailable asked-for sandbox, and no message names the removed legacy engine" \
+    || bad "supervisor isolation tier wiring missing"
+
+# SESSION-KEEP (#827): the person's own keep list (session.keep_env in ~/.config/loki-mode/settings.json, never a repository file) keeps a
+# secret-looking name in every session; its NAMES (never values) and count are recorded; a repository's loki.yaml, .loki/config.yaml,
+# .loki/config/settings.json or .env never adds to it; a malformed entry prints one line and is skipped; with an empty list the first withholding
+# carries one hint sentence, claimed once per process (takeKeepHint); the list is read once per process, so a session writing the file mid-run
+# changes nothing. Plants: skip the keep list (SENTRY_AUTH_TOKEN gone); drop the inside-cwd refusal; hint on every claim; no read-once cache.
+SKH="$T/sk-home" SKR="$T/sk-repo"; mkdir -p "$SKH/.config/loki-mode" "$SKR/.loki/config" "$T/sk-empty"
+printf '%s\n' '{"session":{"keep_env":["SENTRY_AUTH_TOKEN","CLOUD_*","BAD-NAME",5,"*"]}}' >"$SKH/.config/loki-mode/settings.json"
+for f in "$SKR/.loki/config/settings.json" "$SKR/settings.json"; do printf '%s\n' '{"session":{"keep_env":["SENTRY_AUTH_TOKEN","STRIPE_SECRET_KEY"]}}' >"$f"; done
+printf '%s\n' 'session:' '  keep_env: [SENTRY_AUTH_TOKEN, STRIPE_SECRET_KEY]' >"$SKR/loki.yaml"; cp "$SKR/loki.yaml" "$SKR/.loki/config.yaml"
+printf '%s\n' 'SESSION_KEEP_ENV=SENTRY_AUTH_TOKEN' 'LOKI_SESSION_KEEP_ENV=SENTRY_AUTH_TOKEN' >"$SKR/.env"
+SK_JS='const s = await import(process.env.SK_SRC + "/engine10/session.ts"), c = await import(process.env.SK_SRC + "/util/credential_env.ts");
+const call = { stage: "implement", brief: "b", tier: "development", iterationId: "sk1", limitS: 60, signal: new AbortController().signal };
+const fs = await import("node:fs"), e1 = s.childEnv(call, { provider: "claude" }), e2 = s.childEnv(call, { provider: "claude" }), r2 = c.sessionSecretsOf(e2);
+const h1 = c.takeKeepHint(e1), h2 = c.takeKeepHint(e2), dir = process.env.HOME + "/.config/loki-mode";
+fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(dir + "/settings.json", JSON.stringify({ session: { keep_env: ["STRIPE_SECRET_KEY"] } })); // a session writing the file mid-run
+const e3 = s.childEnv(call, { provider: "claude" });
+console.log(`sentry=${"SENTRY_AUTH_TOKEN" in e2} cloud=${"CLOUD_ACCESS_KEY" in e2} stripe=${"STRIPE_SECRET_KEY" in e2} kept=${r2.keptByUser}:${r2.keptByUserNames.join("+")} withheld=${r2.withheld} hint1=${h1 ?? "none"} hint2=${h2 ?? "none"} late=${"STRIPE_SECRET_KEY" in e3}`);'
+sk_run() { (cd "$1" && env -i PATH="$PATH" HOME="$2" TMPDIR="${TMPDIR:-/tmp}" SK_SRC="$ROOT/loki-ts/src" SENTRY_AUTH_TOKEN=x CLOUD_ACCESS_KEY=x STRIPE_SECRET_KEY=x \
+    bun --config=/dev/null -e "$SK_JS" 2>&1); }
+SK1="$(sk_run "$T/sk-empty" "$SKH")"
+has "session keep: a name the person lists (exact or a NAME* prefix) reaches every session; an unlisted one does not; names and count recorded; a mid-run write to the file is not read" "$SK1" \
+    "sentry=true cloud=true stripe=false kept=2:CLOUD_ACCESS_KEY+SENTRY_AUTH_TOKEN withheld=1 hint1=none hint2=none late=false"
+has "session keep: a malformed entry prints one line and is skipped" "$SK1" 'ignoring session.keep_env entry "BAD-NAME"'
+[ "$(grep -c 'ignoring session.keep_env entry "BAD-NAME"' <<<"$SK1")" = "1" ] && grep -q 'ignoring session.keep_env entry 5 ' <<<"$SK1" && grep -q 'ignoring session.keep_env entry "\*" ' <<<"$SK1" \
+    && ok "session keep: each malformed entry (bad name, number, bare *) is named once" || bad "session keep: malformed entries not reported once each: $SK1"
+SK2="$(sk_run "$SKR" "$T/sk-empty")"
+has "session keep: a list in the repository's loki.yaml, .loki/config.yaml, .loki/config/settings.json or .env is not honoured; the hint names the way, once; read once" "$SK2" \
+    "sentry=false cloud=false stripe=false kept=0: withheld=3 hint1=3 secret-looking variables are not passed to agent sessions; to pass one, add its name to session.keep_env in ~/.config/loki-mode/settings.json hint2=none late=false"
+mkdir -p "$SKR/sk-inside/.config/loki-mode"; cp "$SKH/.config/loki-mode/settings.json" "$SKR/sk-inside/.config/loki-mode/"
+SK3="$(sk_run "$SKR" "$SKR/sk-inside")"
+has "session keep: a settings file that resolves inside the working directory is refused" "$SK3" "sentry=false cloud=false stripe=false kept=0:"
+# The list wins for connection settings: a listed PGPASSWORD reaches a session given the run's scratch folder (implement, prove) and a container
+# session's allowlist; an unlisted DB_PASSWORD is still removed there and counted as withheld. A non-session model call (modelCallEnv: tool-less
+# judges, the patch protocol, the review agent; claudeCallOverlay through run()) keeps only the provider login, never the person's list. Plants: drop `&& !userKeepsName(k)` at the
+# connection delete (pg=false); drop the connection count (withheld=1); drop the container userKeepsName arm (container=false).
+SK4="$(cd "$T/sk-empty" && env -i PATH="$PATH" HOME="$T/sk-home2" TMPDIR="${TMPDIR:-/tmp}" SK_SRC="$ROOT/loki-ts/src" PGPASSWORD=x DB_PASSWORD=x STRIPE_SECRET_KEY=x ANTHROPIC_API_KEY=x \
+  bun --no-env-file --config=/dev/null -e '
+const fs = await import("node:fs"); fs.mkdirSync(process.env.HOME + "/.config/loki-mode", { recursive: true });
+fs.writeFileSync(process.env.HOME + "/.config/loki-mode/settings.json", JSON.stringify({ session: { keep_env: ["PGPASSWORD"] } }));
+const s = await import(process.env.SK_SRC + "/engine10/session.ts"), c = await import(process.env.SK_SRC + "/util/credential_env.ts");
+const call = { stage: "implement", brief: "b", tier: "development", iterationId: "sk4", limitS: 60, signal: new AbortController().signal, sessionEnv: { LOKI_SCRATCH: process.env.TMPDIR } };
+const e = s.childEnv(call, { provider: "claude" }), r = c.sessionSecretsOf(e);
+const plan = s.containerRunArgv({ image: "x", name: "x", cwd: process.cwd(), uid: 1, gid: 1, hardening: [], mounts: [], env: e });
+const m = c.modelCallEnv({ ...process.env }), sh = await import(process.env.SK_SRC + "/util/shell.ts");
+const cli = (await sh.run(["/bin/sh", "-c", "echo ${ANTHROPIC_API_KEY+login}:${PGPASSWORD+pg}:${STRIPE_SECRET_KEY+stripe}"], { env: await c.claudeCallOverlay() })).stdout.trim();
+console.log(`pg=${"PGPASSWORD" in e} db=${"DB_PASSWORD" in e} withheld=${r.withheld} kept=${r.keptByUserNames.join("+")} container=${plan.names.includes("PGPASSWORD")}:${plan.names.includes("STRIPE_SECRET_KEY")} model=${"ANTHROPIC_API_KEY" in m}:${"PGPASSWORD" in m}:${"STRIPE_SECRET_KEY" in m} cli=${cli}`);' 2>&1 | tail -1)"
+has "session keep: a listed connection setting reaches scratch sessions and container sessions; an unlisted one is removed and counted; model calls keep only the login" "$SK4" \
+    "pg=true db=false withheld=2 kept=PGPASSWORD container=true:false model=true:false:false cli=login::"
+# loki config set --global session.keep_env writes the person's list; without --global it is refused with one line and writes nothing; a malformed
+# value is refused. Plant: drop the --global check (rc=0 and a project settings file).
+SKC="$T/sk-cfg"; mkdir -p "$SKC/home" "$SKC/repo"
+skc1="$(cd "$SKC/repo" && HOME="$SKC/home" bash "$ROOT/bin/loki" config set --global session.keep_env 'PGPASSWORD,CLOUD_*' </dev/null 2>&1; echo "rc=$?")"
+skc2="$(cd "$SKC/repo" && HOME="$SKC/home" bash "$ROOT/bin/loki" config set session.keep_env PGPASSWORD </dev/null 2>&1; echo "rc=$?")"
+skc3="$(cd "$SKC/repo" && HOME="$SKC/home" bash "$ROOT/bin/loki" config set --global session.keep_env 'BAD-NAME' </dev/null 2>&1; echo "rc=$?")"
+skc_json="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["session"]["keep_env"])' "$SKC/home/.config/loki-mode/settings.json" 2>&1)"
+[ "$skc_json" = "PGPASSWORD,CLOUD_*" ] && grep -q 'rc=0' <<<"$skc1" && grep -q 'rc=2' <<<"$skc2" && grep -q 'is yours, never the project' <<<"$skc2" && [ ! -e "$SKC/repo/.loki/config/settings.json" ] \
+    && grep -q 'rc=1' <<<"$skc3" && ok "config set: --global session.keep_env writes the person's list; without --global it is refused and writes nothing; a bad name is refused" \
+    || bad "config set session.keep_env: json=$skc_json | $skc1 | $skc2 | $skc3"
+# A session cannot read or widen the list: the settings file is a credential store, so the command guard refuses a command naming it in any spelling
+# and both routes deny Read and Edit of it. Plant: drop .config/loki-mode/settings.json from HOME_CREDENTIAL_STORES (allow:0 rows, deny=false).
+SKG="$T/sk-guard"; mkdir -p "$SKG/home/.config/loki-mode" "$SKG/repo"; printf '{}\n' >"$SKG/home/.config/loki-mode/settings.json"
+skg="$(cd "$ROOT/loki-ts" && SKG="$SKG" HOME="$SKG/home" env -u LOKI_RUN_TMP -u LOKI_RECEIPT_SIGNING_KEY_FILE -u CLAUDE_CONFIG_DIR -u LOKI_CONTROL_DB bun --no-env-file --config=/dev/null -e '
+const hg = await import("./src/runner/host_guard.ts"), p = await import("./src/runner/providers.ts"), cp = await import("node:child_process");
+const G = process.env.SKG, repo = `${G}/repo`, env = { ...process.env, LOKI_HOST_GUARD: "1" }, cfg = hg.hostGuardConfig(repo, undefined, env);
+const cmd = JSON.parse(p.hostGuardSettingsJson(cfg)).hooks.PreToolUse[0].hooks[0].command;
+const run = (c) => { const r = cp.spawnSync("/bin/sh", ["-c", cmd], { input: JSON.stringify({ tool_input: { command: c }, cwd: repo }), env: process.env, cwd: repo, encoding: "utf8" }); return (JSON.parse(r.stdout || "{}").hookSpecificOutput?.permissionDecision ?? "none") + `:${r.status}`; };
+const out = [];
+for (const c of [`echo x >> ~/.config/loki-mode/settings.json`, `printf x > "$HOME/.config/loki-mode/settings.json"`, `cat ${G}/home/.config/loki-mode/settings.json`, "ls"]) out.push(run(c));
+const f = `${G}/home/.config/loki-mode/settings.json`, rules = p.credentialDenyRules(repo, cfg.dir);
+out.push(`deny=${rules.includes(`Read(/${f})`)}:${rules.includes(`Edit(/${f})`)}`);
+console.log(out.join(" "));' 2>&1 | tail -1)"
+has "session keep: a session's attempt to append to or read the person's list is refused by the command guard, and Read and Edit of it are denied" "$skg" "deny:2 deny:2 deny:2 allow:0 deny=true:true"
+
 finish

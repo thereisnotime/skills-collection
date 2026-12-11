@@ -1,6 +1,6 @@
-// Port of autonomy/loki cmd_status() and cmd_status_json().
+// Port of autonomy/loki cmd_status(); --json is the Loki 10 run status (run_status.ts).
 // Reproduces text output byte-for-byte (modulo ANSI normalization in tests)
-// and JSON output field-for-field.
+// (--badge, --probe; `loki status` and --json are run_status.ts).
 //
 // JSON path strategy: option (a) -- we shell out to python3 with the EXACT
 // same inline script the bash uses. This guarantees field parity (key order,
@@ -11,12 +11,12 @@
 // matches bash byte-for-byte. jq is shelled out (same as bash) for the
 // orchestrator phase / pending task count branches.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve, basename } from "node:path";
-import { homedir } from "node:os";
+import { resolve, basename, dirname, join, relative } from "node:path";
+import { homedir, hostname } from "node:os";
+import { processStartTime } from "../util/run_pid.ts"; import { safeGit } from "../util/safe_git.ts";
 import { commandExists, run } from "../util/shell.ts";
-import { findPython3 } from "../util/python.ts";
 import { BOLD, CYAN, GREEN, YELLOW, RED, DIM, NC } from "../util/colors.ts";
-import { lokiDir, REPO_ROOT } from "../util/paths.ts";
+import { lokiDir } from "../util/paths.ts";
 import { otherLiveRuns } from "../util/repo_record.ts";
 import { budgetNext, lastBudgetStop } from "../e10ext/budget_cap.ts";
 
@@ -84,284 +84,6 @@ function contextGauge(used: number, total: number, label: string): string | null
 
   return `  ${BOLD}${label}${NC} ${color}[${bar}]${NC} ${pct}% (${usedFmt} / ${totalFmt})`;
 }
-
-// Inline Python source -- copied verbatim from autonomy/loki cmd_status_json()
-// (its inline python body). DO NOT modify without updating bash side too.
-const STATUS_JSON_PY = `
-import json, os, sys, time
-
-skill_dir = sys.argv[1]
-loki_dir = sys.argv[2]
-dashboard_port = sys.argv[3]
-env_provider = sys.argv[4]
-result = {}
-
-# Version
-version_file = os.path.join(skill_dir, 'VERSION')
-if os.path.isfile(version_file):
-    with open(version_file) as f:
-        result['version'] = f.read().strip()
-else:
-    result['version'] = 'unknown'
-
-# Check if session exists
-if not os.path.isdir(loki_dir):
-    result['status'] = 'inactive'
-    result['phase'] = None
-    result['iteration'] = 0
-    result['provider'] = env_provider if os.environ.get('LOKI_PROVIDER', '') else 'claude'
-    result['provider_source'] = 'env' if os.environ.get('LOKI_PROVIDER', '') else 'default'
-    result['dashboard_url'] = None
-    result['pid'] = None
-    result['elapsed_time'] = 0
-    result['task_counts'] = {'total': 0, 'completed': 0, 'failed': 0, 'pending': 0}
-    result['phase1'] = {
-        'findings_iters': 0,
-        'learnings_count': 0,
-        'escalations_count': 0,
-        'pause_signal': False,
-        'gate_failure_counts': {},
-    }
-    print(json.dumps(result, indent=2))
-    sys.exit(0)
-
-# Status from signals and session.json
-if os.path.isfile(os.path.join(loki_dir, 'PAUSE')):
-    result['status'] = 'paused'
-elif os.path.isfile(os.path.join(loki_dir, 'STOP')):
-    result['status'] = 'stopped'
-else:
-    session_file = os.path.join(loki_dir, 'session.json')
-    if os.path.isfile(session_file):
-        try:
-            with open(session_file) as f:
-                session = json.load(f)
-            result['status'] = session.get('status', 'unknown')
-        except Exception:
-            result['status'] = 'unknown'
-    else:
-        result['status'] = 'unknown'
-
-# Phase and iteration from dashboard-state.json
-ds_file = os.path.join(loki_dir, 'dashboard-state.json')
-if os.path.isfile(ds_file):
-    try:
-        with open(ds_file) as f:
-            ds = json.load(f)
-        result['phase'] = ds.get('phase', ds.get('currentPhase'))
-        result['iteration'] = ds.get('iteration', ds.get('currentIteration', 0))
-    except Exception:
-        result['phase'] = None
-        result['iteration'] = 0
-else:
-    orch_file = os.path.join(loki_dir, 'state', 'orchestrator.json')
-    if os.path.isfile(orch_file):
-        try:
-            with open(orch_file) as f:
-                orch = json.load(f)
-            result['phase'] = orch.get('currentPhase')
-            result['iteration'] = orch.get('currentIteration', 0)
-        except Exception:
-            result['phase'] = None
-            result['iteration'] = 0
-    else:
-        result['phase'] = None
-        result['iteration'] = 0
-
-# Provider + provider_source (v7.7.2 B-5 clarity, parity with bash)
-# v7.7.12 (UT2-13 parity fix): read cli-provider marker FIRST so the bun
-# route reports provider_source='cli' identically to bash route. Without
-# this, --provider flag works for state but status --json silently
-# downgrades the source field, breaking parity.
-def _read_cli_provider_bun(loki_dir):
-    cli_file = os.path.join(loki_dir, 'state', 'cli-provider')
-    if not os.path.isfile(cli_file):
-        return None
-    try:
-        content = open(cli_file).read().strip()
-        parts = content.split(':')
-        if len(parts) < 2:
-            return None
-        prov = parts[0]
-        ts = int(parts[1])
-        if prov not in ('claude', 'opencode'):
-            return None
-        if time.time() - ts > 86400:
-            return None
-        if len(parts) >= 3:
-            try:
-                pid = int(parts[2])
-                if pid > 0:
-                    os.kill(pid, 0)
-            except (ValueError, ProcessLookupError, PermissionError):
-                return None
-        return prov
-    except Exception:
-        return None
-
-cli_prov = _read_cli_provider_bun(loki_dir)
-provider_file = os.path.join(loki_dir, 'state', 'provider')
-if os.path.isfile(provider_file):
-    try:
-        with open(provider_file) as f:
-            saved = f.read().strip()
-    except OSError:
-        saved = ''
-else:
-    saved = ''
-env_set = os.environ.get('LOKI_PROVIDER', '') != ''
-if cli_prov:
-    result['provider'] = cli_prov
-    result['provider_source'] = 'cli'
-elif saved:
-    result['provider'] = saved
-    result['provider_source'] = 'saved'
-elif env_set:
-    result['provider'] = env_provider
-    result['provider_source'] = 'env'
-else:
-    result['provider'] = 'claude'
-    result['provider_source'] = 'default'
-
-# PID
-pid_file = os.path.join(loki_dir, 'loki.pid')
-if os.path.isfile(pid_file):
-    try:
-        with open(pid_file) as f:
-            result['pid'] = int(f.read().strip())
-    except (ValueError, Exception):
-        result['pid'] = None
-else:
-    result['pid'] = None
-
-# Elapsed time from session.json
-session_file = os.path.join(loki_dir, 'session.json')
-if os.path.isfile(session_file):
-    try:
-        with open(session_file) as f:
-            session = json.load(f)
-        start_time = session.get('start_time', session.get('startTime'))
-        if start_time:
-            if isinstance(start_time, (int, float)):
-                result['elapsed_time'] = int(time.time() - start_time)
-            else:
-                from datetime import datetime
-                dt = datetime.fromisoformat(start_time.replace('Z', '+00:00'))
-                result['elapsed_time'] = int(time.time() - dt.timestamp())
-        else:
-            result['elapsed_time'] = 0
-    except Exception:
-        result['elapsed_time'] = 0
-else:
-    result['elapsed_time'] = 0
-
-# Dashboard URL. Check BOTH the project-local in-build dashboard and the
-# standalone dashboard (~/.loki/dashboard, where loki dashboard/serve now
-# write) and honor saved scheme/host/port side-files, mirroring the bash
-# route (autonomy/loki) so the two runtimes report identically.
-_dash_candidates = [
-    os.path.join(loki_dir, 'dashboard', 'dashboard.pid'),
-    os.path.expanduser(os.path.join('~', '.loki', 'dashboard', 'dashboard.pid')),
-]
-dashboard_pid_file = next((p for p in _dash_candidates if os.path.isfile(p)), _dash_candidates[0])
-dashboard_url = None
-if os.path.isfile(dashboard_pid_file):
-    try:
-        with open(dashboard_pid_file) as f:
-            dpid = int(f.read().strip())
-        os.kill(dpid, 0)
-        _dd = os.path.dirname(dashboard_pid_file)
-        def _side(name, default):
-            p = os.path.join(_dd, name)
-            try:
-                return open(p).read().strip() if os.path.isfile(p) else default
-            except OSError:
-                return default
-        _scheme = _side('scheme', 'http')
-        _host = _side('host', '127.0.0.1')
-        _port = _side('port', str(dashboard_port))
-        if _host == '0.0.0.0':
-            _host = '127.0.0.1'
-        dashboard_url = _scheme + '://' + _host + ':' + _port + '/'
-    except (ProcessLookupError, PermissionError, ValueError, Exception):
-        pass
-result['dashboard_url'] = dashboard_url
-
-# Task counts from queue files
-task_counts = {'total': 0, 'completed': 0, 'failed': 0, 'pending': 0}
-queue_dir = os.path.join(loki_dir, 'queue')
-if os.path.isdir(queue_dir):
-    for name, key in [('pending.json', 'pending'), ('completed.json', 'completed'), ('failed.json', 'failed')]:
-        fpath = os.path.join(queue_dir, name)
-        if os.path.isfile(fpath):
-            try:
-                with open(fpath) as f:
-                    data = json.load(f)
-                if isinstance(data, list):
-                    task_counts[key] = len(data)
-                elif isinstance(data, dict) and 'tasks' in data:
-                    task_counts[key] = len(data['tasks'])
-            except Exception:
-                pass
-    task_counts['total'] = task_counts['pending'] + task_counts['completed'] + task_counts['failed']
-result['task_counts'] = task_counts
-
-# v7.5.5 (#204): Phase 1 (RARV-C closure) artifact summary so dashboard /
-# CI / operators can confirm the embedded-by-default flow is wired without
-# tailing files. All counts are read-only and degrade silently to zero.
-phase1 = {
-    'findings_iters': 0,
-    'learnings_count': 0,
-    'escalations_count': 0,
-    'pause_signal': False,
-    'gate_failure_counts': {},
-}
-state_dir = os.path.join(loki_dir, 'state')
-if os.path.isdir(state_dir):
-    try:
-        phase1['findings_iters'] = sum(
-            1 for n in os.listdir(state_dir)
-            if n.startswith('findings-') and n.endswith('.json')
-        )
-    except Exception:
-        pass
-    learnings_file = os.path.join(state_dir, 'relevant-learnings.json')
-    if os.path.isfile(learnings_file):
-        try:
-            with open(learnings_file) as f:
-                learnings = json.load(f)
-            if isinstance(learnings, list):
-                phase1['learnings_count'] = len(learnings)
-            elif isinstance(learnings, dict):
-                entries = learnings.get('entries')
-                if isinstance(entries, list):
-                    phase1['learnings_count'] = len(entries)
-        except Exception:
-            pass
-escalations_dir = os.path.join(loki_dir, 'escalations')
-if os.path.isdir(escalations_dir):
-    try:
-        phase1['escalations_count'] = sum(
-            1 for n in os.listdir(escalations_dir) if n.endswith('.md')
-        )
-    except Exception:
-        pass
-phase1['pause_signal'] = os.path.isfile(os.path.join(loki_dir, 'PAUSE'))
-gate_count_file = os.path.join(loki_dir, 'quality', 'gate-failure-count.json')
-if os.path.isfile(gate_count_file):
-    try:
-        with open(gate_count_file) as f:
-            gc = json.load(f)
-        if isinstance(gc, dict):
-            phase1['gate_failure_counts'] = {
-                k: v for k, v in gc.items() if isinstance(v, (int, float))
-            }
-    except Exception:
-        pass
-result['phase1'] = phase1
-
-print(json.dumps(result, indent=2))
-`;
 
 // Mirror of require_jq (autonomy/loki require_jq()). Returns true if jq is available;
 // otherwise prints the same error block to stdout (bash uses echo, not >&2).
@@ -707,8 +429,6 @@ async function runStatusText(): Promise<number> {
   await renderLastDeploy(dir);
 
   process.stdout.write(`\n`);
-  process.stdout.write(`${DIM}  Tip: loki analyze context show   - detailed token breakdown${NC}\n`);
-  process.stdout.write(`${DIM}  Tip: loki analyze code overview  - codebase intelligence${NC}\n`);
   return 0;
 }
 
@@ -720,6 +440,122 @@ export function otherFoldersLine(repoDir: string): string | null {
   if (runs.length === 0) return null;
   const shown = runs.slice(0, 3).map((r) => `${r.path} (run ${r.run_id}${r.issue !== null ? `, issue #${r.issue}` : ""})`).join(", ");
   return `Other folders: ${runs.length} live run${runs.length === 1 ? "" : "s"} of this repository: ${shown}${runs.length > 3 ? `, and ${runs.length - 3} more` : ""}`;
+}
+
+// A long goal run as a program (features/speed/run_group.ts ProgramRecord, .loki/milestones/<id>.json), for `loki status` (printed by
+// commands/run_status.ts runModernStatus before the single-run lines). null when this folder holds no program record (a plain milestone record is
+// not one), so status output is then unchanged. Read only: never opens, stamps or writes the record. Never throws.
+export interface ProgramPartRow { id: string; wave: number; title: string; state: "done" | "running" | "held" | "lost" | "superseded" | "not started"; run_id: string | null; receipt: string | null; note: string | null; repo?: string }
+/** Fleet lane 10: one repository of a program of several: where its checkout is, its program branch and tip, how many of its parts are done, the tree its
+ *  label was computed on, and its pull request. "." is the home repository (this folder). */
+export interface ProgramRepoRow { name: string; path: string; branch: string | null; tip: string | null; parts_done: number; parts: number; label_on: string | null; pull_request: string | null; draft: boolean | null }
+export interface ProgramQuestion { part: string; run_id: string; question: string; answer_with: string }
+export interface ProgramStatus {
+  program_id: string; goal: string; record: string; wave: number; state: "running" | "waiting" | "stopped" | "finished" | "unknown";
+  waiting_for: { reason: string; resets_at: string | null } | null;
+  counts: Record<ProgramPartRow["state"], number>; parts: ProgramPartRow[];
+  acceptance: { proven: number; total: number; open: number; dropped: { id: string; text: string; reason: string | null }[] };
+  questions: ProgramQuestion[]; answers: number; usd_so_far: number | null; cost_measured: number; cost_runs: number;
+  elapsed_s: number | null; opened_by: { host: string; pid: number; this_host: boolean; alive: boolean | null }; next: string;
+  /** Fleet lane 10: present only for a program that changes several repositories. */
+  repos?: ProgramRepoRow[]; held?: string | null;
+}
+export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = process.env, nowMs: number = Date.now()): Promise<{ status: ProgramStatus; text: string } | null> {
+  if (!existsSync(join(repoDir, ".loki", "milestones"))) return null; // no record folder: nothing is loaded
+  try {
+    const rg = await import("../features/speed/run_group.ts"), ev = await import("../engine10/events.ts"), rs = await import("./run_status.ts");
+    let p = rg.openProgramFor(repoDir);
+    if (!p) { // no open program: the newest finished one
+      const dir = join(repoDir, ".loki", "milestones"); let at = -1;
+      for (const n of existsSync(dir) ? readdirSync(dir) : []) {
+        if (!/^[0-9a-f]{16}\.json$/.test(n)) continue;
+        const path = join(dir, n); let r: Partial<import("../features/speed/run_group.ts").ProgramRecord> | null = null, m = 0;
+        try { r = JSON.parse(readFileSync(path, "utf8")); m = statSync(path).mtimeMs; } catch { continue; }
+        if (r && Array.isArray(r.waves) && Array.isArray(r.acceptance) && typeof r.goal === "string" && r.complete === true && m > at) { at = m; p = { path, rec: r as import("../features/speed/run_group.ts").ProgramRecord }; }
+      }
+    }
+    if (!p) return null;
+    const rec = p.rec, id = rec.spec_sha256.slice(0, 16), answers = Array.isArray(rec.answers) ? rec.answers : [];
+    const runsOf = (x: { worktree: string | null }): string => (x.worktree ? join(x.worktree, ".loki", "runs") : rs.runsRoot(env, repoDir));
+    const eventsOf = (x: { run_id: string | null; worktree: string | null; state: string; started_at: string | null }) => {
+      const root = runsOf(x);
+      if (x.run_id) return { run: x.run_id, root, events: ev.readEvents(rs.eventsPath(root, x.run_id)) };
+      if (x.state !== "started" || !x.started_at) return null;
+      const hit = rs.pickRun(root, nowMs), first = hit?.events[0]?.ts; // a local part's run id is known only after it returns: its run is the newest one started after the part
+      return hit && first && Date.parse(first) >= Date.parse(x.started_at) - 60_000 ? { run: hit.id, root, events: hit.events } : null;
+    };
+    const rows: ProgramPartRow[] = [], questions: ProgramQuestion[] = [], waits: { reason: string; resets_at: string | null }[] = [];
+    let usd = 0, measured = 0, costRuns = 0, firstStart = Infinity, lastStart = -Infinity, authAt = -Infinity;
+    for (const w of rec.waves) for (const x of Object.values(w.parts)) {
+      const newest = rg.findPart(rec, x.id) === x, sup = (x as { superseded_by?: unknown }).superseded_by; // a part planned again in a later round, or re-scoped by the planner
+      const state: ProgramPartRow["state"] = !newest || (typeof sup === "string" && sup) ? "superseded" : x.state === "done" ? "done" : x.state === "started" ? "running" : x.state === "held" ? "held" : x.state === "lost" ? "lost" : "not started";
+      const startMs = x.started_at ? Date.parse(x.started_at) : NaN;
+      if (Number.isFinite(startMs)) { firstStart = Math.min(firstStart, startMs); lastStart = Math.max(lastStart, startMs); }
+      const got = eventsOf(x), evs = got?.events ?? [];
+      if (evs.length || x.result) costRuns++;
+      if (evs.length) { const c = ev.runCostUsd(evs, false, dirname(got!.root)); if (c !== null) { usd += c; measured++; } }
+      const done = evs.findLast((e) => e.type === "run.completed"), verdict = typeof done?.data["verdict"] === "string" ? done.data["verdict"] as string : x.result?.verdict ?? null;
+      if (state === "running" && !done) { const last = evs[evs.length - 1]; if (last?.type === "session.waiting") waits.push({ reason: String(last.data["reason"] ?? "a provider wait"), resets_at: typeof last.data["resets_at"] === "string" ? last.data["resets_at"] as string : typeof last.data["resets"] === "string" ? last.data["resets"] as string : null }); }
+      if (newest && state !== "done" && evs.findLast((e) => e.type === "escalated")?.data["stop"] === "fatal:auth") authAt = Math.max(authAt, Number.isFinite(startMs) ? startMs : -Infinity);
+      if (newest && state !== "superseded" && verdict === "SPEC_CONFLICT" && got && !answers.some((a) => a.source.startsWith(`loki answer ${got.run}`))) {
+        const card = ev.questionOf(evs), why = ev.conflictReasonOf(evs);
+        questions.push({ part: x.id, run_id: got.run, question: (card?.summary ?? why ?? "the part stopped on a question about the goal").replace(/\s+/g, " ").slice(0, 300), answer_with: `loki answer ${got.run} --text "<your answer>"` });
+      }
+      const receipt = x.result?.receipt ?? (got && existsSync(join(got.root, got.run, "receipt.json")) ? relative(repoDir, join(got.root, got.run, "receipt.json")) : null);
+      rows.push({ id: x.id, wave: w.n, title: x.title.replace(/\s+/g, " ").slice(0, 100), state, run_id: x.run_id ?? got?.run ?? null, receipt, note: x.note, ...(x.repo ? { repo: x.repo } : {}) });
+    }
+    const counts = { done: 0, running: 0, held: 0, lost: 0, superseded: 0, "not started": 0 } as ProgramStatus["counts"];
+    for (const r of rows) counts[r.state]++;
+    const acc = rec.acceptance, proven = acc.filter((l) => l.state === "proven").length, open = acc.filter((l) => l.state === "open").length;
+    const dropped = acc.filter((l) => l.state === "dropped").map((l) => ({ id: l.id, text: l.text.replace(/\s+/g, " ").slice(0, 160), reason: l.reason }));
+    const ob = rec.opened_by ?? { host: "unknown", pid: 0, pid_start: null, at: "" }, here = ob.host === hostname(), live = processStartTime(ob.pid), alive = here ? live !== null && (ob.pid_start === null || live === ob.pid_start) : null;
+    if (alive === false) for (const r of rows) if (r.state === "running") r.note = "its process is gone; loki start here resumes it";
+    const login = Number.isFinite(authAt) && authAt === lastStart; // only the most recently started part's failed login, not an old one
+    const waiting_for = rec.complete || alive === false ? null : waits[0] ?? (login ? { reason: "login", resets_at: null } : questions.length && counts.running === 0 ? { reason: "an answer", resets_at: null } : null);
+    const state: ProgramStatus["state"] = rec.complete ? "finished" : alive === false ? "stopped" : waiting_for ? "waiting" : alive === true ? "running" : "unknown"; // a dead driver waits for nothing
+    const elapsed = Number.isFinite(firstStart) ? Math.max(0, ((rec.complete ? statSync(p.path).mtimeMs : nowMs) - firstStart) / 1000) : null;
+    const next = rec.complete ? "Nothing to do: the program finished. Each part's receipt is listed above."
+      : questions.length ? `Answer the open question: ${questions[0]!.answer_with}. ${state === "stopped" ? "Then run loki start here: it continues the program." : "Parts that do not depend on it go on."}`
+      : waiting_for?.reason === "usage_limit" ? "Nothing to do: it goes on by itself once the provider's usage limit resets."
+      : waiting_for?.reason === "login" ? "Sign in to your provider again, then run loki start here: the program continues where it stopped."
+      : waiting_for ? `Nothing to do while it waits for ${waiting_for.reason}.`
+      : state === "running" ? "Nothing to do. To steer it: loki answer --text \"<your direction>\" (the next round's planner reads it)."
+      : state === "unknown" ? `It was opened on host ${ob.host}; check it there, or run loki start here to continue it on this machine.`
+      : "Run loki start here: it continues the program.";
+    const status: ProgramStatus = { program_id: id, goal: rec.goal, record: relative(repoDir, p.path), wave: rec.waves.length, state, waiting_for, counts, parts: rows, acceptance: { proven, total: acc.length, open, dropped }, questions, answers: answers.length,
+      usd_so_far: measured ? usd : null, cost_measured: measured, cost_runs: costRuns, elapsed_s: elapsed, opened_by: { host: ob.host, pid: ob.pid, this_host: here, alive }, next };
+    if (rec.repos && Object.keys(rec.repos).length) { // fleet lane 10: each repository's own state
+      const tipOf = (dir: string, b: string | null | undefined): string | null => { if (!b) return null; try { return safeGit(dir, ["rev-parse", "--verify", "-q", `refs/heads/${b}`]).trim() || null; } catch { return null; } };
+      const closing = new Set(rec.waves.flatMap((w) => Object.values(w.parts)).filter((x) => x.closing).map((x) => x.id)), mine = (n: string): ProgramPartRow[] => rows.filter((r) => r.state !== "superseded" && !closing.has(r.id) && (r.repo ?? ".") === n); // the closing check is no repository's part
+      status.repos = [{ name: ".", path: repoDir, branch: rec.branch ?? null, tip: tipOf(repoDir, rec.branch), parts_done: mine(".").filter((r) => r.state === "done").length, parts: mine(".").length, label_on: rec.label_on?.tree ?? null, pull_request: rec.publish?.url ?? null, draft: rec.publish?.draft ?? null },
+        ...Object.entries(rec.repos).map(([n, r]) => ({ name: n, path: r.path, branch: r.branch, tip: tipOf(r.path, r.branch), parts_done: mine(n).filter((x) => x.state === "done").length, parts: mine(n).length, label_on: r.label_on?.tree ?? null, pull_request: r.publish?.url ?? null, draft: r.publish?.draft ?? null }))];
+    }
+    if (rec.wanted === "held" && !rec.complete && rec.stop_reason?.startsWith("held: ") && / names the repository /.test(rec.stop_reason)) status.held = rec.stop_reason.slice(6); // fleet lane 10: the repository question; other holds print as before
+    const fmt = (await import("../engine10/output.ts")).formatDuration;
+    const doing = state === "finished" ? "is finished" : state === "running" ? "is running now" : state === "stopped" ? "is stopped (nothing is working on it)"
+      : state === "unknown" ? `was opened on another machine (${ob.host}), so this one cannot tell whether it is running`
+      : waiting_for!.reason === "usage_limit" ? `is waiting for the provider's usage limit to reset${waiting_for!.resets_at ? ` (at ${waiting_for!.resets_at})` : ""}`
+      : waiting_for!.reason === "login" ? "is waiting for you to sign in to the provider again" : waiting_for!.reason === "an answer" ? "is waiting for your answer" : `is waiting (${waiting_for!.reason})`;
+    const cost = !costRuns ? "no part has run yet" : measured === 0 ? `not measured (${costRuns} part run${costRuns === 1 ? "" : "s"})` : measured < costRuns ? `partial: $${usd.toFixed(2)} for ${measured} of ${costRuns} part runs` : `$${usd.toFixed(2)} for ${costRuns} part run${costRuns === 1 ? "" : "s"}`;
+    const lines = [
+      `This folder has a long goal running as a program; it ${doing}. It is on round ${rec.waves.length} of parts, ${counts.done} of ${rows.length - counts.superseded} parts are done, and ${proven} of ${acc.length} goal lines are proven.`,
+      `  Goal: ${rec.goal.replace(/\s+/g, " ").slice(0, 300)}`,
+      `  Round: ${rec.waves.length} (a round is a set of parts planned together; the planner plans the next round when this one settles)`,
+      `  Parts: ${counts.done} done, ${counts.running} running, ${counts.held} held, ${counts.lost} lost, ${counts.superseded} superseded, ${counts["not started"]} not started`,
+      ...rows.map((r) => `    ${r.state.padEnd(11)} ${r.id} (round ${r.wave})${r.repo ? ` in ${r.repo}` : ""} ${r.title}: receipt ${r.receipt ?? "none yet"}${r.note ? ` (${r.note})` : ""}`),
+      ...(status.repos ? [`  Repositories: ${status.repos.length} (each has its own program branch and pull request; no merge across them is atomic)`, ...status.repos.map((r) => `    ${r.name === "." ? "this folder" : r.name}: ${r.branch ?? "no branch yet"}${r.tip ? ` at ${r.tip.slice(0, 12)}` : ""}${r.name === "." ? "" : ` in ${r.path}`}; ${r.parts_done} of ${r.parts} parts done; ${r.label_on ? `labelled on ${r.label_on.slice(0, 12)}` : "not labelled yet"}; ${r.pull_request ? `pull request ${r.pull_request}${r.draft ? " (draft)" : ""}` : "no pull request yet"}`)] : []),
+      ...(status.held ? [`  Held: ${status.held}`] : []),
+      `  Goal lines: ${proven} of ${acc.length} proven, ${open} open, ${dropped.length} dropped`,
+      ...dropped.map((l) => `    dropped ${l.id}: ${l.text} (reason: ${l.reason ?? "none written"})`),
+      ...(questions.length ? [`  Open questions (nobody has answered them; other parts go on):`, ...questions.map((q) => `    part ${q.part}: ${q.question}  Answer: ${q.answer_with}`)] : []),
+      ...(answers.length ? [`  Answers and directions given: ${answers.length} (the next round's planner reads them)`] : []),
+      `  Cost so far: ${cost}`,
+      `  Time so far: ${elapsed === null ? "no part has started yet" : `${fmt(elapsed)} since the first part started${rec.complete ? " (to when the record was last written)" : ""}`}`,
+      `  Opened by: host ${ob.host}, process ${ob.pid}${here ? (alive ? " (alive)" : " (no longer running)") : ""}; record ${status.record}`,
+      `  Next: ${next}`,
+    ];
+    return { status, text: lines.join("\n") };
+  } catch { return null; }
 }
 
 // 133-F4: newest sealed receipt's verdict, read from the receipt field only
@@ -1011,30 +847,6 @@ function safeReadJson(path: string): unknown {
   }
 }
 
-async function runStatusJson(): Promise<number> {
-  const py = await findPython3();
-  if (!py) {
-    process.stderr.write(`{"error": "Failed to generate JSON status. Ensure python3 is available."}\n`);
-    return 1;
-  }
-  const skillDir = REPO_ROOT;
-  const dir = lokiDir();
-  const dashboardPort = process.env["LOKI_DASHBOARD_PORT"] || "57374";
-  const envProvider = process.env["LOKI_PROVIDER"] || "claude";
-
-  // v7.4.2 fix (BUG-10): cap Python aggregation at 30s. Without this a wedged
-  // python3 would hang `loki status --json` indefinitely.
-  const r = await run([py, "-c", STATUS_JSON_PY, skillDir, dir, dashboardPort, envProvider], {
-    timeoutMs: 30000,
-  });
-  if (r.exitCode !== 0) {
-    process.stderr.write(`{"error": "Failed to generate JSON status. Ensure python3 is available."}\n`);
-    return 1;
-  }
-  process.stdout.write(r.stdout);
-  return 0;
-}
-
 export async function runStatus(argv: readonly string[]): Promise<number> {
   // Flag parsing mirrors bash while-loop at the top of autonomy/loki cmd_status().
   const args = [...argv];
@@ -1055,7 +867,7 @@ export async function runStatus(argv: readonly string[]): Promise<number> {
     const flag = args[0];
     if (flag === "--json") {
       if (args.includes("--probe")) return runStatusProbe(true);
-      return runStatusJson();
+      return (await import("./run_status.ts")).runModernStatus(["--json"]); // the legacy JSON read dashboard-state.json, which Loki 10 does not write
     }
     if (flag === "--badge") return runStatusBadge();
     return runStatusProbe(args.includes("--json"));

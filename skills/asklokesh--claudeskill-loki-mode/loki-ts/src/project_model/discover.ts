@@ -9,24 +9,18 @@ import { fastTierModel } from "../runner/model_downgrades.ts";
 import { MAX_TURNS_EXIT } from "../runner/worker_proc.ts";
 import { defaultCacheRoot, readJson, writeJson } from "../engine10/cache.ts";
 import { capToRunTier } from "../runner/model_rank.ts";
-import { STAGE_BUDGETS, type RunContext, type SessionResult } from "../engine10/types.ts";
+import { armTimer, defaultBudgetsOn, STAGE_BUDGETS, type RunContext, type SessionResult } from "../engine10/types.ts";
 import { MANIFESTS, manifestModel } from "../runner/repo_profile.ts";
 import { safeGit } from "../util/safe_git.ts";
 import { recordRunShape } from "../util/run_shape.ts";
 import { committedModelHash, computeKey, gather, isGitTracked, isSingleDirectory, shallowDirs, type Gathered } from "./gather.ts";
 import { PROJECT_MODEL_SCHEMA, parseCached, unknownModel, validateAnswer, type ProjectModel } from "./schema.ts";
 
-/** Default ON; LOKI_E10_PROJECT_MODEL=0 is the opt-out (discovery is skipped and consumers see no model). */
-export function projectModelEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env["LOKI_E10_PROJECT_MODEL"] !== "0";
-}
-/** Default ON; LOKI_E10_PM_MANIFESTS=0 sends every repo the deterministic signals do not resolve to the discovery session again. */
-export const manifestModelEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env["LOKI_E10_PM_MANIFESTS"] !== "0";
-/** Default OFF; LOKI_E10_PM_FANOUT_SESSION=1 sends a repo whose test script fans out over the workspace (nx, turbo, recursive pnpm) to the discovery session again. 3-day ledger: that session never returned an OK model on such a repo (every attempt on the TanStack/query tasks was killed at its limit, exit 143; the others had no stage budget left), so it spent tokens and 25-48 s for the same unknown model. */
-export const fanOutSessionEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => env["LOKI_E10_PM_FANOUT_SESSION"] === "1";
 export const PROJECT_FILE = ".loki/project.json";
 export const UNKNOWN_TTL_MS = 60 * 60 * 1000;
-const SESSION_LIMIT_S = 60; // ceiling for one discovery session; the remaining stage budget lowers it
+const SESSION_LIMIT_S = 60; // ceiling for one discovery session with LOKI_E10_DEFAULT_BUDGETS=1; the remaining stage budget lowers it
+/** NO-DEFAULT-BUDGET: one discovery session's ceiling, SESSION_LIMIT_S only with LOKI_E10_DEFAULT_BUDGETS=1; otherwise none (the session's own silence and loop guards end a hang). */
+const sessionLimitS = (env: NodeJS.ProcessEnv = process.env): number => (defaultBudgetsOn(env) ? SESSION_LIMIT_S : Infinity);
 const HARD_GRACE_MS = 5000; // FC-55: past the session limit plus this, a hung session is abandoned and recorded
 const MIN_SESSION_S = 8; // below this a session cannot finish: skip it (fail open)
 const KILL_GRACE_S = 2; // the session kill grace (session.ts, machine.ts)
@@ -172,16 +166,15 @@ export async function discoverProjectModel(ctx: RunContext, signal: AbortSignal,
   if (signalsResolve(opts.testmap, ctx.repoDir)) return { model: unknownModel("", "deterministic signals resolve the runner and units"), cached: false, attempts: 0, owner: "harness" };
 
   // Intake diet: the manifests answer it when they declare every package and a test command; the validator holds it to the model's rules.
-  if (manifestModelEnabled()) {
-    const raw = manifestModel(ctx.repoDir);
-    if (raw && "fanOut" in raw && !fanOutSessionEnabled()) return { model: unknownModel("", `${raw.fanOut} runs its test script over the whole workspace, so no one package's suite is named`), cached: false, attempts: 0, owner: "harness" };
-    const v = raw && !("fanOut" in raw) ? validateAnswer(ctx.repoDir, raw) : null;
-    if (v?.ok) {
-      const model: ProjectModel = { ...v.model, key: computeKey(ctx.repoDir, v.model.fingerprintFiles, dirs) };
-      try { save(ctx.repoDir, model); } catch { /* consumers then see no model; the run goes on */ }
-      recordRunShape(ctx.runDir, model);
-      return { model, cached: false, attempts: 0, source: "manifests" };
-    }
+  const fromManifests = manifestModel(ctx.repoDir);
+  // FAN-OUT: a repo whose test script fans out over the workspace (nx, turbo, recursive pnpm) never goes to the discovery session. 3-day ledger: that session never returned an OK model on such a repo (every attempt on the TanStack/query tasks was killed at its limit, exit 143; the others had no stage budget left), so it spent tokens and 25-48 s for the same unknown model.
+  if (fromManifests && "fanOut" in fromManifests) return { model: unknownModel("", `${fromManifests.fanOut} runs its test script over the whole workspace, so no one package's suite is named`), cached: false, attempts: 0, owner: "harness" };
+  const declared = fromManifests ? validateAnswer(ctx.repoDir, fromManifests) : null;
+  if (declared?.ok) {
+    const model: ProjectModel = { ...declared.model, key: computeKey(ctx.repoDir, declared.model.fingerprintFiles, dirs) };
+    try { save(ctx.repoDir, model); } catch { /* consumers then see no model; the run goes on */ }
+    recordRunShape(ctx.runDir, model);
+    return { model, cached: false, attempts: 0, source: "manifests" };
   }
 
   const deadline = Date.now() + (opts.budgetS ?? Infinity) * 1000;
@@ -193,7 +186,7 @@ export async function discoverProjectModel(ctx: RunContext, signal: AbortSignal,
   const MAX_ATTEMPTS = 2; // one answer, one retry with the validation errors (L0)
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     if (signal.aborted) return { model: unknownModel("", "aborted"), cached: false, attempts: attempt - 1, owner: "harness" };
-    const limitS = Math.min(SESSION_LIMIT_S, Math.floor((deadline - Date.now()) / 1000));
+    const limitS = Math.min(sessionLimitS(), Math.floor((deadline - Date.now()) / 1000));
     if (limitS < MIN_SESSION_S) return { model: unknownModel("", "no stage budget left for discovery"), cached: false, attempts: attempt - 1, owner: "harness" };
     rmSync(answerPath, { force: true });
     // TEN-COST-07: attempt 1 on the fast tier; the retry escalates to the run model (an explicit override stays).
@@ -203,8 +196,8 @@ export async function discoverProjectModel(ctx: RunContext, signal: AbortSignal,
     const abort = new AbortController();
     const onAbort = (): void => abort.abort();
     signal.addEventListener("abort", onAbort, { once: true });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const hung = new Promise<"hung">((res) => { timer = setTimeout(() => res("hung"), hardMs); });
+    let timer: { clear: () => void } | undefined;
+    const hung = new Promise<"hung">((res) => { timer = armTimer(() => res("hung"), hardMs); }); // no limit (Infinity) arms nothing: a raw setTimeout would fire at once
     let raced: SessionResult | "hung";
     try {
       const run = ctx.sessions.run({
@@ -222,7 +215,7 @@ export async function discoverProjectModel(ctx: RunContext, signal: AbortSignal,
       run.catch(() => undefined);
       raced = await Promise.race([run, hung]);
     } finally {
-      clearTimeout(timer);
+      timer?.clear();
       signal.removeEventListener("abort", onAbort);
     }
     if (raced === "hung") {
@@ -252,12 +245,11 @@ export async function discoverProjectModel(ctx: RunContext, signal: AbortSignal,
 }
 
 /** Intake's stage-data fragment. Default ON (FC-01: verify, Wall, deep and visual evidence consume it);
- *  LOKI_E10_PROJECT_MODEL=0 opts out. Work surface (L2): any failure yields {}.
- *  The sessions get what is left of the intake budget (STAGE_BUDGETS.intake, the one table). */
+ *  Work surface (L2): any failure yields {}.
+ *  With LOKI_E10_DEFAULT_BUDGETS=1 the sessions get what is left of the intake budget (STAGE_BUDGETS.intake, the one table); otherwise discovery has no time limit. */
 export async function intakeProjectModel(ctx: RunContext, signal: AbortSignal, startedMs: number, testmap?: Parameters<typeof signalsResolve>[0]): Promise<Record<string, unknown>> {
-  if (!projectModelEnabled()) return {};
   try {
-    const budgetS = STAGE_BUDGETS.intake.limitS - (Date.now() - startedMs) / 1000 - KILL_GRACE_S - MARGIN_S;
+    const budgetS = defaultBudgetsOn() ? STAGE_BUDGETS.intake.limitS - (Date.now() - startedMs) / 1000 - KILL_GRACE_S - MARGIN_S : Infinity; // NO-DEFAULT-BUDGET: the same gate as the machine's unbounded stages
     const { model, cached, attempts, owner, sessionModel, source } = await discoverProjectModel(ctx, signal, { budgetS, testmap });
     return { project_model: { status: model.status, key: model.key, cached, attempts, ...(source ? { source } : {}), ...(sessionModel ? { session_model: sessionModel } : {}), ref: PROJECT_FILE, ...(owner ? { owner } : {}), ...(model.reason ? { reason: model.reason } : {}) } };
   } catch {

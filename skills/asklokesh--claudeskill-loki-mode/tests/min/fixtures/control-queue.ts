@@ -322,8 +322,9 @@ await leg("R2 switch on: enqueue, lease, heartbeat, complete and cancel over HTT
   ok(au.includes("queue.enqueue") && au.includes("queue.lease") && au.includes("queue.complete"), `audit: ${au.slice(0, 300)}`);
   a.close();
 });
-await leg("R3 tenancy: every queue route is declared machine, and a scoped token (admin role, all its scopes) gets 403 on each; the owner passes", async () => {
-  for (const [m, p] of ROUTES) eq(auth.requiredScope(m, p), "machine", `${m} ${p}`);
+await leg("R3 tenancy: queue routes are machine but the lease cycle (queue:work) and stats (queue:stats) (#828), and a scoped token (admin role, all its scopes) gets 403 on each; the owner passes", async () => {
+  const WORKER_ROUTE = (m: string, p: string) => m === "POST" && (p === "/v1/queue/lease" || /\/(heartbeat|complete|fail|release)$/.test(p)) ? "queue:work" : m === "GET" && p === "/v1/queue/stats" ? "queue:stats" : "machine";
+  for (const [m, p] of ROUTES) eq(auth.requiredScope(m, p), WORKER_ROUTE(m, p), `${m} ${p}`);
   const a = mk({ queue: true, tenancy: true, token: "own" });
   ten.createOrg(a.db, { id: "acme" }); ten.createUser(a.db, { id: "ada" }); ten.setMembership(a.db, { orgId: "acme", userId: "ada", role: "admin" });
   const tok = ten.createToken(a.db, { orgId: "acme", name: "ada", userId: "ada" }).token as string;
@@ -1124,7 +1125,7 @@ await leg("KI1 an instruction reaches the runner byte for byte as one argument -
     a.close();
   }
 });
-await leg("KI2 create refuses, each with the entry named: a repository not in the map, a path that is not a checkout, an origin mismatch, a repository listed twice, and a dash-leading, secret-looking, control-character or empty instruction; nothing is created", async () => {
+await leg("KI2 create refuses, each with the entry named: a repository not in the map, a path that is not a checkout, an origin mismatch, a repository listed twice, and a secret-looking, control-character or empty instruction; nothing is created; a dash-leading instruction is task text (#759)", async () => {
   const a = mk({ queue: true });
   const x = instrSetup("bad", "Fix it", [["acme/api", "https://github.com/acme/api.git"], ["acme/web", "https://github.com/acme/other.git"]], { repoLines: ["acme/api", "acme/web", "acme/ops", "acme/api", "acme/tmp"] });
   const notCo = join(x.d, "plain-dir"); mkdirSync(notCo, { recursive: true });
@@ -1133,13 +1134,17 @@ await leg("KI2 create refuses, each with the entry named: a repository not in th
   eq(await c.run(["campaign", "create", "bad", ...x.args]), 2, "refused");
   const e = c.errs.join("");
   for (const want of [`repos.txt:2: acme/web: ${x.dirs["acme/web"]} is a checkout of acme/other, not acme/web (${join(x.d, "map.txt")}:2)`, "repos.txt:3: acme/ops is not in the path map", "repos.txt:4: acme/api is a duplicate of", `repos.txt:5: acme/tmp: ${notCo} is not the top of a git checkout`]) ok(e.includes(want), `missing ${want} in ${e}`);
-  for (const [text, want] of [["-h", "starts with a dash"], ["  --dangerously-skip-permissions do it", "starts with a dash"], ["use ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB", "secret-looking"], ["a\u0007b", "control character"], ["\n\n", "empty"], ["x".repeat(8001), "at most 8000"]] as [string, string][]) {
+  for (const [text, want] of [["use ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB", "secret-looking"], ["a\u0007b", "control character"], ["\n\n", "empty"], ["x".repeat(8001), "at most 8000"]] as [string, string][]) {
     writeFileSync(join(x.d, "instr.txt"), text); writeFileSync(join(x.d, "repos.txt"), "acme/api\n");
     c.errs.length = 0; eq(await c.run(["campaign", "create", "bad2", ...x.args]), 2, want); ok(c.errs.join("").includes(want) && c.errs.join("").includes("instr.txt"), `${want}: ${c.errs.join("")}`);
   }
   eq((camps(a).query("select count(*) n from campaigns").get() as { n: number }).n, 0, "nothing created");
-  const K2 = K.createCampaign(camps(a), { name: "srv", kind: "instruction", instruction: "-h", spec_sha256: "0".repeat(64), items_expected: 1 });
+  const K2 = K.createCampaign(camps(a), { name: "srv", kind: "instruction", instruction: "a\u0007b", spec_sha256: "0".repeat(64), items_expected: 1 });
   eq(K2.body.code, "bad_instruction", "the server refuses it too");
+  // #759: the router passes a --brief value after `--`, so the stopgap that refused a dash-leading instruction is gone, at create and on the server
+  eq(K.createCampaign(camps(a), { name: "dash", kind: "instruction", instruction: "-h", spec_sha256: "0".repeat(64), items_expected: 1 }).status, 201, "a dash-leading instruction is accepted by the server");
+  writeFileSync(join(x.d, "instr.txt"), "--dangerously-skip-permissions is the flag to remove"); writeFileSync(join(x.d, "repos.txt"), "acme/api\n");
+  c.errs.length = 0; eq(await c.run(["campaign", "create", "dash2", ...x.args, "--dry-run"]), 0, `a dash-leading instruction passes the create checks: ${c.errs.join("")}`);
   a.close();
 });
 await leg("KI3 the dry run lists each repository with its checkout path and the instruction's first line, names refusals, and sends nothing", async () => {
@@ -1150,15 +1155,15 @@ await leg("KI3 the dry run lists each repository with its checkout path and the 
   eq(c.calls.filter((k) => k.startsWith("POST")), [], "no POST");
   a.close();
 });
-await leg("KI4 the worker re-checks before it runs: a dash-leading instruction written into the store, or a checkout that moved, fails the item and the runner is never called", async () => {
+await leg("KI4 the worker re-checks before it runs: a secret-looking instruction written into the store, or a checkout that moved, fails the item and the runner is never called", async () => {
   const a = mk({ queue: true }), x = instrSetup("plant", "Fix it", [["acme/api", "https://github.com/acme/api.git"], ["acme/web", "https://github.com/acme/web.git"]]), c = cli(a, x.d);
   await c.run(["campaign", "create", "pl", ...x.args, "--concurrency", "1"]); await c.run(["campaign", "start", "pl"]);
-  camps(a).query("update campaigns set instruction = '-h'").all();
+  camps(a).query("update campaigns set instruction = ?").run("use ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789AB");
   let called = 0;
   eq(await c.run(["campaign", "work", "--once"], { runner: async () => { called++; return { rc: 0, output: "" }; } }), 1, "failed");
   eq(called, 0, "runner never called");
   const f = camps(a).query("select state, last_error from campaign_items where seq = 0").get() as { state: string; last_error: string };
-  ok(f.state === "failed" && f.last_error.includes("starts with a dash"), JSON.stringify(f));
+  ok(f.state === "failed" && f.last_error.includes("secret-looking"), JSON.stringify(f));
   camps(a).query("update campaigns set instruction = 'Fix it'").all();
   git(x.dirs["acme/web"]!, "remote", "set-url", "origin", "https://github.com/evil/web.git");
   eq(await c.run(["campaign", "work", "--once"], { runner: async () => { called++; return { rc: 0, output: "" }; } }), 1, "failed");
@@ -1199,6 +1204,22 @@ await leg("GP1 a brief start item: queued for its GitHub repository; a dash-lead
   eq(Q.enqueueHubBrief(db, { brief: "x", repo: "checkout.local/abc", via: "start" }).body.code, "not_queueable", "no GitHub origin");
   eq(Q.enqueue(db, { kind: "start", ref: "Add a health check", repo: "acme/api" }).body.code, "bad_ref", "free text as a ref is still refused");
 });
+// E4: a person's realistic instruction (long, double quotes, an apostrophe, a colon, parentheses, an ellipsis, a slash, two lines) is accepted as a
+// campaign instruction through POST /v1/campaigns and as a brief start item. Red if instructionProblem or briefTextOk gains a character allowlist
+// (each text is stored as data and reaches loki start as one argv element), or refuses the newline.
+await leg("E4 a realistic sentence is accepted as a campaign instruction (POST /v1/campaigns) and as a queued brief, kept unchanged", async () => {
+  const S = `Please keep the "Save" button where it is: it's what people click first (see docs/ui/settings.md)... and don't change the public API, because two other teams call it from their own services.\nSecond line: also check the mobile layout (iOS 26/27) and the "Cancel" link.`;
+  const b = mk({ queue: true });
+  const r = await call(b, "POST", "/v1/campaigns", { body: { name: "ui", kind: "instruction", instruction: S, spec_sha256: K.specSha256(["acme/api\t/tmp/a"], S), items_expected: 1 } });
+  eq([r.status, (r.body.campaign as { instruction?: string } | undefined)?.instruction], [201, S], "campaign instruction");
+  b.close();
+  const db = store(), q = Q.enqueueHubBrief(db, { brief: S, repo: "acme/api", via: "start" });
+  eq([q.status, (q.body.item as { request: { brief: string } }).request.brief], [201, S], "brief");
+  const h = mk({ queue: true, token: "own" });
+  const e = await call(h, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: Q.briefRef("acme/api", S), repo: "acme/api", request: { brief: S } } });
+  eq([e.status, (e.body.item as { request?: { brief?: string } } | undefined)?.request?.brief], [201, S], "brief through POST /v1/queue/items");
+  h.close();
+});
 await leg("GP2 --any-repo: a worker of acme/api never leases an acme/web issue without the switch; with it, the issue runs from an empty folder of its own", async () => {
   const a = mk({ queue: true }), d = checkout("gp2"), c = cli(a, d), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
   ok([200, 201].includes(add(db, "acme/web#7").status), "queued");
@@ -1227,6 +1248,195 @@ await leg("GP3 a brief of the checkout's repository runs `loki start <brief>` he
   const q = queueCmd.itemPlace(join(d, ".loki"), { id: "q-10", repo: "acme/web" }, null, {}, fake) as { cwd?: string };
   ok(!!q.cwd && readdirSync(q.cwd).length === 0 && calls.length === 1, "an issue: an empty folder, nothing cloned");
   eq(queueCmd.queueBrief({ kind: "start", ref: "brief:0123456789abcdef", request: { brief: "-rf" } }), null, "a dash-leading brief from the store is never run");
+  a.close();
+});
+// RUN TOKEN (#792): a queue worker hands the run it starts a token for that item (scope runs:ingest), never its own Hub token.
+await leg("RT1 a run token is made from the owner token's hash and carries its item id; an expired, altered, other-item, other-owner or malformed one reads as nothing", () => {
+  const sha = ten.ownerTokenSha256("own"), fut = new Date(Date.now() + 3600_000), t = ten.mintRunToken("own", "q-1234", fut)!;
+  ok(t.startsWith("lkr_q-1234."), "the shape");
+  eq(ten.runTokenItem(sha, t), "q-1234", "valid");
+  eq(ten.runTokenItem(sha, ten.mintRunToken("own", "q-1234", new Date(Date.now() - 1000))!), null, "expired");
+  eq(ten.runTokenItem(ten.ownerTokenSha256("other"), t), null, "another owner token");
+  const i = t.length - 10, alt = t.slice(0, i) + (t[i] === "A" ? "B" : "A") + t.slice(i + 1);
+  eq(ten.runTokenItem(sha, alt), null, "altered mac");
+  eq(ten.runTokenItem(sha, t.replace("q-1234", "q-9999")), null, "another item");
+  for (const bad of ["lkr_", "lkr_q.1.x", t + "x", "lkt_" + t.slice(4)]) eq(ten.runTokenItem(sha, bad), null, "malformed");
+  eq(ten.mintRunToken(undefined, "q-1", fut), null, "no owner token, no run token");
+  ok(ten.ROLES.every((r: string) => !(ten.ROLE_SCOPES[r] as readonly string[]).includes("runs:ingest")), "no role holds runs:ingest, so no API token can");
+});
+await leg("RT2 through both guards (owner token only, and tenancy): a run token reaches ingest, the run report and budget usage and nothing else; a bad one gets the same 401", async () => {
+  for (const tenancy of [false, true]) {
+    const a = mk({ queue: true, token: "own", tenancy }), tok = ten.mintRunToken("own", "q-rt2", new Date(Date.now() + 3600_000))!, m = `(tenancy ${tenancy})`;
+    for (const [meth, path, body] of [["POST", "/v1/ingest", { source: "s", run_id: "r", events: [] }], ["POST", "/v1/runners/report", { runner: {} }], ["GET", "/v1/cost/usage?repo=acme/api", undefined]] as [string, string, unknown][]) {
+      const r = await call(a, meth, path, { tok, body }); ok(r.status !== 401 && r.status !== 403, `${meth} ${path} ${m}: ${r.status} ${JSON.stringify(r.body)}`);
+    }
+    for (const [meth, path, body] of [["POST", "/v1/queue/lease", { owner: "x" }], ["GET", "/v1/queue/items", undefined], ["GET", "/v1/runs", undefined], ["POST", "/v1/runs/s/r/stop", {}], ["GET", "/v1/cost/repos", undefined]] as [string, string, unknown][]) {
+      eq((await call(a, meth, path, { tok, body })).status, 403, `${meth} ${path} ${m}`);
+    }
+    const junk = await call(a, "GET", "/v1/runs", { tok: "lkr_nothing" });
+    const i = tok.length - 10, alt = tok.slice(0, i) + (tok[i] === "A" ? "B" : "A") + tok.slice(i + 1);
+    for (const bad of [ten.mintRunToken("own", "q-rt2", new Date(Date.now() - 1000))!, alt, ten.mintRunToken("other", "q-rt2", new Date(Date.now() + 3600_000))!]) {
+      const r = await call(a, "POST", "/v1/ingest", { tok: bad, body: { source: "s", run_id: "r", events: [] } });
+      eq([r.status, r.body], [401, junk.body], `a bad run token ${m}`);
+    }
+    eq(junk.status, 401, `a malformed one ${m}`);
+    a.close();
+  }
+  ok(auth.requiredScope("POST", "/v1/ingest") === "runs:ingest" && auth.requiredScope("POST", "/v1/runners/report") === "runs:ingest" && auth.requiredScope("GET", "/v1/cost/usage") === "runs:ingest", "the three routes");
+  eq(auth.runActorOf(ten.mintRunToken("own", "q-7", new Date(Date.now() + 60_000))!, ten.ownerTokenSha256("own"), new Date())?.item, "q-7", "the actor carries the item id");
+});
+await leg("RT3 a queue worker gives its run a run token for the item, never its own Hub token; a worker with no token passes none", async () => {
+  for (const own of ["own", undefined]) {
+    const a = mk({ queue: true, ...(own ? { token: own } : {}) }), d = checkout(`rt3-${own ?? "none"}`), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
+    ok([200, 201].includes(add(db, "acme/api#5").status), "queued");
+    const seen: (string | undefined)[] = [], c = cli(a, d, own ? { LOKI_CONTROL_TOKEN: own } : {});
+    eq(await c.run(["work", "--once"], { runner: async (_r: string, o: { env?: Record<string, string | undefined> }) => { seen.push(o.env?.LOKI_CONTROL_TOKEN); return { rc: 0, output: "" }; } }), 0, `ran (${own ?? "no token"}): ${c.errs.join("")}`);
+    eq(seen.length, 1, "one run");
+    if (own) ok(!!seen[0] && seen[0] !== own && seen[0]!.startsWith("lkr_") && ten.runTokenItem(ten.ownerTokenSha256(own), seen[0]!) !== null, "a run token, not the worker's");
+    else eq(seen[0], undefined, "no token passed");
+    ok(!c.outs.concat(c.errs).join("").includes("lkr_"), "the run token is never printed");
+    a.close();
+  }
+  eq(queueCmd.runHubEnv({ LOKI_CONTROL_TOKEN: "own", X: "1" }, "bad id!"), { X: "1" }, "an item id a token cannot carry: no token, never the worker's");
+});
+// #827 L2: a queued or child run carries no Loki time limit; a user value of any length is kept; the run token always expires.
+await leg("L2a the item time limit: unset or invalid is no limit (Infinity), a user value of any size is kept (past 2^31-1 ms too)", () => {
+  const notes: string[] = [], w = (s: string) => { notes.push(s); };
+  eq([queueCmd.itemTimeoutMin(undefined, w), queueCmd.itemTimeoutMin("  ", w)].map(String), ["Infinity", "Infinity"], "unset");
+  eq([queueCmd.itemTimeoutMin("0.02", w), queueCmd.itemTimeoutMin("100000", w), queueCmd.itemTimeoutMin("1e9", w)], [0.02, 100000, 1e9], "user values kept");
+  eq(notes.length, 0, "no note for a usable value");
+  eq(String(queueCmd.itemTimeoutMin("x", w)), "Infinity", "invalid"); ok(notes.length === 1 && /no time limit/.test(notes[0]!) && !/120/.test(notes[0]!), `note ${JSON.stringify(notes)}`);
+  const src = readFileSync(join(ROOT, "loki-ts/src/commands/queue.ts"), "utf8");
+  ok(src.includes('armTimer(() => stopGroup(), itemTimeoutMin(process.env["LOKI_QUEUE_ITEM_TIMEOUT_MIN"]) * 60_000)') && !/setTimeout\(\(\) => stopGroup\(\), itemTimeoutMin/.test(src), "the runner arms the item limit through armTimer (Infinity arms nothing)");
+});
+await leg("L2b the run token: no item limit or one past the 10-digit expiry lives 7 days; a finite user limit keeps limit plus an hour; it always verifies and always expires", () => {
+  const now = new Date(Date.UTC(2026, 11, 11, 12, 0, 0)), sha = ten.ownerTokenSha256("own");
+  const expOf = (env: Record<string, string>) => { const t = queueCmd.runHubEnv({ LOKI_CONTROL_TOKEN: "own", ...env }, "q-l2b", now).LOKI_CONTROL_TOKEN as string | undefined; ok(!!t && t.startsWith("lkr_"), `a run token for ${JSON.stringify(env)}`); return { t: t!, exp: Number(t!.split(".")[1]) * 1000 }; };
+  const week = 7 * 24 * 3600_000;
+  for (const env of [{}, { LOKI_QUEUE_ITEM_TIMEOUT_MIN: "1e12" }, { LOKI_QUEUE_ITEM_TIMEOUT_MIN: "x" }]) {
+    const { t, exp } = expOf(env);
+    eq(exp - now.getTime(), week, `7 days for ${JSON.stringify(env)}`);
+    eq(ten.runTokenItem(sha, t, now), "q-l2b", "verifies now");
+    eq(ten.runTokenItem(sha, t, new Date(now.getTime() + week + 1000)), null, "expired after 7 days");
+  }
+  eq(expOf({ LOKI_QUEUE_ITEM_TIMEOUT_MIN: "30" }).exp - now.getTime(), 90 * 60_000, "30 minutes plus an hour");
+  eq(queueCmd.RUN_TOKEN_LIFE_MS, week, "the exported life");
+});
+await leg("L2c loki queue run --parallel: the user's number is used as given (6 in flight, not 4)", async () => {
+  const dir = join(T, "l2c", ".loki"); mkdirSync(dir, { recursive: true });
+  const base = { lokiDir: dir, governor: async () => ({ ok: true, hold: false, reason: "ok" }), now: () => new Date(), out: () => {}, err: () => {} };
+  eq(queueCmd.queueAdd(["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4", "acme/api#5", "acme/api#6"], { ...base, runner: async () => ({ rc: 0, output: "" }) }), 0, "added");
+  let inFlight = 0, most = 0, open: () => void = () => {};
+  const gate = new Promise<void>((r) => { open = r; });
+  const run = queueCmd.queueRun(["--no-pr"], { ...base, parallel: 6, runner: async () => { inFlight++; most = Math.max(most, inFlight); if (inFlight === 6) open(); await Promise.race([gate, new Promise((r) => setTimeout(r, 3000))]); inFlight--; return { rc: 0, output: "", verdict: "VERIFIED", costUsd: 0 }; } });
+  await run;
+  eq(most, 6, "items in flight at once");
+});
+// #828 F4: the Hub halt switch and the stored open-item caps (POST /v1/queue/settings), kept as actions rows the retention sweep never removes.
+await leg("F4a halt: lease hands out nothing (reason halted, the worker keeps polling) while enqueue still works; clearing it leases again", () => {
+  const db = store();
+  eq(Q.queueSettings(db).halted, false, "not halted with no row");
+  eq(add(db, "acme/api#1").status, 201, "queued");
+  const h = Q.setQueueSettings(db, { halt: true, reason: "incident 42" }, { now: at(1) });
+  eq([h.status, h.body.settings.halted, h.body.settings.reason], [200, true, "incident 42"], "halted");
+  const l = Q.lease(db, { owner: "w" }, { now: at(2), limits: LIM });
+  eq([l.status, l.body.item, l.body.reason, l.body.halt_reason], [200, null, "halted", "incident 42"], "lease while halted");
+  eq(add(db, "acme/api#2", {}, 3).status, 201, "enqueue while halted");
+  // the retention sweep (kind queue.%) far in the future still keeps the halt
+  eq(add(db, "acme/web#1", { repo: "acme/web" }, 86_400 * 400).status, 201, "an enqueue a year later");
+  eq(Q.queueSettings(db).halted, true, "the halt survives the retention sweep");
+  eq(Q.setQueueSettings(db, { halt: false }, { now: at(4) }).body.settings, { ...Q.queueSettings(db), halted: false, reason: null }, "cleared");
+  ok(Q.lease(db, { owner: "w" }, { now: at(5), limits: LIM }).body.item?.id, "leases again once cleared");
+  eq(Q.setQueueSettings(db, { halt: "yes" }).status, 400, "halt must be a boolean");
+  eq(Q.setQueueSettings(db, {}).status, 400, "nothing to set");
+  eq(Q.setQueueSettings(db, { org: "acme", halt: true }).status, 400, "the halt is global");
+});
+await leg("F4b caps: the global stored cap and, with tenancy on, an organisation's cap refuse an enqueue with 429 and the cap in the message; null removes it", () => {
+  const db = store();
+  eq(Q.setQueueSettings(db, { max_open: 2 }, { now: at(0) }).body.settings.max_open, 2, "global cap set");
+  eq([add(db, "acme/api#1").status, add(db, "acme/api#2").status], [201, 201], "two under the cap");
+  const r = add(db, "acme/api#3");
+  eq([r.status, r.body.code, r.body.max_open], [429, "queue_quota", 2], "third refused");
+  ok(/caps open queue items at 2/.test(String(r.body.error)), `message names the cap: ${r.body.error}`);
+  eq(Q.setQueueSettings(db, { max_open: null }).body.settings.max_open, null, "cap removed");
+  eq(add(db, "acme/api#3").status, 201, "queued once the cap is removed");
+  eq(Q.setQueueSettings(db, { org: "acme", max_open: 1 }).status, 404, "an unknown organisation is refused");
+  db.query("insert into orgs (id, name, created_at) values ('acme', 'Acme', ?)").run(at(0).toISOString());
+  db.query("insert into projects (org_id, id, name, created_at) values ('acme', 'p', 'P', ?)").run(at(0).toISOString());
+  db.query("insert into project_repos (org_id, project_id, repo) values ('acme', 'p', 'acme/api')").run();
+  eq(Q.setQueueSettings(db, { org: "acme", max_open: 3 }).status, 200, "organisation cap set");
+  const was = process.env.LOKI_TENANCY;
+  try {
+    delete process.env.LOKI_TENANCY;
+    eq(add(db, "acme/api#4").status, 201, "tenancy off: the organisation cap is not read");
+    process.env.LOKI_TENANCY = "1";
+    const o = add(db, "acme/api#5");
+    eq([o.status, o.body.code, o.body.org, o.body.max_open], [429, "queue_quota", "acme", 3], "organisation over its cap");
+    eq(add(db, "other/svc#1", { repo: "other/svc" }).status, 201, "another organisation's repository is not counted");
+  } finally { if (was === undefined) delete process.env.LOKI_TENANCY; else process.env.LOKI_TENANCY = was; }
+});
+await leg("F4c the settings routes are the owner's: declared machine, a halted Hub says so in stats and lease", async () => {
+  eq([auth.requiredScope("GET", "/v1/queue/settings"), auth.requiredScope("POST", "/v1/queue/settings")], ["machine", "machine"], "owner only");
+  const a = mk({ queue: true, token: "own" });
+  eq((await call(a, "POST", "/v1/queue/settings", { body: { halt: true } })).status, 401, "no token");
+  const s = await call(a, "POST", "/v1/queue/settings", { tok: "own", body: { halt: true, reason: "stop now" } });
+  eq([s.status, (s.body.settings as { halted: boolean }).halted], [200, true], "set");
+  eq((await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.halted, true, "stats shows the halt");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "acme/api#1", repo: "acme/api" } })).status, 201, "enqueue works");
+  eq((await call(a, "POST", "/v1/queue/lease", { tok: "own", body: { owner: "w" } })).body.reason, "halted", "lease answers halted");
+  eq(((await call(a, "GET", "/v1/queue/settings", { tok: "own" })).body.settings as { reason: string }).reason, "stop now", "read back");
+  a.close();
+});
+await leg("F4d worker token (#828): role worker holds only queue:work and queue:stats; it leases and completes its organisation's items, never another's, and cannot enqueue, cancel or change settings; an admin token gains nothing", async () => {
+  eq(ten.ROLE_SCOPES.worker, ["queue:work", "queue:stats"], "the worker role");
+  for (const r of ["owner", "admin", "member", "viewer"]) ok(!(ten.ROLE_SCOPES[r] as string[]).some((s) => s.startsWith("queue:")), `${r} holds no queue scope`);
+  const a = mk({ queue: true, tenancy: true, token: "own" });
+  ten.createOrg(a.db, { id: "acme" }); ten.createOrg(a.db, { id: "beta" });
+  ten.addProjectRepos(a.db, { orgId: "acme", repos: ["acme/api"] }); ten.addProjectRepos(a.db, { orgId: "beta", repos: ["beta/web"] });
+  const w = ten.createToken(a.db, { orgId: "acme", name: "pool", role: "worker" });
+  eq(w.scopes, ["queue:work", "queue:stats"], "a worker token carries the two scopes by default");
+  ten.createUser(a.db, { id: "ada" }); ten.setMembership(a.db, { orgId: "acme", userId: "ada", role: "admin" });
+  const adm = ten.createToken(a.db, { orgId: "acme", name: "ada", userId: "ada" });
+  ok(!(adm.scopes as string[]).includes("queue:work"), "an admin token made without scopes does not gain queue:work");
+  ok(/more than the admin role allows/.test((() => { try { ten.createToken(a.db, { orgId: "acme", name: "ada2", userId: "ada", scopes: ["queue:work"] }); return ""; } catch (e) { return (e as Error).message; } })()), "an admin cannot ask for queue:work");
+  eq((await call(a, "POST", "/v1/queue/lease", { tok: adm.token, body: { owner: "x" } })).status, 403, "admin token cannot lease");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "beta/web#1", repo: "beta/web" } })).status, 201, "beta item");
+  eq((await call(a, "POST", "/v1/queue/lease", { tok: w.token, body: { owner: "pool-1" } })).body.item, null, "another organisation's item is not leased");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "acme/api#1", repo: "acme/api" } })).status, 201, "acme item");
+  const l = await call(a, "POST", "/v1/queue/lease", { tok: w.token, body: { owner: "pool-1" } });
+  const item = l.body.item as { id: string; repo: string };
+  eq(item?.repo, "acme/api", "its own organisation's item");
+  eq((await call(a, "POST", `/v1/queue/items/${item.id}/heartbeat`, { tok: w.token, body: { lease_token: l.body.lease_token } })).status, 200, "heartbeat");
+  eq(((await call(a, "POST", `/v1/queue/items/${item.id}/complete`, { tok: w.token, body: { lease_token: l.body.lease_token, result: { rc: 0 } } })).body.item as { state: string }).state, "done", "complete");
+  const st = await call(a, "GET", "/v1/queue/stats", { tok: w.token });
+  eq([st.status, st.body], [200, { queued: 1, leased: 0, halted: false }], "depth only for a scoped token");
+  ok("runners" in (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body, "the owner gets the full body");
+  for (const [m, p, body] of [["POST", "/v1/queue/items", { kind: "start", ref: "acme/api#2", repo: "acme/api" }], ["POST", "/v1/queue/settings", { halt: true }], ["GET", "/v1/queue/settings", undefined], ["POST", `/v1/queue/items/${item.id}/cancel`, {}], ["GET", "/v1/queue/items", undefined]] as [string, string, unknown][])
+    eq((await call(a, m, p, { tok: w.token, body })).status, 403, `worker refused on ${m} ${p}`);
+  a.close();
+});
+
+await leg("F4e intake token (#828): role intake holds only queue:enqueue; it enqueues for its organisation's repositories and is refused everywhere else, another organisation's or a repository-less item included; the open-item cap applies; no other role or default token gains the scope", async () => {
+  eq(ten.ROLE_SCOPES.intake, ["queue:enqueue"], "the intake role");
+  for (const r of ["owner", "admin", "member", "viewer", "worker"]) ok(!(ten.ROLE_SCOPES[r] as string[]).includes("queue:enqueue"), `${r} does not hold queue:enqueue`);
+  const a = mk({ queue: true, tenancy: true, token: "own" });
+  ten.createOrg(a.db, { id: "acme" }); ten.createOrg(a.db, { id: "beta" });
+  ten.addProjectRepos(a.db, { orgId: "acme", repos: ["acme/api"] }); ten.addProjectRepos(a.db, { orgId: "beta", repos: ["beta/web"] });
+  const t = ten.createToken(a.db, { orgId: "acme", name: "hook", role: "intake" });
+  eq(t.scopes, ["queue:enqueue"], "an intake token carries the one scope by default");
+  ten.createUser(a.db, { id: "ada" }); ten.setMembership(a.db, { orgId: "acme", userId: "ada", role: "admin" });
+  const adm = ten.createToken(a.db, { orgId: "acme", name: "ada", userId: "ada" });
+  ok(!(adm.scopes as string[]).includes("queue:enqueue"), "an admin token made without scopes does not gain queue:enqueue");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: adm.token, body: { kind: "start", ref: "acme/api#9", repo: "acme/api" } })).status, 403, "admin token cannot enqueue");
+  const put = await call(a, "POST", "/v1/queue/items", { tok: t.token, body: { kind: "start", ref: "acme/api#1", repo: "Acme/API.git", request: { pr: true } } });
+  eq([put.status, (put.body.item as { repo: string } | undefined)?.repo], [201, "acme/api"], "it enqueues for its own organisation's repository");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: t.token, body: { kind: "start", ref: "beta/web#1", repo: "beta/web" } })).status, 403, "not for another organisation's repository");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: t.token, body: { kind: "trigger.job", ref: "x", repo: null } })).status, 403, "not without a repository of its organisation");
+  eq((await call(a, "POST", "/v1/queue/settings", { tok: "own", body: { max_open: 1 } })).status, 200, "owner sets a cap of one open item");
+  eq((await call(a, "POST", "/v1/queue/items", { tok: t.token, body: { kind: "start", ref: "acme/api#2", repo: "acme/api" } })).status, 429, "the open-item cap applies to it");
+  const id = (put.body.item as { id: string }).id;
+  for (const [m, p, body] of [["POST", "/v1/queue/lease", { owner: "x" }], ["GET", "/v1/queue/items", undefined], ["GET", `/v1/queue/items/${id}`, undefined], ["POST", `/v1/queue/items/${id}/cancel`, {}], ["GET", "/v1/queue/settings", undefined], ["POST", "/v1/queue/settings", { halt: true }], ["GET", "/v1/queue/stats", undefined], ["GET", "/v1/runs", undefined]] as const)
+    eq((await call(a, m, p, { tok: t.token, body })).status, 403, `intake refused on ${m} ${p}`);
   a.close();
 });
 

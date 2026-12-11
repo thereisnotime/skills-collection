@@ -20,7 +20,10 @@ export interface RunRow {
   origin_repo: string | null;
   issue_ref: string | null;
   change_id?: string; // the piece of work this run belongs to (#work/<change_id>); absent on an older server
+  runner?: { id: string; name: string | null; where: string | null; pool: string | null; version: string | null } | null; // RELEASE C: as run.started recorded it; null on an older Loki's run
+  actor?: string | null; started_by?: string | null; // RELEASE C: the person (LOKI_ACTOR or git user.name) and hub:<who>, queue:<item> or cli
   title?: string | null; // intake task title (or issue title); null until intake completes
+  title_full?: string; // E1: the uncut title when `title` was cut at a word with "..." (the work page heading shows it)
   task_source: string | null;
   provider: string | null;
   model: string | null;
@@ -155,7 +158,7 @@ export const getHealth = (): Promise<Health> => get<Health>("/health");
 
 /** #743: the service itself, for Settings. restarts are the wrapper's recent restarts (requested ones flagged), newest last. */
 export interface ServiceRestart { at: string; exit: number | null; signal: string | null; requested?: boolean }
-export interface ServiceInfo { pid: number; keeper_pid: number | null; supervised: boolean; version: string; installed_version: string; started_at: string | null; restarts: ServiceRestart[]; stopped: null; failed: { at: string; reason: string } | null }
+export interface ServiceInfo { pid: number; keeper_pid: number | null; supervised: boolean; version: string; installed_version: string; latest_version?: string | null; started_at: string | null; restarts: ServiceRestart[]; stopped: null; failed: { at: string; reason: string } | null }
 export const getService = (): Promise<ServiceInfo> => get<ServiceInfo>("/v1/service");
 /** Ask the service to restart itself (its wrapper starts a new server on the same port; runs keep going). Resolves with the pid that is leaving. */
 export const restartService = (): Promise<{ ok: true; pid: number }> => postJson("/v1/service/restart", {});
@@ -225,7 +228,7 @@ export function watchRuns(onChange: () => void, retryMs = 3000, health: { onDown
 }
 /** Start a run: target is owner/repo#N or a plain task. */
 export type RoleModels = Partial<Record<"plan" | "dev" | "test" | "review" | "advisor", string>>;
-export interface StartOptions { repo: string; provider?: string; model?: string; budget?: string; roles?: RoleModels }
+export interface StartOptions { repo: string; provider?: string; model?: string; budget?: string; roles?: RoleModels; split?: boolean }
 export const startRun = (target: string, o: StartOptions): Promise<StartAck & { ok: true; pid: number; command: string }> => postJson("/v1/start", { target, ...o });
 
 /** Remove one run and its events. Resolves with what the server says was removed; rejects with the server's own error text. */
@@ -238,7 +241,9 @@ export async function deleteRun(source: string, run: string): Promise<{ ok: true
 
 // What the work views read beyond a run's own row: the acceptance table, the stop reason, a repository's knowledge, providers and outcome metrics.
 export interface AcceptanceRow { line: string; status: "met" | "unmet" | "waiting"; checks: number; reason: string | null }
-export interface RunDetail extends RunDetailResponse { acceptance?: AcceptanceRow[]; acceptance_source?: "issue" | "plan"; proof?: { round: number; exit: number | null; proved: number; failed: number; seconds: number } | null; stop_reason?: string | null }
+/** RELEASE B: what a run with no acceptance list of its own promised before the build (server runs.ts promiseView), or why no list was written. Shown apart from acceptance: no line of it is proved by the run. */
+export type PromiseView = { source: string; lines: { line: string; check: string }[] } | { none: string };
+export interface RunDetail extends RunDetailResponse { asked?: string /* CLEAN-TITLE: a free-text run's whole request (the heading is its short title) */; split_note?: string /* #815: the judge read the task as several pieces of work */; acceptance?: AcceptanceRow[]; acceptance_source?: "issue" | "plan"; promise?: PromiseView; proof?: { round: number; exit: number | null; proved: number; failed: number; seconds: number } | null; stop_reason?: string | null }
 export const getRunDetail = (source: string, run: string): Promise<RunDetail> => get<RunDetail>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}`);
 
 /** Every run, page by page through next_cursor (200 a page). */
@@ -268,7 +273,7 @@ export interface ProviderRow { id: string; installed: boolean; version: string |
 export const getProviders = (): Promise<{ providers: ProviderRow[]; catalog_updated: string | null }> => get("/v1/providers");
 
 export interface CostPerVerified { value: number | null; n: number; label: string; spend_usd: number | null; priced_runs: number; unpriced_runs: number; verified_runs: number }
-export const getOutcomes = (): Promise<{ cost_per_verified_usd?: CostPerVerified; runs_finished?: number }> => get("/v1/stats/outcomes");
+export const getOutcomes = (f: ViewFilter = {}): Promise<{ cost_per_verified_usd?: CostPerVerified; runs_finished?: number }> => get(`/v1/stats/outcomes${filterQs({ repo: f.repo, runner: f.runner, actor: f.actor, model: f.model, since: f.since })}`);
 
 /** GET /v1/improve/causes: why runs end below VERIFIED, grouped and ranked (loki improve). The shape of loki-ts metrics/improve_causes.ts CausesReport. */
 export interface CauseGroup {
@@ -278,7 +283,7 @@ export interface CauseGroup {
   fix: string; fix_plain: string; next_step: string;
 }
 export interface CausesReport { schema: string; window: { runs_read: number; ok: number; blamed: number; skipped: Record<string, number> }; groups: CauseGroup[] }
-export const getCauses = (repo: string | null): Promise<CausesReport> => get<CausesReport>(`/v1/improve/causes${repo ? `?repo=${encodeURIComponent(repo)}` : ""}`);
+export const getCauses = (repo: string | null, f: ViewFilter = {}): Promise<CausesReport> => get<CausesReport>(`/v1/improve/causes${filterQs({ runner: f.runner, actor: f.actor, model: f.model, since: f.since }, { repo })}`); // HUB FILTERS R2
 
 /** GET /v1/pr-state: the last GitHub state read for each run's pull request. A url absent from states is unknown (or being checked while `checking` is true). */
 export interface PrStateEntry { state: "merged" | "open" | "closed"; merged_at: string | null; checked_at: string }
@@ -331,7 +336,7 @@ export interface ChangeDetail extends ChangeRow {
   unsigned_decision_count: number; unsigned_approval_count: number; unsigned_deploy_count: number; unsigned_link_count: number;
   policy_decisions: ChangeFact[]; approvals: ChangeFact[]; deploys: ChangeFact[]; links: ChangeFact[];
 }
-export interface ChangeQuery { status?: string; repo?: string; since?: string; limit?: number; cursor?: string | null }
+export interface ChangeQuery { status?: string; repo?: string; since?: string; until?: string; runner?: string; actor?: string; model?: string; limit?: number; cursor?: string | null } // HUB FILTERS R2: until, runner, actor, model
 export function listChanges(q: ChangeQuery = {}): Promise<ChangesResponse> {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== null && v !== "") p.set(k, String(v));
@@ -345,7 +350,10 @@ export interface StatsReport {
   breakdown: { verified: number; failed: number; already_satisfied: number; other: number }; verified_unchecked: number;
   cost: { measured_usd: number | null; measured_runs: number; partial_usd: number | null; partial_runs: number; label: string };
 }
-export const getStats = (since: string | null): Promise<StatsReport> => get<StatsReport>(`/v1/stats${since ? `?since=${encodeURIComponent(since)}` : ""}`);
+/** HUB FILTERS R2: a list route's query string from the filters a view sets (empty values dropped), "" when none. */
+export type ViewFilter = Readonly<Partial<Record<"repo" | "runner" | "actor" | "model" | "since" | "until" | "kind" | "label", string>>>;
+export const filterQs = (f: ViewFilter = {}, extra: Record<string, string | null | undefined> = {}): string => { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ ...extra, ...f })) if (v) p.set(k, v); const s = p.toString(); return s ? `?${s}` : ""; };
+export const getStats = (since: string | null, f: ViewFilter = {}): Promise<StatsReport> => get<StatsReport>(`/v1/stats${filterQs(f, { since })}`);
 
 // ---- Organisation (lane A4 routes, mounted only with LOKI_TENANCY=1). Read only: members and tokens change through `loki control tenancy`. ----
 export interface WhoAmI { kind: "owner" | "user" | "service"; actor?: string; org?: string; user?: string | null; role?: string; scopes?: string[]; token_id?: string }
@@ -362,8 +370,8 @@ export const getMembers = (): Promise<{ org: string; members: Member[] }> => get
 export interface TokenRow { id: string; name: string; org_id: string; user_id: string | null; role: string | null; scopes: string[]; created_at: string; expires_at: string | null; revoked_at: string | null; last_used_at: string | null }
 export const getTokens = (): Promise<{ org: string; tokens: TokenRow[] }> => get("/v1/org/tokens");
 export interface AuditRow { id: number; ts: string; actor: string; kind: string; target: string | null; result: string; detail: string | null }
-export const listAudit = (cursor: string | null, limit = 50): Promise<{ actions: AuditRow[]; total: number; next_cursor: string | null }> =>
-  get(`/v1/audit?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+export const listAudit = (cursor: string | null, limit = 50, f: ViewFilter = {}): Promise<{ actions: AuditRow[]; total: number; next_cursor: string | null }> =>
+  get(`/v1/audit${filterQs({ actor: f.actor, kind: f.kind, since: f.since, until: f.until }, { limit: String(limit), cursor })}`); // HUB FILTERS R2: actor, kind, since, until
 
 // Loki Hub contract (fixed API; the Server lane implements the routes). Every call rejects with HttpError, and a view reads status 404 as
 // "this control service does not serve this yet": an older server answers 404 for all four, and the page says so instead of crashing.
@@ -387,7 +395,7 @@ export interface WorkResponse { work: WorkItem[]; counts: WorkCounts; hidden: { 
 /** What this Hub can do (the caps GET /v1/work sends), read from the smallest list. Null from an older server that sends none. */
 export const getWorkCaps = (): Promise<WorkCaps | null> => getWork({ bucket: "running" }).then((w) => w.caps ?? null);
 export const getWorkItem = (id: string): Promise<{ work: WorkItem; caps?: WorkCaps }> => get(`/v1/work/${encodeURIComponent(id)}`);
-export interface WorkQuery { bucket?: WorkBucket; repo?: string | null; q?: string; include_hidden?: boolean }
+export interface WorkQuery { bucket?: WorkBucket; repo?: string | null; q?: string; include_hidden?: boolean; runner?: string; actor?: string; model?: string; since?: string } // RELEASE C: runner, actor, model, since
 /** GET /v1/work. */
 export function getWork(w: WorkQuery = {}): Promise<WorkResponse> {
   const q = new URLSearchParams();
@@ -395,6 +403,7 @@ export function getWork(w: WorkQuery = {}): Promise<WorkResponse> {
   if (w.repo) q.set("repo", w.repo);
   if (w.q && w.q.trim()) q.set("q", w.q.trim());
   if (w.include_hidden !== undefined) q.set("include_hidden", w.include_hidden ? "1" : "0");
+  for (const k of ["runner", "actor", "model", "since"] as const) if (w[k]) q.set(k, w[k]!);
   const s = q.toString();
   return get<WorkResponse>(`/v1/work${s ? `?${s}` : ""}`);
 }
@@ -428,11 +437,17 @@ export const publishRun = (source: string, run: string): Promise<{ ok: true; pr_
 export type RunnerState = "live" | "quiet" | "gone";
 export interface Runner {
   id: string; name: string; kind: "cli" | "queue" | "ci" | "unknown" | string; version: string | null; running: number; capacity: number | null; holding: number | null;
-  last_heard_at: string; state: RunnerState; version_behind: boolean; identity: "reported" | "none"; source: string | null;
+  last_heard_at: string; state: RunnerState; version_behind: boolean; source: string | null;
+  /** reported: live reports; recorded: from its runs' run.started only; local: this Hub's own machine; none: no identity reported (RELEASE C). */
+  identity: "reported" | "recorded" | "local" | "none";
+  where?: string | null; pool?: string | null; repos?: string[]; runs_total?: number; last_run_at?: string | null; // RELEASE C; absent on an older server
 }
-export interface RunnersResponse { runners: Runner[]; thresholds: { live_s: number; gone_s: number } }
-/** GET /v1/runners. */
-export const getRunners = (): Promise<RunnersResponse> => get<RunnersResponse>("/v1/runners");
+export interface RunnersResponse { runners: Runner[]; thresholds: { live_s: number; gone_s: number }; hidden_gone?: number }
+/** GET /v1/runners, with the RELEASE C filters (state, repo, kind, where, pool, version, q, include_gone=1); an older server ignores them. */
+export const getRunners = (f: Readonly<Record<string, string | undefined>> = {}): Promise<RunnersResponse> => {
+  const q = new URLSearchParams(); for (const [k, v] of Object.entries(f)) if (v) q.set(k, v);
+  const s = q.toString(); return get<RunnersResponse>(`/v1/runners${s ? `?${s}` : ""}`);
+};
 /** DELETE /v1/runners/:id: forget a gone runner (owner only; 409 runner_not_gone, 400 unnamed_runner, 403 owner_only). The route reads a JSON content type. */
 export async function forgetRunner(id: string): Promise<{ ok: true; forgotten: string }> {
   const res = await fetch(`${base()}/v1/runners/${encodeURIComponent(id)}`, { method: "DELETE", headers: authHeaders({ "content-type": "application/json" }) });

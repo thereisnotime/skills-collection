@@ -5,13 +5,17 @@
 // `--accept` writes the Hub's own "It is fair" record (a run_decisions row in control.db, the table routes/decisions.ts writes) for each such item;
 // `--text` posts the text on the issue (engine10-push.sh issue-comment) and keeps it in the run folder, so the next `loki start` of the issue
 // continues the draft with that text as its open item (commands/issues_run.ts draftHolds).
+// With a program open in this folder (a long goal worked round after round, features/speed/run_group.ts), an answer or direction also goes into
+// the program record's answers, where the driver's takeSteer writes, so the next round's planner reads it. A program part's question is answered
+// there only (the driver plans its follow-up; a hand resume would bypass the record). Not through .loki/HUMAN_INPUT.md: a local part runs in this
+// checkout and its own session would use that text up before the planner saw it.
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { conflictReasonOf, DECIDE_ANSWER, questionOf, readEvents, type QuestionCard } from "../engine10/events.ts";
 import { clipWords } from "../util/term_width.ts";
-import { displayFactsOf, displayLabel, holdItemId } from "../engine10/hold_labels.ts";
+import { DISPLAY_READY, displayFactsOf, displayLabel, holdItemId } from "../engine10/hold_labels.ts";
 import { eventsPath, latestRunId, listRunIds, runsRoot } from "../commands/run_status.ts";
 import { sourceId } from "../../../packages/control-plane/src/shipper/ship.ts";
 import { tenancyOn } from "../../../packages/control-plane/src/db/tenancy.ts";
@@ -91,7 +95,7 @@ export function cardLines(runId: string, card: QuestionCard | null, question: st
 }
 /** The items of a finished PARTIAL run that are review questions, read from its local events as the Hub reads them (no receipt, outcome PARTIAL),
  *  with the receipt sha the Hub keys decisions on. A string says why the run takes no review answer. */
-export interface ReviewRun { runId: string; runDir: string; receipt: string; items: { id: string; kind: string; file: string | null; raw: string; what: string }[] }
+export interface ReviewRun { runId: string; runDir: string; receipt: string; items: { id: string; kind: string; file: string | null; raw: string; what: string }[]; /** the display label the Hub shows for the run (control-plane runs.ts displayFor reads it the same way) */ label: string; reason: string | null }
 export function readReviewQuestions(repoDir: string, runId: string): ReviewRun | string {
   if (!validId(runId)) return "invalid run id (letters, digits, . _ - only)";
   const p = eventsPath(runsRoot(process.env, repoDir), runId);
@@ -100,10 +104,10 @@ export function readReviewQuestions(repoDir: string, runId: string): ReviewRun |
   if (verdict !== "PARTIAL") return `run ${runId} is not a PARTIAL run waiting on a review question (verdict ${typeof verdict === "string" ? verdict : "none yet"})`;
   const sealed = evs.findLast((e) => e.type === "receipt.sealed")?.data as Record<string, unknown> | undefined, receipt = typeof sealed?.["receipt_sha256"] === "string" && /^[0-9a-f]{64}$/.test(sealed["receipt_sha256"] as string) ? sealed["receipt_sha256"] as string : "";
   if (!receipt) return `run ${runId} has no sealed receipt`;
-  let items: ReviewRun["items"] = [];
-  try { items = displayLabel(displayFactsOf(evs, null, "PARTIAL")).items.filter((i) => i.kind === "review question").map((i) => ({ id: holdItemId(i.raw), kind: i.kind, file: i.file, raw: i.raw, what: i.what })); } catch { items = []; }
+  let items: ReviewRun["items"] = [], label = "PARTIAL", reason: string | null = null;
+  try { const dl = displayLabel(displayFactsOf(evs, null, "PARTIAL")); label = dl.label; reason = dl.reason; items = dl.items.filter((i) => i.kind === "review question").map((i) => ({ id: holdItemId(i.raw), kind: i.kind, file: i.file, raw: i.raw, what: i.what })); } catch { items = []; }
   if (!items.length) return `run ${runId} holds no review question`;
-  return { runId, runDir: p.slice(0, -"/events.jsonl".length), receipt, items };
+  return { runId, runDir: p.slice(0, -"/events.jsonl".length), receipt, items, label, reason };
 }
 /** The Hub's "It is fair" record for each review question, written straight into the Hub database (control.db, table run_decisions) with the
  *  route's own idempotency (the same person, decision and note on the same receipt is not written twice). Only an existing database that already
@@ -135,6 +139,8 @@ export const REVIEW_ANSWER_FILE = "review-answer.json";
 /** `loki answer <run> --accept | --text "..."` for a run held by a review question. Never resumes the run. */
 async function answerReview(r: ReviewRun, o: { accept: boolean; text?: string }, d: AnswerDeps): Promise<number> {
   if (o.accept) {
+    // the Hub's rule (control-plane routes/decisions.ts: only a run labelled READY FOR REVIEW takes decisions), read from the same display label
+    if (r.label !== DISPLAY_READY) { d.err(`loki answer: run ${r.runId} reads ${r.label}${r.reason ? ` (${r.reason})` : ""}, not ${DISPLAY_READY}, so --accept cannot decide it; finish or answer what else holds it first.`); return 2; }
     const res = await (d.recordFair ?? recordFair)(d.dbPath ?? (await import("../commands/control.ts")).controlDb(d.env), d.repoDir, r);
     if (typeof res === "string") {
       writeFileSync(join(r.runDir, "review-accept.json"), `${JSON.stringify({ decision: "fair", items: r.items.map((i) => i.id), receipt_sha256: r.receipt, at: new Date().toISOString() })}\n`);
@@ -158,6 +164,28 @@ async function answerReview(r: ReviewRun, o: { accept: boolean; text?: string },
   d.out(`${posted}Run loki start ${issue ? `${issue.repo}#${issue.number}` : "<the same issue>"} again: it continues the draft with your answer as the open item.`);
   return 0;
 }
+/** Appends an answer or direction to the open program's record.answers (read fresh from disk, written, then read back to confirm). A live driver's
+ *  own later writes keep it (run_group.ts writeProgram keeps answer rows on disk). The record path and the round that reads it, or why not. */
+export async function recordProgramAnswer(repoDir: string, text: string, source: string): Promise<{ path: string; wave: number } | string> {
+  const rg = await import("./speed/run_group.ts");
+  for (let i = 0; i < 3; i++) {
+    const p = rg.openProgramFor(repoDir); if (!p) return "no program is open in this folder";
+    const at = new Date().toISOString(), wave = p.rec.waves.length + 1;
+    p.rec.answers.push({ wave, at, source, text });
+    try { rg.writeProgram(p.path, p.rec); } catch (e) { return (e as Error).message; }
+    if (rg.readProgram(repoDir, p.rec.goal)?.rec.answers.some((a) => a.at === at && a.text === text)) return { path: p.path, wave };
+  }
+  return "the answer did not stay in the program record (another writer replaced it three times)";
+}
+/** A program part's run (its events read from the part's own folder when it ran in one, else this checkout): the part id and its question card. */
+async function programPartRun(repoDir: string, runId: string): Promise<{ part: string; card: QuestionCard | null; blocked: boolean } | null> {
+  if (!existsSync(join(repoDir, ".loki", "milestones"))) return null; // no program record folder: nothing is loaded
+  const rg = await import("./speed/run_group.ts"), p = rg.openProgramFor(repoDir); if (!p || !rg.programRunIds(p.rec).has(runId)) return null;
+  const x = p.rec.waves.flatMap((w) => Object.values(w.parts)).findLast((y) => y.run_id === runId)!;
+  const evs = readEvents(eventsPath(x.worktree ? join(x.worktree, ".loki", "runs") : runsRoot(process.env, repoDir), runId));
+  return { part: x.id, card: questionOf(evs), blocked: evs.findLast((e) => e.type === "run.completed")?.data.verdict === "SPEC_CONFLICT" || x.result?.verdict === "SPEC_CONFLICT" };
+}
+const plainText = (t: string): string => t.replace(/[\x00-\x08\x0b-\x1f\x7f]+/g, " ").trim().slice(0, MAX_ANSWER);
 export async function runAnswer(args: string[], d: AnswerDeps): Promise<number> {
   let runId = "", text: string | undefined, decide = false, choice: string | undefined, accept = false;
   const pos: string[] = [];
@@ -181,12 +209,37 @@ export async function runAnswer(args: string[], d: AnswerDeps): Promise<number> 
   if ([decide, choice !== undefined, text !== undefined, accept].filter(Boolean).length > 1) { d.err("loki answer: give one of --decide, --choice <n>, --accept or the answer text"); return 2; }
   if (accept && !runId) { d.err("loki answer: --accept needs the run id: loki answer <run-id> --accept"); return 2; }
   if (accept && typeof readBlocked(d.repoDir, runId) !== "string") { d.err(`loki answer: run ${runId} is BLOCKED and waits on an answer; --accept is for a PARTIAL run's review question. Answer it with --choice, --text or --decide`); return 2; }
+  // A program is open: a part's question is answered in the program record only; an answer or direction with no run id goes into the record and
+  // then, as before, to a blocked single run if there is one.
+  const part = runId && !accept ? await programPartRun(d.repoDir, runId) : null;
+  if (part) {
+    const ch = part.card?.choices ?? [], n = Number(choice);
+    if (choice !== undefined && !(Number.isInteger(n) && n >= 1 && n <= ch.length)) { d.err(ch.length ? `loki answer: --choice must be 1 to ${ch.length}` : `loki answer: part ${part.part} offered no choices; use --decide or --text`); return 2; }
+    const said = plainText(decide ? DECIDE_ANSWER : choice !== undefined ? ch[n - 1]! : (text ?? ""));
+    if (!said) { d.err(`loki answer: no answer; pass loki answer ${runId} --text "<your answer>"`); return 2; }
+    const r = await recordProgramAnswer(d.repoDir, said, `loki answer ${runId} (part ${part.part})`);
+    if (typeof r === "string") { d.err(`loki answer: ${r}`); return 1; }
+    d.out(`Your answer to part ${part.part}${part.blocked ? "'s question" : ""} is in the program record (${r.path}); round ${r.wave}'s planner reads it and plans what follows. Other parts go on.`);
+    return 0;
+  }
   if (runId && (accept || text !== undefined) && typeof readBlocked(d.repoDir, runId) === "string") { // not BLOCKED: a PARTIAL run's review question, else the usual refusal below
     const rv = readReviewQuestions(d.repoDir, runId);
     if (typeof rv !== "string") return answerReview(rv, { accept, ...(text !== undefined ? { text } : {}) }, d);
     if (accept) { d.err(`loki answer: ${rv}`); return 2; }
   }
+  if (!runId && !accept && text !== undefined && plainText(text) && existsSync(join(d.repoDir, ".loki", "milestones"))) {
+    const rg = await import("./speed/run_group.ts"), prog = rg.openProgramFor(d.repoDir);
+    if (prog) {
+      const r = await recordProgramAnswer(d.repoDir, plainText(text), "loki answer");
+      if (typeof r === "string") { d.err(`loki answer: ${r}`); return 1; }
+      d.out(`Your direction is in the program record (${r.path}); round ${r.wave}'s planner reads it.`);
+      const ids = rg.programRunIds(prog.rec), single = listRunIds(runsRoot(process.env, d.repoDir)).reverse().find((x) => !ids.has(x) && typeof readBlocked(d.repoDir, x) !== "string");
+      if (!single) return 0;
+      runId = single; // today's behaviour for a blocked single run, with the same text
+    }
+  }
   const id = runId || newestBlocked(d.repoDir) || latestRunId(runsRoot(process.env, d.repoDir));
+  if (!runId && id && await programPartRun(d.repoDir, id)) { d.err(`loki answer: the newest question is from a part of the open program; answer it in the program record with loki answer ${id} --text "<your answer>" (or --choice <n>, --decide), and the next round plans what follows`); return 2; } // never a hand resume of a part
   if (!id) { d.err("loki answer: no runs found; nothing is BLOCKED"); return 2; }
   const b = readBlocked(d.repoDir, id);
   if (typeof b === "string") { d.err(`loki answer: ${b}`); return 2; }

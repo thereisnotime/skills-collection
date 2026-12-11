@@ -10661,9 +10661,9 @@
       "description": "Sets up and manages Postgres using the clickhousectl CLI \u2014 runs a local Docker-backed Postgres for development, and creates and operates managed ClickHouse Cloud Postgres services (connections, TLS, r",
       "path": "ClickHouse--agent-skills/skills/infra-postgres/SKILL.md",
       "remote_path": "skills/infra-postgres/SKILL.md",
-      "lines": 60,
-      "words": 530,
-      "code_blocks": 2,
+      "lines": 46,
+      "words": 359,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ],
@@ -10698,9 +10698,9 @@
       "description": "Use when a user wants to wire an OpenTelemetry collector into a Managed ClickStack service on ClickHouse Cloud, either by deploying a new local collector (Docker run or Docker Compose) or by configuri",
       "path": "ClickHouse--agent-skills/skills/clickstack-otel-collector/SKILL.md",
       "remote_path": "skills/clickstack-otel-collector/SKILL.md",
-      "lines": 855,
-      "words": 5570,
-      "code_blocks": 33,
+      "lines": 906,
+      "words": 5839,
+      "code_blocks": 37,
       "languages": [
         "bash",
         "yaml"
@@ -10712,9 +10712,9 @@
       "description": "Sets up and manages ClickHouse using the clickhousectl CLI \u2014 installs and runs a local ClickHouse server for development, and creates managed ClickHouse Cloud services for production (authentication, ",
       "path": "ClickHouse--agent-skills/skills/infra-clickhouse/SKILL.md",
       "remote_path": "skills/infra-clickhouse/SKILL.md",
-      "lines": 59,
-      "words": 486,
-      "code_blocks": 2,
+      "lines": 45,
+      "words": 320,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ],
@@ -12036,7 +12036,7 @@
       "path": "Imbad0202--academic-research-skills/agents/report_compiler_agent.md",
       "remote_path": "agents/report_compiler_agent.md",
       "lines": 356,
-      "words": 3715,
+      "words": 3920,
       "code_blocks": 8,
       "languages": [
         "json"
@@ -12147,8 +12147,8 @@
       "description": "\"Writes the full paper draft section by section from the structured outline and Paper Configuration Record\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/draft_writer_agent.md",
       "remote_path": "academic-paper/agents/draft_writer_agent.md",
-      "lines": 688,
-      "words": 8257,
+      "lines": 689,
+      "words": 8468,
       "code_blocks": 10,
       "languages": [
         "json",
@@ -12550,7 +12550,7 @@
       "path": "Imbad0202--academic-research-skills/deep-research/agents/report_compiler_agent.md",
       "remote_path": "deep-research/agents/report_compiler_agent.md",
       "lines": 356,
-      "words": 3715,
+      "words": 3920,
       "code_blocks": 8,
       "languages": [
         "json"
@@ -22788,8 +22788,8 @@
       "description": "\"When the user wants to reduce churn, or asks why customers cancel, whether to offer a discount or pause: cancellation flows, exit surveys, save offers, dunning and failed-payment recovery. For win-ba",
       "path": "coreyhaines31--marketingskills/skills/churn-prevention/SKILL.md",
       "remote_path": "skills/churn-prevention/SKILL.md",
-      "lines": 435,
-      "words": 2932,
+      "lines": 442,
+      "words": 3023,
       "code_blocks": 4,
       "languages": []
     },
@@ -22798,8 +22798,8 @@
       "description": "\"When the user wants better onboarding and activation, or asks why new users don't stick or what the first session should do: first-run experience, aha moments, checklists, empty states, time to value",
       "path": "coreyhaines31--marketingskills/skills/onboarding/SKILL.md",
       "remote_path": "skills/onboarding/SKILL.md",
-      "lines": 274,
-      "words": 1822,
+      "lines": 276,
+      "words": 1918,
       "code_blocks": 1,
       "languages": []
     },
@@ -22808,8 +22808,8 @@
       "description": "\"When the user wants to audit or diagnose SEO, or asks why traffic dropped, a page won't rank, or whether a setup like canonicals, hreflang, or redirects is right: technical SEO, indexing, Google upda",
       "path": "coreyhaines31--marketingskills/skills/seo-audit/SKILL.md",
       "remote_path": "skills/seo-audit/SKILL.md",
-      "lines": 500,
-      "words": 3041,
+      "lines": 220,
+      "words": 1780,
       "code_blocks": 0,
       "languages": []
     },
@@ -22818,8 +22818,8 @@
       "description": "\"When the user wants better signup, registration, and trial start flows, or asks which fields or steps to cut or whether to require a card: SSO and drop-off before an account exists. For what happens ",
       "path": "coreyhaines31--marketingskills/skills/signup/SKILL.md",
       "remote_path": "skills/signup/SKILL.md",
-      "lines": 364,
-      "words": 1606,
+      "lines": 366,
+      "words": 1691,
       "code_blocks": 0,
       "languages": []
     },
@@ -22828,8 +22828,8 @@
       "description": "\"When the user wants to get cited and recommended in AI answers (ChatGPT, Perplexity, AI Overviews), or asks why AI cites a competitor, which content gets cited, or whether llms.txt or a page format i",
       "path": "coreyhaines31--marketingskills/skills/ai-seo/SKILL.md",
       "remote_path": "skills/ai-seo/SKILL.md",
-      "lines": 500,
-      "words": 5564,
+      "lines": 443,
+      "words": 4966,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -22840,8 +22840,8 @@
       "description": "\"When the user wants to set up or audit analytics, or asks whether a metric or number is calculated right, what to track, or how to name events: tracking plans, GA4, GTM, Mixpanel, PostHog, UTMs. Rate",
       "path": "coreyhaines31--marketingskills/skills/analytics/SKILL.md",
       "remote_path": "skills/analytics/SKILL.md",
-      "lines": 409,
-      "words": 2584,
+      "lines": 411,
+      "words": 2676,
       "code_blocks": 5,
       "languages": [
         "javascript",
@@ -22927,8 +22927,8 @@
       "description": "\"When the user wants to plan, run, or read A/B tests, or asks a judgement call on one: is the result real, can we stop, which version won, is this worth testing at all: sample size, duration, signific",
       "path": "coreyhaines31--marketingskills/skills/ab-testing/SKILL.md",
       "remote_path": "skills/ab-testing/SKILL.md",
-      "lines": 363,
-      "words": 1991,
+      "lines": 364,
+      "words": 2022,
       "code_blocks": 3,
       "languages": []
     },
@@ -22947,9 +22947,9 @@
       "description": "\"When the user wants a full marketing or go-to-market plan for a client, an advised company, or their own product, or asks how to sequence or prioritize several initiatives with a fixed team and budge",
       "path": "coreyhaines31--marketingskills/skills/marketing-plan/SKILL.md",
       "remote_path": "skills/marketing-plan/SKILL.md",
-      "lines": 324,
-      "words": 3879,
-      "code_blocks": 2,
+      "lines": 345,
+      "words": 4169,
+      "code_blocks": 3,
       "languages": []
     },
     {
@@ -22968,7 +22968,7 @@
       "path": "coreyhaines31--marketingskills/skills/aso/SKILL.md",
       "remote_path": "skills/aso/SKILL.md",
       "lines": 328,
-      "words": 2534,
+      "words": 2569,
       "code_blocks": 1,
       "languages": []
     },
@@ -22978,7 +22978,7 @@
       "path": "coreyhaines31--marketingskills/skills/conversion-tracking/SKILL.md",
       "remote_path": "skills/conversion-tracking/SKILL.md",
       "lines": 169,
-      "words": 4928,
+      "words": 4982,
       "code_blocks": 1,
       "languages": []
     },
@@ -23010,7 +23010,7 @@
       "path": "coreyhaines31--marketingskills/skills/cold-email/SKILL.md",
       "remote_path": "skills/cold-email/SKILL.md",
       "lines": 294,
-      "words": 2876,
+      "words": 2920,
       "code_blocks": 0,
       "languages": []
     },
@@ -23029,8 +23029,8 @@
       "description": "\"When the user wants to plan, run, sponsor, or speak at events, or asks whether an event or booth is worth the money: webinars, conferences, booths, meetups, show-up rates, and follow-up into pipeline",
       "path": "coreyhaines31--marketingskills/skills/events/SKILL.md",
       "remote_path": "skills/events/SKILL.md",
-      "lines": 138,
-      "words": 1761,
+      "lines": 140,
+      "words": 1818,
       "code_blocks": 0,
       "languages": []
     },
@@ -23050,7 +23050,7 @@
       "path": "coreyhaines31--marketingskills/skills/emails/SKILL.md",
       "remote_path": "skills/emails/SKILL.md",
       "lines": 372,
-      "words": 2101,
+      "words": 2190,
       "code_blocks": 2,
       "languages": []
     },
@@ -23059,8 +23059,8 @@
       "description": "\"When the user wants more conversions from a page or form, or asks why a page isn't converting, what to change first, or whether to add or remove a field or element: landing and pricing pages, lead fo",
       "path": "coreyhaines31--marketingskills/skills/cro/SKILL.md",
       "remote_path": "skills/cro/SKILL.md",
-      "lines": 199,
-      "words": 989,
+      "lines": 205,
+      "words": 1112,
       "code_blocks": 0,
       "languages": []
     },
@@ -23099,8 +23099,8 @@
       "description": "\"When the user wants to design revenue operations, or asks when a lead is ready for sales or why sales and marketing disagree on lead quality: lifecycle stages, MQL and SQL, scoring, routing, handoff,",
       "path": "coreyhaines31--marketingskills/skills/revops/SKILL.md",
       "remote_path": "skills/revops/SKILL.md",
-      "lines": 360,
-      "words": 2369,
+      "lines": 362,
+      "words": 2410,
       "code_blocks": 1,
       "languages": [
         "sql"
@@ -23111,8 +23111,8 @@
       "description": "\"When the user wants to create, generate, edit, or optimize marketing images, or asks which approach to take (generate, design, or photograph): blog heroes, social graphics, product mockups, banners, ",
       "path": "coreyhaines31--marketingskills/skills/image/SKILL.md",
       "remote_path": "skills/image/SKILL.md",
-      "lines": 354,
-      "words": 2544,
+      "lines": 368,
+      "words": 2824,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -23167,8 +23167,8 @@
       "description": "\"When the user wants to create video with AI tools or code, or asks which approach to use (screen recording, AI avatar, generated, or templated) or how to make videos repeatably: product demos, AI gen",
       "path": "coreyhaines31--marketingskills/skills/video/SKILL.md",
       "remote_path": "skills/video/SKILL.md",
-      "lines": 365,
-      "words": 2730,
+      "lines": 372,
+      "words": 2884,
       "code_blocks": 6,
       "languages": [
         "bash",
@@ -23241,7 +23241,7 @@
       "path": "coreyhaines31--marketingskills/skills/ads/SKILL.md",
       "remote_path": "skills/ads/SKILL.md",
       "lines": 482,
-      "words": 4307,
+      "words": 4316,
       "code_blocks": 2,
       "languages": []
     },
@@ -23271,7 +23271,7 @@
       "path": "coreyhaines31--marketingskills/skills/referrals/SKILL.md",
       "remote_path": "skills/referrals/SKILL.md",
       "lines": 284,
-      "words": 1309,
+      "words": 1321,
       "code_blocks": 2,
       "languages": []
     },
@@ -23280,8 +23280,8 @@
       "description": "\"When the user wants to create or update the product marketing context doc (.agents/product-marketing.md), or asks what belongs in it or whether positioning or ICP is clear enough: product, ICP, posit",
       "path": "coreyhaines31--marketingskills/skills/product-marketing/SKILL.md",
       "remote_path": "skills/product-marketing/SKILL.md",
-      "lines": 321,
-      "words": 2088,
+      "lines": 352,
+      "words": 2465,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -23314,8 +23314,8 @@
       "description": "\"When the user wants to work out which marketing drives revenue, or asks whether a channel is really working, which numbers to trust, or how to credit podcasts and dark social: attribution models, pla",
       "path": "coreyhaines31--marketingskills/skills/attribution/SKILL.md",
       "remote_path": "skills/attribution/SKILL.md",
-      "lines": 230,
-      "words": 3343,
+      "lines": 237,
+      "words": 3550,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -23479,7 +23479,7 @@
       "path": "expo--skills/plugins/expo/skills/expo-upgrade/SKILL.md",
       "remote_path": "plugins/expo/skills/expo-upgrade/SKILL.md",
       "lines": 149,
-      "words": 1179,
+      "words": 1211,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -24992,7 +24992,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "lines": 248,
-      "words": 3019,
+      "words": 3024,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25018,8 +25018,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
-      "lines": 329,
-      "words": 2894,
+      "lines": 339,
+      "words": 2996,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25084,7 +25084,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-functions/SKILL.md",
       "lines": 248,
-      "words": 3019,
+      "words": 3024,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25110,8 +25110,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
-      "lines": 329,
-      "words": 2894,
+      "lines": 339,
+      "words": 2996,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25176,7 +25176,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-functions/SKILL.md",
       "lines": 248,
-      "words": 3019,
+      "words": 3024,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25202,8 +25202,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
-      "lines": 329,
-      "words": 2894,
+      "lines": 339,
+      "words": 2996,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25268,7 +25268,7 @@
       "path": "neondatabase--agent-skills/skills/neon-functions/SKILL.md",
       "remote_path": "skills/neon-functions/SKILL.md",
       "lines": 248,
-      "words": 3019,
+      "words": 3024,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25294,8 +25294,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
-      "lines": 329,
-      "words": 2894,
+      "lines": 339,
+      "words": 2996,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -28549,8 +28549,8 @@
       "description": "Review code for Sanity best practices and common issues.",
       "path": "sanity-io--agent-toolkit/commands/sanity-review.md",
       "remote_path": "commands/sanity-review.md",
-      "lines": 55,
-      "words": 209,
+      "lines": 76,
+      "words": 433,
       "code_blocks": 0,
       "languages": []
     },
@@ -28652,8 +28652,8 @@
       "description": "Plans, implements, and reviews migrations from other CMSes and content systems into Sanity. Use when migrating or replatforming to Sanity from AEM, Adobe Experience Manager, Contentful, Strapi, Webflo",
       "path": "sanity-io--agent-toolkit/skills/sanity-migration/SKILL.md",
       "remote_path": "skills/sanity-migration/SKILL.md",
-      "lines": 90,
-      "words": 759,
+      "lines": 91,
+      "words": 777,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -28664,8 +28664,8 @@
       "description": "Structured content modeling guidance for schema design, content architecture, content reuse, references versus embedded objects, separation of concerns, and taxonomies across Sanity and other headless",
       "path": "sanity-io--agent-toolkit/skills/content-modeling-best-practices/SKILL.md",
       "remote_path": "skills/content-modeling-best-practices/SKILL.md",
-      "lines": 33,
-      "words": 243,
+      "lines": 34,
+      "words": 282,
       "code_blocks": 0,
       "languages": []
     },
@@ -28706,8 +28706,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 115,
-      "words": 1480,
+      "lines": 119,
+      "words": 1705,
       "code_blocks": 1,
       "languages": []
     }
@@ -29124,7 +29124,7 @@
     },
     {
       "name": "squirrelscan",
-      "description": "\"squirrelscan audits websites for SEO, performance, security, accessibility, content, and structured data issues (350+ rules) and scores site health, via the squirrel CLI. Use when the user wants to c",
+      "description": "\"squirrelscan audits websites for SEO, performance, security, accessibility, content, and structured data issues (370+ rules) and scores site health, via the squirrel CLI. Use when the user wants to c",
       "path": "squirrelscan--skills/skills/squirrelscan/SKILL.md",
       "remote_path": "skills/squirrelscan/SKILL.md",
       "lines": 204,
@@ -33762,7 +33762,7 @@
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 115,
-      "words": 1356,
+      "words": 1358,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -33833,8 +33833,8 @@
       "description": "",
       "path": "asklokesh--claudeskill-loki-mode/.github/ISSUE_TEMPLATE/enterprise.md",
       "remote_path": ".github/ISSUE_TEMPLATE/enterprise.md",
-      "lines": 80,
-      "words": 244,
+      "lines": 76,
+      "words": 234,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -61513,15 +61513,15 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-known-pitfalls/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-known-pitfalls/SKILL.md",
-      "lines": 167,
-      "words": 1246,
+      "lines": 171,
+      "words": 1329,
       "code_blocks": 5,
       "languages": [
         "bash",
         "markdown",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61535,7 +61535,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61543,14 +61543,11 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-prod-checklist/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-prod-checklist/SKILL.md",
-      "lines": 307,
-      "words": 2112,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "sql"
-      ],
-      "version": "1.55.0",
+      "lines": 243,
+      "words": 1697,
+      "code_blocks": 0,
+      "languages": [],
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61558,13 +61555,13 @@
       "description": "'Enforce organizational governance for Supabase projects: shared RLS",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-policy-guardrails/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-policy-guardrails/SKILL.md",
-      "lines": 287,
-      "words": 1348,
+      "lines": 293,
+      "words": 1538,
       "code_blocks": 2,
       "languages": [
         "sql"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61579,7 +61576,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61594,7 +61591,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61602,8 +61599,8 @@
       "description": "'Deploy and manage Supabase projects in production. Covers database migrations,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-deploy-integration/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-deploy-integration/SKILL.md",
-      "lines": 314,
-      "words": 1607,
+      "lines": 321,
+      "words": 1849,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -61612,7 +61609,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61627,7 +61624,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61643,7 +61640,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61658,7 +61655,7 @@
         "bash",
         "yaml"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61672,7 +61669,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61680,8 +61677,8 @@
       "description": "\"Upgrade Supabase SDK and CLI versions with breaking-change detection\\",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-upgrade-migration/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-upgrade-migration/SKILL.md",
-      "lines": 301,
-      "words": 1473,
+      "lines": 308,
+      "words": 1960,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -61689,7 +61686,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61698,13 +61695,12 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-architecture-variants/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-architecture-variants/SKILL.md",
       "lines": 144,
-      "words": 992,
-      "code_blocks": 3,
+      "words": 1176,
+      "code_blocks": 2,
       "languages": [
-        "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61713,7 +61709,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-local-dev-loop/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-local-dev-loop/SKILL.md",
       "lines": 317,
-      "words": 1171,
+      "words": 1210,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -61721,7 +61717,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61730,14 +61726,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-performance-tuning/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-performance-tuning/SKILL.md",
       "lines": 359,
-      "words": 1660,
+      "words": 1661,
       "code_blocks": 19,
       "languages": [
         "bash",
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61751,7 +61747,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61760,13 +61756,13 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-load-scale/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-load-scale/SKILL.md",
       "lines": 141,
-      "words": 877,
+      "words": 915,
       "code_blocks": 2,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61783,7 +61779,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61798,7 +61794,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61812,7 +61808,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61828,7 +61824,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61843,7 +61839,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61851,15 +61847,15 @@
       "description": "'Collect Supabase diagnostic info for troubleshooting and support tickets.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-debug-bundle/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-debug-bundle/SKILL.md",
-      "lines": 319,
-      "words": 1980,
-      "code_blocks": 7,
+      "lines": 291,
+      "words": 2064,
+      "code_blocks": 4,
       "languages": [
         "bash",
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61875,7 +61871,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61890,7 +61886,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61904,7 +61900,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61919,7 +61915,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61935,7 +61931,7 @@
         "sql",
         "text"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61950,7 +61946,7 @@
         "bash",
         "sql"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -61962,7 +61958,7 @@
       "words": 865,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -109563,15 +109559,15 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-known-pitfalls/SKILL.md",
       "remote_path": "skills/.curated/supabase-known-pitfalls/SKILL.md",
-      "lines": 167,
-      "words": 1246,
+      "lines": 171,
+      "words": 1329,
       "code_blocks": 5,
       "languages": [
         "bash",
         "markdown",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -111771,7 +111767,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -112589,14 +112585,11 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-prod-checklist/SKILL.md",
       "remote_path": "skills/.curated/supabase-prod-checklist/SKILL.md",
-      "lines": 307,
-      "words": 2112,
-      "code_blocks": 3,
-      "languages": [
-        "bash",
-        "sql"
-      ],
-      "version": "1.55.0",
+      "lines": 243,
+      "words": 1697,
+      "code_blocks": 0,
+      "languages": [],
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -114319,13 +114312,13 @@
       "description": "'Enforce organizational governance for Supabase projects: shared RLS",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-policy-guardrails/SKILL.md",
       "remote_path": "skills/.curated/supabase-policy-guardrails/SKILL.md",
-      "lines": 287,
-      "words": 1348,
+      "lines": 293,
+      "words": 1538,
       "code_blocks": 2,
       "languages": [
         "sql"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -116428,7 +116421,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -117164,7 +117157,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -117536,8 +117529,8 @@
       "description": "'Deploy and manage Supabase projects in production. Covers database migrations,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-deploy-integration/SKILL.md",
       "remote_path": "skills/.curated/supabase-deploy-integration/SKILL.md",
-      "lines": 314,
-      "words": 1607,
+      "lines": 321,
+      "words": 1849,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -117546,7 +117539,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -118049,7 +118042,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -120500,7 +120493,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -120744,7 +120737,7 @@
         "bash",
         "yaml"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -120923,7 +120916,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -122923,8 +122916,8 @@
       "description": "\"Upgrade Supabase SDK and CLI versions with breaking-change detection\\",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-upgrade-migration/SKILL.md",
       "remote_path": "skills/.curated/supabase-upgrade-migration/SKILL.md",
-      "lines": 301,
-      "words": 1473,
+      "lines": 308,
+      "words": 1960,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -122932,7 +122925,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -123655,13 +123648,12 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-architecture-variants/SKILL.md",
       "remote_path": "skills/.curated/supabase-architecture-variants/SKILL.md",
       "lines": 144,
-      "words": 992,
-      "code_blocks": 3,
+      "words": 1176,
+      "code_blocks": 2,
       "languages": [
-        "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -124426,7 +124418,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-local-dev-loop/SKILL.md",
       "remote_path": "skills/.curated/supabase-local-dev-loop/SKILL.md",
       "lines": 317,
-      "words": 1171,
+      "words": 1210,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -124434,7 +124426,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -127918,14 +127910,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-performance-tuning/SKILL.md",
       "remote_path": "skills/.curated/supabase-performance-tuning/SKILL.md",
       "lines": 359,
-      "words": 1660,
+      "words": 1661,
       "code_blocks": 19,
       "languages": [
         "bash",
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -129016,7 +129008,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -130594,13 +130586,13 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-load-scale/SKILL.md",
       "remote_path": "skills/.curated/supabase-load-scale/SKILL.md",
       "lines": 141,
-      "words": 877,
+      "words": 915,
       "code_blocks": 2,
       "languages": [
         "bash",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -130924,7 +130916,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -132868,7 +132860,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -133143,7 +133135,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -135088,7 +135080,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -136564,7 +136556,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -137323,15 +137315,15 @@
       "description": "'Collect Supabase diagnostic info for troubleshooting and support tickets.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-debug-bundle/SKILL.md",
       "remote_path": "skills/.curated/supabase-debug-bundle/SKILL.md",
-      "lines": 319,
-      "words": 1980,
-      "code_blocks": 7,
+      "lines": 291,
+      "words": 2064,
+      "code_blocks": 4,
       "languages": [
         "bash",
         "text",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -137440,7 +137432,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -137869,7 +137861,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -138729,7 +138721,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -139752,7 +139744,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -139808,7 +139800,7 @@
         "sql",
         "text"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -139920,7 +139912,7 @@
         "bash",
         "sql"
       ],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -141953,7 +141945,7 @@
       "words": 865,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.55.0",
+      "version": "1.56.0",
       "license": "MIT"
     },
     {
@@ -148596,8 +148588,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 786,
-      "words": 8085,
+      "lines": 798,
+      "words": 8202,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148672,8 +148664,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/app-evolver/SKILL.md",
       "remote_path": "app-evolver/SKILL.md",
-      "lines": 190,
-      "words": 1470,
+      "lines": 194,
+      "words": 1496,
       "code_blocks": 0,
       "languages": []
     },
@@ -148769,8 +148761,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 349,
-      "words": 3084,
+      "lines": 352,
+      "words": 3178,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148857,7 +148849,7 @@
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
       "lines": 67,
-      "words": 605,
+      "words": 625,
       "code_blocks": 0,
       "languages": []
     },
@@ -148930,8 +148922,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1551,
-      "words": 16661,
+      "lines": 1553,
+      "words": 16772,
       "code_blocks": 76,
       "languages": [
         "bash",
@@ -149293,8 +149285,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 351,
-      "words": 5900,
+      "lines": 355,
+      "words": 6058,
       "code_blocks": 0,
       "languages": []
     },
@@ -149500,8 +149492,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/app-evolver/references/evidence-and-fit.md",
       "remote_path": "app-evolver/references/evidence-and-fit.md",
-      "lines": 157,
-      "words": 1412,
+      "lines": 180,
+      "words": 1599,
       "code_blocks": 0,
       "languages": []
     },
@@ -150037,8 +150029,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 656,
-      "words": 2257,
+      "lines": 661,
+      "words": 2291,
       "code_blocks": 19,
       "languages": [
         "bash",
@@ -150197,8 +150189,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-docs/pdf-creator/SKILL.md",
       "remote_path": "daymade-docs/pdf-creator/SKILL.md",
-      "lines": 264,
-      "words": 3814,
+      "lines": 266,
+      "words": 3925,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -150524,8 +150516,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1446,
-      "words": 15696,
+      "lines": 1450,
+      "words": 15721,
       "code_blocks": 11,
       "languages": [
         "bash",

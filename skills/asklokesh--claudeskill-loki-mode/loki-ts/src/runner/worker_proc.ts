@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { providerCause } from "./retry_class.ts";
 import { armTimer } from "../engine10/types.ts";
 import { cmpVersion } from "../commands/doctor.ts";
-import { sessionKillsS, stallThresholdS } from "./watchdog.ts";
+import { createSuspendClock, sessionKillsS, stallThresholdS } from "./watchdog.ts";
 
 const CANCEL_GRACE_MS = Number(process.env["LOKI_E10_CANCEL_GRACE_MS"]) > 0 ? Number(process.env["LOKI_E10_CANCEL_GRACE_MS"]) : 10000; // SIGINT/SIGTERM: time the worker gets to stop sessions and record usage before SIGKILL
 const DRAIN_MS = 2000; // after the worker exits, how long P0 waits for stdout to drain before closing it
@@ -42,11 +42,13 @@ export function maxTurnsFor(limitS: number, env: NodeJS.ProcessEnv): number {
   const user = Number(env["LOKI_E10_MAX_TURNS"]);
   return Number.isInteger(user) && user > 0 ? user : Math.max(MIN_TURNS, Math.ceil(limitS / SECONDS_PER_TURN));
 }
-/** Clamp Claude Code's Bash timeouts to the stage budget (minus a margin, floored) so one command cannot outlive the stage; a smaller user value wins. Also hands the session its maxTurns cap. */
+/** Clamp Claude Code's Bash timeouts to the stage budget (minus a margin, floored) so one command cannot outlive the stage; a smaller user value wins. Also hands the session its maxTurns cap.
+ *  NO-DEFAULT-BUDGET: with no stage limit the default Bash maximum is the bare-session rule (bareBashMaxMs: the silence threshold minus 60 s), not Claude's own 600 s, so
+ *  one rule covers both routes; a user's BASH_MAX_TIMEOUT_MS is kept as given. */
 export function clampBashTimeoutEnv(env: NodeJS.ProcessEnv, limitS: number): void {
   const turns = maxTurnsFor(limitS, env); if (Number.isFinite(turns)) env["LOKI_E10_MAX_TURNS"] = String(turns); else delete env["LOKI_E10_MAX_TURNS"]; // NO-DEFAULT-BUDGET: no stage limit, no derived turn cap (the session's silence and loop guards end it)
-  const budget = Math.max(BASH_CLAMP_FLOOR_MS, Math.floor(limitS * 1000) - BASH_CLAMP_MARGIN_MS);
-  for (const [k, dflt] of [["BASH_DEFAULT_TIMEOUT_MS", 120_000], ["BASH_MAX_TIMEOUT_MS", 600_000]] as const) {
+  const budget = Math.max(BASH_CLAMP_FLOOR_MS, Math.floor(limitS * 1000) - BASH_CLAMP_MARGIN_MS), maxDflt = Number.isFinite(limitS) ? 600_000 : bareBashMaxMs(limitS, env);
+  for (const [k, dflt] of [["BASH_DEFAULT_TIMEOUT_MS", Math.min(120_000, maxDflt)], ["BASH_MAX_TIMEOUT_MS", maxDflt]] as const) {
     const cur = Number(env[k]);
     env[k] = String(Math.min(Number.isFinite(cur) && cur > 0 ? cur : dflt, budget));
   }
@@ -57,13 +59,12 @@ export function clampBashTimeoutEnv(env: NodeJS.ProcessEnv, limitS: number): voi
 export const BARE_BASH_NO_LIMIT_MS: number | null = null;
 export const BARE_BASH_PLANNED_MS = 7_200_000;
 /** The Bash maximum of a bare session (plan 12.6): with a time limit, the stage time left minus the same margin and floor clampBashTimeoutEnv uses, so a command
- *  never outlives the stage; with no limit, BARE_BASH_NO_LIMIT_MS. While that is null, or LOKI_E10_RUNNING_LINE=0 (sdk_stream_parser.ts runningLineOn) turns the
- *  running file off, a command is also kept under the session's silence threshold minus 60 s whenever a silence kill applies, since a quiet command cannot then
- *  be told from a dead session. */
+ *  never outlives the stage; with no limit, BARE_BASH_NO_LIMIT_MS. While that is null, a command is also kept under the session's silence threshold minus 60 s
+ *  whenever a silence kill applies, since a quiet command cannot then be told from a dead session. */
 export function bareBashMaxMs(limitS: number, env: NodeJS.ProcessEnv = process.env): number {
   const silenceS = sessionKillsS(limitS, env).stallS, silenceCap = silenceS > 0 ? Math.max(BASH_CLAMP_FLOOR_MS, Math.floor(silenceS * 1000) - 60_000) : Infinity;
   const base = Number.isFinite(limitS) ? Math.max(BASH_CLAMP_FLOOR_MS, Math.floor(limitS * 1000) - BASH_CLAMP_MARGIN_MS) : BARE_BASH_NO_LIMIT_MS ?? silenceCap;
-  return BARE_BASH_NO_LIMIT_MS === null || env["LOKI_E10_RUNNING_LINE"] === "0" ? Math.min(base, silenceCap) : base;
+  return BARE_BASH_NO_LIMIT_MS === null ? Math.min(base, silenceCap) : base;
 }
 /** The env of a bare session (in place of clampBashTimeoutEnv): no derived turn cap with or without a time limit (an explicit positive LOKI_E10_MAX_TURNS is kept;
  *  the time limit still ends the session), BASH_MAX_TIMEOUT_MS from bareBashMaxMs, and BASH_DEFAULT_TIMEOUT_MS 120 s; a smaller positive user value of either wins. */
@@ -128,6 +129,20 @@ const HANG_POLL_MS = 30_000;
 /** True when `pid` has at least one child process (pgrep -P). An unreadable process table reads as true: the hang guard never kills on a failed probe. */
 export function hasChildProcess(pid: number): boolean {
   try { const r = spawnSync("pgrep", ["-P", String(pid)], { encoding: "utf8", timeout: 5000 }); return r.status === 1 && r.stdout.trim() === "" ? false : true; } catch { return true; }
+}
+/** The supervisor's hang test, pure and clock-injected: true when no worker event came for silenceS. HOST-SLEEP: a gap between polls of more than three
+ *  poll periods is a host suspend (createSuspendClock) and is credited, so a laptop that slept through a usage wait is not stopped as hung on wake. The
+ *  supervisor owns lastEventMs, so the credit is kept here and dropped at the next worker event; a suspend that ended before that event is not credited. */
+export function createHangCheck(silenceS: number, lastEventMs: () => number, pollMs: number, now: () => number = Date.now): { due(): boolean } {
+  const clock = createSuspendClock(pollMs); let seen = lastEventMs(), credit = 0, prevT = now(); clock.gap(prevT);
+  return {
+    due() {
+      const t = now(), ev = lastEventMs(); let slept = clock.gap(t);
+      if (ev !== seen) { seen = ev; credit = 0; if (ev >= prevT) slept = 0; }
+      prevT = t; credit += slept;
+      return t - (ev + credit) >= silenceS * 1000;
+    },
+  };
 }
 export function spawnWorker(
   argv: string[], env: NodeJS.ProcessEnv, cwd: string, backstopMs: number, escalateMs: number, onLine: (l: string) => void,
@@ -197,7 +212,8 @@ export function spawnWorker(
     // NO-DEFAULT-BUDGET hang guard (only when there is no backstop): no worker event for hang.silenceS while the worker runs no process of its own. A long
     // test suite or a model session is a child process with its own silence guard, so it never trips this.
     let hung = false;
-    const hangBeat = hang ? setInterval(() => { if (!killed && Date.now() - hang.lastEventMs() >= hang.silenceS * 1000 && child.pid !== undefined && !hasChildProcess(child.pid)) { hung = true; stopWorker(); } }, Math.max(100, Math.min(HANG_POLL_MS, Math.floor(hang.silenceS * 500)))) : null;
+    const pollMs = hang ? Math.max(100, Math.min(HANG_POLL_MS, Math.floor(hang.silenceS * 500))) : 0, hangCheck = hang ? createHangCheck(hang.silenceS, hang.lastEventMs, pollMs) : null;
+    const hangBeat = hangCheck ? setInterval(() => { if (!killed && hangCheck.due() && child.pid !== undefined && !hasChildProcess(child.pid)) { hung = true; stopWorker(); } }, pollMs) : null;
     hangBeat?.unref();
     child.on("error", () => finish(null));
     child.on("exit", (code) => {

@@ -13,7 +13,6 @@ Complete reference for all Loki Mode environment variables.
 | `LOKI_BASE_WAIT` | `60` | Base wait time (seconds) |
 | `LOKI_MAX_WAIT` | `3600` | Maximum wait time (seconds) |
 | `LOKI_SKIP_PREREQS` | `false` | Skip prerequisite checks |
-| `LOKI_HUD` | `1` | Live in-terminal build HUD: a single per-iteration status line (phase, iter N/max, cost, files changed, timing). Shown only on an interactive TTY foreground run; off-TTY/CI/`--bg` output is byte-identical. Set `0` to disable. |
 
 ---
 
@@ -63,16 +62,11 @@ Complete reference for all Loki Mode environment variables.
 | `LOKI_FORCE_NEW_SESSION` | (unset) | Set to `1` to force a new session even for an interactive `loki start` (v7.7.34). Note: this detaches the controlling terminal, so Ctrl+C in the terminal will no longer reach the run; use `loki stop` or the dashboard Stop button instead. Mainly for testing the group-kill path. |
 | `LOKI_SETTING_SOURCES` | `on` | When `on` (default), Loki passes `--setting-sources user,project,local` to the Claude provider (when supported) to pin which settings sources load, so the invocation does not drift with Claude Code's implicit default (v7.8.0). Behavior-neutral. Set to `off` to use Claude Code's default. |
 | `LOKI_PARTIAL_MESSAGES` | `on` | When `on` (default), Loki passes `--include-partial-messages` so the agent output streams to the dashboard/terminal in real time (v7.8.0). The stream-json parser de-dupes the final message so text is not printed twice. Set to `off` to receive output only at message boundaries. |
-| `LOKI_PRD_REGEN` | (unset) | Set to `1` to force a no-PRD `loki start` to regenerate the PRD from scratch, overriding the v7.8.1 staleness-aware reuse (which reuses `.loki/generated-prd.md` when the codebase is unchanged and updates it incrementally when changed). Equivalent to `loki start --fresh-prd` (aliases: `--regen-prd`, `--regenerate-prd`, `--regen`). |
-| `LOKI_PRD_SIG_CONTENT_BUDGET` | `52428800` | Byte budget for content-hashing the codebase signature in NON-GIT projects (v7.32.3). Under the budget (default 50MB), file content is hashed so even a same-size edit is detected before reusing a generated PRD. Over the budget, Loki falls back to a fast path+size listing, where a same-size content edit is NOT detected and an unchanged-looking PRD may be reused; use git (recommended) or `--fresh-prd` if that matters for your tree. Git projects are unaffected (git status detects all edits). |
 | `LOKI_STRICT_MCP` | `1` | When on (default), Loki adds `--strict-mcp-config` wherever it already passes an explicit `--mcp-config` bundle (v7.33.0), so a run loads MCP servers ONLY from that curated bundle (which includes your `~/.claude/mcp.json` overlay) and ignores all other MCP sources (an auto-discovered working-directory `.mcp.json` and any settings-injected configs), keeping runs reproducible. Set to `0` to let other MCP sources load. Gated on CLI support (older `claude` degrades to no-op). |
-| `LOKI_BARE_SUBCALLS` | `1` | When on (default), Loki passes `--bare` to its cheap, self-contained internal subcalls (USAGE generation, conflict resolution, the bash-route reviewer/adversarial/council votes, the grill) to skip hooks/LSP/auto-memory/CLAUDE.md auto-discovery for a faster, cheaper, cache-friendlier call (v7.33.0). Does NOT apply to the main RARV loop (so PRD/codebase analysis, which rides that loop, is unaffected) nor to the Bun-route council voter (it deliberately keeps auto-discovered context to preserve voter judgment). IMPORTANT: `--bare` reads Anthropic auth strictly from `ANTHROPIC_API_KEY` or an `apiKeyHelper` (it does not read OAuth/keychain), so Loki only enables it when one of those is present; on a subscription/OAuth login the subcalls run full-auth exactly as before (no behavior change). Set to `0` to disable entirely. Gated on CLI support. |
-| `LOKI_REVIEW_TOOL_GUARD` | `1` | When on (default), Loki passes `--disallowedTools` to reviewer/adversarial/council subcalls denying Edit/Write/NotebookEdit and the common git-mutation forms (commit/reset/push/checkout/clean/rm/stash, including the `git -C`/`--git-dir`/`-c` flag-prefixed forms) so a review agent does not casually mutate your tree (v7.33.0). Read-only git stays allowed. This is a guardrail, not a sandbox (a determined agent can still write via other shell commands); commit before agent waves. Set to `0` to disable. Gated on CLI support. |
-| `LOKI_SESSION_STAMP` | `0` | When `1`, Loki passes a deterministic per-iteration `--session-id` (UUIDv5 of the run id + iteration) to the main-loop Claude call so each iteration's session JSONL is predictably named (v7.34.0). Correlation-only: the ids are DISTINCT per iteration (never one pinned id across the run), so context is not accumulated. The per-run UUID is always written to `.loki/state/claude-session.json` and surfaced as `claude_session_id` on `/api/status` regardless of this knob; only the argv flag is gated. Default `0` keeps the Claude argv byte-identical to v7.33.0. Gated on CLI support. |
+| `LOKI_BARE_SUBCALLS` | `1` | When on (default), Loki passes `--bare` to its cheap, self-contained internal subcalls (USAGE generation, conflict resolution, the reviewer and adversarial votes, the grill) to skip hooks/LSP/auto-memory/CLAUDE.md auto-discovery for a faster, cheaper, cache-friendlier call (v7.33.0). Does NOT apply to the main RARV loop (so PRD/codebase analysis, which rides that loop, is unaffected) nor to the Bun-route council voter (it deliberately keeps auto-discovered context to preserve voter judgment). IMPORTANT: `--bare` reads Anthropic auth strictly from `ANTHROPIC_API_KEY` or an `apiKeyHelper` (it does not read OAuth/keychain), so Loki only enables it when one of those is present; on a subscription/OAuth login the subcalls run full-auth exactly as before (no behavior change). Set to `0` to disable entirely. Gated on CLI support. |
+| `LOKI_REVIEW_TOOL_GUARD` | `1` | When on (default), Loki passes `--disallowedTools` to reviewer and adversarial subcalls denying Edit/Write/NotebookEdit and the common git-mutation forms (commit/reset/push/checkout/clean/rm/stash, including the `git -C`/`--git-dir`/`-c` flag-prefixed forms) so a review agent does not casually mutate your tree (v7.33.0). Read-only git stays allowed. This is a guardrail, not a sandbox (a determined agent can still write via other shell commands); commit before agent waves. Set to `0` to disable. Gated on CLI support. |
 | `LOKI_NO_SESSION_PERSIST` | `0` | When `1`, Loki passes `--no-session-persistence` so a run leaves no Claude session state on disk (useful for ephemeral/CI runs) (v7.34.0). Default `0` (sessions persist as before). Gated on CLI support. |
-| `LOKI_USE_CLAUDE_WORKFLOWS` | `0` | When `1` AND the active provider is Claude, the first-run READ-ONLY codebase-analysis pass (the no-PRD reverse-engineer step) is dispatched as a native Claude Code Dynamic Workflow fan-out (v7.38.0). Default `0` keeps the deterministic three-pass analysis byte-identical. Claude-provider-only; never touches the council, the 8 gates, the evidence gate, or the RARV loop. Workflows cost meaningfully more (many agents). Requires claude CLI >= 2.1.154. See also the `loki ultracode` command. |
-| `LOKI_AUDIT_LOG` | `true` | Enable audit logging |
-| `LOKI_AUDIT_DISABLED` | `false` | Disable audit logging |
+| `LOKI_AUDIT_LOG` | - | Accepted and ignored (`loki config validate` says so); the audit log it switched was removed |
 | `LOKI_MAX_PARALLEL_AGENTS` | `10` | Max concurrent agents |
 | `LOKI_SANDBOX_MODE` | `false` | Run in Docker sandbox |
 | `LOKI_ALLOWED_PATHS` | - | SANDBOX-SCOPED: host paths the sandbox may mount writable. Does NOT restrict agent writes. |
@@ -107,24 +101,14 @@ This is not complete secret-file protection: `Read` denies do not stop `Bash(cat
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `LOKI_ENTERPRISE_AUTH` | `false` | Enable token authentication |
-| `LOKI_ENTERPRISE_AUDIT` | `false` | Force audit on (legacy, audit is now on by default) |
-| `LOKI_AUDIT_DISABLED` | `false` | Disable audit logging (overridden by LOKI_ENTERPRISE_AUDIT=true) |
-| `LOKI_AUDIT_SYSLOG_HOST` | - | Syslog server hostname for audit forwarding |
-| `LOKI_AUDIT_SYSLOG_PORT` | `514` | Syslog server port |
-| `LOKI_AUDIT_SYSLOG_PROTO` | `udp` | Syslog protocol (`udp` or `tcp`) |
-| `LOKI_AUDIT_NO_INTEGRITY` | `false` | Disable SHA-256 chain hashing on audit entries |
+| `LOKI_AUDIT_VERIFIER` | the installed `loki` | Command the `verify.sh` in a `loki receipt bundle --audit` archive runs |
+| `LOKI_AUDIT_EXPECT_KID` | unset | Key id that `verify.sh` requires; same as its `--expect-kid` |
+
+Removed with the dashboard audit log (read by nothing now): `LOKI_ENTERPRISE_AUDIT`, `LOKI_AUDIT_DISABLED`, `LOKI_AUDIT_SYSLOG_HOST`, `LOKI_AUDIT_SYSLOG_PORT`, `LOKI_AUDIT_SYSLOG_PROTO`, `LOKI_AUDIT_NO_INTEGRITY`, `LOKI_AUDIT_MAX_SIZE_MB`, `LOKI_AUDIT_MAX_FILES`, `LOKI_AUDIT_RETENTION_DAYS`. Where audit records live now: [[Audit Logging]].
 
 ### OIDC / SSO Authentication (not implemented)
 
 OIDC and SSO login are not implemented; the classic server's OIDC login was removed in #677. `LOKI_OIDC_ISSUER`, `LOKI_OIDC_CLIENT_ID` and `LOKI_OIDC_AUDIENCE` enable no login. The only effect of `LOKI_OIDC_ISSUER` with `LOKI_OIDC_CLIENT_ID` (or `LOKI_ENTERPRISE_AUTH`) is that, on a Control Plane with no `LOKI_CONTROL_TOKEN`, the legacy `/api/*` routes refuse every request. See `docs/authentication.md`.
-
-### Branch Protection & Monitoring (v5.38.0)
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_BRANCH_PROTECTION` | `false` | Auto-create feature branches for agent sessions |
-
----
 
 ## Budget Control (v5.37.0)
 
@@ -165,10 +149,6 @@ export LOKI_PHASE_E2E_TESTS=false
 |----------|---------|-------------|
 | `LOKI_COMPLETION_PROMISE` | - | Explicit stop condition text |
 | `LOKI_MAX_ITERATIONS` | `1000` | Maximum loop iterations |
-| `LOKI_PERPETUAL_MODE` | `false` | Ignore ALL completion signals |
-| `LOKI_HELDOUT_GATE` | `1` | Held-out spec evals (v7.28.0). When checklist items have been reserved as held-out, the completion council blocks completion if a held-out item is failing. Set to `0` to opt out (the gate never blocks). The gate is inert anyway when no held-out items were reserved (checklists with fewer than 4 items reserve nothing). See [[Quality Gates]]. |
-| `LOKI_SMART_RETRY` | `1` (on) | Smart retry (v8.0.0). A positively-identified permanent failure (invalid credentials, unknown model, malformed request, exhausted quota/billing) exits the loop immediately instead of burning the retry budget on guaranteed-identical failures. Fail-safe by construction: an UNRECOGNIZED failure classifies as transient and retries exactly as before, so a misclassification costs one retry rather than abandoning a recoverable build. Rate limits are explicitly excluded from the permanent set and always retry. Set `0` to retry every failure regardless. |
-| `LOKI_GOAL_SCORING` | `1` (on) | Goal-measurability advisory (v8.0.0). A `COMPLETION_PROMISE` with no measurable target (no number with a unit, comparison threshold, named metric, or verifiable artifact) gets a prompt advisory asking for a checkable success condition, because a goal the loop cannot measure gives it no gradient to climb. Advisory ONLY: it never blocks a build, never fails a gate, and never rewrites the goal. Suppressed when the goal is absent and in perpetual mode, where open-endedness is the chosen configuration. Set `0` to opt out. |
 
 **Example - Custom completion promise:**
 ```bash
@@ -177,79 +157,15 @@ export LOKI_COMPLETION_PROMISE="ALL TESTS PASSING 100%"
 
 ---
 
-## Completion Council (v5.25.0)
+## Completion Council (removed)
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_COUNCIL_ENABLED` | `true` | Enable the 3-member completion council |
-| `LOKI_COUNCIL_SIZE` | `3` | Number of council members |
-| `LOKI_COUNCIL_THRESHOLD` | `2` | Votes needed for completion decision |
-| `LOKI_COUNCIL_CHECK_INTERVAL` | `5` | Check every N iterations |
-| `LOKI_COUNCIL_MIN_ITERATIONS` | `3` | Minimum iterations before council runs |
-| `LOKI_COUNCIL_CONVERGENCE_WINDOW` | `3` | Iterations to track for convergence |
-| `LOKI_COUNCIL_STAGNATION_LIMIT` | `5` | Max iterations with no git changes |
-
-**Example - Disable council:**
-```bash
-export LOKI_COUNCIL_ENABLED=false
-```
-
-**Example - More aggressive completion detection:**
-```bash
-export LOKI_COUNCIL_CHECK_INTERVAL=3
-export LOKI_COUNCIL_STAGNATION_LIMIT=3
-```
+`LOKI_COUNCIL_ENABLED`, `LOKI_COUNCIL_SIZE`, `LOKI_COUNCIL_THRESHOLD`, `LOKI_COUNCIL_CHECK_INTERVAL`, `LOKI_COUNCIL_MIN_ITERATIONS` and `LOKI_COUNCIL_STAGNATION_LIMIT` configured the completion council of the legacy loop, which was removed in 11.232.0. Nothing acts on them now. A config file that still sets them (or `completion.council.*` in loki.yaml) is accepted: `loki config validate` prints one line saying the key is ignored. See [[Completion Council]].
 
 ---
 
-## Accuracy & Verification Gates (v7.41.x)
+## Proof of Run (removed)
 
-These are default-on accuracy knobs. They make the verification path refuse to
-pass on missing or empty evidence rather than passing silently. Each is opt-OUT:
-the default keeps the gate strict, and the listed value relaxes it. See
-[[Quality Gates]] for the prose semantics and honest limits.
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_REVIEW_INCONCLUSIVE_BLOCK` | `1` | When on (default), a code-review round in which zero reviewers returned a usable verdict (all NO_OUTPUT / empty) BLOCKS the iteration instead of silently passing. An all-empty review proves nothing, so it cannot stand in for a real review. A bounded single retry runs first (`LOKI_REVIEW_RETRY=1`, default on) to absorb a transient empty-output blip. Set to `0` to record the inconclusive result and pass through without blocking. |
-| `LOKI_COMPLETION_TEST_CAPTURE` | `1` | When on (default), the verified-completion gate captures fresh test evidence before it scores when no `test-results.json` exists for the current iteration. It runs the project's own detected test command (via `enforce_test_coverage`), which persists real PASS/FAIL results the gate then reads. Cheap: it reuses this iteration's results if already fresh, and stays pass-through when no test runner truly exists (records `runner:none`). Set to `0` to skip the fresh capture; the gate then scores only on whatever evidence already exists. |
-| `LOKI_AUTO_DOCS` | `true` | When on (default), Loki auto-generates the `.loki/docs/` suite in the loop before the documentation gate evaluates, so the gate scores on real generated docs instead of nagging you to run `loki docs generate` by hand. Bounded: it runs at most once when docs are missing, and again only when existing docs are more than 10 commits stale. Provider-agnostic (falls back to template docs when no provider CLI is present) and best-effort (never fails the iteration loop). Set to `false` to disable auto-generation. |
-
-**Example - relax all three (not recommended; weakens verification):**
-```bash
-export LOKI_REVIEW_INCONCLUSIVE_BLOCK=0
-export LOKI_COMPLETION_TEST_CAPTURE=0
-export LOKI_AUTO_DOCS=false
-```
-
----
-
-## Proof of Run
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LOKI_PROOF` | `1` | Set to `0` to skip proof generation entirely |
-| `LOKI_PROOF_SHARE_BUTTONS` | `1` | Set to `0` to omit share buttons from the generated proof page |
-| `LOKI_PROOF_PUBLIC_URL` | (unset) | When set, embeds this URL as the share/copy target in the generated proof page. Only useful when you know the page will be served from that URL (for example, after uploading to a static HTML host). Has no effect on the zero-egress local proof. |
-| `LOKI_HOSTED_ENDPOINT` | (unset) | Operator-supplied HTTP endpoint for `loki proof share --hosted`. No official Loki hosted backend exists; operators point this at their own HTML-serving host. Gist publishing (`loki proof share <id>` without `--hosted`) does not use this variable. |
-
-**Notes:**
-
-- Proof pages are zero-egress by default: no network calls on generate or open.
-- Share buttons are inert markup until clicked; nothing leaves your machine automatically.
-- Publishing to a GitHub Gist does NOT produce a rich social preview. The gist page serves GitHub's own og tags; the raw gist URL is text/plain, not scraped by social crawlers.
-- A rich og:image preview requires an HTML-serving host (via `LOKI_HOSTED_ENDPOINT`). There is no official Loki hosted backend at this time.
-
-**Example - Disable share buttons:**
-```bash
-export LOKI_PROOF_SHARE_BUTTONS=0
-```
-
-**Example - Set the public URL at generate time (for a known static host):**
-```bash
-export LOKI_PROOF_PUBLIC_URL=https://my-site.example.com/proofs/run-001
-loki start ./prd.md
-```
+`LOKI_PROOF`, `LOKI_PROOF_PUBLIC_URL` and `LOKI_HOSTED_ENDPOINT` configured the proof pages (`.loki/proofs/<id>/`) of the legacy loop and `loki proof share --hosted`. A Loki 10 run writes no proof page and nothing reads these names. Every run seals a signed receipt at `.loki/runs/<run id>/receipt.json`; see `loki receipt --help`.
 
 ---
 
@@ -259,9 +175,6 @@ loki start ./prd.md
 |----------|---------|-------------|
 | `LOKI_ALLOW_HAIKU` | `false` | Enable Haiku for fast tier |
 | `LOKI_CLAUDE_TASK_BUDGET` | unset | Positive token count passed to the Agent SDK as `taskBudget {total}` (advisory countdown across the agentic loop; `LOKI_BUDGET_LIMIT` still enforces spend) |
-| `LOKI_PROMPT_REPETITION` | `true` | Prompt repetition for Haiku |
-| `LOKI_CONFIDENCE_ROUTING` | `true` | Confidence-based model routing |
-| `LOKI_AUTONOMY_MODE` | `perpetual` | perpetual, checkpoint, supervised |
 
 ---
 
@@ -383,13 +296,6 @@ export LOKI_AUTO_MERGE=true
 ```bash
 # Prometheus scraping
 # Point Prometheus at the Control Plane: http://localhost:47821/v1/metrics (owner token required when LOKI_CONTROL_TOKEN is set)
-
-# Syslog forwarding
-export LOKI_AUDIT_SYSLOG_HOST=syslog.example.com
-export LOKI_AUDIT_SYSLOG_PORT=514
-
-# Branch protection
-export LOKI_BRANCH_PROTECTION=true
 
 # Budget limit
 export LOKI_BUDGET_LIMIT=10.00

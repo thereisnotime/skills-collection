@@ -22,8 +22,8 @@
       "error_files": 277,
       "error_total": 2791,
       "grade_distribution": {
-        "A": 2869,
-        "B": 161,
+        "A": 2870,
+        "B": 160,
         "C": 124,
         "D": 154,
         "F": 4
@@ -112,8 +112,8 @@
           "error_files": 277,
           "error_total": 2791,
           "grade_distribution": {
-            "A": 2869,
-            "B": 161,
+            "A": 2870,
+            "B": 160,
             "C": 124,
             "D": 154,
             "F": 4
@@ -131,15 +131,15 @@
       "values": {
         "average_score": 92.2,
         "grade_distribution": {
-          "A": 2869,
-          "B": 161,
+          "A": 2870,
+          "B": 160,
           "C": 124,
           "D": 154,
           "F": 4
         },
         "grade_percentages": {
-          "A": 86.6,
-          "B": 4.9,
+          "A": 86.7,
+          "B": 4.8,
           "C": 3.7,
           "D": 4.6,
           "F": 0.1
@@ -3119,10 +3119,11 @@
               "NOT_REQUIRED_DEPENDENCY",
               "UNPROVEN_CANONICAL_AGGREGATE",
               "CONDITIONAL_OR_SUPPRESSED_STEP",
+              "UNPROVEN_ENFORCEMENT_CHECKOUT",
               "UNPROVEN_FULL_CORPUS_COMMAND"
             ],
             "step": "Rebuild inventory + grades (optional)",
-            "step_index": 6
+            "step_index": 8
           },
           {
             "blocking_candidate": false,
@@ -3272,10 +3273,10 @@
       ],
       "status": "measured",
       "values": {
-        "index_entries": 279,
+        "index_entries": 284,
         "missing_from_index": [],
         "target_equal": true,
-        "tracked_documents": 279,
+        "tracked_documents": 284,
         "untracked_index_entries": []
       }
     },
@@ -3380,13 +3381,13 @@
       "values": {
         "coverage": {
           "conditional_envelopes": 45,
-          "containers": 245,
+          "containers": 246,
           "containers_with_sites": 14,
           "counts_overlap": true,
           "jobs": 28,
           "opaque_actions": 75,
-          "run_containers": 170,
-          "unreviewed_run_containers": 156,
+          "run_containers": 171,
+          "unreviewed_run_containers": 157,
           "workflows": 3
         },
         "repository_unbounded_total": null,
@@ -3439,7 +3440,7 @@
           {
             "authority": [
               {
-                "line": 827,
+                "line": 834,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "      - name: Enforce R1/R2/R3/R4 marketplace compliance ratchet"
               }
@@ -3458,7 +3459,7 @@
           {
             "authority": [
               {
-                "line": 969,
+                "line": 976,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "      - name: Run plugin tests (widened loop — every package.json with a test script)"
               }
@@ -3477,7 +3478,7 @@
           {
             "authority": [
               {
-                "line": 320,
+                "line": 327,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "      - name: Sync CLI marketplace catalog"
               }
@@ -3490,13 +3491,13 @@
             "promotion": null,
             "rationale": "The inverted diff status selects an explicit exit 1 on catalog drift.",
             "run_line": 2,
-            "step": 34,
+            "step": 35,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
             "authority": [
               {
-                "line": 546,
+                "line": 553,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "      - name: Security scan - Informational sweep (non-blocking)"
               }
@@ -3509,13 +3510,13 @@
             "promotion": null,
             "rationale": "The workflow labels this sweep informational; the separate gitleaks context owns blocking secret scanning.",
             "run_line": 20,
-            "step": 58,
+            "step": 59,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
             "authority": [
               {
-                "line": 595,
+                "line": 602,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "          # grep status 1 means no matches; operational errors must still fail."
               },
@@ -3533,13 +3534,13 @@
             "promotion": null,
             "rationale": "Only grep's no-match status 1 is normalized; producer and exclusion-filter errors remain blocking under pipefail. Extracted-workflow tests cover matches, exclusions and real scan/filter errors.",
             "run_line": 33,
-            "step": 59,
+            "step": 60,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
             "authority": [
               {
-                "line": 1190,
+                "line": 1197,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "          # Normalize only grep's no-match status, never a find traversal error."
               },
@@ -3563,7 +3564,7 @@
           {
             "authority": [
               {
-                "line": 294,
+                "line": 301,
                 "path": ".github/workflows/validate-plugins.yml",
                 "text": "      - name: Validate agent frontmatter (first-party blocking, mirrors advisory)"
               },
@@ -3581,7 +3582,7 @@
             "promotion": null,
             "rationale": "A failed dependency import falls back to installation; installation failure remains blocking before the advisory validator. Extracted-step tests cover import success, successful and failed installs, and unchanged advisory validator errors.",
             "run_line": 1,
-            "step": 31,
+            "step": 32,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3594,7 +3595,7 @@
             "promotion": null,
             "rationale": "Only grep's no-match status 1 is normalized across discovery and both exclusion filters; operational errors fail the existing capture under pipefail. Matching eval findings remain warning-only; role and bounds remain unresolved.",
             "run_line": 41,
-            "step": 59,
+            "step": 60,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3633,7 +3634,7 @@
             "promotion": null,
             "rationale": "Parent-shell status handling permits grep's no-match status 1 and fails operational errors. Matching numeric-HTTP findings remain warning-only; role and bounds remain unresolved.",
             "run_line": 48,
-            "step": 59,
+            "step": 60,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3646,7 +3647,7 @@
             "promotion": null,
             "rationale": "Parent-shell status handling permits grep's no-match status 1 and fails operational errors. Matching base64 findings remain warning-only; role and bounds remain unresolved.",
             "run_line": 55,
-            "step": 59,
+            "step": 60,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3659,7 +3660,7 @@
             "promotion": null,
             "rationale": "Parent-shell PIPESTATUS handling checks every producer/filter status under pipefail, permitting no-match status 1 but failing operational errors. Matching insecure-URL findings remain warning-only; role and bounds remain unresolved.",
             "run_line": 16,
-            "step": 60,
+            "step": 61,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3672,7 +3673,7 @@
             "promotion": null,
             "rationale": "Parent-shell status handling permits grep's no-match status 1 and fails operational errors. Matching short-URL findings remain warning-only; role and bounds remain unresolved.",
             "run_line": 23,
-            "step": 60,
+            "step": 61,
             "workflow": ".github/workflows/validate-plugins.yml"
           },
           {
@@ -3756,15 +3757,15 @@
       "dimension": "Inventory header versus rows",
       "reproduce": "pnpm run measure:e1 --row=52 --stdout",
       "source": [
-        "freshie/reports/run-delta-163.json",
+        "freshie/reports/run-delta-164.json",
         "freshie/scripts/dolt-sync.py",
         "freshie/scripts/run-delta.py"
       ],
       "status": "target_met",
       "values": {
-        "dolt_commit": "r12difcsgbvjtq32is7t0ga707upj0j5",
+        "dolt_commit": "0p2d42ehr3m373ookn6ibc0lcu15fmg4",
         "header_total_skills": 2736,
-        "run_id": 163,
+        "run_id": 164,
         "skill_row_delta": 0,
         "skill_rows": 2736,
         "target_skill_row_delta": 0
@@ -3777,32 +3778,32 @@
       "source": [
         "freshie/grade-histogram.json",
         "freshie/grades.csv",
-        "freshie/reports/run-delta-163.json"
+        "freshie/reports/run-delta-164.json"
       ],
       "status": "target_met",
       "values": {
         "compliance_rows": 3312,
-        "export_dolt_commit": "r12difcsgbvjtq32is7t0ga707upj0j5",
-        "export_run_id": 163,
+        "export_dolt_commit": "0p2d42ehr3m373ookn6ibc0lcu15fmg4",
+        "export_run_id": 164,
         "grades_csv_rows": 3312,
-        "grades_csv_sha256": "926f02ef6b35d7df464af632abbac739dd6edaa98a31859261c2c146a887be48",
+        "grades_csv_sha256": "c049418a6f99c3a3f19b55bfe7a9910467ecd346a3de41f24f4afa1c3cf1835f",
         "histogram_grades": {
-          "A": 2869,
-          "B": 161,
+          "A": 2870,
+          "B": 160,
           "C": 124,
           "D": 154,
           "F": 4
         },
         "histogram_total": 3312,
         "immutable_grade_counts": {
-          "A": 2869,
-          "B": 161,
+          "A": 2870,
+          "B": 160,
           "C": 124,
           "D": 154,
           "F": 4
         },
-        "inventory_dolt_commit": "r12difcsgbvjtq32is7t0ga707upj0j5",
-        "inventory_run_id": 163,
+        "inventory_dolt_commit": "0p2d42ehr3m373ookn6ibc0lcu15fmg4",
+        "inventory_run_id": 164,
         "target_lag_runs": 0
       }
     },
@@ -3812,7 +3813,7 @@
       "reproduce": "pnpm run measure:e1 --row=54 --stdout",
       "source": [
         "freshie/reports/legacy-forge-proofs-demotion.json",
-        "freshie/reports/run-delta-163.json",
+        "freshie/reports/run-delta-164.json",
         "freshie/reports/run-delta-19.json",
         "freshie/scripts/dolt-sync.py",
         "freshie/scripts/run-delta.py",
@@ -3826,7 +3827,7 @@
           "E2": 0,
           "E3": 0
         },
-        "current_run_id": 163,
+        "current_run_id": 164,
         "invalid_identities": 0,
         "legacy_e0_records": 3,
         "retained_e2_e3": 0,
@@ -3850,7 +3851,7 @@
       "source": [
         "000-docs/807-DR-STND-evaluation-evidence.md",
         "freshie/reports/legacy-forge-proofs-demotion.json",
-        "freshie/reports/run-delta-163.json",
+        "freshie/reports/run-delta-164.json",
         "freshie/reports/run-delta-19.json",
         "freshie/scripts/dolt-sync.py",
         "freshie/scripts/run-delta.py"

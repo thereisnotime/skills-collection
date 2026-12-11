@@ -3,7 +3,7 @@
 // Dark: the server reads these tables only when LOKI_TENANCY=1 (tenancyOn below), and only `loki control tenancy` and `loki enterprise
 // token|org|user|member|team` write them, both only with the same switch on. A token is stored only as the sha256 of its secret: the secret is printed once by
 // createToken's caller and is never stored, logged, returned by a list or written to an audit row.
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "./migrate.ts";
 import { userInfo } from "node:os";
@@ -13,12 +13,17 @@ import { actions, apiTokens, memberships, orgs, projectRepos, projects, teamMemb
 // Exactly the values autonomy/loki _loki_tenancy_on accepts, so the two never disagree (LOKI_TENANCY=tRuE is off in both).
 export const tenancyOn = (env: Record<string, string | undefined>): boolean => ["1", "true", "TRUE", "True"].includes(env.LOKI_TENANCY ?? "");
 
-export const ROLES = ["owner", "admin", "member", "viewer"] as const;
+export const ROLES = ["owner", "admin", "member", "viewer", "worker", "intake"] as const;
 export type Role = (typeof ROLES)[number];
 /** What a scoped token can be granted. `machine` (this machine's settings, runs started here, cross-organisation views) is never granted to a
  *  role: only the LOKI_CONTROL_TOKEN holder (the owner of this Control Plane) has it. */
-// No ingest scope in this release (lead decision after review 3): runs reach the store only through the owner token (machine).
-export const SCOPES = ["runs:read", "runs:write", "org:read", "org:admin", "machine"] as const;
+// `runs:ingest` (#792) is never granted to a role either: only a run token a queue worker derives for one item (mintRunToken) holds it, so an
+// API token can never ingest. It reaches POST /v1/ingest, POST /v1/runners/report and GET /v1/cost/usage (auth.ts ROUTE_SCOPES).
+// #828: `queue:work` (lease, heartbeat, complete, fail, release; lease is limited to the token's organisation's repositories) and `queue:stats`
+// (queue depth only, for an autoscaler) belong to the one role `worker` and to no other role, so no existing token or default token widens.
+// #828: `queue:enqueue` (POST /v1/queue/items only, for its own organisation's repositories) belongs to the one role `intake`: what a webhook
+// receiver holds instead of the owner token. No other role gains it.
+export const SCOPES = ["runs:read", "runs:write", "org:read", "org:admin", "runs:ingest", "queue:work", "queue:stats", "queue:enqueue", "machine"] as const;
 export type Scope = (typeof SCOPES)[number];
 /** The most a role allows. A token's scopes are always intersected with its role's, so demoting a member narrows their tokens at once. */
 export const ROLE_SCOPES: Readonly<Record<Role, readonly Scope[]>> = {
@@ -26,6 +31,8 @@ export const ROLE_SCOPES: Readonly<Record<Role, readonly Scope[]>> = {
   admin: ["runs:read", "runs:write", "org:read", "org:admin"],
   member: ["runs:read", "runs:write", "org:read"],
   viewer: ["runs:read", "org:read"],
+  worker: ["queue:work", "queue:stats"], // #828: a queue worker's service token: create it with --role worker
+  intake: ["queue:enqueue"], // #828: a webhook receiver's service token: create it with --role intake
 };
 export const isRole = (r: unknown): r is Role => typeof r === "string" && (ROLES as readonly string[]).includes(r);
 export const isScope = (s: unknown): s is Scope => typeof s === "string" && (SCOPES as readonly string[]).includes(s);
@@ -179,7 +186,32 @@ export function revokeToken(db: Db, o: { ref: string; orgId?: string; at?: Date 
   return t.id;
 }
 
-export interface ScopedActor { kind: "user" | "service"; label: string; orgId: string; tokenId: string; userId: string | null; role: Role; scopes: Scope[] }
+export interface ScopedActor { kind: "user" | "service"; label: string; orgId: string; tokenId: string; userId: string | null; role: Role; scopes: Scope[]; item?: string }
+
+/** RUN TOKEN (#792): what a queue worker hands the run it starts, in place of its own Hub token: lkr_<item id>.<expiry, epoch seconds>.<mac>, where mac is
+ *  HMAC-SHA256 over "lkr1|<item>|<expiry>" keyed by the sha256 of the owner token, so the server needs only that hash, never the raw token, and no row is
+ *  stored. It holds the one scope runs:ingest. Limits: the guard checks routes, not which run the token belongs to (the item id is on the actor so that
+ *  can be enforced later), and a run token cannot be revoked before it expires, except by changing the owner token. */
+export const RUN_TOKEN_PREFIX = "lkr_";
+const RUN_TOKEN_RE = /^lkr_([A-Za-z0-9-]{1,64})\.(\d{10})\.([A-Za-z0-9_-]{43})$/;
+const runMac = (ownerSha256: string, item: string, exp: string): Buffer => createHmac("sha256", ownerSha256).update(`lkr1|${item}|${exp}`).digest();
+/** The run token for one item, valid until expiresAt; null when there is no owner token or the item id is not one the token can carry. */
+export function mintRunToken(ownerToken: string | undefined, item: string, expiresAt: Date): string | null {
+  if (!ownerToken || !/^[A-Za-z0-9-]{1,64}$/.test(item)) return null;
+  const exp = String(Math.floor(expiresAt.getTime() / 1000)); if (!/^\d{10}$/.test(exp)) return null;
+  return `${RUN_TOKEN_PREFIX}${item}.${exp}.${runMac(sha256hex(ownerToken), item, exp).toString("base64url")}`;
+}
+/** The item id a presented run token stands for, or null (malformed, expired, or not made with this owner token's hash). The expiry is checked
+ *  before the mac; the mac is compared with timingSafeEqual on two 32-byte buffers. The caller answers every null with the same 401. */
+export function runTokenItem(ownerSha256: string | undefined, presented: string, at: Date = new Date()): string | null {
+  const m = RUN_TOKEN_RE.exec(presented);
+  if (!m || !ownerSha256) return null;
+  if (!(Number(m[2]) * 1000 > at.getTime())) return null;
+  const got = Buffer.from(m[3]!, "base64url"), want = runMac(ownerSha256, m[1]!, m[2]!);
+  return got.length === want.length && timingSafeEqual(got, want) ? m[1]! : null;
+}
+/** The owner token's hash, the key a run token is checked with. */
+export const ownerTokenSha256 = (ownerToken: string | undefined): string | undefined => (ownerToken ? sha256hex(ownerToken) : undefined);
 /** The actor a presented token stands for, or null (malformed, unknown, revoked, expired, or a user token whose membership is gone). The secret is
  *  compared only through digestEqual (constant time); an unknown id still pays for one comparison. Never logs; the caller answers 401 with no reason. */
 export function resolveToken(db: Db, presented: string, at: Date = new Date(), equal: (a: string, b: string) => boolean = digestEqual): ScopedActor | null {
@@ -286,7 +318,7 @@ export const TENANCY_USAGE = `Usage: loki control tenancy <command> [--db PATH] 
   token list [--org ORG] [--all] [--json]       List tokens (never the token or its hash)
   token revoke <id|name> [--org ORG]            Revoke a token (the record is kept)
 
-Scopes: ${SCOPES.filter((s) => s !== "machine").join(", ")}. Roles allow: ${ROLES.map((r) => `${r} = ${ROLE_SCOPES[r].join(" ")}`).join("; ")}.
+Scopes: ${SCOPES.filter((s) => s !== "machine" && s !== "runs:ingest").join(", ")}. Roles allow: ${ROLES.map((r) => `${r} = ${ROLE_SCOPES[r].join(" ")}`).join("; ")}.
 The LOKI_CONTROL_TOKEN holder is the owner of the Control Plane and can do everything, including what no role allows (machine).
 `;
 

@@ -1,8 +1,8 @@
 # Migrating from the classic dashboard to the Control Plane
 
-Loki Mode 10.8 removes the classic dashboard UI (`dashboard-ui/`, `dashboard/static/`, and the UI served on port 57374). The Control Plane (`packages/control-plane`, UI in `packages/control-plane/ui`) is the only UI. Deploy files (Helm, compose, ECS) and the clients (SDKs, VS Code, `run.sh`) already point at it.
+Loki Mode 10.8 removes the classic dashboard UI (`dashboard-ui/`, `dashboard/static/`, and the UI served on port 57374). The Control Plane (`packages/control-plane`, UI in `packages/control-plane/ui`) is the only UI. Deploy files (Helm, compose, ECS) and the clients (SDKs, VS Code) already point at it.
 
-The classic API server that remained (FastAPI on port 57374, `server.py` in `dashboard/`) is removed too (#677). The Control Plane is the only dashboard and API server. `loki dashboard`, `loki api start`, `loki serve`, `loki start --api`, `loki docker start` and legacy-engine runs (except under CI or a test runner) start or reuse it; none of them starts a Python server. `dashboard/` keeps only library modules the CLI imports (project registry, phase and release readers, `loki migrate`, `loki audit scan`, and `dashboard.audit.verify_log_integrity` for audit logs written by older installs).
+The classic API server that remained (FastAPI on port 57374, `server.py` in `dashboard/`) is removed too (#677). The Control Plane is the only dashboard and API server. `loki dashboard`, `loki api start`, `loki serve`, `loki start --api` and `loki docker start` start or reuse it; none of them starts a Python server. `dashboard/` keeps only library modules the CLI imports (project registry, phase and release readers, `loki migrate`, `loki audit scan`, and `dashboard.audit.verify_log_integrity` for audit logs written by older installs).
 
 ## What changed
 
@@ -46,7 +46,7 @@ Environment variables:
 | --- | --- |
 | `LOKI_CONTROL_PORT` | listen port for `loki control serve`, and the port clients assume (default 47821) |
 | `LOKI_CONTROL_URL` | where clients and the shipper send runs (overrides discovery) |
-| `LOKI_CONTROL_DB` | SQLite path (default `~/.loki/control/control.db`) |
+| `LOKI_CONTROL_DB` | SQLite path (default `~/.loki/control/control.db`). A URL such as `postgres://...` is refused at start: a server database is not supported yet. |
 | `LOKI_CONTROL_HOST` | bind address (default 127.0.0.1) |
 | `LOKI_CONTROL_TOKEN` | bearer token for `/v1/*`; required for any non-loopback bind, otherwise the server exits 2 |
 | `LOKI_CONTROL_ALLOW_INSECURE_BIND` | `1` accepts a tokenless non-loopback bind (not recommended) |
@@ -102,7 +102,7 @@ These legacy features have no Control Plane route today:
 
 ## Clients
 
-SDKs, the VS Code extension and `run.sh` talk to the Control Plane. Set `LOKI_CONTROL_URL` (and `LOKI_CONTROL_TOKEN` when the server has one) to point them at a remote instance.
+SDKs and the VS Code extension talk to the Control Plane. Set `LOKI_CONTROL_URL` (and `LOKI_CONTROL_TOKEN` when the server has one) to point them at a remote instance.
 
 ## Building from source
 

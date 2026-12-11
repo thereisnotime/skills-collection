@@ -3,7 +3,7 @@ name: loki-mode
 description: Runs an autonomous software factory that knows what it is supposed to deliver and proves it did, with a signed receipt. Use when the user says Loki Mode or asks to build, fix or verify software autonomously.
 ---
 
-# Loki Mode v11.216.1
+# Loki Mode v11.244.0
 
 **What this skill does.** It hands the user's task to the Loki 10 engine, follows the run until it ends, and tells the user the outcome, the pull request (if any) and the signed receipt in plain words. The engine does the work: it derives a delivery contract from the task, writes checks from the task alone before touching code, implements, verifies, and seals a signed receipt at `.loki/runs/<run-id>/receipt.json`. This session does not plan, write code for the task, or run its own build loop; the engine owns the run. Guide: `docs/v10/GUIDE.md`.
 
@@ -97,7 +97,7 @@ Run outcomes and receipt verdicts are two vocabularies: the receipt seals one of
 
 Claude Code (the `claude` CLI) is the default. With only `ANTHROPIC_API_KEY` set and no CLI login, the same `--provider claude` runs on the bundled Anthropic Agent SDK. `--provider opencode` runs opencode, which reaches any model, including OpenRouter: set `LOKI_OPENCODE_MODEL=openrouter/<vendor>/<model>` and `OPENROUTER_API_KEY`. To keep the Claude harness on another endpoint, set `LOKI_MODEL_ROUTE=<kind>/<id>`. codex, cline, aider and gemini were removed and exit 2 with a migration line. Details: [providers.md](skills/providers.md).
 
-The previous bash loop still runs only when asked for with `--engine legacy` (or `LOKI_ENGINE=legacy`); this skill never uses it.
+The previous bash loop was removed: `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line, and every input runs on Loki 10.
 
 ---
 
@@ -111,4 +111,4 @@ Commands (generated from `loki-ts/src/cli/registry.ts`; full reference in `docs/
 
 ---
 
-**v11.216.1 | [Autonomi](https://www.autonomi.dev/) flagship product | core skill**
+**v11.244.0 | [Autonomi](https://www.autonomi.dev/) flagship product | core skill**

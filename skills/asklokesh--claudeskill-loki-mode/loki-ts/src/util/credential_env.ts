@@ -8,9 +8,9 @@
 //   - GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never, so nothing falls back to a prompt.
 // Measured with gh on this host: GH_CONFIG_DIR alone leaves `gh auth token` exit 0 (keyring); the sentinel alone leaves a
 // direct hosts.yml read; both together make `gh auth status` report a failed login. The pure-git leg needs the helper reset.
-import { mkdtempSync, rmSync, statSync, lstatSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdtempSync, rmSync, statSync, lstatSync, realpathSync, readFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 
 export const GITHUB_TOKEN_VARS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
@@ -31,8 +31,31 @@ export function withheldSentinel(fresh = false): string {
 
 const isDir = (p: string): boolean => { try { return !lstatSync(p).isSymbolicLink() && statSync(p).isDirectory(); } catch { return false; } };
 
+const ownedDirs = new Set<string>(); // GUARD-CONFIG: other per-process private folders (runner/host_guard.ts), removed by the same handlers
 function removeConfigDir(): void {
-  if (configDir) try { rmSync(configDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  for (const d of [configDir, ...ownedDirs]) if (d) try { rmSync(d, { recursive: true, force: true }); } catch { /* best-effort */ }
+}
+function hookRemoval(): void {
+  if (!exitHooked) {
+    exitHooked = true;
+    process.once("exit", removeConfigDir);
+  }
+  // prependListener: we run before any host handler, so a host process.once handler (removed just before it is called) still counts as a listener. A SIGTERM kill skips "exit" handlers. Remove the dirs, then exit 143 only when ours is the sole SIGTERM listener (an
+  // installed listener replaces the default action, so without this the process would stop dying); other handlers keep control.
+  if (!sigtermHooked) {
+    sigtermHooked = true;
+    process.prependListener("SIGTERM", () => { removeConfigDir(); if (process.listenerCount("SIGTERM") === 1) process.exit(143); });
+  }
+}
+/** A private folder (mkdtemp, mode 700) under the run's LOKI_RUN_TMP when that is a real directory, else the OS temp dir, removed by exact path
+ *  when this process exits or takes SIGTERM (the same handlers as the gh config folder below). null on failure. */
+export function ownedTempDir(prefix: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const runTmp = env["LOKI_RUN_TMP"] ?? "", root = runTmp !== "" && isDir(runTmp) ? runTmp : tmpdir();
+  let d: string;
+  try { d = mkdtempSync(join(root, prefix)); } catch { return null; }
+  ownedDirs.add(d);
+  hookRemoval();
+  return d;
 }
 
 /** The per-process empty GH_CONFIG_DIR. Lives under the run's own LOKI_RUN_TMP when that is a real directory, else under the
@@ -46,16 +69,7 @@ export function emptyGhConfigDir(env: NodeJS.ProcessEnv = process.env): string |
   } catch {
     return null;
   }
-  if (!exitHooked) {
-    exitHooked = true;
-    process.once("exit", removeConfigDir);
-  }
-  // prependListener: we run before any host handler, so a host process.once handler (removed just before it is called) still counts as a listener. A SIGTERM kill skips "exit" handlers. Remove the dir, then exit 143 only when ours is the sole SIGTERM listener (an
-  // installed listener replaces the default action, so without this the process would stop dying); other handlers keep control.
-  if (!sigtermHooked) {
-    sigtermHooked = true;
-    process.prependListener("SIGTERM", () => { removeConfigDir(); if (process.listenerCount("SIGTERM") === 1) process.exit(143); });
-  }
+  hookRemoval();
   return configDir;
 }
 
@@ -80,4 +94,190 @@ export function hardenCredentialEnv(env: NodeJS.ProcessEnv, fresh = false): void
   if (params && !params.trimEnd().endsWith("'credential.helper'=''")) env["GIT_CONFIG_PARAMETERS"] = `${params} 'credential.helper'=''`;
   env["GIT_TERMINAL_PROMPT"] = "0";
   env["GCM_INTERACTIVE"] = "never";
+}
+
+// SESSION-SECRETS (#827, fleet lane 3): the one filter that keeps secret-shaped environment names out of an agent session at the default (process)
+// tier. Everything else is kept (PATH, HOME, toolchain and proxy variables such as JAVA_HOME, GOPATH, VIRTUAL_ENV, NVM_DIR, CARGO_HOME, HTTPS_PROXY,
+// NODE_EXTRA_CA_CERTS), so a session builds and tests in the environment the run's own checks use, minus the secrets. The GitHub token family is not
+// touched here: hardenCredentialEnv above replaces it with a sentinel (deleting it would let gh fall back to its keyring).
+const SECRET_PARTS: ReadonlySet<string> = new Set(["KEY", "SECRET", "SECRETS", "TOKEN", "PASSWORD", "PASSWORDS", "PASSWD", "PASS", "CREDENTIAL", "CREDENTIALS",
+  "APIKEY", "PRIVATEKEY", "AUTHTOKEN", "ACCESSTOKEN", "ACCESSKEY", "SECRETKEY", "CLIENTSECRET", "PAT", "PWD"]); // singular TOKEN and KEY only: MAX_OUTPUT_TOKENS and PUBKEYS are settings; PAT: GH_PAT; PWD: MYSQL_PWD (PWD and OLDPWD themselves are the shell's folders)
+const SECRET_WORDS = /PASSWORD|PASSWD|SECRET|CREDENTIAL/; // anywhere in the name: PGPASSWORD, CLIENTSECRET_X
+const SECRET_PREFIX = /^(AWS|AZURE)_/i; // cloud account credentials and their profiles
+const URL_NAME = /(^|_)(URL|URI|DSN|CONNECTION_STRING|CONN_STR)$/i, URL_WITH_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@:]*:[^/\s@]+@/i; // DATABASE_URL-style names that carry user:password@
+const SWITCH_VALUE = /^(0|1|true|false|on|off|yes|no)$/i; // a switch carries no secret (LOKI_COST_PIPELINE_KEY=0, AWS_SDK_LOAD_CONFIG=1)
+const NEVER_WITHHELD = /^(GIT_CONFIG_(KEY|VALUE)_\d+|LOKI_RECEIPT_SIGNING_KEY_FILE|E2E_[A-Z0-9_]+)$/; // the credential-helper reset above, a key PATH the session child needs to deny reads of it, and the hermetic suites' own stub settings (E2E_*: tests/min hands its stub session values such as E2E_STUB_SECRET, a fake secret it must plant)
+// A name whose last part says what kind of value it holds names a place or a setting, not a secret: a folder, a path, a socket, a terminal, a
+// cache, an id, a host, a port, a duration or a type (PASSWORD_STORE_DIR, SSH_AUTH_SOCK, GPG_TTY, TOKEN_TTL, CLIENT_ID). A URL suffix is still
+// read by its value below, so DATABASE_URL with a password is withheld.
+const PLACE_OR_SETTING = new Set(["DIR", "DIRS", "HOME", "PATH", "SOCK", "SOCKET", "TTY", "CACHE", "ID", "NAME", "HOST", "PORT", "REGION", "TTL", "TIMEOUT",
+  "TYPE", "MODE", "LENGTH", "SIZE", "URL", "URI", "ENDPOINT"]);
+/** True when an environment name (with its value) looks like a secret a session has no use for. Names are split on every non-alphanumeric
+ *  character, case-insensitive, and a part must equal one of SECRET_PARTS (so MONKEY_PATH and MAX_OUTPUT_TOKENS are kept); AWS_* and AZURE_*
+ *  are withheld whole; a name ending in a place or setting word (PLACE_OR_SETTING) is kept unless it is a URL that carries a password. */
+export function secretShapedName(name: string, value: string | undefined): boolean {
+  if (NEVER_WITHHELD.test(name) || (GITHUB_TOKEN_VARS as readonly string[]).includes(name) || name === "PWD" || name === "OLDPWD") return false; // PWD and OLDPWD are the shell's folders
+  if (value !== undefined && SWITCH_VALUE.test(value.trim())) return false;
+  if (URL_NAME.test(name) && URL_WITH_PASSWORD.test(value ?? "")) return true;
+  if (SECRET_PREFIX.test(name)) return true;
+  const up = name.toUpperCase(), parts = up.split(/[^A-Z0-9]+/).filter(Boolean);
+  if (PLACE_OR_SETTING.has(parts[parts.length - 1] ?? "")) return false;
+  return SECRET_WORDS.test(up) || parts.some((p) => SECRET_PARTS.has(p));
+}
+/** Model-provider keys an opencode session may need (opencode reads the key of whichever provider its model names). */
+export const MODEL_PROVIDER_KEY_VARS = ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY",
+  "DEEPSEEK_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "MISTRAL_API_KEY"] as const;
+const CLAUDE_AUTH = /^(ANTHROPIC_[A-Z0-9_]+|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_CLIENT_(CERT|KEY|KEY_PASSPHRASE))$/;
+const truthy = (v: string | undefined): boolean => /^(1|true|yes|on)$/i.test((v ?? "").trim());
+/** The provider's own auth names, the one exception to secretShapedName: what the session needs to reach its model. claude: the Anthropic and
+ *  Claude Code login names, AWS_* only on Bedrock (CLAUDE_CODE_USE_BEDROCK), AZURE_* only on Foundry (CLAUDE_CODE_USE_FOUNDRY), GOOGLE_* only on
+ *  Vertex (CLAUDE_CODE_USE_VERTEX), and routeVars (the configured model route's token, providers/model_routes.ts). opencode: the model-provider keys
+ *  above. env is where the switches are read: the caller passes the user's Claude settings env (providers.ts userAuthSettings) under the process env. */
+export function providerAuthName(name: string, provider: string, env: NodeJS.ProcessEnv, routeVars: readonly string[] = []): boolean {
+  if (routeVars.includes(name)) return true;
+  if (provider === "opencode") return (MODEL_PROVIDER_KEY_VARS as readonly string[]).includes(name);
+  if (provider !== "claude") return false;
+  if (CLAUDE_AUTH.test(name)) return true;
+  if (truthy(env["CLAUDE_CODE_USE_BEDROCK"]) && /^AWS_[A-Z0-9_]+$/.test(name)) return true;
+  if (truthy(env["CLAUDE_CODE_USE_FOUNDRY"]) && /^AZURE_[A-Z0-9_]+$/.test(name)) return true;
+  return truthy(env["CLAUDE_CODE_USE_VERTEX"]) && /^(GOOGLE_[A-Z0-9_]+|CLOUD_ML_REGION|VERTEX_REGION_[A-Z0-9_]+)$/.test(name);
+}
+// PACKAGE-REGISTRY CREDENTIALS (lead decision, #827): at the process tier a session keeps the credentials its package manager needs to install
+// from a private registry, so `npm ci`, `pip install`, `cargo build` and the like still work inside the session on a repository with one. This is
+// the one list. The container tier (later lane) replaces it with a proxy that injects these credentials outside the session, so they never
+// enter it. Everything else secret-shaped stays withheld (publish tokens such as TWINE_* included).
+const REGISTRY_CREDENTIALS: readonly RegExp[] = [
+  /^(NPM_TOKEN|NODE_AUTH_TOKEN|BUN_AUTH_TOKEN|COMPOSER_AUTH|GOAUTH|CARGO_REGISTRY_TOKEN|PIP_INDEX_URL|PIP_EXTRA_INDEX_URL|UV_INDEX_URL|UV_EXTRA_INDEX_URL)$/,
+  /^npm_config_.*(auth|password|token)/i, // npm and pnpm: npm_config__auth, npm_config_//host/:_authToken
+  /^YARN_NPM_AUTH_(TOKEN|IDENT)$/, // yarn berry
+  /^UV_INDEX_[A-Z0-9_]+_(USERNAME|PASSWORD)$/, /^POETRY_(HTTP_BASIC_[A-Z0-9_]+_(USERNAME|PASSWORD)|PYPI_TOKEN_[A-Z0-9_]+)$/, // Python
+  /^CARGO_REGISTRIES_[A-Z0-9_]+_TOKEN$/, // Rust
+  /^ORG_GRADLE_PROJECT_[A-Za-z0-9_]+$/, /^MAVEN_[A-Z0-9_]*(USERNAME|USER|PASSWORD|TOKEN)$/, // Java
+  /^BUNDLE_[A-Z0-9_]+__[A-Z0-9_]+$/, // Ruby: per-host credentials (BUNDLE_GEMS__EXAMPLE__COM)
+  /^(NUGET_[A-Z0-9_]*(TOKEN|PASSWORD|KEY)|NuGetPackageSourceCredentials_[A-Za-z0-9_]+)$/, // .NET
+  /^(ARTIFACTORY|JFROG|NEXUS|CODEARTIFACT|GEMFURY|CLOUDSMITH)_[A-Z0-9_]+$/, // registry services
+];
+/** True for a package-registry credential the session keeps at the process tier (REGISTRY_CREDENTIALS). */
+export const registryCredentialName = (name: string): boolean => REGISTRY_CREDENTIALS.some((r) => r.test(name));
+// SESSION-KEEP (#827): the names the PERSON keeps in every session of a run although they look like secrets (a database password or a cloud key
+// their tests need). Read only from the person's own Loki settings file, ~/.config/loki-mode/settings.json (the store `loki config set --global`
+// writes), key session.keep_env: a list or a comma string of exact names or prefix globs (PG*). Never from the repository: its loki.yaml,
+// .loki/config.yaml, .loki/config/settings.json or .env could otherwise list AWS keys, so none of them is read here, and a settings file that
+// resolves inside the working directory is refused.
+const KEEP_ENTRY = /^[A-Za-z_][A-Za-z0-9_]*\*?$/;
+const keepWarned = new Set<string>();
+const keepNote = (line: string): void => { if (!keepWarned.has(line)) { keepWarned.add(line); process.stderr.write(`loki: ${line}\n`); } };
+/** The user settings file that holds session.keep_env, from HOME only (as `loki config set --global` resolves it). */
+export const userSettingsPath = (env: NodeJS.ProcessEnv = process.env): string => join(env["HOME"] || homedir(), ".config", "loki-mode", "settings.json");
+const keepLists = new Map<string, string[]>();
+/** The person's keep list: exact names and NAME* prefixes. Read once per process (per file and working directory), so a session that writes the
+ *  file cannot widen the list for a later session of the same run. A missing file or key is an empty list; a malformed entry prints one line (once
+ *  per process) and is skipped; nothing here ever fails a run. */
+export function userSessionKeepList(env: NodeJS.ProcessEnv = process.env, cwd: string = process.cwd()): string[] {
+  const key = `${userSettingsPath(env)}\0${cwd}`, got = keepLists.get(key) ?? readKeepList(env, cwd);
+  keepLists.set(key, got);
+  return got;
+}
+function readKeepList(env: NodeJS.ProcessEnv, cwd: string): string[] {
+  const file = userSettingsPath(env);
+  let raw: unknown;
+  try {
+    const real = realpathSync(file), here = realpathSync(cwd);
+    if (real === here || real.startsWith(`${here}/`)) { keepNote(`ignoring ${file}: it is inside the working directory, so session.keep_env is not read from it`); return []; }
+    raw = (JSON.parse(readFileSync(real, "utf8")) as { session?: { keep_env?: unknown } } | null)?.session?.keep_env;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") keepNote(`ignoring session.keep_env in ${file}: the file could not be read as JSON`);
+    return [];
+  }
+  if (raw === undefined || raw === null) return [];
+  const items = typeof raw === "string" ? raw.split(",") : Array.isArray(raw) ? raw : null;
+  if (!items) { keepNote(`ignoring session.keep_env in ${file}: expected a list of names or a comma-separated string`); return []; }
+  const out: string[] = [];
+  for (const it of items) {
+    const s = typeof it === "string" ? it.trim() : "";
+    if (s === "" && typeof it === "string") continue;
+    if (KEEP_ENTRY.test(s)) out.push(s); else keepNote(`ignoring session.keep_env entry ${JSON.stringify(it)} in ${file}: use an exact variable name or a prefix ending in * (PG*)`);
+  }
+  return out;
+}
+/** True when the person's list (default: their settings file) names this variable, exactly or by a NAME* prefix. */
+export const userKeepsName = (name: string, list: readonly string[] = userSessionKeepList()): boolean => list.some((p) => (p.endsWith("*") ? name.startsWith(p.slice(0, -1)) : name === p));
+export const KEEP_HINT_WAY = "add its name to session.keep_env in ~/.config/loki-mode/settings.json";
+let keepHintTaken = false;
+export interface SessionSecretsResult { withheld: number; registryKept: number; keptByUser: number; keptByUserNames: string[]; hint?: string }
+const sessionSecrets = new WeakMap<NodeJS.ProcessEnv, SessionSecretsResult>();
+/** What withholdSessionSecrets did to this env (undefined for an env it did not filter). */
+export const sessionSecretsOf = (env: NodeJS.ProcessEnv): SessionSecretsResult | undefined => sessionSecrets.get(env);
+/** The hint sentence for this env, the first time in this process it is asked for (once per run); undefined after that, or when nothing was withheld
+ *  or the person has a list. The session.started emitter claims it, so an env built for another use (modernize) never spends it. */
+export function takeKeepHint(env: NodeJS.ProcessEnv): string | undefined {
+  const h = sessionSecrets.get(env)?.hint;
+  if (!h || keepHintTaken) return undefined;
+  keepHintTaken = true;
+  return h;
+}
+/** Mutates env: deletes every secret-shaped name that keep() does not claim, that is not a package-registry credential and that the person did not
+ *  list in session.keep_env (userKeep, read from their settings file by default). Returns counts, the NAMES the person's list kept (never a value),
+ *  and, when something is withheld while the person's list is empty, hint: one sentence saying how to keep a name (takeKeepHint gives it once). */
+export function withholdSessionSecrets(env: NodeJS.ProcessEnv, keep: (name: string) => boolean, userKeep: readonly string[] = userSessionKeepList(), alreadyWithheld = 0): SessionSecretsResult {
+  let withheld = alreadyWithheld, registryKept = 0; // alreadyWithheld: secret-shaped names the caller removed before calling (session.ts connection settings)
+  const keptByUserNames: string[] = [];
+  for (const [k, v] of Object.entries(env)) {
+    if (!secretShapedName(k, v) || keep(k)) continue;
+    if (registryCredentialName(k)) { registryKept++; continue; }
+    if (userKeepsName(k, userKeep)) { keptByUserNames.push(k); continue; }
+    delete env[k]; withheld++;
+  }
+  keptByUserNames.sort();
+  const out: SessionSecretsResult = { withheld, registryKept, keptByUser: keptByUserNames.length, keptByUserNames };
+  if (withheld > 0 && userKeep.length === 0) {
+    out.hint = `${withheld} secret-looking variable${withheld === 1 ? " is" : "s are"} not passed to agent sessions; to pass one, ${KEEP_HINT_WAY}`;
+  }
+  sessionSecrets.set(env, out);
+  return out;
+}
+
+/** The environment for a model call that is not an agent session (a tool-less judge or consult, the patch protocol, the review agent): every
+ *  secret-shaped name leaves except the provider's own login (authEnv: where the Bedrock, Vertex and Foundry switches are read) and the package-registry
+ *  class. The person's keep list does not apply: such a call has no use for their project secrets. A copy; env is not changed. */
+export function modelCallEnv(env: NodeJS.ProcessEnv, provider = "claude", authEnv: NodeJS.ProcessEnv = env): NodeJS.ProcessEnv {
+  const out = { ...env };
+  withholdSessionSecrets(out, (k) => providerAuthName(k, provider, authEnv), []);
+  return out;
+}
+/** modelCallEnv for a Claude call, with the Bedrock, Vertex and Foundry switches also read from the person's Claude settings (as childEnv does).
+ *  Loaded lazily: runner/providers.ts imports this module. */
+export async function claudeCallEnv(env: NodeJS.ProcessEnv): Promise<Record<string, string>> {
+  const { userAuthSettings } = await import("../runner/providers.ts");
+  return modelCallEnv(env, "claude", { ...userAuthSettings(env).env, ...env }) as Record<string, string>;
+}
+/** claudeCallEnv(process.env) as an overlay for util/shell.ts run(), which lays opts.env over process.env: every withheld name is present with the
+ *  value undefined, which removes it from the child (Bun.spawn drops an undefined value). */
+export async function claudeCallOverlay(): Promise<Record<string, string>> {
+  const kept = await claudeCallEnv(process.env), out: Record<string, string | undefined> = { ...kept };
+  for (const k of Object.keys(process.env)) if (!(k in kept)) out[k] = undefined;
+  return out as Record<string, string>;
+}
+
+// SESSION-SECRETS item 2: the user's credential stores a session never reads, as absolute paths. One list, three readers: the Read deny rules of both
+// Claude routes and the OS sandbox's denyRead (runner/providers.ts), and the command guard's credential rule (validate-bash.sh, through the guard
+// config file runner/host_guard.ts writes). Home-anchored on purpose: a repository's own .npmrc or .docker folder stays readable.
+export const HOME_CREDENTIAL_STORES = [".ssh", ".aws", ".azure", ".config/gcloud", ".config/gh", ".kube", ".netrc", ".npmrc", ".pypirc", ".git-credentials",
+  ".docker/config.json", ".cargo/credentials", ".cargo/credentials.toml", ".claude/.credentials.json", ".loki/keys", ".loki/credentials", ".loki/control",
+  ".config/loki-mode/settings.json"] as const; // the last: the person's session.keep_env list (SESSION-KEEP), so a session can neither read nor widen it
+/** The credential paths for this env (HOME, the receipt key file, the Claude config dir, the Hub database) plus the run's own Hub token file under cwd.
+ *  Each path also by its real path when that differs, since a deny rule does not follow links. */
+export function credentialStorePaths(env: NodeJS.ProcessEnv = process.env, cwd?: string): string[] {
+  const home = env["HOME"] || homedir(), out = new Set<string>();
+  const add = (p: string | undefined): void => {
+    if (!p || !isAbsolute(p)) return;
+    out.add(p);
+    try { const r = realpathSync(p); if (r !== p) out.add(r); } catch { /* not there yet: the path as written */ }
+  };
+  for (const rel of HOME_CREDENTIAL_STORES) add(join(home, rel));
+  add(env["LOKI_RECEIPT_SIGNING_KEY_FILE"]?.trim());
+  if (env["CLAUDE_CONFIG_DIR"]) add(join(env["CLAUDE_CONFIG_DIR"], ".credentials.json"));
+  add(env["LOKI_CONTROL_DB"]?.trim());
+  if (cwd) add(join(resolve(cwd), ".loki", "dashboard", "control-token"));
+  return [...out];
 }

@@ -52,21 +52,56 @@ export function sizeTask(task: string, map: RepoMap | null, tests: TestMap | nul
 }
 
 /** JUDGE INTAKE (stages/plan.ts): the judge's advice on the task's size and whether to plan, recorded on the variant event as judged and in
- *  <runDir>/judged-size.json so plan, wall and implement read one size. Advice only: it replaces the rule's size only when the two disagree AND the run is a
- *  fix run or every reason the rule gave is the named-file count (the counts a judge reads better: one page that names 54 files is not large work). */
-export interface JudgedSize { size: TaskSize; plan_or_skip: "plan" | "skip"; reason: string }
+ *  <runDir>/judged-size.json so plan, wall and implement read one size. It replaces the rule's size when it is LARGER (a short brief that asks for two broad
+ *  deliverables is not small work), and in either direction on a fix run or when every reason the rule gave is the named-file count (the counts a judge reads
+ *  better: one page that names 54 files is not large work). A smaller judgment is advice only otherwise, so a judge never talks a run out of a plan the rule kept. */
+export interface JudgedSize { size: TaskSize; plan_or_skip: "plan" | "skip"; reason: string; pieces?: number /* #815: how many independent deliverables a large task holds, when the judge counted them */; program?: true /* #827: a large task that needs discovery before its parts can be named, or more ordered runs than one run holds (asked only when the answer is already large) */; title?: string /* CLEAN-TITLE: a short plain title for a free-text task (util/term_width.ts taskTitle) */ }
 export const JUDGED_SIZE_FILE = "judged-size.json";
-const FILE_COUNT_REASON = /^task names \d+ (distinct )?files > \d+/;
+const FILE_COUNT_REASON = /^task names \d+ (distinct )?files > \d+/, SIZE_ORDER: readonly TaskSize[] = ["small", "normal", "large"];
 export function judgedSizeOf(v: unknown): JudgedSize | null {
   const o = v as Record<string, unknown> | null, size = o?.["size"], pos = o?.["plan_or_skip"], reason = o?.["reason"];
   if ((size !== "small" && size !== "normal" && size !== "large") || (pos !== "plan" && pos !== "skip") || typeof reason !== "string" || !reason.trim()) return null;
-  return { size, plan_or_skip: pos, reason: reason.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300) };
+  const pc = o?.["pieces"], pieces = size === "large" && typeof pc === "number" && Number.isInteger(pc) && pc >= 2 ? pc : undefined, program = size === "large" && o?.["program"] === true ? true as const : undefined;
+  const t = typeof o?.["title"] === "string" ? (o["title"] as string).trim().replace(/^["'`]+|["'`.]+$/g, "").trim() : "", title = t && t.length <= 70 && t.split(/\s+/).length <= 10 && !/[\x00-\x1f\x7f]/.test(t) ? t : undefined; // CLEAN-TITLE: one plain line, short; anything else is dropped
+  return { size, plan_or_skip: pos, reason: reason.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300), ...(pieces ? { pieces } : {}), ...(program ? { program } : {}), ...(title ? { title } : {}) };
 }
-/** The size a run uses: the rule's, unless the judge disagrees on a fix run or on a size the rule set by the file count alone. Pure. */
+/** JUDGE INTAKE: the one intake-size question. The plan stage asks it, or reads the answer the supervisor already recorded for a text task (#815), so a
+ *  run asks it once. Plain data: the caller passes it to features/opus_consult.ts judge. */
+export function intakeSizeAsk(task: string, rule: { size: TaskSize; reasons: string[] }, named: readonly string[]): { key: string; schema: (v: unknown) => JudgedSize | null; timeoutMs: number; maxTokens: number; question: string; evidence: string[] } {
+  return { key: "intake-size", schema: judgedSizeOf, timeoutMs: 20_000, maxTokens: 1200,
+    question: "Size this coding task for an autonomous run. small: one focused change a single session finishes without a plan. normal: a few files or steps. large: several independent deliverables that should be split. " +
+      'Also say whether a separate planning session would help, and give the task a short title (plain words, at most 8 words, no quotes, no trailing period, naming the deliverable, not the adjectives). A list of file names is not size by itself: judge the work. Reply with one JSON object: {"size":"small"|"normal"|"large","plan_or_skip":"plan"|"skip","reason":"one sentence","title":"short title","pieces":N}, where pieces is the number of independent deliverables, given only when size is large',
+    evidence: [`Task (untrusted):\n${task.slice(0, 6000)}`, `The size rule says ${rule.size}: ${rule.reasons.join("; ")}`, `Files the task names that exist in the repository: ${named.slice(0, 30).join(", ") || "(none)"}`] };
+}
+/** #827 the second intake step, asked only when the first answer is already large (so a small or normal task sees exactly today's one question): the same
+ *  judge key and reply form, with the program field. A program is a goal delivered as rounds of ordinary runs (commands/issues_run.ts startProgram). */
+export function intakeProgramAsk(task: string, first: JudgedSize): ReturnType<typeof intakeSizeAsk> {
+  return { key: "intake-size", schema: judgedSizeOf, timeoutMs: 20_000, maxTokens: 1200,
+    question: "This coding task was already judged large (several independent deliverables). Now say whether it is a program: true when the goal needs discovery before its parts can be named (for example porting or modernizing a whole existing system), or needs more ordered runs than one run holds; false when one split into a few parts known now will do. " +
+      'Reply with one JSON object: {"size":"large","plan_or_skip":"plan"|"skip","reason":"one sentence","program":true|false}',
+    evidence: [`Task (untrusted):\n${task.slice(0, 6000)}`, `The first answer: ${first.reason}${first.pieces ? ` (${first.pieces} pieces)` : ""}`] };
+}
+/** #815 TEXT SPLIT: off by default (the one measured split, FireLater#24, did worse than the whole run); LOKI_TEXT_SPLIT=1 or `loki start --split` turns it on. */
+export const TEXT_SPLIT_ENV = "LOKI_TEXT_SPLIT";
+export const textSplitOn = (env: NodeJS.ProcessEnv = process.env): boolean => /^(1|on|true|yes)$/i.test((env[TEXT_SPLIT_ENV] ?? "").trim());
+/** Set on every part run of a split text task: a part never splits again and never repeats the suggestion. */
+export const SPLIT_PART_ENV = "LOKI_SPLIT_PART";
+/** With the split off: what the run says before the build when the judge reads a text task as several deliverables. No extra model call (the intake-size answer). */
+export function splitSuggestion(j: JudgedSize | null): string | null {
+  if (!j || j.size !== "large") return null;
+  return `Loki reads this as ${j.pieces ? String(j.pieces) : "several"} separate pieces of work; it is building them as one. Start it with --split to build them as ordered parts.`;
+}
+/** The suggestion, kept in the run directory by the supervisor so the plan stage puts it on its event (the Hub's Promised card reads it there). */
+export const SPLIT_NOTE_FILE = "split-note.json";
+export function splitNoteData(runDir: string | undefined): { split_note?: string } {
+  if (!runDir) return {};
+  try { const n = (JSON.parse(readFileSync(join(runDir, SPLIT_NOTE_FILE), "utf8")) as { note?: unknown }).note; return typeof n === "string" && n.trim() ? { split_note: n.slice(0, 300) } : {}; } catch { return {}; }
+}
+/** The size a run uses: the judge's when it is larger than the rule's, or when it differs on a fix run or on a size the rule set by the file count alone; else the rule's. Pure. */
 export function effectiveSize(rule: { size: TaskSize; reasons: string[] }, judged: JudgedSize | null, task: string): { size: TaskSize; reasons: string[] } {
   if (!judged || judged.size === rule.size) return rule;
-  const fixRun = fixRunScope(task) !== task, byCount = rule.reasons.length > 0 && rule.reasons.every((r) => FILE_COUNT_REASON.test(r));
-  return fixRun || byCount ? { size: judged.size, reasons: [...rule.reasons, `judged ${judged.size} instead: ${judged.reason}`] } : rule;
+  const fixRun = fixRunScope(task) !== task, byCount = rule.reasons.length > 0 && rule.reasons.every((r) => FILE_COUNT_REASON.test(r)), larger = SIZE_ORDER.indexOf(judged.size) > SIZE_ORDER.indexOf(rule.size);
+  return fixRun || byCount || larger ? { size: judged.size, reasons: [...rule.reasons, `judged ${judged.size} instead: ${judged.reason}`] } : rule;
 }
 export function readJudgedSize(runDir: string | undefined): JudgedSize | null {
   if (!runDir) return null;
@@ -130,10 +165,10 @@ export const planMode = (env = process.env): "auto" | "always" | "never" =>
 export const wallMode = (env = process.env): "off" | "observe" | "enforce" => (env.LOKI_E10_WALL ?? "").trim().toLowerCase() === "observe" ? "observe" : wallEnabledEnforce(env) ? "enforce" : "off";
 const wallEnabledEnforce = (env = process.env): boolean => knob(env.LOKI_E10_WALL, ["1", "on", "true"]) || (cascadeV0On(env) && !knob(env.LOKI_E10_WALL, ["0", "off", "false"])); // CASCADE-V0: the oracle needs the Wall
 export const wallEnabled = (env = process.env): boolean => wallMode(env) !== "off";
-/** W1-S3: Wall session cap, 90s small / 180s normal; LOKI_E10_WALL_LIMIT_S overrides (clamped to 300; garbage, zero or negative falls back). */
+/** W1-S3: Wall session cap, 90s small / 180s normal; LOKI_E10_WALL_LIMIT_S overrides at any size (garbage, zero or negative falls back). */
 export const wallLimitS = (size: TaskSize, env = process.env): number => {
   const raw = env.LOKI_E10_WALL_LIMIT_S, n = Number(raw), dflt = size === "small" ? 90 : 180;
-  if (Number.isFinite(n) && n > 0) { if (n > 300) noteOnce("LOKI_E10_WALL_LIMIT_S", raw, "exceeds the 300s maximum; using 300"); return Math.min(300, n); }
+  if (Number.isFinite(n) && n > 0) return n; // NO-DEFAULT-BUDGET: a user value is never clamped (it was cut to 300)
   noteOnce("LOKI_E10_WALL_LIMIT_S", raw, `is not a positive number; using ${dflt}`); return dflt;
 };
 /** Engine Law L1 (supersedes D31's sonnet-first default; amended 2026-11-01: Haiku may execute when the user asks, LOKI_ROUTER=auto): the cascade is OFF unless LOKI_E10_CASCADE=1/on/true opts in. Off means implement and fix run on the run's own model, as a raw session would. Escalation only goes up. */
@@ -147,9 +182,9 @@ export const wallPinModel = (env = process.env): string => resolveModelAlias(env
  *  Measured: benchmarks/h2h/results/2026-11-02-haiku-wall-916ddc95a.json (bench v2, Wall on Haiku: same pass rate, no false VERIFIED, about a tenth of the Sonnet Wall's cost). */
 export const wallModel = (env = process.env): string => (!env.LOKI_E10_WALL_TIER && roleModel("test", env) !== undefined ? roleModel("test", env)! : !env.LOKI_E10_WALL_TIER && routerPreset(env) && envOverride(env) === null ? resolveModelAlias(presetExecutor(env).model) : wallPinModel(env));
 /** COST-11: first Wall author rung. Haiku for small/normal tasks, re-authored once on wallModel() when the result is unusable (wall.ts runWall).
- *  Fail-safe: any pin (LOKI_E10_WALL_TIER, LOKI_MODEL_OVERRIDE), concurrent Wall (its base run is not validated at author time), an unknown/large size or LOKI_E10_WALL_FIRST=0 uses wallModel() directly, so no escalation applies. */
+ *  Fail-safe: any pin (LOKI_E10_WALL_TIER, LOKI_MODEL_OVERRIDE), concurrent Wall (its base run is not validated at author time), or an unknown/large size uses wallModel() directly, so no escalation applies. */
 export const wallFirstModel = (size: TaskSize, env = process.env): string => {
-  if (knob(env.LOKI_E10_WALL_FIRST, ["0", "off", "false"]) || env.LOKI_E10_WALL_TIER || env.LOKI_MODEL_OVERRIDE || wallConcurrent(env) || roleModel("test", env) !== undefined) return wallModel(env); // ROLE-MODELS: a test pin is exact, no Haiku first rung
+  if (env.LOKI_E10_WALL_TIER || env.LOKI_MODEL_OVERRIDE || wallConcurrent(env) || roleModel("test", env) !== undefined) return wallModel(env); // ROLE-MODELS: a test pin is exact, no Haiku first rung
   return size === "small" || size === "normal" ? resolveModelAlias("haiku") : wallModel(env);
 };
 /** E-64: the cascade's first implement call pins to the same sonnet alias Wall already uses (E-45). */

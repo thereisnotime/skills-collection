@@ -17,9 +17,8 @@
 #       provider_invoke "Your prompt here"
 #   fi
 #
-# Note: autonomy/run.sh uses inline invocation for streaming support
-# and real-time agent tracking. These functions are intended for
-# simpler scripts, wrappers, and external integrations.
+# Note: these functions are intended for simpler scripts, wrappers, and
+# external integrations.
 # =====================================
 
 # Provider Identity
@@ -54,8 +53,7 @@ PROVIDER_MAX_PARALLEL=10
 #   haiku  -> latest Haiku  (e.g. claude-haiku-4-5)
 # Override per tier with LOKI_CLAUDE_MODEL_PLANNING, _DEVELOPMENT, _FAST.
 # v7.104.0: Sonnet 5 is the default execution model (was opus for planning+dev).
-# Cheaper + faster near-frontier builder; the trust gate is unchanged by default
-# and a strong Opus judge is opt-in via LOKI_ADVISOR_MODEL (see _dispatch_reviewer).
+# Cheaper + faster near-frontier builder; the trust gate is unchanged by default.
 # To restore Opus execution: LOKI_CLAUDE_MODEL_DEVELOPMENT=opus (and _PLANNING=opus),
 # or the dashboard "set all to opus". Planning-on-Opus is a one-line revert here.
 CLAUDE_DEFAULT_PLANNING="sonnet"
@@ -119,8 +117,8 @@ fi
 
 # Absolute path to the curated design archetype library appended to the
 # iteration-1 system prompt by _loki_autonomy_override_text below. Resolved via
-# the same LOKI_SKILL_DIR / PROJECT_DIR precedence run.sh uses (run.sh:1311)
-# rather than BASH_SOURCE: this file is sourced, and under a plain
+# LOKI_SKILL_DIR / PROJECT_DIR precedence (as the removed run.sh did) rather
+# than BASH_SOURCE: this file is sourced, and under a plain
 # `. providers/claude.sh` BASH_SOURCE[0] can be EMPTY, which silently resolves a
 # dirname-based path one level above the repo root. The two helper paths above
 # still carry that latent defect; they survive it only because each is guarded by
@@ -276,8 +274,8 @@ _loki_build_claude_auto_flags() {
     fi
 
     # --include-hook-events (Phase D, v7.5.22). Boolean flag; only valid
-    # when --output-format=stream-json (which the claude branch in
-    # autonomy/run.sh always uses). Default-on; opt out with
+    # when --output-format=stream-json (which the claude branch of the
+    # removed autonomy/run.sh always used). Default-on; opt out with
     # LOKI_HOOK_EVENTS=off.
     if [ "${LOKI_HOOK_EVENTS:-on}" != "off" ] \
        && loki_claude_flag_supported "--include-hook-events"; then
@@ -352,11 +350,10 @@ LOKI_AUTONOMY_EOF
     # is the mechanism behind "a cheap model in one pass matches a strong model":
     # the iteration count is a proxy for how much the first pass missed, so a
     # more directive first prompt is the lever, not more loops. Iteration-1-only
-    # (ITERATION_COUNT<=1) and gated on LOKI_FIRST_PASS_EXCELLENCE (default ON;
-    # set to 0 to disable). Grounded in the user-research directives: nail the
+    # (ITERATION_COUNT<=1). Grounded in the user-research directives: nail the
     # first working preview, WIRE the backend (a form that does nothing is the #1
     # churn), do not defer/stub, escape the AI-slop defaults.
-    if [ "${LOKI_FIRST_PASS_EXCELLENCE:-1}" != "0" ] && [ "${ITERATION_COUNT:-1}" -le 1 ] 2>/dev/null; then
+    if [ "${ITERATION_COUNT:-1}" -le 1 ] 2>/dev/null; then
         cat <<'LOKI_FIRSTPASS_EOF'
 
 [FIRST-PASS EXCELLENCE] Treat THIS pass as your one shot to ship a complete, working, verified solution. Do not produce a rough draft to refine later; the loop exists as a safety net, not a plan. Before you finish this iteration:
@@ -476,31 +473,11 @@ provider_get_tier_param() {
     fi
 }
 
-# Canonical model-override / session-model normalization (single source of
-# truth shared by run.sh, the dashboard, and the estimator). Trim leading and
-# trailing whitespace, lowercase, and accept ONLY an exact allowlisted alias.
-# Interior whitespace (e.g. "fab le") is therefore rejected rather than silently
-# collapsed into "fable". bash 3.2 safe (no ${var,,}); uses tr for lowercasing.
-# Echoes the canonical alias on success, or the empty string when the input is
-# not an exact allowlisted alias.
-loki_normalize_model_alias() {
-    local raw="$1"
-    # Trim leading/trailing whitespace (interior whitespace preserved so a
-    # value like "fab le" stays "fab le" and fails the exact-match below).
-    raw="${raw#"${raw%%[![:space:]]*}"}"
-    raw="${raw%"${raw##*[![:space:]]}"}"
-    raw="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]')"
-    case "$raw" in
-        haiku|sonnet|opus|fable) printf '%s' "$raw" ;;
-        *) printf '%s' "" ;;
-    esac
-}
-
 # Shared cost-ceiling clamp (single source of truth for LOKI_MAX_TIER). Given a
 # resolved model name and a tier hint, return the model clamped down to the
-# operator's LOKI_MAX_TIER ceiling. Used by resolve_model_for_tier AND by the
-# mid-flight model-override path in run.sh so a dashboard/CLI override cannot
-# silently bypass the ceiling. Clamps are byte-identical by construction:
+# operator's LOKI_MAX_TIER ceiling. Used by resolve_model_for_tier (and, before
+# it was removed, by the run.sh mid-flight model-override path) so a
+# dashboard/CLI override cannot silently bypass the ceiling. Clamps are byte-identical by construction:
 # sonnet-cap resolves planning/fable down to PROVIDER_MODEL_DEVELOPMENT (opus by
 # default), opus-cap resolves fable down to opus, haiku-cap pins everything to
 # PROVIDER_MODEL_FAST. No ceiling set -> model unchanged.
@@ -612,16 +589,15 @@ resolve_model_for_tier() {
     #   fable) explicit top-tier advisory model (Fable 5, 2x Opus). Reached when
     #          the session is pinned to fable (LOKI_SESSION_MODEL=fable), the
     #          mid-flight override file selects fable, or the architect opt-in
-    #          (LOKI_FABLE_ARCHITECT=1) pins the first iteration's tier to fable
-    #          in run.sh. So the resolver honors the documented lever instead of
+    #          (LOKI_FABLE_ARCHITECT=1) pinned the first iteration's tier to fable
+    #          in the removed run.sh. So the resolver honors the documented lever instead of
     #          falling through the `*` arm to opus (the model-honesty fix).
     case "$tier" in
         planning)    model="$PROVIDER_MODEL_PLANNING" ;;
         development) model="$PROVIDER_MODEL_DEVELOPMENT" ;;
         fast)        model="$PROVIDER_MODEL_FAST" ;;
         # fable unavailable, collapse to opus. Claude Fable 5 is not available at
-        # the Claude API ("use Opus 4.8"). The fable tier label and session-pin
-        # parsing (loki_normalize_model_alias still accepts "fable") stay; only
+        # the Claude API ("use Opus 4.8"). The fable tier label stays; only
         # the RESOLVED dispatch model becomes opus, matching the estimator and
         # dashboard so the session-pin parity matrix agrees (v7.39.1).
         fable)       model="opus" ;;
@@ -651,20 +627,18 @@ resolve_model_for_tier() {
         esac
     fi
 
-    # Architect opt-in (LOKI_FABLE_ARCHITECT) is NOT applied here. It is applied
-    # in run.sh, scoped to the FIRST iteration only (the architecture pass), so
-    # a session pinned to opus does not silently route every iteration to fable.
-    # run.sh sets CURRENT_TIER=fable for that one iteration, which lands on the
-    # `fable)` arm above. Keeping the decision in run.sh is the only place that
-    # has ITERATION_COUNT, so the scoping is honest.
+    # Architect opt-in (LOKI_FABLE_ARCHITECT) is NOT applied here. The removed
+    # run.sh applied it, scoped to the FIRST iteration only (the architecture
+    # pass), by setting CURRENT_TIER=fable for that one iteration, which lands
+    # on the `fable)` arm above.
 
     # Complexity-aware MODEL routing (opt-in). Applied AFTER base resolution and
     # BEFORE the max-tier clamp, so the ceiling still bounds any bump-up. Byte-
     # mirrored by loki_tier_route_model in loki-ts claude_flags.ts.
     model="$(loki_tier_route_model "$tier" "$model")"
 
-    # Apply the shared LOKI_MAX_TIER ceiling (same clamp the run.sh override path
-    # uses, so the cost ceiling is enforced byte-identically on both paths).
+    # Apply the shared LOKI_MAX_TIER ceiling (loki-ts runner/providers.ts mirrors
+    # this clamp, so the cost ceiling is enforced the same way on both routes).
     model="$(loki_apply_max_tier_clamp "$model" "$tier")"
 
     # Phase I (v7.5.25): when ANTHROPIC_BASE_URL is set, the user is routing

@@ -84,6 +84,8 @@ export interface UnitRunnerOpts {
   sessionLimitS?: number;
 }
 
+/** One unit session's time limit. Kept as a default: the session child runs under spawnSync with stdout ignored, so no silence or loop guard watches it and
+ *  this limit is the only thing that ends a hung session. A caller's sessionLimitS is honoured at any size; a non-finite one arms no timeout. */
 const SESSION_LIMIT_S = 1800;
 const CASE_TIMEOUT_MS = 60_000;
 
@@ -125,7 +127,7 @@ export function makeUnitRunners(o: UnitRunnerOpts): { implement: Implementer; ru
 export function makeSessionRunner(o: Pick<UnitRunnerOpts, "session" | "sessionLimitS">): NonNullable<UnitRunnerOpts["session"]> {
   const limitS = o.sessionLimitS ?? SESSION_LIMIT_S;
   const cli = import.meta.path.endsWith("modernize_unit.ts") ? join(import.meta.dir, "..", "cli.ts") : import.meta.path;
-  return o.session ?? ((_brief, cwd, env) => spawnSync(process.execPath, [...SAFE_BUN_FLAGS, cli, "engine10", "session"], { cwd, env, stdio: ["ignore", "ignore", "pipe"], timeout: limitS * 1000 }));
+  return o.session ?? ((_brief, cwd, env) => spawnSync(process.execPath, [...SAFE_BUN_FLAGS, cli, "engine10", "session"], { cwd, env, stdio: ["ignore", "ignore", "pipe"], ...(Number.isFinite(limitS) && limitS > 0 ? { timeout: limitS * 1000 } : {}) }));
 }
 
 /** The unit id read as a repo-relative path. Null (so the caller reports "cannot locate") unless the id is safe and
@@ -326,52 +328,3 @@ export async function dispatchRemoteUnit(
   return out;
 }
 
-/** Fan-out with a bounded number of units in flight. Order of results matches the input. */
-export async function dispatchRemoteUnits(
-  specs: readonly RemoteUnitSpec[],
-  transport: RemoteTransport,
-  reverify: LocalReverify,
-  concurrency = DEFAULT_REMOTE_CONCURRENCY,
-): Promise<RemoteUnitOutcome[]> {
-  const limit = Math.max(1, Math.min(32, Math.floor(concurrency) || DEFAULT_REMOTE_CONCURRENCY));
-  const results: RemoteUnitOutcome[] = new Array(specs.length);
-  let next = 0;
-  const lane = async (): Promise<void> => {
-    for (;;) {
-      const i = next++;
-      if (i >= specs.length) return;
-      results[i] = await dispatchRemoteUnit(specs[i]!, transport, reverify);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, specs.length) }, lane));
-  return results;
-}
-
-const POLL_MS = 2000;
-const POLL_MAX = 1800;
-const REQUEST_TIMEOUT_MS = 30_000; // per request: a hung server must not stall a poll loop forever
-
-/** Bearer-token HTTP transport for the trigger server's /jobs API. The token is a header, never part of the payload. */
-export function httpTransport(baseUrl: string, token: string, fetchImpl: typeof fetch = fetch, pollMs = POLL_MS, requestTimeoutMs = REQUEST_TIMEOUT_MS): RemoteTransport {
-  const root = baseUrl.replace(/\/+$/, "");
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  return {
-    async submit(job) {
-      const res = await fetchImpl(`${root}/jobs`, { method: "POST", headers, body: JSON.stringify(job), signal: AbortSignal.timeout(requestTimeoutMs) });
-      if (res.status !== 202) throw new Error(`submit rejected: HTTP ${res.status}`);
-      const body = (await res.json()) as { id?: unknown };
-      if (typeof body.id !== "string" || !body.id) throw new Error("submit returned no job id");
-      return { id: body.id };
-    },
-    async wait(id) {
-      for (let i = 0; i < POLL_MAX; i++) {
-        const res = await fetchImpl(`${root}/jobs/${encodeURIComponent(id)}`, { method: "GET", headers, signal: AbortSignal.timeout(requestTimeoutMs) });
-        if (res.status !== 200) throw new Error(`status check failed: HTTP ${res.status}`);
-        const body = (await res.json()) as { status?: unknown };
-        if (body.status === "passed" || body.status === "failed" || body.status === "unknown") return { status: body.status };
-        await new Promise((r) => setTimeout(r, pollMs));
-      }
-      return { status: "unknown" };
-    },
-  };
-}

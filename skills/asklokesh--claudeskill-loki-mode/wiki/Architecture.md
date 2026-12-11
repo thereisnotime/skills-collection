@@ -1,6 +1,6 @@
 # Architecture
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 State machines and component diagrams for Loki Mode.
 
@@ -449,7 +449,7 @@ Deduplication: MD5 hash prevents 71% duplicates
 
 Token storage: ~/.loki/dashboard/tokens.json
 Hash: SHA256 (constant-time compare)
-Audit: ~/.loki/dashboard/audit/*.jsonl
+Audit: .loki/runs/<id>/events.jsonl + receipt.json; Hub actions at GET /v1/audit
 ```
 
 ---
@@ -496,60 +496,9 @@ Audit: ~/.loki/dashboard/audit/*.jsonl
 
 ---
 
-## Completion Council (v5.25.0)
+## Completion Council (removed)
 
-```
-                         +----------------+
-                         |   ITERATION N  |
-                         +-------+--------+
-                                 |
-                                 | Every COUNCIL_CHECK_INTERVAL iterations
-                                 v
-                         +-------+--------+
-                         | COUNCIL CHECK  |
-                         +-------+--------+
-                                 |
-         +-----------------------+-----------------------+
-         |                       |                       |
-         v                       v                       v
-+--------+--------+    +--------+--------+    +--------+--------+
-|   MEMBER 1      |    |   MEMBER 2      |    |   MEMBER 3      |
-|   Vote: Y/N     |    |   Vote: Y/N     |    |   Vote: Y/N     |
-+-----------------+    +-----------------+    +-----------------+
-         |                       |                       |
-         +-----------+-----------+-----------+-----------+
-                     |
-                     v
-              +------+------+
-              |  TALLY VOTES|
-              +------+------+
-                     |
-         +-----------+-----------+
-         |                       |
-         v                       v
-  +------+------+         +------+------+
-  |  >= 2/3     |         |  < 2/3      |
-  |  COMPLETE?  |         |  CONTINUE   |
-  +------+------+         +-------------+
-         |
-         | Unanimous?
-         v
-  +------+------+
-  | DEVIL'S     |
-  | ADVOCATE    |  (Anti-sycophancy check)
-  +------+------+
-         |
-    +----+----+
-    |         |
-    v         v
- CONFIRM    REJECT
- COMPLETE   CONTINUE
-
-State: .loki/council/state.json
-Votes: .loki/council/votes/
-Report: .loki/council/report.md
-Convergence: .loki/council/convergence.log
-```
+The 3-member completion vote ran inside the legacy loop, which was removed in 11.232.0; nothing runs it now. A Loki 10 run is labelled by its verify checks, the proof road, cross-review and the seal instead: see [[Completion Council]] and `skills/quality-gates.md`.
 
 ---
 

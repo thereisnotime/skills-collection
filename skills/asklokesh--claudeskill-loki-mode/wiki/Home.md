@@ -1,6 +1,6 @@
 # Loki Mode Documentation
 
-**The flagship product of [Autonomi](https://www.autonomi.dev/) -- an autonomous, spec-driven build system with a built-in trust layer. It does not call work done until it is verified: the RARV-C closure loop, 8 quality gates, the completion council, and the verified-completion evidence gate all have to clear before completion is accepted. Providers: Claude Code (CLI or Anthropic Agent SDK) and opencode (any model, including OpenRouter).**
+**The flagship product of [Autonomi](https://www.autonomi.dev/) -- an autonomous, spec-driven build system with a built-in trust layer. It does not call work done until it is verified: verify checks, an agent-independent proof, cross-review where the risk tier calls for it, and the seal all have to clear before a run is labelled VERIFIED. Providers: Claude Code (CLI or Anthropic Agent SDK) and opencode (any model, including OpenRouter).**
 
 > Spec-driven: turn a spec -- a PRD, GitHub issue, YAML feature file, or any natural-language brief -- into a fully deployed, production-ready application, with verification built in so "done" means verified, not just attempted.
 
@@ -16,7 +16,7 @@ loki owner/repo#123             # an issue to a pull request, with a signed rece
 loki verify                     # re-check the newest receipt
 ```
 
-`loki start owner/repo#N` still routes to the legacy engine; use `loki owner/repo#N`. The legacy engine is being removed. Everything in Loki Mode is free: there are no paid editions. Guide: [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+`loki start owner/repo#N` and `loki owner/repo#N` both run the Loki 10 engine; the legacy engine was removed. Everything in Loki Mode is free: there are no paid editions. Guide: [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 ---
 
@@ -24,12 +24,12 @@ loki verify                     # re-check the newest receipt
 
 Loki Mode is a free, source-available autonomous coding agent that:
 
-- **Built-in trust layer (verified completion)** - Does not call work done until it is verified: the RARV-C closure loop, 8 quality gates, the completion council, and the verified-completion evidence gate all have to clear before completion is accepted
+- **Built-in trust layer (verified completion)** - Does not call work done until it is verified: verify checks, an agent-independent proof, cross-review where the risk tier calls for it, and the seal all have to clear before a run is labelled VERIFIED
 - **Spec-driven development** - Any spec (PRD, GitHub issue, OpenAPI/YAML doc, or one-line brief) drives the build end to end
 - **Executes complete SDLC phases** - From requirements to deployment
 - **Manages multiple AI agents** - Parallel execution across git worktrees
 - **Two providers** - Claude Code (Tier 1, CLI or Anthropic Agent SDK) and opencode (model-agnostic, OpenRouter). codex, cline, aider and gemini were removed.
-- **MCP server** - 48 tools (47 always available; `loki_memory_redact` is gated on `LOKI_MANAGED_AGENTS`/`LOKI_MANAGED_MEMORY`) plus 3 resources and 2 prompts for integration with MCP-aware clients. Launch with `loki mcp`.
+- **MCP server** - 43 tools (42 always available; `loki_memory_redact` is gated on `LOKI_MANAGED_AGENTS`/`LOKI_MANAGED_MEMORY`) plus 3 resources and 2 prompts for integration with MCP-aware clients. Launch with `loki mcp`.
 - **Learns across projects** - Cross-project memory improves over time
 - **Provides enterprise controls** - Authentication, audit logging, sandboxing
 
@@ -42,7 +42,7 @@ Loki Mode is a free, source-available autonomous coding agent that:
 | [[Getting Started]] | Install and run your first session |
 | [[CLI Reference]] | Complete command documentation |
 | [[API Reference]] | REST API and WebSocket endpoints |
-| [[Dashboard]] | Dark-themed web dashboard with council tab |
+| [[Dashboard]] | Dark-themed web dashboard |
 | [[Configuration]] | Config files and options |
 | [[Environment Variables]] | All environment variables |
 | [[Security]] | Security hardening and best practices |
@@ -61,6 +61,10 @@ Loki Mode is a free, source-available autonomous coding agent that:
 - **Cross-Project Learning** - AI improves from every session
 - **Dark Dashboard** - Vercel/Linear-inspired dark theme with sidebar navigation (replaces the deprecated VS Code extension as of v7.2.0)
 
+### Run checks (Loki 10)
+
+- **Run checks** - Each Loki 10 run goes through verify checks (tests, static checks of changed files, full suite, secret scan on high risk), the proof road (an agent-independent proof), cross-review of the committed diff where the risk tier calls for it, and the seal that decides the label; see `skills/quality-gates.md`
+
 ### Enterprise controls (free, opt-in; legacy engine)
 
 - **Token Authentication** - Secure API access with scoped tokens
@@ -68,11 +72,9 @@ Loki Mode is a free, source-available autonomous coding agent that:
 - **Docker Sandbox** - Isolated secure execution environment
 - **Project Registry** - Multi-project orchestration
 - **Staged Autonomy** - Approval gates for sensitive operations
-- **8-Gate Quality System** - Static analysis, test suite (pass/fail), blind 3-reviewer code review with severity blocking, anti-sycophancy Devil's Advocate, mock-integrity detection, test-mutation detection, documentation coverage (v6.75.0), and Magic Modules debate; plus a conditional backward-compatibility auditor (healing mode, v6.67.0, not numbered), the verified-completion evidence gate with inconclusive disclosure (v7.28.0), and held-out spec evals for anti-reward-hacking (v7.28.0)
 - **Guided First Build** - `loki quickstart`: four questions to a running build, with the real cost estimate shown before any spend, and a consent-gated Claude Code install offer when no provider is found (v7.29.0)
-- **Completion Council** - 3-member voting system with anti-sycophancy checks (strictly additive -- it can never skip a gate; v8.0.0, see [[Completion Council]])
 - **Anthropic Agent SDK route** - Opt-in, default-off claude-binary-free path: the RARV loop on `@anthropic-ai/claude-agent-sdk` and judges on the raw SDK, behind the single switch `LOKI_SDK_MODE` (`off`/`judges`/`full`). Unset is byte-identical to the claude-CLI route (v8.0.0)
-- **Harness intelligence** - Prompt-cache discipline (stable prefix / volatile tail at an explicit cache breakpoint), hill-climbable goal scoring (flags a goal with no measurable success condition; advisory only), and smart retry (stops early on permanent failures, still retries anything unrecognized) (v8.0.0)
+- **Harness intelligence** - Prompt-cache discipline (stable prefix / volatile tail at an explicit cache breakpoint) and hill-climbable goal scoring (flags a goal with no measurable success condition; advisory only) (v8.0.0)
 - **Security Hardening** - Path traversal, XSS, injection, and memory leak protections
 - **Dashboard TLS** - The Control Plane has no TLS of its own; put a TLS proxy in front of it
 - **OIDC/SSO Authentication** - Not implemented (the classic server's OIDC login was removed in #677)
@@ -119,7 +121,7 @@ Loki Mode is a free, source-available autonomous coding agent that:
 
 ## Version History
 
-Current Version: **11.216.1** ([CHANGELOG](https://github.com/asklokesh/loki-mode/blob/main/CHANGELOG.md))
+Current Version: **11.244.0** ([CHANGELOG](https://github.com/asklokesh/loki-mode/blob/main/CHANGELOG.md))
 
 See [[Changelog]] for detailed release notes.
 

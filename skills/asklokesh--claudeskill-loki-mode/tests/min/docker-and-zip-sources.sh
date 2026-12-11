@@ -81,6 +81,10 @@
 #  45. deploy/hub/Dockerfile: drop `COPY --from=build /src/loki-ts/data ./loki-ts/data`: the server exits 1 at load (ENOENT
 #      finding-schema.json), so the refusal leg and the start leg fail. That was the state of the image before this lane.
 #  46. deploy/hub/Dockerfile: drop the autonomy/lib/setup-requirements.json COPY: the same two legs fail (ENOENT at load).
+#  47. autonomy/loki _LOKI_AIRGAP_EGRESS_ENV: drop the LOKI_SERVICENOW_URL row: the airgap registry guard names it unlisted
+#      and the doctor leg does not name its host.
+#  48. the airgap registry leg: drop packages/control-plane from AIRGAP_TREES: the fixture mutation under it stays green
+#      and its leg fails.
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need python3
@@ -465,18 +469,27 @@ if command -v helm >/dev/null 2>&1; then
     case "$t" in *LOKI_AIRGAP*|*LOKI_TENANCY*|*@latest*|*"Error"*) bad "old-typed values switched a profile setting on or failed to render" ;; *) ok "old-typed values switch no profile setting on (string config.airgap, tenancy, malformed digest ignored)" ;; esac
     if helm template rel "$H" --set secrets.controlToken=E3PINNED > "$T/def.yaml" 2>"$T/def.err"; then
         d="$(cat "$T/def.yaml")"
-        case "$d" in *writable-*|*LOKI_TENANCY*|*LOKI_AIRGAP*|*seccompProfile*|*"from:"*|*"@sha256:"*) bad "default render carries a profile setting" ;; *) ok "default render carries no profile setting (writable dirs, tenancy, air-gap switches, seccomp, ingress from, digest)" ;; esac
+        case "$d" in *writable-*|*LOKI_TENANCY*|*LOKI_AIRGAP*|*"from:"*|*"@sha256:"*) bad "default render carries a profile setting" ;; *) ok "default render carries no profile setting (writable dirs, tenancy, air-gap switches, ingress from, digest; seccomp RuntimeDefault is the default since #828)" ;; esac
         has "default render still has the chart-made token Secret" "$d" "name: rel-autonomi-control-token"
         has "default render still has the worker Job" "$d" "name: rel-autonomi-worker"
         has "default render still mounts the service account token in the Control Plane pod" "$d" "automountServiceAccountToken: true"
     else
         bad "default render failed: $(head -c 200 "$T/def.err")"
     fi
-    # GAP-PODS: worker.hubQueue.enabled is one switch for runs in pods: the Hub queue env on the Hub, the worker and the ScaledJob, the token
-    # from the named secret, and a metrics-api trigger on GET /v1/queue/stats with its TriggerAuthentication. Off (the default) renders none of it.
-    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.enabled=true --set worker.hubQueue.tokenSecret.name=hub-owner --set worker.hubQueue.tokenSecret.key=TOKEN > "$T/hubq.yaml" 2>"$T/hubq.err"; then
+    # GAP-PODS / #828: worker.hubQueue (on by default) is the deployment and serverless work source: the Hub queue env on the Hub, the worker
+    # and the ScaledJob run `loki queue work`, the token from the named secret, and a metrics-api trigger on GET /v1/queue/stats with its
+    # TriggerAuthentication (statsTokenSecret when set). Off with no queue.command, the render fails.
+    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.tokenSecret.name=hub-owner --set worker.hubQueue.tokenSecret.key=TOKEN --set worker.runtimeClassName=gvisor > "$T/hubq.yaml" 2>"$T/hubq.err"; then
         hq="$(cat "$T/hubq.yaml")"
-        has "hub queue: the worker takes Hub work (LOKI_QUEUE_BACKEND=control)" "$hq" "name: LOKI_QUEUE_BACKEND"
+        has "hub queue: the ScaledJob runs loki queue work --once" "$hq" "- loki
+              - queue
+              - work
+              - --once"
+        has "hub queue: the ScaledJob does not count a pod disruption as a failure" "$hq" "type: DisruptionTarget"
+        has "hub queue: the ScaledJob work folder is an emptyDir, not a claim" "$hq" "emptyDir: {}"
+        has "worker: runtimeClassName reaches the pod" "$hq" 'runtimeClassName: "gvisor"'
+        has "worker: seccomp RuntimeDefault (Pod Security restricted)" "$hq" "type: RuntimeDefault"
+        case "$hq" in *LOKI_RUN_ID*|*queue-consumer*|*LOKI_QUEUE_BACKEND*|*rel-autonomi-checkpoints*) bad "hub queue: a removed setting, the old consumer or the workspace claim still renders" ;; *) ok "hub queue: no LOKI_RUN_ID, old consumer or workspace claim" ;; esac
         has "hub queue: the worker serves any repository" "$hq" "name: LOKI_QUEUE_ANY_REPO"
         has "hub queue: KEDA scales on the Hub's queued count" "$hq" "valueLocation: states.queued"
         has "hub queue: KEDA reads /v1/queue/stats on the in-cluster Hub" "$hq" "url: http://rel-autonomi-controlplane:47821/v1/queue/stats"
@@ -485,11 +498,29 @@ if command -v helm >/dev/null 2>&1; then
     else
         bad "hub queue render failed: $(head -c 200 "$T/hubq.err")"
     fi
-    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless > "$T/hubq0.yaml" 2>/dev/null; then
-        case "$(cat "$T/hubq0.yaml")" in *LOKI_QUEUE_ANY_REPO*|*TriggerAuthentication*|*states.queued*) bad "hub queue off still renders Hub queue settings" ;; *) ok "hub queue off (the default) renders no Hub queue settings" ;; esac
+    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.statsTokenSecret.name=hub-stats --set worker.hubQueue.statsTokenSecret.key=STATS > "$T/hubqs.yaml" 2>/dev/null; then
+        has "hub queue: KEDA reads queue stats with the stats token secret" "$(cat "$T/hubqs.yaml")" 'name: hub-stats
+      key: "STATS"'
     else
-        bad "serverless render without the hub queue failed"
+        bad "serverless render with a stats token failed"
     fi
+    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.enabled=false --set 'queue.command={my-consumer}' > "$T/hubq0.yaml" 2>/dev/null; then
+        case "$(cat "$T/hubq0.yaml")" in *LOKI_QUEUE_ANY_REPO*|*TriggerAuthentication*|*states.queued*) bad "hub queue off still renders Hub queue settings" ;; *) ok "hub queue off with an own queue.command renders no Hub queue settings" ;; esac
+    else
+        bad "serverless render with an own queue.command failed"
+    fi
+    if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.enabled=false > /dev/null 2>&1; then
+        bad "serverless with neither the Hub queue nor queue.command rendered"
+    else
+        ok "serverless with neither the Hub queue nor queue.command refuses to render"
+    fi
+    for jobonly in workspace.initClone.enabled=true persistence.checkpoints.existingClaim=x; do
+        if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set "$jobonly" > /dev/null 2>&1; then
+            bad "serverless with the job-only $jobonly rendered (it would do nothing)"
+        else
+            ok "serverless with the job-only $jobonly refuses to render"
+        fi
+    done
     if helm template rel "$H" "${E[@]}" > "$T/ent.yaml" 2>"$T/ent.err"; then
         python3 -I - "$T/ent.yaml" > "$T/ent.res" 2>&1 <<'PY'
 import re, sys
@@ -569,6 +600,9 @@ ALLOW
     if [ "$rc" -ne 0 ] && case "$t" in *"single writer"*) true ;; *) false ;; esac; then ok "enterprise with replicas=2 refuses to render with the single-writer message"; else bad "enterprise with replicas=2 rendered or gave another message (rc=$rc)"; fi
     t="$(helm template rel "$H" --set persistence.controlDb.enabled=true --set controlplane.replicas=2 2>&1)"; rc=$?
     if [ "$rc" -ne 0 ] && case "$t" in *"single writer"*) true ;; *) false ;; esac; then ok "default values with persistence on and replicas=2 refuse to render with the single-writer message"; else bad "persistence on with replicas=2 rendered or gave another message (rc=$rc)"; fi
+    # #835: no volume setting lets a second Hub replica render (each would open its own SQLite store behind one Service).
+    t="$(helm template rel "$H" --set persistence.controlDb.enabled=false --set persistence.auditLogs.enabled=false --set controlplane.replicas=2 2>&1)"; rc=$?
+    if [ "$rc" -ne 0 ] && case "$t" in *"single writer"*) true ;; *) false ;; esac; then ok "persistence off and no audit volume with replicas=2 still refuses to render"; else bad "replicas=2 with persistence and the audit volume off rendered (rc=$rc)"; fi
     if helm template rel "$H" "${A[@]}" > "$T/air.yaml" 2>"$T/air.err"; then
         imgs="$(grep -E '^[[:space:]]+image:' "$T/air.yaml" | sed 's/^[[:space:]]*image:[[:space:]]*//; s/"//g')"
         n="$(printf '%s\n' "$imgs" | grep -c .)"
@@ -596,7 +630,6 @@ ALLOW
 --set config.otelEndpoint=https://otel.public.example.com:4318|"otel.public.example.com", which is not in airgap.allowedHosts|profile.allow.unlistedHosts
 --set config.otelEndpoint=https://user@otel.evil.example.com/x --set airgap.allowedHosts[0]=example.internal|"otel.evil.example.com"|profile.allow.unlistedHosts
 --set config.otelEndpoint=http://notexample.internal:4318 --set airgap.allowedHosts[0]=example.internal|"notexample.internal"|profile.allow.unlistedHosts
---set storage.endpoint=https://s3.public.example.com|storage.endpoint points at|profile.allow.unlistedHosts
 --set workspace.initClone.enabled=true --set workspace.initClone.repo=https://github.example.com/o/r.git --set workspace.initClone.image=registry.example.internal/loki/git@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|workspace.initClone.repo points at|profile.allow.unlistedHosts
 AIR
     if helm template rel "$H" "${A[@]}" --set config.otelEndpoint=http://otel.obs.example.internal:4318 --set 'airgap.allowedHosts[0]=example.internal' >/dev/null 2>&1; then ok "air-gapped renders an OTEL endpoint below an allowed host"; else bad "air-gapped refused an OTEL endpoint below an allowed host"; fi
@@ -741,6 +774,140 @@ if [ -r /proc/self/mountinfo ] && [ -d /dev/shm ] && [ -w /dev/shm ]; then
     esac
 else
     echo "  SKIP: doctor tmpfs store leg: needs Linux /proc/self/mountinfo and a writable /dev/shm"
+fi
+
+# Air-gap registry (FC-EGRESS-AUDIT-HAND-LISTED, #325): every LOKI_*_(URL|HOST|ENDPOINT|WEBHOOK|ISSUER) or DATABASE_URL name read
+# under the shipped trees is in autonomy/loki's egress registry or its non-egress list, and `loki doctor --airgap` names the host
+# of a registry variable that is set (host only, never the path) with its disable step.
+LOKI_SH="$ROOT/autonomy/loki"
+AIRGAP_TREES=(autonomy loki-ts/src providers dashboard packages/control-plane)
+ag_registry="$(awk '/^_LOKI_AIRGAP_EGRESS_ENV=\(/{f=1;next} f&&/^\)/{f=0} f{gsub(/^ *"|\|.*$/,"");print}' "$LOKI_SH")"
+ag_not="$(awk '/^_LOKI_AIRGAP_EGRESS_NOT=\(/{f=1;next} f&&/^\)/{f=0} f{gsub(/^ *"|\|.*$/,"");print}' "$LOKI_SH")"
+ag_unlisted() {
+    local n
+    for n in $(cd "$1" && grep -rhoE 'LOKI_[A-Z_]*(URL|HOST|ENDPOINT|WEBHOOK|ISSUER)[A-Z_]*|DATABASE_URL' --exclude='*.md' --exclude-dir=node_modules --exclude-dir=dist "${AIRGAP_TREES[@]}" 2>/dev/null | sort -u); do
+        grep -qx "$n" <<<"$ag_registry"$'\n'"$ag_not" || printf '%s ' "$n" # here-string: no writer to kill under pipefail
+    done
+}
+[ -n "$ag_registry" ] && [ -n "$ag_not" ] || bad "airgap registry: _LOKI_AIRGAP_EGRESS_ENV or _LOKI_AIRGAP_EGRESS_NOT is empty or unreadable"
+ag_left="$(ag_unlisted "$ROOT")"
+[ -z "$ag_left" ] && ok "airgap registry: every egress-looking env reader in ${AIRGAP_TREES[*]} is registered or marked non-egress" || bad "airgap registry: unlisted egress-looking names: $ag_left"
+mkdir -p "$T/agfx/loki-ts/src" "$T/agfx/packages/control-plane/src"
+printf 'const u = process.env.LOKI_FOO_URL;\n' > "$T/agfx/loki-ts/src/foo.ts"
+printf 'const h = process.env.LOKI_BAR_HOST;\n' > "$T/agfx/packages/control-plane/src/bar.ts"
+[ "$(ag_unlisted "$T/agfx")" = "LOKI_BAR_HOST LOKI_FOO_URL " ] && ok "airgap registry mutation: a new reader under loki-ts/src and under packages/control-plane goes red" || bad "airgap registry mutation: the guard missed a new reader: $(ag_unlisted "$T/agfx")"
+ag_out="$(cd "$T" && env -i PATH="$PATH" HOME="$T/home" LOKI_NO_UPDATE_CHECK=1 LOKI_MIROFISH_URL=https://mirofish.example.invalid/secret-path \
+    LOKI_SERVICENOW_URL=https://acme.example.invalid/secret-path bash "$LOKI_SH" doctor --airgap 2>&1 || true)"
+case "$ag_out" in
+    *secret-path*) bad "doctor --airgap printed a URL path, not only the host" ;;
+    *mirofish.example.invalid*"unset LOKI_MIROFISH_URL"*) case "$ag_out" in
+        *acme.example.invalid*"unset LOKI_SERVICENOW_URL"*) ok "doctor --airgap names the LOKI_MIROFISH_URL and LOKI_SERVICENOW_URL hosts with their disable steps" ;;
+        *) bad "doctor --airgap does not name the LOKI_SERVICENOW_URL host" ;; esac ;;
+    *) bad "doctor --airgap does not name the LOKI_MIROFISH_URL host" ;;
+esac
+
+# CONTAINER TIER (#828, fleet lane 7): selection and honesty. --isolation container (alone or with worktree) is parsed into two separate choices,
+# kept by a nested run, and the run refuses at start, never a weaker tier, when no runtime answers, the image is missing or from another Loki
+# version, no login can reach a container, the provider is not claude, or the OS sandbox is also forced on. Probes are replaced; nothing runs docker.
+if command -v bun >/dev/null 2>&1 && [ -d "$ROOT/loki-ts/node_modules" ]; then
+    mkdir -p "$T/ctrhome"
+    ctr="$(cd "$ROOT/loki-ts" && HOME="$T/ctrhome" env -u LOKI_ISOLATION -u LOKI_OS_SANDBOX -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CONFIG_DIR -u LOKI_SANDBOX_IMAGE bun -e '
+const p = await import("./src/runner/providers.ts"), s = await import("./src/engine10/supervisor.ts"), v = (await import("./src/version.ts")).getVersion();
+const up = () => ({ ok: true, runtime: "docker 29.1.0", imageVersion: v }), old = () => ({ ok: true, runtime: "docker 29.1.0", imageVersion: "1.0.0" });
+const down = () => ({ ok: false, why: "Docker is installed but its daemon is not running (docker info failed)" }), gone = () => ({ ok: false, why: "the image loki-mode:sandbox is not on this machine", imageMissing: true });
+const no = () => ({ ok: false, why: "x" }), key = { LOKI_ISOLATION: "container", ANTHROPIC_API_KEY: "x" };
+const r = (env, ctr, prov = "claude") => p.isolationTier(prov, env, no, ctr);
+console.log([
+  `parse=${["container", "docker", "worktree,container", "container+worktree", "worktree", "none"].map((x) => JSON.stringify(p.parseIsolation(x))).join(" ")}`,
+  `parse:bad=${"error" in p.parseIsolation("sandbox")}:${"error" in p.parseIsolation("none,container")}`,
+  `mode:flag=${JSON.stringify(s.isolationMode("worktree,container", {}))}`,
+  `mode:nested=${JSON.stringify(s.isolationMode(null, { LOKI_ISOLATED_WORKTREE: "/w", LOKI_ISOLATION: "container" }))}`,
+  `mode:unit=${JSON.stringify(s.isolationMode(null, { LOKI_UNIT_ID: "u1", LOKI_ISOLATION: "worktree,container" }))}`,
+  `mode:bad=${"error" in s.isolationMode("sandbox", {})}`,
+  `ready=${r(key, up).line}`,
+  `ready:refuse=${r(key, up).refuse === undefined}`,
+  `down=${/^--isolation container runs each session in a container, but Docker is installed but its daemon is not running .*start Docker and run again.*Nothing was run\.$/.test(r(key, down).refuse ?? "")}`,
+  `gone=${(r(key, gone).refuse ?? "").includes("loki sandbox build")}`,
+  `old=${(r(key, old).refuse ?? "").includes("built for Loki 1.0.0")}`,
+  `nologin=${(r({ LOKI_ISOLATION: "container" }, up).refuse ?? "").includes("claude setup-token")}`,
+  `oauth=${r({ LOKI_ISOLATION: "container", CLAUDE_CODE_OAUTH_TOKEN: "x" }, up).refuse === undefined}`,
+  `opencode=${(r(key, up, "opencode").refuse ?? "").includes("claude sessions only")}`,
+  `ossb:on=${(r({ ...key, LOKI_OS_SANDBOX: "on" }, up).refuse ?? "").includes("LOKI_OS_SANDBOX=off")}`,
+  `ossb:auto=${r({ ...key, LOKI_OS_SANDBOX: "auto" }, up).refuse === undefined}`,
+  `nosandbox=${p.osSandboxSettings({ ...key, LOKI_OS_SANDBOX: "on" }, undefined, undefined, () => ({ ok: true })) === undefined}`,
+  `process=${r({}, up).line}`,
+].join("\n"));' 2>&1)"
+    want_ctr='parse={"worktree":false,"container":true} {"worktree":false,"container":true} {"worktree":true,"container":true} {"worktree":true,"container":true} {"worktree":true,"container":false} {"worktree":false,"container":false}
+parse:bad=true:true
+mode:flag={"mode":"worktree","container":true}
+mode:nested={"mode":"none","container":true}
+mode:unit={"mode":"none","container":true}
+mode:bad=true
+ready=isolation: container (docker 29.1.0 loki-mode:sandbox); sessions in container, checks on host
+ready:refuse=true
+down=true
+gone=true
+old=true
+nologin=true
+oauth=true
+opencode=true
+ossb:on=true
+ossb:auto=true
+nosandbox=true
+process=isolation: process, no OS sandbox'
+    [ "$ctr" = "$want_ctr" ] && ok "container tier: --isolation container parses alone or with worktree, survives nesting, prints 'container (<runtime> <image>); sessions in container, checks on host', and refuses (never a weaker tier) on no runtime, a missing or stale image, no login, opencode or a forced OS sandbox" \
+        || { bad "container tier selection or refusal"; diff <(printf '%s\n' "$want_ctr") <(printf '%s\n' "$ctr") | sed 's/^/    | /'; }
+else
+    echo "  SKIP: container tier legs: need bun and loki-ts/node_modules"
+fi
+
+# CONTAINER EXECUTOR (#828): the hardening flags have one source (autonomy/sandbox.sh _sandbox_hardening_args, used by `loki sandbox start` and
+# printed by `sandbox.sh hardening-flags`); the docker run argv for one session (session.ts containerRunArgv, pure) carries them, a read-only root,
+# the person's uid, no tty, every value off argv, only the allowlisted names, no home mount and no Docker socket; containerMounts lays the git
+# pieces host git would execute read-only over a writable common dir. A missing seccomp profile is refused, never dropped.
+hf="$(bash "$ROOT/autonomy/sandbox.sh" hardening-flags 2>/dev/null)"
+for f in --cap-drop=ALL --security-opt=no-new-privileges:true --pids-limit=256 --memory=4g --memory-swap=4g --cpus=2 "seccomp=$ROOT/autonomy/seccomp-sandbox.json"; do
+    grep -qxF -- "$f" <<<"$hf" || bad "sandbox.sh hardening-flags misses $f"
+done
+grep -q '"${hardening\[@\]}"' "$ROOT/autonomy/sandbox.sh" && ! grep -q '^        "--cap-drop=ALL"$' "$ROOT/autonomy/sandbox.sh" \
+    && ok "loki sandbox start and the container session tier take their hardening flags from one list (_sandbox_hardening_args)" || bad "sandbox.sh start_sandbox keeps its own copy of the hardening flags"
+if command -v bun >/dev/null 2>&1 && [ -d "$ROOT/loki-ts/node_modules" ]; then
+    cx="$(cd "$ROOT/loki-ts" && HOME="$T/ctrhome" bun -e '
+const s = await import("./src/engine10/session.ts"), p = await import("./src/runner/providers.ts");
+const hard = ["--cpus=2", "--cap-drop=ALL", "--security-opt=no-new-privileges:true", "--pids-limit=256", "--memory=4g", "--security-opt", "seccomp=/x.json"];
+const wt = "/w/repo-wt", env = { ANTHROPIC_API_KEY: "x", LOKI_ISOLATION: "container", LOKI_E10_BRIEF_FILE: "/w/repo-wt/.loki/b", LOKI_RUN_TMP: "/var/x", LOKI_CLAUDE_CLI: "/w/repo-wt/stub", JAVA_HOME: "/opt/j", PATH: "/host/bin", HOME: "/Users/me", NPM_TOKEN: "x", GIT_AUTHOR_NAME: "a" };
+const git = (a) => a.includes("--git-common-dir") ? "/w/repo/.git" : "/w/repo/.git/worktrees/repo-wt";
+const mounts = s.containerMounts(wt, env, git, (q) => !/modules$/.test(q));
+const plan = s.containerRunArgv({ image: "img:t", name: "n1", cwd: wt, uid: 501, gid: 20, hardening: hard, mounts, env });
+const a = plan.argv, has = (x) => a.includes(x), seq = (...xs) => a.some((_, i) => xs.every((x, j) => a[i + j] === x));
+console.log([
+  `mounts=${mounts.map((m) => `${m.dst}${m.ro ? ":ro" : ""}`).join(" ")}`,
+  `fixed=${["--rm", "--init", "--read-only"].every(has) && !has("--tty") && !has("-t") && !has("-i") && seq("--user", "501:20") && seq("--name", "n1") && seq("--workdir", wt)}`,
+  `hardening=${hard.every(has)}`,
+  `tmpfs=${seq("--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=2g,mode=1777") && seq("--env", "HOME=/tmp") && seq("--env", "TMPDIR=/tmp")}`,
+  `names=${plan.names.join(",")}`,
+  `dropped=${plan.dropped.join(",")}`,
+  `novalue=${!a.some((x) => x.includes("ANTHROPIC_API_KEY=")) && plan.clientEnv.ANTHROPIC_API_KEY === "x" && plan.clientEnv.PATH === process.env.PATH}`,
+  `nohome=${!a.some((x) => x.includes("/Users/me") || x.includes("docker.sock"))}`,
+  `tail=${a.slice(a.indexOf("--entrypoint")).join(" ")}`,
+  `refuse=${typeof p.sandboxHardeningFlags(() => ({ status: 0, out: "--cpus=2\n--memory=4g\n--pids-limit=256\n--cap-drop=ALL\n--security-opt=no-new-privileges:true\n" }))}`,
+  `executor=${s.sessionExecutor({ LOKI_ISOLATION: "worktree,container" })}:${s.sessionExecutor({})}`,
+].join("\n"));' 2>&1)"
+    want_cx='mounts=/w/repo-wt /w/repo/.git /w/repo/.git/config:ro /w/repo/.git/hooks:ro /w/repo/.git/info:ro /w/repo/.git/worktrees:ro /w/repo/.git/worktrees/repo-wt /w/repo/.git/worktrees/repo-wt/commondir:ro /w/repo/.git/worktrees/repo-wt/gitdir:ro /w/repo/.git/worktrees/repo-wt/config.worktree:ro /w/repo-wt/.git:ro
+fixed=true
+hardening=true
+tmpfs=true
+names=ANTHROPIC_API_KEY,GIT_AUTHOR_NAME,LOKI_E10_BRIEF_FILE,LOKI_ISOLATION
+dropped=LOKI_RUN_TMP,LOKI_CLAUDE_CLI
+novalue=true
+nohome=true
+tail=--entrypoint bun img:t --no-env-file --config=/dev/null /opt/loki-mode/loki-ts/dist/loki.js engine10 session
+refuse=string
+executor=container:process'
+    [ "$cx" = "$want_cx" ] && ok "container session argv: shared hardening, read-only root with a /tmp tmpfs, the person's uid, no tty, values off argv, strict name allowlist (no PATH, HOME, toolchain or registry token), host-only LOKI_ paths dropped, git config/hooks/pointers read-only over a writable common dir, the image's own Loki as the command, and a missing seccomp line refused" \
+        || { bad "container session argv"; diff <(printf '%s\n' "$want_cx") <(printf '%s\n' "$cx") | sed 's/^/    | /'; }
+else
+    echo "  SKIP: container executor legs: need bun and loki-ts/node_modules"
 fi
 
 finish

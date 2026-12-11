@@ -18,7 +18,7 @@ import { renderProofCard } from "./receipt_surface.ts";
 import { answerMark, answeredTask, blockedCompletion, effectiveEvents, pendingDecide } from "./conflict_resume.ts";
 import { eventsRelPath, readOriginUrl } from "./engine_origin.ts";
 import { runOwnerAlive } from "./run_pid.ts";
-import { safeGit } from "./safe_git.ts";
+import { diffAgainstBase, safeGit } from "./safe_git.ts";
 import { currentBranch, resumeOrigBranch } from "../e10ext/stop_restore.ts";
 import { formatPreModelLine, formatSummary, plainLine, publishableNote, type Outcome, type PreModelTiming, type SummaryInput } from "../engine10/output.ts";
 import { applyArbitrations } from "./conflict_resume.ts";
@@ -447,14 +447,15 @@ async function signedReceiptFacts(runDir: string, runId: string, events: readonl
   return { receipt: r, trusted: (signed ? ck : sealedAt[0]!) + 1, verdict: v === "VERIFIED" || v === "PARTIAL" || v === "ALREADY_SATISFIED" || v === "SPEC_CONFLICT" ? v : "FAILED", seal: { receipt_sha256: hash, head_sha: r["head_sha"], signed: jwt !== null, path: file, not_proven: Array.isArray(np) ? np.filter((x): x is string => typeof x === "string") : [] } };
 }
 
-/** The run branch must still sit on the sealed head_sha, or on commits that pass onlyWallPublish (this run's trailer, only sealed Wall files, byte-equal to the seal). Anything else was added after the seal. */
-function branchHeadProblem(repoDir: string, runId: string, receipt: Record<string, unknown>): string | null {
+/** The run branch must still sit on the sealed head_sha, or on commits that pass onlyWallPublish (this run's trailer, only sealed Wall files, byte-equal to the seal). Anything else was added after the seal.
+ *  The publish resume, publishFinished and the live pull request stage (stages/pr.ts runPr) all ask this before a push. */
+export function branchHeadProblem(repoDir: string, runId: string, receipt: Record<string, unknown>, branch = `loki/${runId}`): string | null {
   const sealed = receipt["head_sha"];
   if (typeof sealed !== "string" || !/^[0-9a-f]{40,64}$/.test(sealed)) return "receipt.json carries no head_sha to compare the run branch with";
   let tip = "";
-  try { tip = safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/loki/${runId}^{commit}`]).trim(); } catch { return `run branch loki/${runId} is missing`; }
+  try { tip = safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]).trim(); } catch { return `run branch ${branch} is missing`; }
   if (tip === sealed || onlyWallPublish(repoDir, receipt, sealed, tip)) return null;
-  return `run branch loki/${runId} is at ${tip.slice(0, 12)} but the receipt sealed ${sealed.slice(0, 12)}; a commit added after the seal is never published`;
+  return `run branch ${branch} is at ${tip.slice(0, 12)} but the receipt sealed ${sealed.slice(0, 12)}; a commit added after the seal is never published`;
 }
 
 /** Resumes the publish phase. Reuses the sealed receipt; appends run.resumed, pr.opened and run.completed. */
@@ -525,11 +526,9 @@ export async function publishFinished(repoDir: string, runId: string, deps: Resu
   if (!origin) { out("publish: no origin remote; nothing to publish\n"); return 2; }
   const gate = prGate(repoDir, runId);
   if ("deny" in gate) { out(`publish: ${gate.deny}\n`); return 5; }
-  const headProblem = branchHeadProblem(repoDir, runId, facts.receipt);
-  if (headProblem) { out(`publish: refused: ${headProblem}\n`); return 5; }
   const sealedData: Record<string, unknown> = { ...((events.findLast((e) => e.type === "receipt.sealed")?.data ?? {}) as Record<string, unknown>), ...facts.seal };
   const notProven = [...(Array.isArray(sealedData["not_proven"]) ? (sealedData["not_proven"] as string[]) : []), ...("note" in gate && gate.note ? [gate.note] : [])];
-  const r = await publishPr(repoDir, runId, events, events, facts, sealedData, notProven, origin, gate.draft, deps, { headSha: safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/loki/${runId}^{commit}`]).trim() }); // the run branch tip (branchHeadProblem above: the sealed head, or only sealed Wall files on it), never the checkout's HEAD
+  const r = await publishPr(repoDir, runId, events, events, facts, sealedData, notProven, origin, gate.draft, deps, { headSha: safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/loki/${runId}^{commit}`]).trim() }); // the run branch tip (runPr refuses it unless it is the sealed head, or only sealed Wall files on it), never the checkout's HEAD
   const d = r.data as { pr_url?: string; draft?: boolean; existing?: boolean | null };
   if (r.status !== "completed" || !d.pr_url) { out(`publish: failed: ${plainLine(r.reason ?? "no PR url", 600)}; the work is still on branch loki/${plainLine(runId, 80)}\n`); return 5; }
   try { writeFileSync(join(runDir, PUBLISHED_FILE), JSON.stringify({ run_id: runId, url: d.pr_url, draft: d.draft === true, existing: d.existing ?? null, at: new Date().toISOString() }) + "\n"); } catch { /* the pull request is open; the record is a convenience */ }
@@ -556,12 +555,27 @@ export function parseRecoveryChoice(raw: string, resumable: boolean): RecoveryCh
 }
 
 /** SB-12: what the next `loki start` will do with this run; shared by `loki status` and the end-of-run cancel line. */
-export function nextStepText(runId: string, phase: Phase, resumable: boolean, hasBranch: boolean): string {
-  const kept = hasBranch ? `old work stays on loki/${runId}` : "no run branch was created";
+export function nextStepText(runId: string, phase: Phase, resumable: boolean, kept: string): string { // kept: keptWork's line
   return resumable ? `next loki start with the same task offers to ${phase === "publish" ? "finish its pull request step" : "resume it from its settled stages"} (run ${runId}) or start fresh` : `next loki start offers to start fresh; ${kept}`;
 }
 
 const branchExists = (repoDir: string, runId: string): boolean => { try { return safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/loki/${runId}`]).trim() !== ""; } catch { return false; } };
+/** #353: where a stopped run's work is. The run branch is named only when it changes something against the run's recorded base (diffAgainstBase, as
+ *  stages/pr.ts EMPTY-PUSH reads it, so an empty claim commit is no work; an unknown base or an unreadable diff keeps the branch line). With no change, up to
+ *  10 changed working-tree paths (tracked and untracked, .loki excluded) are listed instead, so "kept on" is never said of an empty branch. */
+export function keptWork(repoDir: string, runId: string, events: readonly EventEnvelope[]): string {
+  if (!branchExists(repoDir, runId)) return "no run branch was created";
+  const base = events.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data["base_sha"];
+  const changed = typeof base === "string" && /^[0-9a-f]{40,64}$/.test(base) ? diffAgainstBase(repoDir, base, `refs/heads/loki/${runId}`) : null;
+  if (changed !== false) return `old work is kept on loki/${runId}`;
+  const paths: string[] = [];
+  try {
+    const parts = safeGit(repoDir, ["status", "--porcelain=v1", "-z", "-uall", "--", ".", ":(exclude).loki"]).split("\0");
+    for (let i = 0; i < parts.length; i++) { const e = parts[i]!; if (e.length < 4) continue; paths.push(plainLine(e.slice(3), 200)); if (e[0] === "R" || e[0] === "C") i++; } // a rename or copy carries its old path as the next entry
+  } catch { /* unreadable: said below */ }
+  if (paths.length === 0) return `the run branch loki/${runId} holds no change and the working tree has no changes, so no work was kept`;
+  return `the run branch loki/${runId} holds no change; the working tree has uncommitted changes: ${paths.slice(0, 10).join(", ")}${paths.length > 10 ? ` (+${paths.length - 10} more)` : ""}`;
+}
 
 /** SB-04d: the log.sealed line is the last authenticated point of a stopped run (the same checkpoint rule signedReceiptFacts applies to a publish resume): events after the last one were never sealed, so a resume refuses them instead of trusting them. */
 function cancelTailProblem(events: readonly EventEnvelope[]): string | null {
@@ -594,7 +608,7 @@ export function statusNextStep(repoDir: string, runsDir: string, runId: string, 
   const phase = phaseOf(events.filter((e) => !isCancelDone(e)));
   if (phase === "done" || events.length === 0 || isDiscarded(runsDir, runId) || runOwnerAlive(join(runsDir, runId))) return null;
   const hasBranch = branchExists(repoDir, runId);
-  return nextStepText(runId, phase, phase === "publish" ? hasBranch && taskOf(events) !== null : stagesResumable(repoDir, runId, events), hasBranch);
+  return nextStepText(runId, phase, phase === "publish" ? hasBranch && taskOf(events) !== null : stagesResumable(repoDir, runId, events), keptWork(repoDir, runId, events));
 }
 
 /** `Discard old run`: writes the harness-owned marker inside the run's own directory, after checking that it is a real directory (not a link) under this repo's runs dir. */
@@ -619,16 +633,20 @@ function publishStateOk(runDir: string, it: Interrupted): boolean {
 /** Called by `loki start` before it opens a new run (and by a bare `loki start`, task ""). Returns an exit code when it resumed, null to go on.
  *  A run whose recorded task equals this task (any task when none was given) is resumable, cancelled or interrupted: a publish-phase run needs its origin, branch and
  *  policy; an earlier phase needs its branch, base commit and an intact log with a settled stage, and re-enters at the first unsettled stage. TTY: the user picks. No TTY or LOKI_NONINTERACTIVE=1: a resumable run resumes, else a one-line note.
- *  --fresh (deps.fresh) and LOKI_NO_RESUME=1 skip all of it. */
+ *  First, an open program record for this goal (any open program when no task was given) is named as continuable and null is returned: the program
+ *  driver owns its parts, so none is offered here as a single run. --fresh (deps.fresh) and LOKI_NO_RESUME=1 skip all of it. */
 export async function startRecovery(repoDir: string, task: string, noPr: boolean, deps: ResumeDeps = {}): Promise<number | null> {
   if (process.env["LOKI_NO_RESUME"] === "1" || deps.fresh === true) return null;
+  const note = deps.out ?? ((s: string) => { process.stderr.write(s); });
+  if (existsSync(join(repoDir, ".loki", "milestones"))) { // #827: an open program (for this goal, or any when no task was given) is continued by the program driver, not offered as a single run
+    try { const rg = await import("../features/speed/run_group.ts"), p = rg.openProgramFor(repoDir, task); if (p) { note(`${rg.programLine(repoDir, p)}\n`); return null; } } catch { /* an unreadable record never blocks a start */ }
+  }
   const it = findInterrupted(repoDir, undefined, true);
   if (!it) return null;
-  const note = deps.out ?? ((s: string) => { process.stderr.write(s); });
   const hasBranch = branchExists(repoDir, it.runId), t = task.trim();
   const sameTask = it.task !== null && (t === "" || it.task === t), publish = it.phase === "publish";
   const resumable = sameTask && (publish ? !noPr && hasBranch && readOriginUrl(repoDir) !== null && !("deny" in prGate(repoDir)) && publishStateOk(join(repoDir, ".loki", "runs", it.runId), it) : stagesResumable(repoDir, it.runId, it.events)); // offered only when the resume can proceed: publish needs branch, origin, policy and the supervisor's run-state record; earlier phases need branch, base commit, a verified log and a settled stage
-  const kept = hasBranch ? `old work is kept on loki/${it.runId}` : "no run branch was created", was = it.cancelled ? "cancelled" : "interrupted";
+  const kept = keptWork(repoDir, it.runId, it.events), was = it.cancelled ? "cancelled" : "interrupted";
   const interactive = (deps.tty ?? (process.stdin.isTTY === true && stderrIsTty())) && process.env["LOKI_NONINTERACTIVE"] !== "1";
   let began = false;
   const go = async (): Promise<number> => publish ? resumePublish(repoDir, it, deps) : resumeFlag(it.runId, noPr, { ...deps, supervise: async (o) => { began = true; return (deps.supervise ?? (async (x) => (await import("../engine10/supervisor.ts")).runSupervisor(x)))(o); } });
@@ -663,9 +681,7 @@ export async function resumeMain(args: string[], deps: ResumeDeps = {}): Promise
   const why: { reason?: string } = {}, it = findInterrupted(repoDir, args.find((a) => !a.startsWith("-")), false, why);
   if (!it) { out(`resume: no interrupted engine10 run${why.reason ? ` (${plainLine(why.reason, 400)})` : ""}\n`); return 3; }
   if (it.phase === "publish") return resumePublish(repoDir, it, deps);
-  let br = "";
-  try { br = safeGit(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/loki/${it.runId}`]).trim(); } catch { /* no run branch */ }
-  out(`interrupted run ${plainLine(it.runId, 80)} stopped in phase: ${it.phase} (last seq ${fold(it.events).lastSeq}); ${br ? `work is preserved on branch loki/${plainLine(it.runId, 80)}` : "no run branch was created"}\n`);
+  out(`interrupted run ${plainLine(it.runId, 80)} stopped in phase: ${it.phase} (last seq ${fold(it.events).lastSeq}); ${plainLine(keptWork(repoDir, it.runId, it.events), 900)}\n`);
   out(`phase ${it.phase} is not auto-resumable (stage state is in memory); start a new run${it.task ? " with the same task" : ""}: loki start\n`);
   return 4;
 }
@@ -708,17 +724,15 @@ export function policyFile(repoDir: string, env: NodeJS.ProcessEnv = process.env
   for (const d of [join(repoDir, ".loki"), join(policyRootDir(repoDir), ".loki"), dataDir]) for (const f of ["policies.json", "policies.yaml"]) if (existsSync(join(d, f))) return join(d, f); // a file in a linked worktree itself is found so the engine refuses it
   return null;
 }
-/** run.started intent record: who asked (LOKI_ACTOR, else the repo user.name), under which policy (sha256 of the policies file, null when none) and,
- *  for `loki answer`, which BLOCKED run this run resolves (LOKI_PARENT_RUN) and the sha256 of the answer. Redacted; absent keys stay null. */
+/** run.started intent record: who asked (LOKI_ACTOR, else the repo user.name) and under which policy (sha256 of the policies file, null when none).
+ *  Redacted; absent keys stay null. `loki answer` resumes the blocked run itself, and its run.resumed event carries the answer and answer_sha256. */
 export function runIntent(repoDir: string, env: NodeJS.ProcessEnv = process.env): Record<string, unknown> {
   let actor = (env.LOKI_ACTOR ?? "").trim();
   if (!actor) { try { actor = safeGit(repoDir, ["config", "user.name"]).trim(); } catch { /* no identity configured */ } }
   const pf = policyFile(repoDir, env);
   let policy: string | null = null;
   if (pf) { try { policy = createHash("sha256").update(readFileSync(pf)).digest("hex"); } catch { /* unreadable: leave null */ } }
-  const parent = /^[A-Za-z0-9._-]{1,128}$/.test(env.LOKI_PARENT_RUN ?? "") ? env.LOKI_PARENT_RUN! : null;
-  const ans = /^[0-9a-f]{64}$/.test(env.LOKI_ANSWER_SHA ?? "") ? env.LOKI_ANSWER_SHA! : null;
-  return { actor: actor ? redactSecrets(actor).slice(0, 200) : null, policy_revision: policy, parent_run: parent, answered_run: parent, answer_sha256: parent ? ans : null, ...(env.LOKI_E10_BUDGET_UNMETERED === "1" ? { budget: "unmetered" } : {}) }; // B3: only budget_cap.ts budgetStart sets it (LOKI_BUDGET_OFFLINE=1)
+  return { actor: actor ? redactSecrets(actor).slice(0, 200) : null, policy_revision: policy, ...(env.LOKI_E10_BUDGET_UNMETERED === "1" ? { budget: "unmetered" } : {}) }; // B3: only budget_cap.ts budgetStart sets it (LOKI_BUDGET_OFFLINE=1)
 }
 export const STATUS_MARKER = "<!-- loki-status -->";
 const plain = (t: string): string => t.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/[<>`@]/g, " ").slice(0, 500); // a reason can echo worker text: no markup, no mentions
@@ -768,7 +782,7 @@ function decisionRecord(x: unknown): PolicyDecision | undefined {
   const r = x as Partial<PolicyDecision> | null;
   return r && typeof r === "object" && typeof r.id === "string" && /^[0-9a-f]{64}$/.test(r.id) && typeof r.action === "string" && r.action !== "" && (r.decision === "allow" || r.decision === "deny" || r.decision === "require_approval") ? r as PolicyDecision : undefined;
 }
-/** Autonomy/policy gate before an engine10 action (pr). No policy file: allow, byte-identical to before. File present and node or check.js missing: deny (fail-closed, mirrors run.sh check_policy). Exit 0 allow, 2 approval, anything else deny.
+/** Autonomy/policy gate before an engine10 action (pr). No policy file: allow, byte-identical to before. File present and node or check.js missing: deny (fail-closed, as the former run.sh check_policy was). Exit 0 allow, 2 approval, anything else deny.
  *  `subject` (the run id for pr) binds a recorded approval to this one decision; `record` is the decision record when a policy file was evaluated. */
 export function policyGate(repoDir: string, action: string, env: NodeJS.ProcessEnv = process.env, checkJs: string = join(REPO_ROOT, "src/policies/check.js"), timeoutMs: number = 30000, subject?: string): PolicyGate { // REPO_ROOT, not import.meta.dir: from the bundle (loki-ts/dist) "../../../src" left the repo and every run with a policies file read check.js as missing
   if (policyFile(repoDir, env) === null) return { decision: "allow", reason: "no policy file" };
@@ -797,7 +811,7 @@ export function stackBase(env: NodeJS.ProcessEnv): string | null | undefined {
   return /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(b) && !b.includes("..") && !b.includes("//") && !b.endsWith("/") && !b.endsWith(".lock") ? b : null;
 }
 /** MASS-2: the first line of a slice's task (issues_epic.ts sliceTask writes it, the PR title reads it back): one format, one parser. */
-export const sliceHeadLine = (id: string, total: number, slug: string, n: number, title: string): string => `Slice ${id} of ${total} for ${slug}#${n}: ${title}`;
+export const sliceHeadLine = (id: string, total: number, slug: string, n: number, title: string): string => n > 0 ? `Slice ${id} of ${total} for ${slug}#${n}: ${title}` : `Part ${id} of ${total} of a split task: ${title}`; // #815: n 0 is a split text task (no issue)
 export function parseSliceHead(line: string): { id: string; slug: string; n: number; title: string } | null {
   const m = /^Slice (\S+) of \d+ for ([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+): (.+)$/.exec(line.trim());
   return m ? { id: m[1]!, slug: m[2]!, n: Number(m[3]), title: m[4]!.trim() } : null;

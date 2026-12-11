@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { readRunnerBaseId } from "../../../../loki-ts/src/e10ext/runner_report.ts";
 import { conflictReasonOf, fold, partialCost } from "../../../../loki-ts/src/engine10/events.ts";
 import type { EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
@@ -11,6 +12,7 @@ import { effectiveVerdict, pubkeysFromEnv, sealedPrefix, SUCCESS_VERDICTS, verif
 import { CHANGE_STREAM_PREFIX } from "../../../../loki-ts/src/engine10/types.ts";
 import { namedChangeIds, refoldSafely } from "./changes.ts";
 import { PUBLISH_ARGV } from "./spawn.ts";
+import { clipWords, taskTitle } from "../../../../loki-ts/src/util/term_width.ts";
 
 const str = (x: unknown): string | null => (typeof x === "string" ? x : null);
 
@@ -55,7 +57,17 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
     lastSeq: f.lastSeq, lastEventAt: evs[evs.length - 1]?.ts ?? null, tampered: Number(tampered),
     attested: Number(integ.attested), sigChecked: Number(integ.sig_checked), integrityKeyFp: keys.fingerprint ?? "", integrityReasons: JSON.stringify(integ.reasons),
     changeId: str(sd.change_id) ?? runId, // A1: a run that recorded no change_id (every run before it existed) is a Change of its own
+    ...runnerColumns(sd), // RELEASE C: the runner and who started it, as run.started recorded them
   };
+}
+/** RELEASE C: the runner columns of a run from its run.started data (e10ext/runner_report.ts recordedRunner); every field checked and capped, null when
+ *  absent or malformed, so an older Loki's run reads all null and a hand-edited log cannot put an invalid id in the column. */
+const RUNNER_ID_RE = /^rn_[A-Za-z0-9_-]{16,40}(\.(queue|ci))?$/, WHERE_KINDS = new Set(["machine", "container", "pod", "ci"]);
+const capText = (v: unknown, n: number): string | null => (typeof v === "string" && v.trim() ? v.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, n) : null);
+export function runnerColumns(sd: Record<string, unknown>): { runnerId: string | null; runnerName: string | null; runnerWhere: string | null; runnerPool: string | null; lokiVersion: string | null; actor: string | null; startedBy: string | null } {
+  const r = (sd.runner && typeof sd.runner === "object" && !Array.isArray(sd.runner) ? sd.runner : {}) as Record<string, unknown>, id = typeof r.id === "string" && RUNNER_ID_RE.test(r.id) ? r.id : null;
+  return { runnerId: id, runnerName: id ? capText(r.name, 80) : null, runnerWhere: id && typeof r.where === "string" && WHERE_KINDS.has(r.where) ? r.where : null, runnerPool: id ? capText(r.pool, 80) : null,
+    lokiVersion: typeof r.version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(r.version) ? r.version : null, actor: capText(sd.actor, 80), startedBy: capText(sd.started_by, 80) };
 }
 
 /** Upserts one run's projection row from its stored events; false when it has none. Returns the change ids its events touch (A1). */
@@ -92,17 +104,48 @@ export const parseRun = (r: typeof runs.$inferSelect) => ({
   effective_verdict: effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }),
   status: r.endedAt ? "completed" : "running", elapsed_s: elapsedS(r),
   change_id: r.changeId ?? r.runId, // A1: the Change this run belongs to (GET /v1/changes/:id)
+  // RELEASE C: which runner ran it and who started it, as run.started recorded them (null on an older Loki's run)
+  runner: r.runnerId ? { id: r.runnerId, name: r.runnerName, where: r.runnerWhere, pool: r.runnerPool, version: r.lokiVersion } : null, actor: r.actor, started_by: r.startedBy,
 });
-/** The task title the intake stage recorded (its `title`, else the first line of `task`), for sidebar rows of runs that have no issue ref. Null when intake has not completed. */
-export function taskTitle(db: Db, sourceId: string, runId: string): string | null {
-  const d = db.select({ data: events.data }).from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), eq(events.type, "stage.completed"), eq(events.stage, "intake"))).orderBy(asc(events.seq)).limit(1).get()?.data as Record<string, unknown> | undefined;
-  return titleOf(d);
+/** RELEASE C: the run list filters a person picks in the Hub (runner, actor, model, since), as one where clause. A runner matches the run its run.started
+ *  recorded or a live report claimed; this Hub's own machine (localId) also matches its checkouts' runs that carry no identity, as GET /v1/runners
+ *  attributes them. Undefined when no filter is set. */
+export interface RunFilter { runner?: string; actor?: string; model?: string; since?: string; localId?: string | null }
+/** The RunFilter of a request's query: each value at most 200 characters (longer is ignored), since an ISO date; the local id read only when a runner is asked for. */
+export function runFilterQuery(q: Record<string, string | undefined>): RunFilter {
+  const v = (k: string): string | undefined => { const x = (q[k] ?? "").trim(); return x && x.length <= 200 ? x : undefined; };
+  const since = v("since"), runner = v("runner");
+  return { ...(runner ? { runner, localId: readRunnerBaseId(process.env) } : {}), ...(v("actor") ? { actor: v("actor") } : {}), ...(v("model") ? { model: v("model") } : {}), ...(since && Number.isFinite(Date.parse(since)) ? { since: new Date(since).toISOString() } : {}) };
 }
-/** taskTitle's rule on an intake stage.completed data object already read (GET /v1/work reads them in one query). */
+/** HUB FILTERS R2: the runs a filter keeps, as "source\0run" keys, for a route that filters rows in memory (stats, outcomes, causes); null when no
+ *  filter is set (keep every row). The same rule as the run and work lists (runFilterSql), so every view filters a runner or a person the same way. */
+export function runKeysMatching(db: Db, f: RunFilter): Set<string> | null {
+  const w = runFilterSql(f); if (!w) return null;
+  return new Set(db.select({ s: runs.sourceId, r: runs.runId }).from(runs).where(w).all().map((x) => `${x.s}\0${x.r}`));
+}
+export function runFilterSql(f: RunFilter) {
+  const id = f.runner?.trim();
+  const byRunner = id ? sql`(${runs.runnerId} = ${id} or exists (select 1 from runner_runs rr where rr.source_id = ${runs.sourceId} and rr.run_id = ${runs.runId} and rr.runner_id = ${id})${f.localId && f.localId === id
+    ? sql` or (${runs.runnerId} is null and not exists (select 1 from runner_runs rr2 where rr2.source_id = ${runs.sourceId} and rr2.run_id = ${runs.runId}) and exists (select 1 from local_repos l where l.source_id = ${runs.sourceId}))` : sql``})` : undefined;
+  return and(byRunner, f.actor ? eq(runs.actor, f.actor) : undefined, f.model ? eq(runs.model, f.model) : undefined, f.since ? gte(runs.startedAt, f.since) : undefined);
+}
+/** The intake stage.completed data of a run; undefined when intake has not completed. */
+const intakeData = (db: Db, sourceId: string, runId: string): Record<string, unknown> | undefined =>
+  db.select({ data: events.data }).from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), eq(events.type, "stage.completed"), eq(events.stage, "intake"))).orderBy(asc(events.seq)).limit(1).get()?.data as Record<string, unknown> | undefined;
+/** The task title the intake stage recorded (its `title`, else the first line of `task`), cut at a word to 140 characters, for list rows of runs
+ *  that have no issue ref. Null when intake has not completed. GET /v1/work reads the intake data of a page in one query. */
 export function titleOf(d: Record<string, unknown> | undefined | null): string | null {
-  const raw = str(d?.["title"]) ?? str(d?.["task"]);
-  const t = raw?.split("\n")[0]?.trim();
-  return t ? (t.length > 140 ? `${t.slice(0, 139)}...` : t) : null;
+  if (d?.["source"] === "text" && !d?.["title_source"] && typeof d?.["task"] === "string" && d["task"].trim()) return taskTitle(d["task"]); // CLEAN-TITLE: a free-text run from before the model title: its first clause, cut at a word (util/term_width.ts taskTitle)
+  const t = fullTitleOf(d);
+  return t ? clipWords(t, 140) : null;
+}
+/** E1: the uncut title for the work page. Intake before 11.221 cut the title at 72 characters mid-word ("... design and up"): when the task's first line
+ *  starts with the recorded title (less any "..." the cut added) and is longer, the first line is the full title. Otherwise the recorded title. */
+export function fullTitleOf(d: Record<string, unknown> | undefined | null): string | null {
+  const title = str(d?.["title"])?.split("\n")[0]?.trim(), line = str(d?.["task"])?.split("\n")[0]?.trim();
+  if (!title) return line || null;
+  const stem = title.replace(/\.\.\.$/, "").trimEnd();
+  return line && line.length > stem.length && line.startsWith(stem) ? line : title;
 }
 // A run with no run.completed yet is running: add its live fields (stage, files) from the stored events.
 /** #760 F2: the event types the display label reads (hold_labels.ts displayFactsOf). */
@@ -139,7 +182,8 @@ export function holdingItems(plain: readonly PlainHold[], dlItems: readonly Disp
   return items;
 }
 const withLive = (db: Db, r: typeof runs.$inferSelect) => {
-  const p = { ...parseRun(r), title: taskTitle(db, r.sourceId, r.runId) };
+  const intake = intakeData(db, r.sourceId, r.runId), full = fullTitleOf(intake), title = titleOf(intake);
+  const p = { ...parseRun(r), title, ...(full && full !== title && intake?.["source"] !== "text" ? { title_full: full } : {}) }; // CLEAN-TITLE: a text run's heading is its title; the request itself is under it (runDetail asked)
   // A finished run's events carry no diff; its receipt's base and head give one (git numstat, null when unmeasurable).
   return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: diffStatFor(db, r.sourceId, r.runId), ...displayFor(db, r.sourceId, r.runId, p.effective_verdict ?? null) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null, display_label: null, display_reason: null, holds: null };
 };
@@ -200,7 +244,7 @@ export function recomputeLegacy(db: Db): number {
   }
 }
 
-export interface ListQuery { verdict?: string; repo?: string; since?: string; until?: string; group_id?: string; limit?: number; cursor?: string;
+export interface ListQuery extends Omit<RunFilter, "since"> { verdict?: string; repo?: string; since?: string; until?: string; group_id?: string; limit?: number; cursor?: string;
   /** Tenancy (A4): only runs whose origin_repo, lower-cased, is in this list; an empty list matches nothing. Absent: no filter (today's behaviour). */
   repos?: string[] }
 
@@ -214,6 +258,7 @@ export function listRuns(db: Db, q: ListQuery) {
     q.since ? gte(runs.startedAt, q.since) : undefined,
     q.until ? lt(runs.startedAt, q.until) : undefined,
     q.repos ? (q.repos.length ? inArray(sql`lower(${runs.originRepo})`, q.repos) : sql`0`) : undefined,
+    runFilterSql({ runner: q.runner, actor: q.actor, model: q.model, localId: q.localId }),
   );
   const total = db.select({ n: sql<number>`count(*)` }).from(runs).where(where).get()?.n ?? 0;
   const rows = db.select().from(runs).where(where).orderBy(desc(runs.startedAt), asc(runs.runId)).limit(limit).offset(offset).all();
@@ -269,6 +314,22 @@ export function continuedFrom(intake: Record<string, unknown> | undefined | null
   for (const k of ["run_id", "lines_met", "lines_total", "findings", "fix_run", "proof_reused"]) if (k in o) pick[k] = o[k];
   return { continues: pick };
 }
+/** RELEASE B: the promise list the plan stage recorded (engine10/stages/plan.ts promiseFor), from the plan stage event (data.promise, or data.promise_none
+ *  with the reason), else the intake-promise judge event of a plan stage that was cut. Lines are text and a check kind; null when nothing was recorded. */
+const PROMISE_CHECKS = new Set(["test", "command", "read", "none", "unclassified"]);
+export function promiseView(evs: readonly { type: string; stage?: string | null; data: Record<string, unknown> }[]): { source: string; lines: { line: string; check: string }[] } | { none: string } | null {
+  const pe = evs.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped" || e.type === "stage.failed") && e.stage === "plan")?.data;
+  const raw = (pe?.promise as { source?: unknown; lines?: unknown } | undefined) ?? (() => { const j = evs.findLast((e) => e.type === "judge" && e.data["key"] === "intake-promise")?.data["promise"]; return Array.isArray(j) ? { source: "judge", lines: j } : undefined; })();
+  const lines = Array.isArray(raw?.lines) ? (raw!.lines as { line?: unknown; check?: unknown }[]).filter((l) => typeof l?.line === "string" && l.line.trim() !== "").map((l) => ({ line: String(l.line).slice(0, 300), check: PROMISE_CHECKS.has(String(l.check)) ? String(l.check) : "unclassified" })).slice(0, 10) : [];
+  if (lines.length) return { source: raw?.source === "plan" ? "plan" : "judge", lines };
+  return typeof pe?.promise_none === "string" && pe.promise_none ? { none: pe.promise_none.slice(0, 300) } : null;
+}
+/** #815: the plan stage's split sentence (engine10/sizing.ts splitSuggestion): the judge read a text task as several pieces of work and the run builds
+ *  them as one. Display only; null when the stage recorded none. */
+export function splitNoteView(evs: readonly { type: string; stage?: string | null; data: Record<string, unknown> }[]): string | null {
+  const n = evs.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped" || e.type === "stage.failed") && e.stage === "plan")?.data["split_note"];
+  return typeof n === "string" && n.trim() ? n.slice(0, 300) : null;
+}
 export function runDetail(db: Db, sourceId: string, runId: string) {
   const r = db.select().from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get();
   if (!r) return null;
@@ -298,6 +359,8 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
   const intakeAcc = evs.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data as Record<string, unknown> | undefined;
   const accRows: Record<string, unknown>[] = Array.isArray(sealAcc?.issue_acceptance) ? (sealAcc!.issue_acceptance as Record<string, unknown>[]) : Array.isArray(proofEv?.statuses) ? (proofEv!.statuses as Record<string, unknown>[]) : Array.isArray(intakeAcc?.issue_acceptance) ? (intakeAcc!.issue_acceptance as unknown[]).map((l): Record<string, unknown> => ({ line: String(l), status: "waiting" })) : [];
   const acceptance = accRows.map((x) => ({ line: String(x.line ?? ""), status: x.status === "met" ? "met" : x.status === "unmet" ? "unmet" : "waiting", checks: typeof x.checks === "number" ? x.checks : 0, reason: typeof x.reason === "string" ? x.reason : null }));
+  const splitNote = splitNoteView(evs); // #815
+  const promise = promiseView(evs); // RELEASE B: a run with no acceptance list of its own: what a model promised before the build, never mixed into acceptance
   const proof = proofEv ? { round: Number(proofEv.round ?? 1), exit: typeof proofEv.exit === "number" ? proofEv.exit : null, proved: Number(proofEv.proved ?? 0), failed: Number(proofEv.failed ?? 0), seconds: Number(proofEv.seconds ?? 0) } : null;
   return {
     ...withLive(db, r),
@@ -308,7 +371,8 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
     stages_completed: f.completed,
     receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path) } : null,
     not_proven: notProven, not_proven_plain: notProven.map((l) => plainHold(l, { verdict: r.verdict, heldByKinds })), // #746: one plain sentence per line, the raw line kept
-    acceptance, acceptance_source: (sealAcc?.issue_acceptance_source ?? proofEv?.source) === "plan" ? "plan" : "issue", proof,
+    ...(intakeAcc?.["source"] === "text" && typeof intakeAcc["task"] === "string" && intakeAcc["task"].trim() ? { asked: intakeAcc["task"].slice(0, 20_000) } : {}), // CLEAN-TITLE: a free-text run's whole request, shown under its title ("What was asked")
+    acceptance, acceptance_source: (sealAcc?.issue_acceptance_source ?? proofEv?.source) === "plan" ? "plan" : "issue", proof, ...(promise ? { promise } : {}), ...(splitNote ? { split_note: splitNote } : {}),
     ...(() => { const cf = continuedFrom(intakeAcc); return cf ? { continued_from: cf } : {}; })(), // Hub: a continued attempt's carry-over (key only when recorded)
     merge: mergeFor(db, sourceId, runId), // Hub: does the branch merge into its target (merge-state.json, else the receipt's pr_base), null unknown
     delivery: deliveryOf(evs, notProven, runId, r.prUrl ?? null, r.prUrl ? null : (() => { const loc = runDirFor(db, sourceId, runId); return loc ? readRunJson(loc.runDir, "published-pr.json") : null; })()),

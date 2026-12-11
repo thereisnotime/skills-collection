@@ -4,9 +4,9 @@
 # Verification-as-a-Service MVP, 30-day cut per
 # internal/VERIFICATION-BOT-SPEC-2026-06.md Section 6.
 #
-# This is a STANDALONE module. It deliberately does NOT source run.sh or
-# completion-council.sh: those functions are welded to the autonomous
-# iteration loop (TARGET_DIR / ITERATION_COUNT globals, scattered
+# This is a STANDALONE module. It was ported from the legacy loop's run.sh and
+# completion-council.sh (both since removed), whose functions were welded to the
+# autonomous iteration loop (TARGET_DIR / ITERATION_COUNT globals, scattered
 # .loki/quality/* outputs, and the wrong diff base -- HEAD~1 / --cached /
 # run-start SHA). This module FAITHFULLY PORTS the deterministic detection
 # patterns (same runner-detection order, same globs) but re-bases the diff
@@ -14,19 +14,18 @@
 #
 # Entanglement refactors implemented here (spec Section 2.3):
 #   1. Diff base: verify_diff_base() resolves merge-base(base, HEAD)..HEAD,
-#      NOT HEAD~1 (run.sh:6305) or run-start SHA (completion-council.sh:1203).
+#      NOT HEAD~1 or run-start SHA (the bases the legacy loop used).
 #   2. Inverted verdict policy: inconclusive maps to CONCERNS, never VERIFIED.
-#      The build loop's council_evidence_gate is pass-through-on-inconclusive
-#      by design (completion-council.sh:1216-1221); a verifier wants the
-#      opposite.
+#      The legacy loop's council_evidence_gate was pass-through-on-inconclusive
+#      by design; a verifier wants the opposite.
 #   3. Consolidated output: one evidence.json + one report.md, not the
 #      scattered .loki/quality/*.json / .loki/council/*.json artifacts.
 #
-# Reuse map (faithful ports, source cited):
-#   - test runner detection: enforce_test_coverage (run.sh:6624)
-#   - static analysis detection: enforce_static_analysis (run.sh:6299)
+# Reuse map (faithful ports of the removed legacy loop):
+#   - test runner detection: enforce_test_coverage (run.sh)
+#   - static analysis detection: enforce_static_analysis (run.sh)
 #   - diff+test evidence mechanic: council_evidence_gate
-#     (completion-council.sh:1189) -- mechanic reused, policy inverted.
+#     (completion-council.sh) -- mechanic reused, policy inverted.
 #
 # NO LLM review in this MVP (deterministic-only first slice). The spec
 # sequences the single-reviewer LLM stage and the blind council later
@@ -78,9 +77,8 @@ VERIFY_SCHEMA_VERSION="1.0"
 # run through _verify_py, which resolves the interpreter with
 # _loki_snapshot_py_tool and runs it -I -S. When none resolves it exits 127
 # with no output, exactly as a missing python3 did, so no reader reads as pass.
-# This module does not source run.sh, so it carries a guarded copy; run.sh is
-# the source of truth: keep it byte-identical. Pinned by
-# tests/test-verify-no-cwd-shadow.sh and tests/test-council-py-tool-identity.sh.
+# This module carries its own guarded copy (the run.sh definition it mirrored
+# was removed); keep it byte-identical to the copy in autonomy/lib/proof-pr.sh.
 # Only the unittest run stays on bare python3: it runs the reviewed tree's own
 # tests on purpose. py_compile is a stdlib verdict, so it runs isolated too.
 declare -F _loki_snapshot_py_tool >/dev/null 2>&1 || \
@@ -478,7 +476,7 @@ verify_scope_record() {
 }
 
 # ---------------------------------------------------------------------------
-# Gate: build (faithful extension of run.sh language detection).
+# Gate: build (extends the removed run.sh language detection).
 #
 # A build is run only when a build command is DETECTABLE. If none is
 # detectable, the gate is `skipped` (not-applicable), which does NOT degrade
@@ -534,11 +532,11 @@ verify_gate_build() {
     return 0
 }
 
-# _verify_zero_tests_executed -- "no real tests ran" detector (#82), mirrors
-# _loki_zero_tests_executed in run.sh. Returns 0 (true) ONLY on positive
-# detection of a runner that exited 0 yet executed ZERO actual tests; any
-# unrecognized shape returns 1 (false) so a legitimate suite is never
-# false-downgraded.  $1=runner  $2=raw output  $3..=node --test file paths.
+# _verify_zero_tests_executed -- "no real tests ran" detector (#82), ported
+# from _loki_zero_tests_executed in the removed run.sh. Returns 0 (true) ONLY
+# on positive detection of a runner that exited 0 yet executed ZERO actual
+# tests; any unrecognized shape returns 1 (false) so a legitimate suite is
+# never false-downgraded.  $1=runner  $2=raw output  $3..=node --test file paths.
 #
 # node --test: a *.test.js with no test() calls still emits `# tests 1 # pass 1`
 #   (node counts the FILE as one passing pseudo-test: `ok N - <file-basename>`),
@@ -629,7 +627,7 @@ ZT_MATCHES_EOF
             # "Ran 0 tests" + "NO TESTS RAN". On older Python it EXITS 0 (a silent
             # fake-green), on newer it exits 5 (already not-pass). POSITIVE detection
             # so it is inconclusive on BOTH. A real run prints "Ran N test(s)" (N>=1)
-            # + "OK"/"FAILED" -> never downgraded. Mirrors run.sh's guard exactly.
+            # + "OK"/"FAILED" -> never downgraded. Ported from the removed run.sh.
             if printf '%s' "$_zt_out" | grep -qE '^Ran 0 tests' 2>/dev/null \
                || printf '%s' "$_zt_out" | grep -qE '^NO TESTS RAN$' 2>/dev/null; then
                 return 0
@@ -667,7 +665,7 @@ if isinstance(s, dict) and isinstance(s.get("test"), str):
 ' "$tree/package.json" 2>/dev/null || true
 }
 
-# Gate: tests (faithful port of enforce_test_coverage detection, run.sh:6624).
+# Gate: tests (port of enforce_test_coverage detection from the removed run.sh).
 #
 # Detection order mirrors the source: vitest -> jest -> mocha (package.json),
 # then python (pytest), then go test, then cargo test.
@@ -688,7 +686,7 @@ verify_gate_tests() {
     # neither is on PATH (bare macOS, or a shadowed PATH). A bare `timeout ...`
     # would exit 127 (command not found) and be misread as a test FAILURE ->
     # spurious BLOCKED verdict. Degrade to running without a wall-clock cap
-    # instead. Mirrors run.sh's with_timeout discipline.
+    # instead. Same discipline as the removed run.sh with_timeout.
     local _vt_bin _vt
     _vt_bin="$(_verify_runtime_timeout_bin)"
     if [ -n "$_vt_bin" ]; then _vt="$_vt_bin $timeout_s"; else _vt=""; fi
@@ -713,9 +711,9 @@ verify_gate_tests() {
         #
         # scripts.test is the project's own declaration of its runner, so it is
         # the signal with authority here. A declared script that names none of
-        # the three is still RUN, via `npm test` -- mirroring run.sh's npm-test
-        # fallback. Falling through instead would be its own defect: this repo
-        # declares `bash -n ... && node --test ...`, and without the fallback
+        # the three is still RUN, via `npm test` -- the npm-test fallback of the
+        # removed run.sh. Falling through instead would be its own defect: this
+        # repo declares `bash -n ... && node --test ...`, and without the fallback
         # verify skipped it and ran PYTEST over a bash/node project.
         local _test_script=""
         _test_script="$(_verify_pkg_test_script "$tree")"
@@ -746,7 +744,7 @@ verify_gate_tests() {
     fi
 
     if [ "$runner" = "none" ]; then
-        # Python project? (mirrors run.sh:6729-6742 detection)
+        # Python project? (ported from the removed run.sh detection)
         local has_python=false
         if [ -f "$tree/setup.py" ] || [ -f "$tree/pyproject.toml" ] \
            || [ -f "$tree/setup.cfg" ] || [ -f "$tree/pytest.ini" ] \
@@ -765,9 +763,9 @@ verify_gate_tests() {
         # them so the gate runs (or goes inconclusive -> CONCERNS when no
         # runner is installed), never silently skipped.
         if [ "$has_python" = "false" ]; then
-            # maxdepth 2 (was 1) + exclusions to MIRROR run.sh's enforce_test_coverage
-            # detection exactly (#139 parity): a shallow-but-not-root test_*.py (e.g.
-            # a src/-adjacent test) is now seen by BOTH gates, not just run.sh. Still
+            # maxdepth 2 (was 1) + exclusions to MIRROR the removed run.sh
+            # enforce_test_coverage detection (#139 parity): a shallow-but-not-root
+            # test_*.py (e.g. a src/-adjacent test) is seen here too. Still
             # the safe direction (under-detect only, never a fake-green): worst case a
             # deeper test dir is inconclusive, never falsely VERIFIED.
             if find "$tree" -maxdepth 2 -type f \
@@ -786,10 +784,10 @@ verify_gate_tests() {
                 # #139 parity: pytest ABSENT but a Python suite exists -> run it with
                 # stdlib unittest (zero third-party deps) instead of going blindly
                 # inconclusive. A real passing test_*.py suite is now VERIFIED here
-                # too, matching run.sh's enforce_test_coverage. Zero-discovery is
-                # handled below (unittest exits 5 on newer Python = fail-not-pass, or
-                # a "Ran 0 tests" line detected by the zero-test guard on the run.sh
-                # mirror) so this never green-washes an empty suite.
+                # too, as the removed run.sh enforce_test_coverage did. Zero-discovery
+                # is handled below (unittest exits 5 on newer Python = fail-not-pass,
+                # or a "Ran 0 tests" line detected by the zero-test guard) so this
+                # never green-washes an empty suite.
                 runner="unittest"
                 out="$(cd "$tree" && $_vt python3 -m unittest discover -p 'test_*.py' 2>&1)" || rc=$?
             else
@@ -856,7 +854,7 @@ verify_gate_tests() {
             # check-mark lines the count parser + zero-tests detector below do NOT
             # match; they expect TAP "# pass N" / "ok N - ". TAP is stable since
             # Node 18, so forcing it restores a version-independent format with no
-            # parser change. Parity with autonomy/run.sh:9662.
+            # parser change.
             out="$(cd "$tree" && $_vt node --test --test-reporter=tap "${_nt_files[@]}" 2>&1)" || rc=$?
         fi
     fi
@@ -906,8 +904,8 @@ verify_gate_tests() {
 }
 
 # ---------------------------------------------------------------------------
-# Gate: static analysis / lint (faithful port of enforce_static_analysis,
-# run.sh:6299). Runs only on files in the PR diff (merge-base..HEAD).
+# Gate: static analysis / lint (port of enforce_static_analysis from the
+# removed run.sh). Runs only on files in the PR diff (merge-base..HEAD).
 #
 # skipped = no changed files OR no lint-capable files in the diff.
 # fail    = a configured/available linter reported errors -> Medium finding.
@@ -1144,7 +1142,7 @@ verify_gate_nomock() {
 #
 # FOLLOW-UP (deferred, honest): a true pre-WRITE hook that scans generated bytes
 #   BEFORE they touch disk would be stronger still, but it must hook every write
-#   path in run.sh (out of scope for this verify.sh slice). The gate here is the
+#   path of the engine (out of scope for this verify.sh slice). The gate here is the
 #   strong post-generation / pre-completion scan; the pre-write hook is tracked
 #   as a follow-up and is NOT claimed to exist.
 #
@@ -1464,15 +1462,15 @@ print(n)
 # with a hard timeout, probes a health/root path, records the HTTP status (and
 # a screenshot artifact when playwright is available), and tears the app down.
 #
-# REUSE (deterministic port of run.sh smoke machinery, source cited):
+# REUSE (deterministic port of the legacy loop's smoke machinery):
 #   - start-command detection order: app_runner_init (app-runner.sh:757-912).
 #     Faithfully ported here (compose/Dockerfile EXCLUDED: docker boots are slow,
 #     need a running daemon, and are out of scope for a fast verify gate).
 #   - default-port map: _detect_port (app-runner.sh:641-731).
 #   - optional screenshot: the inline chromium smoke script from
-#     playwright_verify_app (playwright-verify.sh:118-224), same arg contract.
-#   - bounded-run / liveness discipline: _loki_test_provenance
-#     (completion-council.sh:1587-1600) -- if no timeout binary exists we do NOT
+#     playwright_verify_app (the removed playwright-verify.sh), same arg contract.
+#   - bounded-run / liveness discipline: _loki_test_provenance (the removed
+#     completion-council.sh) -- if no timeout binary exists we do NOT
 #     boot unbounded; we mark inconclusive and never hang.
 #
 # VERDICT MAPPING (mirrors this module's inconclusive->CONCERNS policy):
@@ -1497,8 +1495,7 @@ print(n)
 # ---------------------------------------------------------------------------
 
 # Resolve a bounded-exec wrapper (GNU timeout, then gtimeout). Echoes the binary
-# name, or nothing if neither exists. Mirrors the fallback chain used across the
-# codebase (run.sh:8814, completion-council.sh:1595).
+# name, or nothing if neither exists. Same fallback chain as autonomy/grill.sh.
 _verify_runtime_timeout_bin() {
     if command -v timeout >/dev/null 2>&1; then
         echo "timeout"
@@ -2303,8 +2300,6 @@ verify_emit_evidence() {
     _V_START="$started_at" \
     _V_DONE="$completed_at" \
     _V_BLOCKON="$block_on" \
-    _V_LEDGER_SHA="${_VERIFY_EXPECT_LEDGER_SHA:-}" \
-    _V_LEDGER_HASHOK="${_VERIFY_EXPECT_LEDGER_HASH_OK:-}" \
     _V_SCOPE_FILES="${VERIFY_SCOPE_FILES:-}" \
     _V_SCOPE_NET="${VERIFY_SCOPE_NET_LINES:-}" \
     _V_SCOPE_VERDICT="${VERIFY_SCOPE_VERDICT:-}" \
@@ -2406,18 +2401,6 @@ doc = {
     "findings": findings,
     "suppressed": [],
 }
-
-# Annotate-before-act ledger hash embed (additive; ONLY when a ledger was
-# present this run). Embedding the ledger_sha256 into evidence.json makes an
-# expectation edited after the fact detectable from the evidence document, the
-# same tamper-evidence proof.json carries. When no ledger existed the env var is
-# empty and this key is omitted, so evidence.json stays byte-identical to today.
-_ledger_sha = os.environ.get("_V_LEDGER_SHA") or ""
-if _ledger_sha:
-    doc["expectation_ledger"] = {
-        "ledger_sha256": _ledger_sha,
-        "hash_ok": (os.environ.get("_V_LEDGER_HASHOK") == "true"),
-    }
 
 # Code-scope / locality record (rank 10, advisory-first). Additive top-level
 # "scope" object; the verdict here is a LABEL only and never affects the
@@ -2750,200 +2733,6 @@ verify_spec_drift_gate() {
 }
 
 # ---------------------------------------------------------------------------
-# Annotate-before-act expectation-ledger gate (autonomy/lib/expectation-ledger.py).
-#
-# When a pre-committed expectation ledger exists at .loki/expectations/<iter>.json
-# (written BEFORE the act/verify), diff its predicted outcomes against the actual
-# observations recorded at .loki/expectations/<iter>.observed.json. Any predicted
-# check that was silently DROPPED (never executed) or CONTRADICTED (actual !=
-# expected) becomes a finding; an UNEVALUABLE prediction -> inconclusive ->
-# CONCERNS (never VERIFIED). A ledger whose recorded hash no longer matches its
-# own entries (edited after the fact) is a tamper finding.
-#
-# ADDITIVE + fail-open. Nothing writes a ledger yet in the common case, so:
-#   - No ledger file present  -> this returns immediately, adds NO gate row and
-#     NO finding, so evidence.json is BYTE-IDENTICAL to today.
-#   - LOKI_EXPECTATION_LEDGER=0 -> disabled entirely (same byte-identical result).
-#   - python3 missing, module missing, or any error -> a single inconclusive
-#     gate row at most, never an abort, never a silent pass.
-#
-# The embedded ledger_sha256 is folded into evidence.json (verify_emit_evidence
-# reads _VERIFY_EXPECT_LEDGER_SHA / _VERIFY_EXPECT_LEDGER_HASH_OK) so an
-# expectation edited after write is detectable from the evidence document too.
-# ---------------------------------------------------------------------------
-verify_expectation_ledger_gate() {
-    local tree="${1:-.}"
-
-    # Opt-out knob, consistent with other verify env knobs. Default ON, but the
-    # gate is a total no-op unless a ledger file actually exists, so default-ON is
-    # byte-identical to today for every run that has no ledger.
-    if [ "${LOKI_EXPECTATION_LEDGER:-1}" = "0" ]; then
-        return 0
-    fi
-
-    local expect_dir="$tree/.loki/expectations"
-    expect_dir="${expect_dir#./}"
-    # No ledger directory at all -> byte-identical no-op (no gate row emitted).
-    [ -d "$expect_dir" ] || return 0
-
-    # Pick the most recent ledger (highest-numbered / newest .json that is not an
-    # .observed.json sidecar). No ledger file -> byte-identical no-op.
-    local ledger_file=""
-    local _f
-    for _f in "$expect_dir"/*.json; do
-        [ -f "$_f" ] || continue
-        case "$_f" in
-            *.observed.json) continue ;;
-        esac
-        if [ -z "$ledger_file" ] || [ "$_f" -nt "$ledger_file" ]; then
-            ledger_file="$_f"
-        fi
-    done
-    [ -n "$ledger_file" ] || return 0
-
-    # Derive the iteration token from the ledger filename (<iter>.json).
-    local iter
-    iter="$(basename "$ledger_file" .json)"
-    local observed_file="$expect_dir/$iter.observed.json"
-    [ -f "$observed_file" ] || observed_file=""
-
-    local mod
-    mod="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/expectation-ledger.py"
-    if [ ! -f "$mod" ]; then
-        _verify_add_gate "expectation_ledger" "inconclusive" "loki-ledger" "ledger present but expectation-ledger module not found" "true"
-        return 0
-    fi
-    if ! command -v python3 >/dev/null 2>&1; then
-        _verify_add_gate "expectation_ledger" "inconclusive" "loki-ledger" "ledger present but python3 not on PATH" "true"
-        return 0
-    fi
-
-    # Compare via the module. It prints TAB-separated finding lines (verify TSV
-    # shape) on stdout for contradicted/dropped/tamper, a GATE:<status>:<summary>
-    # control line for the gate row, and SHA:/HASHOK: control lines for the
-    # evidence embed. Any failure degrades to a single inconclusive gate.
-    local compare_out
-    compare_out="$(
-        _LK_LOKI_DIR="$expect_dir/.." \
-        _LK_ITER="$iter" \
-        _LK_OBSERVED="$observed_file" \
-        _LK_MOD="$mod" \
-        _verify_py - <<'PYEOF' 2>/dev/null
-import importlib.util, json, os, sys
-
-mod_path = os.environ["_LK_MOD"]
-loki_dir = os.environ["_LK_LOKI_DIR"]
-iteration = os.environ["_LK_ITER"]
-observed_path = os.environ.get("_LK_OBSERVED") or ""
-
-spec = importlib.util.spec_from_file_location("expectation_ledger", mod_path)
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-
-observed = {}
-if observed_path and os.path.isfile(observed_path):
-    try:
-        with open(observed_path) as f:
-            observed = json.load(f)
-    except Exception:
-        observed = {}
-    if not isinstance(observed, dict):
-        observed = {}
-
-res = mod.compare(loki_dir, iteration, observed)
-
-def emit_finding(sev, source, fpath, msg):
-    # verify TSV: severity \t category \t source \t file \t line \t message
-    line = str(msg).replace("\t", " ").replace("\n", " ")
-    print("\t".join([sev, "expectation_ledger", source, fpath or "", "null", line]))
-
-# Tamper check: a broken ledger hash means an expectation was edited after it
-# was sealed. That is a High finding regardless of the compare outcome.
-if res.get("ledger_hash_ok") is False:
-    emit_finding("High", "deterministic:ledger-tamper",
-                 ".loki/expectations/%s.json" % iteration,
-                 "expectation ledger hash mismatch (ledger edited after it was sealed)")
-
-for row in res.get("results", []):
-    outcome = row.get("outcome")
-    stmt = row.get("statement") or row.get("id")
-    if outcome == "contradicted":
-        emit_finding("High", "deterministic:ledger-contradicted", "",
-                     "predicted outcome contradicted: %s (expected=%r actual=%r)"
-                     % (stmt, row.get("expected"), row.get("actual")))
-    elif outcome == "dropped":
-        # Medium (CONCERNS, not BLOCKED): a predicted-but-unobserved check is a
-        # gap, but until observed-capture is wired into the run loop (follow-up)
-        # every un-observed expectation would land here -- blocking on it would
-        # be a footgun. Record-and-surface, do not hard-block. A contradicted
-        # prediction (actively disproven) stays High above.
-        emit_finding("Medium", "deterministic:ledger-dropped", "",
-                     "predicted check never executed (silently dropped): %s" % stmt)
-
-# Gate control line. An inconclusive prediction, OR a tamper, forces
-# at-least-CONCERNS via an inconclusive gate. Contradicted/dropped already emit
-# findings above (which drive BLOCKED/CONCERNS through the finding severity).
-n_c = res.get("contradicted", 0)
-n_d = res.get("dropped", 0)
-n_i = res.get("inconclusive", 0)
-n_m = res.get("met", 0)
-tamper = res.get("ledger_hash_ok") is False
-
-if tamper:
-    gate_status = "fail"
-    summary = "ledger tampered (hash mismatch); %d met / %d contradicted / %d dropped / %d inconclusive" % (n_m, n_c, n_d, n_i)
-elif n_c or n_d:
-    gate_status = "fail"
-    summary = "%d met / %d contradicted / %d dropped / %d inconclusive" % (n_m, n_c, n_d, n_i)
-elif n_i:
-    # Unevaluable prediction -> inconclusive -> CONCERNS (never VERIFIED).
-    gate_status = "inconclusive"
-    summary = "%d met / %d inconclusive (unevaluable predictions)" % (n_m, n_i)
-else:
-    gate_status = "pass"
-    summary = "all %d predicted outcomes met" % n_m
-
-print("GATE:%s:%s" % (gate_status, summary))
-print("SHA:%s" % (res.get("ledger_sha256") or ""))
-print("HASHOK:%s" % ("true" if res.get("ledger_hash_ok") else "false"))
-PYEOF
-    )"
-
-    if [ -z "$compare_out" ]; then
-        _verify_add_gate "expectation_ledger" "inconclusive" "loki-ledger" "ledger present but comparison could not run" "true"
-        return 0
-    fi
-
-    # Parse the module output: finding TSV lines, then GATE:/SHA:/HASHOK: controls.
-    local gate_status="inconclusive"
-    local gate_summary="ledger comparison produced no gate verdict"
-    local line
-    while IFS= read -r line; do
-        case "$line" in
-            GATE:*)
-                # GATE:<status>:<summary>
-                local rest="${line#GATE:}"
-                gate_status="${rest%%:*}"
-                gate_summary="${rest#*:}"
-                ;;
-            SHA:*)
-                _VERIFY_EXPECT_LEDGER_SHA="${line#SHA:}"
-                ;;
-            HASHOK:*)
-                _VERIFY_EXPECT_LEDGER_HASH_OK="${line#HASHOK:}"
-                ;;
-            *)
-                # A finding TSV line (severity has no leading control prefix).
-                [ -n "$line" ] && printf '%s\n' "$line" >>"$_VERIFY_FINDINGS_FILE"
-                ;;
-        esac
-    done <<<"$compare_out"
-
-    _verify_add_gate "expectation_ledger" "$gate_status" "loki-ledger" "$gate_summary" "true"
-    return 0
-}
-
-# ---------------------------------------------------------------------------
 # Hosted-engine enrichment (--hosted opt-in).
 #
 # Folds the embedded Autonomi Verify engine's verdict fields into the
@@ -2952,7 +2741,7 @@ PYEOF
 # stays authoritative. The embedded engine is a dependency-free bundle built
 # from the private Autonomi Verify repo, shipped under a commercial license at
 # vendor/autonomi-verify/embed.js, and run via bun -- the SAME bun-gated,
-# optional, fallback-to-current-behavior pattern run.sh uses for loki-ts.
+# optional, fallback-to-current-behavior pattern bin/loki uses for loki-ts.
 #
 # Fail-open is total. Every one of these degrades to "leave evidence.json
 # untouched, change nothing": bun absent, bundle absent, engine nonzero exit,
@@ -3205,70 +2994,10 @@ PYEOF
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-# A-134: when this tree holds a legacy Evidence Receipt, report its integrity digest
-# (proof-verify.py's own canonical re-hash, no second canonicalizer). Silent otherwise.
+# This verifier checks the diff in front of it, not a run's receipt; the banner says so and names the command that does.
 _verify_receipt_digest() {
-    local rid pj lib rc=0
-    rid="$(cat .loki/state/last-proof-id.txt 2>/dev/null || true)"
-    # a missing or unusable run-id pointer must not silently skip the receipt check.
-    # Proofs on disk with no pointer to one is NOT VERIFIED; a tree that never recorded a
-    # proof (nothing to verify) says so aloud and does not claim a receipt check.
-    if [ -z "$rid" ]; then
-        if compgen -G ".loki/proofs/*/proof.json" >/dev/null 2>&1; then
-            echo "receipt: NOT VERIFIED (no last-proof-id.txt pointer, but proofs exist under .loki/proofs; the receipt was not checked)"
-            return 1
-        fi
-        echo "receipt: NONE (no proof was recorded in this tree; no receipt was checked)"
-        return 0
-    fi
-    case "$rid" in *[!A-Za-z0-9._-]*)
-        echo "receipt: NOT VERIFIED (last-proof-id.txt holds an unusable id; the receipt was not checked)"
-        return 1 ;;
-    esac
-    pj=".loki/proofs/$rid/proof.json"
-    if [ ! -f "$pj" ]; then
-        echo "receipt: NOT VERIFIED (last-proof-id.txt names ${rid} but .loki/proofs/${rid}/proof.json is missing; the receipt was not checked)"
-        return 1
-    fi
-    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib"
-    python3 -E -c "import sys; sys.path[:] = [p for p in sys.path if p not in ('', '.')]
-import importlib.util, json
-sys.path.insert(0, sys.argv[1])
-sp = importlib.util.spec_from_file_location('pv', sys.argv[1] + '/proof-verify.py')
-m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-p = json.load(open(sys.argv[2]))
-ok = m.verify_integrity(p)['hash_ok']
-h = (p.get('verification') or {}).get('hash') or ''
-print('receipt_sha256: ' + h if ok else 'receipt: TAMPERED (integrity hash does not match proof.json)' if h else 'receipt: NOT CHECKABLE (no hash recorded)')
-sys.exit(0 if ok else 3)" "$lib" "$pj" 2>/dev/null || rc=$?
-    [ "$rc" -ne 3 ] || return 1
-    # Provenance: the deploy gate's own verdict (Ed25519 attestation against the local
-    # key plus LOKI_RECEIPT_RETIRED_PUBKEYS; unknown kid or no key is UNCHECKED, which fails per D76).
-    # Defined in autonomy/loki, so it is absent when verify.sh runs standalone.
-    declare -f _deploy_receipt_verdict >/dev/null 2>&1 || { echo "attestation: UNCHECKED (run via loki verify)"; return 1; }
-    local att
-    att="$(_deploy_receipt_verdict "$pj")"
-    # UNSIGNED is never a pass; --allow-unsigned / LOKI_VERIFY_ALLOW_UNSIGNED=1 accepts it, said aloud.
-    if [ "$att" = "UNSIGNED" ]; then
-        if [ "${VERIFY_ALLOW_UNSIGNED:-0}" = "1" ] || [ "${LOKI_VERIFY_ALLOW_UNSIGNED:-}" = "1" ]; then
-            printf 'attestation: UNSIGNED (accepted by --allow-unsigned; integrity not attested)\n'
-            return 0
-        fi
-        printf 'attestation: UNSIGNED, integrity not attested; refusing (pass --allow-unsigned to accept)\n'
-        return 1
-    fi
-    printf 'attestation: %s\n' "$att"
-    # UNCHECKED (a well-formed token whose kid no local key matches, or a check that
-    # could not run) is not a pass: anyone can mint a foreign-kid token. rc 2, VERDICT not VERIFIED.
-    if [ "$att" = "UNCHECKED" ]; then
-        echo "  Not verified: no local key matches this attestation, so who signed it is unproven."
-        echo "  Cross-machine path: loki verify --pubkey FILE <run-id> checks a Loki 10 run receipt"
-        echo "  (.loki/runs/<run-id>/receipt.json) against the signer's public key (JWK or PEM)."
-        echo "  It does not read a legacy .loki/proofs proof.json; for that, add the signer's public"
-        echo "  key to LOKI_RECEIPT_RETIRED_PUBKEYS on this machine."
-        return 1
-    fi
-    [ "$att" != "TAMPERED" ]
+    echo "receipt: not checked by this verifier (a run's receipt is checked by: loki verify <run id>)"
+    return 0
 }
 
 verify_main() {
@@ -3464,11 +3193,6 @@ verify_main() {
     # spec machinery is unavailable -- verify must never fail to complete
     # because the optional spec module is missing.
     verify_spec_drift_gate "$tree"
-
-    # Annotate-before-act ledger: diff pre-committed expected outcomes against
-    # observed results. Total no-op (no gate row, no finding, byte-identical
-    # evidence) when no ledger exists -- the common case today.
-    verify_expectation_ledger_gate "$tree"
 
     verify_compute_verdict "$block_on"
 

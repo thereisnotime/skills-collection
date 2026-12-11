@@ -1,6 +1,6 @@
 # Enterprise Features
 
-> Legacy engine note: this page documents the legacy engine (`loki start`, `LOKI_ENGINE=legacy`), which still ships in 11.216.1 and is being removed. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
+> Removed engine: this page documents the legacy engine (`autonomy/run.sh`), which was removed after 11.231.0. It is kept as history only; nothing here runs now. For the current Loki 10 commands (`loki "<task>"`, `loki owner/repo#N`, `loki backlog`, `loki verify`) see [[Home]] and [docs/v10/GUIDE.md](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE.md).
 
 Comprehensive guide to Loki Mode's enterprise capabilities.
 
@@ -47,43 +47,17 @@ dashboard server, which was removed (#677); nothing reads them now.
 
 ## Audit Logging
 
-Compliance-ready audit trails for all operations.
+Loki keeps three records: each run's event log
+(`.loki/runs/<run id>/events.jsonl`), its signed receipt
+(`.loki/runs/<run id>/receipt.json`, checked with `loki verify <run id>`), and,
+on a Control Plane, the Hub's `actions` table. How to read and export each one,
+and the gaps (no syslog or SIEM export, no retention setting for Hub actions),
+are in [Audit Logging](Audit-Logging) and
+[docs/audit-logging.md](https://github.com/asklokesh/loki-mode/blob/main/docs/audit-logging.md).
 
-### Configuration
-
-Audit logging is **enabled by default** since v5.37.0. To disable:
-
-```bash
-export LOKI_AUDIT_DISABLED=true
-```
-
-### View Audit Logs
-
-```bash
-# Summary
-loki enterprise audit summary
-
-# Recent entries
-loki enterprise audit tail
-```
-
-### Audit Log Format
-
-Logs are stored in JSONL format at `~/.loki/dashboard/audit/`:
-
-```json
-{
-  "timestamp": "2026-02-02T12:00:00Z",
-  "action": "session.start",
-  "user": "token:ci-bot",
-  "resource": "session:sess-123",
-  "details": {
-    "prd": "my-app.md",
-    "provider": "claude"
-  },
-  "ip": "192.168.1.100"
-}
-```
+Removed: the dashboard audit log under `~/.loki/dashboard/audit/`,
+`loki enterprise audit`, and `LOKI_AUDIT_DISABLED` / `LOKI_ENTERPRISE_AUDIT`.
+Nothing has written that log since the Python dashboard server was removed.
 
 ### Tracked Actions
 
@@ -107,6 +81,10 @@ detail; never a token or its hash). The actor is `local` for the owner, `user:<i
 | `ask.start`, `ask.cancel` | an Ask question is started or cancelled |
 | `service.restart`, `service.stop` | the Control Plane is restarted or stopped from the dashboard |
 | `tenancy.org.create`, `tenancy.org.repos`, `tenancy.team.create`, `tenancy.team.add`, `tenancy.user.create`, `tenancy.member.add`, `tenancy.member.remove`, `tenancy.token.create`, `tenancy.token.revoke` | a tenancy command changed (or was refused to change) the store |
+| `run.steer`, `run.decision`, `run.publish`, `run.ready`, `run.start_issue`, `run.start_issues`, `contract.preview`, `contract.start` | other run actions taken through the Hub |
+| `runner.key`, `runner.forget`, `runner.seen`, `runner.changed` | a runner's key is trusted or forgotten, or a runner is seen or changes |
+| `accuracy.override` | an owner corrects an accuracy figure |
+| kinds starting `queue.` | queue changes (enqueue, cancel, lease state changes, halt and open-item caps); deleted after `LOKI_QUEUE_RETENTION_DAYS` (default 30) |
 
 Run removal (`run.remove`), `loki control prune` and the start-up fixture cleanup are recorded in a separate `audit` table, which
 `GET /v1/audit` does not return.
@@ -123,40 +101,14 @@ curl -H "Authorization: Bearer $LOKI_CONTROL_TOKEN" \
      "http://127.0.0.1:47821/v1/audit/summary"
 ```
 
-### Log Rotation
-
-Logs are automatically rotated:
-- Daily rotation
-- 30-day retention (configurable)
-- Compressed archives
-
 ---
 
-## TLS/HTTPS (v5.37.0)
+## TLS/HTTPS
 
-Encrypt dashboard API and WebSocket connections.
-
-### Enable TLS
-
-```bash
-export LOKI_TLS_CERT=/path/to/cert.pem
-export LOKI_TLS_KEY=/path/to/key.pem
-loki dashboard start
-```
-
-Or via CLI flags:
-```bash
-loki dashboard start --tls-cert /path/to/cert.pem --tls-key /path/to/key.pem
-```
-
-### Self-Signed Certificate (Development)
-
-```bash
-openssl req -x509 -newkey rsa:4096 -keyout key.pem -out cert.pem -days 365 -nodes \
-  -subj "/CN=localhost"
-export LOKI_TLS_CERT=cert.pem
-export LOKI_TLS_KEY=key.pem
-```
+The Control Plane serves plain HTTP on 127.0.0.1:47821. `loki dashboard start
+--tls-cert ... --tls-key ...` is refused (exit 2): the TLS settings
+(`LOKI_TLS_CERT`, `LOKI_TLS_KEY`) belonged to the removed classic server.
+Terminate TLS at a reverse proxy or Ingress in front of the Control Plane.
 
 ---
 
@@ -165,43 +117,6 @@ export LOKI_TLS_KEY=key.pem
 Not implemented. The OIDC login of the classic dashboard server was removed with that server (#677). `LOKI_OIDC_ISSUER` and
 `LOKI_OIDC_CLIENT_ID` no longer enable a login; on a Control Plane with no `LOKI_CONTROL_TOKEN` they only make the legacy `/api/*` routes
 refuse every request. Use `LOKI_CONTROL_TOKEN` and, for several people or services, scoped tokens (above).
-
----
-
-## Branch Protection (v5.38.0)
-
-Auto-create feature branches for agent sessions to prevent direct commits to main.
-
-### Enable Branch Protection
-
-```bash
-export LOKI_BRANCH_PROTECTION=true
-```
-
-When enabled:
-1. Agent sessions create a feature branch: `loki/session-<timestamp>-<pid>`
-2. All agent work happens on the feature branch
-3. On session end, a PR is created via `gh pr create` (if GitHub CLI is available)
-4. Manual review and merge to main
-
-### Agent Action Audit Trail
-
-All agent actions are logged to `.loki/logs/agent-audit.jsonl`:
-
-```json
-{
-  "timestamp": "2026-02-12T18:30:00Z",
-  "action": "git_commit",
-  "agent": "development",
-  "details": {"message": "Add authentication module", "files_changed": 3}
-}
-```
-
-View with CLI:
-```bash
-loki audit log
-loki audit count
-```
 
 ---
 
@@ -219,15 +134,10 @@ curl -H "Authorization: Bearer $LOKI_CONTROL_TOKEN" http://127.0.0.1:47821/v1/me
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `loki_session_status` | gauge | 0=stopped, 1=running, 2=paused |
-| `loki_iteration_current` | gauge | Current iteration number |
-| `loki_iteration_max` | gauge | Max configured iterations |
-| `loki_tasks_total{status}` | gauge | Tasks by status |
-| `loki_agents_active` | gauge | Active agent count |
-| `loki_agents_total` | gauge | Total agents registered |
-| `loki_cost_usd` | gauge | Estimated cost in USD |
-| `loki_events_total` | counter | Total events recorded |
-| `loki_uptime_seconds` | gauge | Session uptime |
+| `loki_run_active` | gauge | 1 while the newest run is running, else 0 |
+| `loki_runs_total` | gauge | Runs with a sealed receipt |
+| `loki_runs_by_verdict{verdict}` | gauge | Sealed receipts by verdict |
+| `loki_cost_usd` | gauge | Estimated total cost in USD |
 
 ### Prometheus Configuration
 
@@ -248,13 +158,13 @@ scrape_configs:
 Import metrics into Grafana for visualization:
 1. Add Prometheus as a data source
 2. Create a new dashboard
-3. Add panels for key metrics (session status, cost, tasks)
+3. Add panels for key metrics (active run, runs by verdict, cost)
 
 ### CLI
 
 ```bash
-loki metrics
-loki metrics | grep loki_cost_usd
+loki metrics prometheus
+loki metrics prometheus | grep loki_cost_usd
 ```
 
 ---
@@ -306,34 +216,11 @@ loki sandbox build
 | **Read-only Filesystem** | Immutable base system |
 | **Non-root User** | Runs as `appuser` |
 
-### Dockerfile
+### Images
 
-> This example builds the removed classic server (port 57374). The shipped images are `docker/Dockerfile` and `docker/Dockerfile.sandbox`; they expose the Control Plane on 47821, token required when published (see `docs/DOCKER.md`).
-
-```dockerfile
-FROM python:3.11-slim
-
-# Create non-root user
-RUN useradd -m -s /bin/bash appuser
-
-# Install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-
-# Copy application
-COPY --chown=appuser:appuser . /app
-WORKDIR /app
-
-# Switch to non-root user
-USER appuser
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s \
-  CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:57374/health')"
-
-EXPOSE 57374
-CMD ["python", "-m", "dashboard.server"]
-```
+The shipped images are `docker/Dockerfile` and `docker/Dockerfile.sandbox`;
+they expose the Control Plane on 47821, token required when published (see
+`docs/DOCKER.md`).
 
 ---
 
@@ -366,8 +253,8 @@ loki projects sync
 
 ### Cross-Project Tasks
 
-Not served by the Control Plane: the classic server's `/api/registry/tasks` route is retired (it answers 410). `GET /v1/tasks` lists the
-tasks of one project: the one the Control Plane serves (the directory it was started in, or the focused project).
+Not served by the Control Plane: the classic server's `/api/registry/tasks` route is retired (it answers 410). `GET /v1/tasks` answers 410 too:
+it listed the legacy loop's task files. Queued work is `GET /v1/queue/items`; runs are `GET /v1/runs`.
 
 ### Shared Learnings
 
@@ -383,46 +270,16 @@ loki memory search "authentication"
 
 ---
 
-## Staged Autonomy
+## Approval before a run acts
 
-Approval gates for sensitive operations.
+There are no autonomy modes: `LOKI_AUTONOMY_MODE` (perpetual, checkpoint,
+supervised), `LOKI_STAGED_AUTONOMY` and per-operation approval belonged to the
+removed legacy loop and are read by nothing. What exists today:
 
-### Enable Staged Autonomy
-
-```bash
-export LOKI_STAGED_AUTONOMY=true
-```
-
-### Autonomy Modes
-
-| Mode | Description |
-|------|-------------|
-| `perpetual` | Full autonomy (default) |
-| `checkpoint` | Approval at phase boundaries |
-| `supervised` | Approval for each operation |
-
-```bash
-export LOKI_AUTONOMY_MODE=checkpoint
-```
-
-### Manual Approval
-
-When staged autonomy is enabled:
-
-1. Loki pauses before execution
-2. Review proposed changes
-3. Approve or reject
-
-```bash
-# Check pending approvals
-loki status
-
-# Approve and continue
-loki resume
-
-# Reject and stop
-loki stop
-```
+- `LOKI_CONFIRM=1` asks you, on a terminal, to confirm the plan's intent card
+  before the run builds (docs/spec-first-intent.md).
+- A pull request Loki opens is reviewed and merged by people, unless you turn
+  on earned merge (`LOKI_EARNED_MERGE=1`, docs/environment-variables.md).
 
 ---
 
@@ -440,7 +297,7 @@ export LOKI_ALLOWED_PATHS="/app/src,/app/tests"
 `autonomy/sandbox.sh:1222` refuses to bind-mount a workspace outside the
 allowlist, and `:1315` refuses a custom `--mount` whose host path is outside
 it. It does **not** restrict writes the AI provider agent makes inside the
-workspace, because `autonomy/run.sh` never observes those commands. Requires
+workspace. Requires
 `LOKI_SANDBOX_MODE=true` (default `false`); with sandbox mode off this
 variable enforces nothing.
 
@@ -472,79 +329,11 @@ defaults to `bridge`.
 
 ## Enterprise Deployment
 
-> The examples below describe the removed classic server on port 57374, and nothing listens there now. Deploy the Control Plane with `deploy/docker-compose` (port 47821, `LOKI_CONTROL_TOKEN` required) or the `deploy/helm/autonomi` chart (service port 47821, token from a Secret).
-
-### Docker Compose
-
-```yaml
-version: '3.8'
-services:
-  loki-mode:
-    image: asklokesh/loki-mode:latest
-    ports:
-      - "57374:57374"
-      - "57374:57374"
-    environment:
-      - LOKI_ENTERPRISE_AUTH=true
-      - LOKI_ENTERPRISE_AUDIT=true
-      - LOKI_DASHBOARD_HOST=0.0.0.0
-      - LOKI_TLS_CERT=/certs/cert.pem
-      - LOKI_TLS_KEY=/certs/key.pem
-      - LOKI_BRANCH_PROTECTION=true
-    volumes:
-      - loki-data:/home/appuser/.loki
-      - ./projects:/projects:ro
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:57374/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-
-volumes:
-  loki-data:
-```
-
-### Kubernetes
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: loki-mode
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: loki-mode
-  template:
-    metadata:
-      labels:
-        app: loki-mode
-    spec:
-      containers:
-      - name: loki-mode
-        image: asklokesh/loki-mode:latest
-        ports:
-        - containerPort: 57374
-        - containerPort: 57374
-        env:
-        - name: LOKI_ENTERPRISE_AUTH
-          value: "true"
-        - name: LOKI_ENTERPRISE_AUDIT
-          value: "true"
-        livenessProbe:
-          httpGet:
-            path: /health/live
-            port: 57374
-          initialDelaySeconds: 10
-          periodSeconds: 30
-        readinessProbe:
-          httpGet:
-            path: /health/ready
-            port: 57374
-          initialDelaySeconds: 5
-          periodSeconds: 10
-```
+Deploy the Control Plane with `deploy/docker-compose` (port 47821,
+`LOKI_CONTROL_TOKEN` required) or the `deploy/helm/autonomi` chart (service
+port 47821, token from a Secret); see `deploy/helm/README.md` and
+`docs/DEPLOYMENT.md`. The readiness and liveness endpoints are `/ready` and
+`/health`.
 
 ---
 
@@ -553,7 +342,7 @@ spec:
 ### Security Checklist
 
 - [ ] Set `LOKI_CONTROL_TOKEN` for API access (and `LOKI_TENANCY=1` with scoped tokens for several people or services)
-- [ ] Enable `LOKI_ENTERPRISE_AUDIT` for compliance
+- [ ] Keep `.loki/runs/` (event logs and receipts) and check runs with `loki verify`
 - [ ] Use `LOKI_SANDBOX_MODE` for untrusted code
 - [ ] Enable `LOKI_SANDBOX_MODE` first: SANDBOX-SCOPED, so `LOKI_ALLOWED_PATHS`
       and `LOKI_BLOCKED_COMMANDS` enforce nothing without it
@@ -562,13 +351,10 @@ spec:
 - [ ] Configure `LOKI_BLOCKED_COMMANDS` for `loki sandbox run` argv (does NOT
       filter agent-issued commands)
 - [ ] Set `LOKI_SANDBOX_NETWORK=none` if the run needs no network (default `bridge`)
-- [ ] Use `LOKI_STAGED_AUTONOMY` for sensitive ops
 - [ ] Rotate tokens regularly
-- [ ] Review audit logs periodically
-- [ ] Enable `LOKI_TLS_CERT` and `LOKI_TLS_KEY` for HTTPS
-- [ ] Enable `LOKI_BRANCH_PROTECTION` for feature branch workflow
-- [ ] Set up `/metrics` endpoint monitoring
-- [ ] Configure syslog forwarding for SIEM integration
+- [ ] Review Hub actions (`GET /v1/audit`) periodically
+- [ ] Terminate TLS at a proxy or Ingress in front of the Control Plane
+- [ ] Scrape `/v1/metrics` (docs/metrics.md)
 
 ### Token Management
 
@@ -580,7 +366,6 @@ spec:
 
 ### Audit Compliance
 
-- Enable audit logging before production use
-- Configure log retention per compliance requirements
-- Set up log forwarding to SIEM
-- Regular audit log review
+- Keep each run's `.loki/runs/<run id>/` directory, or a `loki receipt bundle` of it, for as long as your policy requires
+- Ship `.loki/runs/*/events.jsonl` with your own log shipper, and page `GET /v1/audit` for Hub actions; Loki has no SIEM forwarding (see docs/siem-integration.md)
+- Review Hub actions regularly

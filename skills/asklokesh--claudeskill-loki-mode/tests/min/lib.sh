@@ -12,8 +12,9 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
     LOKI_LEGACY_BASH LOKI_TS_ENTRY BUN_FROM_SOURCE
 export PYTHONDONTWRITEBYTECODE=1
 export LOKI_TELEMETRY_DISABLED=true DO_NOT_TRACK=1 LOKI_NO_UPDATE_CHECK=1 CI=true \
-    LOKI_NO_BROWSER=1 LOKI_DASHBOARD=false LOKI_CONTROL=0 LOKI_DELEGATE_PR=0 \
-    LOKI_JUDGE=off # JUDGE (features/opus_consult.ts): no model judgment call in a hermetic test; the judge legs pass LOKI_JUDGE=on with a stubbed call
+    LOKI_NO_BROWSER=1 LOKI_DASHBOARD=false LOKI_CONTROL=0 LOKI_DELEGATE_PR=0
+# The suites run on the user defaults (#819): the work road for a text task and the judges on. The e2e stub writes a proof script and answers each judge
+# question with no usable answer, so the rule decides (tests/min/fixtures/e2e/bin/claude); a leg that tests the plain road sets LOKI_E10_ONE_ROAD=0 itself.
 # A test that runs inside a container (some CI does) must not bind the dashboard for publishing; legs that test that set it themselves.
 export LOKI_IN_CONTAINER=0
 
@@ -34,6 +35,30 @@ mkdir -p "$T/home"
 # skip their legs (run-safety's 18 real-vitest legs, twice on 2026-11-19). Only the download cache is shared; no npm config or credentials are.
 export npm_config_cache="${npm_config_cache:-${HOME:+$HOME/.npm}}"
 export HOME="$T/home"
+# No real model, ever (#819, the judges are on): no caller key or token reaches a suite, and Claude Code's config dir is the throwaway one. With
+# CLAUDE_CONFIG_DIR set, Claude Code (the real CLI on PATH and the SDK's bundled binary, which a tool-less judge call off the CLI invoker runs) names its
+# macOS keychain item with a hash of that dir, so it never finds the person's login (cli-entrypoints.sh SIGN-IN GUARD). false-verified.sh's opt-in real
+# mode (FV_REAL_CLAUDE, a person runs it) keeps the caller's sign-in.
+if [ -z "${FV_REAL_CLAUDE:-}" ]; then
+    unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_OAUTH_TOKEN
+    export CLAUDE_CONFIG_DIR="$HOME/.claude"
+fi
+
+# stub_stack_road VAR=value...: the e2e stub's arguments for one run; prints LOKI_E10_ONE_ROAD=0 when they put the stub in stack mode on a change it
+# writes no proof script for (fixtures/e2e/bin/claude _stub_proof proves only a function the change adds to calc.ts or calc.py), else nothing. Stack leg:
+# tests the stack's checks, the stub writes no proof for this language. Use it unquoted after `env` and before the leg's own arguments, so a leg that
+# passes LOKI_E10_ONE_ROAD itself still wins.
+stub_stack_road() {
+    local a mode="" tgt="" snip="" repl="" n
+    for a in "$@"; do case "$a" in E2E_STUB_MODE=*) mode="${a#*=}" ;; E2E_STUB_TARGET=*) tgt="${a#*=}" ;; E2E_STUB_SNIPPET=*) snip="${a#*=}" ;; E2E_STUB_REPLACE=*) repl="${a#*=}" ;; esac; done
+    [ "$mode" = stack ] || return 0
+    case "$tgt" in calc.ts | calc.py)
+        for n in $(printf '%s\n' "$snip" | sed -n -e 's/^export function \([A-Za-z0-9_]*\)(.*/\1/p' -e 's/^def \([A-Za-z0-9_]*\)(.*/\1/p'); do
+            case "$repl" in *"function $n("* | *"def $n("*) ;; *) return 0 ;; esac # a function the change adds: the stub proves it
+        done ;;
+    esac
+    printf '%s\n' LOKI_E10_ONE_ROAD=0
+}
 
 ok()  { printf '  PASS: %s\n' "$1"; _min_pass=$((_min_pass + 1)); }
 bad() { printf '  FAIL: %s\n' "$1"; _min_fail=$((_min_fail + 1)); }

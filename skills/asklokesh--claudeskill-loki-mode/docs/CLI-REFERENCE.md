@@ -1,6 +1,6 @@
 # CLI reference
 
-Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v11.216.1. Do not edit by hand.
+Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v11.244.0. Do not edit by hand.
 Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the full inventory.
 
 | Command | Description |
@@ -16,7 +16,7 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki receipt open` | Open a receipt |
 | `loki receipt share` | Share a receipt |
 | `loki receipt badge` | Print the Verified by Loki badge |
-| `loki receipt md` | Print badge markdown for a README |
+| `loki receipt md` | Print a Markdown summary of a receipt |
 | `loki receipt bundle` | Write a self-verifying receipt bundle |
 | `loki stop` | Stop execution immediately, or at the next stage boundary with --graceful |
 | `loki undo` | Plan or apply an undo of a run |
@@ -35,5 +35,7 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki control serve` | Run the control plane and UI |
 | `loki control backfill` | Ship DIR/.loki/runs to the control plane |
 | `loki control prune` | Delete matching runs |
-| `loki control stop` | Stop the running control plane |
+| `loki control stop` | Stop the running control plane; with --all, the kill switch (same as loki stop --all): mark every open program stopped and stop every live Loki 10 run |
 | `loki control status` | Show control plane reachability |
+| `loki control runners` | Experimental: the receipt keys Hub runners reported (keys), and the owner's trust or revocation of one (trust, revoke <runner-id> <kid>); a loki start --program --hub part counts only under a trusted key |
+| `loki control unattended` | Opt-in login helper that continues open programs after a reboot or logout |

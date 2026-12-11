@@ -110,9 +110,6 @@ security:
   # Require approval before autonomous execution
   staged_autonomy: false
 
-  # Enable audit logging
-  audit_log: false
-
   # Maximum concurrent agents
   max_parallel_agents: 10
 
@@ -123,8 +120,12 @@ security:
   # (empty = all). Does not restrict agent writes inside the workspace.
   allowed_paths: ""
 
-  # Comma-separated blocked commands
-  blocked_commands: "rm -rf /,dd if=,mkfs,:(){ :|:& };:"
+  # Comma-separated command substrings `loki sandbox run` refuses. Unset, the
+  # sandbox blocks: rm -rf /, dd if=, mkfs and the bash fork bomb. A value may
+  # not contain $ ` | ; & < > ( ) { } [ ] or a backslash (config values are
+  # exported to the environment), so a pattern like the fork bomb can only come
+  # from that built-in default.
+  # blocked_commands: "rm -rf /,dd if=,mkfs"
 
   # Enable prompt injection via HUMAN_INPUT.md
   prompt_injection: false
@@ -136,8 +137,6 @@ enterprise:
   # Enable token-based authentication
   auth: false
 
-  # Enable enterprise audit logging
-  audit: false
 
 #-------------------------------------------------------------------------------
 # SDLC Phases (all enabled by default)
@@ -156,56 +155,11 @@ phases:
   uat: true
 
 #-------------------------------------------------------------------------------
-# Completion & Loop Control
-#-------------------------------------------------------------------------------
-completion:
-  # Explicit stop condition text
-  promise: ""
-
-  # Maximum loop iterations
-  max_iterations: 1000
-
-  # Ignore ALL completion signals
-  perpetual_mode: false
-
-  # Completion Council settings (v5.25.0)
-  council:
-    # Enable the 3-member completion council
-    enabled: true
-
-    # Number of council members
-    size: 3
-
-    # Votes needed for completion decision
-    threshold: 2
-
-    # Check every N iterations
-    check_interval: 5
-
-    # Minimum iterations before council activates
-    min_iterations: 3
-
-    # Max iterations with no git changes before force-stop
-    stagnation_limit: 5
-
-#-------------------------------------------------------------------------------
 # Model Selection & Routing
 #-------------------------------------------------------------------------------
 model:
   # Enable Haiku for fast tier
   allow_haiku: false
-
-  # Prompt repetition for Haiku
-  prompt_repetition: true
-
-  # Confidence-based model routing
-  confidence_routing: true
-
-  # Autonomy level: perpetual, checkpoint, supervised
-  autonomy_mode: perpetual
-
-  # Context compaction interval
-  compaction_interval: 25
 
 #-------------------------------------------------------------------------------
 # Parallel Workflows
@@ -336,16 +290,12 @@ notifications:
 # .loki/config.yaml
 security:
   staged_autonomy: true
-  audit_log: true
   sandbox_mode: true
   allowed_paths: "/app/src,/app/tests"
 
 enterprise:
   auth: true
   audit: true
-
-model:
-  autonomy_mode: checkpoint
 
 notifications:
   enabled: true
@@ -364,9 +314,6 @@ dashboard:
 
 complexity:
   tier: simple
-
-completion:
-  max_iterations: 100
 
 notifications:
   enabled: false
@@ -399,14 +346,10 @@ decision. Claude-provider-only; on opencode the run is unaffected.
 ```bash
 export LOKI_CAVEMAN=0                 # opt out (default on)
 export LOKI_CAVEMAN_LEVEL=full        # lite | full (default) | ultra | wenyan*
-export LOKI_CAVEMAN_VERSION=1.9.0     # pinned version (vendor-less; upgrade by bumping)
-export LOKI_CAVEMAN_AUTO_BOOTSTRAP=0  # disable the on-demand pinned install
 ```
 
 Savings are output-token-only and bounded; Loki discloses the savings class and
-never quotes a dollar figure. When `LOKI_LEGACY_COMPLETION_MATCH=true`, main-loop
-activation is auto-disabled so compression cannot mangle the prose
-completion-promise grep.
+never quotes a dollar figure.
 
 ---
 

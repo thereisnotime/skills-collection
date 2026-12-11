@@ -19,7 +19,6 @@ gates. It runs on Claude Code (CLI or Anthropic Agent SDK) and opencode (any mod
 | `dashboard/` | Python (FastAPI) | Web dashboard API and control plane |
 | `packages/control-plane/` | TypeScript | Control Plane (browser UI and service) |
 | `mcp/` | Python | MCP server (tools, resources, prompts) |
-| `api/` | TypeScript (Deno) | REST API surface and services |
 | `events/` | Python + TS + Bash | Unified event bus |
 | `agents/` | Python + JSON | Agent type registry and hub install |
 | `skills/` | Markdown | On-demand skill modules (progressive disclosure) |
@@ -40,27 +39,15 @@ management.
 
 **Key files:**
 - `loki` - Main CLI (~23K lines, 100+ `cmd_` functions, dispatch in `main()`).
-- `run.sh` - Orchestration engine (~12K lines). Hosts the RARV iteration loop
-  (`run_autonomous()`), prompt construction (`build_prompt()`), state
-  persistence (`save_state()`), code review (`run_code_review()`), checkpoints,
-  and budget/rate-limit circuit breakers.
-- `completion-council.sh` - Completion detection via council voting
-  (`council_should_stop()`).
-- `council-v2.sh` - Reviewer council pipeline.
+- `route.sh` - The one route decision for `loki start`, `loki quick` and `loki "<task>"` (the Loki 10 engine; the previous bash loop, `run.sh`, was removed).
 - `app-runner.sh` - Manages the generated app's run/healthcheck lifecycle.
-- `checklist-verify.py`, `prd-checklist.sh`, `prd-analyzer.py` - PRD parsing
-  and checklist verification.
-- `context-tracker.py`, `notification-checker.py` - Context window tracking and
-  notification triggers.
-- `crash.sh`, `grill.sh`, `docker-run.sh`, `playwright-verify.sh` - Crash
-  capture, spec interrogation, containerized runs, and smoke testing.
+- `crash.sh`, `grill.sh`, `docker-run.sh` - Crash capture, spec interrogation
+  and containerized runs.
 - `hooks/` - Lifecycle hooks: `migration-hooks.sh` (healing safety gates),
-  `quality-gate.sh`, `session-init.sh`, `store-episode.sh`, `track-metrics.sh`,
-  `validate-bash.sh`.
-- `lib/` - Helper library: proof/evidence generation (`proof-generator.py`,
-  `proof-verify.py`, `proof-pr.sh`, `proof_redact.py`), crash redaction
-  (`crash_capture.py`, `crash_redact.py`), claude flags, MCP config, locks,
-  launch kit, project graph, PRD enrichment.
+  `quality-gate.sh`, `store-episode.sh`, `track-metrics.sh`, `validate-bash.sh`.
+- `lib/` - Helper library: proof verification (`proof-verify.py`, `proof-pr.sh`,
+  `proof_redact.py`), crash redaction (`crash_capture.py`, `crash_redact.py`),
+  claude flags, MCP config and launch kit.
 - `issue-parser.sh`, `issue-providers.sh` - GitHub issue import.
 - `CONSTITUTION.md` - Behavioral constitution for the autonomous agent.
 
@@ -98,7 +85,6 @@ provider abstraction, and metrics.
 - `src/council/` - Reviewer council and verdict logic.
 - `src/commands/` - Command implementations.
 - `src/metrics/` - Efficiency and reward metrics.
-- `src/project_graph.ts` - Project/codebase graph.
 - `src/util/` - Shared utilities.
 - `tests/` - Bun test suite; `stryker.config.json` for mutation testing.
 
@@ -131,7 +117,7 @@ across projects.
 - `embeddings.py`, `vector_index.py` - Optional embedding-based similarity.
 - `cross_project.py`, `knowledge_graph.py` - Cross-project
   recall, knowledge graph, and RAG prompt injection (v7.1.0+).
-- `app_graph.py`, `error_log.py`, `ingest.py`, `namespace.py`, `replay.py`,
+- `error_log.py`, `ingest.py`, `namespace.py`, `replay.py`,
   `unified_access.py` - Supporting modules.
 - `layers/` - Progressive disclosure (index, timeline, full detail).
 - `managed_memory/` - Managed memory client, gated on
@@ -170,7 +156,7 @@ one-line migration message (`loki_removed_provider_message` in `loader.sh`).
 
 **Public interface:**
 - `--provider <name>` flag, `LOKI_PROVIDER` env var.
-- Sourceable shell functions consumed by `autonomy/run.sh`.
+- Sourceable shell functions.
 
 **Dependencies:**
 - Consumed by `autonomy/` and `loki-ts/src/runner/providers.ts`.
@@ -223,7 +209,7 @@ search) to MCP clients.
 **Purpose:** Make Loki's memory, tools, and search available over MCP.
 
 **Key files:**
-- `server.py` - MCP server (48 tools: 32 in-file + magic + gated managed + 8 cp; plus
+- `server.py` - MCP server (43 tools: 27 in-file + 7 magic + 1 gated managed + 8 cp; plus
   3 resources, 2 prompts).
 - `magic_tools.py` - Magic Modules tools.
 - `cp_tools.py` - Read-only Control Plane data tools (`cp_*`, GET only; the CP URL
@@ -242,33 +228,6 @@ search) to MCP clients.
 - `memory/` for memory tools.
 - ChromaDB for code search.
 - On-PATH language servers for the LSP proxy.
-
----
-
-## api/
-
-The REST API surface (Deno/TypeScript): routes, middleware, and services that
-bridge to the CLI and event bus.
-
-**Purpose:** Programmatic HTTP access to runs, memory, learning, and events.
-
-**Key files:**
-- `server.ts`, `mod.ts`, `client.ts` - Server, module entry, client.
-- `routes/` - `events.ts`, `health.ts`, `learning.ts`, `memory.ts`,
-  `sessions.ts`, `tasks.ts`.
-- `middleware/` - `auth.ts`, `cors.ts`, `error.ts`, `timing.ts`.
-- `services/` - `cli-bridge.ts`, `event-bus.ts`, `learning-collector.ts`,
-  `state-notifications.ts`, `state-watcher.ts`.
-- `types/` - `api.ts`, `events.ts`, `memory.ts`.
-- `openapi.yaml` - API specification.
-
-**Public interface:**
-- HTTP routes documented in `openapi.yaml`.
-
-**Dependencies:**
-- `autonomy/` CLI via `cli-bridge.ts`.
-- `events/` via `event-bus.ts`.
-- `memory/` via the memory route.
 
 ---
 
@@ -321,7 +280,8 @@ On-demand skill modules following the progressive-disclosure architecture
 skill file.
 
 **Key files:**
-- `quality-gates.md` - The canonical 8-gate table and RARV-C flags.
+- `quality-gates.md` - What a Loki 10 run checks (verify, proof road,
+  cross-review, seal, deep verify) and what decides the label.
 - `model-selection.md`, `providers.md`, `healing.md`, `testing.md`,
   `production.md`, `troubleshooting.md`, `agents.md`, `artifacts.md`,
   `patterns-advanced.md`, `parallel-workflows.md`, `github-integration.md`,

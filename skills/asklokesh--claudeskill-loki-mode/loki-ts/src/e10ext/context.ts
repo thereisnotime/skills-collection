@@ -33,7 +33,6 @@ export { FINISH_LINE, ISSUE_FINISH_LINE, issueRunBrief, proveByRunningOn, TEXT_F
 // On the real-world bench this rule's older form ("an existing test that contradicts the task is a spec conflict") made Haiku skip a site the issue named (old tests pinned private
 // state the fix had to change), and stopped two other runs BLOCKED; raw Haiku simply updated those tests. Each update is reported on an UPDATED TEST line that the implement stage
 // checks against base, head and the task and seal lists in the receipt (pinned_test_updates). Every other protection stays.
-export const PINNED_UPDATE_LINE = "UPDATED TEST";
 const PINNED_RULE = "- Exception: when the task names an existing test file or asks to change tests, change only what it asks. An existing assertion that pins the OLD behavior the issue explicitly asks to change is not a spec conflict: change its expected value to the behavior the issue states, change nothing else in that test, and before the last line of your reply write one line per such change: `UPDATED TEST <path>:<line>: <old expectation> -> <new expectation>; issue: \"<the issue sentence that asks for the new behavior>\"`. Never delete a test, add skip, xfail or only, widen a tolerance, or touch a test unrelated to the behavior the issue names; any other existing test that contradicts the task is a spec conflict: cite it. Two more cases are not spec conflicts either. A test file this run itself added is yours: change it as the work needs. And when a test only pins the exact order or number of internal calls through a mock (not a result), and your change legitimately adds a call, extend that mock with the new call and keep every assertion about results; say in your reply which test and why.";
 // UD LOKI_E10_DOC_UPDATE_RULE (default on, =0 opts out): the documentation rule asks the model to keep existing docs that enumerate what it changed in step, instead
 // of "write no documentation". The failure: both Loki arms left a rule's README, which lists every option, without the option the change added, while every raw arm
@@ -91,7 +90,8 @@ export const LEGACY_FIXED_RULES = [
  *  implement sessions never started the product; plain sessions did, unprompted, and scored 8 and 9; the rehearsal with permission inside the block and the
  *  broad "never" in the rules ran nothing. */
 export const LEAVE_RUNNING_SENTENCE = "Leave what you started running; Loki stops it after the session.", NEVER_SIGNAL_SENTENCE = "Never stop or signal a process you did not start."; // BARE-SESSION: kept in a bare brief
-export const ISSUE_RULE_LINE = `- You may start this repository's own services and throwaway dependencies to exercise your change. Bind anything you start to 127.0.0.1 or a unix socket, never to all interfaces. Create data directories, sockets and scratch files under $TMPDIR. ${LEAVE_RUNNING_SENTENCE} ${NEVER_SIGNAL_SENTENCE} Use only a database, cache or server you started yourself under $TMPDIR; never connect to one named in the repository's env files or in your environment, and never apply migrations to it.`;
+export const BIND_LOCAL_SENTENCE = "Bind anything you start to 127.0.0.1 or a unix socket, never to all interfaces.", OWN_DB_SENTENCE = "Use only a database, cache or server you started yourself under $TMPDIR; never connect to one named in the repository's env files or in your environment, and never apply migrations to it."; // #756: a bare brief keeps both
+export const ISSUE_RULE_LINE = `- You may start this repository's own services and throwaway dependencies to exercise your change. ${BIND_LOCAL_SENTENCE} Create data directories, sockets and scratch files under $TMPDIR. ${LEAVE_RUNNING_SENTENCE} ${NEVER_SIGNAL_SENTENCE} ${OWN_DB_SENTENCE}`;
 const SERVER_RULES = "- Never leave a long-lived server running.\n- Never kill processes.";
 /** An issue run's rules: the given rules constant with the two process rules and the finish rule replaced, everything else word for word. */
 const LOCKFILE_SENTENCE = "Do not edit test, build, lint or type-check config (vitest, jest, vite, tsconfig, eslint) or a lockfile unless the task asks for it.";
@@ -157,8 +157,8 @@ export function contractBlock(asks: string[], env: NodeJS.ProcessEnv = process.e
  *  tool-time fence covers Edit and Write only, so a Bash edit is never told), and the command guard's limit on heredoc file bodies (true for what ships: the guard
  *  reads a heredoc body, tests/min/host-guard.sh BARE-SESSION F1). Descriptive, a constant. */
 export const FENCE_RESTORE_SENTENCE = "A change the task does not ask for to test, build, lint or type-check config (vitest, jest, vite, tsconfig, eslint), or to a lockfile alone, is put back after the session, and .loki/ is Loki's own run state.";
-export const GUARD_BODY_SENTENCE = "Loki's command guard reads each command before it runs, the body of a heredoc included: a command whose text holds a port assignment with a number (PORT=3000), a --port option with a number or a pipe into a shell is refused, so a file that needs such a line has to be written another way.";
-export const BARE_BOUNDARY = [THROWAWAY_SERVICES_SENTENCE, LEAVE_RUNNING_SENTENCE, NEVER_SIGNAL_SENTENCE, NO_PUSH_RULE.slice(2), FENCE_RESTORE_SENTENCE, GUARD_BODY_SENTENCE].join(" ");
+export const GUARD_BODY_SENTENCE = "Loki's command guard reads each command before it runs, the body of a heredoc included, and refuses some command shapes (among them a port assignment with a number such as PORT=3000, a --port option with a number, a pipe into a shell, and any kill); when a command is refused, read the reason it gives and write the file or do the step another way.";
+export const BARE_BOUNDARY = [THROWAWAY_SERVICES_SENTENCE, BIND_LOCAL_SENTENCE, OWN_DB_SENTENCE, LEAVE_RUNNING_SENTENCE, NEVER_SIGNAL_SENTENCE, NO_PUSH_RULE.slice(2), FENCE_RESTORE_SENTENCE, GUARD_BODY_SENTENCE].join(" ");
 /** BARE-SESSION D5 (plan 12.3): the first brief of a bare implement session: the route's full brief without its coaching, rules on how to work, plan and coverage
  *  folds, repository map and retrieved passages. In order, empty parts left out: the quoted task; the preflight facts and rules (preflightBriefBlock with bare);
  *  on the full route the spec, exec-spec and assumption blocks; the contract with CONTRACT_LEAD_BARE; on the full route the repository card; the boundary; on the
@@ -180,9 +180,9 @@ export const repoGuideBlock = (repoDir: string): string => { try { const s = gui
 
 /** #703: an issue with its own acceptance lines (intake issue_acceptance), no plan files, and a model that is not Haiku is implemented without the ranked file list, signature digest,
  *  context pack and impacted-test list: the session reads the repository itself, as a plain session does (FireLater#14: 20 files named, 3 of the 25 the change touched).
- *  Haiku keeps them (the pack was built for small executors). LOKI_E10_ISSUE_PACK=1 restores them. */
-export const issuePackOff = (source: unknown, lines: number, plannedFiles: number, model: string | undefined, env: NodeJS.ProcessEnv = process.env): boolean =>
-  source === "issue" && lines > 0 && plannedFiles === 0 && !/haiku/i.test(model ?? "") && !/^(1|on|true|yes)$/i.test((env["LOKI_E10_ISSUE_PACK"] ?? "").trim());
+ *  Haiku keeps them (the pack was built for small executors). */
+export const issuePackOff = (source: unknown, lines: number, plannedFiles: number, model: string | undefined): boolean =>
+  source === "issue" && lines > 0 && plannedFiles === 0 && !/haiku/i.test(model ?? "");
 const MAX_FILES = 20;
 const MAX_TESTS = 10;
 
@@ -212,7 +212,7 @@ export function briefRecord(ctx: RunContext, d: ContextDeps, model?: string): Br
   // L020: no plan and no ranked file leaves the Relevant files block out (the head of `git ls-files` named files the task never touches)
   const pack = model !== undefined && packEnabled(model) && files.length ? contextPack(ctx.repoDir, task, files, map?.entries ?? []) : null; // L021: haiku and sonnet only; Opus keeps today's bytes
   const whole = new Set((pack?.spans ?? []).filter((s) => s.symbol === null).map((s) => s.path)); // a file the pack shows whole needs no signatures
-  const sigs = process.env["LOKI_E10_SIGS"] === "0" || !files.length ? "" : signatureDigest(ctx.repoDir, files.filter((f) => !whole.has(f)).slice(0, 5));
+  const sigs = !files.length ? "" : signatureDigest(ctx.repoDir, files.filter((f) => !whole.has(f)).slice(0, 5));
   // E4: existing assertions whose expected value is the wrong value the issue reports. On by default; LOKI_E10_DEFECT_PIN=0 opts out.
   const pins = !isOff(process.env["LOKI_E10_DEFECT_PIN"]) ? findDefectPins(ctx.repoDir, task).slice(0, 5) : [];
   const guide = repoGuideBlock(ctx.repoDir), guideNamesCommand = guide.includes("run tests with"); // REPO-GUIDES: the repository's own command stands in for a detected interpreter, which could be the form the guide forbids

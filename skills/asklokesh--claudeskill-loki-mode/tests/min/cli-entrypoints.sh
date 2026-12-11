@@ -30,6 +30,13 @@
 #   15. help-core.sh: print "Default spend cap per run: 100 USD" again: the no-default-cap help check fails (#744).
 #   16. autonomy/loki start help: say "Default is the provider model" for --haiku again: the Sonnet-default help check fails (#744).
 #   9. bin/loki: make `plan` exit 2 (hidden command removed early): the hidden-commands-still-run check fails.
+#   #777 evidence legs (written; not yet run in this suite):
+#   E1. registry.ts: drop the evidence from `verify` (code-only): the Experimental-rows and evidence-line checks fail.
+#   E2. autonomy/loki show_help_all: add `chat` to the "suite only:" line: the help-all evidence check fails.
+#   E3. registry.ts: give one FEATURES row the class "proven": the three-classes check fails.
+#   E4. ui/src/lib/pages.ts realGroups: put every released row in proven: the Hub real page check fails.
+#   E5. autonomy/loki start help: drop the --split line: the every-start-flag-in-help check fails (written 2026-12-11, not yet run).
+#   E6. autonomy/loki start help: list --fresh (real run) under Experimental: the Experimental-is-code-only check fails (written, not yet run).
 #   17. #747: autonomy/loki and mcp/magic_tools.py from ae83a6dfb (placement='${placement}' in the python -c source, no
 #       placement check in the MCP tool): the three magic generate legs fail (marker files written, placement "x3").
 #   #743 (loki-ts/src/commands/control.ts unless named; legs in fixtures/control-open.js unless named; dist rebuilt where the leg runs bin/loki):
@@ -90,8 +97,7 @@ has "loki --help says there is no default spend cap" "$help_out" "Default spend 
 start_help="$(run bash autonomy/loki start --help)$(run bash autonomy/loki help all)$(run bash autonomy/loki run --help)$(run bash autonomy/loki factory --help)"
 case "$help_out$start_help" in
     *"cap per run: 1"[0-9]*|*"(default 100"*|*"Cost cap in USD (default 100"*) bad "a help screen still states a 100 USD default cap for the default engine" ;;
-    *"--engine legacy defaults to"*) ok "start, help all and run help name no default cap and give 100 USD only for --engine legacy" ;;
-    *) bad "start/help all/run help lost the --engine legacy default" ;;
+    *) ok "start, help all and run help name no default cap" ;;
 esac
 case "$start_help" in
     *"Default is the provider model"*|*"keeps the provider model"*) bad "--haiku help still says the default is the provider model" ;;
@@ -158,6 +164,37 @@ all_fold="$(printf '%s\n' "$all_out" | awk '/^  [a-z][a-z0-9-]* +->/ { print $1 
 [ "$all_core" = "$core_sorted" ] && ok "loki help all starts with the same 11" || bad "loki help all core rows: '$all_core'"
 [ "$all_hide" = "$reg_hide" ] && ok "loki help all hidden list equals the registry HIDE class" || bad "help all hidden list differs from registry HIDE: '$all_hide' vs '$reg_hide'"
 [ "$all_fold" = "$reg_fold" ] && ok "loki help all renamed list equals the registry FOLD class" || bad "help all renamed list differs from registry FOLD: '$all_fold' vs '$reg_fold'"
+# #777 evidence: one registry (registry.ts evidence and FEATURES); the help text is hand-written and compared here.
+ev_bad="$(rb 'import { REGISTRY, FEATURES, GLOBAL_FLAGS, evidenceOf } from "./src/cli/registry.ts"; const ok = ["real-run", "suite", "code-only"]; const out = []; const walk = (c, p) => { const n = p ? p + " " + c.name : c.name; if (!ok.includes(evidenceOf(c).cls) || !evidenceOf(c).basis) out.push(n); for (const f of c.flags ?? []) if (!ok.includes(evidenceOf(f).cls) || !evidenceOf(f).basis) out.push(n + " " + f.name); for (const s of c.subcommands ?? []) walk(s, n); }; REGISTRY.forEach((c) => walk(c, "")); for (const f of FEATURES) if (!ok.includes(f.evidence.cls) || !f.evidence.basis || !["live", "prev", "none"].includes(f.state)) out.push(f.part); console.log(out.join(" | "))')"
+[ -z "$ev_bad" ] && ok "registry: every command, flag and feature has one of the three evidence classes and a basis" || bad "registry entries with a bad evidence class or no basis: $ev_bad"
+reg_exp="$(rb 'import { experimentalCoreCommands } from "./src/cli/registry.ts"; console.log(experimentalCoreCommands().map((c) => c.name).join(" "))' | words)"
+help_exp="$(printf '%s\n' "$help_out" | sed -n '/^Experimental (not yet proven on a real run):$/,/^$/p' | awk '/^  [a-z]/ { print $1 }' | words)"
+[ -n "$reg_exp" ] && [ "$help_exp" = "$reg_exp" ] && ok "loki --help Experimental rows equal the registry's code-only core commands" || bad "loki --help Experimental rows '$help_exp' vs registry code-only core '$reg_exp'"
+help_ev="$(printf '%s\n' "$help_out" | sed -n 's/^Evidence: start was shown working on real runs; \(.*\) passed test suites only\.$/\1/p' | sed 's/, and / /; s/ and / /; s/,//g' | words)"
+reg_core_su="$(rb 'import { visibleCommands, evidenceOf } from "./src/cli/registry.ts"; console.log(visibleCommands().filter((c) => evidenceOf(c).cls === "suite").map((c) => c.name).join(" "))' | words)"
+reg_core_rr="$(rb 'import { visibleCommands, evidenceOf } from "./src/cli/registry.ts"; console.log(visibleCommands().filter((c) => evidenceOf(c).cls === "real-run").map((c) => c.name).join(" "))' | words)"
+[ "$help_ev" = "$reg_core_su" ] && [ "$reg_core_rr" = "start " ] && ok "loki --help evidence line: start on real runs, the suite-only core commands as the registry has them" || bad "loki --help evidence line '$help_ev' (registry suite '$reg_core_su', real run '$reg_core_rr')"
+all_rr="$(printf '%s\n' "$all_out" | sed -n 's/^  real run: //p' | words)"; all_su="$(printf '%s\n' "$all_out" | sed -n 's/^  suite only: //p' | words)"
+reg_rr="$(rb 'import { provenCommands } from "./src/cli/registry.ts"; console.log(provenCommands("real-run").map((c) => c.name).join(" "))' | words)"
+reg_su="$(rb 'import { provenCommands } from "./src/cli/registry.ts"; console.log(provenCommands("suite").map((c) => c.name).join(" "))' | words)"
+[ -n "$reg_rr" ] && [ "$all_rr" = "$reg_rr" ] && [ "$all_su" = "$reg_su" ] && ok "loki help all names the real-run and suite-only commands exactly as the registry does" || bad "help all evidence: real run '$all_rr' vs '$reg_rr', suite '$all_su' vs '$reg_su'"
+hub_real="$(cd "$ROOT/packages/control-plane/ui" && bun -e 'import { REAL, REAL_FEATURES, realGroups } from "./src/lib/pages.ts"; import { FEATURES } from "../../../loki-ts/src/cli/registry.ts"; const g = realGroups(REAL); const same = REAL.length + REAL_FEATURES.length === FEATURES.length && FEATURES.every((f) => [...REAL, ...REAL_FEATURES].some((r) => r.part === f.part && r.evidence === f.evidence.cls && r.state === f.state)); console.log(same, g.experimental.every((r) => r.evidence === "code-only" && r.state !== "none"), g.proven.every((r) => r.evidence !== "code-only"))' 2>&1)"
+[ "$hub_real" = "true true true" ] && ok "Hub What is real today reads every registry feature, code-only released parts only under Experimental" || bad "Hub real page vs registry: $hub_real"
+# Every registered start flag is in loki start --help, and the Experimental section of that help lists only code-only flags.
+st_help="$(run bin/loki start --help)"
+st_missing=""
+for f in $(rb 'import { findCommand } from "./src/cli/registry.ts"; console.log(findCommand("start").flags.map((f) => f.name).join(" "))'); do
+    grep -qE -- "(^|[ ,(])${f}([ ,=)]|$)" <<< "$st_help" || st_missing="$st_missing $f"
+done
+[ -z "$st_missing" ] && ok "loki start --help names every start flag the registry declares" || bad "registered start flags missing from loki start --help:$st_missing"
+st_exp="$(printf '%s\n' "$st_help" | sed -n '/^Experimental (not yet proven on a real run):$/,/^$/p' | awk '/^  --/ { print $1 }' | words)"
+st_co="$(rb 'import { findCommand, evidenceOf } from "./src/cli/registry.ts"; console.log(findCommand("start").flags.filter((f) => evidenceOf(f).cls === "code-only").map((f) => f.name).join(" "))' | words)"
+st_bad=""; for f in $st_exp; do case " $st_co " in *" $f "*) ;; *) st_bad="$st_bad $f" ;; esac; done
+[ -n "$st_exp" ] && [ -z "$st_bad" ] && ok "loki start --help Experimental flags are all code-only in the registry" || bad "start help Experimental flags '$st_exp' not code-only:$st_bad"
+for c in chat undo deploy config claim knowledge; do
+    run bin/loki "$c" --help >/dev/null; rc=$?
+    [ "$rc" -eq 0 ] && ok "experimental loki $c --help still runs" || bad "experimental loki $c --help exited $rc"
+done
 case "$help_out$all_out" in *"review queue"*) bad "help lists a review queue command (it is a section of loki status, not a command)" ;; *) ok "help does not list a review queue command" ;; esac
 bash_words="$(sed -n 's/^    local main_commands="\(.*\)"$/\1/p' "$ROOT/completions/loki.bash" | words)"
 [ "$bash_words" = "$core_sorted" ] && ok "completions/loki.bash top-level words are the 11" || bad "completions/loki.bash top-level words: '$bash_words'"
@@ -214,25 +251,15 @@ db_hint="$(grep -cE 'Start it with: loki dashboard|Unset it and run: loki dashbo
 [ -z "$ui_hits" ] && [ "$db_hint" -ge 3 ] && ok "CLI hints point at loki dashboard, never the unknown loki ui ($db_hint dashboard hints)" || bad "CLI still hints loki ui or lost the dashboard hint ($db_hint): $ui_hits"
 
 # #677 one backend: no command starts the classic Python dashboard server; its files are gone; its flags refuse (rc 2) and start nothing.
-py_launch="$(grep -nF -e '-m dashboard.server' -e 'dashboard.server:app' -e 'ensure_dashboard_venv' "$ROOT/autonomy/loki" "$ROOT/autonomy/run.sh" "$ROOT/bin/loki" 2>/dev/null | head -3)"
+py_launch="$(grep -nF -e '-m dashboard.server' -e 'dashboard.server:app' -e 'ensure_dashboard_venv' "$ROOT/autonomy/loki" "$ROOT/bin/loki" 2>/dev/null | head -3)"
 py_left="$(cd "$ROOT" && ls dashboard/server.py dashboard/requirements.txt dashboard/Dockerfile collab 2>/dev/null | head -3)"
 [ -z "$py_launch" ] && [ -z "$py_left" ] && ok "no CLI path launches dashboard.server, and server.py, requirements.txt, the dashboard Dockerfile and collab/ are deleted" || bad "classic server still launched or shipped: $py_launch $py_left"
-(cd "$ROOT" && python3 -I -c 'import sys; sys.path.insert(0, "."); [sys.modules.__setitem__(m, None) for m in ("fastapi", "uvicorn", "sqlalchemy", "pydantic")]; import dashboard.registry, dashboard.api_phases, dashboard.api_releases, dashboard.migration_engine, dashboard.prompt_optimizer, dashboard.rigour_integration, dashboard.audit' 2>"$T/pylib.err") && ok "the dashboard/ library modules the CLI imports load with no web framework installed" || bad "dashboard library import: $(head -c 300 "$T/pylib.err")"
+(cd "$ROOT" && python3 -I -c 'import sys; sys.path.insert(0, "."); [sys.modules.__setitem__(m, None) for m in ("fastapi", "uvicorn", "sqlalchemy", "pydantic")]; import dashboard.registry, dashboard.api_releases, dashboard.migration_engine, dashboard.prompt_optimizer, dashboard.rigour_integration, dashboard.audit' 2>"$T/pylib.err") && ok "the dashboard/ library modules the CLI imports load with no web framework installed" || bad "dashboard library import: $(head -c 300 "$T/pylib.err")"
 for refusal in "dashboard start --tls-cert c.pem" "dashboard start --host 0.0.0.0" "api start --tls-key k.pem" "serve --host 10.0.0.1"; do
     # shellcheck disable=SC2086
     r_out="$(cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" $refusal </dev/null)"; r_rc=$?
     [ "$r_rc" = 2 ] && grep -q 'not supported' <<< "$r_out" && [ ! -e "$HOME/.loki/control/instance.json" ] && [ ! -e "$HOME/.loki/dashboard/dashboard.pid" ] && ok "loki $refusal refuses with rc 2 and starts nothing" || bad "loki $refusal: rc $r_rc: $(head -c 300 <<< "$r_out")"
 done
-# run.sh start_dashboard (legacy-engine runs): starts or reuses the Control Plane through `loki dashboard start --no-open` off a TTY,
-# starts nothing under CI, and publishes the URL for the background banner. Extracted and run against a stub loki that records its argv.
-mkdir -p "$T/sd/bin" "$T/sd/proj"
-sed -n '/^_loki_publish_dashboard_url() {/,/^}/p;/^start_dashboard() {/,/^}/p' "$ROOT/autonomy/run.sh" > "$T/sd/fns.sh"
-printf '#!/bin/bash\necho "$*" >> "%s/sd/argv"\n[ "$1 $2" = "dashboard url" ] && echo http://127.0.0.1:4999\nexit 0\n' "$T" > "$T/sd/bin/loki"; chmod +x "$T/sd/bin/loki"
-sd_run() { (cd "$T/sd/proj" && env -u CI -u LOKI_TEST -u BATS_VERSION -u PYTEST_CURRENT_TEST "$@" bash -c '. "$1/sd/fns.sh"; loki_background_services_enabled() { return 0; }; log_info() { :; }; SCRIPT_DIR="$1/sd/bin"; start_dashboard' _ "$T" </dev/null >/dev/null 2>&1); }
-rm -f "$T/sd/argv"; sd_run LOKI_CONTROL=1
-[ "$(cat "$T/sd/argv" 2>/dev/null)" = "$(printf 'dashboard start --no-open\ndashboard url')" ] && [ "$(cat "$T/sd/proj/.loki/dashboard/url" 2>/dev/null)" = "http://127.0.0.1:4999" ] && ok "run.sh start_dashboard starts or reuses the Control Plane (loki dashboard start --no-open) and publishes its URL" || bad "run.sh start_dashboard called: $(tr '\n' '|' < "$T/sd/argv" 2>/dev/null), published: $(cat "$T/sd/proj/.loki/dashboard/url" 2>/dev/null)"
-rm -f "$T/sd/argv"; sd_run LOKI_CONTROL=1 CI=1
-[ "$(cat "$T/sd/argv" 2>/dev/null)" = "dashboard url" ] && ok "run.sh start_dashboard starts nothing under CI (it only reads the URL)" || bad "run.sh start_dashboard under CI called: $(tr '\n' '|' < "$T/sd/argv" 2>/dev/null)"
 # A leftover ~/.loki/dashboard/dashboard.pid (nothing writes it any more) that names an unrelated live process is never signalled.
 mkdir -p "$HOME/.loki/dashboard"; sleep 60 & sp=$!; echo "$sp" > "$HOME/.loki/dashboard/dashboard.pid"
 (cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" dashboard stop </dev/null >/dev/null)
@@ -285,6 +312,15 @@ du_out="$(dash dashboard url)"; dj_out="$(dash dashboard url --format json)"
 # The server's cwd has no .loki/, so /v1/metrics answers its fixed "# loki_up 0" line (routes/metrics.ts:14).
 mp_out="$(dash metrics prometheus)"; mp_rc=$?
 [ "$mp_rc" = 0 ] && grep -qxF '# loki_up 0' <<< "$mp_out" && ok "loki metrics prometheus reads the Control Plane's /v1/metrics" || bad "metrics prometheus: rc $mp_rc: $(head -c 300 <<< "$mp_out")"
+# #835: a server database URL in LOKI_CONTROL_DB (or --db) is refused by every opener, exit 2, with one line that never echoes the
+# value (it can hold a password); no file named after the URL is created.
+for c in "control serve" "control prune --repo a/b" "control tenancy org list"; do
+    # shellcheck disable=SC2086
+    pg_out="$(cd "$T/dash-cwd" && LOKI_TENANCY=1 LOKI_CONTROL_DB='postgres://u:pgsecret@db.invalid/loki' run bash "$ROOT/bin/loki" $c </dev/null)"; pg_rc=$?
+    [ "$pg_rc" = 2 ] && grep -qF "a server database is not supported yet" <<< "$pg_out" && ! grep -qF pgsecret <<< "$pg_out" \
+        && [ -z "$(find "$T/dash-cwd" "$HOME/.loki" -name 'postgres*' 2>/dev/null)" ] \
+        && ok "loki $c refuses a server database URL in LOKI_CONTROL_DB (exit 2, no password echoed, no file)" || bad "loki $c with a postgres URL: rc $pg_rc: $(head -c 300 <<< "$pg_out")"
+done
 dash control stop >/dev/null; cs_rc=$?
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$co_pid" 2>/dev/null || break; sleep 0.3; done
 [ "$cs_rc" = 0 ] && [ -n "$co_pid" ] && ! kill -0 "$co_pid" 2>/dev/null && ok "loki control stop stops it" || { bad "loki control stop: rc $cs_rc, pid $co_pid still running"; [ -n "$co_pid" ] && kill "$co_pid" 2>/dev/null; }
@@ -421,7 +457,7 @@ print("\n".join(json.dumps({"v": 1, "seq": i, "ts": "2026-12-08T10:00:0%d.000Z" 
         *) bad "not a container: rc $l_rc, printed $(head -c 300 "$T/cp-loc.out")" ;;
     esac
     cpstop loc
-    cpd env LOKI_IN_CONTAINER=1 LOKI_START_API=true LOKI_CONTROL_TOKEN=cpint-user-token; e_rc=$?
+    cpd env LOKI_IN_CONTAINER=1 LOKI_DASHBOARD=true LOKI_CONTROL_TOKEN=cpint-user-token; e_rc=$?
     e_url="$(sed -n 1p "$T/cp-env.out")"; e_url="${e_url%/}"
     printf 'Authorization: Bearer cpint-user-token\n' > "$T/cp-env.hdr"
     [ ! -e "$T/cp-env/.loki/dashboard/control-token" ] && grep -q 'the token is the LOKI_CONTROL_TOKEN you set' "$T/cp-env.err" && [ "$(code_of -H @"$T/cp-env.hdr" "$e_url/v1/runs")" = 200 ] && [ "$(code_of "$e_url/v1/runs")" = 401 ] \
@@ -455,8 +491,7 @@ fi
 # Each "Renamed" target of `loki help all`, each flag and example of `loki start --help` and each flag of help all's
 # "Options for 'start'" runs as its --help or a dry route (--explain-route, --dry-run, or loki route: no model call) in
 # a temp repo. Exit 2, "Unknown ...", "unknown flag" or "is not supported" fails, and so does a target or flag with no
-# probe here, so a new help line needs a probe. Flags help lists as previous-engine only must be refused by the default
-# engine and accepted with --engine legacy.
+# probe here, so a new help line needs a probe. start --help has no previous-engine section (that engine was removed).
 # Planted defects (each committed first, then reverted by file):
 #   H1. route.sh: drop the --parallel arm: the --label/--limit/--parallel target and flag fail (exit 2).
 #   H2. proof.ts and autonomy/loki cmd_proof: drop the key arm: the receipt key target fails (Unknown subcommand).
@@ -467,8 +502,9 @@ fi
 #   H6. bin/loki: drop the R_ENGINE=answer arm: start --answer reaches no loki answer (nothing is BLOCKED is not printed).
 HT="$T/help-true"; mkdir -p "$HT/out"
 (cd "$HT" && git init -q repo && cd repo && git config user.name t && git config user.email t@example.com && git commit -q --allow-empty -m init && printf '# PRD\n\nAdd a hello function.\n' > prd.md)
-# ht DIR CMD: run CMD (a shell string; "$L" is bin/loki) in DIR, print its output then "rc=N" (a dummy key lets the dry-run preflight pass; nothing calls a model)
-ht() { (cd "$1" && L="$ROOT/bin/loki" LOKI_CONTROL=0 ANTHROPIC_API_KEY=dummy-not-a-key timeout 60 bash -c "$2" </dev/null 2>&1; printf '\nrc=%s\n' "$?"); }
+# ht DIR CMD: run CMD (a shell string; "$L" is bin/loki) in DIR, print its output then "rc=N" (a dummy key lets the dry-run preflight pass; nothing calls a model:
+# LOKI_JUDGE=off, because a judge off the CLI invoker would send that dummy key to the API)
+ht() { (cd "$1" && L="$ROOT/bin/loki" LOKI_CONTROL=0 LOKI_JUDGE=off ANTHROPIC_API_KEY=dummy-not-a-key timeout 60 bash -c "$2" </dev/null 2>&1; printf '\nrc=%s\n' "$?"); }
 ht_fail() { case "$1" in *$'\nrc=2'|*"Unknown option"*|*"Unknown subcommand"*|*"Unknown command"*|*"Unknown configuration key"*|*"unknown flag"*|*"unknown option"*|*"is not supported"*) return 0 ;; esac; return 1; }
 ht_n=0; ht_bad=""
 ht_probe() { # LABEL CMD [MUST-CONTAIN] [DIR]
@@ -534,18 +570,17 @@ ht_flag() { # FLAG PLACEHOLDER
     esac
 }
 ht_start="$(run bin/loki start --help)"
-while read -r f p _; do ht_flag "$f" "$p"; done < <(printf '%s\n' "$ht_start" | sed -n '/^Explicit input flags/,/^Previous engine only/p' | sed -n 's/^  \(--[a-z-]*\),\{0,1\} *\([^ ]*\).*/\1 \2/p')
+while read -r f p _; do ht_flag "$f" "$p"; done < <(printf '%s\n' "$ht_start" | sed -n '/^Explicit input flags/,/^No longer accepted/p' | sed -n 's/^  \(--[a-z-]*\),\{0,1\} *\([^ ]*\).*/\1 \2/p')
 while read -r f p _; do ht_flag "$f" "$p"; done < <(printf '%s\n' "$ht_all" | sed -n "/^Options for 'start'/,/^\$/p" | sed -n 's/^  \(--[a-z-]*\) *\([^ ]*\).*/\1 \2/p')
-# Previous-engine flags: refused by the default engine, accepted with --engine legacy.
-ht_legacy="$(printf '%s\n' "$ht_start" | sed -n '/^Previous engine only/,/^$/p' | sed '1d' | tr ',' '\n' | sed -n 's/^ *\(--[a-z-]*\) *\([A-Z][A-Z|]*\)\{0,1\}.*/\1 \2/p')"
-[ "$(printf '%s\n' "$ht_legacy" | grep -c .)" -ge 20 ] && ok "start --help names the previous-engine-only flags in one section" || bad "previous-engine section parsed to: $ht_legacy"
+# Flags of the removed engine: start --help lists them as no longer accepted, and the default engine refuses each with exit 2.
+ht_legacy="$(printf '%s\n' "$ht_start" | sed -n '/^No longer accepted/,/^$/p' | sed '1d' | tr ',' '\n' | sed -n 's/^ *\(--[a-z-]*\) *\([A-Z][A-Z|]*\)\{0,1\}.*/\1 \2/p')"
+[ "$(printf '%s\n' "$ht_legacy" | grep -c .)" -ge 20 ] && ok "start --help names the flags no longer accepted in one section" || bad "no-longer-accepted section parsed to: $ht_legacy"
 while read -r f p; do
     [ -n "$f" ] || continue
     v="$(ht_val "${p%%|*}")"; [ "$p" = "URL|NUM" ] && v=1
     out="$(ht "$HT/repo" "\"\$L\" start $f $v $G --explain-route")"; ht_n=$((ht_n + 1))
     case "$out" in *$'\nrc=2'*"is not supported"*|*"is not supported"*$'\nrc=2') ;; *) ht_bad="$ht_bad
-    previous-engine flag $f is not refused by the default engine: $(printf '%s' "$out" | sed -n '1,2p' | tr '\n' ' ')" ;; esac
-    ht_probe "$f (--engine legacy)" "\"\$L\" start --engine legacy $f $v $G --explain-route" "engine:   legacy"
+    flag $f of the removed engine is not refused: $(printf '%s' "$out" | sed -n '1,2p' | tr '\n' ' ')" ;; esac
 done <<< "$ht_legacy"
 # Examples: each runs as a dry route; the ISSUE mode ones are read as issues.
 while IFS= read -r line; do
@@ -553,7 +588,7 @@ while IFS= read -r line; do
     want="engine10"; case "$line" in *"ISSUE mode"*) want="input:    issue" ;; *"--answer"*) want="engine:   answer" ;; esac
     ht_probe "example: $cmd" "$cmd --explain-route" "$want"
 done < <(printf '%s\n' "$ht_start" | sed -n '/^Examples:/,/^$/p' | grep 'loki start')
-[ -z "$ht_bad" ] && ok "help is true: $ht_n advertised targets, start flags and examples run on the default engine (previous-engine flags only with --engine legacy)" || bad "advertised but not working ($ht_n probed):$ht_bad"
+[ -z "$ht_bad" ] && ok "help is true: $ht_n advertised targets, start flags and examples run on the default engine" || bad "advertised but not working ($ht_n probed):$ht_bad"
 # The wiring behind those targets, end to end without a model:
 ht_o="$(ht "$HT/repo" '"$L" start --answer "use Postgres"')"
 [[ "$ht_o" == *"nothing is BLOCKED"* ]] && ok "start --answer runs loki answer (no runs: nothing is BLOCKED)" || bad "start --answer did not reach loki answer: $ht_o"
@@ -561,9 +596,9 @@ ht_o="$(ht "$HT/repo" '"$L" start 5 --no-pr')"
 [[ "$ht_o" == *"no github.com origin"*$'\nrc=2' ]] && ok "start 5 is issue #5 of this checkout, refused with the fix when there is no GitHub origin" || bad "start 5 with no origin: $ht_o"
 ht_o="$(ht "$HT/repo" "\"\$L\" start $G --no-pr --parallel 2")"
 [[ "$ht_o" == *"run several issues at once"*$'\nrc=2' ]] && ok "--parallel K without --label or several refs is refused with the right form" || bad "--parallel on one goal: $ht_o"
-ht_o="$(ht "$HT/repo" "\"\$L\" start --isolation docker $G --no-pr")"; ht_o2="$(ht "$HT/repo" "\"\$L\" start --attempts 2 -w $G --no-pr")" # ISOLATION (#232): only worktree isolation runs
-[[ "$ht_o" == *"isolates a run in its own git worktree (--isolation worktree), not in docker"*$'\nrc=2' ]] && [[ "$ht_o2" == *"--attempts already runs each attempt in its own git worktree"*$'\nrc=2' ]] \
-    && ok "--isolation docker and --attempts with -w are refused (exit 2) with what to use instead" || bad "isolation refusals: $ht_o / $ht_o2"
+ht_o="$(ht "$HT/repo" "\"\$L\" start --isolation sandbox $G --no-pr")"; ht_o2="$(ht "$HT/repo" "\"\$L\" start --attempts 2 -w $G --no-pr")" # ISOLATION (#232, #828): none, worktree, container and worktree,container run; any other value is refused
+[[ "$ht_o" == *"--isolation must be none, worktree, container or worktree,container, got 'sandbox'"*$'\nrc=2' ]] && [[ "$ht_o2" == *"--attempts already runs each attempt in its own git worktree"*$'\nrc=2' ]] \
+    && ok "an unknown --isolation value and --attempts with -w are refused (exit 2) with what to use instead" || bad "isolation refusals: $ht_o / $ht_o2"
 mkdir -p "$HT/repo/.loki/runs/e10-20260101T000000Z-help"; printf '{"type":"run.started","data":{}}\n' > "$HT/repo/.loki/runs/e10-20260101T000000Z-help/events.jsonl"
 ht_o="$(ht "$HT/repo" '"$L" stop --graceful')"
 grep -q '"cancel"' "$HT/repo/.loki/runs/e10-20260101T000000Z-help/control-request.json" 2>/dev/null && [[ "$ht_o" == *$'\nrc=0' ]] && ok "stop --graceful writes the stage-boundary cancel request for the active Loki 10 run" || bad "stop --graceful: $ht_o / $(cat "$HT/repo/.loki/runs/e10-20260101T000000Z-help/control-request.json" 2>&1)"
@@ -587,6 +622,210 @@ await startMany({ repoDir: process.env.HT + "/repo", slug: "o/r", numbers: [1, 2
 console.log(JSON.stringify({ limit: calls.some((c) => c.startsWith("issue list") && / --limit 7( |$)/.test(c)), peak }));' 2>&1 | tail -1)"
 [ "$ht_m" = '{"limit":true,"peak":2}' ] && ok "start owner/repo --label L --limit N --parallel K reaches issues run: N issues listed, K in flight" || bad "startMany limit/parallel: $ht_m"
 
+# E3: the newer-release line on `loki start` and `loki control serve` (util/update_check.ts noticeOnRun). Red if cli.ts stops calling
+# runNotice on start, engine10 or control serve, if noticeOnRun waits on the fetcher, prints twice in a day, ignores LOKI_NO_UPDATE_CHECK=1,
+# or tells a person with a newer copy shadowed on PATH to update. The registry is never read: the fetcher is injected and the cache is under $T.
+mkdir -p "$T/shadow/pkg/bin" && printf '#!/bin/sh\n' > "$T/shadow/pkg/bin/loki" && chmod +x "$T/shadow/pkg/bin/loki" && printf '{"version":"99.0.0"}\n' > "$T/shadow/pkg/package.json"
+nr="$(cd "$ROOT/loki-ts" && UC="$T/update-check.json" SH="$T/shadow" bun -e '
+const u = await import("./src/util/update_check.ts");
+const out = []; const write = (m) => out.push(m);
+const base = { cacheFile: process.env.UC, isTTY: true, env: {}, write, installPath: "/x/lib/node_modules/loki-mode/bin/loki" };
+let calls = 0; const fetcher = async () => { calls++; return "11.220.0"; };
+const first = u.noticeOnRun("11.212.1", { ...base, fetcher, now: 1000 });
+await new Promise((r) => setTimeout(r, 20));
+const second = u.noticeOnRun("11.212.1", { ...base, fetcher, now: 2000 });
+const third = u.noticeOnRun("11.212.1", { ...base, fetcher, now: 3000 });
+const nextDay = u.noticeOnRun("11.212.1", { ...base, fetcher, now: 2000 + 86400001 });
+const sameDay = u.noticeOnRun("11.212.1", { ...base, fetcher, now: 2000 + 86400002 });
+const off = u.noticeOnRun("11.212.1", { ...base, fetcher, env: { LOKI_NO_UPDATE_CHECK: "1" }, now: 9e12 });
+const shadow = u.noticeOnRun("11.212.1", { ...base, fetcher, cacheFile: process.env.UC + ".2", env: { PATH: process.env.SH + "/pkg/bin" }, now: 1000 });
+console.log(JSON.stringify({ first, second, third, nextDay, sameDay, off, shadow, calls, lines: out.length, line: out[0], shadowLine: out[2].startsWith("Loki Mode 99.0.0 is installed at ") }));' 2>&1 | tail -1)"
+nr_want='{"first":false,"second":true,"third":false,"nextDay":true,"sameDay":false,"off":false,"shadow":true,"calls":3,"lines":3,"line":"Loki Mode 11.220.0 is available; you are running 11.212.1. Update: npm i -g loki-mode  (or bun install -g loki-mode). LOKI_NO_UPDATE_CHECK=1 turns this off.\n","shadowLine":true}'
+[ "$nr" = "$nr_want" ] && ok "newer-release notice: never waits on the registry, one line at most once a day, off with LOKI_NO_UPDATE_CHECK=1, a shadowed copy named first" || bad "newer-release notice: $nr"
+nr_wired="$(grep -c 'await runNotice()' "$ROOT/loki-ts/src/cli.ts")"
+[ "$nr_wired" = "3" ] && ok "newer-release notice is wired into start, engine10 (loki start) and control serve" || bad "runNotice calls in cli.ts: $nr_wired (want 3)"
+
 check "completions/loki.bash loads" bash -c "source '$ROOT/completions/loki.bash'"
+
+# BUN SAFE START (#326; ported from the tests/moat P9 bun-isolation case deleted with tests/moat): Bun reads the cwd's bunfig.toml (a preload runs code)
+# and .env for any bun it starts, so every Loki Bun entry starts with --no-env-file --config=/dev/null. From a hostile repo (a preload that writes a mark
+# and an .env canary), bin/loki's routes (status, version, completion) and the autonomy/loki delegate (provider matrix) reach a probe entry
+# (LOKI_TS_ENTRY) that records what its Bun process saw; a bare bun in the same repo is the positive control. Static half: SAFE_BUN_FLAGS
+# (runner/worker_proc.ts) and bin/loki's _LOKI_BUN_SAFE are exactly the two flags, and every shell line that spells one flag spells both.
+# Plants: drop "${_LOKI_BUN_SAFE[@]}" from bin/loki's main exec (the mark appears and the canary leaks); set _LOKI_BUN_SAFE=(--no-env-file).
+bs="$T/bunsafe"; mkdir -p "$bs/repo" "$bs/home"
+printf 'preload = ["./pre.js"]\n' > "$bs/repo/bunfig.toml"
+printf 'require("fs").writeFileSync("%s", "ran")\n' "$bs/MARK" > "$bs/repo/pre.js"
+printf 'CANARY=leaked\n' > "$bs/repo/.env"
+printf 'const fs = require("fs"); fs.appendFileSync("%s", "args=" + process.argv.slice(2).join(" ") + " canary=" + process.env.CANARY + "\\n");\n' "$bs/out.txt" > "$bs/probe.js"
+(cd "$bs/repo" && bun "$bs/probe.js" ctl) >/dev/null 2>&1 </dev/null
+bs_bad=""; bs_to=(); command -v timeout >/dev/null 2>&1 && bs_to=(timeout 60)
+{ [ -f "$bs/MARK" ] && grep -q 'canary=leaked' "$bs/out.txt" 2>/dev/null; } || bs_bad="positive control: a bare bun in the repo did not load the preload and .env;"
+rm -f "$bs/MARK" "$bs/out.txt"
+for c in status version completion; do
+    (cd "$bs/repo" && env HOME="$bs/home" LOKI_TS_ENTRY="$bs/probe.js" ${bs_to[@]+"${bs_to[@]}"} bash "$ROOT/bin/loki" "$c") >/dev/null 2>&1 </dev/null
+    grep -q "^args=$c" "$bs/out.txt" 2>/dev/null || bs_bad="$bs_bad loki $c never reached the Bun entry;"
+done
+(cd "$bs/repo" && env HOME="$bs/home" LOKI_TS_ENTRY="$bs/probe.js" ${bs_to[@]+"${bs_to[@]}"} bash "$ROOT/autonomy/loki" provider matrix) >/dev/null 2>&1 </dev/null
+grep -q '^args=provider matrix' "$bs/out.txt" 2>/dev/null || bs_bad="$bs_bad the autonomy/loki delegate never reached the Bun entry;"
+[ ! -e "$bs/MARK" ] || bs_bad="$bs_bad the repo's bunfig.toml preload ran inside a Loki Bun process;"
+! grep -q 'canary=leaked' "$bs/out.txt" 2>/dev/null || bs_bad="$bs_bad the repo's .env reached a Loki Bun process;"
+bs_def="$(sed -n 's/^export const SAFE_BUN_FLAGS = \(\[[^]]*\]\) as const;.*/\1/p' "$ROOT/loki-ts/src/runner/worker_proc.ts")"
+[ "$bs_def" = '["--no-env-file", "--config=/dev/null"]' ] || bs_bad="$bs_bad SAFE_BUN_FLAGS is [$bs_def];"
+grep -qxF '_LOKI_BUN_SAFE=(--no-env-file --config=/dev/null)' "$ROOT/bin/loki" || bs_bad="$bs_bad bin/loki _LOKI_BUN_SAFE is not exactly the two flags;"
+for f in "$ROOT/bin/loki" "$ROOT/autonomy/loki" "$ROOT"/autonomy/*.sh "$ROOT"/autonomy/lib/*.sh; do
+    [ -f "$f" ] || continue
+    bs_one="$(grep -nE -e '--no-env-file|--config=/dev/null' "$f" | grep -vE '^[0-9]+:[[:space:]]*#|_LOKI_BUN_SAFE=' | grep -vE -e '--no-env-file --config=/dev/null' | head -2 | tr '\n' ' ')"
+    [ -z "$bs_one" ] || bs_bad="$bs_bad ${f#"$ROOT"/} spells one flag without the other: $bs_one;"
+done
+[ -z "$bs_bad" ] && ok "Bun safe start: bin/loki and the autonomy/loki delegate start Bun with --no-env-file --config=/dev/null (a hostile repo's preload and .env never load), and the flag definitions are exact" \
+    || bad "Bun safe start:$bs_bad"
+
+# ROUTE TABLE (#328): every route of the engine10 subcommand table (loki-ts/src/engine10/cli.ts TABLE, the hidden supervisor-spawned ones included) and
+# the run route resolves to a function, read from the table at runtime (a new route is checked with no edit here) and loaded the way `loki` loads it:
+# registerContrib() first, then the engine's registryLoader (the bundle has no src tree to import from). Plant: rename deepWorker in stages/deep.ts, or
+# point a TABLE entry at a name its module does not export: this leg names the route and fails.
+rt="$(cd "$ROOT/loki-ts" && run bun --no-env-file --config=/dev/null -e '
+(await import("./src/contrib/index.ts")).registerContrib();
+const { TABLE, route } = await import("./src/engine10/cli.ts"), { registryLoader } = await import("./src/engine10/registry.ts");
+const bad = [], all = [...Object.entries(TABLE), ["<task>", route(["add a multiply function"])]];
+for (const [name, r] of all) {
+  try { const m = await registryLoader("./" + r.module); if (typeof m[r.fn] !== "function") bad.push(name + ": " + r.module + " exports no function " + r.fn); }
+  catch (e) { bad.push(name + ": " + r.module + " does not load: " + String(e).slice(0, 160)); }
+}
+console.log(JSON.stringify({ routes: all.length, bad }));' | tail -1)"
+rt_n="$(sed -n 's/^{"routes":\([0-9]*\),.*/\1/p' <<< "$rt")"
+case "$rt" in *',"bad":[]}') [ "${rt_n:-0}" -ge 13 ] && ok "engine10 route table: all $rt_n routes load and resolve to an exported function" || bad "engine10 route table: $rt_n routes, fewer than the 12 entries plus the run route ($rt)" ;; *) bad "engine10 route table: $rt" ;; esac
+
+# SIGN-IN GUARD (#819): the suites run with the judges on, and a judge call off the CLI invoker runs the SDK's bundled Claude Code binary, so no suite may
+# be able to sign in. Under the suite environment (tests/min/lib.sh): no key or token from the caller, CLAUDE_CONFIG_DIR inside the run's temp dir (Claude
+# Code then names its keychain item with a hash of that dir), and every real Claude Code binary this machine could run (the one on PATH, the bundled one)
+# reports loggedIn false. Plants: drop the CLAUDE_CONFIG_DIR export from lib.sh (cfg reads unset), or drop its unset line and run with a key exported.
+sg_cfg=unset; case "${CLAUDE_CONFIG_DIR:-}" in "$T"/*) sg_cfg=throwaway ;; ?*) sg_cfg="outside the suite temp dir: $CLAUDE_CONFIG_DIR" ;; esac
+sg_keys="${ANTHROPIC_API_KEY:+ ANTHROPIC_API_KEY}${ANTHROPIC_AUTH_TOKEN:+ ANTHROPIC_AUTH_TOKEN}${CLAUDE_CODE_OAUTH_TOKEN:+ CLAUDE_CODE_OAUTH_TOKEN}"
+sg_bins=(); sg_on_path="$(command -v claude 2>/dev/null || true)"
+case "$sg_on_path" in '' | "$ROOT"/tests/*) ;; *) sg_bins+=("$sg_on_path") ;; esac
+for b in "$ROOT"/loki-ts/node_modules/@anthropic-ai/claude-agent-sdk-*/claude; do [ -x "$b" ] && sg_bins+=("$b"); done
+sg_bad=""; sg_to=(); command -v timeout >/dev/null 2>&1 && sg_to=(timeout 30)
+for b in ${sg_bins[@]+"${sg_bins[@]}"}; do
+    sg_out="$(${sg_to[@]+"${sg_to[@]}"} "$b" auth status 2>&1 </dev/null)"
+    printf '%s' "$sg_out" | tr -d ' \n' | grep -q '"loggedIn":false' || sg_bad="$sg_bad $b"
+done
+[ "$sg_cfg" = throwaway ] && [ -z "$sg_keys" ] && [ -z "$sg_bad" ] \
+    && ok "sign-in guard: no caller key or token, a throwaway CLAUDE_CONFIG_DIR, and ${#sg_bins[@]} real Claude Code binary(ies) report loggedIn false under the suite environment" \
+    || bad "sign-in guard: config dir $sg_cfg, keys set:${sg_keys:- none}, signed in:${sg_bad:- none}"
+
+
+# UNATTENDED HELPER (#827 fleet lane 2): `loki control unattended` and `loki control stop --all`, driven in-process with recording fakes, so no launchctl,
+# systemctl or `loki start` ever runs (the default runners also refuse under CI and a temp HOME). Every file goes into a throwaway HOME under $T.
+# Legs: install writes only the unit file(s) (plist: RunAtLoad, StartInterval 900, no KeepAlive; Linux: service plus timer and the enable-linger line,
+# never run); an unsupported platform writes nothing; a stopped program and one with no wanted field are not resumed; a running one is, once per pass,
+# with LOKI_NONINTERACTIVE=1 in its folder; the stop marker wins over a running program and resume clears it; N resumes with no progress set wanted
+# "held" with the reason and keep every other field; a live holder of .loki/run.lock is skipped with the counter unchanged and a dead one is not;
+# a person setting wanted "running" again restarts the count, and a new commit resets it; stop --all marks the record stopped and leaves a held one
+# as it was; uninstall removes exactly the helper file. Plants (each run once by the builder, 2026-12-11; each failed the leg named): add KeepAlive to
+# launchdPlist (install_mac); drop the wanted check in reconcileUnattended (no_field); never read the stop marker (marker); count from prev when there
+# is no baseline (rerun); make uninstall remove the LaunchAgents folder (uninstall). The CLI legs run status under LOKI_CONTROL=0 through bin/loki
+# and through the bash CLI (both gates exempt it); written, not yet run.
+ua_home="$T/ua-home"; mkdir -p "$ua_home"
+ua_repo="$T/ua-repo"; mkdir -p "$ua_repo" && git -C "$ua_repo" init -q -b main && git -C "$ua_repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+cat > "$T/ua-legs.ts" <<'UAEOF'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+const [root, home, repo] = process.argv.slice(2) as [string, string, string];
+const c = await import(join(root, "loki-ts/src/commands/control.ts")), rr = await import(join(root, "loki-ts/src/util/repo_record.ts"));
+const env: NodeJS.ProcessEnv = { HOME: home, PATH: process.env.PATH, LOKI_RECORD_LOOKUP: "0", LOKI_CONTROL: "0", CI: "true" };
+const res: Record<string, string> = {};
+const files = (d: string): string[] => { const o: string[] = []; const w = (p: string): void => { for (const n of readdirSync(p)) { const f = join(p, n); if (statSync(f).isDirectory()) w(f); else o.push(relative(home, f)); } }; if (existsSync(d)) w(d); return o.sort(); };
+const runs: string[][] = [], run = (a: string[]): { ok: boolean; out: string } => { runs.push(a); return { ok: true, out: "" }; };
+const sink: string[] = [], out = (s: string): void => { sink.push(s); };
+const entry = ["/x/bun", "--no-env-file", "--config=/dev/null", "/x/loki.js"];
+// install, macOS
+let rc = c.unattended(["install"], env, { platform: "darwin", run, out, entry, uid: 501 });
+const plist = join(home, "Library/LaunchAgents/dev.autonomi.loki.unattended.plist"), pl = existsSync(plist) ? readFileSync(plist, "utf8") : "";
+res.install_mac = rc === 0 && JSON.stringify(files(home)) === JSON.stringify(["Library/LaunchAgents/dev.autonomi.loki.unattended.plist"]) && /<key>RunAtLoad<\/key>\s*<true\/>/.test(pl) && /<key>StartInterval<\/key>\s*<integer>900<\/integer>/.test(pl)
+  && !pl.includes("KeepAlive") && pl.includes("<string>reconcile</string>") && !/TOKEN|API_KEY/.test(pl) && runs.every((a) => a[0] === "launchctl") && sink.join("").includes(`wrote ${plist}`) && sink.join("").includes("after you log in") ? "ok" : `rc ${rc} files ${files(home)} runs ${JSON.stringify(runs)}`;
+// install, Linux (a second HOME so the file list is only its own)
+const lh = join(home, "..", "ua-home-linux"); mkdirSync(lh, { recursive: true }); runs.length = 0; sink.length = 0;
+rc = c.unattended(["install"], { ...env, HOME: lh, USER: "u", XDG_CONFIG_HOME: "/nowhere" }, { platform: "linux", run, out, entry });
+const lfiles: string[] = []; const lw = (p: string): void => { for (const n of readdirSync(p)) { const f = join(p, n); if (statSync(f).isDirectory()) lw(f); else lfiles.push(relative(lh, f)); } }; lw(lh);
+const svc = existsSync(join(lh, ".config/systemd/user/loki-unattended.service")) ? readFileSync(join(lh, ".config/systemd/user/loki-unattended.service"), "utf8") : "";
+res.install_linux = rc === 0 && JSON.stringify(lfiles.sort()) === JSON.stringify([".config/systemd/user/loki-unattended.service", ".config/systemd/user/loki-unattended.timer"]) && /Type=oneshot/.test(svc) && !/Restart=/.test(svc)
+  && sink.join("").includes("loginctl enable-linger u") && !runs.some((a) => a.includes("loginctl")) && !existsSync("/nowhere") ? "ok" : `rc ${rc} files ${lfiles} runs ${JSON.stringify(runs)}`;
+// unsupported platform
+const wh = join(home, "..", "ua-home-win"); mkdirSync(wh, { recursive: true });
+rc = c.unattended(["install"], { ...env, HOME: wh }, { platform: "win32" as NodeJS.Platform, run, out, entry });
+res.refuse_other = rc === 2 && readdirSync(wh).length === 0 ? "ok" : `rc ${rc} ${readdirSync(wh)}`;
+// reconcile: one registered checkout with one program record
+rr.repoRecord(repo, { env });
+const rec = join(repo, ".loki/milestones/0123456789abcdef.json"); mkdirSync(join(repo, ".loki/milestones"), { recursive: true });
+const put = (extra: Record<string, unknown>): void => writeFileSync(rec, JSON.stringify({ spec_sha256: "s1", goal: "g", waves: [], acceptance: [], complete: false, keep: 7, ...extra }));
+const get = (): Record<string, unknown> => JSON.parse(readFileSync(rec, "utf8"));
+const spawned: { argv: string[]; cwd: string; ni: string | undefined }[] = [], spawn = (argv: string[], o: { cwd: string; env: NodeJS.ProcessEnv }): number => { spawned.push({ argv, cwd: o.cwd, ni: o.env.LOKI_NONINTERACTIVE }); return 4242; };
+const tick = (): number => { const n = spawned.length; c.reconcileUnattended(env, { spawn, entry, out }); return spawned.length - n; };
+put({ wanted: "stopped", stop_reason: "stopped by you" }); res.stopped = tick() === 0 ? "ok" : "a stopped program was resumed";
+put({}); res.no_field = tick() === 0 ? "ok" : "a program with no wanted field was resumed";
+writeFileSync(c.stopMarkerPath(env), "{}"); put({ wanted: "running" });
+res.marker = tick() === 0 ? "ok" : "the stop marker did not win";
+c.unattended(["resume"], env, { out }); put({ wanted: "running" });
+const n1 = tick(), real = (p: string): string => { try { return require("node:fs").realpathSync(p); } catch { return p; } };
+res.resume = n1 === 1 && real(spawned.at(-1)!.cwd) === real(repo) && spawned.at(-1)!.ni === "1" && spawned.at(-1)!.argv.at(-1) === "start" && !existsSync(c.stopMarkerPath(env)) ? "ok" : `spawned ${n1} ${JSON.stringify(spawned.at(-1))}`;
+// a live holder of the folder (this process, with its real start time) is skipped and the counter is untouched; a dead one is not a holder
+const pidm = await import(join(root, "loki-ts/src/util/run_pid.ts")), lock = pidm.folderLockPath(repo);
+writeFileSync(lock, JSON.stringify({ pid: process.pid, start: pidm.processStartTime(process.pid), argv: [], run_id: "live" }));
+const nl = tick(), rl = get();
+res.live_holder = pidm.processStartTime(process.pid) !== null && nl === 0 && (rl.resumes_without_progress ?? 0) === 0 ? "ok" : `spawned ${nl} rec ${JSON.stringify(rl)}`;
+writeFileSync(lock, JSON.stringify({ pid: 2147483646, start: "Thu Jan  1 00:00:00 1970", argv: [], run_id: "dead" }));
+// no progress: N = noProgressRounds (2 by default); the pass above set the baseline
+const N = (await import(join(root, "loki-ts/src/engine10/types.ts"))).noProgressRounds(env);
+let more = 0; for (let i = 1; i < N; i++) more += tick();
+const before = tick(), r = get();
+res.no_progress = more === N - 1 && before === 0 && r.wanted === "held" && r.stop_reason === `resumed ${N} times with no progress` && r.resumes_without_progress === N && r.keep === 7 && r.goal === "g" && tick() === 0 ? "ok" : `more ${more} last ${before} rec ${JSON.stringify(r)}`;
+// a person sets wanted "running" again (the counter and reason stay in the record): counting starts again, so it resumes; a new commit resets the count
+writeFileSync(rec, JSON.stringify({ ...get(), wanted: "running" }));
+const a1 = tick(), r1 = get();
+res.rerun = a1 === 1 && r1.wanted === "running" && r1.resumes_without_progress === 0 ? "ok" : `spawned ${a1} rec ${JSON.stringify(r1)}`;
+const a2 = tick(), r2 = get();
+require("node:child_process").spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "progress"]);
+const a3 = tick(), r3 = get();
+res.progress_resets = a2 === 1 && r2.resumes_without_progress === 1 && a3 === 1 && r3.resumes_without_progress === 0 && r3.wanted === "running" ? "ok" : `spawned ${a2},${a3} counters ${r2.resumes_without_progress},${r3.resumes_without_progress}`;
+// status names the last pass
+sink.length = 0; c.unattended(["status"], env, { platform: "darwin", out }); const st = sink.join("");
+res.status = st.includes("installed:") && st.includes("last pass:") && st.includes("resumed") ? "ok" : st;
+// stop --all
+put({ wanted: "running" }); c.stopAllPrograms(env, { out }); const s2 = get();
+put({ wanted: "held", stop_reason: "kept reason" }); c.stopAllPrograms(env, { out }); const s3 = get();
+res.stop_all = s2.wanted === "stopped" && typeof s2.stop_reason === "string" && s2.keep === 7 && existsSync(c.stopMarkerPath(env)) && s3.wanted === "held" && s3.stop_reason === "kept reason" ? "ok" : `${JSON.stringify(s2)} ${JSON.stringify(s3)}`;
+// kill switch (`loki stop --all` = `loki control stop --all`, control.ts killSwitch): a registered open program marked running and a live stand-in run
+// (a sleep whose pid and start time are in its run.pid); after it the record says stopped, the marker exists and the stand-in has ended.
+{
+  const rp = await import(join(root, "loki-ts/src/util/run_pid.ts"));
+  rmSync(c.stopMarkerPath(env), { force: true });
+  put({ wanted: "running" });
+  const child = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+  const runDir = join(repo, ".loki/runs/e10-kswitch"); mkdirSync(runDir, { recursive: true }); rp.writeRunPid(runDir, "e10-kswitch", child.pid, ["sleep"]);
+  const rc = await c.killSwitch(env, repo);
+  const ended = await Promise.race([child.exited.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 3000))]);
+  if (!ended) child.kill("SIGKILL");
+  const k = get();
+  res.kill_switch = rc === 0 && k.wanted === "stopped" && existsSync(c.stopMarkerPath(env)) && ended ? "ok" : `rc ${rc} wanted ${k.wanted} marker ${existsSync(c.stopMarkerPath(env))} ended ${ended}`;
+}
+// uninstall removes exactly the plist
+writeFileSync(join(home, "Library/LaunchAgents/other.plist"), "x"); runs.length = 0;
+rc = c.unattended(["uninstall"], env, { platform: "darwin", run, out, uid: 501 });
+res.uninstall = rc === 0 && !existsSync(plist) && existsSync(join(home, "Library/LaunchAgents/other.plist")) && runs.length === 1 && runs[0]![1] === "bootout" ? "ok" : `rc ${rc} runs ${JSON.stringify(runs)}`;
+console.log(JSON.stringify(res));
+UAEOF
+ua_out="$(cd "$ROOT/loki-ts" && run bun --no-env-file --config=/dev/null "$T/ua-legs.ts" "$ROOT" "$ua_home" "$ua_repo" | tail -1)"
+for ua_k in install_mac install_linux refuse_other stopped no_field marker resume live_holder no_progress rerun progress_resets status stop_all kill_switch uninstall; do
+    ua_v="$(python3 -c 'import json,sys; d=json.loads(sys.argv[1]) if sys.argv[1].startswith("{") else {}; print(d.get(sys.argv[2], "missing: " + sys.argv[1][:300]))' "$ua_out" "$ua_k" 2>&1)"
+    [ "$ua_v" = ok ] && ok "unattended helper: $ua_k" || bad "unattended helper: $ua_k: $ua_v"
+done
+for ua_via in shim bash; do
+    if [ "$ua_via" = shim ]; then ua_cli="$(HOME="$T/ua-home-cli" LOKI_CONTROL=0 run "$ROOT/bin/loki" control unattended status)"
+    else ua_cli="$(HOME="$T/ua-home-cli" LOKI_CONTROL=0 LOKI_LEGACY_BASH=1 run "$ROOT/bin/loki" control unattended status)"; fi
+    case "$ua_cli" in *"not installed"*) ok "unattended helper: status works with LOKI_CONTROL=0 through the $ua_via route and reports not installed" ;; *) bad "unattended helper: status under LOKI_CONTROL=0 ($ua_via route): $ua_cli" ;; esac
+done
+[ ! -e "$T/ua-home-cli/Library" ] && [ ! -e "$T/ua-home-cli/.config" ] && ok "unattended helper: status writes no unit file" || bad "unattended helper: status wrote a unit file"
 
 finish

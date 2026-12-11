@@ -7,6 +7,1063 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## v11.244.0 - the deploy gate takes the newest receipt that verifies; `loki cost` shows the current run; old proof-format tools removed
+
+More of the cleanup (#777, #838). Nothing here was run through the test suites yet; see Limits.
+
+### Fixed
+- `loki deploy --execute` and `loki github publish`: when more than one run recorded the commit being deployed, the gate takes the newest receipt that passes every check. Before, it read only the newest receipt and refused if that one did not pass, even when an earlier run of the same commit had verified. If none passes, the refusal gives the newest one's reason. Every check is unchanged.
+- The "Current run" section of `loki cost` (and `current_run` in `--json`) reads the newest run: the receipt's cost, or the sum of the run's cost events while it is still running, with tokens and model from the run's own events. It read a metrics folder the default engine does not write. `--json` gains `current_run.run_id`.
+
+### Removed
+- 23 scripts in the tools folder that read the proof format of older releases (receipt, merge-gate and cost tools), a helper they used and a page template. Nothing in Loki, its images or its workflows called them, and they found nothing to read.
+- The image-rendering packages and data file whose only user was the removed cockpit.
+
+### Changed
+- Two config keys nothing reads (`model.prompt_repetition`, `model.confidence_routing`) are accepted and ignored with a line each, and are out of the example config.
+
+### Size
+- 43 files, 137 lines added and 9,566 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; a frozen install and the build pass with the packages removed; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- The gate was tried on a temporary repository with two receipts for one commit: older verified and newer with a bad signature passes on the older; both bad refuses with the newer one's line; no receipt gives the no-receipt line. The cost section was tried on a temporary folder with an unsealed run.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). No real deploy was made.
+- `loki cost --detail` still reads the older metrics folder.
+- Ten other scripts in the tools folder have no caller either; they are not proof-format tools and were left.
+
+### Truth meter
+- Truth meter: not measured on this candidate (01fa960a2); no score exists on this machine.
+
+## v11.243.0 - `loki deploy` and `loki github publish` work with the default engine's receipts
+
+A fault fix (#838) and more cleanup (#777). Nothing here was run through the test suites yet; see Limits.
+
+### Fixed
+- `loki deploy --execute` and `loki github publish` looked for a receipt only in a folder older releases wrote, so they refused every run by the default engine with "no Evidence Receipt found". They now read the run receipts. The gate takes the newest receipt that records the commit being deployed and refuses unless its recorded tree is that commit's tree, the change from its base commit re-derived on this machine matches the hash in the receipt, and `loki verify <run id>` passes. Each refusal is one line: TAMPERED, UNCHECKED, UNSIGNED, or intact but the run did not verify.
+- `loki outcomes` reads run receipts and reports whether each run's change survived or was reverted.
+- The per-run history in `loki cost` (also `--json` and `--csv`) and the Hub's cost timeline list one row per run: run id, sealed time, model, cost and verdict.
+- `loki own` and `loki handoff` print the handoff the run wrote; `--md` copies it into the project.
+- `loki status --json` under the shell route prints the run status. The fleet runs view and the MCP state tool read each project's newest run.
+- Bare `loki verify` goes to the default engine whenever a run exists, and the shell verifier's banner no longer reports NOT VERIFIED because of files from older releases.
+
+### Removed
+- `loki deploy --allow-unanchored`: a run receipt always records the commit it verified, so there is nothing unanchored to allow. The flag exits with one line.
+- `loki receipt passport` and `loki receipt chain`, with pointers to `loki verify <run id> --export-dsse` and `loki verify <run id>`.
+- `loki cockpit`, bare `loki metrics` and `loki report metrics`: everything they showed came from the removed engine. Each prints one line pointing to `loki status`, `loki runs` or `loki report kpis`. `loki metrics prometheus` is unchanged.
+- The Hub's tasks routes answer 410 with a pointer to the queue and runs routes; nothing wrote what they read.
+- From JSON outputs, fields nothing can fill: `iteration` in fleet runs, `files_changed` in cost history, `autonomy_state` and `continuity_exists` in the MCP state tool (which gains `latest_run`).
+- The chart receiver's route that published a signing key which signed nothing. Workers sign the receipts they seal.
+
+### Size
+- 45 files, 475 lines added and 5,316 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the chart lints; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- The deploy gate was tried on temporary repositories with a receipt signed under a throwaway home: a good receipt passes; a moved HEAD, a bad signature, a wrong tree and a wrong change hash each refuse with their own line. `loki outcomes` and the cost history were tried the same way.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). No real deploy and no real `loki github publish` was made with the new gate.
+- The gate trusts receipts signed by a key this machine holds. A receipt sealed on another machine reads UNCHECKED and refuses unless its public key is listed as a retired key.
+- When two runs recorded the same commit, the gate reads only the newer receipt; if that one did not verify, the deploy is refused even if the older one did.
+- Scripts in the tools folder that read the older proof format remain; they are not `loki` commands and find nothing to read. The "current run" section of `loki cost` still reads a metrics folder the default engine may not write.
+
+### Truth meter
+- Truth meter: not measured on this candidate (14d68f404); no score exists on this machine.
+
+## v11.242.0 - every `loki receipt` command acts on a run id and its receipt; the MCP registry job passes on a rerun
+
+More of the cleanup (#777, #837). Nothing here was run through the test suites yet; see Limits.
+
+### Fixed
+- `loki receipt open`, `md`, `badge`, `share`, `verify` and `show` read the default engine's receipt for a run id. An id with no receipt gets one line saying receipts are named by run id and how to list them.
+- `loki receipt verify <run id>` is `loki verify <run id>`, with its options and exit codes. Two options it used to drop silently for a run id (`--jwks`, `--human`) are refused with one line.
+- `loki receipt md` prints a short summary: verdict, signature check, commits, check counts, what was not proven, cost, the verify command and the badge if earned. A tampered receipt prints only TAMPERED.
+- `loki share` and `loki report share` always failed. Each now points at `loki receipt share <run id>`.
+- The release workflow's MCP registry job passes when the registry already has the version, and a real failure prints the publisher's message. A rerun of a release showed that job red for a version it had already published.
+- The example config file shipped with Loki passes `loki config validate`. Its blocked-commands line held characters no config value may hold, so a copied example printed a rejection on every load and the value never applied; the line only restated the built-in default. A second key in it that nothing reads is removed.
+
+### Removed
+- The proof-page readers behind the receipt commands, `loki receipt share --hosted` (it only ever published proof pages) and the hosted-proof settings.
+- A helper nothing called that set a three-iteration limit nothing read, with the help and Docker lines that described it.
+
+### Changed
+- A config file that still sets the removed completion keys (promise, max iterations, the uncertainty keys) validates with a line per key saying it is ignored.
+- The exit-code page matches the code: FAILED, PARTIAL, BUDGET_STOP, BLOCKED and STALLED exit 20 under durable state; VERIFIED and ALREADY_SATISFIED exit 0; a signal cancel keeps 130 or 143.
+- The signed-receipts page describes checking a receipt on another machine (`loki receipt key`, `loki verify --pubkey`) in place of a section about a removed remote-start mode.
+
+### Size
+- 17 files, 348 lines added and 2,383 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- The receipt commands were tried on a temporary folder: old ids, usage errors, a tampered receipt and an unsigned one. The registry job's step was run with a stand-in publisher in four cases: already published, refused then found, refused and absent, fresh publish.
+
+### Limits
+- No test suite was run on this release, and no suite leg covers the receipt subcommands. One full pass over all releases since 11.216.1 is owed (#818).
+- The registry job has not yet run on GitHub in its new form; this release is its first run.
+- Known and being fixed: `loki deploy` and `loki github publish` look for a receipt in a folder from older releases and refuse every run by the default engine with "no Evidence Receipt found". `loki own`, `loki outcomes` and the per-run history in `loki cost` show nothing for the same reason. `loki status --json` leaves its phase and iteration fields empty.
+
+### Truth meter
+- Truth meter: not measured on this candidate (4d6753887); no score exists on this machine.
+
+## v11.241.0 - `loki receipt list` and `show` read real receipts; the compose file and enterprise pages made true
+
+More of the cleanup (#777, #837). Nothing here was run through the test suites yet; see Limits.
+
+### Fixed
+- `loki receipt list` lists the default engine's receipts, newest first, with run id, sealed time, verdict and cost (`--json` gives the same rows). `loki receipt show <run id>` runs the same check as `loki verify` (`--json` prints the stored receipt). Both read a folder from older releases before and showed "No proofs found" to a person with real runs.
+
+### Removed
+- The Splunk and CEF exporter and its settings. Nothing called it, so those settings never sent anything; the page now says Loki has no built-in forwarding.
+- Bare `loki report`, which read only the removed engine's files. It now points to `loki status`, `loki receipt list`, `loki receipt show` and `loki report kpis`.
+- The webhook receiver from the Docker Compose file. Compose has no Hub queue or workers, and the receiver ran builds in a container with no credentials to build with. The compose service profile is a worker plus Redis; webhooks go to the chart's receiver or to `loki trigger` on a machine that holds the credentials.
+- Three undocumented settings: two old opt-outs (`LOKI_CONTINUE_FIX`, `LOKI_GROUP_RESUME`) and one duplicate of the host guard switch (`LOKI_WORKSPACE_ROOTS`).
+
+### Changed
+- Enterprise pages no longer tell people to configure TLS with a flag the product refuses (terminate TLS at a proxy), no longer show a port and settings that do not exist, and list the roles that exist (worker, intake).
+- The signed-receipts page says who signs: the worker that ran the build. It had described a separate signing receiver that was never offered.
+- Eight more settings users can set are documented.
+
+### Size
+- 16 files, 126 lines added and 1,474 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- `loki receipt list` and `show` were tried on a fixture: list in text and JSON, and show of an unknown id exits non-zero. `docker compose config` validates.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- `loki receipt open`, `md`, `badge`, `share` and `verify` still accept old proof ids; being fixed.
+- 19 undocumented settings are read inside calibration-protected files and were not touched.
+
+### Truth meter
+- Truth meter: not measured on this candidate (f5d94677c); no score exists on this machine.
+
+## v11.240.0 - a narrow intake role for the webhook receiver; audit pages that describe what exists; a server database URL is refused
+
+Security and honesty fixes (#828, #831, #832, #835) and more deletion (#777). Nothing here was run through the test suites yet; see Limits.
+
+### Security
+- A new `intake` role whose tokens can only queue work (`queue:enqueue`): they can POST to the queue and nothing else. No lease, no settings, no cancel, no reading items, and only for their own organisation's repositories. No existing role or token gains the scope. The open-item cap applies to it.
+- The chart's optional webhook receiver now uses an intake-role token from its own secret. It no longer holds the Hub owner token, a model key or a GitHub token. The chart refuses to render the receiver without tenancy on (the Hub accepts role tokens only then) or without that secret.
+- The Hub's database setting given a server database URL (for example one starting with postgres://) is refused at start with one line and a non-zero exit. Before, the URL was treated as a file path and the Hub quietly ran on a SQLite file named after it. The value is never echoed.
+- The chart refuses more than one Hub replica in every configuration. One combination of storage settings used to render two Hubs, each with its own separate database behind one service.
+
+### Audit, made true
+- Removed: the dashboard audit log writer and its settings (rotation, retention, syslog forwarding, the on and off switches). It belonged to a server removed long ago and nothing called it, so the audit entries four pages described were never written. `loki enterprise audit`, `loki audit log`, `loki audit count`, `loki audit link-manifest` and `loki audit verify-manifest` read or anchored files nothing writes; they are removed or point to where records live. Logs left by older installs can still be verified.
+- The audit pages now describe the three records that exist, each with how to read and export it: the event log of each run, the signed receipt (`loki verify`), and the Hub's record of who did what (GET /v1/audit).
+- The gaps are stated in those pages: no file, syslog or SIEM export of the Hub's records (paging the route is the only way out); no retention setting for them; no streaming to another system; actions taken outside the Hub are not recorded there; if writing a record fails the action still happens; without tenancy the actor is always "local"; lines appended to a run's event log after its seal are not covered by `loki verify`.
+- `loki heal --strict` and its setting are removed: they never blocked anything. The help says what `loki heal` enforces (the phase gate on `--resume`).
+
+### Removed
+- The unstarted HTTP API server (the api folder and its launcher, about 9,900 lines). Nothing in Loki started it; the Hub covers what it did. `loki api` itself is unchanged.
+- A setting nothing ever set (`LOKI_START_API`).
+
+### Changed
+- `loki config show` prints only settings something reads. It had been printing removed-engine values as current.
+- A config file that still sets the removed audit key, or the removed autonomy and perpetual-mode keys, validates with a line per key saying it is ignored.
+- The cost-controls page matches the code: two caps, cost and time, neither set by default; a cap reached before the seal ends BUDGET_STOP with exit 3 and the work is kept as a commit.
+- An enterprise page no longer promises staged-autonomy modes that nothing reads.
+
+### Size
+- 81 files, 843 lines added and 13,156 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the chart lints, renders in 13 configurations and refuses 4 invalid ones naming the missing value; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- The server database refusal was tried on five entry points in a throwaway folder: each exited non-zero with the line, no password appeared, no file was created.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). The new intake-role check parses but was not run.
+- The chart has never been installed on a real cluster; a manual scale of the Hub after install is not prevented by a render-time check.
+- Through the receiver only GitHub issue events reach the workers. With an intake token the receiver's own job and chat sources cannot lease work and fail in the receiver pod.
+- Still to come: `loki receipt list` and `loki receipt show` read a folder from older releases and show nothing; the compose file's receiver has the gap the removed chart had.
+
+### Truth meter
+- Truth meter: not measured on this candidate (4906eddd8); no score exists on this machine.
+
+## v11.239.0 - a program opens its pull request and can span repositories; true Hub metrics; 33 old opt-out switches removed
+
+Fleet architecture lane 10 (#828) and a large cleanup (#777, #830, #833). Nothing here was run through the test suites or a real model run yet; see Limits.
+
+### Programs
+- A program opens ONE pull request at the end, for its program branch, when an origin exists and `--no-pr` was not passed. An open pull request for the branch is found and updated, not created twice. It is a draft unless the program is VERIFIED on the commit that was pushed. It never pushes to the default branch. The body is the account: the goal, the label with the base and tree it describes, the parts, each goal line with the receipt that proved it (named by run id and hash, never a local path), and what is not proven.
+- A program can span several repositories (experimental). A part names its repository; it is found among repositories the program already uses, your answer to a held question, `--repo <dir>` (repeatable, with `--program`), or a registered checkout that matches exactly once. An unknown or ambiguous name holds the program and asks you; nothing is cloned from a name a model chose. Each repository gets its own program branch, worktrees, integration, label and pull request. A goal line that needs several repositories counts only when its check passes with their final trees present side by side; otherwise it stays open and the program reads PARTIAL. The account gives each repository's label and pull request, the order to merge them, and one overall line. `loki status` shows each repository.
+- A single-repository program is unchanged (its record and output match a hash recorded on 11.238.0).
+
+### Fixed
+- The Hub's `/v1/metrics` reported files the default engine never writes. It now reports `loki_run_active`, `loki_runs_total`, `loki_runs_by_verdict` and `loki_cost_usd` from the engine's own run records.
+- Earned merge (`LOKI_EARNED_MERGE=1`) refused every pull request, because its per-path history read a folder nothing writes. `loki trust --check` now reads receipts and derives each run's changed paths from the receipt's own base and head commits. It counts VERIFIED receipts for a path; it does not check that the run's pull request was merged.
+- `loki why` and `loki next` said "no run found" after a real run. `loki why` shows `loki status`; `loki next --suggest` uses the current run.
+- A GitHub "issue opened" webhook, with the Hub queue on, becomes one queue item the workers build. It used to run inside the receiver, which has no credentials to build with.
+
+### Removed
+- Metrics, by name (a dashboard or alert that uses one needs updating): loki_session_status, loki_iteration_current, loki_iteration_max, loki_tasks_total, loki_agents_active, loki_agents_total, loki_events_total, loki_uptime_seconds, loki_receipts_total, loki_receipts_by_verdict, loki_receipts_with_provenance.
+- 33 undocumented switches whose only job was to turn a shipped default back off, with the code they guarded. Those defaults now always apply; notably the review during the build stage on issue runs, the Wall referee, and the overlap of the no-regression check with verify.
+- The older Helm chart (helm/loki-mode): its webhook path never worked. The one chart is deploy/helm/autonomi, which gains an optional webhook receiver (off by default).
+- The expectation-ledger gate, healing hooks nothing called, an unused audit verifier, an audit prune that never ran, the legacy end-state handling behind `loki why` and `loki next`, and the judge and Wall settings that duplicated others.
+- A config file that still sets the removed council's keys validates, with a line per key saying it is ignored.
+
+### Documented
+- The earned-merge settings, five settings whose effect was unclear, and why unattended incident-triggered runs keep a default limit (10 dollars, 30 minutes: nobody chose to start that run; any value you set replaces it and 0 removes it).
+- The metrics pages are rewritten from the route, including their dashboard and alert examples.
+
+### Size
+- 96 files, 1,323 lines added and 5,173 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the chart lints and renders in 13 configurations and refuses 3 invalid ones with a reason; the release syntax gate, version consistency and the secret scan pass; no label file changed.
+- The metrics route was checked on a fixture with two receipts and a live run; earned merge on a throwaway repository with three receipts.
+- The program checks pass with stand-ins, including two repositories with one part depending on the other, and a line spanning repositories kept open when proven in only one.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). Legs rewritten for the removed switches have not run; one fallback after a fix round lost its end-to-end check.
+- No real GitHub pull request was opened by a program: GitHub was a stub and the test origin was local. No real model has planned a program.
+- A part's own run sees only its own repository, so with the real engine a goal line that needs two repositories can be proven only by the closing check, not inside a part. A remote (`--hub`) part in a second repository is not run. A new repository joins without an approval step.
+- The optional webhook receiver holds the Hub owner token, because queueing work is owner-only today; a narrow intake role is being built. Leave the receiver off on an exposed network until then. Only GitHub issue events reach the workers.
+- The chart has never been installed on a real cluster.
+
+### Truth meter
+- Truth meter: not measured on this candidate (7e0fbd8e9); no score exists on this machine.
+
+## v11.238.1 - a keep list for variables your tests need inside agent sessions
+
+Closes a gap opened in 11.237.0, where secret-looking environment variables stopped reaching agent sessions with no way to keep one a project's tests need (#836, #834). Nothing here was run through the test suites yet; see Limits.
+
+### Added
+- A keep list that belongs to the person, never to the repository. Set it once with `loki config set --global session.keep_env 'PGPASSWORD,CLOUD_*'` (exact names, or a prefix ending in `*`); it is stored in your user settings file, `~/.config/loki-mode/settings.json`. Names on it reach every agent session of a run, including database connection settings and sessions run in a container. Nothing in a repository is read for this: a list placed in the repository's own config or `.env` is not honoured, and `loki config set` without `--global` refuses the key and says why.
+- The run tells you once, at the start, how many secret-looking variables are not passed to agent sessions and the exact way to pass one. Not printed under `--json` or `--quiet`.
+- Each session records how many variables were kept at your request and their names (never values), so a reviewer can see what the agent could read.
+
+### Changed
+- An agent session cannot read or write the user settings file that holds the keep list, so a session cannot widen the list for a later run.
+- One-turn model calls with no tools (judges, consults), the command-line judge and patch calls, and the review agent now get the same filtered environment as build sessions: the model provider's login and package-registry credentials, and nothing else secret-looking. Before, they received the full environment.
+- Database connection settings removed from a session are now counted as withheld, so the number in the hint is right.
+
+### Size
+- 10 files, 242 lines added, 19 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the release syntax gate and the secret scan pass; no label file changed.
+- Three runs through the real engine on the test stub: with a database password name and a token name listed, both reached the build session, an unlisted one did not, and the run ended VERIFIED; with an empty list, exactly one hint line was printed; with `--json`, no hint and valid JSON on standard output.
+- The keep-list checks pass, and ten planted defects were each caught.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). Two suites that exercise changed code (the judge through a stub CLI, and the container arguments) were not rerun.
+- No real container was started with a kept name; the container check builds the arguments only.
+- The guard that protects the settings file works on the text of a command, so a path built in pieces at run time is not caught by it; the session's own permission rules still deny Read and Edit of the file.
+- `claude --version`, `claude --help` and `claude auth status`, which send no prompt, still run with the full environment.
+
+### Truth meter
+- Truth meter: not measured on this candidate (e1399cc9e); no score exists on this machine.
+
+## v11.238.0 - a container isolation tier; program parts on remote workers; 116 settings documented, 25 removed
+
+Fleet architecture lanes 5 and 7 and the rest of lane 6 (#828), and a settings pass (#777). Nothing here was run through the test suites or a real model run yet; see Limits.
+
+### Container isolation (`--isolation container`)
+- Each agent session runs in a fresh container, removed when the session ends. `--isolation` now takes `none`, `worktree`, `container` and `worktree,container`: where the code lives and where a session runs are two separate choices.
+- Hardened: all capabilities dropped, no new privileges, a read-only root filesystem, your user id inside so files stay owned by you, no Docker socket, nothing mounted from the home directory. Git works inside (commit, stash), with the repository's hooks and config mounted read-only so a session cannot plant something host git would later run.
+- The run refuses at the start, before any spend, and never runs at a weaker tier than asked: when Docker does not answer, the image is missing or built for another version, the hardening flags are incomplete, the provider is not Claude, or no login is in the environment. The first line states the tier: "container (...); sessions in container, checks on host".
+- The login is passed by name only; its value never appears in a command line, an image layer, a file or a log.
+
+### Program parts on remote workers (`loki start --program --hub`, experimental)
+- A program's parts become Hub queue items that `loki queue work` on other machines runs. Each part is queued once, even across restarts. The machine that owns the program still merges, re-checks and labels every part: a worker never merges into the program branch and never signs for the program.
+- A worker pushes its work and its evidence (receipt, events, kept proof) by compare-and-swap. A worker that lost its lease cannot complete or push. The label comes only from the receipt the driver verifies itself, never from the worker's message.
+- A usage limit or expired login on a worker hands the part back without counting an attempt, held until the provider's reset. The Hub halt stops new parts being queued; stopping a program cancels its outstanding items.
+- Workers report their receipt-signing key; the Hub stores it as claimed, never trusted. The Hub owner trusts or revokes a key with `loki control runners keys | trust | revoke`. A part signed by an unregistered key holds the program with a reason naming the runner; once the key is trusted, the next start lands that part without re-running it. A landed part records which key vouched for it.
+- With no reachable Hub or no fetchable origin the program refuses at start; it never falls back to running parts locally.
+
+### Changed
+- `loki verify` verifies a receipt signed by another machine's key when that key is on the project's `receipts.trusted_keys` list (it read "unchecked, no key" before).
+- The judge model is set through the advisor role; the undocumented `LOKI_JUDGE_MODEL` and `LOKI_E10_QUESTION_MODEL` are removed. `LOKI_WALL_HOLDOUT_RATIO=0` is the one way to turn the Wall holdout off.
+- A config file that still sets the removed council's keys validates, with one line per key saying it is ignored.
+
+### Settings
+- 116 settings that users can set and no document named are documented in docs/environment-variables.md. 25 were removed: 8 duplicates of another setting or flag and 17 that nothing read or that did nothing, with about 1,300 lines of code nothing called.
+- Documentation corrected: the Docker page lists only settings the image reads; the enterprise pages say what the telemetry bridge sends (a trace of finished runs, started by hand, no metrics) in place of a promise of traces and metrics.
+
+### Size
+- 54 files, 4,084 lines added and 2,101 deleted. About 2,700 of the added lines are one generated database migration snapshot.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the release syntax gate and the secret scan pass; no label file changed.
+- Measured in real containers (Docker 29): the home directory's SSH folder is not visible, there is no Docker socket, commits made inside show on the host branch, writing the git config fails, and a hung session killed the way the runner kills it left no container behind.
+- Ten remote-part checks pass with stand-ins: queued once across a restart; a part run by the real worker loop landed through the one integrator with its lines proven on the merged tree; a zombie's completion refused; an unverifiable receipt held although the worker said VERIFIED; halt, stop and usage-limit hand-back; trusted and untrusted worker keys.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- No session that talks to the model has run in a container. Inside a container the Claude CLI cannot use a macOS Keychain login: an API key or token must be in the environment. Private-registry installs do not work inside a container session yet, and code the session runs can read the login token until an egress proxy exists. Loki's own checks still run on the host.
+- No real second machine and no real engine run has exercised remote parts: workers were the real queue loop with stub runners, the Hub was in-process, the origin a local repository. Receipt verification was stubbed in most checks.
+- Remote parts of one repository run one at a time unless the operator raises the per-repository limit. The usage-limit pause is per item, not per organisation.
+- A repository's own Claude Code setup is still not loaded in sessions. The Hub on a server database and several repositories in one program are not built.
+
+### Truth meter
+- Truth meter: not measured on this candidate (a8afb02eb); no score exists on this machine.
+
+## v11.237.0 - program parts run in their own worktrees with one integrator; sessions get no secrets; Hub halt switch, quota and worker role
+
+First lanes of the fleet architecture (#828), the rest of the program road (#827) and a fourth deletion batch (#777). Nothing here was run through the test suites or a real model run yet; see Limits.
+
+### Programs (`loki start --program`)
+- Your checkout and branch are never touched. Every part runs in its own managed worktree on a branch cut from the program branch, which is never checked out anywhere and moves only by compare-and-swap after the merged code passes its checks.
+- One integrator merges finished parts one at a time and re-runs that part's tests and kept proof on the merged tree. A conflict, or a check that goes red after the merge, is never counted as landed: a fix part rebuilds it the next round. A line counts as proven only by a check on the merged tree. Before the label, the current target is merged in and the closing check runs on that exact tree; the label names the base and tree it describes.
+- Parts whose files do not overlap can run side by side with `--parallel N`; the default is one at a time. A part that writes outside the files it declared is not merged and runs again alone.
+- A program records whether it is running, stopped or held, and why. A stop written to disk wins over the driver, which re-reads it before every part and every merge. A stopped program is never continued by a bare start; `loki start --program` restarts it deliberately. Stopping a program stops its part runs.
+- With this release the opt-in login helper (`loki control unattended install`) can resume a program marked running after a reboot or logout.
+
+### Security
+- Agent sessions no longer receive secret-shaped environment variables (keys, tokens, passwords, credentials, cloud provider variables, URLs with an embedded password). Kept: the model provider's own login, and package-registry credentials, so dependency installs on private registries keep working; both are counted on the session record, never shown.
+- Sessions cannot read Loki's receipt signing key, the Hub token, or the usual credential stores (`~/.ssh`, `~/.aws`, `~/.kube`, `~/.npmrc`, `~/.netrc`, Docker, GitHub CLI and Claude credential files): the read is denied in the session's permissions and refused by the command guard.
+- The command guard takes its settings from a private file Loki writes before the session starts, checked by a digest, with fixed interpreter paths; it no longer trusts the session's environment.
+- Every run states its isolation level at the start ("process, no OS sandbox" or "process with OS sandbox") and records it. `LOKI_OS_SANDBOX=auto` is decided by running one command inside the sandbox; there is no silent fallback, and `on` is refused when the sandbox is unavailable.
+- `loki verify` counts a signature only under a key on the project's `receipts.trusted_keys` list when that list has a usable key; a valid signature by an unlisted key reads "signed by a key that is not registered here". With no list, behaviour is unchanged.
+
+### Hub
+- A global halt switch: while set, the Hub hands out no new work; queueing still succeeds.
+- A cap on open items, global or per organisation, checked when work is queued (429 with the cap when exceeded). No cap by default.
+- A `worker` role whose tokens can only lease and complete queue work for their own organisation and read queue depth. Workers and autoscalers no longer need the owner token.
+
+### Cluster chart
+- The chart matches the code: no references to the removed engine; workers run `loki queue work` against the Hub queue by default; a restricted seccomp profile; a value to select a sandboxed runtime class; a pod disruption does not count as a failed job; with the network policy on, worker egress is denied except DNS, the Hub and public HTTPS; a separate token for the autoscaler. What happens when a worker pod is lost is stated as it is: the lease expires and another worker takes the item.
+
+### Fixed
+- `loki start --verify-max-time` is accepted, as its help says (the router refused it).
+- `loki trust` reads the default engine's receipts. It read a folder nothing writes and always said "not enough history".
+
+### Removed
+- About 4,500 lines of code nothing called (including a folder of protocol server and client code that never shipped), 16 settings nothing set, a setting documented as working that never reached a run (`LOKI_SESSION_STAMP`), a Python script behind `loki trust`, and the remaining text describing the removed completion council and bash engine as running.
+
+### Size
+- About 110 files, 2,150 lines added and 6,950 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the chart lints and renders in three worker modes; the release syntax gate passes; no label file changed.
+- Through the real engine on the test stub: an ordinary task ended VERIFIED and opened its pull request on both routes with the secret filter, the guard file and the deny rules in place; a session's read of the signing key was refused in every session and the run still finished; a program ran, was killed with kill -9, continued and ended VERIFIED with the person's checkout clean on its branch.
+- The secret filter was run over one real machine's variable names: three withheld, all tokens, no false positive.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- No real model has planned a program. Side-by-side parts were seen landing with stand-in parts only, never through the real engine, which is why the default is one at a time.
+- The chart has never been installed on a real cluster.
+- A session runs as the same user, so it can still edit Loki's own files; a credential path built at run time is not seen by the guard. Strong isolation for an untrusted repository needs the container tier, which is not built.
+- A Hub halt stops new leases; it does not interrupt work already running. There is no per-organisation halt and no rate limit per token.
+- The Hub does not yet record each runner's signing key; the trusted list is the project's file.
+- `loki trust --check` still refuses every path. A program opens no pull request; it prints the push and pull request commands.
+- Not built yet from the architecture: remote part workers, the container and microVM executors, the Hub on a server database, several repositories in one program.
+
+### Truth meter
+- Truth meter: not measured on this candidate (eefdab725); no score exists on this machine.
+
+## v11.236.0 - one kill switch, opt-in unattended restart, `loki run` builds again
+
+Third deletion batch (#777) and the first lane of the fleet architecture (#828). Nothing here was run through the test suites yet; see Limits.
+
+### Added
+- `loki control unattended install | uninstall | status | resume` (opt-in). Install writes one login helper and prints the file it wrote, how to remove it and its limits: a LaunchAgent on macOS (at login and every 15 minutes, no KeepAlive) or a systemd user service and timer on Linux (it prints the `loginctl enable-linger` line for you to run). The helper makes one short pass: for each registered folder with an open program marked running, it starts the same `loki start` you would type, then exits. It never resumes a program that is stopped or held, or one whose record carries no explicit running mark, or a folder a live process already holds; a stop marker wins over everything. After repeated resumes with no new commit and no newly proven line it marks the program held, records why and stops resuming. Nothing is installed unless you ask.
+
+### Fixed
+- `loki stop --all` now stops every live run you own. It used to kill by a process-name pattern that matched only the removed engine's scripts, so it never stopped a current run. `loki stop --all` and `loki control stop --all` are one command: it first marks every registered open program stopped and writes the stop marker, then stops every live run in this folder, registered checkouts, registered projects and Loki's own checkouts, each through its verified pid file. Never by name or pattern. `loki control unattended resume` clears the marker.
+- `loki run <issue>` builds the issue. It had been a flow that always ended in a refusal; it is again the documented alias of `loki start`.
+
+### Removed
+- Commands and outputs that showed nothing true on the default engine, because nothing writes their data any more: `loki trust detail` and trust-metrics (bare `loki trust` stays), the "phase1" block of the status JSON, the Hub's council read routes (the old paths answer 410), `loki proof phases`, the `lokistore` package with its helm storage settings and Dockerfile copies. An `.env` file that still sets those storage variables now fails `loki config validate`.
+- The remote submit client, which no command could reach, and start flags the router refuses.
+
+### Changed
+- The Slack, Teams and audit settings documents name the variables the code reads (`SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET`, `TEAMS_SECURITY_TOKEN`; audit is on by default and `LOKI_AUDIT_DISABLED` turns it off). The names documented before did nothing.
+- 15 settings users need are documented. Remaining documents that cited the removed engine's eight gates point at the checks the default engine runs.
+
+### Size
+- 69 files, 779 lines added, 4,353 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; shell, Python and JSON syntax clean; the release syntax gate passes; no label file changed.
+- The kill switch was tried in a throwaway home folder with stand-in processes: the program record said stopped, the marker existed and the stand-in ended. The helper's 14 in-process checks pass with stand-ins for the system service commands, and five planted defects each made a named check fail. The helm chart renders in three worker modes.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- The login helper was never loaded as a real service: that it fires at login and on its timer, and that a resumed run continues with the helper's minimal environment, is not verified. On macOS it starts after login, not at a bare reboot. No work happens while a machine sleeps. An expired login still needs a person.
+- Until the next release marks programs as running, the helper resumes nothing.
+- No real build was stopped with the kill switch.
+- Two header comments in the verify stage describe behaviour the code does not have (deep verify also runs after PARTIAL; the secret scan runs on the high tier only); the documents follow the code.
+
+### Truth meter
+- Truth meter: not measured on this candidate (8b0e82f9d); no score exists on this machine.
+
+## v11.235.0 - `loki stop` and the Hub's pause, resume and stop now reach a running build
+
+A fault fix and a second deletion batch (#777). Nothing here was run through the test suites yet; see Limits.
+
+### Fixed
+- Plain `loki stop` did not stop a run on the default engine. It looked only for the removed engine's pid files, printed "No active session running", and the run kept going. It now stops the folder's live run: SIGTERM to the supervisor recorded in the run's own pid file, after the same identity checks the Hub's per-run stop makes. Never by process name or pattern.
+- The Hub's `/v1/control/pause`, `/v1/control/resume` and `/v1/control/stop` (and the `/api/control/*` paths the SDKs point to) did nothing to a running build: they wrote files only the removed engine read. Pause and resume now write the run's stage-boundary request; resume of a run that is not paused answers 409; stop sends the verified signal. The council-review route answers 410, because that council went with the removed engine.
+- Unaffected and already working: `loki pause`, `loki resume`, `loki cancel`, `loki stop --graceful`, and the Hub's per-run stop.
+
+### Removed
+- `loki syslog`, which printed "sent successfully" and sent nothing, and its settings.
+- Bash paths that ended in a refusal or read files nothing writes: the dead flag parsing in the old start path, `loki bench`, `loki agent start` (it now points to `loki start "<task>"`; `loki agent run` stays), the readers of a proof id file nothing writes, the trigger server's proof route that always answered 404.
+- Runner, MCP and Python code only the removed engine reached: old state save and load functions, an unused budget check, `loki internal reviewer-git-env`, a checkpoint sync script, an unused trust event writer, the injection of a learnings file nothing writes, and two MCP tools that read files no code ever wrote. The MCP server has 43 tools.
+- Help-only settings no code read.
+
+### Changed
+- The quality-gate documentation describes what the default engine runs (the stage order, the Wall, the verify checks, the proof road, cross-review, how seal decides the label, deep verify), each with the file that does it, in place of the removed engine's eight gates.
+
+### Size
+- 57 files, 381 lines added, 2,946 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; shell and Python syntax clean; the release syntax gate passes; no label file changed.
+- The control fix was tried once against a stand-in process recorded in a run pid file: pause wrote the request, resume answered 200 then 409, stop answered 200 and the process ended.
+
+### Limits
+- No test suite was run on this release, and no real build was stopped or paused with it. One full pass over all releases since 11.216.1 is owed (#818).
+- `loki stop --all` still looks only for the removed engine's processes, so it does not stop builds in other folders.
+- Known and not yet fixed: `loki run <issue>` appears to end in a refusal; `loki trust detail` shows nothing real on the default engine; some documents still mention the eight gates; four code header comments describe defaults the code does not have (the documents follow the code).
+
+### Truth meter
+- Truth meter: not measured on this candidate (15ac0a23c); no score exists on this machine.
+
+## v11.234.0 - goals worked as a program of parts (`loki start --program`); ultracode for large tasks; no size or count limit Loki sets itself
+
+Second part of the work to remove every limit Loki itself imposes and to let a goal run for days or weeks (#827). Nothing here was run through the test suites or a real model run yet; see Limits.
+
+### Added
+- `loki start --program "<goal>"` (experimental): a goal is worked as a program. A planner plans one round of parts at a time from a record on disk; each part is an ordinary run with its own receipt and its acceptance lines handed over word for word; parts land on a program branch (created first when you are on the default branch, never silently on it). An expired login, spent credit, a usage pause or a cancel sends the part back to planned and exits without counting as a failure. At the end the driver re-runs each part's kept proof on the final tree, reopens any line that is not green there, and prints an account: parts with receipts, lines proven and by which receipt, lines dropped with reasons, the file inventory, the old-behaviour comparison, cost and time, the label and the reason it is not higher, and the push and pull request commands. A bare `loki start` in a folder with an open program continues it; `--fresh --program` sets the old one aside and starts new.
+- `loki status` shows a program: its goal, round, parts by state, lines proven, whether it is running, waiting (with the reset time) or stopped, cost and the next step. `loki answer` reaches the next round's planner. Output is unchanged when no program exists.
+- The build session of a task judged large runs with Claude Code's ultracode (its own multi-agent workflows) by default, on both routes. Small and normal tasks are unchanged. The run records "requested", and "used" only when a nested agent was actually seen. `LOKI_E10_ULTRACODE=0` turns it off; `=1` forces it on.
+
+### Changed
+- No default cap on judge calls (it was 6 per run). The same question on an unchanged tree is answered from the run's record at no cost.
+- A session the watchdog stopped is continued, but only while a measured count improves or a planned file appears; the first resume without either ends it.
+- A pause lasts until you resume or cancel (the hang rule was ending it after 30 minutes).
+- The watchdog treats a multi-agent session's progress and finished nested agents as signs of life, and still ends one that only churns agents without changing a file (about 3 hours by default).
+- Plans, promises, acceptance lists, proofs and reviews cover the whole goal: no cut at 5 promise lines, 10 plan lines, 12 proof asks, 50 acceptance lines or 240,000 characters of diff. Large diffs and long lists are checked in parts, and the record says how many; a part that got no answer is a not-checked line, never a pass.
+- A prompt over 100,000 bytes goes to Claude on standard input, and a brief of that size goes to the session as a file, so the operating system's per-argument limit no longer applies. No default 2 hour timeout on engine sessions.
+- The Hub's New work box takes 100,000 characters (was 10,000), and a description too large for one argument is started as a file.
+- A user's `--parallel` above 4, continue count above 10, proof loop count, split slice count and modernize worker count are honoured.
+- A split whose planner could not answer (login, limit, credit) exits resumable instead of running the whole task as one run; a local split keeps running independent parts after one fails.
+
+### Removed
+- 72 settings that no code read, with their documentation; three MCP tools that read files only the removed engine wrote (the server has 45 tools); about 1,000 lines of documentation of the removed engine's settings and gates; comments in 75 files that described it as running.
+- The fixed counts and cuts listed above.
+
+### Not shipped, and why
+- Automatic entry into a program from a one-line goal. It waits for one real-model program run and for the pull request at the end; until then the flag is the entry.
+- Loading a repository's own Claude Code setup (skills, hooks, subagents, MCP servers) inside engine sessions. On the command-line route a repository setting could switch off Loki's command guard; it waits for the container tier.
+- Parallel parts and a pull request per round.
+
+### Size
+- 166 files, about 2,540 lines added and 2,030 deleted. Product source: about 1,650 added, 940 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; the release syntax gate passes; no label file changed.
+- One program was run end to end through the real engine on the test stub: two parts over two rounds, the closing check, label VERIFIED; a part that broke an earlier part's work was caught by the closing check; a kill -9 mid-part was recovered and the part recorded once; a large goal without the flag took the ordinary path with one judge call. That run found and fixed three faults before release.
+- Unit checks for the judge reuse, the watchdog rules, the nested-agent counter, the review in parts and the program record were run once from source.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- No real model has answered a program planning round. The program road is unmeasured on cost, time and outcome.
+- Ultracode has not been seen on a real large task: its cost is unmeasured, and whether a headless session waits for its workflow to finish is not confirmed. On the command-line route the watchdog cannot observe a workflow.
+- Dollars include nested agents when Claude Code reports its total; a session killed first may miss them, and says so. Token counts cover the main agent only.
+- These changes reach ordinary runs: judge questions past the old sixth call now make model calls; the promise judge reads the whole task; long plans reach the implementer in full. Their effect on small-task cost and labels is not measured.
+- Program parts run one after another, on one machine, in one repository. With no proof road, or for a line with no kept proof script, the line cannot be shown green at the end and the program ends PARTIAL.
+- A program does not restart by itself after a reboot; `loki start` in the folder continues it.
+
+### Truth meter
+- Truth meter: not measured on this candidate (fe8a77dc1); no score exists on this machine.
+
+## v11.233.0 - a run waits out a usage limit and goes on by itself; Loki's own default limits removed (first part)
+
+First part of the work to remove every limit Loki itself imposes, so a goal can run for days or weeks (#827). Nothing here was run through the test suites or a real run yet; see Limits.
+
+### Changed
+- A run with no time or dollar cap set by the user now waits through a provider usage limit and continues by itself. It waits until the provider's stated reset when that is readable, and otherwise retries on a backoff that settles at every 5 minutes. It shows a waiting event, a heartbeat and one line on screen. After the wait it continues the same session when the provider recorded its id, and otherwise starts a fresh session told to check the work already in the tree. A run with a cap still pauses at once, resumable, and says why it did not wait. Out of credit keeps its existing deadline.
+- Fix rounds and closure rounds end on measured lack of progress, not on a count. The cap of 2 fix rounds applied even though the loop around it was already progress-bounded.
+- A wall limit the user set is honoured again; it had been dropped whenever Loki's default budgets were off, and clamped at 300 seconds.
+- Queued and child runs carry no default time limit (it was 120 minutes). A user's limit of any length works, and a user's `--parallel` above 4 is honoured in the queue.
+- A queued run with no time limit gets a Hub run token that lives 7 days (it silently got none). If a run outlives its token, its events stay spooled and are retried; nothing is lost, and the live view stops until `loki control backfill`.
+- Helpers follow the same rule as the run: dependency install, project discovery, the base run of a single test file, stop checks and the shell command ceiling no longer have fixed wall-clock limits. A command that can hang is still ended by the existing silence rule (no output and no change for the silence window), so a slow install that keeps printing is not killed.
+- A laptop that sleeps no longer has its session ended on wake as silent or hung.
+- `loki modernize`: a user's `--workers` above 32 and a user's step timeout are honoured; the per-unit cost cap the user never set applies only with `--budget`.
+- A pause no longer ends the run after one hour by default.
+
+### Added (not reachable by users yet)
+- The record and the planner for long goals worked as a program of parts: a durable record keyed by the goal (parts by id, acceptance lines, a measured file inventory, sealed old-behaviour tests with a coverage floor, progress counted only on lines that existed before a round), and a planner that plans one round at a time and never collapses into one whole-goal run when it cannot plan. The driver that uses them is in a later release.
+
+### Removed
+- The 120-minute default kill for queue items, the refusal of long timeouts, the clamp of `--parallel` to 4 in the queue, the 32 clamp on split slices, the fixed 600 second planner limit, the 32 clamp on modernize workers, the 300 second clamp on a user's wall limit.
+
+### Size
+- 27 files, 1,209 lines added, 179 deleted. Product source: 817 added, 162 deleted.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server; no label file changed.
+- The fake-clock checks for the wait, the sleep rule and the cost of a rerun were run once from source. The program record's check went red for each of 13 planted defects.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- No real run: a usage-limit wait on a real account, a laptop sleep during a run and a long queued run have not been tried. Continuing the same session after a wait needs the SDK route and is not exercised by the stub.
+- These changes reach every ordinary run: more than 2 fix rounds can happen, shell commands may run up to 29 minutes, and stop checks are no longer cut at 60 seconds. Their effect on the cost and labels of small tasks is not measured.
+- A provider usage limit still pauses the work; Loki now waits instead of stopping. An expired login still stops work until a person logs in.
+- With no cap set, spend has no bound by design. It is metered and shown.
+- With no default budgets, the supervisor's hang rule may still stop a long pause after its window; fixed in a later release.
+
+### Truth meter
+- Truth meter: not measured on this candidate (392b128bb); no score exists on this machine.
+
+## v11.232.0 - the legacy engine is removed; a spec of any size runs on the default engine
+
+About 63,000 lines deleted. One engine remains. Nothing here was run through the test suites or a real issue run yet; see Limits.
+
+### Changed
+- A spec file of any size runs on the default engine. A spec over 100,000 bytes reaches the run as its file: the task names the file, its size and hash, lists its headings and the file paths it names, carries its first 20,000 bytes, and tells the session to read all of it. Acceptance lines are read from the whole file. Before this, a spec over 128 KiB was handed to the legacy engine, because Loki passed the text as one command-line argument and one environment variable, which Linux caps per string.
+- `loki start --deploy` builds on the default engine, then runs the gated deploy.
+- `loki edit`, `loki chat`, `loki quickstart`, `loki grill`, `loki docs`, `loki wiki` and `loki magic` no longer load the repository's own Claude Code settings; they load the user's (#668). `loki review --ultra` is the one command left that does, because the Claude CLI gives that subcommand no switch for it.
+
+### Removed
+- The legacy engine (`autonomy/run.sh`) and the 30 scripts only it reached (#777). `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line saying the same task runs on the default engine. No size refusal remains.
+- The bash bodies of the 29 commands the CLI has refused since 11.130.0, their helpers and dispatch arms (#777). The one-line refusals are unchanged. Sub-routes that still reached three of them now refuse too: `loki analyze code`, `loki analyze context`, `loki memory compound`, `loki report dogfood`, `loki github sync`, `loki github export`, `loki github pr`.
+- `loki internal phase1-hooks`, `loki internal skill-checks` and the five modules only the legacy loop loaded.
+- The trusted push code every pull request push used was being read out of the legacy engine's file; it now lives in the push script itself, unchanged.
+
+### Size
+- 121 files, 1,106 lines added, 62,975 deleted. 420 `LOKI_` names no longer appear anywhere in the repository.
+
+### Evidence
+- Type check clean; shell syntax clean on every touched file; the release syntax gate passes.
+- Each remaining refusal in the router was called directly once.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). The new legs (a 200 KB spec reaching the plan stage; the routed helper commands) have not run.
+- No real run: `loki start --deploy` on the default engine and the sandbox launch have not been run.
+- The 128 KiB limit only exists on Linux, so the large-spec fix cannot be shown on macOS.
+- One-turn judge calls have no tools, so for a large spec they see its head, headings and path, not the whole file. Acceptance lines read from a spec are still cut at 50.
+- On the Claude CLI route the prompt still travels as one command-line argument, so a very large issue body or brief can hit the same operating-system limit on Linux. The fix (prompt on standard input) is in the next release.
+- Settings that only the legacy engine read are still documented in places; they are removed in a later batch.
+
+### Truth meter
+- Truth meter: not measured on this candidate (2f5c646a6); no score exists on this machine.
+
+## v11.231.0 - run tokens for queue workers, masked proof output, the test suites move to user defaults
+
+Twenty open issues built or deleted in one batch. Nothing here was run through the test suites or a real issue run yet; see Limits.
+
+### Security
+- A queue worker no longer hands its own Hub token to the run it starts. Each run gets a short-lived run token that opens only three routes: sending its events, reporting itself and reading budget usage (#792). Limits: the guard checks routes, not which run a token belongs to, and a run token cannot be revoked before it expires except by changing the owner token.
+- Proof results, the proof run's tail and the proof script are masked for secrets before they reach a model brief or the repository card (#741).
+- A short value under a key such as refreshToken or accessToken is masked like a password (#738).
+- `loki doctor --airgap` now names a configured ServiceNow host; the guard that keeps that list complete is back as a test (#325).
+- `LOKI_OS_SANDBOX=auto|on` passes Claude Code's own shell sandbox to worker sessions. Off by default; nothing changes when off. Its behaviour on a real run is not measured (#291).
+
+### Changed
+- A pull request is pushed only when the run branch still sits on the head the receipt sealed, or carries only that run's sealed test files. A run that ended FAILED keeps its draft with the uncommitted work (#230).
+- When Loki turns pull requests off because gh is missing or not signed in, the run record says so and says what to do (#801).
+- "Work is kept on branch" is said only when that branch changes something; otherwise the changed working-tree files are listed (#353).
+- The deep verify status on a pull request starts with the receipt's verdict when it is not VERIFIED (#683).
+- `--session` refuses a missing, empty, flag-shaped or repeated value (#756).
+- Text files a proof script leaves in its run folder are kept with the run, size-capped and masked (#739).
+- Schema-constrained judge calls on the API route send a schema the API accepts, and an answer that breaks the original limits is refused by name instead of trusted (#250).
+- The release workflow publishes the server entry to the MCP registry after npm serves the version; a registry outage does not fail a release (#215).
+
+### Removed
+- `shouldStopRetrying` and the `LOKI_SMART_RETRY` switch, which nothing called (#822).
+- The `[CACHE_BREAKPOINT]` prompt split and the `LOKI_SDK_PROMPT_CACHE` switch on the judge path, which nothing produced (#271).
+- `loki-ts/data/child-env.json`, which nothing read (#349).
+- The rule that refused a campaign instruction starting with a dash; the router passes it safely (#759).
+- The forced old road and judges-off setting in the test setup (#819).
+
+### Tests (written, to be run in the one full pass)
+- The hermetic suites now run on user defaults: the work road and judges on. The stub writes a proof script and gives judges no usable answer, so each judge point falls back to its rule. No suite can reach a real model: caller keys are cleared and the Claude config directory is a throwaway one; a guard leg fails if that regresses (#819).
+- New legs: a finding first raised by the final review reaches the builder in default mode (#800); the control-plane server is type-checked (#817); every CLI route resolves to a real export (#328); every Bun entry starts without reading a repository .env or config (#326).
+- A leftover untracked web-app folder is reported as an environment fault, not a product fault (#797).
+
+### Not built
+- A heartbeat for issue claims (#794): it needs a second ref or new push code; it waits for a real team deployment to show the one-day limit hurts.
+- The comment-only false VERIFIED on the old road (#820): the fix tried turned a legitimate comment-only task into PARTIAL, so it was dropped; removing the old road closes it.
+
+### Evidence
+- Type check clean for loki-ts and the control-plane server.
+- Five pull request paths were run once on the stub with the new sealed-head gate (verified, partial draft, sealed test publish, continued draft with a moved target, target moved cleanly): all pushed and none was refused.
+- A run token was probed once against the server in both auth modes: the three routes answered, every other route returned 403, an expired or forged token returned the same 401 as any bad token.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818). Legs that compare exact session counts or receipt lines are expected to need updates under the new defaults.
+- No real issue run on this release. The sandbox switch, the judge schema change, the run token on a real worker and the MCP registry job have not run for real.
+
+### Truth meter
+- Truth meter: not measured on this candidate (ed9271536); no score exists on this machine.
+
+## v11.230.0 - verify repeats less on the original code; an unloadable base is "not measured"
+
+Verify repeats less work on the original code, and a base run that could not load its modules no longer makes failures read as introduced.
+
+### Changed
+- The type check on the original code is stored per base commit. When a type check is red, verify reads the stored result instead of running the type check on the original code again in every verify of the run (#823).
+- A full suite run on the original code that was cut short by its time limit is not run again by the same run. Its failures stay "not proven on base", as before (#823).
+- A run on the original code that could not load a module the change's run loaded is reported as not measured. Its ids are no longer used as a baseline, so the receipt's baseline line no longer says "N introduced (blocking)" for failures nobody measured on the original code (#803). The label was already held at PARTIAL in this case; this corrects the stated reason.
+
+### Removed
+- Two dead leftovers of the deleted system edit: the seal read of its record and the "completed by rule" disclosure pattern.
+
+### Evidence
+- Calibration replay on this release's code: 32 runs, 0 false VERIFIED, verifier right on 30 (same as 11.227.0). File: benchmarks/h2h/results/calibration-11.230.0.json.
+- Engine code: 21 lines added, 8 deleted.
+
+### Limits
+- No test suite was run on this release. One full pass over all releases since 11.216.1 is owed (#818).
+- No real issue run on this release. The time saved by the stored base results is not measured.
+- A comment-only change still reads VERIFIED on the old road (LOKI_E10_ONE_ROAD=0) (#820). With real models on the default road it was held and then fixed inside the run in one measured row.
+
+### Truth meter
+- Truth meter: not measured on this candidate (5fe8a7ebb); no score exists on this machine.
+
+## v11.229.0 (2026-12-10)
+
+A free-text task now gets a short, clean title written by the model, instead of the whole request used as the title.
+
+### Changed
+- When you start work from a sentence or a paragraph, the model that already reads the task at intake also writes a short title for it (about 8 words, naming what is to be built). No extra model call is made.
+- The Hub shows that title as the heading of the work page and in the All work list. The full request appears under the heading as "What was asked", collapsed after a few lines with Show more.
+- The same title is used by `loki runs`, the Outcome header, the receipt and the draft pull request title. Before, a long request gave a pull request title cut at 100 characters.
+- An issue keeps its issue title, and a task whose first line is a markdown heading keeps that heading.
+- Runs made before this release, and runs where the model gives no usable title, show the first clause of the request cut at a word to about 60 characters.
+
+### Limits
+- Runs started with `--deep` or `--json`, continued drafts and the parts of a split task skip the intake judgment, so they get the cut title, not a model title.
+- Checked by typecheck, the Hub build, and stand-in runs with an injected model answer (title present, title absent, an older run, an issue, a heading). The page was checked as rendered markup, not in a browser. No model-written title from a real run has been looked at. The test suites were not run.
+
+### Truth meter
+- Truth meter: not measured on this candidate (0a3d8b1e5); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (0a3d8b1e5).
+- False VERIFIED set: not run on this candidate (0a3d8b1e5).
+- Blind score: not run on this candidate (0a3d8b1e5).
+- Real runs: not run on this candidate (none recorded for v11.229.0).
+
+## v11.228.0 (2026-12-10)
+
+Removed the rule-based "system edit". 361 lines deleted, 3 added.
+
+### Removed
+- The system edit: after a completed verify, a fixed rule with no model behind it could rewrite the change, and any rewrite forced a second complete verify. It is gone, with its switch `LOKI_E10_SYSEDIT`, which is now ignored.
+- Why: on a measured real task it rewrote one place, which cost a second complete verify of 82 minutes including the repository's whole test suite; the rewrite fixed 3 checks and broke 31 and was undone. No recorded run shows a system edit that was kept. Since v11.227.0 a failing check is handled by a model-led fix round in the same run.
+
+### Limits
+- Checked by typecheck and shell syntax checks. The test suites were not run, and no run was made on the changed path.
+- The measured run was on v11.216.1. The saving on current versions is not measured.
+- Two smaller repeats remain inside verify and are not changed here: the type check on the base commit runs again in each verify where the type check is failing, and a base suite record that was cut short by a timeout is run again.
+
+### Truth meter
+- Truth meter: not measured on this candidate (88e7cc6a8); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (88e7cc6a8).
+- False VERIFIED set: not run on this candidate (88e7cc6a8).
+- Blind score: not run on this candidate (88e7cc6a8).
+- Real runs: not run on this candidate (none recorded for v11.228.0).
+
+## v11.227.0 (2026-12-10)
+
+A run that would end FAILED or PARTIAL now keeps working in the same run. A model reads each open item and decides whether Loki can fix it now.
+
+### Added
+- Fix in run, on by default. Before sealing, a run whose reading is FAILED or PARTIAL hands its open items and their evidence to a model, which puts each one in one of three outcomes: fix now (with an instruction for the builder), not this change's fault, or cannot be done in this run. The reason for each is written on the receipt and in the Outcome.
+- Items the model marks fix now go to a fix round in the same run: one builder session, a verify, the proof re-check, a commit and a new reading. Rounds repeat until the run reads VERIFIED or a round makes no progress.
+- A round's verify first runs the checks that were failing and the tests of the files the round changed. A failure there ends the round without running the rest. A pass runs everything else, so VERIFIED always rests on a complete verify.
+- A measured fact is never re-judged. A check that was measured as failing before the change, or that Loki could not finish checking, is always "not this change's fault".
+- A round that changes nothing, or that does not improve the reading, is undone before anything is published, so the label can only improve. The undo touches only what the round committed.
+- There is no default budget for these rounds. Only caps you set apply.
+- There is no new switch. `LOKI_JUDGE=off`, which already turns Loki's model judgments off, turns this off too.
+
+### Changed
+- `--verified` runs now publish the reading their closure rounds kept, instead of evaluating the seal a second time.
+- A run whose normal fix rounds stalled now also gets these rounds.
+
+### Limits
+- Not measured on a real run. The model's decisions, how often a round fixes something, and the added cost are unknown. Listed as experimental.
+- A round that fixes its items still pays one complete verify, the one VERIFIED needs. The saving on a failing round is not measured on a real repository.
+- The judge has a per-run call limit (6 by default, `LOKI_JUDGE_MAX`). At the limit, or when the judge gives no usable answer, the run seals its last kept reading, as before this release.
+- This does not catch a wrong change that reads VERIFIED: nothing holds such a run, so it never enters a fix round.
+- Checked by typecheck, seven stand-in runs with an injected judge answer (a fix that turns FAILED into VERIFIED, a "cannot" that spends no session, a round that closes nothing and is undone with a person's edit left intact, and four on which checks a round runs), and the calibration replay, which ran on the commit before the round's verify was narrowed and does not reach a fix round. The stand-in runs all start from FAILED. The test suites were not run.
+
+### Truth meter
+- Truth meter: not measured on this candidate (a5fbd5c14); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (a5fbd5c14).
+- False VERIFIED set: not run on this candidate (a5fbd5c14).
+- Blind score: not run on this candidate (a5fbd5c14).
+- Real runs: not run on this candidate (none recorded for v11.227.0).
+
+## v11.226.2 (2026-12-10)
+
+First deletion pass: 2,349 lines removed, 10 added, no behaviour change intended.
+
+### Removed
+- 82 exported TypeScript declarations that nothing in the repository refers to, with the private helpers and imports only they used. Most are test hooks no test calls and leftover helpers in the modernize, contract, checkpoint and retry code.
+- Two source files no module imports (the old project graph builder and a satisfaction helper).
+- 19 shell functions nothing calls, including the body of the already refused `voice` command and nine unused terminal UI helpers.
+- Three scripts in `autonomy/` that nothing runs or documents: the old API server script (`loki api` has not started it for some time), a gate policy helper and a silence report helper.
+
+### Limits
+- Checked by typecheck, shell syntax checks and a repository-wide search showing each removed name is referenced nowhere else. The test suites were not run.
+- Not provable from inside the repository: that nothing outside it loads a removed test hook by name or runs one of the three removed scripts directly.
+- Larger removals are listed but not done, because they need the full test pass or a product decision: the bash bodies of commands that are already refused (about 3,900 lines), the legacy engine behind `--engine legacy` (about 30,000 lines), 111 undocumented environment switches and 52 old opt-out switches.
+
+### Truth meter
+- Truth meter: not measured on this candidate (a74aa3831); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (a74aa3831).
+- False VERIFIED set: not run on this candidate (a74aa3831).
+- Blind score: not run on this candidate (a74aa3831).
+- Real runs: not run on this candidate (none recorded for v11.226.2).
+
+## v11.226.1 (2026-12-10)
+
+`loki start --help` now lists every option it accepts.
+
+### Fixed
+- `loki start --help` did not list `--split` (added in 11.226.0) or `--workspace`. Both are now shown, under "Experimental (not yet proven on a real run)".
+
+### Tests
+- The stand-in model used by the test suites can now write a proof for its change, so the default road (promise lines proved, from 11.222.0) can be tested. Four test cases use it. The suites as a whole still run the older road until a full pass settles which cases move.
+
+### Limits
+- Checked by running the help command and comparing it with the list of options the command accepts. The test suites were not run.
+
+### Truth meter
+- Truth meter: not measured on this candidate (e94a825d7); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (e94a825d7).
+- False VERIFIED set: not run on this candidate (e94a825d7).
+- Blind score: not run on this candidate (e94a825d7).
+- Real runs: not run on this candidate (none recorded for v11.226.1).
+
+## v11.226.0 (2026-12-10)
+
+Roadmap item 6: whether shared knowledge and the outcomes advice help is now measurable, and nothing is claimed until it is measured. Also: a large free-text task can be built as ordered parts, off by default.
+
+### Added
+- `loki start --split` (or `LOKI_TEXT_SPLIT=1`, or the Split box under More options in the Hub's New work form) builds a text task that Loki's intake judge reads as several independent deliverables as ordered parts. The parts, their order and their acceptance lines are shown before anything is built. Each part is its own run with its own promise lines, verify and receipt. With a GitHub remote the result is one pull request; without one the parts land in order and the first part that is not VERIFIED stops the rest. The whole reads VERIFIED only when every part does.
+- Without it, a run that Loki reads as several pieces of work says so before the build, in the terminal and on the Hub's Promised card, and builds them as one, as before.
+
+### Added: measuring whether knowledge helps
+- Each run records whether shared knowledge and the outcomes block reached its brief: which pages, how many facts and how many bytes.
+- `loki runs --compare knowledge` and `loki runs --compare outcomes` compare a repository's recorded runs with and without them: finish rate, median cost, median time, fix rounds and how many were merged as delivered. With fewer than 5 runs on each side it says so and gives no comparison. It reports counts and medians and never says an input helps.
+- `LOKI_COMPARE_ID` pairs two runs of the same issue, one with `LOKI_KNOWLEDGE=off` or `LOKI_OUTCOMES=off`, so the same work can be compared directly.
+
+### Fixed
+- The cost of the size judgment made before a run starts is now counted in that run's Cost line.
+- The first knowledge page lists the test command that worked and readable setup steps. Before, a test command run from a subfolder was never listed, and the setup entry was a whole script on one line.
+
+### Limits
+- Off by default on purpose: the one measurement we have, on an issue, had the split run fail where the whole run did better. No text task has been run both ways.
+- Nothing is measured yet about knowledge or outcomes: runs made before this release carry no record, so both sides of the comparison start at zero. No default changed.
+- A run with knowledge off is not fully clean: a knowledge page already merged into the repository, and the pointer line in AGENTS.md or CLAUDE.md, are still read by the model.
+- Checked by typecheck and by running the changed functions and the existing split test cases by hand. The test suites were not run, and no real split run has been made.
+- A retried or queued run starts unsplit. On the path with no remote, a rerun that gets a different split starts over.
+- If the split is refused or yields one part, the task runs as one run and the reason is printed.
+
+### Truth meter
+- Truth meter: not measured on this candidate (6018a4dd4); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (6018a4dd4).
+- False VERIFIED set: not run on this candidate (6018a4dd4).
+- Blind score: not run on this candidate (6018a4dd4).
+- Real runs: not run on this candidate (none recorded for v11.226.0).
+
+## v11.225.0 (2026-12-10)
+
+Roadmap item 5, learn from outcomes, and filters on the rest of the Hub.
+
+### Added: learn from outcomes
+- Loki reads what happened to its earlier pull requests on a repository: merged, closed or still open; whether people changed the work after it was delivered (counts of commits, files and lines, and file names, never contents); whether it was later reverted; and the check results. It reads only, from the repository's own host, and only when `gh` is signed in there.
+- The outcomes are recorded per repository, next to the run record.
+- An issue run gets a short block about them in the builder's brief when a model reading them judges them relevant to the task, with the evidence rows shown. It is advice only and changes no label. `LOKI_OUTCOMES=off` turns it off.
+- `loki runs --outcomes` prints the table.
+
+### Added: filters on the rest of the Hub
+- Changes, Spend and results, Why runs fail and the audit log can be filtered by repository, runner, person, model and date (the audit log: who, action and date). Filters are applied on the server where a list is paged, and they are part of the page link.
+- The repository page lists the runners that worked on it.
+
+### Fixed
+- The Evidence section of release notes no longer prints paths from the machine that made the release.
+
+### Limits
+- Checked by typecheck, by running the changed functions directly, and by read-only reads of real pull requests. The test suites were not run, and no run has yet carried the outcomes block in its brief.
+- An issue run on a repository with earlier pull requests makes one more small model call and waits at most 10 seconds for the reads; what is not read in time is read by the next run or the command.
+- "Changed after delivery" compares the delivered commit with the pull request's final head, not with the merge commit. Only check runs are read, not commit statuses.
+- Whether this advice improves later runs is not measured.
+- Filter choices list the people, models and runners seen in the newest runs. Why runs fail has no filter by label. No page was checked in a browser.
+
+### Truth meter
+- Truth meter: not measured on this candidate (d056283f1); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (d056283f1).
+- False VERIFIED set: not run on this candidate (d056283f1).
+- Blind score: not run on this candidate (d056283f1).
+- Real runs: not run on this candidate (none recorded for v11.225.0).
+
+## v11.224.0 (2026-12-10)
+
+Roadmap items 4 and 9. Zero false VERIFIED: a set of known-wrong changes that Loki is run against, with the ones it misses published as named gaps. Release discipline: every release now states its evidence. Also four small honesty fixes in the Hub and the command line.
+
+### Added
+- A seeded set of 10 known-wrong changes and 2 correct ones, run through Loki's verify and seal on a stand-in model (`tests/min/false-verified.sh`). Each wrong change is recorded as caught or missed. A wrong change that reads VERIFIED and is not a named gap fails the set; a named gap that starts being caught also fails it, so the list cannot go stale.
+- `scripts/release.sh --check-false-verified --notes FILE` runs the set and records the result for that commit.
+- Release notes gain an "Evidence" section computed at ship time, not typed. For the shipped commit it says whether each of these exists: a full local suite pass, a result of the seeded set, a blind score, and real runs recorded on this version (at least 5). Each line reads "yes" with where, or "not run on this candidate". Suite, set and score results count only from a clean tree whose runtime files are identical to the release.
+- A full local suite pass now leaves a record of the commit it ran on. Before, it left none.
+- `--require-evidence` (suite, false-verified, score, real-run), or a default file, makes a release refuse when a named kind is missing. The default today is report only.
+
+### Added: where the build stage's cost goes
+- Each run now records where the build stage's cost went: the first build, review hand-backs, unmet acceptance lines, missing proof scripts, retries and the reviewer, with turns, tokens and repeated file reads per part. The Hub's Cost and time tab shows it in one line. A number a route does not report is shown as not measured, never as zero.
+- This is a measurement for roadmap item 8 and changes no behaviour. On one measured run the build stage cost several times a plain Claude Code session's whole run; this record is what will say which part to cut.
+
+### Fixed
+- A work title is cut at a word, never mid-word, and the work page shows it whole. Titles already cut by older runs are read whole again.
+- A run with no dollar price says why (no session reported a price; a run on a subscription has none) and shows its tokens when the run recorded them. No price is estimated.
+- `loki start` and `loki control serve` say once a day, in one line, when a newer release exists, and the Hub's sidebar and Settings say it too. The notice existed but was printed only by `loki version`. It never delays a run, reads only the public version number, and is off with `LOKI_NO_UPDATE_CHECK=1`, in CI and in air-gapped mode.
+- When the final review's adjudicator says a finding can be fixed, a continue run's builder now gets that instruction, as it already did for findings from the build stage. When the earlier run's folder is not on this machine, the run says that advice is not available.
+- Every Hub box that takes typed text was checked with an ordinary long sentence. One refused it: the accuracy override reason could not be typed on two lines. Fixed.
+
+### Known gaps, measured or expected
+- Measured: a change that does nothing (only a comment added) reads VERIFIED with nothing holding it. The cause is not yet diagnosed, and it is not known whether a real model session behaves the same as the stand-in.
+- Measured: a change that only claims the work was already done is caught (PARTIAL).
+- Of the 10 wrong changes, 2 were run by hand. The other 8 labels are read from the code and not measured: 4 are expected to be caught (weakening a test, editing config, breaking an existing test, claiming an untested line) and 4 to be missed (special-casing the test's values, matching words and not meaning, editing CI, editing outside the task).
+
+### Limits
+- The full set has not been run, so no count of caught and missed is stated. This release's own Evidence section reads "not run on this candidate" on all four lines.
+- A finding first raised by the final review is still not fixed inside the same run; the run ends and the next one carries the advice.
+- Real runs are matched by version number only. Evidence is stated per release, not yet per claim in the notes.
+- A person on an older version sees the newer-release notice only after upgrading to this one.
+- The Hub cannot tell which reason applies when a run has no dollar price, so it names both.
+- The stand-in model is lenient by design. The set shows what Loki's own gates catch, not what a real session would attempt.
+
+### Truth meter
+- Truth meter: not measured on this candidate (2324f9197); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (2324f9197).
+- False VERIFIED set: not run on this candidate (2324f9197).
+- Blind score: not run on this candidate (2324f9197).
+- Real runs: not run on this candidate (none recorded for v11.224.0 in ~/.loki-dev/db/user-runs.csv).
+
+## v11.223.0 (2026-12-10)
+
+Three roadmap pieces: labels only from measurements (item 3), what is not proven is shown as experimental (item 10, first part), and verify no longer runs the whole suite of every package that merely depends on a change (item 8).
+
+### Changed: labels only from measurements
+- When an acceptance line's checks pass in Loki's own run and the run changed tracked code, the outside-product rule no longer marks the line NOT MET. It asks you a question in the pull request instead. Before, a guess from the text (two ordinary words read as product names) could override a passing measurement and hand the line back for more rounds.
+- A run held only by such questions shows READY FOR REVIEW with each question as an item to decide. The signed verdict is unchanged.
+- A NOT MET line now names the failed check and its record file, and the exit code when the step was a command.
+- A run that found the work already done is still held when a line names a product the repository never used.
+
+### Changed: what is proven, and what is not
+- One evidence registry covers commands, start flags, Hub parts and release-note features. Each is marked as shown on a real run, passed a test suite, or code only.
+- `loki --help` lists chat, receipt, undo, deploy and config under "Experimental (not yet proven on a real run)" and says which commands were shown on real runs and which passed suites only. `loki help all` names the same.
+- The Hub page "What is real today" reads the same registry and has an Evidence column.
+- Nothing was removed or renamed. Every command still runs when called.
+
+### Changed: verify
+- A package the change touched always runs its full suite. A package in scope only because it depends on a changed one no longer runs its whole suite by default: when its tests that reach the changed files already ran, it is skipped; otherwise a model reading the changed declarations and function names says per package whether to run it, and "cannot tell" runs it in full. Each skipped package gets a receipt line with the reason.
+
+### Limits
+- Checked by typecheck and by running the changed functions directly. The test suites were not run, and no real run has been made on this version.
+- Suite evidence in the registry comes from the 11.213.0 test logs; code changed since then under those rows has not been rechecked.
+- During a build, a line whose only change so far is a new file not yet added to git is handed back once more, as before.
+- The time saved in verify is an estimate (between nothing and 10 minutes on the one measured run), not a measurement.
+- Hub navigation, the docs index, shell completions and `loki start --help` are not grouped by evidence yet.
+
+### Truth meter
+- Truth meter: not measured on this candidate (efda58419); no score exists on this machine.
+
+## v11.222.0 (2026-12-10)
+
+Every run now has acceptance lines that are proved and that decide its label, however the work was described. Before, only a GitHub issue with a checklist, or a long description that carried its own checklist, got that; a short description was built and labelled without one.
+
+### Changed
+- A run with no acceptance list of its own writes 1 to 5 checkable promise lines before it builds. Those same lines are what Loki proves, what the receipt lists line by line, what the label is computed from, and what the Hub's Promised card shows.
+- A line that cannot be checked holds the run at PARTIAL, as an unproved issue line does. Nothing reads VERIFIED on "nothing failed" alone.
+- Free-text tasks take the proof and acceptance road by default. `LOKI_E10_ONE_ROAD=0` opts out. The old rule (more than 600 characters and its own checklist) is gone.
+- Each run records which road it took and why.
+
+### What this can change for you
+- A short free-text run that read VERIFIED before can now read PARTIAL, when a promised line has no passing check. That is the more honest reading.
+- Cost: a prior measurement, made when this road was chosen by length alone, found it cost 4 to 6 times more per run than the plain road on the same model. The cost of today's default has not been measured.
+
+### Limits
+- Checked by typecheck and by running the changed functions directly. The test suites were not run, and they do not yet cover the new default (the test setup keeps the old road until its stand-in model writes proofs). No real run has been made on this version.
+- A large spec with several deliverables keeps its own road: its promise list is shown, not proved.
+- With the judge off, or when its call fails, the run falls back to the task's first line as its one line.
+- A task the judge says should be split still runs as one plan and one build session.
+
+### Truth meter
+- Truth meter: not measured on this candidate (d5fc6e6fc); no score exists on this machine.
+
+## v11.221.0 (2026-12-10)
+
+Roadmap item 8, first part: verify stops wasting the run and stops blaming a change for failures that were already there. Found on a blind comparison run where Loki ended FAILED on a change that broke nothing, after two hours and eight times the cost of plain Claude Code.
+
+### Fixed
+- On a large repository, failing checks are now measured on the base commit with the repository's dependencies available. Before, a dependency folder with more than 50,000 entries was not linked into the base copy, every base run died on its first import, and every failure that was already there was counted against the change. On the measured run that turned 45 old failures into a FAILED label.
+- When the base cannot be measured, a failing check is attributed before any fixing: a check in a package the change touched, or one that depends on it, still gets a fix round; a check in an untouched, unrelated package is held as "base not measured, not attributed to this change"; where the structure is not known a model reads the failure and the changed files, and "cannot tell" gets one fix round at most. The receipt records how each check was attributed.
+- A fix round that changes no file ends fixing at once. Before, the same tree was checked again and a second empty round was allowed; on the measured run that cost 70 minutes.
+- Loki's own log folder is written at the repository root, never under the folder a command happened to run in. Before, a command run inside a folder of Rust crates left a `.loki` folder there, and Cargo failed to load the workspace.
+- A change to a lockfile, root manifest or shared config no longer runs every package's tests when a model reading that change says other packages cannot be affected. With no answer, everything runs, as before.
+- Verify records which package suites it checked and why, so a run that checks everything says what made it do so.
+
+### Limits
+- Checked by typecheck and by running the changed functions directly. The test suites were not run on this change, and no real run has been made on this version. The expected saving on the measured run (about 70 minutes and under 2 USD of a 2 hour, 8 USD excess) is an estimate.
+- On the measured run the change touched 9 packages, 4 of them libraries many others use, so verify ran the full suites of 26 packages (the 9 plus those that depend on them), about 18 minutes. Running dependents' whole suites is unchanged in this release.
+- A Rust check still cannot be measured on the base commit; it is attributed by structure instead.
+- Most of the extra cost on the measured run was in the build session itself, not in verify. That is not addressed here.
+
+### Truth meter
+- Truth meter: not measured on this candidate (8f2bb9c83); no score exists on this machine.
+
+## v11.220.0 (2026-12-10)
+
+Runners have an identity. Every run says which runner ran it and who started it, the Runners page and the work lists can be filtered, and the counts on the Runners page are true.
+
+### Added
+- Every run on this release reports which runner ran it, with no setup: a stable runner id, a name, where it ran (machine, container, pod or CI), a pool and the Loki version. A run on your own machine shows as user@host on a Hub on that machine.
+- Each run records who started it: a person through the Hub, a queue item, or the command line. The work page shows "Ran on" with the runner, where it ran, its pool, its version and who started it.
+- Runners page: where, pool and repositories for each runner; filters for state, repository, kind, where, pool, version and text; grouping by pool, repository or where; runners not heard from for a long time are hidden behind a "Show gone" count.
+- Work lists: filters for repository, runner, person, model and date. Filters are part of the page link, so a filtered view can be shared.
+- `LOKI_RUNNER_NAME` names a runner, `LOKI_RUNNER_POOL` groups replicas of one pool, and `LOKI_RUNNER_ID` gives a pod a stable identity. A CI run defaults its pool to the repository.
+
+### Fixed
+- A run started from the Hub's New work form, or from a terminal that found a Hub on the same machine, was listed as "unnamed runner (older Loki)" with no version. Only a run with the Hub address set by hand reported itself. Such runs now report, and a run with no identity reads "no runner identity reported".
+- The Runners page counted every folder Loki had ever run in, including temporary folders that no longer exist, and counted unrelated processes as running. It now counts only folders that exist, and "Running now" matches the Running list. Temporary folders are no longer registered.
+- A runner not heard from for a long time no longer shows work as running.
+
+### Privacy
+- A user or machine name is never sent to a Hub on another machine by default. A remote Hub sees a neutral name such as runner-3fa9c1 with where, pool and version, unless you set `LOKI_RUNNER_NAME` on the runner. The name written into a run's signed log is always the neutral one or the one you set.
+
+### Limits
+- The Hub database gains new columns on first start (an additive migration). Checked on a new temporary database; not checked on an upgrade of a database with months of data.
+- Checked by typecheck and by running the changed functions and the Hub's routes directly. The test suites were not run on this change, and no run has been started from the Hub on this version.
+- Runs made before this release keep no runner identity. Filters by runner, person and date on Changes, Spend, Why runs fail and the audit log come in a later release.
+
+### Truth meter
+- Truth meter: not measured on this candidate (ab3761d9e); no score exists on this machine.
+
+## v11.219.0 (2026-12-10)
+
+Two fixes from a real run started in the Hub: Loki's own reading of a task is no longer discarded, and a run with no acceptance list writes down what it promises before it builds.
+
+### Added
+- A run with no acceptance list of its own now writes down what it promises before it builds: the plan's lines, or a short model reading of the task and repository. Each line says what can check it (a test, a command, a read of the code), or that nothing can.
+- The Hub's Promised card shows that list, and says plainly that this run does not yet prove those lines one by one.
+- A skipped stage on the run strip now says why.
+
+### Fixed
+- When the intake judge reads a task as bigger than the size rule did, the run uses the bigger size, so a short description of broad work gets a plan session. Before, a 586-character description of two large deliverables was sized "small" by its length, the judge's "large, plan first" was recorded and not used, and the run went straight to building.
+- When the judge says a task should be planned, the plan session runs even if the size rule would have skipped it. A setting that turns planning off, and an issue that brings its own acceptance list, still skip it.
+- Under the cost preset (`--haiku`), the Opus plan still runs only for a hard task, including one the judge sized large.
+- A judge can never talk a run out of a plan the rule kept: a "smaller" or "skip" answer stays advice.
+
+### Limits
+- The promise list is recorded and shown only. On a free-text run it is not yet proved line by line and does not decide the label; that is the next release.
+- Checked by typecheck and by running the changed functions directly, including on the description that was mis-sized. The test suites were not run on these changes, and no real run has been made on this version.
+- The quality of the model-written lines is not measured. With the judge off, or when its call fails, the run records why and has no list.
+- A task the judge says should be split is still run as one plan and one build session.
+- More runs will have a plan session and one more small model call. The added cost is not measured.
+
+### Truth meter
+- Truth meter: not measured on this candidate (e42da05f7); no score exists on this machine.
+
+## v11.218.0 (2026-12-10)
+
+Roadmap item 2, finish in one run: reviewer findings now go back to the builder inside the same run until they are resolved or the run stops making progress, instead of ending the run with "run loki start again".
+
+### Changed
+- Reviewer findings go back to the builder inside the run until none remain, each open one is a question for you, or two follow-up reads in a row do not lower the open count. There is no count limit unless you set one. A limit you set (`LOKI_E10_REVIEW_EXTRA_ROUNDS`, `LOKI_E10_REVIEW_FOLLOW_MAX`, `LOKI_E10_DEFAULT_BUDGETS=1`) still applies.
+- `LOKI_E10_REVIEW_EXTRA_ROUNDS` above 1 is now honoured. It used to read as 1.
+- On plan and PRD runs, earlier findings that a follow-up read still lists as open are handed back too.
+- A finding you were already asked about is not handed back again in a later round.
+
+### Corrections to earlier notes
+- 11.212.1 said reviewer findings were handed back "3 at most". The code allowed 1.
+
+### Limits
+- Shown with a stub reviewer in tests. Not yet measured on a real large issue, and no cost or time figure is claimed. Each extra round costs one more builder turn and one more review read.
+- Findings first raised at seal time (the final review, the final acceptance line check, the final proof rerun) still reach no builder turn unless you run with `--verified`. Those runs still end with "run loki start again". This needs its own change.
+- When the no-progress stop fires, the findings still open read as work left to do.
+- If a real reviewer rewords the same finding on each read, the no-progress stop is what ends the loop.
+
+### Truth meter
+- Truth meter: not measured on this candidate (1befba051); no score exists on this machine.
+
+## v11.217.1 (2026-12-10)
+
+Fix for the Hub's New work box refusing an ordinary description.
+
+### Fixed
+- New work, and its "Show me the contract first" preview, take any description of the work: quotes, colons, parentheses, an ellipsis and several lines are all plain text. Before, anything outside a short list of characters was refused with "target must be owner/repo#N or a plain task". The limit is 10,000 characters (it was 500 for the preview).
+- Still refused, each with its own message: an empty description, one that starts with a dash, one with a control character, and one with a `..` path segment.
+
+### Limits
+- Checked with the test suite on the exact description that was refused, and with the command line's own preview on similar text. Not yet started from the Hub on this version by a person.
+- A Hub that is already running keeps the old rule until it is restarted on this version.
+
+### Truth meter
+- Truth meter: not measured on this candidate (294c1fa8c); no score exists on this machine.
+
+## v11.217.0 (2026-12-10)
+
+Roadmap item 1, the truth meter: every release from this one on states its blind score in its own notes, or says plainly that it was not measured. Nothing in how Loki runs changes in this release.
+
+### Added
+- Release notes end with a "Truth meter" section. It carries the newest blind score only when that score was measured on runtime files identical to the release. Otherwise it reads "not measured on this candidate" and names the last score that exists.
+- `scripts/release.sh --truth-notes FILE` prints the notes with the section a release would append, without writing anything.
+
+### Limits
+- No blind score exists yet, so this release reads "not measured". The scoring tools that produce a score (a blind set of real issues with hidden tests, a blind review, cost against plain Claude Code) are built but have not completed a scoring run.
+- A first comparison is in progress on three real issues. One is done: neither Loki 11.216.1 nor plain Claude Code fixed it, Loki labelled its own run FAILED, which matched the hidden tests, and Loki cost about eight times as much (9.12 USD against 1.12 USD). One task is not a score.
+- The section reports a score. It does not yet refuse a release whose score is missing or worse than the last one.
+
+### Truth meter
+- Truth meter: not measured on this candidate (0c28bd789); no score exists on this machine.
+
+## v11.216.2 (2026-12-10)
+
+Fixes found by the first full test pass and the first real runs of 11.213.0 to 11.216.1, and corrections to statements in those release notes that a real run contradicted. No new features.
+
+### Corrections to earlier notes
+- 11.214.0 said a rerun on an issue with an open Loki draft reads the open items of the latest attempt. On a real run of 11.214.0 to 11.216.1 the rerun could be refused with "a draft with no open holds" although the pull request listed holds. Fixed below.
+- 11.215.0 said the receipt comment on the pull request is signed. On the real runs so far the comment was posted without its signed envelope and read "passport not issued", including on a VERIFIED run. The receipt on the machine that ran it was signed. Fixed below.
+- 11.215.0 said the next step never tells you to run again when that cannot help. On 11.216.0 the advice told the user to run `loki start` again on a draft where that rerun was then refused. This is fixed by the rerun fix below.
+- 11.216.0 said the first knowledge page fills in setup and test commands. On a real run it listed build and lint commands but no test command, and the setup entry was the full text of a script on one line. Layout entries were correct. Not fixed in this release.
+- 11.216.0 said a signed envelope on a public repository carries a note about cost. Because the envelope was missing, the note did not appear on the real runs. It appears again with the envelope fix below.
+- The 11.214.0 line "a repository that has not opted in is unchanged" stopped being true in 11.216.0, where the knowledge pages became on by default.
+
+### Fixed
+- A draft pull request can be continued from any checkout or machine. Loki finds the earlier run from the receipt comment on the pull request, and trusts that comment only when it comes from the pull request author, the signed-in user, or a key in `receipts.trusted_keys`.
+- The receipt comment on a pull request carries its signed envelope again. The "not signed" line appears only when a comment is actually posted.
+- Deep verify no longer marks a change as failing for tests that were already failing before it. A red suite is measured on the base commit first, and the change is blamed only for a failure the base run passed.
+- A reviewer finding that a follow-up read kept open is no longer dropped when findings are renumbered.
+- The instructions Loki reads from `CLAUDE.md` and `AGENTS.md` in the shell route come from the base commit, the same as everywhere else, not from the work branch.
+- `knowledge.delivery: separate-pr` keeps the run pages out of the work pull request again.
+- A token limited to reading runs can open a work page in the Hub (`GET /v1/work/:id`).
+- A run the issue preflight stops because a merged pull request already covers the issue says "Nothing to do" and names the pull request. It no longer suggests running again.
+- `loki answer <run> --accept` accepts only a run that reads READY FOR REVIEW, the same rule the Hub applies.
+- A run that opens no pull request no longer checks push access.
+- PRIVACY.md now matches what the telemetry code does.
+
+### Limits
+- A run where Loki itself turned pull requests off because `gh` is not signed in still records the reason as "no pull request was asked for".
+- Continuing a draft from a fresh folder, the signed comment and the deep verify base measurement pass their tests. None has yet been confirmed on a real run of this version.
+- On the first blind comparison task (one task, Sonnet), neither Loki 11.216.1 nor plain Claude Code fixed the issue. Loki labelled its run FAILED, which matched the hidden tests, and cost about eight times as much. One task is not a score.
+
 ## v11.216.1 (2026-12-10)
 
 Fix for a correct change being labelled PARTIAL, found on the first real run of 11.216.0. Not yet run through the full test suites; the full pass runs on this version.

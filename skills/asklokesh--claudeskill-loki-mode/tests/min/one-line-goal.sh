@@ -209,16 +209,16 @@ bun --no-env-file --config=/dev/null "$LCD" "$LCC" worker-stderr-inherited 2>&1 
 
 # ---- RW-02 ONE ROAD: which road a goal takes (engine10/supervisor.ts workRoad, runRoad), the one gate the stages read (types.ts issueRunBrief) and the time
 # cap rule (util/run_cap.ts issueCapRule, resizeCap). No model, no run.
-#   road: a description of work longer than the small bar that carries its own acceptance list takes the work road; the same text in prose stays on the
-#         plain road unless LOKI_E10_ONE_ROAD=all; a goal at or under the bar, a spec that sizes large by structure, --spec,
-#         --seal-existing, a group unit, a provider other than claude and LOKI_E10_PROVE_BY_RUNNING=0 keep theirs; LOKI_E10_ONE_ROAD=0 turns the road off; an issue ref and an issue supplied as a file are "issue".
+#   road: (RELEASE B2) every text task takes the work road, prose and a goal under the small bar included (its lines are its own list, else the promise list);
+#         a spec that sizes large by structure, --spec, --seal-existing, a group unit, a provider other than claude and LOKI_E10_PROVE_BY_RUNNING=0 keep theirs;
+#         LOKI_E10_ONE_ROAD=0 turns the road off; an issue ref and an issue supplied as a file are "issue".
 #   gate: a text source is on the proof and acceptance road only with the run's flag, only on claude, and not under the prove-by-running opt-out; an issue
 #         source is as before.
 #   words: the three lines written for an issue run (the finish line, take the time, deliver each) say "task" to a text task on the road; an issue run is
 #         sent them as they were; nothing else in the rules differs between the two. Plant: types.ts taskWording: return its input (cells 1 and 2 read true).
 #   cap:  a text task on the road gets the issue floor (2400 s) exactly as a run directory with issue.json does; a plain text task keeps the sized cap (900 s);
 #         a fixed cap wins.
-# Plants: supervisor.ts workRoad: drop the small bar (road row 2 reads true); drop `deliverables(task, []).large` (row 3 reads true); drop the list test (row 11, prose, reads true);
+# Plants: supervisor.ts workRoad: put the small bar back (road row 2 reads false); drop `deliverables(task, []).large` (row 3 reads true); put the list test back (row 11, prose, reads false);
 #         types.ts issueRunBrief drop `workRoadOn(env)` -> `true` (gate cell 1 reads true); run_cap.ts issueCapRule drop `workRoadOn(env)` (cap cell 2 reads 900).
 rw="$(cd "$ROOT/loki-ts" && RWT="$T" bun --no-env-file --config=/dev/null -e '
 const sv = await import("./src/engine10/supervisor.ts"), ty = await import("./src/engine10/types.ts"), rc = await import("./src/util/run_cap.ts"), fs = await import("node:fs");
@@ -241,8 +241,8 @@ const cx = await import("./src/e10ext/context.ts"), blk = (src) => cx.proveByRun
 const words = [/\bissue\b/.test(ty.TEXT_FINISH_LINE), /\bissue\b/.test(tail(blk("text"))), /\btask\b/.test(tail(blk("text"))), cx.fixedRules({}, "text").endsWith(ty.TEXT_FINISH_LINE), cx.fixedRules({}, true).endsWith(ty.ISSUE_FINISH_LINE),
   blk("issue").includes("This is an issue to deliver in full") && blk("issue").includes("This issue lists several things"), cx.fixedRules({}, "text").slice(0, -ty.TEXT_FINISH_LINE.length) === cx.fixedRules({}, true).slice(0, -ty.ISSUE_FINISH_LINE.length)];
 console.log([road.join(","), gate.join(","), cap.join(","), words.join(",")].join(" | "));' 2>&1 | tail -1)"
-[ "$rw" = "true,false,false,false,false,false,false,false,false,false,false,true,false,work,issue,issue,work,spec,text | false,true,false,false,true,false | 900,2400,2400,2400,500,2400 | false,false,true,true,true,true,true" ] \
-    && ok "RW-02 road, gate and cap: a description of work with its own acceptance list takes the work road and the issue time cap rule; prose stays plain (=all opts it in); a short goal, a spec, --spec, --seal-existing, a group unit, another provider, the prove-by-running opt-out and the road opt-out keep theirs ($rw)" || bad "RW-02 road, gate and cap gave: $rw"
+[ "$rw" = "true,true,false,false,false,false,false,true,false,false,true,true,true,work,issue,issue,work,spec,work | false,true,false,false,true,false | 900,2400,2400,2400,500,2400 | false,false,true,true,true,true,true" ] \
+    && ok "RW-02 road, gate and cap (Release B2): every text task takes the work road and the issue time cap rule, prose and a short goal included; a spec, --spec, --seal-existing, a group unit, another provider, the prove-by-running opt-out and the road opt-out keep theirs ($rw)" || bad "RW-02 road, gate and cap gave: $rw"
 # ---- end RW-02 ----
 
 # --- ANYWHERE: a GitHub issue ref started outside a checkout of that repository runs in Loki's own clone ---------------------------------
@@ -399,5 +399,154 @@ grep -q "^loki: this folder is not a checkout of acme/fixture; the run works in 
     && [ "$(git -C "$MWH" worktree list --porcelain | grep -c '^worktree ')" = 1 ] && [ ! -e "$MWH/.loki/repos/local" ] && [ -z "$(git -C "$MWH" for-each-ref refs/heads/loki/)" ] && [ -d "$MWH/.loki/repos/github.com/acme/fixture/mirror.git" ] \
     && ok "MW CLI records: a start from inside a record under a HOME that is a git repository uses Loki's mirror, never the HOME repository (no worktree, record or branch there)" \
     || { bad "MW CLI records: rc $MWC_RC4"; printf '%s\n' "$MWC_OUT4" | sed -n '1,4s/^/    | /p'; git -C "$MWH" worktree list | sed 's/^/    wt| /'; }
+
+# --- PROGRAM RECORD (#827, lane P3): the durable state of a program, read back by a fresh read, with nothing held only in memory ------------
+# Fields: 1 a wave in program mode: part 1 recorded done is skipped, part 2 fails, part 3 (independent) still runs and is recorded under p3, part 4
+# (needs p2) is held, the runner is told part 2 and 3, part 3 is not told part 2 is built; 2 local resume: a part on a branch not in HEAD is lost and the
+# line it proved is open again, the started part is in flight with its run id, "VERIFIED (not merged)" is held, a null head never lands; 3 remote: the
+# same test on a fetched origin ref reads landed, then lost after a force-push; 4 progress: lines added and none proven is no progress, two old lines
+# proven is, a reopened line proven again is not; 5 a write under a regular file throws ProgramWriteError; 6 oracle: a seal whose receipt does not name
+# the commit is refused, available and unmeasured, red with the old units removed is ran, exit 127 or a kept old file is not, a hash mismatch, a receipt
+# that does not verify and a deleted ref are not available; 7 inventory: ls-files lists the old sources, uncovered until covered (the same line again may
+# add covers) or excluded with a reason, a dropped line covers nothing; 8 HUMAN_INPUT.md goes into answers and leaves the inbox; 9 an old milestone
+# record is found through its plan text; 10 a bare start names the open program and returns null, LOKI_NO_RESUME=1 skips it, a complete program is not
+# named; 11 a plain milestone record still stops at the first milestone that is not VERIFIED, and a rerun skips the done one.
+# Planted defects, each run and each turned the leg red (2026-12-11): runMilestonesLocal program mode breaks on a held part (1); finishPart accepts
+# /^VERIFIED/ (2); partLanded skips the ancestor test (2, 3); recoverProgram keeps the proven lines of a lost part (2); waveProgress compares to the
+# open count at the wave start (4); writeProgram swallows its error (5); oracleState skips the blob hashes (6) or reads any non-zero exit as red (6);
+# sealProgramOracle skips the receipt check (6); inventoryAccount counts a dropped line (7); addAcceptance drops covers on the same text (7);
+# startRecovery checks the program only after findInterrupted (10); runMilestonesLocal no longer stops a plain milestone record (11).
+PG="$(cd "$ROOT/loki-ts" && env -u LOKI_NO_RESUME -u LOKI_NONINTERACTIVE PG_DIR="$T/pg" GIT_CONFIG_GLOBAL=/dev/null bun -e '
+const rg = await import("./src/features/speed/run_group.ts"), ro = await import("./src/util/run_outputs.ts");
+const fs = require("node:fs"), cp = require("node:child_process"), D = process.env.PG_DIR, f = [];
+const g = (d, ...a) => cp.execFileSync("git", ["-C", d, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const R = D + "/repo"; fs.mkdirSync(R, { recursive: true }); g(R, "init", "-q", "-b", "main"); g(R, "config", "user.name", "t"); g(R, "config", "user.email", "t@example.invalid");
+for (const [n, c] of [["a.cbl", "A"], ["b.cbl", "B"], ["t.test", "T"]]) fs.writeFileSync(R + "/" + n, c + "\n");
+g(R, "add", "a.cbl", "b.cbl", "t.test"); g(R, "commit", "-q", "-m", "base"); const base = g(R, "rev-parse", "HEAD");
+const G1 = "modernize the app"; let p = rg.openProgram(R, G1);
+rg.addProgramWave(p, [{ id: "p1", title: "one", slice: "s1" }, { id: "p2", title: "two", slice: "s2" }, { id: "p3", title: "three", slice: "s3" }, { id: "p4", title: "four", slice: "s4", depends_on: ["p2"] }]);
+rg.startPart(p, "p1", { run_id: null, worktree: null }); rg.finishPart(R, p, "p1", { run_id: null, verdict: "VERIFIED", rc: 0, head_sha: base, receipt: null }, "HEAD");
+p = rg.readProgram(R, G1); const seen = [], tasks = {};
+const ms = ["one", "two", "three", "four"].map((t, i) => ({ n: i + 1, title: t, body: t }));
+const code = await rg.runMilestonesLocal(ms, { repoDir: R, env: {}, provider: "claude", spec: "wave 1", specPath: null, say: () => {}, out: () => {}, program: { prog: p, ids: ["p1", "p2", "p3", "p4"] },
+  run: async (task, o) => { seen.push(o.part); tasks[o.part] = task; return o.part === 2 ? { rc: 1, verdict: "FAILED" } : { rc: 0, verdict: "VERIFIED" }; } });
+let q = rg.readProgram(R, G1).rec; const st = (r, id) => rg.findPart(r, id).state;
+f.push([seen.join("+"), st(q, "p1"), st(q, "p2"), st(q, "p3"), st(q, "p4"), code !== 0, tasks[3].includes("1. one") && !tasks[3].includes("2. two")].join(":"));
+g(R, "checkout", "-q", "-b", "side"); fs.writeFileSync(R + "/c.txt", "c\n"); g(R, "add", "c.txt"); g(R, "commit", "-q", "-m", "side"); const side = g(R, "rev-parse", "HEAD"); g(R, "checkout", "-q", "main");
+const P2 = rg.openProgram(R, "goal two");
+rg.addProgramWave(P2, ["x1", "x2", "x3", "x4"].map((id) => ({ id, title: id, slice: id })));
+rg.finishPart(R, P2, "x1", { run_id: null, verdict: "VERIFIED", rc: 0, head_sha: base, receipt: "r1" }, "HEAD");
+rg.finishPart(R, P2, "x2", { run_id: null, verdict: "VERIFIED", rc: 0, head_sha: side, receipt: "r2" }, "side");
+rg.startPart(P2, "x3", { run_id: "e10-x3", worktree: rg.programWorktreeRoot(P2) + "/x3" });
+rg.finishPart(R, P2, "x4", { run_id: null, verdict: "VERIFIED (not merged)", rc: 1, head_sha: base, receipt: null }, "HEAD");
+const [L] = rg.addAcceptance(P2, 1, [{ text: "side works" }]); rg.proveLine(P2, L, { part: "x2", receipt: "r2" });
+const rv = rg.recoverProgram(R, rg.readProgram(R, "goal two"), "HEAD"); q = rg.readProgram(R, "goal two").rec;
+f.push([rv.done.join("+"), rv.lost.join("+"), rv.inFlight.map((x) => x.id + "@" + x.run_id + "@" + x.worktree.endsWith(".worktrees/x3")).join("+"), rv.toPlan.join("+"), q.acceptance[0].state, rg.partLanded(R, null, "HEAD")].join(":"));
+const O = D + "/origin.git"; cp.execFileSync("git", ["init", "-q", "--bare", O]); g(R, "remote", "add", "origin", O); g(R, "push", "-q", "origin", "side:refs/heads/main"); g(R, "fetch", "-q", "origin");
+const remBefore = rg.partLanded(R, side, "refs/remotes/origin/main");
+g(R, "push", "-q", "-f", "origin", base + ":refs/heads/main"); g(R, "fetch", "-q", "origin");
+const P3 = rg.openProgram(R, "goal three"); rg.addProgramWave(P3, [{ id: "y1", title: "y1", slice: "y1" }]); P3.rec.waves[0].parts.y1.state = "done"; P3.rec.waves[0].parts.y1.result = { verdict: "VERIFIED", rc: 0, head_sha: side, receipt: null }; rg.writeProgram(P3.path, P3.rec);
+f.push([remBefore, rg.partLanded(R, side, "refs/remotes/origin/main"), rg.recoverProgram(R, rg.readProgram(R, "goal three"), "refs/remotes/origin/main").lost.join("+")].join(":"));
+const mk = (n, closed, best = null) => ({ acceptance: Array.from({ length: n }, (_, i) => ({ id: "L" + (i + 1), state: closed.includes(i + 1) ? "proven" : "open" })), best });
+const ra = rg.waveProgress(mk(3, []), mk(8, [])), rb = rg.waveProgress(mk(8, [], ra.best), mk(8, [1, 2])), rc2 = rg.waveProgress(mk(8, [2], rb.best), mk(8, [1, 2]));
+f.push([ra.progress, rb.progress, rc2.progress].join(":"));
+fs.writeFileSync(D + "/plain", "x\n"); let wf = "none"; try { rg.writeProgram(D + "/plain/sub/r.json", q); } catch (e) { wf = e instanceof rg.ProgramWriteError ? "thrown" : "other"; }
+f.push(wf);
+const P4 = rg.openProgram(R, "goal oracle"); rg.measureInventory(R, P4, ["*.cbl"]);
+fs.mkdirSync(R + "/.loki/runs/e10-s", { recursive: true }); fs.writeFileSync(R + "/.loki/runs/e10-s/receipt.json", JSON.stringify({ head_sha: base }));
+let o0 = "sealed"; try { rg.sealProgramOracle(R, P4, { commit: base, files: ["t.test"], sealed_by: { part: "c1", receipt: ".loki/runs/e10-none/receipt.json" } }); } catch { o0 = "refused-" + (P4.rec.oracle === null); }
+rg.sealProgramOracle(R, P4, { commit: base, files: ["t.test"], sealed_by: { part: "c1", receipt: ".loki/runs/e10-s/receipt.json" } });
+const vr = async () => ({ verdict: "VERIFIED", reasons: [] }), os = async (r, v = vr) => { const s = await rg.oracleState(R, r, v); return (s.available ? "A" : "a") + (s.ran ? "R" : "r"); };
+const o1 = await os(P4.rec);
+rg.recordOracleEvidence(P4, { kind: "red_without_old", command: "bun test", exit_code: 1, removed: ["a.cbl", "b.cbl"] }); const o2 = await os(P4.rec);
+rg.recordOracleEvidence(P4, { kind: "red_without_old", command: "bun test", exit_code: 127, removed: ["a.cbl", "b.cbl"] }); const o3 = await os(P4.rec);
+rg.recordOracleEvidence(P4, { kind: "red_without_old", command: "bun test", exit_code: 1, removed: ["a.cbl"] }); const o4 = await os(P4.rec);
+const tam = structuredClone(P4.rec); tam.oracle.files[0].sha256 = "0".repeat(64); const o5 = await os(tam), o6 = await os(P4.rec, async () => ({ verdict: "TAMPERED", reasons: [] }));
+g(R, "update-ref", "-d", P4.rec.oracle.ref); const o7 = await os(P4.rec);
+f.push([o0, o1, o2, o3, o4, o5, o6, o7].join(":"));
+const i1 = rg.inventoryAccount(P4.rec), [La] = rg.addAcceptance(P4, 1, [{ text: "a behaves the same" }]), [La2] = rg.addAcceptance(P4, 1, [{ text: "a behaves the same", covers: ["a.cbl"] }]); rg.excludeFromInventory(P4, "b.cbl", "generated at build time, not shipped");
+const i2 = rg.inventoryAccount(rg.readProgram(R, "goal oracle").rec); rg.dropLine(P4, La, "out of scope"); const i3 = rg.inventoryAccount(P4.rec);
+f.push([P4.rec.inventory.files.join("+"), i1.ok, i1.uncovered.join("+"), La === La2, i2.ok, i3.uncovered.join("+")].join(":"));
+fs.writeFileSync(R + "/.loki/HUMAN_INPUT.md", "use python 3.12\n"); const tx = rg.takeSteer(R, P4, 2, {});
+f.push([tx, rg.readProgram(R, "goal oracle").rec.answers.map((a) => a.wave + "=" + a.text).join("|"), fs.existsSync(R + "/.loki/HUMAN_INPUT.md")].join(":"));
+fs.writeFileSync(rg.milestoneRecordPath(R, "plan text"), JSON.stringify({ spec_sha256: require("node:crypto").createHash("sha256").update("plan text").digest("hex"), spec_path: null, milestones: [{ n: 1, title: "m", run_id: null, verdict: "VERIFIED", rc: 0, head_sha: base, receipt: null }] }));
+const old = rg.readProgram(R, "new goal", "plan text"); f.push([old ? old.rec.waves[0].parts.m1.state : "none", rg.readProgram(R, "new goal") === null].join(":"));
+const outs = [], r1 = await ro.startRecovery(R, "", false, { out: (s) => outs.push(s) });
+process.env.LOKI_NO_RESUME = "1"; const outs2 = [], r2 = await ro.startRecovery(R, "", false, { out: (s) => outs2.push(s) }); delete process.env.LOKI_NO_RESUME;
+for (const n of fs.readdirSync(R + "/.loki/milestones").filter((x) => x.endsWith(".json"))) { const j = JSON.parse(fs.readFileSync(R + "/.loki/milestones/" + n, "utf8")); if (Array.isArray(j.waves)) { j.complete = true; fs.writeFileSync(R + "/.loki/milestones/" + n, JSON.stringify(j)); } }
+const outs3 = [], r3 = await ro.startRecovery(R, "", false, { out: (s) => outs3.push(s) });
+f.push([r1, outs.length === 1 && /^loki: program [0-9a-f]{16} is open in this folder \(goal: .*\)\. A bare loki start continues it\.\n$/.test(outs[0]), r2, outs2.length, r3, outs3.length].join(":"));
+const R2 = D + "/legacy"; fs.mkdirSync(R2); g(R2, "init", "-q", "-b", "main"); g(R2, "config", "user.name", "t"); g(R2, "config", "user.email", "t@example.invalid"); g(R2, "commit", "-q", "--allow-empty", "-m", "base");
+const lc = [], outL = [], lm = ["a", "b", "c"].map((t, i) => ({ n: i + 1, title: t, body: t })), runL = (failAt) => async (task, o) => { lc.push(o.part); return o.part === failAt ? { rc: 0, verdict: "PARTIAL" } : { rc: 0, verdict: "VERIFIED" }; };
+const lctx = (failAt) => ({ repoDir: R2, env: {}, provider: "claude", spec: "legacy prd", specPath: null, say: () => {}, out: (s) => outL.push(s), run: runL(failAt) });
+const c1 = await rg.runMilestonesLocal(lm, lctx(2)), first = lc.splice(0).join("+"), c2 = await rg.runMilestonesLocal(lm, lctx(0));
+f.push([first, c1 === rg.NOT_PROVEN, /^Stopped at milestone 2; /m.test(outL[0]), lc.join("+"), c2].join(":"));
+console.log(f.join(","));' 2>&1)"
+[ "$PG" = "2+3:done:held:done:held:true:true,x1:x2:x3@e10-x3@true:x2+x4:open:false,true:false:y1,false:true:false,thrown,refused-true:Ar:AR:Ar:Ar:ar:ar:ar,a.cbl+b.cbl:false:a.cbl+b.cbl:true:true:a.cbl,use python 3.12:2=use python 3.12:false,done:true,:true::0::0,1+2:true:true:2+3:0" ] \
+    && ok "program record: parts keyed by id and a held part holds only its dependents; one landed test for local and origin (lost, never VERIFIED; its lines reopen); progress counts only lines that existed before the wave; a failed write throws; the oracle is available only by its ref, blob hashes and sealing receipt and ran only on measured evidence; the inventory is measured and accounted; steer goes into answers; old milestone records are found; a bare start names the open program" \
+    || bad "program record gave: $PG"
+
+# --- PROGRAM SURFACE (#827, lane P6): loki status shows a program, loki answer reaches its next round ---------------------------------------
+# Fields: 1 with no program record, loki status (text and --json) is the same with and without a plain milestone record, with and without a run,
+# and programStatus is null; 2 a program with parts done, running (waiting on a usage limit, read from session.waiting), held, lost, superseded
+# (planned again in round 2) and not started, a proven and a dropped line, and an unanswered part question: counts, state, reset time, round,
+# the plain first sentence, receipts, the dropped reason, the answer command, the program shown before the single-run lines, and --json carries
+# it under "program"; 3 loki answer to the part question and a bare direction both land in record.answers for round 3 without a resume, survive
+# the next write of a driver that held the record from before both answers, and the question is no longer open; 4 a finished program reads
+# finished, and with no program and no run a bare answer keeps the refusal of today; 2b a gone driver reads stopped, not waiting; 3b a decision
+# with no run id that would reach a part run is refused (never a hand resume of a part).
+# Planted defect, run and turned the leg red (2026-12-11): writeProgram without the answers merge (3).
+P6="$(cd "$ROOT/loki-ts" && env -u LOKI_DIR -u LOKI_NO_RESUME -u LOKI_NONINTERACTIVE P6_DIR="$T/p6" GIT_CONFIG_GLOBAL=/dev/null bun -e '
+const rg = await import("./src/features/speed/run_group.ts"), st = await import("./src/commands/status.ts"), rs = await import("./src/commands/run_status.ts"), ba = await import("./src/features/blocked_answer.ts");
+const fs = require("node:fs"), cp = require("node:child_process"), D = process.env.P6_DIR, f = []; fs.mkdirSync(D + "/home", { recursive: true });
+const g = (d, ...a) => cp.execFileSync("git", ["-C", d, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const repo = (n) => { const r = D + "/" + n; fs.mkdirSync(r, { recursive: true }); g(r, "init", "-q", "-b", "main"); g(r, "config", "user.name", "t"); g(r, "config", "user.email", "t@example.invalid"); g(r, "commit", "-q", "--allow-empty", "-m", "base"); return r; };
+let seq = 0; const ev = (r, run, type, data, stage = null, ts = new Date().toISOString()) => { const d = r + "/.loki/runs/" + run; fs.mkdirSync(d, { recursive: true }); fs.appendFileSync(d + "/events.jsonl", JSON.stringify({ v: 1, seq: seq++, ts, run, type, stage, data }) + "\n"); };
+const cap = async (r, argv) => { const w = process.stdout.write.bind(process.stdout); let o = ""; process.stdout.write = (s) => { o += s; return true; }; try { await rs.runModernStatus(argv, { LOKI_CONTROL: "0", LOKI_E10_REPO_DIR: r, HOME: D + "/home" }); } finally { process.stdout.write = w; } return o; };
+// 1 no program record: status output (text and --json) is the same with and without a plain milestone record, with and without a run
+const R1 = repo("plain"), a0 = await cap(R1, []), j0 = await cap(R1, ["--json"]);
+fs.mkdirSync(R1 + "/.loki/milestones", { recursive: true }); fs.writeFileSync(rg.milestoneRecordPath(R1, "plan"), JSON.stringify({ spec_sha256: "x", spec_path: null, milestones: [] }));
+const a1 = await cap(R1, []), j1 = await cap(R1, ["--json"]);
+ev(R1, "e10-20261211T000000Z-aaaa", "run.started", {}); ev(R1, "e10-20261211T000000Z-aaaa", "run.completed", { verdict: "VERIFIED" });
+const b1 = await cap(R1, ["--json"]); fs.rmSync(R1 + "/.loki/milestones", { recursive: true }); const b0 = await cap(R1, ["--json"]);
+f.push([a0 === a1, j0 === j1, a0.startsWith(rs.NO_RUN_HINT), b0 === b1.replace(/"last_event_ago_s":\d+/, (m) => b0.match(/"last_event_ago_s":\d+/)[0]), !b1.includes("program"), await st.programStatus(R1) === null].join(":"));
+// 2 a program: parts done, running (waiting on a usage limit), held, lost, superseded, not started; a dropped line; an open question
+const R = repo("prog"), GOAL = "port the billing app to go", head = g(R, "rev-parse", "HEAD"), RUN3 = "e10-20261211T010000Z-p3", RUN4 = "e10-20261211T010000Z-p4";
+const p = rg.openProgram(R, GOAL);
+rg.addProgramWave(p, [{ id: "p1", title: "pin billing behaviour", slice: "s" }, { id: "p2", title: "port invoices", slice: "s" }, { id: "p3", title: "port taxes", slice: "s" }, { id: "p4", title: "port refunds", slice: "s" }, { id: "p5", title: "port reports", slice: "s" }]);
+rg.finishPart(R, p, "p1", { run_id: null, verdict: "VERIFIED", rc: 0, head_sha: head, receipt: ".loki/runs/e10-p1/receipt.json" }, "HEAD");
+rg.finishPart(R, p, "p2", { run_id: null, verdict: "FAILED", rc: 1, head_sha: null, receipt: ".loki/runs/e10-p2/receipt.json" }, "HEAD");
+rg.startPart(p, "p3", { run_id: RUN3, worktree: null }); ev(R, RUN3, "run.started", {}); ev(R, RUN3, "session.waiting", { reason: "usage_limit", resets_at: "2026-12-12T03:00:00.000Z", heartbeat: false });
+rg.finishPart(R, p, "p4", { run_id: RUN4, verdict: "SPEC_CONFLICT", rc: 5, head_sha: null, receipt: null }, "HEAD"); ev(R, RUN4, "run.started", {}); ev(R, RUN4, "stage.completed", { task: "port refunds" }, "intake"); ev(R, RUN4, "run.completed", { verdict: "SPEC_CONFLICT" });
+p.rec.waves[0].parts.p5.state = "lost"; rg.writeProgram(p.path, p.rec);
+rg.addProgramWave(p, [{ id: "p2", title: "port invoices, smaller", slice: "s" }]);
+const [L1, L2] = rg.addAcceptance(p, 1, [{ text: "invoices match" }, { text: "taxes match" }, { text: "fax export works" }]); rg.proveLine(p, L1, { part: "p1", receipt: ".loki/runs/e10-p1/receipt.json" }); rg.dropLine(p, "L3", "no customer uses fax");
+const s1 = await st.programStatus(R), c = s1.status.counts, t1 = await cap(R, []), jj = JSON.parse(await cap(R, ["--json"]));
+f.push([c.done, c.running, c.held, c.lost, c.superseded, c["not started"], s1.status.state, s1.status.waiting_for.reason, s1.status.waiting_for.resets_at, s1.status.wave, s1.status.acceptance.proven + "/" + s1.status.acceptance.total, s1.status.acceptance.dropped[0].reason,
+  s1.status.questions.map((q) => q.part + "@" + q.run_id).join("+"), s1.status.opened_by.pid === process.pid, s1.status.opened_by.alive,
+  /^This folder has a long goal running as a program; it is waiting for the provider.s usage limit to reset \(at 2026-12-12T03:00:00.000Z\)\. It is on round 2 of parts, 1 of 5 parts are done, and 1 of 3 goal lines are proven\.\n  Goal: port the billing app to go\n/.test(t1),
+  t1.includes("receipt .loki/runs/e10-p1/receipt.json") && t1.includes("dropped L3: fax export works (reason: no customer uses fax)") && t1.includes(`Answer: loki answer ${RUN4} --text`), t1.indexOf("This folder") < t1.indexOf("Loki 10 run "),
+  jj.program.program_id === p.rec.spec_sha256.slice(0, 16) && jj.program.parts.length === 6 && jj.run_id !== undefined].join(":"));
+// 2b the driver process is gone (its start time differs): stopped, not waiting on the old usage limit, and the next step starts it again
+const keep = structuredClone(p.rec); p.rec.opened_by.pid_start = "not this process"; rg.writeProgram(p.path, p.rec); const sx = await st.programStatus(R); p.rec = keep; rg.writeProgram(p.path, p.rec);
+f.push([sx.status.state, sx.status.waiting_for, sx.status.opened_by.alive, sx.status.next.includes("Then run loki start here")].join(":"));
+// 3 loki answer: a part question goes into the record (no resume, other parts go on); a direction with no run id goes into the record too
+const resumed = [], outs = [], errs = [], deps = { repoDir: R, env: {}, answerDir: D + "/answers", resume: async (id) => { resumed.push(id); return 0; }, out: (l) => outs.push(l), err: (l) => errs.push(l) };
+const drv = rg.readProgram(R, GOAL); // a driver holding the record in memory
+const r1 = await ba.runAnswer([RUN4, "--text", "refunds follow the 2025 rules"], deps), r2 = await ba.runAnswer(["--text", "keep the old API names"], deps);
+rg.startPart(drv, "p2", { run_id: null, worktree: null }); // the next write by the driver, from its memory copy taken before both answers
+const back = rg.readProgram(R, GOAL).rec, s2 = await st.programStatus(R);
+f.push([r1, r2, resumed.length, back.answers.map((a) => a.wave + "=" + a.source + "=" + a.text).join("|"), drv.rec.answers.length, rg.findPart(back, "p2").state, s2.status.questions.length, s2.status.answers, errs.length].join(":"));
+// 3b with no run id, a decision that would reach a part run (the newest blocked run here) is refused, never a hand resume
+const e2 = [], r4 = await ba.runAnswer(["--decide"], { ...deps, err: (l) => e2.push(l) });
+f.push([r4, resumed.length, /newest question is from a part of the open program/.test(e2.join("|"))].join(":"));
+// 4 finished: shown as finished with nothing to do; a bare answer with no program and no run keeps the refusal of today
+p.rec = back; p.rec.complete = true; rg.writeProgram(p.path, p.rec); const s3 = await st.programStatus(R);
+const R3 = repo("none"), e3 = [], r3 = await ba.runAnswer(["--text", "hello"], { ...deps, repoDir: R3, err: (l) => e3.push(l) });
+f.push([s3.status.state, s3.status.next.startsWith("Nothing to do: the program finished"), r3, e3.join("|")].join(":"));
+console.log(f.join(","));' 2>&1)"
+[ "$P6" = "true:true:true:true:true:true,1:1:1:1:1:1:waiting:usage_limit:2026-12-12T03:00:00.000Z:2:1/3:no customer uses fax:p4@e10-20261211T010000Z-p4:true:true:true:true:true:true,stopped::false:true,0:0:0:3=loki answer e10-20261211T010000Z-p4 (part p4)=refunds follow the 2025 rules|3=loki answer=keep the old API names:2:started:0:2:0,2:0:true,finished:true:2:loki answer: no runs found; nothing is BLOCKED" ] \
+    && ok "program surface: status shows the program (plain sentence, parts with receipts, lines, waits, open questions, next step) and is unchanged with no program record; loki answer lands in the record for the next round and survives a driver write" \
+    || bad "program surface gave: $P6"
 
 finish

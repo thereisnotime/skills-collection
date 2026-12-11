@@ -4,7 +4,11 @@ Production Kubernetes deployment for the Autonomi Loki Mode multi-agent autonomo
 
 ## Prerequisites
 
-- Kubernetes 1.26+ (1.31+ required for the worker exit-code contract; see "Pod-loss resilience" below)
+- Kubernetes 1.26+ (1.31+ required for the worker exit-code contract; see "When a worker pod is lost" below)
+
+> This chart has never been installed on a real cluster. Everything below is
+> checked by `helm template` and `helm lint` renders and by reading the code it
+> runs, not by an install.
 - Helm 3.12+
 - Container image `asklokesh/loki-mode` available (Docker Hub or private registry)
 
@@ -89,8 +93,9 @@ runs without a bearer token:
   `helm.sh/resource-policy: keep` (survives `helm uninstall`) and
   `argocd.argoproj.io/sync-options: Prune=false` (survives an Argo CD prune);
   the provider-key Secret carries neither.
-- `controlplane.replicas` must be 1 when `persistence.controlDb.enabled=true`
-  (the render fails otherwise); that Deployment uses the Recreate strategy.
+- `controlplane.replicas` must be 1 (the render fails otherwise, whatever the
+  persistence settings); with `persistence.controlDb.enabled=true` that
+  Deployment uses the Recreate strategy.
 - Workers get `LOKI_CONTROL_URL` (the in-release controlplane Service) and the
   same token, so they ship runs to the Control Plane automatically. Workers do
   not inherit `LOKI_CONTROL_HOST`; it is set on the controlplane container only.
@@ -133,19 +138,18 @@ See `values.yaml` for the full list of configurable parameters.
 |---------|-------------|
 | `controlplane` | Dashboard/API Deployment (replicas, resources, probes). Serves traffic. Runs one replica: the store is single-writer SQLite, and high availability is not built. |
 | `worker` | RARV worker. A run-to-completion batch Job (one build per release): `backoffLimit`, `activeDeadlineSeconds`, `spec`, resources. Not a Deployment, no replicas, no autoscaling. |
-| `persistence` | PVC settings for the worker `/workspace` durable volume (checkpoints + worker audit) and the control-plane audit volume |
+| `persistence` | PVC settings for the job-mode worker `/workspace` volume and the control-plane volumes |
 | `ingress` | Ingress with TLS and cert-manager support |
 | `config` | Non-secret environment variables (log level, provider, etc.) |
 | `secrets` | API keys (or reference an existing secret) |
 | `security` | Pod security context, RBAC, network policies |
 | `observability` | ServiceMonitor for Prometheus |
 
-> **Reserved:** `worker.mode` defaults to `"job"` (the only supported model). A
-> `worker.mode: "deployment"` value is reserved for a future long-running
-> queue-consumer worker and is **not yet functional**. Setting it does not change
-> the worker workload kind (always a Job in this chart version); it only gates
-> whether the optional `hpa-worker`, worker `Service`, and worker PDB render.
-> Autoscaling, the worker Service, and the worker PDB do not apply to the Job.
+> `worker.mode` picks the worker: `job` (default, one `loki start` build per
+> release), `deployment` (long-running pods running `loki queue work` against the
+> Hub queue) or `serverless` (a KEDA ScaledJob, one `loki queue work --once` per
+> Job). Deployment and serverless need `worker.hubQueue.enabled=true` (the
+> default) or your own `queue.command`; the render fails otherwise.
 
 ## Triggering a build
 
@@ -183,30 +187,27 @@ per-Job dynamic claims are future work.
 > GitHub. An init-container that clones the repo is future work, not implemented
 > here.
 
-## Pod-loss resilience
+## When a worker pod is lost
 
-The worker is a run-to-completion batch Job (`batch/v1`) with `restartPolicy:
-Never`, `backoffLimit` (default 6), `activeDeadlineSeconds` (default 86400 = 24h),
-and a `podFailurePolicy`. One build runs to completion. The run.sh durable-state
-path is activated by `LOKI_DURABLE_STATE=1`, set in the worker env.
+**Job mode** (`worker.mode=job`, the default). The worker is a run-to-completion
+batch Job with `restartPolicy: Never`, `backoffLimit` (default 6),
+`activeDeadlineSeconds` (default 86400 = 24h) and a `podFailurePolicy`. The
+worker env sets `LOKI_DURABLE_STATE=1`, which makes `loki start` exit `20` on any
+deterministic failure (`loki-ts/src/engine10/output.ts`, `exitCodeOf`).
 
-The exit-code contract (enforced cluster-side by `podFailurePolicy`):
+- **Crash** (any other nonzero exit or SIGKILL): the Job starts a fresh pod, which
+  mounts the same `/workspace` PVC, so it sees the same checkout and `.loki` run
+  folder. Counts against `backoffLimit`.
+- **Deterministic failure** (exit `20`): `podFailurePolicy` fails the Job at once,
+  with no retries.
+- **Pod disruption** (eviction, preemption, node drain): the `DisruptionTarget`
+  condition is `Ignore`d, so it does not count against `backoffLimit`.
 
-- **Crash** (any other nonzero exit / SIGKILL): the Job starts a fresh pod, which
-  re-mounts the durable `/workspace` PVC and **resumes from the last checkpoint**.
-  Counts against `backoffLimit`.
-- **Deterministic terminal failure** (failed gate / max iterations): run.sh exits
-  `20`; `podFailurePolicy` **fails the Job immediately** without burning retries
-  (no infinite re-run).
-- **Pod eviction / node loss**: the `DisruptionTarget` pod condition is `Ignore`d,
-  so disruption does **not** count against `backoffLimit`. The replacement pod
-  resumes off the durable volume.
-
-All per-build state lives under the single durable `/workspace` volume (the
-container WORKDIR): `.loki` checkpoints, state, queue, signals, logs, the agent
-feature branch, and the `refs/loki/cp/*` git refs. One ReadWriteOnce PVC at
-`/workspace` therefore makes the whole build survive pod loss. There is no longer
-a separate worker `/data/checkpoints` or `/data/audit` mount.
+**Deployment and serverless modes.** Workers run `loki queue work` against the
+Hub's queue and keep nothing on a volume (`/workspace` is an `emptyDir`). When a
+worker pod is lost, its lease on the Hub expires, the item is leased again by
+another worker, and the run starts again from what the Hub recorded for it. The
+serverless ScaledJob carries the same `podFailurePolicy` as the job-mode Job.
 
 ### Requirements and caveats (honest scope)
 
@@ -223,10 +224,8 @@ a separate worker `/data/checkpoints` or `/data/audit` mount.
 - **Single build per release:** one Job plus one ReadWriteOnce `/workspace` PVC.
   Concurrent independent builds need separate releases; per-Job dynamic claims are
   future work.
-- **Worker audit is plain JSONL** on the durable `/workspace` volume (it survives
-  pod loss). It is **not** hash-chained and is **not** shipped to a SIEM. The
-  hash-chained log is the separate control-plane/dashboard audit chain;
-  full SIEM ingestion is roadmap.
+- **Worker logs are not shipped anywhere by the chart.** The run record the Hub
+  receives is the durable copy; full SIEM ingestion is not built.
 
 ## Production Deployment
 
@@ -273,17 +272,15 @@ does today:
   blocks every voluntary eviction of the Control Plane pod, so a node drain
   waits until you delete the PDB or the pod yourself.
 
-Raising `controlplane.replicas` above 1 is refused at render time when
-`persistence.controlDb.enabled=true` (two pods would write one SQLite file), and
-by the audit-volume check while the audit volume is the default ReadWriteOnce.
-Without persistence each replica would hold its own empty store, so requests
-would see different data depending on the pod that answered.
+Raising `controlplane.replicas` above 1 is refused at render time in every
+configuration: with persistence two pods would write one SQLite file, and
+without it each replica would hold its own store, so requests would see
+different data depending on the pod that answered.
 
-The worker build is not made "highly available" by replicas: it is a single
-run-to-completion Job whose durability comes from the crash-resume + exit-code
-contract over a durable `/workspace` PVC (see "Pod-loss resilience" below), not
-from running multiple copies. The worker PVC is ReadWriteOnce and backs one build
-per release; ReadWriteMany shared checkpoints are not used by the Job model.
+The job-mode worker is not made "highly available" by replicas: it is a single
+run-to-completion Job over one ReadWriteOnce `/workspace` PVC (see "When a worker
+pod is lost" above). For many builds use `worker.mode=deployment` or `serverless`,
+where the Hub queue's leases hand a lost worker's item to another worker.
 
 ## Testing
 
@@ -327,18 +324,16 @@ does not render or run them.
   |                                                   |
   |  podFailurePolicy:                                |
   |    exit 20  -> FailJob now (terminal, no retry)   |
-  |    eviction -> Ignore (resume, not a retry)       |
-  |    other nonzero / SIGKILL -> retry + resume      |
+  |    disruption -> Ignore (not counted)             |
+  |    other nonzero / SIGKILL -> retry               |
   +---------------------------------------------------+
                         |
                         | mounts WORKDIR /workspace
                         v
   +---------------------------------------------------+
-  |  /workspace PVC (ReadWriteOnce, durable)          |
-  |  ALL per-build state: .loki checkpoints, state,   |
-  |  queue, signals, logs (plain-JSONL worker audit), |
-  |  feature branch, refs/loki/cp/* in .git           |
-  |  Survives pod loss -> crash-resume from last cp.  |
+  |  /workspace PVC (ReadWriteOnce, job mode only)    |
+  |  the checkout and its .loki run folder; a retried |
+  |  pod mounts the same volume.                      |
   +---------------------------------------------------+
 ```
 
@@ -380,7 +375,7 @@ migration that changed on-disk state is not undone by rolling back the chart.
 | Volume | Holds | Deleted on `helm uninstall`? |
 | --- | --- | --- |
 | `<release>-audit-logs` | the audit trail | **Yes, unless `persistence.auditLogs.retainOnUninstall=true`** |
-| `<release>-checkpoints` | build checkpoints for resume | Yes |
+| `<release>-checkpoints` | job mode only: the checkout and its `.loki` run folder | Yes |
 
 The audit PVC default matches the chart's historical behaviour. If your
 retention policy requires the audit trail to outlive the release, set:
@@ -444,7 +439,50 @@ running with no worker at all and no error anywhere.
 
 - `worker.mode=deployment` scales via the HPA (`worker.autoscaling`).
 - `keda.enabled=true` scales on queue depth via KEDA; `keda.triggers` defines
-  the source, and `maxReplicaCount` bounds it.
+  the source, and `maxReplicaCount` bounds it. With the Hub queue on
+  (`worker.hubQueue.scaleOnQueued`, default true) the chart adds a metrics-api
+  trigger on `GET /v1/queue/stats`. `worker.hubQueue.statsTokenSecret` (`name`
+  and `key`) gives KEDA its own token; left empty, KEDA uses the worker token as
+  before. From v11.237.0 the Hub serves that route to a token with the
+  `queue:stats` scope: create one with `--role worker` (it holds only
+  `queue:work` and `queue:stats`) and it gets the three depth figures. Older Hubs
+  serve the route to the owner token only, so a narrower token gets a 401 there
+  and KEDA does not scale.
+
+### Webhook receiver (optional)
+
+`receiver.enabled=true` (off by default) runs `autonomy/trigger-server.py` as
+a Deployment and ClusterIP Service. A GitHub `issues` delivery becomes a
+`start` item on this release's Hub queue, and the workers run it with `--pr`;
+every other trigger source still runs inside the receiver pod and fails there,
+so subscribe the webhook to Issues only. The receiver holds the webhook secret
+(`receiver.webhookSecret`) and an intake-role API token
+(`receiver.tokenSecret`; `loki enterprise token create <name> --org <org>
+--role intake`), which may add queue items for its organisation's
+repositories and nothing else. It never mounts the owner token, a model key or
+a GitHub token. The render fails without the Hub queue (`worker.mode`
+deployment or serverless with `worker.hubQueue.enabled`), without
+`controlplane.tenancy=true` (the Hub accepts API tokens only with tenancy on),
+or without either secret name. Expose `/webhook` through your own Ingress with
+TLS. Rendered with `helm template` only; never installed on a real cluster.
+
+### Worker sandbox and network
+
+- Every worker pod runs non-root with seccomp `RuntimeDefault`, no privilege
+  escalation and all capabilities dropped (the settings Pod Security
+  `restricted` asks for; the chart does not label the namespace). The same pod
+  context applies to the Control Plane. The worker root filesystem stays
+  writable: which paths the worker writes outside `/workspace` has not been
+  checked, so a read-only root is not offered for the worker yet.
+- `worker.runtimeClassName` (empty by default) selects a RuntimeClass your
+  cluster already has, such as `gvisor` or `kata`. The chart does not install
+  the runtime; a missing class leaves the pods unschedulable rather than
+  falling back to runc.
+- `worker.resources` sets the worker requests and limits.
+- With `security.networkPolicy.enabled=true` and `workerEgress` empty, worker
+  egress is denied except DNS, the Hub, and TCP 443 to public addresses (the
+  model provider and the git host). A NetworkPolicy matches addresses, not host
+  names, so pin exact hosts with an egress proxy and your own `workerEgress`.
 - `pdb` keeps a minimum available during voluntary disruptions such as node
   drains. It does not protect against a node failing outright.
 
@@ -487,7 +525,7 @@ them without a refusal.
 - (refused) Persistence on: a PersistentVolumeClaim for the SQLite store, mounted at the
   directory of `config.controlDb`.
 - (refused) One replica with the Recreate strategy. SQLite is single-writer; a render
-  with `controlplane.replicas` above 1 and persistence on fails with a message
+  with `controlplane.replicas` above 1 fails with a message
   saying so (in every profile, not only this one). That is a render-time guard:
   scaling by hand (`kubectl scale`) is not prevented by the chart. The profile
   sets the store claim to `ReadWriteOncePod` as the runtime guard, so a second
@@ -531,7 +569,7 @@ pinned by digest (`image.digest`). It also refuses to render without the
 enterprise file, without `config.airgap` (every switch that turns off
 nonessential outbound traffic; exception `profile.allow.nonessentialTraffic`),
 without the NetworkPolicy (`profile.allow.networkPolicyOff`), or with an
-`config.otelEndpoint`, `storage.endpoint` or init-clone repository whose host is
+`config.otelEndpoint` or init-clone repository whose host is
 not in `airgap.allowedHosts` or below an entry (`profile.allow.unlistedHosts`). [docs/air-gapped.md](../../docs/air-gapped.md)
 lists every outbound reach and what the profile does about each.
 
@@ -590,8 +628,10 @@ engine needs.
 
 ### Pin egress in the chart
 
-The shipped NetworkPolicy declares `policyTypes: [Ingress, Egress]` but its
-egress rule is `- {}`, which restricts **nothing**. That default is deliberate:
+The worker NetworkPolicy denies egress by default except DNS, the Hub and TCP
+443 to public addresses (see "Worker sandbox and network"). The Control Plane
+NetworkPolicy declares `policyTypes: [Ingress, Egress]` but its egress rule is
+`- {}`, which restricts **nothing**. That default is deliberate:
 the engine must reach a provider API, and a chart that blocked it out of the box
 would leave every new install unable to build with no obvious cause. It does
 mean an operator who installs the NetworkPolicy may reasonably assume egress is

@@ -24,10 +24,6 @@
 #                multiply() lands and calc.test.ts passes, the fix session answers LOKI_SPEC_CONFLICT citing the Wall
 #                file and the referee runs; the run is delivered PARTIAL (not BLOCKED) with multiply() in calc.ts and
 #                the Wall file listed as discarded, and no session (Wall author and referee included) runs off haiku.
-#   sysedit:     (real pytest, default on, LOKI_E10_SYSEDIT=0 opts out, no model) the session rewrites legacy( to modern( at two of three call sites and the visible test
-#                that ties the three together is red after the first verify: the third site is completed, the second verify is green, the run is
-#                VERIFIED and the receipt names the line. A completion that turns another check red is undone (calc.py byte-identical to what the session
-#                left, one fix session, no sysedit.kept). A green first verify never fires it; LOKI_E10_SYSEDIT=0 never fires it.
 #   lean normal: a normal-size task with a relevant visible test runs no Wall session at all.
 #   coverage:    (lean, E2E_STUB_MODE=coverage: the first turn writes 2 of the 3 named functions) =0: no extra session, no folded line and negate() is
 #                missing; default (unset, fold): the implement brief carries the folded coverage line, one session writes all three and no "-c"
@@ -286,16 +282,9 @@
 # 139. exec_spec.ts defectSites: drop the designed() check (exec spec atoms read open=...,Split+Join or Join).
 # 140. exec_spec.ts statesWrapRelation: drop WRAP_NEGATED (relation cases read ask=0011110) or WRAP_TEXT (ask=0011001).
 # 118. exec_spec.ts execSpecBriefOf: drop the knob check (exec spec atoms read brief=B,B,B).
-#  74. conflict_resume.ts siteHints: drop the siteHintsEnabled test (the knob 0, off and false legs read a hint).
 #  75. edit_shape.ts precedenceSites: drop the remedy wording from the why text (the python and go widening legs read false).
 #  76. edit_shape.ts editShapeSites: drop the max slice (the cap leg reads 9).
 #  77. fix.ts buildFixBrief or session_resume.ts buildFixResumeBrief: ignore hints, or conflict_resume.ts resumeForCoverage: drop the hints append (the carries-the-hints and wiring legs read false).
-#  74. e10ext/systematic_edit.ts: drop the fan-out guard (the sysedit fan-out leg reads sysedit.kept or an undo event).
-#  75. machine.ts sysedit block: skip rep.undo() (the sysedit undone leg reads calc.py changed).
-#  76. machine.ts sysedit block: keep without the broke check (the sysedit undone leg reads sysedit.kept).
-#  77. machine.ts sysedit block: drop the hasFailures guard (the sysedit green leg reads a sysedit event).
-#  78. contrib/index.ts hooks.sysEdit: ignore sysEditEnabled (the sysedit LOKI_E10_SYSEDIT=0 leg reads a sysedit event).
-#  79. seal.ts: drop the "completed by rule" disclosure (the sysedit kept leg reads no receipt line).
 # 233. conflict_resume.ts coverageMode: unset returns "turn" (the coverage mode, fold and e2e default legs fail).
 # 234. implement.ts buildImplementBrief: drop coverageFoldLines (the fold brief and wiring legs fail).
 # 237. opus_consult.ts consultEnabled: back to on by default (the consult default unit leg and the unset consult-off engine leg fail).
@@ -566,7 +555,7 @@ run_engine() {
     OUT="$(cd "$REPO" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY \
         LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$FIX/bin:$PATH" LOKI_NO_COMPLETIONS=1 \
         E2E_STUB_LOG="$d/stub.log" E2E_STUB_ITER_LOG="$ITERS" LOKI_E10_PLAN=1 LOKI_E10_WALL="${E2E_WALL-1}" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" LOKI_E10_SELF_REVIEW=0 \
-        "$@" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr 2>&1)"
+        $(stub_stack_road "$@") "$@" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr 2>&1)" # stub_stack_road (lib.sh): stack leg: tests the stack's checks, the stub writes no proof for this language
     RC=$?
     RUNDIR=""
     if [ -f "$REPO/.loki/engine.json" ]; then
@@ -609,7 +598,7 @@ for f in packages/a/src/a.test.ts packages/b/src/b.test.ts pkg/y/y_test.go tests
 XPR="$(cd "$ROOT/loki-ts" && XP="$XP" bun -e '
 const sc = await import("./src/e10ext/scope.ts"), d = process.env.XP;
 const tracked = ["packages/a/src/a.ts", "packages/b/src/b.ts", "pkg/x/x.go", "pkg/y/y.go", "py/m.py", "packages/a/src/a.test.ts", "packages/b/src/b.test.ts", "pkg/y/y_test.go", "tests/t_test.go", "py/test_m.py", "package.json", "packages/a/package.json", "packages/b/package.json"];
-const M = (...fs) => fs.map((f) => ({ st: "M", f })), x = (staged, task = "fix the parser bug") => sc.crossPackageTestEdits(d, staged, task, tracked, "", { LOKI_E10_J3_KEEP: "0" }).join("+") || "-";
+const M = (...fs) => fs.map((f) => ({ st: "M", f })), x = (staged, task = "fix the parser bug") => sc.crossPackageCandidates(d, staged, task, tracked, {}).join("+") || "-";
 console.log([
   x(M("packages/a/src/a.ts", "packages/b/src/b.test.ts")),
   x(M("packages/a/src/a.ts", "packages/b/src/b.test.ts"), "fix the parser bug and cover packages/b"),
@@ -623,25 +612,22 @@ console.log([
   [sc.scopeTestDropEnabled({}), sc.scopeTestDropEnabled({ LOKI_E10_SCOPE_TEST_DROP: "0" })].join(),
 ].join(" | "));' 2>&1)"
 [ "$XPR" = "packages/b/src/b.test.ts | - | - | - | - | pkg/y/y_test.go | - | - | packages/b/src/new.test.ts | true,false" ] && ok "J3 scope: a test edit or new test in a package (JS workspace or Go directory) the change does not touch is dropped; the task naming the path or package, a test in the changed package, a test-only change, a Go tests-only directory and Python stay; =0 opts out ($XPR)" || bad "J3 scope gave: $XPR"
-# F2 LOKI_E10_J3_KEEP (default on): J3 never resets a test when that leaves the change with no test, when the test is owned by the repository root, or when the kept
+# F2: J3 never resets a test when that leaves the change with no test, when the test is owned by the repository root, or when the kept
 # proof script names it (C2 pw43305: tests/playwright-test/esm.spec.ts, root-owned, was the run's only test and was dropped). The neighbouring-package coverage test
-# beside a test of the change's own still drops (the planted-defect shape the plan names). The J3 cells above run with F2 off, so they keep testing the J3 rule itself.
+# beside a test of the change's own still drops (the planted-defect shape the plan names). The J3 cells above call crossPackageCandidates (J3 before F2's keep filter), so they keep testing the J3 rule itself.
 F2R="$(cd "$ROOT/loki-ts" && XP="$XP" bun -e '
 const sc = await import("./src/e10ext/scope.ts"), d = process.env.XP;
 const tracked = ["packages/a/src/a.ts", "packages/b/src/b.ts", "pkg/x/x.go", "pkg/y/y.go", "py/m.py", "packages/a/src/a.test.ts", "packages/b/src/b.test.ts", "pkg/y/y_test.go", "tests/t_test.go", "py/test_m.py", "package.json", "packages/a/package.json", "packages/b/package.json", "tests/root.spec.ts", "scripts/tool.ts"];
-const M = (...fs) => fs.map((f) => ({ st: "M", f })), x = (staged, proof = "", env = {}) => sc.crossPackageTestEdits(d, staged, "fix the parser bug", tracked, proof, env).join("+") || "-";
+const M = (...fs) => fs.map((f) => ({ st: "M", f })), x = (staged, proof = "") => sc.crossPackageTestEdits(d, staged, "fix the parser bug", tracked, proof, {}).join("+") || "-";
 console.log([
   x(M("packages/a/src/a.ts", "packages/b/src/b.test.ts")),
   x(M("packages/a/src/a.ts", "packages/a/src/a.test.ts", "packages/b/src/b.test.ts")),
   x(M("pkg/x/x.go", "pkg/x/x_test.go", "pkg/y/y_test.go")),
   x(M("packages/a/src/a.ts", "packages/a/src/a.test.ts", "tests/root.spec.ts")),
-  x(M("packages/a/src/a.ts", "packages/a/src/a.test.ts", "tests/root.spec.ts"), "", { LOKI_E10_J3_KEEP: "0" }),
   x(M("packages/a/src/a.ts", "packages/a/src/a.test.ts", "packages/b/src/b.test.ts"), "cd \"$LOKI_REPO\" && bun test packages/b/src/b.test.ts"),
   x(M("packages/a/src/a.ts", "packages/a/src/a.test.ts", "packages/b/src/b.test.ts"), "bun test packages/b/src/other.test.ts"),
-  x(M("packages/a/src/a.ts", "packages/b/src/b.test.ts"), "", { LOKI_E10_J3_KEEP: "0" }),
-  [sc.j3KeepEnabled({}), sc.j3KeepEnabled({ LOKI_E10_J3_KEEP: "0" })].join(),
 ].join(" | "));' 2>&1)"
-[ "$F2R" = "- | packages/b/src/b.test.ts | pkg/y/y_test.go | - | tests/root.spec.ts | - | packages/b/src/b.test.ts | packages/b/src/b.test.ts | true,false" ] && ok "F2 J3 keep: the change's only test, a root-owned test and a test the proof script names are kept; a neighbouring-package test beside the change's own test still drops (JS and Go), a proof naming another file does not save it; =0 restores the drop ($F2R)" || bad "F2 J3 keep gave: $F2R"
+[ "$F2R" = "- | packages/b/src/b.test.ts | pkg/y/y_test.go | - | - | packages/b/src/b.test.ts" ] && ok "F2 J3 keep: the change's only test, a root-owned test and a test the proof script names are kept; a neighbouring-package test beside the change's own test still drops (JS and Go), a proof naming another file does not save it ($F2R)" || bad "F2 J3 keep gave: $F2R"
 # TK LOKI_E10_TEST_REACH: layouts unlike the tuning set. A test that imports the changed code is never dropped by J3: a JS tests workspace importing the changed package by
 # name, a relative import into the changed file, a Go package importing the changed package path. Python src-layout and a Rust tests/ dir are never J3 candidates.
 TK="$T/reach"; rm -rf "$TK"; mkdir -p "$TK/packages/a/src" "$TK/packages/e2e/src" "$TK/packages/b/src" "$TK/pkg/x" "$TK/pkg/y" "$TK/src/pkg" "$TK/tests" "$TK/rs/src" "$TK/rs/tests"
@@ -657,7 +643,7 @@ printf 'from pkg.mod import f\n' > "$TK/tests/test_mod.py"; printf 'use rs::x;\n
 TKR="$(cd "$ROOT/loki-ts" && TK="$TK" bun -e '
 const sc = await import("./src/e10ext/scope.ts"), d = process.env.TK;
 const tracked = ["packages/a/src/a.ts", "packages/e2e/src/util.ts", "packages/b/src/b.ts", "pkg/x/x.go", "pkg/y/y.go", "src/pkg/mod.py", "rs/src/lib.rs", "package.json", "packages/a/package.json", "packages/e2e/package.json", "packages/b/package.json", "go.mod"];
-const S = (src, test) => [{ st: "M", f: src }, { st: "A", f: test }], x = (staged) => sc.crossPackageTestEdits(d, staged, "fix the parser bug", tracked, "", { ...process.env, LOKI_E10_J3_KEEP: "0" }).join("+") || "-";
+const S = (src, test) => [{ st: "M", f: src }, { st: "A", f: test }], x = (staged) => sc.crossPackageCandidates(d, staged, "fix the parser bug", tracked, { ...process.env }).join("+") || "-";
 const off = (f) => { process.env.LOKI_E10_TEST_REACH = "0"; try { return f(); } finally { delete process.env.LOKI_E10_TEST_REACH; } };
 console.log([
   x(S("packages/a/src/a.ts", "packages/e2e/src/a.test.ts")),
@@ -688,7 +674,7 @@ printf 'import { deep } from "./deep";\ntest("c", () => {});\n' > "$RH/tests/pag
 RHR="$(cd "$ROOT/loki-ts" && RH="$RH" bun -e '
 const sc = await import("./src/e10ext/scope.ts"), d = process.env.RH;
 const tracked = ["package.json", "packages/core/package.json", "packages/core/src/page.ts", "scripts/tool.ts", "tests/config/utils.ts", "tests/page/fixture.ts", "tests/page/deep.ts", "tests/page/deeper.ts", "tests/page/a.spec.ts", "tests/page/b.spec.ts", "tests/page/c.spec.ts"];
-const x = (test) => sc.crossPackageTestEdits(d, [{ st: "M", f: "packages/core/src/page.ts" }, { st: "M", f: test }], "aria snapshots time out on svg documents", tracked, "", { ...process.env, LOKI_E10_J3_KEEP: "0" }).join("+") || "-";
+const x = (test) => sc.crossPackageCandidates(d, [{ st: "M", f: "packages/core/src/page.ts" }, { st: "M", f: test }], "aria snapshots time out on svg documents", tracked, { ...process.env }).join("+") || "-";
 const off = (f) => { process.env.LOKI_E10_TEST_REACH_HELPERS = "0"; try { return f(); } finally { delete process.env.LOKI_E10_TEST_REACH_HELPERS; } };
 console.log([x("tests/page/a.spec.ts"), x("tests/page/b.spec.ts"), x("tests/page/c.spec.ts"), off(() => x("tests/page/a.spec.ts"))].join(" | "));' 2>&1)"
 [ "$RHR" = "- | tests/page/b.spec.ts | tests/page/c.spec.ts | tests/page/a.spec.ts" ] && ok "RW-02 J3 keeps an edited test whose own helper imports the changed package (one hop); a test with no such helper and a two-hop reach are still dropped; =0 restores the drop ($RHR)" || bad "RW-02 J3 helper reach gave: $RHR"
@@ -830,6 +816,25 @@ n="$(fix_sessions)"
 run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=noprogress LOKI_E10_OPUS_CONSULT=0
 [ "$(fix_sessions)" = 2 ] && [ "$(ev 'sum(1 for e in E if e["type"]=="stage.started" and e["stage"]=="verify")')" = 3 ] && [ "$(outcome)" = "STALLED" ] \
     && ok "no progress, no budget: two fix rounds without progress, then fixing stops; STALLED" || { bad "no progress, no budget: $(fix_sessions) fix sessions, outcome '$(outcome)'"; dump; }
+# RELEASE D2 (written, not run: suites deferred to the final pass): a fix round whose session changed no file ends the fix loop at once, with no re-verify of
+# the same tree, and its items are held with that reason (E2E_STUB_FIX=stepback changes nothing without a STEP BACK brief). Plant: machine.ts: drop the
+# one-no-op stop (verify runs 3 times, two fix sessions, and no hold line).
+run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=stepback LOKI_E10_OPUS_CONSULT=0
+d2v="$(ev 'sum(1 for e in E if e["type"]=="stage.started" and e["stage"]=="verify")')"; d2h="$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(any(str(l).startswith("fix round 1 changed nothing for") for l in r.get("not_proven", [])))' "$RUNDIR/receipt.json" 2>/dev/null)"
+[ "$(fix_sessions)" = 1 ] && [ "$d2v" = 1 ] && [ "$(outcome)" = "STALLED" ] && [ "$d2h" = True ] \
+    && ok "D2 no-op fix round: one fix session, no re-verify of the unchanged tree, STALLED, and the item is held as 'fix round 1 changed nothing for'" || { bad "D2 no-op fix round: $(fix_sessions) fix sessions, $d2v verifies, outcome '$(outcome)', hold '$d2h'"; dump; }
+# RELEASE D1 (corrected, written, not run): a failing check whose base could not be measured is attributed by structure: in a touched package, or one
+# depending on a touched one, it goes to the fix round; in an untouched package that depends on no touched one it is held; unknown structure (no package,
+# or unknown edges for an untouched one) goes to the judge; the root package "." is attributable. The judge's answer is schema-checked.
+# Plants: fix.ts structuralAttribution returns "not_attributable" for a dependent of a touched package (row 2 reads not_attributable); attributionVerdictsOf
+# accepts an unknown attribution word (the schema row reads 2).
+D1F="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const fx = await import("./src/engine10/stages/fix.ts"), t = new Set(["packages/a"]), reach = new Set(["packages/a", "packages/b"]);
+const rows = [fx.structuralAttribution("packages/a", t, reach), fx.structuralAttribution("packages/b", t, reach), fx.structuralAttribution("packages/z", t, reach), fx.structuralAttribution("packages/z", t, null), fx.structuralAttribution(null, t, reach), fx.structuralAttribution(".", t, reach)];
+const v = fx.attributionVerdictsOf({ verdicts: [{ n: 1, attribution: "cannot_tell", reason: "r" }, { n: 2, attribution: "maybe", reason: "r" }, { n: 9, attribution: "attributable", reason: "r" }] }, 2);
+console.log([rows.map(String).join(","), v?.length].join("|"));' 2>&1)"
+[ "$D1F" = "attributable,attributable,not_attributable,null,null,attributable|1" ] && ok "D1 attribution: touched and dependent packages are attributable, an untouched one with known edges is held, unknown structure goes to the judge, the judge answer is schema-checked" || bad "D1 attribution gave: $D1F"
 
 run_engine "$TASK" E2E_STUB_MODE=wallphantom E2E_STUB_FIX=wallconflict E2E_STUB_WALL_SLEEP=3 LOKI_SESSION_MODEL=haiku E2E_STUB_ARGV_LOG="$T/argv.log"
 order="$(ev 'min([e["seq"] for e in E if e["type"]=="stage.started" and e["stage"]=="implement"] or [10**9]) < min([e["seq"] for e in E if e["type"] in ("stage.completed","stage.failed") and e["stage"]=="wall"] or [-1])')"
@@ -984,7 +989,8 @@ case "$(pev)" in *'"status": "green"'*'"calls": 2'*'calc.test.ts'*) ok "patch gr
 git -C "$REPO" show HEAD:calc.test.ts | grep -q 'multiply(2, 5)' && ok "patch green: the regression test is committed" || bad "patch green: no regression test committed"
 pr_green="$(python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])).get("patch") or {}; print(p.get("outcome"), p.get("calls"), p.get("usd"), isinstance(p.get("seconds"), (int, float)))' "$RUNDIR/receipt.json" 2>/dev/null)"
 [ "$pr_green" = "green 2 0.002 True" ] && ok "patch receipt: a green run's receipt names outcome green, 2 calls, \$0.002 and its seconds" || bad "patch receipt: green run's receipt patch line is '$pr_green'"
-[ "$(outcome)" = "PARTIAL" ] && grep -q 'only agent-authored tests executed' <<< "$OUT" && git -C "$REPO" show HEAD:calc.ts | grep -A1 'function multiply' | grep -q 'a \* b' && ok "patch green: verify and seal judge the patched tree as for any session: the right multiply() is committed and its agent-authored test alone reads PARTIAL" || { bad "patch green: outcome '$(outcome)'"; dump; }
+# The terminal shows the plain sentence for the hold (hold_labels.ts, #746); the receipt keeps the raw reason.
+[ "$(outcome)" = "PARTIAL" ] && grep -qi 'the only tests that ran were written by the same session that wrote the change' <<< "$OUT" && python3 -I -c 'import json,sys; sys.exit(0 if any(str(x).startswith("only agent-authored tests executed") for x in json.load(open(sys.argv[1])).get("not_proven") or []) else 1)' "$RUNDIR/receipt.json" && git -C "$REPO" show HEAD:calc.ts | grep -A1 'function multiply' | grep -q 'a \* b' && ok "patch green: verify and seal judge the patched tree as for any session: the right multiply() is committed and its agent-authored test alone reads PARTIAL (plain sentence on the terminal, raw reason on the receipt)" || { bad "patch green: outcome '$(outcome)'"; dump; }
 run_engine "$PTASK" E2E_STUB_MODE=done E2E_STUB_PATCH=notest LOKI_E10_PATCH=1 "${PLEAN[@]}"
 case "$(pev)" in *'"status": "green"'*'"calls": 2'*) git -C "$REPO" diff --quiet main HEAD -- calc.test.ts && [ "$(outcome)" = "VERIFIED" ] && ok "patch no test: a test-only repair with no edit keeps the green tree (no agentic session), VERIFIED" || { bad "patch no test: calc.test.ts changed or outcome '$(outcome)'"; dump; } ;; *) bad "patch no test: patch record is '$(pev)'" ;; esac
 run_engine "$PTASK" E2E_STUB_MODE=done E2E_STUB_PATCH=repair LOKI_E10_PATCH=1 "${PLEAN[@]}"
@@ -1394,10 +1400,10 @@ const { capStopOf } = await import("$ROOT/loki-ts/src/engine10/session.ts");
 const E5H = "claude-haiku-5-5", E5S = "claude-sonnet-5-5";
 res("E5 effort: Haiku is medium in every round and for a code-owned repeat, never xhigh", [1, 2, 3].every((r) => fixEffort(r, true, {}, { model: E5H }) === "medium") && fixEffort(2, false, {}, { model: E5H }) === "medium");
 res("E5 effort: Haiku with only environment-shaped groups is low", fixEffort(1, true, {}, { model: E5H, envOnly: true }) === "low");
-res("E5 effort: Sonnet keeps high then xhigh, no model keeps the old policy, policy off is undefined", fixEffort(1, true, {}, { model: E5S }) === "high" && fixEffort(2, true, {}, { model: E5S }) === "xhigh" && fixEffort(2, true, {}) === "xhigh" && fixEffort(1, true, { LOKI_E10_EFFORT_POLICY: "off" }, { model: E5H }) === undefined);
+res("E5 effort: Sonnet keeps high then xhigh, no model keeps the old policy", fixEffort(1, true, {}, { model: E5S }) === "high" && fixEffort(2, true, {}, { model: E5S }) === "xhigh" && fixEffort(2, true, {}) === "xhigh");
 res("E5 env-shaped: a runner that never started is environment-shaped; a failing assertion, a mixed set and an empty set are not", environmentShaped([{ signature: "vitest:a", sample: "Error: No test files found" }]) && !environmentShaped([{ signature: "vitest:a", sample: "Error: Cannot find module './helperz' imported from /r/src/a.ts" }]) && !environmentShaped([{ signature: "pytest:t", sample: "ImportError: cannot import name parse_v2\nInterrupted: 1 error during collection" }]) && !environmentShaped([{ signature: "jest:t", sample: "Test suite failed to run\nSyntaxError: Unexpected token" }]) && !environmentShaped([{ signature: "vitest:a", sample: "expected 1 to be 2" }]) && !environmentShaped([{ signature: "vitest:a", sample: "No test files found" }, { signature: "vitest:b", sample: "expected 1 to be 2" }]) && !environmentShaped([]));
 res("E5 caps (with budgets): Haiku fix has turns, tokens and the no-edit turn; Haiku implement has turns and tokens only", sessionCaps("fix", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.noEditByTurn === 8 && sessionCaps("fix", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.turns === 36 && sessionCaps("implement", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.turns === 45 && sessionCaps("implement", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.noEditByTurn === undefined);
-res("E5 caps: Sonnet, other stages, the policy off and LOKI_E10_SESSION_CAPS=off get none; an env value replaces a cap", sessionCaps("fix", E5S, {}) === undefined && sessionCaps("verify", E5H, {}) === undefined && sessionCaps("fix", E5H, { LOKI_E10_EFFORT_POLICY: "off" }) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_CAPS: "off" }) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_TURNS: "50" })?.turns === 50);
+res("E5 caps: Sonnet, other stages and LOKI_E10_SESSION_CAPS=off get none; an env value replaces a cap", sessionCaps("fix", E5S, {}) === undefined && sessionCaps("verify", E5H, {}) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_CAPS: "off" }) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_TURNS: "50" })?.turns === 50);
 { const { openDecisionNotes: odn } = await import("$ROOT/loki-ts/src/engine10/stages/seal.ts"); // FALSEVER-OPEN-DECISION (v11.137 bench: cli-2459, cli-2478, lh-1474 were VERIFIED and failed hidden)
   const nr = (receipt: string[]) => ({ implement: { no_regression: { receipt } } });
   res("open decision: an intake assumption, an advisory change and a not-run differential each give a NOT PROVEN line", odn({ intake: { assumptions: ['Open choice: "a or b?" -> implement option 2: "b". Evidence (precedent): a one-call vote over 5 sibling definitions picked it.'] } }).length === 1 && odn({ intake: { assumptions: ['Open choice: "a or b?" -> no evidence picks one (no stated preference).'] } }).length === 1 && odn(nr(["no-regression: 11 probe case(s) compared, 5 changed, 0 unrequested", "advisory: wrapped Exit with code 0 changed and the issue does not decide it (printed a, now b)"]))[0] === "behavior change the issue does not decide: wrapped Exit with code 0 changed and the issue does not decide it (printed a, now b)" && odn(nr(["NOT PROVEN: regression check not run: the probe program did not build"])).length === 1);
@@ -1424,11 +1430,12 @@ res("E5 caps: Sonnet, other stages, the policy off and LOKI_E10_SESSION_CAPS=off
   res("judge: a schema-checked answer is returned, recorded in judgments.jsonl and emitted as a judge event with key, tier, tokens and usd", j1?.size === "small" && evs.length === 1 && evs[0]!.type === "judge" && evs[0]!.data["key"] === "intake-size" && "tier" in evs[0]!.data && "tokens" in evs[0]!.data && evs[0]!.data["usd"] === 0.01 && oc.readJudgments(jd).some((r) => r.used === "model"));
   reply = '{"size":"huge"}'; const j2 = await oc.judge(jctx, ask, on);
   res("judge: an answer that fails the schema is null (the rule decides) and recorded as schema", j2 === null && oc.readJudgments(jd).some((r) => r.outcome === "schema"));
+  reply = '{"size":"small","plan_or_skip":"skip","reason":"one page"}'; // a valid answer again (j2 left the schema-failing one), so j4 reads the CLI invoker's default call, not the schema rule
   const n0 = jcalls; const j3 = await oc.judge(jctx, ask, { LOKI_JUDGE: "off" }), j3c = await oc.judge({ ...jctx, runDir: jd + "-clioff" }, ask, { LOKI_E10_INVOKER: "cli", LOKI_JUDGE: "off" }), j4 = await oc.judge({ ...jctx, runDir: jd + "-cli" }, ask, { LOKI_E10_INVOKER: "cli" });
   res("judge: LOKI_JUDGE=off makes no call on either invoker; the CLI invoker judges by default", j3 === null && j3c === null && j4?.size === "small" && jcalls === n0 + 1 && !oc.judgeOff({ LOKI_E10_INVOKER: "cli" }));
   reply = '{"size":"normal","plan_or_skip":"plan","reason":"r"}'; const n1 = jcalls, j5 = await oc.judge({ ...jctx, runDir: jd + "-cap" }, ask, { ...on, LOKI_JUDGE_MAX: "1" }), j6 = await oc.judge({ ...jctx, runDir: jd + "-cap" }, ask, { ...on, LOKI_JUDGE_MAX: "1" });
   res("judge: past LOKI_JUDGE_MAX a call returns null without calling (a limit on judge calls, never a run stop)", j5?.size === "normal" && j6 === null && jcalls === n1 + 1);
-  res("judge model: one family above the builder, never below it, held at LOKI_MAX_TIER, pinned by LOKI_JUDGE_MODEL, null for a non-Claude opencode builder", /sonnet/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "haiku" }) ?? "") && /opus/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "sonnet" }) ?? "") && /sonnet/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "sonnet", LOKI_MAX_TIER: "haiku" }) ?? "") && /haiku/.test(oc.judgeModel({ LOKI_JUDGE_MODEL: "haiku" }) ?? "") && oc.judgeModel({ LOKI_PROVIDER: "opencode", LOKI_OPENCODE_MODEL: "openrouter/deepseek/x" }) === null);
+  res("judge model: one family above the builder, never below it, held at LOKI_MAX_TIER, pinned by the advisor role, null for a non-Claude opencode builder", /sonnet/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "haiku" }) ?? "") && /opus/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "sonnet" }) ?? "") && /sonnet/.test(oc.judgeModel({ LOKI_SESSION_MODEL: "sonnet", LOKI_MAX_TIER: "haiku" }) ?? "") && /haiku/.test(oc.judgeModel({ LOKI_ROLE_ADVISOR: "haiku" }) ?? "") && oc.judgeModel({ LOKI_PROVIDER: "opencode", LOKI_OPENCODE_MODEL: "openrouter/deepseek/x" }) === null);
   oc.__setJudgeCallForTests(null);
   { const o = xr.judgedObservations({ provider: "claude", level: "flag", notes: ["n"], judged: [{ n: 1, kind: "decision", confidence: 0.9, evidence: [], reason: "r", question: "Keep the old name?" }, { n: 2, kind: "fixable", confidence: 0.4, evidence: [], reason: "low", instruction: "x" }] } as never), rr = xr.reviewReceipt("claude", { provider: "claude", level: "flag", notes: ["n"], judged: [{ n: 1, kind: "decision", confidence: 0.9, evidence: [], reason: "r", question: "Keep the old name?" }] } as never);
     res("judge at seal: a confident verdict is a receipt observation, a low one is dropped, the level is unchanged", o.length === 1 && /decision for you: Keep the old name/.test(o[0]!) && rr.review?.level === "flag" && (rr.review?.observations ?? []).some((x) => /Loki's judge/.test(x))); }
@@ -1446,7 +1453,7 @@ res("E5 caps: Sonnet, other stages, the policy off and LOKI_E10_SESSION_CAPS=off
   const adj = xr.adjudicationOf({ verdicts: [{ n: 1, kind: "decision", confidence: 0.9, evidence: ["a.ts:3"], reason: "r", question: "q?", choices: ["x", "y"] }, { n: 9, kind: "note", confidence: 1, evidence: [], reason: "r" }, { n: 2, kind: "bogus", confidence: 1, reason: "r" }] }, 2);
   res("adjudicator schema: a verdict out of range or of an unknown kind is dropped; a decision keeps its question and choices", adj?.length === 1 && adj[0]!.kind === "decision" && adj[0]!.choices?.length === 2 && xr.adjudicationOf({}, 2) === null);
   const rule = { size: "large" as const, reasons: ["task names 54 distinct files > 8: decompose"] }, judged = { size: "normal" as const, plan_or_skip: "plan" as const, reason: "one page" };
-  res("intake: the judged size is used only when the rule sized by file count or the run is a fix run; otherwise the rule stands", sz.effectiveSize(rule, judged, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "x\n## " + sz.FIX_RUN_HEAD + "\n- f").size === "small" && sz.effectiveSize(rule, null, "t") === rule);
+  res("intake: a judged size larger than the rule's is used; a different one is used when the rule sized by file count or the run is a fix run; a smaller one otherwise leaves the rule", sz.effectiveSize({ size: "small", reasons: ["task 586 chars, names 0 files"] }, { ...judged, size: "large" }, "t").size === "large" && sz.effectiveSize(rule, judged, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "x\n## " + sz.FIX_RUN_HEAD + "\n- f").size === "small" && sz.effectiveSize(rule, null, "t") === rule);
   const item = { kind: "review open", class: "work" as const, what: "w", file: "f", todo: "Run loki start on this task again to finish it", raw: "r" }, keys = [hl.adviceKey(item)];
   const adv = hl.adviceOf({ items: [{ n: 1, can_another_run_help: false, next: "Fix the null check in a.ts before you merge.", why: "same inputs" }] }, keys), bad = hl.adviceOf({ items: [{ n: 1, can_another_run_help: false, next: "Run loki start on this task again.", why: "w" }] }, keys);
   const dl = hl.applyAdvice({ label: "PARTIAL", reason: "1 left to finish", items: [item], reviewerNotes: 0, disclosures: 0, rest: [] }, adv);
@@ -1933,7 +1940,10 @@ scopes="$(ev '[e["data"].get("verify_scope") for e in E if e["type"]=="stage.com
 suites="$(ev 'sum(1 for e in E if e["type"]=="test.result" and str(e["data"].get("name","")).startswith("full suite") and e["data"].get("result") in ("pass","fail"))')"
 [ "$scopes" = "['complete', 'quick', 'complete']" ] && ok "quick verify: round 1 is re-verified quick, the last round complete" || { bad "quick verify: verify scopes $scopes"; dump; }
 [ "$suites" = "2" ] && ok "quick verify: the full suite ran 2 times in a 2-round run (was 3)" || bad "quick verify: the full suite ran $suites times (want 2)"
-[ "$(outcome)" = "VERIFIED" ] && ok "quick verify: the 2-round run is VERIFIED" || { bad "quick verify: outcome is '$(outcome)', not VERIFIED"; dump; }
+# R2-5 (9186920aa): `loki "<task>"` sets LOKI_MUTATION_STRICT=1 (bin/loki), and with the Wall off a code change whose own fail-then-pass trial said no is not VERIFIED.
+# Here the only test the run wrote (extra.test.ts, add) passes on the base and calc.test.ts passes there too, so the 2-round run is PARTIAL on that hold alone.
+qv_held="$(python3 -I -c 'import json,sys; print(";".join(h.get("kind","") for h in (json.load(open(sys.argv[1])).get("held_by") or [])))' "$RUNDIR/receipt.json" 2>/dev/null)"
+[ "$(outcome)" = "PARTIAL" ] && [ "$qv_held" = "no fail-then-pass test" ] && ok "quick verify: the 2-round run is PARTIAL held only by 'no fail-then-pass test' (its new test passes on the base)" || { bad "quick verify: outcome is '$(outcome)', held by '$qv_held' (want PARTIAL, held only by no fail-then-pass test)"; dump; }
 sig="$(ev '[g["signature"] for e in E if e["type"]=="fix.round" for g in e["data"]["groups"] if g["signature"].startswith("full suite")][0]')"
 case "$sig" in "full suite: bun "?*) ok "full suite signature carries its first failing line: $sig" ;; *) bad "full suite signature is only the check name: '$sig'" ;; esac
 
@@ -2640,15 +2650,15 @@ console.log(r.pass + " " + r.fail + " " + JSON.stringify(PROOF_RUN_ENV));' 2>&1)
     # on base by assertion; LOKI_MUTATION_PROOF_JOBS=2 confirms the concurrent failure by a serial re-run that gets the data files again. tests/test_two.py needs the head's
     # executable tests/bin/ok and symlink tests/cases-link.txt as they are (mode kept): with them it passes on base; the old overlay leaves both out, so test_cases.py passes there
     # and test_two.py fails for want of its helpers, a "yes" about the wrong file that the change's code did not cause.
-    tsu="$(cd "$ROOT/loki-ts" && bun -e 'const { testSideSupport } = await import("./src/util/mutation_proof.ts"); const { isTestSidePath } = await import("./src/util/test_file_text.ts"); const raw = [":100644 100644 a b M", "tests/test_cases.py", ":100644 100644 a b M", "tests/cases.txt", ":000000 100644 0 b A", "tests/results-2.txt", ":100644 000000 a 0 D", "tests/data/stale.txt", ":100644 100644 a b M", "src/table.txt", ":100644 100644 a b M", "calc.py", ":100644 100644 a b M", "test_other.py", ":100644 100644 a b M", "pkg/__snapshots__/a.snap", ":100644 100755 a b M", "tests/helper.bin", ":100644 120000 a b T", "tests/link.txt"]; const fmt = (l) => l.map((x) => x.path + (x.deleted ? "-" : "+") + (x.mode ?? "")).join(","); const paths = ["tests/brace-cases.txt", "test/x.json", "pkg/__tests__/a.snap", "a/testdata/x", "__snapshots__/s", "src/table.txt", "calc.py", "latest/x.txt", "contests/x.txt", "test_calc.py"]; console.log([fmt(testSideSupport(raw, ["tests/test_cases.py"], isTestSidePath, {})), fmt(testSideSupport(raw, ["tests/test_cases.py"], isTestSidePath, { LOKI_E10_PROOF_TEST_SIDE: "0" })), paths.map((p) => (isTestSidePath(p) ? 1 : 0)).join("")].join(" "))' 2>&1 | tail -1)"
-    [ "$tsu" = "tests/cases.txt+100644,tests/results-2.txt+100644,tests/data/stale.txt-000000,test_other.py+100644,pkg/__snapshots__/a.snap+100644,tests/helper.bin+100755,tests/link.txt+120000  1111100001" ] && ok "PROOF-TEST-SIDE unit: every added, modified, type-changed and deleted test-side path that did not run is a support file with its head mode (src/table.txt and calc.py are not); =0 gives none ($tsu)" || bad "PROOF-TEST-SIDE unit: got '$tsu'"
+    tsu="$(cd "$ROOT/loki-ts" && bun -e 'const { testSideSupport } = await import("./src/util/mutation_proof.ts"); const { isTestSidePath } = await import("./src/util/test_file_text.ts"); const raw = [":100644 100644 a b M", "tests/test_cases.py", ":100644 100644 a b M", "tests/cases.txt", ":000000 100644 0 b A", "tests/results-2.txt", ":100644 000000 a 0 D", "tests/data/stale.txt", ":100644 100644 a b M", "src/table.txt", ":100644 100644 a b M", "calc.py", ":100644 100644 a b M", "test_other.py", ":100644 100644 a b M", "pkg/__snapshots__/a.snap", ":100644 100755 a b M", "tests/helper.bin", ":100644 120000 a b T", "tests/link.txt"]; const fmt = (l) => l.map((x) => x.path + (x.deleted ? "-" : "+") + (x.mode ?? "")).join(","); const paths = ["tests/brace-cases.txt", "test/x.json", "pkg/__tests__/a.snap", "a/testdata/x", "__snapshots__/s", "src/table.txt", "calc.py", "latest/x.txt", "contests/x.txt", "test_calc.py"]; console.log([fmt(testSideSupport(raw, ["tests/test_cases.py"], isTestSidePath, { LOKI_E10_PROOF_TEST_SIDE: "1" })), fmt(testSideSupport(raw, ["tests/test_cases.py"], isTestSidePath, { LOKI_E10_PROOF_TEST_SIDE: "0" })), fmt(testSideSupport(raw, ["tests/test_cases.py"], isTestSidePath, {})), paths.map((p) => (isTestSidePath(p) ? 1 : 0)).join("")].join(" "))' 2>&1 | tail -1)"
+    [ "$tsu" = "tests/cases.txt+100644,tests/results-2.txt+100644,tests/data/stale.txt-000000,test_other.py+100644,pkg/__snapshots__/a.snap+100644,tests/helper.bin+100755,tests/link.txt+120000   1111100001" ] && ok "PROOF-TEST-SIDE unit: with the knob on every added, modified, type-changed and deleted test-side path that did not run is a support file with its head mode (src/table.txt and calc.py are not); =0 and the default (unset, opt-in since 33b31c35f) give none ($tsu)" || bad "PROOF-TEST-SIDE unit: got '$tsu'"
     TSR="$T/pts"; rm -rf "$TSR"; make_side_py_repo "$TSR"; cd "$TSR" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid
     git add -- . && git commit -q -m base && BASE="$(git rev-parse HEAD)"
     printf 'def f(x):\n    # doubles x\n    return x * 2\n' > calc.py; printf '10\n' >> tests/cases.txt; printf '20\n' >> tests/results.txt
     printf '\n\ndef test_count():\n    assert len(_read("cases.txt")) >= 3\n' >> tests/test_cases.py; printf 'import os\n\nimport calc\n\nHERE = os.path.dirname(os.path.abspath(__file__))\n\n\ndef test_two():\n    assert calc.f(1) == 2\n    assert os.access(os.path.join(HERE, "bin", "ok"), os.X_OK)\n    assert os.path.islink(os.path.join(HERE, "cases-link.txt"))\n' > tests/test_two.py
     mkdir -p tests/bin && printf '#!/bin/sh\nexit 0\n' > tests/bin/ok && chmod 755 tests/bin/ok && ln -s cases.txt tests/cases-link.txt
     git add -- . && git commit -q -m head && HEADSHA="$(git rev-parse HEAD)"; cd "$ROOT"
-    tsm="$(cd "$ROOT/loki-ts" && bun -e 'const { mutationProof, testSideSupport } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner } = await import("./src/engine10/stages/seal.ts"); const { isTestSidePath } = await import("./src/util/test_file_text.ts"); const { execFileSync } = await import("node:child_process"); const [repo, base, head] = process.argv.slice(1); const raw = execFileSync("git", ["-C", repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head], { encoding: "utf8" }).split("\0").filter(Boolean); const files = ["tests/test_cases.py", "tests/test_two.py"], side = testSideSupport(raw, files, isTestSidePath, {}); const one = async (supportFiles, env) => { const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "pytest:" + f })), runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: ["tests/test_cases.py"], supportFiles, env, timeoutS: 40 }); return r.outcome + "|" + (r.failed ?? []).join(","); }; const env = { ...process.env, LOKI_MUTATION_PROOF_JOBS: "1" }; console.log([side.map((x) => x.path + (x.deleted ? "-" : "+") + (x.mode ?? "")).join(","), await one(side, env), await one([], env), await one(side, { ...env, LOKI_MUTATION_PROOF_JOBS: "2" })].join(" "))' "$TSR" "$BASE" "$HEADSHA" 2>&1 | tail -1)"
+    tsm="$(cd "$ROOT/loki-ts" && bun -e 'const { mutationProof, testSideSupport } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner } = await import("./src/engine10/stages/seal.ts"); const { isTestSidePath } = await import("./src/util/test_file_text.ts"); const { execFileSync } = await import("node:child_process"); const [repo, base, head] = process.argv.slice(1); const raw = execFileSync("git", ["-C", repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head], { encoding: "utf8" }).split("\0").filter(Boolean); const files = ["tests/test_cases.py", "tests/test_two.py"], side = testSideSupport(raw, files, isTestSidePath, { LOKI_E10_PROOF_TEST_SIDE: "1" }); const one = async (supportFiles, env) => { const r = await mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "pytest:" + f })), runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: ["tests/test_cases.py"], supportFiles, env, timeoutS: 40 }); return r.outcome + "|" + (r.failed ?? []).join(","); }; const env = { ...process.env, LOKI_MUTATION_PROOF_JOBS: "1" }; console.log([side.map((x) => x.path + (x.deleted ? "-" : "+") + (x.mode ?? "")).join(","), await one(side, env), await one([], env), await one(side, { ...env, LOKI_MUTATION_PROOF_JOBS: "2" })].join(" "))' "$TSR" "$BASE" "$HEADSHA" 2>&1 | tail -1)"
     [ "$tsm" = "tests/bin/ok+100755,tests/cases-link.txt+120000,tests/cases.txt+100644,tests/results.txt+100644 yes|tests/test_cases.py yes|tests/test_two.py yes|tests/test_cases.py" ] && ok "PROOF-TEST-SIDE mutationProof: the data files, the executable helper and the symlink reach the base worktree as at the head (yes, naming test_cases.py), the old overlay names the wrong file, and the jobs=2 confirming re-run gets them again ($tsm)" || bad "PROOF-TEST-SIDE mutationProof: got '$tsm'"
     # inertCodeFiles unit: each file's own diff decides, with its +++ line rewritten to its key. An edit inside an indented method, whose @@ line names nothing, is named
     # through the enclosing def even when git ends the +++ path with a tab (a path with a space) or C-quotes it (a non-ASCII byte); a diff that could not be read is
@@ -2696,7 +2706,7 @@ EOF
         psu_shas="$(psu_pair "$T/psu-$psu_name" "$psu_cf" "$psu_fix" "$psu_kind" | tr '\n' ' ')"
         psu_args+=("$psu_name" "$T/psu-$psu_name" ${psu_shas})
     done
-    psu="$(cd "$ROOT/loki-ts" && bun -e 'const { mutationProof } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner, codeSymbols, proofSupport, supportProof } = await import("./src/engine10/stages/seal.ts"); const { execFileSync } = await import("node:child_process"); const a = process.argv.slice(1), out = []; for (let i = 0; i + 4 <= a.length; i += 4) { const [name, repo, base, head] = a.slice(i, i + 4); const raw = execFileSync("git", ["-C", repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head], { encoding: "utf8" }).split("\0").filter(Boolean); const files = [raw.includes("tests/test_calc.py") ? "tests/test_calc.py" : "tests/test_cases.py"], modified = files.filter((f) => raw.some((x, k) => x === f && k > 0 && raw[k - 1].trim().endsWith(" M"))), cs = await codeSymbols({ repoDir: repo, baseSha: base }, raw, head), sup = proofSupport(raw, files, cs.inert, {}); const r = await supportProof((supportFiles) => mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "pytest:" + f })), runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: modified, supportFiles, env: { ...process.env, LOKI_MUTATION_PROOF_JOBS: "1" }, timeoutS: 40 }), raw, files, cs.inert, {}); out.push(name + "=" + sup.map((x) => x.path).join(",") + "|" + r.outcome + "|" + (r.failed ?? []).join(",")); } console.log(out.join(" "))' "${psu_args[@]}" 2>&1 | tail -1)"
+    psu="$(cd "$ROOT/loki-ts" && bun -e 'const { mutationProof } = await import("./src/util/mutation_proof.ts"); const { baseProofRunner, codeSymbols, proofSupport, supportProof } = await import("./src/engine10/stages/seal.ts"); const { execFileSync } = await import("node:child_process"); const a = process.argv.slice(1), out = []; for (let i = 0; i + 4 <= a.length; i += 4) { const [name, repo, base, head] = a.slice(i, i + 4); const raw = execFileSync("git", ["-C", repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--no-abbrev", base, head], { encoding: "utf8" }).split("\0").filter(Boolean); const files = [raw.includes("tests/test_calc.py") ? "tests/test_calc.py" : "tests/test_cases.py"], modified = files.filter((f) => raw.some((x, k) => x === f && k > 0 && raw[k - 1].trim().endsWith(" M"))), cs = await codeSymbols({ repoDir: repo, baseSha: base }, raw, head), sup = proofSupport(raw, files, cs.inert, { LOKI_E10_PROOF_TEST_SIDE: "1" }); const r = await supportProof((supportFiles) => mutationProof({ repoDir: repo, baseSha: base, runDir: repo + "/.loki", wallFiles: files.map((path) => ({ path })), checks: files.map((f) => ({ name: "pytest:" + f })), runner: baseProofRunner, headSha: head, requireAssertion: true, baseMustPass: modified, supportFiles, env: { ...process.env, LOKI_MUTATION_PROOF_JOBS: "1" }, timeoutS: 40 }), raw, files, cs.inert, { LOKI_E10_PROOF_TEST_SIDE: "1" }); out.push(name + "=" + sup.map((x) => x.path).join(",") + "|" + r.outcome + "|" + (r.failed ?? []).join(",")); } console.log(out.join(" "))' "${psu_args[@]}" 2>&1 | tail -1)"
     [ "$psu" = "A=tests/cases.py,tests/results.txt|yes|tests/test_cases.py B=data/cases.txt,tests/results.txt|no| D=fixtures/cases.py,tests/results.txt|no| E=conftest.py,tests/results.txt|no| D2=data/cases.py,tests/results.txt|no| DF=fixtures/cases.py,tests/results.txt|no| D3=data/cases.py|no| AB=data/cases.txt,tests/results.txt|yes|tests/test_cases.py A2=fixtures/cases.py,tests/results.txt|yes|tests/test_cases.py AE=conftest.py,tests/results.txt|yes|tests/test_cases.py AD2=data/cases.py,tests/results.txt|yes|tests/test_cases.py ADF=fixtures/cases.py,tests/results.txt|yes|tests/test_cases.py AD3=data/cases.py|yes|tests/test_cases.py S=config.py|yes| L=meta.py|yes|" ] && ok "PROOF-TEST-SIDE proofSupport: a case module outside tests/ (fixtures/, conftest.py, a code file whose diff declares no symbol) goes to base with its result line, so a comment edit reads no, each real fix still names its test, and a proof resting on a no-symbol file holds only with that file at base too ($psu)" || bad "PROOF-TEST-SIDE proofSupport: got '$psu'"
     side_c1() { side_leg make_side_py_repo "fix f(x) in calc.py so it returns twice x for every x" E2E_STUB_TARGET=calc.py E2E_STUB_REPLACE=$'        return x * 2 + 1' E2E_STUB_SNIPPET=$'        return x * 2' E2E_STUB_TEST_FILE=tests/cases.txt E2E_STUB_TEST_APPEND=10 E2E_STUB_TEST_FILE2=tests/results.txt E2E_STUB_TEST_APPEND2=20 E2E_STUB_EDIT_FILE=tests/test_cases.py E2E_STUB_EDIT_FROM='def test_cases():' E2E_STUB_EDIT_TO=$'def test_count():\n    assert len(_read("cases.txt")) >= 3\n\n\ndef test_cases():' "$@"; }
     # C1 (bracex shape): the fix plus one new case line and its result line; the edited test fails on base only once both data files are there.
@@ -3518,7 +3528,11 @@ if [ -x "$FL_VT_NM/.bin/vitest" ]; then
     [ "$(outcome)" = "VERIFIED" ] && [ -z "$FL_BLOCK" ] && [ "${FL_AFTER##*|}" = "complete" ] && [ "$(fix_sessions)" = 0 ] && ok "fl24 monorepo after (defaults): VERIFIED with no fix round and a complete verify; no base-red check blocks ($FL_AFTER)" || { bad "fl24 monorepo after: $FL_AFTER blocking='$FL_BLOCK'"; dump; }
     has "fl24 monorepo after: the edited base-red Sidebar test is excused and disclosed on the baseline line" "$FL_NOTES" "edited test file red on base by every failing id with the same errors; the cases the change added or edited pass (excused, not blocking): vitest:frontend/src/components/layout/__tests__/Sidebar.test.ts"
     case "$FL_NOTES" in *"capped, not blocking"*) bad "fl24 monorepo after: a collateral test equal to the baseline still carries the COLLATERAL_RED cap" ;; *) ok "fl24 monorepo after: collateral tests equal to the intake baseline carry no COLLATERAL_RED cap" ;; esac
-    fl_run LOKI_E10_PROOF_PROJECT_API=0; [ "$(outcome)" != "VERIFIED" ] && ok "fl24 monorepo: with LOKI_E10_PROOF_PROJECT_API=0 the new frontend test's fail-then-pass runs from the repo root and the run is not VERIFIED ($(outcome))" || { bad "fl24 monorepo: PROOF_PROJECT_API=0 still VERIFIED"; dump; }
+    # An empty npm cache for this run: lib.sh reuses the real one, and `npx --no-install vitest` at the root of the base worktree (no node_modules there) otherwise
+    # finds whatever vitest that cache's _npx holds and runs the frontend file from the root anyway, so the cell read the machine, not the knob.
+    mkdir -p "$T/npm-empty-fl24"; fl_run LOKI_E10_PROOF_PROJECT_API=0 npm_config_cache="$T/npm-empty-fl24"
+    FL_NOAPI="$(python3 -I -c 'import json,sys; print(";".join(h.get("detail","") for h in (json.load(open(sys.argv[1])).get("held_by") or [])))' "$RUNDIR/receipt.json" 2>/dev/null)"
+    [ "$(outcome)" != "VERIFIED" ] && case "$FL_NOAPI" in *"test fails without the fix: inconclusive (the Wall command did not execute to a result)"*) true ;; *) false ;; esac && ok "fl24 monorepo: with LOKI_E10_PROOF_PROJECT_API=0 the new frontend test's fail-then-pass runs from the repo root, does not execute there, and the run is not VERIFIED ($(outcome))" || { bad "fl24 monorepo: PROOF_PROJECT_API=0 gave $(outcome), held: $FL_NOAPI"; dump; }
     for m in "LOKI_E10_NAMED_EXACT=0" "LOKI_E10_OWN_BY_PATH=0" "LOKI_E10_TOUCHED_BASE_RED=0" "LOKI_E10_COLLATERAL_BASELINE=0"; do
         # shellcheck disable=SC2086
         fl_run $m; echo "  fl24 matrix (all on except $m): $(fl_sig)"
@@ -3543,15 +3557,14 @@ fi
 # imports nav.ts (impacted) and is red on base with one short failure, so the base rerun batches both (full ids) and Header alone blocks under the old rules.
 # LOKI_E10_COLLATERAL_BASELINE=0 in every engine leg stands for "the intake profile did not excuse Header", as on the run (why it did not is not measured: the
 # profile is not in the run's API record).
-#   before (LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_QUICK_PRE_RED_REUSE=0): FAILED, 1 fix round, Header blocks verify 1, Header ids 48 then 0, Header independent.
 #   after (COLLATERAL-RERUN, default on): VERIFIED, no fix round, one complete verify, the receipt names Header with COLLATERAL_RERUN_LINE.
 #   reuse (LOKI_E10_COLLATERAL_RERUN=0 only): the fix round runs, verify 2 reuses verify 1's measurement (quick_pre_red_reused), runs complete, no independent red,
 #     PARTIAL (the old COLLATERAL_RED cap), never FAILED; with a frontend file edited by the fix round (E2E_STUB_FIX=rank) nothing is reused and it is not delivered.
 #   safety (defaults): a frontend test green on base that the change breaks (Footer) is FAILED; the change breaks base-red Header with a NEW error (its message
 #     carries userName(), which the change edits) and Header blocks: FAILED.
-#   second pass (defaults, pr_menu): Header excused in verify 1 is not kept, so the quick re-verify runs it after the split, alone; it is reused there: VERIFIED; =0: not.
+#   second pass (defaults, pr_menu): Header excused in verify 1 is not kept, so the quick re-verify runs it after the split, alone; it is reused there: VERIFIED.
 #   carry (pr_menu2): verify 2 is decided early and never runs Header; its measurement is carried and verify 3 reuses it: VERIFIED.
-# Unit legs: collateralSameOnRerun (repo_profile.ts) and quickPreRedReuse (e10ext/select.ts), every guard and each knob.
+# Unit legs: collateralSameOnRerun (repo_profile.ts) and quickPreRedReuse (e10ext/select.ts), every guard and the COLLATERAL-RERUN knob.
 # Mutation rows (each reverted afterwards; the named leg fails on it):
 # 409. repo_profile.ts collateralSameOnRerun: drop `|| !m.sameError` (PRU1 reads true at the another-error case; the safety new-error leg excuses Header).
 # 410. repo_profile.ts collateralSameOnRerun: drop `changed.includes(test) ||` (PRU1 reads true at the edited-test case).
@@ -3617,12 +3630,8 @@ pr_menu2() { local mark; mark="$(mktemp -u "$T/fixmark.XXXXXX")"; pr_menu E2E_ST
 PR_ADA='export const userName = (): string => "Ada";'
 PR_FOOT='export const footerText = (): string => "(c) Ada";'
 PR_GREET=$'\nexport const greet = (): string => "hi";'
-PR_BEFORE="LOKI_E10_COLLATERAL_RERUN=0 LOKI_E10_QUICK_PRE_RED_REUSE=0 LOKI_E10_COLLATERAL_BASELINE=0"
 if [ -x "$FL_VT_NM/.bin/vitest" ]; then
     VT_NM="$FL_VT_NM"; export VT_NM
-    # shellcheck disable=SC2086
-    pr_run $PR_BEFORE; PR_S="$(pr_sig)"; PR_I="$(pr_ids)"
-    [ "$PR_S" = "FAILED|fix=1|complete,quick|block1=Header.test.ts|indep=Header.test.ts|reused=" ] && [ "$PR_I" = "48;0" ] && ok "pre-red untouched before (both rules off): reproduces the founder's run: Header measured red on base with the same errors still blocks and starts a fix round; the quick re-verify reads no id and seals FAILED ($PR_S ids=$PR_I)" || { bad "pre-red untouched before: $PR_S ids=$PR_I"; dump; }
     pr_run LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"; PR_N="$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))))' "$RUNDIR/receipt.json" 2>/dev/null)"
     [ "$PR_S" = "VERIFIED|fix=0|complete|block1=|indep=|reused=" ] && ok "pre-red untouched after (COLLATERAL-RERUN): VERIFIED with no fix round and one complete verify ($PR_S)" || { bad "pre-red untouched after: $PR_S"; dump; }
     has "pre-red untouched after: the receipt discloses Header as pre-existing" "$PR_N" "file not touched by the change (pre-existing, not blocking): vitest:frontend/src/components/layout/__tests__/Header.test.ts"
@@ -3636,8 +3645,6 @@ if [ -x "$FL_VT_NM/.bin/vitest" ]; then
     case "$PR_S" in "FAILED|"*"block1=Header.test.ts"*) ok "pre-red untouched safety: base-red Header broken with a new error is still FAILED, Header blocks ($PR_S)" ;; *) bad "pre-red untouched safety new error: $PR_S"; dump ;; esac
     pr_menu LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"; PR_I="$(pr_ids)"
     [ "$PR_S" = "VERIFIED|fix=1|complete,complete|block1=Menu.test.ts|indep=|reused=Header.test.ts" ] && [ "$PR_I" = "48;0" ] && ok "pre-red untouched second pass (defaults): Header, excused in verify 1 and so not kept, runs alone after the quick split, reads no id and is reused: VERIFIED ($PR_S ids=$PR_I)" || { bad "pre-red untouched second pass: $PR_S ids=$PR_I"; dump; }
-    pr_menu LOKI_E10_COLLATERAL_BASELINE=0 LOKI_E10_QUICK_PRE_RED_REUSE=0; PR_S="$(pr_sig)"
-    case "$PR_S" in VERIFIED*|PARTIAL*) bad "pre-red untouched second pass =0: still delivered ($PR_S)"; dump ;; *"indep=Header.test.ts"*) ok "pre-red untouched second pass: LOKI_E10_QUICK_PRE_RED_REUSE=0 restores the strict path, Header is an independent red ($PR_S)" ;; *) bad "pre-red untouched second pass =0: $PR_S"; dump ;; esac
     pr_menu2 LOKI_E10_COLLATERAL_BASELINE=0; PR_S="$(pr_sig)"
     [ "$PR_S" = "VERIFIED|fix=2|complete,quick,complete|block1=Menu.test.ts|indep=|reused=Header.test.ts" ] && ok "pre-red untouched carry: a quick verify that never ran Header keeps its measurement, and the next verify reuses it: VERIFIED ($PR_S)" || { bad "pre-red untouched carry: $PR_S"; dump; }
 else
@@ -3652,8 +3659,8 @@ PRU2="$(cd "$ROOT/loki-ts" && bun -e '
 const sel = await import("./src/e10ext/select.ts"), T = "frontend/src/components/layout/__tests__/Header.test.ts", N = "vitest:" + T, prev = { pre_red_measured: { [N]: 24 } }, cfg = (f) => /(^|\/)package\.json$|vitest\.config/.test(f);
 const q = (since, o = {}, cov = new Set(), p = prev) => sel.quickPreRedReuse(p, since, [{ name: N, path: T, pkgRoot: "frontend", failed: 24, ...o }], cov, cfg).length;
 const r = [q([]), q(["backend/src/a.ts"]), q(["frontend/src/lib/auth.ts"]), q([T]), q(["backend/package.json"]), q([], {}, new Set([N])), q([], { failed: 25 }), q([], { failed: null }), q([], { failed: 0 }), q([], {}, new Set(), {}), q([], { pkgRoot: "." }), q(["x.ts"], { pkgRoot: "." })];
-process.env.LOKI_E10_QUICK_PRE_RED_REUSE = "0"; r.push(q([])); console.log(r.join(","));' 2>&1)"
-[ "$PRU2" = "1,1,0,0,0,0,0,0,0,0,1,0,0" ] && ok "pre-red untouched unit: QUICK-PRE-RED-REUSE reuses only with nothing it covers changed since (other package fine; same package, the test, a manifest, a covering change, a higher, unknown or zero count, no earlier measurement, any change in a single-package repo and =0 refuse)" || bad "pre-red untouched unit QUICK-PRE-RED-REUSE gave: $PRU2"
+console.log(r.join(","));' 2>&1)"
+[ "$PRU2" = "1,1,0,0,0,0,0,0,0,0,1,0" ] && ok "pre-red untouched unit: QUICK-PRE-RED-REUSE reuses only with nothing it covers changed since (other package fine; same package, the test, a manifest, a covering change, a higher, unknown or zero count, no earlier measurement, and any change in a single-package repo refuse)" || bad "pre-red untouched unit QUICK-PRE-RED-REUSE gave: $PRU2"
 # Go base proof (rule 22, real go test -json through the real mutationProof and RealBaseTestRunner): a test red by assertion on the base and green on the head is a proof naming the file;
 # a test calling a function the base lacks (build failure), a panic on the base, a base version already red, and a file with no tests are not.
 if command -v go >/dev/null 2>&1; then
@@ -3840,29 +3847,28 @@ console.log(out.join(" "));' "$DI" "$CELLS" 2>&1 | tail -1)"
 DI_WANT="guide:pass:100:0:0/0 cite:pass:100:0:0/0 ci:pass:100:0:0/0 script:pass:100:0:0/0 bare:not_run:000:1:0/1 off:pass:100:0:0/0 npmfresh:pass:100:0:0/0 npmhave:not_run:000:1:0/1 pyreq:pass:011:0:0/0 receipt:true baseline:false,0 pyproj:pass:011:0:0/0 pip311:pass:011:0:0/0 pyhave:not_run:001:1:0/1 keep:mine pyve:not_run:000:1:0/1 pynopip:not_run:001:1:0/1 pyfail:not_run:000:1:0/1 failnote:true pyverify:not_run:000:1:0/1 pyfailrec:not_run:001:0:0/1 rec:.venv/:0:0"
 [ "$DI_OUT" = "$DI_WANT" ] && ok "declared installs and intake venv: declared non-pip installs run, an invented one does not; an unlocked pip install gets a Loki-made .venv at intake and runs only through its python -m pip; an existing .venv or VIRTUAL_ENV is never replaced; no pip or a failed venv is skipped with the note; never outside intake; the receipt names it and it is the baseline ($DI_OUT)" || bad "declared installs and intake venv: got '$DI_OUT' want '$DI_WANT'"
 
-# DEPS-UNKNOWN-MODEL (LOKI_E10_DEPS_UNKNOWN_MODEL, default on; realpr 01 and 11 on 11.200.0): a repo whose Project Model is unknown (no model saved, as for a
+# DEPS-UNKNOWN-MODEL (realpr 01 and 11 on 11.200.0): a repo whose Project Model is unknown (no model saved, as for a
 # single directory or a runner the test map alone named) had nothing installed at intake, so vitest was "command not found" and every pytest an
 # ImportError. Through the real intakeDeps on a fresh clone with a stub npm and the stub python3 above: a package.json with devDependencies and a
 # lockfile runs its install once (install:.), a requirements.txt with a requirement runs through the intake .venv, a manifest declaring nothing runs
 # nothing, a checkout that already has node_modules runs nothing, a node_modules symlinked to a directory elsewhere (git lists it as a file) runs
-# nothing, and =0 restores the old skip. Plant: install.ts intakeDeps calls loadProjectApi without installApi (every cell reads none); absentDepRoots
+# nothing. Plant: install.ts intakeDeps calls loadProjectApi without installApi (every cell reads none); absentDepRoots
 # ignoring symlinks makes the linked cell install (it broke the vitest pre-red legs, whose node_modules is a symlink).
 DU="$T/deps-unknown"; rm -rf "$DU"; mkdir -p "$DU"
-for k in jslock pyreq nodeps have linked off; do mkdir -p "$DU/$k"; (cd "$DU/$k" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid); printf 'node_modules\n.venv/\n.loki/\n' > "$DU/$k/.gitignore"; done
-for k in jslock have linked off; do printf '{"name":"c","private":true,"devDependencies":{"vitest":"^2.0.0"}}\n' > "$DU/$k/package.json"; printf '{"lockfileVersion":3}\n' > "$DU/$k/package-lock.json"; done
+for k in jslock pyreq nodeps have linked; do mkdir -p "$DU/$k"; (cd "$DU/$k" && git init -q -b main && git config user.name e2e && git config user.email e2e@example.invalid); printf 'node_modules\n.venv/\n.loki/\n' > "$DU/$k/.gitignore"; done
+for k in jslock have linked; do printf '{"name":"c","private":true,"devDependencies":{"vitest":"^2.0.0"}}\n' > "$DU/$k/package.json"; printf '{"lockfileVersion":3}\n' > "$DU/$k/package-lock.json"; done
 printf 'requests==2.32.0\n' > "$DU/pyreq/requirements.txt"; printf '{"name":"c","private":true,"scripts":{"test":"node --test"}}\n' > "$DU/nodeps/package.json"
-for k in jslock pyreq nodeps have linked off; do (cd "$DU/$k" && git add -- . && git commit -q -m base); done; mkdir -p "$DU/have/node_modules/x" "$DU/shared_nm/x"; ln -s "$DU/shared_nm" "$DU/linked/node_modules"
+for k in jslock pyreq nodeps have linked; do (cd "$DU/$k" && git add -- . && git commit -q -m base); done; mkdir -p "$DU/have/node_modules/x" "$DU/shared_nm/x"; ln -s "$DU/shared_nm" "$DU/linked/node_modules"
 DU_OUT="$(cd "$ROOT/loki-ts" && env -u VIRTUAL_ENV PATH="$DI/bin:$PATH" timeout 120 bun --no-env-file --config=/dev/null -e 'import { intakeDeps, resetInstallMemo } from "./src/project_model/install.ts"; import { existsSync } from "node:fs";
 const d = process.argv[1], out: string[] = [];
-for (const k of ["jslock", "pyreq", "nodeps", "have", "linked", "off"]) {
-  if (k === "off") process.env["LOKI_E10_DEPS_UNKNOWN_MODEL"] = "0"; resetInstallMemo();
+for (const k of ["jslock", "pyreq", "nodeps", "have", "linked"]) {
+  resetInstallMemo();
   const r = await intakeDeps({ repoDir: d + "/" + k, runId: "du-" + k, emit: () => {} }, new AbortController().signal, []) as { deps_install?: { name: string; result: string; cmd: string }[] };
-  delete process.env["LOKI_E10_DEPS_UNKNOWN_MODEL"];
   const c = r.deps_install?.[0]; out.push(`${k}:${c ? `${c.name}=${c.result}` : "none"}:${existsSync(d + "/" + k + "/ran.flag") || existsSync(d + "/" + k + "/venv.flag") ? 1 : 0}`);
 }
 console.log(out.join(" "));' "$DU" 2>&1 | tail -1)"
-DU_WANT="jslock:install:.=pass:1 pyreq:install:.=pass:1 nodeps:none:0 have:none:0 linked:none:0 off:none:0"
-[ "$DU_OUT" = "$DU_WANT" ] && ok "deps-unknown-model: with no Project Model, intake installs what a root manifest declares (a lockfile's install, requirements.txt through the intake .venv) once; a manifest declaring nothing, an installed checkout, a symlinked node_modules and =0 install nothing ($DU_OUT)" || bad "deps-unknown-model: got '$DU_OUT' want '$DU_WANT'"
+DU_WANT="jslock:install:.=pass:1 pyreq:install:.=pass:1 nodeps:none:0 have:none:0 linked:none:0"
+[ "$DU_OUT" = "$DU_WANT" ] && ok "deps-unknown-model: with no Project Model, intake installs what a root manifest declares (a lockfile's install, requirements.txt through the intake .venv) once; a manifest declaring nothing, an installed checkout and a symlinked node_modules install nothing ($DU_OUT)" || bad "deps-unknown-model: got '$DU_OUT' want '$DU_WANT'"
 
 # G2 ENV-GUARD, lint (rule 22, real pytest, fake uv on PATH): a uv project (uv.lock) whose uv ignores UV_PROJECT_ENVIRONMENT, so the lint Loki chose (`uv run -- ruff`) creates a
 # .venv in the checkout, as `uv run ruff` did on hm155462; the tests run through the same uv on the real pytest. The .venv is Loki's own change: the guard removes it, the receipt carries "Loki's own command changed the environment" under N/A, no hold, and the Python fix stays VERIFIED. Plant 253g: guardEnv returns run() unguarded
@@ -4560,51 +4566,6 @@ RCEOF
     case "$j1s" in "0|yes|rc1.test.ts,rc3.test.ts,rc13.test.ts|"*"|rc3.test.ts,rc13.test.ts") [ "1|${j1s#0|}" = "$j1p" ] && ok "vitest $vt J1 (#737): with LOKI_MUTATION_PROOF_JOBS=2 (one concurrent run) the proof list, the frames and the files relevance keeps equal the serial run ($j1p)" || bad "vitest $vt J1 (#737): serial '$j1s', jobs=2 '$j1p'" ;; *) bad "vitest $vt J1 (#737): the serial run gave '$j1s'" ;; esac
 done
 
-# Systematic-edit completer (default on, real pytest, stub session): the session rewrote two call sites, the third is completed without a model.
-make_se_py_repo() {
-    mkdir -p "$1"
-    printf 'def legacy(a):\n    return a * 2\n\n\ndef modern(a):\n    return a * 2 + 100\n\n\ndef f(a):\n    return legacy(a) + 1\n\n\ndef g(a):\n    return legacy(a) + 2\n\n\ndef h(a):\n    return legacy(a) + 3\n' > "$1/calc.py"
-    printf 'import calc\n\n\ndef test_f_g():\n    assert calc.g(1) - calc.f(1) == 1\n\n\ndef test_f_h():\n    assert calc.h(1) - calc.f(1) == 2\n' > "$1/test_calc.py"
-    [ -n "${SE_FAN:-}" ] && printf '\n\ndef h2(a):\n    return legacy(a) + 4\n\n\ndef h3(a):\n    return legacy(a) + 5\n' >> "$1/calc.py" # SE_FAN: the rule would match 3 unchanged lines against its 2 instances
-    [ -n "${SE_GREEN:-}" ] && printf 'import calc\n\n\ndef test_f_g():\n    assert calc.g(1) - calc.f(1) == 1\n' > "$1/test_calc.py" # SE_GREEN: no check ties h() to f(), so the half-applied change is green
-    [ -n "${SE_PIN:-}" ] && printf '\n\ndef test_h_legacy():\n    assert calc.h(1) == calc.legacy(1) + 3\n' >> "$1/test_calc.py" # SE_PIN: a check the completion itself breaks
-    return 0
-}
-if python3 -I -c 'import pytest' >/dev/null 2>&1; then
-    SE_FG_OLD=$'def f(a):\n    return legacy(a) + 1\n\n\ndef g(a):\n    return legacy(a) + 2\n'
-    SE_FG_NEW=$'def f(a):\n    return modern(a) + 1\n\n\ndef g(a):\n    return modern(a) + 2\n'
-    SE_TASK="switch f, g and h in calc.py from legacy() to modern()"
-    se() { MAKE_REPO=make_se_py_repo run_engine "$SE_TASK" E2E_STUB_MODE=stack E2E_STUB_TARGET=calc.py LOKI_E10_PLAN=auto LOKI_E10_SMALL_MAX_CHARS=10 LOKI_E10_PUBLIC_GAP=0 LOKI_EXOGENOUS_PROOF=0 "$@"; }
-    se_h() { sed -nE 's/^    return (legacy|modern)\(a\) \+ 3$/\1/p' "$REPO/calc.py"; }
-    se_np() { [ -n "$RUNDIR" ] && python3 -I -c 'import json,sys; print(" | ".join(json.load(open(sys.argv[1])).get("not_proven") or []))' "$RUNDIR/receipt.json" 2>/dev/null; }
-    se_ev() { ev "len([e for e in E if e['type'] in ('sysedit.kept','sysedit.undone')])"; }
-    # kept: two of three sites rewritten, test_f_h red, the completion turns it green and breaks nothing
-    se E2E_STUB_REPLACE="$SE_FG_OLD" E2E_STUB_SNIPPET="$SE_FG_NEW"
-    [ "$(outcome)" = "VERIFIED" ] && ok "sysedit kept: the third site is completed and the run is VERIFIED" || { bad "sysedit kept: outcome is '$(outcome)'"; dump; }
-    [ "$(se_h)" = "modern" ] && ok "sysedit kept: h() now calls modern()" || bad "sysedit kept: h() reads '$(se_h)'"
-    [ "$(ev "[e['type'] for e in E if e['type'].startswith('sysedit')]")" = "['sysedit.kept']" ] && ok "sysedit kept: one sysedit.kept event, no undo" || { bad "sysedit kept: events '$(ev "[e['type'] for e in E if e['type'].startswith('sysedit')]")'"; dump; }
-    [ "$(fix_sessions)" = "0" ] && ok "sysedit kept: no fix session ran (no model call for the completion)" || { bad "sysedit kept: $(fix_sessions) fix session(s)"; dump; }
-    [ "$(ev "sum(1 for e in E if e['type']=='stage.completed' and e.get('stage')=='verify')")" = "2" ] && ok "sysedit kept: exactly one extra verify" || bad "sysedit kept: verify count '$(ev "sum(1 for e in E if e['type']=='stage.completed' and e.get('stage')=='verify')")'"
-    has "sysedit kept: the receipt names the completed line" "$(se_np)" "completed by rule, no model (LOKI_E10_SYSEDIT; a failing check now passes): calc.py:"
-    # undone: the completion fixes test_f_h but breaks test_h_legacy, so the tree goes back byte for byte
-    SE_PIN=1 se E2E_STUB_REPLACE="$SE_FG_OLD" E2E_STUB_SNIPPET="$SE_FG_NEW"
-    exp="$(git -C "$REPO" show HEAD:calc.py)"; want="$(MAKE_REPO= ; d="$T/se-want"; rm -rf "$d"; make_se_py_repo "$d"; python3 -I -c 'import sys; s=open(sys.argv[1]).read(); print(s.replace(sys.argv[2], sys.argv[3]), end="")' "$d/calc.py" "$SE_FG_OLD" "$SE_FG_NEW")"
-    [ "$exp" = "$want" ] && ok "sysedit undone: calc.py is byte-identical to what the session left (h() still legacy)" || { bad "sysedit undone: calc.py differs from the session's tree"; printf '%s\n' "$exp" | sed 's/^/    | /'; }
-    [ "$(ev "[e['type'] for e in E if e['type'].startswith('sysedit')]")" = "['sysedit.undone']" ] && ok "sysedit undone: one sysedit.undone event" || { bad "sysedit undone: events '$(ev "[e['type'] for e in E if e['type'].startswith('sysedit')]")'"; dump; }
-    case "$(outcome)" in VERIFIED) bad "sysedit undone: a red run read VERIFIED" ;; *) ok "sysedit undone: the run is not VERIFIED ($(outcome))" ;; esac
-    case "$(se_np)" in *"completed by rule"*) bad "sysedit undone: the receipt claims a completion that was undone" ;; *) ok "sysedit undone: no completion line in the receipt" ;; esac
-    # fan-out guard: the pattern was rewritten at 2 sites and matches 3 unchanged lines, more than the change itself did: nothing is proposed
-    SE_FAN=1 se E2E_STUB_REPLACE="$SE_FG_OLD" E2E_STUB_SNIPPET="$SE_FG_NEW"
-    [ "$(se_ev)" = "0" ] && [ "$(se_h)" = "legacy" ] && ok "sysedit fan-out: a rule matching more lines than the change rewrote proposes nothing" || { bad "sysedit fan-out: events '$(se_ev)', h() reads '$(se_h)'"; dump; }
-    # green first verify: two sites rewritten, a third left on legacy() that no check looks at; the completer never fires and h() stays as the session left it
-    SE_GREEN=1 se E2E_STUB_REPLACE="$SE_FG_OLD" E2E_STUB_SNIPPET="$SE_FG_NEW"
-    [ "$(outcome)" = "VERIFIED" ] && [ "$(se_ev)" = "0" ] && [ "$(se_h)" = "legacy" ] && ok "sysedit green: a green first verify never fires the completer" || { bad "sysedit green: outcome '$(outcome)', sysedit events '$(se_ev)', h() reads '$(se_h)'"; dump; }
-    # knob off (LOKI_E10_SYSEDIT=0): never fires
-    se E2E_STUB_REPLACE="$SE_FG_OLD" E2E_STUB_SNIPPET="$SE_FG_NEW" LOKI_E10_SYSEDIT=0
-    [ "$(se_ev)" = "0" ] && [ "$(se_h)" = "legacy" ] && ok "sysedit off: no event and h() untouched with LOKI_E10_SYSEDIT=0" || { bad "sysedit off: events '$(se_ev)', h() reads '$(se_h)'"; dump; }
-    case "$(outcome)" in VERIFIED) bad "sysedit off: the half-applied change read VERIFIED" ;; *) ok "sysedit off: the half-applied change is not VERIFIED ($(outcome))" ;; esac
-fi
-
 # ---------------------------------------------------------------- edit shape (E2 detector, pure module)
 cat > "$T/edit-shape.ts" <<'TS'
 import { execFileSync } from "node:child_process";
@@ -5165,7 +5126,7 @@ if command -v go >/dev/null 2>&1; then
     # SPEED-EXEC-SPEC-PREFETCH: intake starts the generator call; the Wall stage's first ask takes it only when brief, model and cap are identical (one call, the same
     # outcome as without it); any other brief makes a fresh call; the knob, the CLI invoker and a prelude that skips start nothing.
     rm -rf "$T/es-go3"; make_es_go "$T/es-go3"; (cd "$T/es-go3" && git init -q -b main && git add -- . && git -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m base)
-    ESPF="$(cd "$ROOT/loki-ts" && ESD="$T/es-go3" TASK="$ES_GO_TASK" REPLY="$ES_GO_REPLY" env -u LOKI_E10_INVOKER -u LOKI_E10_EXEC_SPEC_MODEL -u LOKI_E10_EXEC_SPEC_PREFETCH timeout 300 bun -e '
+    ESPF="$(cd "$ROOT/loki-ts" && ESD="$T/es-go3" TASK="$ES_GO_TASK" REPLY="$ES_GO_REPLY" env -u LOKI_E10_INVOKER -u LOKI_E10_EXEC_SPEC_MODEL timeout 300 bun -e '
 const es = await import("./src/features/exec_spec.ts"), tn = await import("./src/features/tournament.ts"), e = process.env;
 let calls = 0; const briefs = []; es.setExecSpecGenerator(async (brief) => { calls++; briefs.push(brief); await new Promise((r) => setTimeout(r, 30)); return e.REPLY; });
 const inp = (o = {}) => ({ task: e.TASK, repoDir: e.ESD, runners: ["go"], existingTests: ["a/a_test.go"], sessions: null, iterationId: "t", signal: new AbortController().signal, ...o });
@@ -5173,11 +5134,11 @@ const out = [], on = { LOKI_E10_EXEC_SPEC: "1" };
 const started = es.prefetchExecSpec(inp(), on), a = await es.execSpecAuthor(inp()); out.push(`hit:${started}:${calls}:${a.status}:${a.prefetch}`);
 calls = 0; const b = await es.execSpecAuthor(inp()); out.push(`none:${calls}:${b.status}:${b.prefetch ?? "-"}:${JSON.stringify([a.binding, a.advisory, a.guards, a.dropped, a.file]) === JSON.stringify([b.binding, b.advisory, b.guards, b.dropped, b.file])}`);
 calls = 0; briefs.length = 0; es.prefetchExecSpec(inp({ probe: tn.probeIntake }), on); const c = await es.execSpecAuthor(inp()); out.push(`miss:${calls}:${c.prefetch}:${briefs[1] !== briefs[0]}`);
-calls = 0; out.push(`off:${es.prefetchExecSpec(inp(), { ...on, LOKI_E10_EXEC_SPEC_PREFETCH: "0" })}:${es.prefetchExecSpec(inp(), { ...on, LOKI_E10_INVOKER: "cli" })}:${es.prefetchExecSpec(inp(), { LOKI_E10_EXEC_SPEC: "0" })}:${es.prefetchExecSpec(inp({ runners: ["bun"] }), on)}:${es.prefetchExecSpec(inp(), {})}:${calls}`);
+calls = 0; out.push(`off:${es.prefetchExecSpec(inp(), { ...on, LOKI_E10_INVOKER: "cli" })}:${es.prefetchExecSpec(inp(), { LOKI_E10_EXEC_SPEC: "0" })}:${es.prefetchExecSpec(inp({ runners: ["bun"] }), on)}:${es.prefetchExecSpec(inp(), {})}:${calls}`);
 const d = await es.execSpecAuthor(inp()); out.push(`after-off:${d.prefetch ?? "-"}`);
 console.log(out.join(" | "));' 2>&1)"
-    WESPF="hit:true:1:sealed:hit | none:1:sealed:-:true | miss:2:miss:true | off:false:false:false:false:false:0 | after-off:-"
-    [ "$ESPF" = "$WESPF" ] && ok "exec spec prefetch: the call intake started is taken when the brief is identical (one call, same outcome as without it), a different brief makes a fresh call, the knob, the CLI invoker, exec spec off (explicit or the default) and a skipping prelude start nothing" \
+    WESPF="hit:true:1:sealed:hit | none:1:sealed:-:true | miss:2:miss:true | off:false:false:false:false:0 | after-off:-"
+    [ "$ESPF" = "$WESPF" ] && ok "exec spec prefetch: the call intake started is taken when the brief is identical (one call, same outcome as without it), a different brief makes a fresh call, the CLI invoker, exec spec off (explicit or the default) and a skipping prelude start nothing" \
         || bad "exec spec prefetch gave: $ESPF (want: $WESPF)"
 elif [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "exec spec go test: go is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: exec spec go test: go is not installed"; fi
 if python3 -I -c 'import pytest' >/dev/null 2>&1; then
@@ -5707,7 +5668,7 @@ row("rules", [t.probeIntake.rules === t.GO_PROBE_RULES, n.nrdProbeIntake().rules
   await new Promise((res) => setTimeout(res, 30)); const waits = !settled;
   impl = { ...impl, attempts: { skipped: "x" } }; // the machine may replace the implement output while the differential runs
   release(); await s1; await n.settleNrd(ctx);
-  row("overlap", [before, waits, impl.no_regression?.status, n.nrdGroupsFor(impl, 0).length, evs.join("+"), n.nrdOverlapOn({}), n.nrdOverlapOn({ LOKI_E10_NRD_OVERLAP: "0" })].join(","));
+  row("overlap", [before, waits, impl.no_regression?.status, n.nrdGroupsFor(impl, 0).length, evs.join("+")].join(","));
   let impl2: any = {}; const ctx2: any = { runDir: join(tmpdir(), "nrd-ovl-2"), outputs: () => ({ implement: impl2 }), emit: () => undefined };
   n.startNrdGate(ctx2, new AbortController().signal, {} as never, [], (async () => { throw new Error("boom"); }) as never); await n.settleNrd(ctx2);
   row("overlap_error", [impl2.no_regression?.status, String(impl2.no_regression?.receipt?.[0]).startsWith("NOT PROVEN: regression check incomplete: boom")].join(","));
@@ -5789,7 +5750,7 @@ ncheck "no changed keep case and no replay finding makes no judge call" fake_noc
 ncheck "an extra unasked change (--reverse) in the asked function CommitsCmd is not a change case, so it is judged; the requested removal alone is a change case and is not" change_repro "false,true"
 ncheck "the fix-round group is read on the first verify only and only when well formed" groups "1,0,0,0"
 ncheck "default on, =0 opts out" knob "true,false,true"
-ncheck "overlap: implement starts the differential and returns; settle waits for it, writes it into the implement output current at that time (a replaced one too), records nrd.completed once, and its group reaches the first verify; default on, LOKI_E10_NRD_OVERLAP=0 opts out" overlap "true,true,fired,1,nrd.completed,true,false"
+ncheck "overlap: implement starts the differential and returns; settle waits for it, writes it into the implement output current at that time (a replaced one too), records nrd.completed once, and its group reaches the first verify" overlap "true,true,fired,1,nrd.completed"
 ncheck "overlap: a differential that throws settles as a receipt-only NOT PROVEN error, never a hang" overlap_error "error,true"
 ncheck "the exec-spec probe rules stay byte-identical (cache-stable); the NRD kind rules extend them as one fixed suffix, the keep list is per run" rules "true,true"
 ncheck "go: the shared-helper fix (lh-1474 shape) fires on the authors command, one group, probe call plus judge" go_gitlog_shared "fired|nrd-probe+judge|1"
@@ -5829,11 +5790,11 @@ fi
 # SPEED-NRD-OVERLAP wiring: verify settles the differential before it reads the implement output for the fix-round group; seal settles it before it reads any output.
 v_settle="$(grep -n 'await settleNrd(ctx)' "$ROOT/loki-ts/src/engine10/stages/verify.ts" | head -1 | cut -d: -f1)"; v_group="$(grep -n 'nrdGroupsFor(ctx.outputs().implement' "$ROOT/loki-ts/src/engine10/stages/verify.ts" | head -1 | cut -d: -f1)"
 s_settle="$(grep -n 'await settleNrd(ctx)' "$ROOT/loki-ts/src/engine10/stages/seal.ts" | head -1 | cut -d: -f1)"; s_out="$(grep -n 'const o = ctx.outputs(), stale = staleAtSeal' "$ROOT/loki-ts/src/engine10/stages/seal.ts" | head -1 | cut -d: -f1)"
-i_start="$(grep -c 'if (overlap) startNrdGate(ctx, signal, session' "$ROOT/loki-ts/src/engine10/stages/implement.ts")"
+i_start="$(grep -c 'if (!plan) startNrdGate(ctx, signal, session' "$ROOT/loki-ts/src/engine10/stages/implement.ts")"
 [ -n "$v_settle" ] && [ -n "$v_group" ] && [ "$v_settle" -lt "$v_group" ] && [ -n "$s_settle" ] && [ -n "$s_out" ] && [ "$s_settle" -lt "$s_out" ] && [ "$i_start" = 1 ] \
-    && ok "no-regression overlap: implement starts the differential under the knob, verify settles it before the fix-round group is read, seal before any output is read" \
+    && ok "no-regression overlap: implement starts the differential, verify settles it before the fix-round group is read, seal before any output is read" \
     || bad "no-regression overlap wiring: verify settle line '$v_settle' group line '$v_group', seal settle '$s_settle' outputs '$s_out', implement start count '$i_start'"
-# ---------------------------------------------------------------- site hints (LOKI_E10_SITE_HINTS, default on: edit-shape sites in the fix and coverage briefs)
+# ---------------------------------------------------------------- site hints (edit-shape sites in the fix and coverage briefs)
 cat > "$T/site-hints.ts" <<'TS'
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync, readFileSync } from "node:fs";
@@ -5846,26 +5807,23 @@ const { buildFixResumeBrief } = await import(root + "/loki-ts/src/runner/session
 const res = (n: string, okk: boolean) => console.log((okk ? "OK " : "NO ") + n);
 const g = (d: string, ...a: string[]) => execFileSync("git", ["-C", d, ...a], { encoding: "utf8" });
 type Files = Record<string, string>;
-function run(base: Files, head: Files, knob: string | undefined = undefined): string | null {
+function run(base: Files, head: Files): string | null {
   const d = mkdtempSync(join(tmpdir(), "loki-sh-"));
   g(d, "init", "-q", "-b", "main"); g(d, "config", "user.name", "e"); g(d, "config", "user.email", "e@e.invalid");
   const w = (m: Files) => { for (const [p, t] of Object.entries(m)) { mkdirSync(dirname(join(d, p)), { recursive: true }); writeFileSync(join(d, p), t); } };
   w(base); g(d, "add", "-A"); g(d, "commit", "-qm", "base"); const sha = g(d, "rev-parse", "HEAD").trim();
   w(head);
-  if (knob !== undefined) process.env.LOKI_E10_SITE_HINTS = knob; else delete process.env.LOKI_E10_SITE_HINTS;
   try { return siteHints({ repoDir: d, baseSha: sha }); } finally { rmSync(d, { recursive: true, force: true }); }
 }
 const sites = (s: string | null): number => (s ?? "").split("\n").filter((l) => l.startsWith("- ")).length;
 const REMEDY = "keep strict exact-type checks first and put errors.As or isinstance fallbacks after them";
 const pyP = (c: string, n = "g") => `def ${n}(x):\n    if ${c}:\n        return 1\n    return 0\n`;
 const pyOut = run({ "m.py": pyP("type(x) is Foo") }, { "m.py": pyP("isinstance(x, Foo)") });
-res("python widening (type(x) is Foo to isinstance) lists the precedence site with the remedy, on by default", sites(pyOut) === 1 && pyOut!.includes("m.py:2 (precedence)") && pyOut!.includes(REMEDY));
+res("python widening (type(x) is Foo to isinstance) lists the precedence site with the remedy", sites(pyOut) === 1 && pyOut!.includes("m.py:2 (precedence)") && pyOut!.includes(REMEDY));
 const goP = (c: string) => `package m\n\nimport "errors"\n\nfunc g(err error) int {\n\t${c} {\n\t\treturn 1\n\t}\n\treturn 0\n}\n\nvar _ = errors.New\n`;
 const goOut = run({ "m.go": goP("if _, ok := err.(*MyErr); ok") }, { "m.go": goP("if errors.As(err, &me)") });
 res("go widening (type assertion to errors.As) lists the precedence site with the remedy", sites(goOut) === 1 && goOut!.includes("m.go:") && goOut!.includes("(precedence)") && goOut!.includes(REMEDY));
 res("clean change (a return value edit): no hint at all", run({ "m.py": pyP("type(x) is Foo") }, { "m.py": pyP("type(x) is Foo").replace("return 1", "return 2") }) === null);
-res("knob 0 opts out: no hint on the python widening", run({ "m.py": pyP("type(x) is Foo") }, { "m.py": pyP("isinstance(x, Foo)") }, "0") === null);
-res("knob off and false opt out too", ["off", "false"].every((k) => run({ "m.py": pyP("type(x) is Foo") }, { "m.py": pyP("isinstance(x, Foo)") }, k) === null));
 const names = ["a", "b", "c", "d", "e", "f", "h", "i", "j"];
 const many = run({ "m.py": names.map((n) => pyP("type(x) is Foo", n)).join("\n") }, { "m.py": names.map((n) => pyP("isinstance(x, Foo)", n)).join("\n") });
 res("cap: nine widened checks list at most 6 sites", sites(many) === 6);
@@ -5883,7 +5841,7 @@ res("wiring: intake records rankedRemedy as ranked_remedy under its knob; implem
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/site-hints.ts" "$ROOT" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "site-hints unit script crashed or exited non-zero"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 11 ] || bad "site-hints unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 11"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 9 ] || bad "site-hints unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 9"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
@@ -6096,7 +6054,6 @@ const gain = (f: string, n: string) => writeFileSync(join(R2, f), "import { useR
 const mock = (pkg: string) => `vi.mock('${pkg}', () => ({\n  useRouter: () => ({ push: vi.fn() }),\n}));\n`, mocked = (t: string, pkg = "next/navigation") => t.replace("describe(", mock(pkg) + "describe(");
 gain("src/components/layout/header.tsx", "Header"); writeFileSync(join(R2, HT), mocked(tst("Header", "../Header")));
 res("MOCK-PKG header.tsx gains useRouter from next/navigation and Header.test.tsx mocks that package: not weakened, and the excuse names the subject", !testFileWeakened(R2, base2, null, HT, "M", "") && /package the test's own subject starts importing/.test(weakenExcuse(R2, base2, null, HT, "") ?? ""));
-process.env.LOKI_E10_WEAK_MOCK_PKG = "0"; res("MOCK-PKG =0 keeps the count rule (weakened)", testFileWeakened(R2, base2, null, HT, "M", "")); delete process.env.LOKI_E10_WEAK_MOCK_PKG;
 back(); gain("src/components/layout/sidebar.tsx", "Sidebar"); writeFileSync(join(R2, ST), mocked(tst("Sidebar", "@/components/layout/sidebar")));
 res("MOCK-PKG a subject found by its stem in the parent directory (the test imports it through an alias) is excused the same way", !testFileWeakened(R2, base2, null, ST, "M", ""));
 back(); gain("src/components/nav/menu.tsx", "Menu"); writeFileSync(join(R2, HT), mocked(tst("Header", "../Header"))); writeFileSync(join(R2, ST), mocked(tst("Sidebar", "@/components/layout/sidebar")));
@@ -6107,7 +6064,7 @@ rmSync(R2, { recursive: true, force: true });
 TS
 out="$(cd "$ROOT/loki-ts" && bun "$T/fl24-weak.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
 grep -q '^EXIT 0$' <<< "$out" || bad "fl24-weak unit script crashed or exited non-zero"
-[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 26 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 26"
+[ "$(printf '%s\n' "$out" | grep -c '^OK ')" = 25 ] || bad "fl24-weak unit script produced $(printf '%s\n' "$out" | grep -c '^OK ') passing legs, want 25"
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
@@ -6846,5 +6803,201 @@ for nm in default off impl; do
     fi
 done
 # RM4 end
+
+# L4 NO-LIMITS (2026-12-11): helpers follow NO-DEFAULT-BUDGET. Each fixed timeout or count applies only with LOKI_E10_DEFAULT_BUDGETS=1 (B below) or a
+# user value; a guard on one command that can hang is the silence rule. Plants: install.ts installCapMs returns INSTALL_CAP_MS always (the install row goes
+# red); install.ts runDetached drops the lastByte touch in keep (the printing-install row goes red); discover.ts hung timer back on a raw setTimeout (the
+# discovery row goes red: the session is abandoned at once); sizing.ts wallLimitS clamps at 300 again (the Wall row goes red).
+cat > "$T/l4-nolimits.ts" <<'TS'
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const root = process.argv[2]!, work = join(process.argv[3]!, "l4-nolimits"); mkdirSync(work, { recursive: true });
+for (const k of Object.keys(process.env)) if (/^(LOKI_E10_|BASH_|LOKI_PAUSE_)/.test(k)) delete process.env[k];
+process.env.LOKI_E10_PM_STORE = join(work, "store");
+const res = (name: string, pass: boolean) => console.log((pass ? "OK " : "NO ") + name);
+const B = { LOKI_E10_DEFAULT_BUDGETS: "1" };
+const ins = await import(root + "/loki-ts/src/project_model/install.ts"), sz = await import(root + "/loki-ts/src/engine10/sizing.ts"), wl = await import(root + "/loki-ts/src/engine10/stages/wall.ts");
+const sc = await import(root + "/loki-ts/src/runner/stop_checks.ts"), wp = await import(root + "/loki-ts/src/runner/worker_proc.ts"), rc = await import(root + "/loki-ts/src/util/run_control.ts");
+const sch = await import(root + "/loki-ts/src/engine10/modernize/scheduler.ts"), wv = await import(root + "/loki-ts/src/engine10/modernize/wave.ts"), fu = await import(root + "/loki-ts/src/features/speed/fix_units.ts"), mcli = await import(root + "/loki-ts/src/engine10/modernize/cli.ts");
+res("L4 install: no time limit by default, 300 s with budgets on", ins.installCapMs({}) === Infinity && ins.installCapMs(B) === 300_000);
+const env = { PATH: process.env.PATH ?? "" }, sig = new AbortController().signal;
+const talky = await ins.runDetached("for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.1; done", work, env, sig, Infinity, 400);
+const quiet = await ins.runDetached("sleep 3; echo late", work, env, sig, Infinity, 300);
+res("L4 install: with no limit an install that keeps printing for longer than the silence window finishes (exit 0)", talky.code === 0 && talky.cut === null);
+res("L4 install: with no limit a silent install stops on the silence window (cut silent), never at once", quiet.cut === "silent");
+res("L4 Wall: a user LOKI_E10_WALL_LIMIT_S of 900 is honoured, garbage falls back to the size default", sz.wallLimitS("normal", { LOKI_E10_WALL_LIMIT_S: "900" }) === 900 && sz.wallLimitS("small", { LOKI_E10_WALL_LIMIT_S: "x" }) === 90);
+res("L4 Wall: the base run has no per-file limit by default (silence guard), 60 s with budgets on", wl.baseRunTimeoutMs({}) === Infinity && wl.baseRunTimeoutMs(B) === 60_000);
+res("L4 Wall: the stage limit and the retry rung are sized from a user's larger Wall limit", wl.wallRungS({ LOKI_E10_WALL_LIMIT_S: "900" }) === 1140 && wl.wallStageLimitS({ LOKI_E10_WALL_LIMIT_S: "900" }) === 2280 && wl.wallRungS({}) === 540);
+const spec = { checks: [{ cwd: work, cmd: "true", args: [] }], rounds: 2, budgetS: sc.stopChecksBudgetS(480, {}), repoDir: work, baseSha: "x" };
+res("L4 stop checks: no budget of 120 s by default (what the session silence kill leaves, 1710 s), 120 s with budgets on, and the spec still parses", sc.stopChecksBudgetS(480, {}) === 1710 && sc.stopChecksBudgetS(480, B) === 120 && sc.parseStopChecks(JSON.stringify(spec))?.budgetS === 1710);
+res("L4 stop checks: one check has no time limit by default (runOnce's silence guard), 60 s within the time left with budgets on", sc.stopCheckTimeoutMs(5000, {}) === Infinity && sc.stopCheckTimeoutMs(90_000, B) === 60_000 && sc.stopCheckTimeoutMs(5000, B) === 5000);
+const e0: Record<string, string> = {}, e9: Record<string, string> = {}, eu: Record<string, string> = { BASH_MAX_TIMEOUT_MS: "7200000" }; wp.clampBashTimeoutEnv(e0, Infinity); wp.clampBashTimeoutEnv(e9, 900); wp.clampBashTimeoutEnv(eu, Infinity);
+res("L4 Bash max: with no stage limit the bare-session rule (1740000), not 600 s; a 900 s stage keeps 600 s; a user's larger value is kept", e0["BASH_MAX_TIMEOUT_MS"] === "1740000" && e0["BASH_DEFAULT_TIMEOUT_MS"] === "120000" && e9["BASH_MAX_TIMEOUT_MS"] === "600000" && eu["BASH_MAX_TIMEOUT_MS"] === "7200000");
+res("L4 pause: no limit by default, one hour with budgets on, the user's LOKI_PAUSE_TIMEOUT_S as given", rc.pauseTimeoutMs({}) === 0 && rc.pauseTimeoutMs(B) === 3_600_000 && rc.pauseTimeoutMs({ LOKI_PAUSE_TIMEOUT_S: "10" }) === 10_000);
+res("L4 modernize: a user's worker count passes at any size (no 32 clamp), the CLI takes --workers 64, a non-integer is still refused", sch.clampWorkers(64) === 64 && sch.clampWorkers(NaN) === 4 && (mcli.parseArgs(["r", "--to", "python3", "--workers", "64"]) as { ok: boolean; opts?: { workers: number } }).opts?.workers === 64 && !mcli.parseArgs(["r", "--to", "python3", "--workers", "2.5"]).ok);
+res("L4 modernize wave: a user step limit passes as given, the 600 s default stays when none is set", wv.stepTimeout(900_000) === 900_000 && wv.stepTimeout(undefined) === 600_000);
+res("L4 integration repair units: no count by default, 2 with budgets on", fu.maxFixUnits({}) === Infinity && fu.maxFixUnits(B) === 2);
+const plan = { units: [{ id: "a", nodes: [], lines: 1, highRisk: false }], waves: [["a"]] };
+const sched = async (budgetUsd: number | null) => { let attempts = 0; const r = await sch.schedule(plan as never, { repoDir: work, mid: "m", baseSha: "x", workers: 1, budgetUsd, unitEstimateUsd: 1, log: { append: () => {} } as never, worktrees: { create: () => {}, remove: () => {} }, run: async () => { attempts++; return { result: { unit: "a", verdict: "NOT_PROVEN", oracle: null, wall: null, equiv: null, not_proven: [], conformance: null }, costUsd: 10 }; } } as never); return { attempts, reason: r.outcomes[0]?.reason }; };
+const free = await sched(null); process.env.LOKI_E10_DEFAULT_BUDGETS = "1"; const capped = await sched(null); delete process.env.LOKI_E10_DEFAULT_BUDGETS; const userCap = await sched(1000);
+res("L4 modernize unit cost: no estimate x 3 cap the user never set (all 3 attempts run), the cap returns with budgets on or a user --budget", free.attempts === 3 && capped.attempts === 1 && capped.reason === "per-unit cost cap reached" && userCap.attempts === 1);
+const repo = join(work, "none"); mkdirSync(join(repo, "a"), { recursive: true }); writeFileSync(join(repo, "package.json"), '{"name":"n"}\n'); writeFileSync(join(repo, "a", "package.json"), '{"name":"a"}\n');
+execFileSync("git", ["init", "-q", repo]); execFileSync("git", ["-C", repo, "add", "-A"]); execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@e.invalid", "commit", "-qm", "init"]);
+const pm = await import(root + "/loki-ts/src/project_model/discover.ts");
+const disc = async (e: Record<string, string>) => { const calls: { limitS: number }[] = []; Object.assign(process.env, e); const ctx = { repoDir: repo, runDir: join(work, "run-" + calls.length + Object.keys(e).length), runId: "x", model: "claude-haiku-5-5", emit: () => {}, sessions: { run: async (o: { limitS: number }) => { calls.push(o); await Bun.sleep(30); return { exit: 0, markers: {}, durationS: 1, killed: false, summary: "" }; } } };
+  const r = await pm.discoverProjectModel(ctx as never, new AbortController().signal, { force: true }); for (const k of Object.keys(e)) delete process.env[k]; return { r, calls }; };
+const d0 = await disc({}), d1 = await disc(B);
+res("L4 discovery: no session limit by default and the session is not abandoned as hung at once; 60 s with budgets on", d0.calls.length > 0 && d0.calls[0]!.limitS === Infinity && d0.r.owner !== "provider" && d1.calls[0]!.limitS === 60);
+TS
+out="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null "$T/l4-nolimits.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
+grep -q '^EXIT 0$' <<< "$out" || bad "L4 no-limits unit script crashed or exited non-zero: $(tail -5 <<< "$out")"
+while IFS= read -r line; do
+    case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
+done <<< "$out"
+l4n="$(grep -c '^OK ' <<< "$out")"
+[ "$l4n" = 15 ] || bad "L4 no-limits unit script produced $l4n passing legs, want 15"
+# L4 NO-LIMITS end
+
+# L4 HOST-SLEEP (2026-12-11): a laptop that sleeps is not killed on wake as silent, looping or hung. Fake clocks only. Plants: watchdog.ts tick drops the
+# slept shift (the session row goes red); worker_proc.ts createHangCheck adds no credit (the hang row goes red); SUSPEND_TICKS compared with >= (the
+# exactly-three-ticks row goes red); createSuspendClock learns the smallest gap instead of the median (the one-short-gap row goes red).
+cat > "$T/l4-sleep.ts" <<'TS'
+const root = process.argv[2]!;
+const res = (name: string, pass: boolean) => console.log((pass ? "OK " : "NO ") + name);
+const wd = await import(root + "/loki-ts/src/runner/watchdog.ts"), wp = await import(root + "/loki-ts/src/runner/worker_proc.ts");
+const TICK = 5000, STALL = 900;
+const drive = (gaps: number[]) => { let t = 1_000_000; const w = wd.createWatchdog(() => t, STALL); let last = w.tick(0, "d"); for (const g of gaps) { t += g; last = w.tick(0, "d"); } return last; };
+const asleep = drive([TICK, TICK, TICK, 3_600_000, TICK]);
+res("L4 sleep: a one-hour gap between watchdog ticks (more than three ticks) is not silence or no tree change", asleep.idleS < 30 && asleep.diffIdleS < 30 && asleep.cls !== "stalled");
+const three = drive([TICK, TICK, 3 * TICK]);
+res("L4 sleep: a gap of exactly three ticks still counts as silence", three.idleS === 25);
+const silent = drive(Array.from({ length: 200 }, () => TICK));
+res("L4 sleep: a session silent on normal ticks still reaches the stall (the rule forgives only gaps)", silent.cls === "stalled" && silent.idleS >= STALL);
+const firstSlept = drive([3_600_000, TICK, TICK]);
+res("L4 sleep: a sleep before the interval is learned counts once, then the clock learns the real tick", firstSlept.idleS > 3_600 && drive([3_600_000, TICK, 3_600_000]).idleS < 3_700);
+const shortOnce = drive([TICK, TICK, 200, ...Array.from({ length: 200 }, () => TICK)]);
+res("L4 sleep: one short gap among normal ticks does not make every later tick read as a sleep (silent normal ticks still stall)", shortOnce.cls === "stalled" && shortOnce.idleS >= STALL);
+let now = 0, ev = 0; const POLL = 30_000, SIL = 1800;
+const hc = wp.createHangCheck(SIL, () => ev, POLL, () => now), poll = (ms: number): boolean => { now += ms; return hc.due(); };
+poll(POLL); poll(POLL); const woke = poll(4 * 3_600_000);
+res("L4 sleep: the supervisor's hang check does not stop a worker that slept four hours in a usage wait", woke === false);
+let hung = false; for (let i = 0; i < 70 && !hung; i++) hung = poll(POLL);
+res("L4 sleep: after the wake a worker silent for the window on normal polls is still stopped as hung", hung === true);
+now = 0; ev = 0; const hc2 = wp.createHangCheck(SIL, () => ev, POLL, () => now), p2 = (ms: number): boolean => { now += ms; return hc2.due(); };
+p2(POLL); p2(2 * 3_600_000); ev = now; let h2 = false, n2 = 0; while (!h2 && n2 < 200) { h2 = p2(POLL); n2++; }
+res("L4 sleep: a new worker event drops the sleep credit, so the next silence is measured from that event", h2 === true && n2 === SIL * 1000 / POLL);
+now = 0; ev = 0; const hc3 = wp.createHangCheck(SIL, () => ev, POLL, () => now), p3 = (ms: number): boolean => { now += ms; return hc3.due(); };
+p3(100); let h3 = false, n3 = 0; while (!h3 && n3 < 200) { h3 = p3(POLL); n3++; }
+res("L4 sleep: one short poll does not stop the hang check from firing at the window (its period is fixed, not learned)", h3 === true && n3 === SIL * 1000 / POLL);
+TS
+out="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null "$T/l4-sleep.ts" "$ROOT" 2>&1; echo "EXIT $?")"
+grep -q '^EXIT 0$' <<< "$out" || bad "L4 sleep unit script crashed or exited non-zero: $(tail -5 <<< "$out")"
+while IFS= read -r line; do
+    case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
+done <<< "$out"
+l4s="$(grep -c '^OK ' <<< "$out")"
+[ "$l4s" = 9 ] || bad "L4 sleep unit script produced $l4s passing legs, want 9"
+# L4 HOST-SLEEP end
+# L5 NO-LIMITS (#827) proof and acceptance scope: a large goal is planned, proved and reviewed in full, never silently cut. Unit legs, no model call:
+# prove (script limit, ask count, repair, the driver's silence watch), the proof loop default, the plan brief and its pointer form, the promise call room and
+# its parts, every acceptance and card line, the line check and the review in parts, and the config fence over the whole task. Each leg also checks that
+# LOKI_E10_DEFAULT_BUDGETS=1 gives the old bound back.
+cat > "$T/l5-scope.ts" <<'TS'
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const root = process.argv[2]!, W = join(process.argv[3]!, "l5-scope"); rmSync(W, { recursive: true, force: true }); mkdirSync(W, { recursive: true });
+for (const k of Object.keys(process.env)) if (k.startsWith("LOKI_")) delete process.env[k];
+const res = (name: string, pass: boolean) => console.log((pass ? "OK " : "NO ") + name);
+const B = { LOKI_E10_DEFAULT_BUDGETS: "1" };
+const pv = await import(root + "/loki-ts/src/engine10/stages/prove.ts"), pr = await import(root + "/loki-ts/src/engine10/proof_rerun.ts");
+const pl = await import(root + "/loki-ts/src/engine10/stages/plan.ts"), ic = await import(root + "/loki-ts/src/util/intent_card.ts");
+const xr = await import(root + "/loki-ts/src/engine10/stages/xreview.ts"), fe = await import(root + "/loki-ts/src/util/config_fence.ts"), oc = await import(root + "/loki-ts/src/features/opus_consult.ts");
+// 1. prove: no script limit, ask count or repair count of Loki's own; the old bounds with budgets; a user value kept.
+res("L5 prove: no script limit by default; 120 s with budgets; a user value kept", pv.scriptLimitS({}) === Infinity && pv.scriptLimitS(B) === 120 && pv.scriptLimitS({ LOKI_E10_PROVE_SCRIPT_S: "30" }) === 30);
+res("L5 prove: every listed ask is run by default; 12 only with budgets", pv.maxAsks({}) === Infinity && pv.maxAsks(B) === 12);
+res("L5 prove: the prover may write one script per ask, past 12", pv.proverOutputs("/d", 20).filter((f: string) => /ask-\d+\.sh$/.test(f)).length === 20);
+res("L5 prove: with no limit the brief names the silence rule, never Infinity", !pv.scriptRule(Infinity).includes("Infinity") && /prints nothing for \d+ seconds/.test(pv.scriptRule(Infinity)) && pv.scriptRule(120) === "Each script gets 120 seconds.");
+res("L5 prove: the driver gets 0 (no limit) and the silence seconds, never Infinity", JSON.stringify(pv.limArgs(Infinity)) === JSON.stringify(["0", "1800"]) && pv.limArgs(120)[0] === "120");
+{ // the driver on a real pass: a silent ask is stopped by the silence rule, a talking one that runs longer than the silence runs to its end
+  process.env["LOKI_E10_CMD_SILENCE_S"] = "3";
+  const run = join(W, "run"), dir = join(run, "prove"), repo = join(W, "repo"); mkdirSync(dir, { recursive: true }); mkdirSync(repo, { recursive: true });
+  writeFileSync(join(dir, "setup.sh"), "echo up\n"); writeFileSync(join(dir, "teardown.sh"), "echo down\n");
+  writeFileSync(join(dir, "ask-1.sh"), "echo start; sleep 20\n"); writeFileSync(join(dir, "ask-2.sh"), "for i in 1 2 3 4 5 6 7 8 9 10; do echo t$i; sleep 0.5; done\n");
+  const t0 = Date.now(), p = await pv.runPass(repo, dir, join(dir, "run-0"), ["1", "2"], new AbortController().signal, { scriptS: Infinity, passS: 120 }), secs = (Date.now() - t0) / 1000;
+  const v1 = pv.headVerdict(p, "1", Infinity);
+  res("L5 prove driver: a silent ask script is stopped by the silence rule and reads not proved, naming it", p.asks["1"]?.exit === "timeout" && v1.result === "not proved" && v1.reason.startsWith("stopped after 3s with no output"));
+  res("L5 prove driver: an ask that keeps printing runs past the silence time and passes", p.asks["2"]?.exit === 0 && secs < 60);
+  delete process.env["LOKI_E10_CMD_SILENCE_S"];
+}
+// 2. the proof loop: no count by default (implement.ts ends it on no progress), 3 with budgets, a user value kept.
+res("L5 proof loop: no hand-back count by default; 3 with budgets; a user value kept", pr.proofLoopMax({}) === Infinity && pr.proofLoopMax(B) === 3 && pr.proofLoopMax({ LOKI_E10_PROOF_LOOP_MAX: "1" }) === 1 && pr.proofLoopMax({ LOKI_E10_PROOF_LOOP_MAX: "0" }) === 0);
+// 3. plan: every line reaches the brief; a long plan is its head plus the plan file; the old 10-line cut with budgets; the promise call is never skipped for time.
+const twelve = Array.from({ length: 12 }, (_, i) => `step ${i + 1}`).join("\n");
+res("L5 plan: a 12-line plan reaches the brief whole by default; 10 lines with budgets", pl.planForBrief(twelve, "/r/plan-output.txt", {}) === twelve && pl.planForBrief(twelve, "/r/plan-output.txt", B).split("\n").length === 10);
+const long = Array.from({ length: 4000 }, (_, i) => `step ${i + 1}: change module ${i + 1}`).join("\n"), lb = pl.planForBrief(long, "/r/plan-output.txt", {});
+res("L5 plan: a plan longer than a brief carries is its head plus the plan file to read, naming its line count", lb.length < pl.PLAN_INLINE_MAX && lb.includes("/r/plan-output.txt") && lb.includes("4000 lines") && lb.includes("step 1: change module 1"));
+res("L5 plan: the brief asks for every step by default and at most 10 lines with budgets", (() => { const d = pl.buildPlanBrief("t", [], "/x/plan-output.txt"); process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const b = pl.buildPlanBrief("t", [], "/x/plan-output.txt"); delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return !d.includes("at most 10") && d.includes("every step the task needs") && b.includes("at most 10 short lines"); })());
+res("L5 plan: the promise call is never skipped for time by default; with budgets past 65 s it is", (() => { const a = pl.promiseRoom(80); process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const b = pl.promiseRoom(80), c = pl.promiseRoom(10); delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return a === true && b === false && c === true; })());
+{ const t = Array.from({ length: 900 }, (_, i) => `line ${i} `.padEnd(99, "x")).join("\n"), ps = pl.textParts(t, pl.PROMISE_PART_CHARS);
+  res("L5 plan: a long task splits into parts that hold all of it, line ranges in order", ps.length === 4 && ps.map((p: { text: string }) => p.text).join("\n") === t && ps[0].from === 1 && ps[ps.length - 1].to === 900); }
+{ // the promise judge over a long task, in parts; a part with no usable answer becomes a line marked not checkable naming it
+  process.env["LOKI_JUDGE"] = "on"; let calls = 0;
+  oc.__setJudgeCallForTests(async () => { calls++; return { text: calls === 2 ? "no json here" : JSON.stringify({ lines: [{ line: `part answer ${calls}`, check: "test" }] }), usd: 0, outcome: "ok" }; });
+  const task = Array.from({ length: 700 }, (_, i) => `- requirement ${i}: `.padEnd(99, "r")).join("\n"), mk = (n: string) => { const x = join(W, `prm-${n}`); mkdirSync(x, { recursive: true }); return { runDir: x, repoDir: x, emit: () => {} }; };
+  const r = await pl.promiseFor(mk("parts"), { source: "text" }, task, null, null, null, true), lines = r.promise?.lines ?? [];
+  res("L5 promise: a long task is read in parts, the same call per part, and every part's lines are kept", calls === 3 && lines.some((l: { line: string }) => l.line === "part answer 1") && lines.some((l: { line: string }) => l.line === "part answer 3"));
+  res("L5 promise: a part with no usable answer is a not checkable line naming it, so the run cannot read VERIFIED over it", lines.some((l: { line: string; check: string }) => l.check === "none" && l.line.includes("part 2 of 3")));
+  calls = 0; process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; await pl.promiseFor(mk("budgets"), { source: "text" }, task, null, null, null, true); delete process.env["LOKI_E10_DEFAULT_BUDGETS"];
+  res("L5 promise: with budgets one call, as before", calls === 1);
+  oc.__setJudgeCallForTests(null); delete process.env["LOKI_JUDGE"];
+}
+// 4. acceptance lines: none cut.
+const seventy = "Do it\n\n## Acceptance criteria\n" + Array.from({ length: 70 }, (_, i) => `- line ${i + 1} works`).join("\n");
+res("L5 acceptance: every one of an issue's 70 acceptance lines is kept (no 50-line cut)", ic.issueAcceptance(seventy).length === 70);
+const eight = { lines: Array.from({ length: 8 }, (_, i) => ({ line: `promise ${i}`, check: "test" })) };
+res("L5 acceptance: a promise of 8 lines is kept whole by default; 5 with budgets", ic.promiseOf(eight)?.length === 8 && (() => { process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const n = ic.promiseOf(eight)?.length; delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return n === 5; })());
+const card = ["What I think you want: x", ...Array.from({ length: 12 }, (_, i) => `Acceptance: check ${i}`)];
+res("L5 acceptance: a 13-line card keeps every line and all 12 Acceptance lines by default; 5 and 10 with budgets", ic.parseIntentCard(card.join("\n")).card?.length === 13 && ic.acceptanceLines({ intent_card: card }).length === 12 && (() => { process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const a = ic.parseIntentCard(card.join("\n")).card?.length, b = ic.acceptanceLines({ intent_card: card }).length; delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return a === 5 && b === 10; })());
+res("L5 acceptance: the promise question asks for every line by default and 1 to 5 with budgets, and names the part", ic.promiseQuestion({}).includes("one acceptance line for each thing") && ic.promiseQuestion(B).includes("Write 1 to 5 acceptance lines") && ic.promiseQuestion({}, { k: 2, n: 3 }).includes("below is part 2"));
+res("L5 acceptance: the card brief asks for one Acceptance line per thing asked by default; 3 to 5 lines with budgets", ic.intentCardInstruction(false, {}).includes("3 or more lines") && ic.intentCardInstruction(false, B).includes("3 to 5 lines") && ic.intentCardInstruction(true, {}).includes("they are the scope"));
+// 5. the line check and the review: a large diff in parts by file, nothing dropped; merged with today's meaning.
+const sec = (f: string, n: number) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -0,0 +1,${n} @@\n` + Array.from({ length: n }, (_, i) => `+${f} line ${i}`).join("\n") + "\n";
+const big = sec("a.ts", 9000) + sec("b.ts", 9000) + sec("c.ts", 3), parts = xr.diffParts(big, xr.LINE_CHECK_DIFF_MAX);
+const plus = (t: string) => (t.match(/^\+[abc]\.ts line/gm) ?? []).length;
+res("L5 review: a diff over the bound is split by file into parts under it, and every changed line is in a part", parts.length > 1 && parts.every((p: { text: string }) => p.text.length <= xr.LINE_CHECK_DIFF_MAX) && parts.reduce((n: number, p: { text: string }) => n + plus(p.text), 0) === 18003 && ["a.ts", "b.ts", "c.ts"].every((f) => parts.some((p: { files: string[] }) => p.files.includes(f))));
+res("L5 review: a diff under the bound is one part, byte for byte", xr.diffParts(sec("c.ts", 3), xr.LINE_CHECK_DIFF_MAX).length === 1 && xr.diffParts(sec("c.ts", 3), xr.LINE_CHECK_DIFF_MAX)[0].text === sec("c.ts", 3));
+{ const one = xr.diffParts(sec("huge.ts", 30000), 100_000);
+  res("L5 review: one file larger than a part is split at line ends, each piece with its header, nothing cut", one.length > 1 && one.every((p: { text: string }) => p.text.startsWith("diff --git a/huge.ts") && p.text.length <= 100_000) && one.reduce((n: number, p: { text: string }) => n + (p.text.match(/^\+huge\.ts line/gm) ?? []).length, 0) === 30000); }
+{ // the line check in parts: UNMET in any part wins, MET in a part is met, a line no part holds is unmet, a part that never answers is not_reviewed
+  const dps = [{ text: "diff A", files: ["a.ts"] }, { text: "diff B", files: ["b.ts"] }];
+  const call = async (_s: string, p: string) => ({ text: p.includes("diff A") ? "MET 1: a.ts adds it\nUNMET 2: a.ts breaks it\nABSENT 3\nABSENT 4" : "ABSENT 1\nMET 2: b.ts has it\nABSENT 3\nMET 4: b.ts adds it", usd: 0.01, outcome: "ok" });
+  const r = await xr.lineCheckInParts(call, "m", ["one", "two", "three", "four"], dps, [{ from: 1, asks: ["one", "two", "three", "four"] }], ["a.ts", "b.ts"], [], "", [], []);
+  res("L5 line check in parts: MET in one part is met, UNMET in any part wins, a line no part holds is unmet, and the record says 2 parts", JSON.stringify(r.marks) === JSON.stringify({ met: [1, 4], unmet: [2, 3] }) && r.parts === 2 && !r.not_reviewed && r.calls === 2);
+  const dead = async (_s: string, p: string) => ({ text: p.includes("diff A") ? "MET 1: x\nMET 2: y\nMET 3: z\nMET 4: w" : null, usd: null, outcome: "failed" });
+  const r2 = await xr.lineCheckInParts(dead, "m", ["one", "two", "three", "four"], dps, [{ from: 1, asks: ["one", "two", "three", "four"] }], ["a.ts", "b.ts"], [], "", [], []);
+  res("L5 line check in parts: a part that never answers makes the whole check not_reviewed, naming the part", !!r2.not_reviewed && r2.not_reviewed.includes("part 2 of 2") && !r2.marks);
+  const grp = async (_s: string, p: string) => ({ text: Array.from({ length: (p.match(/^\d+\. /gm) ?? []).length }, (_, i) => `MET ${i + 1}: ok`).join("\n"), usd: 0, outcome: "ok" });
+  const asks = Array.from({ length: 90 }, (_, i) => `ask ${i}`), groups = [0, 40, 80].map((s) => ({ from: s + 1, asks: asks.slice(s, s + 40) }));
+  const r3 = await xr.lineCheckInParts(grp, "m", asks, [{ text: "diff A", files: ["a.ts"] }], groups, ["a.ts"], [], "", [], []);
+  res("L5 line check in groups: 90 lines in groups of 40 are each answered, numbered back to the whole list", r3.marks?.met.length === 90 && r3.line_groups === 3); }
+const rv = (level: string, notes: string[], extra: Record<string, unknown> = {}) => ({ provider: "claude", level, notes, ...extra });
+res("L5 review merge: a part that did not run is never a pass; a block in any part blocks; every note is kept with its kind", xr.mergeReviews("claude", [rv("pass", []), rv("not_run", ["cross-review not run: claude exited 1 (part 2 of 2)"])], null).level === "not_run" && (() => { const m = xr.mergeReviews("claude", [rv("flag", ["cross-review flag (claude): DEFECT: a"], { kinds: ["DEFECT"] }), rv("block", ["cross-review block (claude): b"])], null); return m.level === "block" && m.notes.length === 2 && m.kinds?.[0] === "DEFECT" && m.kinds?.[1] === null && m.parts === 2; })());
+res("L5 review merge: STILL OPEN is the union of the parts, and unknown when one part gave none", JSON.stringify(xr.mergeReviews("claude", [rv("flag", [], { still_open: [1] }), rv("flag", [], { still_open: [3] })], 3).still_open) === "[1,3]" && xr.mergeReviews("claude", [rv("flag", [], { still_open: [1] }), rv("flag", [])], 3).still_open === null);
+res("L5 review: the parts' cost is summed into the one cost file seal reads", JSON.parse(xr.summedCostJson([JSON.stringify({ total_cost_usd: 0.5, usage: { input_tokens: 10 } }), JSON.stringify({ total_cost_usd: 0.25, usage: { input_tokens: 5 } })])).total_cost_usd === 0.75);
+res("L5 review: the receipt says the diff was reviewed in parts", (xr.reviewReceipt("claude", { provider: "claude", level: "pass", notes: [], parts: 3, reviewed_by: "model" } as never, {}).review?.observations ?? []).some((o: string) => o.includes("reviewed in 3 parts")));
+// 6. the config fence reads the whole task, a spec handed over as its file included.
+res("L5 fence: the task is not cut at 8000 characters; a name past it allows the edit", fe.fenceTask({ LOKI_E10_TASK_TEXT: "y".repeat(9000) + " now enable tsconfig strict" }).length === 9027 && fe.allowFor("y".repeat(9000) + " now enable tsconfig strict")("tsconfig.json") === true);
+{ const sp = await import(root + "/loki-ts/src/util/spec_file.ts"), f = join(W, "spec.md"), text = "# Spec\n" + "filler line\n".repeat(12000) + "Then enable tsconfig strict mode.\n"; writeFileSync(f, text);
+  const pointer = sp.specTaskText(f, text);
+  res("L5 fence: a spec handed over as its file is matched over the whole file, not its head", pointer.length < text.length && !pointer.includes("strict") && fe.allowFor(pointer)("tsconfig.json") === true && fe.allowFor(pointer)("vitest.config.ts") === false); }
+TS
+out="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null "$T/l5-scope.ts" "$ROOT" "$T" 2>&1; echo "EXIT $?")"
+grep -q '^EXIT 0$' <<< "$out" || bad "L5 scope unit script crashed or exited non-zero: $(tail -5 <<< "$out")"
+while IFS= read -r line; do
+    case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
+done <<< "$out"
+[ "$(grep -c '^OK ' <<< "$out")" = 33 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 33"
+# L5 end
 
 finish

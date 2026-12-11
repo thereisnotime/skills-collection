@@ -14,7 +14,6 @@
 - [Healing Pipeline](#healing-pipeline)
   - [Phase Gates](#phase-gates)
 - [Healing RARV Cycle](#healing-rarv-cycle)
-  - [RARV-C Closure Flags (v7.5.0+)](#rarv-c-closure-flags-v750)
 - [Structured Fault Injection (Honest Alternative to RL Gyms)](#structured-fault-injection-honest-alternative-to-rl-gyms)
 - [Multi-Agent Decomposition (AWS Transform Pattern)](#multi-agent-decomposition-aws-transform-pattern)
 - [Health Score Formula](#health-score-formula)
@@ -71,7 +70,7 @@ friction_detection:
   rule: "Before 'fixing' any quirk, verify it is not an undocumented business rule"
   action: "Document in .loki/healing/friction-map.json"
   classification:
-    business_rule: "Keep and document. The backward-compatibility / legacy-healing auditor (healing mode) blocks removal."
+    business_rule: "Keep and document. This is an instruction to the agent; nothing in Loki blocks a removal."
     true_bug: "Fix with characterization test proving the fix."
     unknown: "Keep until classified. NEVER remove unknown friction."
 ```
@@ -204,7 +203,7 @@ system_boundary_verification:
 
 ### Phase Gates
 
-Each phase has deterministic gates (shell-level enforcement via `autonomy/hooks/migration-hooks.sh`).
+Each phase has a gate in `autonomy/hooks/migration-hooks.sh` (`hook_healing_phase_gate`). It runs only on `loki heal --resume` when the run moves to a later phase: phases go in order, archaeology must have produced a friction map and institutional-knowledge.md, and the test command must pass. The phase rules below are otherwise instructions to the agent.
 
 ```yaml
 phases:
@@ -284,22 +283,6 @@ VERIFY: Run the test.
                 Update your model. Store in episodic memory.
                 (Amazon: "the hardest part is teaching why workflows fail")
 ```
-
-### RARV-C Closure Flags (v7.5.0+)
-
-The Phase 1 RARV-C closure pipeline is also useful in healing runs because
-characterization-test failures generate structured findings that benefit
-from override-council adjudication and persistent learnings:
-
-```bash
-LOKI_INJECT_FINDINGS=1     # structured findings -> next-iteration prompt
-LOKI_OVERRIDE_COUNCIL=1    # 3-judge override council on BLOCK
-LOKI_AUTO_LEARNINGS=1      # persist code_review failures as learnings
-LOKI_HANDOFF_MD=1          # write handoff doc before PAUSE
-```
-
-Full spec and counter-evidence schema: `skills/quality-gates.md` (v7.5.0
-Phase 1 environment flags section).
 
 ---
 
@@ -506,11 +489,11 @@ no-op, never a false-green. (Deterministic shell hooks, not LLM calls.)
 |----------|---------|---------|
 | `LOKI_HEAL_MODE` | `false` | Enable healing mode |
 | `LOKI_HEAL_PHASE` | `archaeology` | Current healing phase |
-| `LOKI_HEAL_STRICT` | `false` | Block ALL behavioral changes without approval |
 
-Friction preservation is unconditional and the baseline path is hardcoded to
-`.loki/healing/behavioral-baseline/` (`autonomy/hooks/migration-hooks.sh:776`).
-Neither is configurable.
+The baseline path is hardcoded to
+`.loki/healing/behavioral-baseline/` (`autonomy/hooks/migration-hooks.sh`, `hook_capture_behavioral_baseline`)
+and is not configurable. There is no strict mode: nothing blocks a behavioral
+change during a heal run.
 
 ---
 
@@ -549,9 +532,6 @@ loki heal --friction-map ./legacy-app
 
 # Generate healing report
 loki heal --report
-
-# Strict mode: block any behavioral change without approval
-LOKI_HEAL_STRICT=true loki heal ./legacy-app
 ```
 
 ## Checkpoint metadata hardening (v7.5.8)

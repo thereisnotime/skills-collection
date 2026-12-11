@@ -1,6 +1,7 @@
 // v8 Phase 4: consume the Agent SDK's query() AsyncGenerator<SDKMessage> and
-// write the SAME .loki state the embedded bash stream-json parser writes
-// (the stream-json parser heredoc in autonomy/run.sh run_autonomous()). This is a faithful TRANSLATION of that Python
+// write the SAME .loki state the embedded bash stream-json parser wrote
+// (the stream-json parser heredoc in the former autonomy/run.sh run_autonomous(),
+// removed in v11.232.0). This is a faithful TRANSLATION of that Python
 // parser, not a new design -- the .loki contract must stay byte-compatible so
 // every downstream consumer (dashboard, efficiency writer, event bus, council)
 // is unchanged whether the loop ran on the bash `claude` binary or the SDK.
@@ -96,15 +97,21 @@ export interface StreamMsg {
   elapsed_time_seconds?: number;
   description?: string;
   task_type?: string;
+  // NESTED (ultracode): system task_started / task_progress / task_notification frames of a nested agent or workflow, keyed by task_id
+  task_id?: string;
+  status?: string; // task_notification: completed | failed | stopped
+  ambient?: boolean; // task_started: housekeeping, not activity
 }
 
 // RM5: what the session is running right now. The parser runs in the session's child; the engine's heartbeat runs in its parent, so the
-// state travels through one small file beside the session id file. Knob LOKI_E10_RUNNING_LINE=0 turns the writer and the reader off.
-export const runningLineOn = (env: NodeJS.ProcessEnv = process.env): boolean => env["LOKI_E10_RUNNING_LINE"] !== "0";
+// state travels through one small file beside the session id file.
 export const RUNNING_STALE_S = 75; // tool_progress frames arrive every 30 s (measured on SDK 0.3.330); two missed frames and the tool is no longer called running
 export const runningFilePath = (repoDir: string, iterationId: string): string => join(dirname(sessionFilePath(repoDir, iterationId)), `e10-running-${iterationId}.json`);
 export interface RunningCommand { tool: string; seconds: number; what?: string }
-export interface RunningState { running?: { tool: string; elapsed_s: number; what?: string; at: number }; commands: RunningCommand[] }
+/** NESTED (ultracode): the session's nested agents and workflows (any task that is not a shell and not ambient): how many started, how many completed,
+ *  and the time of the last task frame of any of them. Absent until the first such frame, so a session without one writes the same file as before. */
+export interface NestedTasks { started: number; done: number; at: number }
+export interface RunningState { running?: { tool: string; elapsed_s: number; what?: string; at: number }; commands: RunningCommand[]; nested?: NestedTasks }
 export function readRunning(repoDir: string, iterationId: string): RunningState | null {
   try {
     const v = JSON.parse(readFileSync(runningFilePath(repoDir, iterationId), "utf8")) as RunningState;
@@ -199,7 +206,7 @@ export interface StreamResult {
   // The load-bearing capture: concatenated final assistant text + result.result
   // + any rate-limit error string. The provider writes this to
   // capturedOutputPath so the existing completion-promise / rate-limit /
-  // council text scanners fire exactly as on the bash route.
+  // council text scanners fire exactly as they did on the former bash route.
   capturedText: string;
   // Structural rate-limit signal (assistant error 'rate_limit'/'overloaded' or
   // an SDKRateLimitEvent). resetSeconds is the wait if the SDK reported one.
@@ -239,7 +246,7 @@ export async function consumeSdkStream(
     agent_id: ORCHESTRATOR_ID,
     tool_id: ORCHESTRATOR_ID,
     agent_type: "orchestrator",
-    model: process.env["LOKI_CURRENT_MODEL"] ?? "sonnet",
+    model: ctx.requestedModel ?? "unknown", // the model the runner resolved; the provider's own report replaces it at system/init
     current_task: "Initializing...",
     status: "active",
     spawned_at: nowIso(clock),
@@ -308,6 +315,7 @@ export async function consumeSdkStream(
   let productEditSeen = false, stopped: StopFired | undefined; // E5: an edit is any edit tool call (a fix round may repair its own test), or a Bash that writes (sed -i, redirect, tee, patch, git apply)
   let readsBeforeEdit = 0, firstEditSeen = false; // L022: Read/Grep/Glob/LS calls before the first file edit (how much exploring the brief left to do)
   let compactions = 0; // S1b: system/compact_boundary messages seen in this session
+  const readsByPath = new Map<string, Set<string>>(); // IMPLEMENT-COST: Read calls per file path, each call once (a tool_use can arrive in more than one frame)
   const toolTelemetry = (): Record<string, unknown> => {
     const perTurn = [...toolsByTurn.values()].map((t) => t.size);
     return {
@@ -317,17 +325,19 @@ export async function consumeSdkStream(
       ...(skillReads.length ? { skill_module_read: skillReads } : {}),
       ...(suiteCmds.length ? { full_suite_runs: suiteRuns } : {}),
       ...(perTurn.length ? { reads_before_first_edit: readsBeforeEdit, first_edit_seen: firstEditSeen } : {}),
+      ...(perTurn.length ? { re_reads: [...readsByPath.values()].reduce((a, ids) => a + Math.max(0, ids.size - 1), 0), repeated_read_paths: [...readsByPath.values()].filter((ids) => ids.size > 1).length } : {}), // IMPLEMENT-COST: Read calls on a path this session had already read
     };
   };
 
   // RM5: tool_progress frames never write to stdout, so they never move the byte counter the watchdog reads (the heartbeat's stall rules are untouched).
-  const runOn = runningLineOn(), runFile = runningFilePath(ctx.cwd, ctx.iteration), whatById = new Map<string, string>(), shells = new Set<string>(), cmds = new Map<string, RunningCommand>();
-  let runNow: (NonNullable<RunningState["running"]> & { id: string }) | undefined;
+  const runFile = runningFilePath(ctx.cwd, ctx.iteration), whatById = new Map<string, string>(), shells = new Set<string>(), cmds = new Map<string, RunningCommand>();
+  let runNow: (NonNullable<RunningState["running"]> & { id: string }) | undefined, nested: NestedTasks | undefined;
+  const taskKind = new Map<string, "shell" | "ambient" | "nested">(); // NESTED: task_id -> what its task_started said it is
   const saveRunning = (): void => {
     try {
       const commands = [...cmds.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 5), tmp = `${runFile}.tmp`;
       mkdirSync(dirname(runFile), { recursive: true });
-      writeFileSync(tmp, JSON.stringify({ ...(runNow ? { running: { tool: runNow.tool, elapsed_s: runNow.elapsed_s, at: runNow.at, ...(runNow.what ? { what: runNow.what } : {}) } } : {}), commands }));
+      writeFileSync(tmp, JSON.stringify({ ...(runNow ? { running: { tool: runNow.tool, elapsed_s: runNow.elapsed_s, at: runNow.at, ...(runNow.what ? { what: runNow.what } : {}) } } : {}), commands, ...(nested ? { nested } : {}) }));
       renameSync(tmp, runFile);
     } catch { /* best-effort: a status file never breaks the loop */ }
   };
@@ -335,22 +345,29 @@ export async function consumeSdkStream(
   const guard = { truncated: false };
   for await (const data of asAsync(messages, guard)) {
     const msgType = data.type ?? "";
-    if (runOn) {
-      const rid = typeof data.tool_use_id === "string" ? data.tool_use_id : "";
-      if (msgType === "tool_progress" && rid && typeof data.tool_name === "string" && typeof data.elapsed_time_seconds === "number") {
-        const what = whatById.get(rid) ?? (typeof data.description === "string" && data.description ? cleanWhat(data.description) : undefined);
-        runNow = { id: rid, tool: data.tool_name, elapsed_s: data.elapsed_time_seconds, at: Date.now(), ...(what ? { what } : {}) };
-        cmds.set(rid, { tool: data.tool_name, seconds: Math.max(cmds.get(rid)?.seconds ?? 0, data.elapsed_time_seconds), ...(what ? { what } : {}) });
+    const rid = typeof data.tool_use_id === "string" ? data.tool_use_id : "";
+    const tid = typeof data.task_id === "string" ? data.task_id : "";
+    if (msgType === "system" && tid && (data.subtype === "task_started" || data.subtype === "task_progress" || data.subtype === "task_notification")) { // NESTED: the engine's watchdog reads this (session.ts)
+      if (data.subtype === "task_started") taskKind.set(tid, data.task_type === "local_bash" ? "shell" : data.ambient === true ? "ambient" : "nested");
+      const kind = taskKind.get(tid) ?? (rid && shells.has(rid) ? "shell" : "nested"); // a task first seen mid-run is nested unless it is a known shell
+      if (kind === "nested") {
+        nested = { started: (nested?.started ?? 0) + (data.subtype === "task_started" ? 1 : 0), done: (nested?.done ?? 0) + (data.subtype === "task_notification" && data.status === "completed" ? 1 : 0), at: Date.now() };
         saveRunning();
       }
-      else if (msgType === "system" && rid && data.subtype === "task_started") { if (data.task_type === "local_bash") shells.add(rid); if (typeof data.description === "string" && data.description) whatById.set(rid, cleanWhat(data.description)); }
-      else if (msgType === "system" && rid && data.subtype === "task_notification") {
-        const ms = typeof data.duration_ms === "number" ? data.duration_ms : typeof data.usage?.["duration_ms"] === "number" ? data.usage["duration_ms"] as number : undefined; // SDK 0.3.334 on a shell command; absent on 0.3.330
-        const seen = cmds.get(rid), record = ms !== undefined && (seen !== undefined || shells.has(rid)), was = runNow?.id === rid;
-        if (record) cmds.set(rid, { tool: seen?.tool ?? "Bash", seconds: Math.max(seen?.seconds ?? 0, Math.round((ms as number) / 1000)), ...(whatById.get(rid) ? { what: whatById.get(rid) } : {}) });
-        if (was) runNow = undefined;
-        if (record || was) saveRunning();
-      }
+    }
+    if (msgType === "tool_progress" && rid && typeof data.tool_name === "string" && typeof data.elapsed_time_seconds === "number") {
+      const what = whatById.get(rid) ?? (typeof data.description === "string" && data.description ? cleanWhat(data.description) : undefined);
+      runNow = { id: rid, tool: data.tool_name, elapsed_s: data.elapsed_time_seconds, at: Date.now(), ...(what ? { what } : {}) };
+      cmds.set(rid, { tool: data.tool_name, seconds: Math.max(cmds.get(rid)?.seconds ?? 0, data.elapsed_time_seconds), ...(what ? { what } : {}) });
+      saveRunning();
+    }
+    else if (msgType === "system" && rid && data.subtype === "task_started") { if (data.task_type === "local_bash") shells.add(rid); if (typeof data.description === "string" && data.description) whatById.set(rid, cleanWhat(data.description)); }
+    else if (msgType === "system" && rid && data.subtype === "task_notification") {
+      const ms = typeof data.duration_ms === "number" ? data.duration_ms : typeof data.usage?.["duration_ms"] === "number" ? data.usage["duration_ms"] as number : undefined; // SDK 0.3.334 on a shell command; absent on 0.3.330
+      const seen = cmds.get(rid), record = ms !== undefined && (seen !== undefined || shells.has(rid)), was = runNow?.id === rid;
+      if (record) cmds.set(rid, { tool: seen?.tool ?? "Bash", seconds: Math.max(seen?.seconds ?? 0, Math.round((ms as number) / 1000)), ...(whatById.get(rid) ? { what: whatById.get(rid) } : {}) });
+      if (was) runNow = undefined;
+      if (record || was) saveRunning();
     }
     if (typeof data.session_id === "string" && data.session_id) { if (!seenSessionId) { try { ctx.onSessionId?.(data.session_id); } catch { /* best-effort */ } } seenSessionId = data.session_id; } // a truncated turn has no result frame but its session is still resumable
 
@@ -433,6 +450,7 @@ export async function consumeSdkStream(
           if (!firstEditSeen) { if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool)) firstEditSeen = true; else if (/^(Read|Grep|Glob|LS)$/.test(tool) && !(toolId && turnTools.has(toolId))) readsBeforeEdit++; }
           turnTools.add(toolId || `anon${turnTools.size}`); toolsByTurn.set(turnId, turnTools);
           const readPath = tool === "Read" ? input["file_path"] : undefined;
+          if (typeof readPath === "string") { const ids = readsByPath.get(readPath) ?? new Set<string>(); ids.add(toolId || `anon${ids.size}`); readsByPath.set(readPath, ids); }
           const mod = typeof readPath === "string" ? /(?:^|\/)((?:skills|references)\/[^/]+\.md)$/.exec(readPath)?.[1] : undefined;
           if (mod && !skillReads.includes(mod)) skillReads.push(mod);
           if (!productEditSeen) { if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) || (tool === "Bash" && typeof input["command"] === "string" && BASH_WRITES.test(input["command"]))) productEditSeen = true; }
@@ -496,7 +514,7 @@ export async function consumeSdkStream(
         if (item["type"] === "tool_result") {
           toolResults++; if (item["is_error"] === true) toolErrors++;
           const toolId = (item["tool_use_id"] as string) ?? "";
-          if (runOn) endRunning(toolId); // RM5
+          endRunning(toolId); // RM5
           const a = agents[toolId];
           if (a) {
             a.status = "completed";
@@ -526,6 +544,7 @@ export async function consumeSdkStream(
     // --- system/init: the provider's own model report (E-59), captured for writeResultCost below.
     if (msgType === "system" && data.subtype === "init" && typeof data.model === "string" && data.model) {
       sessionModel = data.model;
+      if (agents[ORCHESTRATOR_ID]) agents[ORCHESTRATOR_ID]!.model = data.model; // saved with the next agents.json write
       if (Array.isArray(data.tools)) {
         mcpToolCount = data.tools.filter((t) => typeof t === "string" && t.startsWith("mcp__")).length;
         const est = mcpToolCount * MCP_TOOL_DEF_TOKENS_EST, limit = Number(process.env["LOKI_MCP_TOOL_TOKEN_WARN"] ?? MCP_TOOL_TOKEN_WARN_DEFAULT);
@@ -897,9 +916,8 @@ function writeResultCost(
       ...(typeof data.num_turns === "number" ? { num_turns: data.num_turns } : {}),
       ...(typeof data.session_id === "string" && data.session_id ? { session_id: data.session_id } : {}),
       ...(process.env["LOKI_E10_RESUME_SESSION"] ? { resumed_from: process.env["LOKI_E10_RESUME_SESSION"] } : {}),
-      // P12-21: the caller's stage and attempt (env, like the resume id), so cost_breakdown can attribute per stage and retry
+      // P12-21: the caller's stage (env, like the resume id), so cost_breakdown can attribute per stage
       ...(process.env["LOKI_E10_STAGE"] ? { stage: process.env["LOKI_E10_STAGE"] } : {}),
-      ...(Number(process.env["LOKI_E10_ATTEMPT"]) >= 1 ? { attempt: Math.floor(Number(process.env["LOKI_E10_ATTEMPT"])) } : {}),
       ...modelUsageFields(data),
       ...(model ? { model } : {}),
       ...(model && requested ? { requested_model: requested, model_downgraded: modelOutcome(requested, model).downgraded } : {}), // P12-23 Q3: requested vs actual

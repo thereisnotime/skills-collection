@@ -2,15 +2,10 @@
 # Receipt verdicts on the shipped demo receipt, through the real CLI:
 #   VERIFIED (rc 0), TAMPERED when one hash digit changes (rc 1), TAMPERED when
 #   events.jsonl changes, UNSIGNED when the attestation is stripped, UNCHECKED when
-#   the key is absent. Then the JWKS attestation module (autonomy/receipt_jwt.py):
-#   sign then verify against the published key set, a changed receipt hash must
-#   fail, and alg "none" must be refused (skipped, reported, if `cryptography`
-#   is not installed).
+#   the key is absent.
 #
 # Planted defects used to prove this test can fail (each reverted afterwards):
-#   1. autonomy/receipt_jwt.py: make verify_attestation return (True, claims)
-#      before the signature check; the JWKS cases must fail.
-#   2. loki-ts/dist/loki.js: replace every `verdict:"TAMPERED"` with
+#   1. loki-ts/dist/loki.js: replace every `verdict:"TAMPERED"` with
 #      `verdict:"VERIFIED"` (a verifier that never says TAMPERED); the
 #      flipped-digit and appended-event cases must fail.
 #
@@ -141,42 +136,6 @@ cp "$W/receipt.json" "$W/e/receipt.json"
 { cat "$W/events.orig"; echo '{"v":1,"type":"forged"}'; } > "$W/e/events.jsonl"
 r="$(verdict --pubkey "$W/pubkey.jwk" "$W/e/receipt.json")"
 [ "$r" = "1 TAMPERED" ] && ok "appended event: TAMPERED rc 1" || bad "edited events gave: $r"
-
-if python3 -c "import cryptography" 2>/dev/null; then
-    out="$(python3 -I - "$ROOT/autonomy" <<'PY' 2>&1
-import sys, json, base64
-sys.path.insert(0, sys.argv[1])
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-import receipt_jwt as rj
-
-def emit(name, cond):
-    print(("OK " if cond else "NO ") + name)
-
-k = Ed25519PrivateKey.generate()
-kid = rj.compute_kid(k.public_key())
-jwks = rj.build_jwks(private_key=k)
-tok = rj.sign_attestation(k, kid, job_id="j", run_id="r", receipt_hash="abc", submitter="a")
-good, claims = rj.verify_attestation(tok, jwks)
-emit("signed token verifies against published JWKS", good and claims.get("receipt_sha256") == "abc")
-
-h, p, s = tok.split(".")
-claims_d = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
-claims_d["receipt_sha256"] = "def"
-p2 = base64.urlsafe_b64encode(json.dumps(claims_d).encode()).rstrip(b"=").decode()
-bad_ok, _ = rj.verify_attestation(".".join([h, p2, s]), jwks)
-emit("changed receipt hash does not verify", not bad_ok)
-
-hn = base64.urlsafe_b64encode(json.dumps({"alg": "none", "kid": kid, "typ": "JWT"}).encode()).rstrip(b"=").decode()
-none_ok, _ = rj.verify_attestation(hn + "." + p + ".", jwks)
-emit("alg none is refused", not none_ok)
-PY
-)"
-    for want in "signed token verifies against published JWKS" "changed receipt hash does not verify" "alg none is refused"; do
-        case "$out" in *"OK $want"*) ok "jwks: $want" ;; *) bad "jwks: $want ($out)" ;; esac
-    done
-else
-    echo "  SKIP: cryptography not installed, JWKS attestation not measured here"
-fi
 
 # ---- FR08: proof passport, review queue, merge gate ----
 PP="$T/pp"
@@ -352,6 +311,66 @@ r="$(verdict --pubkey "$PP/canary/pubkey.jwk" "$PP/canary/receipt.dsse.json")"
 [ "$r" = "0 VERIFIED" ] && ok "R1 canary: the passport from the rendered comment verifies offline" || bad "R1 canary passport verify gave: $r"
 r="$(cd "$ROOT/loki-ts" && RC_DIR="$PP/canary" bun -e 'const { readFileSync } = await import("node:fs"); const v = await import("./src/engine10/verify_cmd.ts"); const d = process.env.RC_DIR!, text = readFileSync(d + "/.loki/runs/e10-fr08-r1/receipt.json", "utf8"), r = JSON.parse(text); const { verification, receipt_sha256, ...rest } = r; const env = JSON.parse(readFileSync(d + "/receipt.dsse.json", "utf8")), pl = JSON.parse(Buffer.from(env.payload, "base64").toString("utf8")); const can = ["JhbGciOiJIUzI1NiIs", "A1b2C3d4E5"]; console.log([can.filter((c) => JSON.stringify(rest).includes(c)).length, v.computeReceiptHash({ ...rest }) === receipt_sha256, String(verification.jwt).startsWith("eyJ"), JSON.stringify(pl.predicate) === JSON.stringify(r), r.issue_acceptance.length, r.own_proof.before[0].lines.length].join(","));' 2>&1 | tail -1)"
 [ "$r" = "0,true,true,true,2,1" ] && ok "R1 canary: no token in the receipt outside its signature, receipt_sha256 recomputes, verification.jwt is a JWT, the passport payload is the receipt ($r)" || bad "R1 canary receipt check gave: $r"
+
+# IF1 (PR receipt comment, 11.215.0 to 11.216.1): the pr stage builds the comment while the run is still publishing. Its log ends
+# receipt.sealed, the signed checkpoint log.sealed, stage.started pr, pr.opened, with no run.completed yet. The FR08 legs above copy
+# the demo log and delete log_seal, so the seal check never ran and the real runs' crash ("undefined is not an object (evaluating
+# '$.type')", verify_cmd.ts checkLogSeal reading events[-1]) and the UNCHECKED that followed it were never seen. Here each verdict gets
+# a run directory in that exact state, signed with a throwaway key; the comment must carry an envelope that verifyEnvelopeWith accepts and
+# that classifyReceiptComment reads as unchecked (key not listed) and verified (key listed). Plain verify of that log stays UNCHECKED.
+#   IF1a verify_cmd.ts checkLogSeal: drop the `done >= 0 &&` guard; every IF1 verdict reads "passport not issued: undefined is not an object".
+#   IF1b verify_cmd.ts checkLogSeal: drop the in-flight return; every IF1 verdict reads "receipt is UNCHECKED locally".
+#   IF1c receipt_surface.ts passportLines: print the missing reason under "## Proof passport" again; the IF1 not-signed leg fails.
+#   IF1d stages/pr.ts: drop the notProvenOut.push(unsigned); the IF1 pr-stage wiring leg fails.
+cat > "$PP/inflight.ts" <<'TS'
+// inflight.ts <out> <verdict>: a run directory as the pr stage sees it, then the comment built from it, checked as a reader would.
+import { createHash, createPublicKey, sign } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+const root = process.env.RT_ROOT!, pp = process.env.PP!, [out, verdict] = process.argv.slice(2) as [string, string];
+const v = await import(`${root}/loki-ts/src/engine10/verify_cmd.ts`), sg = await import(`${root}/loki-ts/src/util/receipt_signer.ts`);
+const b = await import(`${root}/loki-ts/src/util/receipt_bundle.ts`), s = await import(`${root}/loki-ts/src/util/receipt_surface.ts`), rr = await import(`${root}/loki-ts/src/util/receipt_record.ts`);
+const fx = `${root}/skills/fixtures/demo-receipt`, runId = `e10-if1-${verdict.toLowerCase()}`, dir = `${out}/.loki/runs/${runId}`;
+mkdirSync(dir, { recursive: true });
+const r = JSON.parse(readFileSync(`${fx}/receipt.json`, "utf8"));
+r.run_id = runId; r.verdict = verdict; r.log_seal = true; delete r.verification; delete r.receipt_sha256;
+r.receipt_sha256 = v.computeReceiptHash(r);
+const sig = sg.signReceipt(runId, r.receipt_sha256); r.verification = { jwt: sig.jwt, kid: sig.kid };
+writeFileSync(`${dir}/receipt.json`, JSON.stringify(r, null, 2));
+const key = sg.loadSigningKey(false)!, kid = sg.kidOf(createPublicKey(key)), h = createHash("sha256"), lines: string[] = [];
+const add = (e: Record<string, unknown>): void => { const l = JSON.stringify(e); lines.push(l); h.update(`${l}\n`); };
+const demo = readFileSync(`${fx}/events.jsonl`, "utf8").split("\n").filter((l) => l.trim() !== "").map((l) => JSON.parse(l) as Record<string, unknown>);
+let seq = 0;
+const ev = (type: string, stage: string | null, data: Record<string, unknown>): Record<string, unknown> => ({ v: 1, seq: seq++, ts: "2026-12-10T00:00:00.000Z", run: runId, type, stage, data });
+const checkpoint = (): void => { const sha = h.copy().digest("hex"); add(ev("log.sealed", null, { kid, events_sha256: sha, tampered: false, sig: sign(null, Buffer.from(`${sha}:false`), key).toString("base64url") })); };
+for (const e of demo) { // the demo log up to the end of seal, with this receipt's hash on its receipt.sealed and the supervisor's signed checkpoint right after it (Supervisor.checkpoint)
+  if (e["type"] === "run.completed") break;
+  add({ ...e, seq: seq++, ...(e["type"] === "receipt.sealed" ? { data: { ...(e["data"] as object), receipt_sha256: r.receipt_sha256 } } : {}) });
+  if (e["type"] === "receipt.sealed") checkpoint();
+}
+add(ev("stage.started", "pr", {})); add(ev("pr.opened", "pr", { url: "https://github.com/o/r/pull/1", draft: verdict !== "VERIFIED", existing: false }));
+writeFileSync(`${dir}/events.jsonl`, `${lines.join("\n")}\n`);
+const pub = createPublicKey(key), k1 = new Map([[kid, pub]]), k2 = rr.trustedKeysFrom([`receipts:\n  trusted_keys:\n    - '${readFileSync(`${pp}/pub2.jwk`, "utf8").trim()}'\n`]).keys;
+let plain: string; try { plain = (await v.verifyReceipt(`${dir}/receipt.json`, { pubkey: pub })).verdict; } catch (e) { plain = `threw ${(e as Error).message}`; }
+const p = await b.buildPassport(dir, process.env, { anyVerdict: true, inFlight: true });
+if ("missing" in p) { console.log(`plain=${plain} MISSING ${p.missing}`); process.exit(0); }
+const body = s.renderReceiptComment({ verdict, draft: verdict !== "VERIFIED", draftReason: null, notProven: [], receiptSha256: r.receipt_sha256, runId, passport: p });
+const found = s.passportsIn(body);
+const env = found.length === 1 ? v.verifyEnvelopeWith(JSON.parse(found[0]!.envelope), pub).verdict : `blocks=${found.length}`;
+console.log(`plain=${plain} envelope=${env} unlisted=${rr.classifyReceiptComment(body, k2).trust} listed=${rr.classifyReceiptComment(body, k1).trust} verdict=${p.verdict}`);
+TS
+for V in VERIFIED PARTIAL FAILED; do
+    mkdir -p "$PP/if1-$V"
+    r="$(cd "$ROOT/loki-ts" && env PP="$PP" LOKI_RECEIPT_SIGNING_KEY_FILE="$PP/k.pem" bun "$PP/inflight.ts" "$PP/if1-$V" "$V" 2>&1 | tail -1)"
+    [ "$r" = "plain=UNCHECKED envelope=VERIFIED unlisted=unchecked listed=verified verdict=$V" ] \
+        && ok "IF1 $V run at the pr stage (checkpoint sealed, no run.completed yet): the comment carries an envelope that verifies; unchecked unlisted, verified listed" \
+        || bad "IF1 $V in-flight comment gave: $r"
+done
+r="$(cd "$ROOT/loki-ts" && bun -e 'const s = await import("./src/util/receipt_surface.ts"); const c = s.renderReceiptComment({ verdict: "VERIFIED", draft: false, draftReason: null, notProven: [], receiptSha256: null, runId: "e10-if1", passport: { missing: "no receipt signing key on this machine; passport not issued" } }); console.log([c.includes("## Not signed"), c.includes("This receipt is not signed, so anyone checking it reads it as unverified. Why: no receipt signing key"), c.includes("Proof passport"), s.unsignedReceiptNote({ missing: "why" }), s.unsignedReceiptNote({ envelope: "e", jwk: "j", kid: "k", head: "h" })].join(","));' 2>&1 | tail -1)"
+[ "$r" = "true,true,false,receipt comment not signed: why," ] && ok "IF1 not signed: the comment says in plain words that the receipt is not signed and why; the not-proven line names it" || bad "IF1 not-signed comment gave: $r"
+# The pr stage puts that line in the run's not-proven list and a receipt.unsigned event whenever a comment is posted to a pull request (static: runPr needs a forge).
+PRS="$ROOT/loki-ts/src/engine10/stages/pr.ts"
+grep -qF 'const unsigned = commentOn && !localOk ? unsignedReceiptNote(passport) : null;' "$PRS" && grep -qF 'if (unsigned) { notProvenOut.push(unsigned); ctx.emit("receipt.unsigned", "pr", { reason: unsigned }); }' "$PRS" && grep -qF 'buildPassport(ctx.runDir, process.env, { anyVerdict: true, inFlight: true })' "$PRS" && grep -qF '"receipt.unsigned",' "$ROOT/loki-ts/src/engine10/types.ts" \
+    && ok "IF1 pr stage: verifies in flight, and an unsigned comment adds the not-proven line and a receipt.unsigned event" || bad "IF1 pr stage wiring for an unsigned comment is missing"
 
 # Review queue: a fake gh serves 7 loki/* PRs and 1 other PR; the real CLI (from source) judges them.
 cat > "$PP/bin/gh" <<'GH'
@@ -995,5 +1014,28 @@ else [ "$rc" = 2 ] && grep -qx 'verdict: UNCHECKED' <<< "$out" && grep -qx '  re
 c1forge on cz "$A" "$(RD cz)/attestation.dsse.json" nodigest
 r="$(c1v --pubkey "$C1/k.jwk" "$(RD cz)/attestation.dsse.json")"
 case "$r" in "2 UNCHECKED|"*"its control mapping (no digest) is unknown to this verifier"*) ok "C1-29 a mapping with no digest: UNCHECKED, 'no digest'" ;; *) bad "C1-29 missing mapping digest gave: $r" ;; esac
+
+
+# F6 (#828): `loki verify` counts a signature only under a key registered in loki.yaml receipts.trusted_keys of the checkout it runs in.
+# Registered: VERIFIED and the line says so. Another key registered: UNCHECKED rc 2, "not registered here", never VERIFIED. No loki.yaml, or the
+# `trusted_keys: []` that loki onboard writes: exactly as before (VERIFIED against the local key, no registration wording).
+c1mk reg
+mkdir -p "$C1/tk-on" "$C1/tk-off" "$C1/tk-none" "$C1/tk-empty"
+printf "receipts:\n  trusted_keys:\n    - '%s'\n" "$(cat "$C1/k.jwk")" > "$C1/tk-on/loki.yaml"
+printf "receipts:\n  trusted_keys:\n    - '%s'\n" "$(cat "$C1/k2.jwk")" > "$C1/tk-off/loki.yaml"
+printf 'receipts:\n  trusted_keys: []   # public keys from `loki keys export` whose receipts count as verified; add them by reviewed pull request\n' > "$C1/tk-empty/loki.yaml" # the onboard line
+tkv() { (cd "$C1/$1" && env -u LOKI_ATTEST LOKI_RECEIPT_SIGNING_KEY_FILE="$C1/k.pem" bash "$ROOT/bin/loki" verify "$(RD reg)/receipt.json" 2>&1); }
+out="$(tkv tk-on)"; rc=$?
+[ "$rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$out" && grep -qx 'attestation: VERIFIED against the local JWKS, a key registered in loki.yaml receipts.trusted_keys' <<< "$out" \
+    && ok "F6 a receipt signed by a key listed in receipts.trusted_keys: VERIFIED rc 0, registration named" || bad "F6 registered key gave rc $rc: $(tr '\n' '|' <<< "$out" | cut -c1-300)"
+out="$(tkv tk-off)"; rc=$?
+[ "$rc" = 2 ] && grep -qx 'verdict: UNCHECKED' <<< "$out" && grep -q '^  signed by a key that is not registered here (kid [A-Za-z0-9_-]* is not in loki.yaml receipts.trusted_keys)$' <<< "$out" \
+    && ! grep -qx 'verdict: VERIFIED' <<< "$out" && ! grep -q '^attestation: VERIFIED' <<< "$out" \
+    && ok "F6 the same receipt with only another key registered: UNCHECKED rc 2, 'not registered here'" || bad "F6 unregistered key gave rc $rc: $(tr '\n' '|' <<< "$out" | cut -c1-300)"
+for d in tk-none tk-empty; do
+    out="$(tkv "$d")"; rc=$?
+    [ "$rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$out" && grep -qx 'attestation: VERIFIED against the local JWKS' <<< "$out" && ! grep -q 'registered' <<< "$out" \
+        && ok "F6 $d (no list configured): VERIFIED rc 0 as before, no registration wording" || bad "F6 $d gave rc $rc: $(tr '\n' '|' <<< "$out" | cut -c1-300)"
+done
 
 finish
