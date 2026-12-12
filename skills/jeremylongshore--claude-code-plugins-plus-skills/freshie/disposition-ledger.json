@@ -3,8 +3,8 @@
   "authority": "Blueprint 727 §8; Freshie graded export",
   "source": {
     "path": "freshie/grades.csv",
-    "sha256": "c049418a6f99c3a3f19b55bfe7a9910467ecd346a3de41f24f4afa1c3cf1835f",
-    "artifact_count": 3312
+    "sha256": "bd96300f4ec7bef318e42680ad6f5a70a3d32fc2c02ec1c9e2a5d7324aac329c",
+    "artifact_count": 3322
   },
   "rule_order": [
     "G0",
@@ -21,10 +21,10 @@
   "counts": {
     "AUTO-MIGRATE": 0,
     "CERTIFY": 0,
-    "CERTIFY-PENDING-EVIDENCE": 2933,
+    "CERTIFY-PENDING-EVIDENCE": 2937,
     "CERTIFY-UPSTREAM": 0,
     "DEEP-REMEDIATE": 1,
-    "QUARANTINE": 378
+    "QUARANTINE": 384
   },
   "artifacts": [
     {
@@ -6190,6 +6190,72 @@
       "gate": "G7",
       "reason_codes": [
         "REPRODUCIBLE_EVIDENCE_NOT_RETAINED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-cierre/SKILL.md",
+      "grade": "B",
+      "score": 83,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-conciliacion/SKILL.md",
+      "grade": "B",
+      "score": 88,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-facturas/SKILL.md",
+      "grade": "B",
+      "score": 87,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-modelos/SKILL.md",
+      "grade": "C",
+      "score": 78,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-odoo/SKILL.md",
+      "grade": "B",
+      "score": 81,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
+      ]
+    },
+    {
+      "path": "plugins/business-tools/fiscal-odoo/skills/fiscal-perfil/SKILL.md",
+      "grade": "B",
+      "score": 89,
+      "diagnostics": [],
+      "disposition": "QUARANTINE",
+      "gate": "G1",
+      "reason_codes": [
+        "SOURCE_COMMIT_UNPINNED"
       ]
     },
     {
@@ -33610,9 +33676,53 @@
       ]
     },
     {
+      "path": "plugins/skill-enhancers/validate-plugin/skills/validate-agent/SKILL.md",
+      "grade": "A",
+      "score": 94,
+      "diagnostics": [],
+      "disposition": "CERTIFY-PENDING-EVIDENCE",
+      "gate": "G7",
+      "reason_codes": [
+        "REPRODUCIBLE_EVIDENCE_NOT_RETAINED"
+      ]
+    },
+    {
+      "path": "plugins/skill-enhancers/validate-plugin/skills/validate-hook/SKILL.md",
+      "grade": "A",
+      "score": 91,
+      "diagnostics": [],
+      "disposition": "CERTIFY-PENDING-EVIDENCE",
+      "gate": "G7",
+      "reason_codes": [
+        "REPRODUCIBLE_EVIDENCE_NOT_RETAINED"
+      ]
+    },
+    {
+      "path": "plugins/skill-enhancers/validate-plugin/skills/validate-marketplace/SKILL.md",
+      "grade": "A",
+      "score": 92,
+      "diagnostics": [],
+      "disposition": "CERTIFY-PENDING-EVIDENCE",
+      "gate": "G7",
+      "reason_codes": [
+        "REPRODUCIBLE_EVIDENCE_NOT_RETAINED"
+      ]
+    },
+    {
+      "path": "plugins/skill-enhancers/validate-plugin/skills/validate-mcp/SKILL.md",
+      "grade": "A",
+      "score": 92,
+      "diagnostics": [],
+      "disposition": "CERTIFY-PENDING-EVIDENCE",
+      "gate": "G7",
+      "reason_codes": [
+        "REPRODUCIBLE_EVIDENCE_NOT_RETAINED"
+      ]
+    },
+    {
       "path": "plugins/skill-enhancers/validate-plugin/skills/validate-plugin/SKILL.md",
       "grade": "A",
-      "score": 97,
+      "score": 93,
       "diagnostics": [],
       "disposition": "CERTIFY-PENDING-EVIDENCE",
       "gate": "G7",

@@ -5,10 +5,10 @@
     "generator": "marketplace/scripts/generate-unified-search.mjs"
   },
   "stats": {
-    "totalPlugins": 429,
-    "totalSkills": 2721,
+    "totalPlugins": 430,
+    "totalSkills": 2731,
     "totalDocs": 25,
-    "totalItems": 3175,
+    "totalItems": 3186,
     "categories": [
       "ai-agency",
       "ai-ml",
@@ -237,6 +237,7 @@
       "Bash(ogrinfo:*)",
       "Bash(open:*)",
       "Bash(openssl:*)",
+      "Bash(pdftotext:*)",
       "Bash(performance:*)",
       "Bash(pg_dump:*)",
       "Bash(pgrep:*)",
@@ -686,6 +687,7 @@
       "compliance",
       "component-generation",
       "composer",
+      "conciliacion-bancaria",
       "concurrency",
       "config",
       "configuration",
@@ -694,6 +696,7 @@
       "construction",
       "consulting",
       "consumer-driven",
+      "contabilidad",
       "contabo",
       "contacts",
       "containerized-agents",
@@ -858,6 +861,7 @@
       "error-handling",
       "error-monitoring",
       "errors",
+      "espana",
       "espresso",
       "ethereum",
       "etherscan",
@@ -920,6 +924,7 @@
       "firefly",
       "firestore",
       "firewall",
+      "fiscalidad",
       "fitness",
       "fixtures",
       "flash-loans",
@@ -1049,11 +1054,13 @@
       "investment",
       "investment-banking",
       "ios",
+      "irpf",
       "isolation",
       "issue-operations",
       "issue-tracking",
       "istio",
       "itinerary",
+      "iva",
       "ivr",
       "jamstack",
       "jenkins",
@@ -1185,6 +1192,9 @@
       "model-garden",
       "model-operations",
       "model-selection",
+      "modelo-111",
+      "modelo-303",
+      "modelo-349",
       "models",
       "modernization",
       "modules",
@@ -1229,6 +1239,7 @@
       "observability",
       "observations",
       "obsidian",
+      "odoo",
       "oidc",
       "ollama",
       "on-chain",
@@ -1292,6 +1303,7 @@
       "persistent-memory",
       "persona",
       "pgbackrest",
+      "pgc",
       "phone-agents",
       "photoshop-api",
       "pi",
@@ -1774,8 +1786,8 @@
     "pluginsWithAgents": 92,
     "pluginsWithHooks": 18,
     "officialPlugins": 382,
-    "communityPlugins": 47,
-    "communityContributors": 37
+    "communityPlugins": 48,
+    "communityContributors": 38
   },
   "items": [
     {
@@ -9880,7 +9892,7 @@
         "email": "jeremy@intentsolutions.io"
       },
       "authorType": "official",
-      "version": "5.25.0",
+      "version": "5.26.0",
       "isFeatured": true,
       "isNew": false,
       "badges": [],
@@ -13452,28 +13464,32 @@
       "slug": "validate-plugin",
       "name": "validate-plugin",
       "displayName": "validate plugin",
-      "description": "Validate Claude Code plugin structure against official Anthropic spec and Intent Solutions enterprise standard with 100-point grading.",
+      "description": "Audit a Claude Code plugin and each of its parts (agents, hooks, MCP servers, marketplace catalog) and report two separate results: valid by Anthropic's spec, and meets the Tons of Skills marketplace tier.",
       "category": "skill-enhancers",
       "keywords": [
         "validation",
         "plugin-development",
         "quality-assurance",
-        "linting"
+        "linting",
+        "hooks",
+        "mcp",
+        "agents",
+        "marketplace"
       ],
       "author": {
         "name": "Jeremy Longshore",
         "email": "jeremy@intentsolutions.io"
       },
       "authorType": "official",
-      "version": "1.8.0",
+      "version": "1.10.0",
       "isFeatured": false,
       "isNew": false,
       "badges": [],
-      "skillCount": 1,
-      "verificationScore": 97,
+      "skillCount": 5,
+      "verificationScore": 92,
       "verificationGrade": "A",
       "verificationBadge": "gold",
-      "searchText": "validate plugin validate claude code plugin structure against official anthropic spec and intent solutions enterprise standard with 100-point grading. skill-enhancers validation plugin-development quality-assurance linting"
+      "searchText": "validate plugin audit a claude code plugin and each of its parts (agents, hooks, mcp servers, marketplace catalog) and report two separate results: valid by anthropic's spec, and meets the tons of skills marketplace tier. skill-enhancers validation plugin-development quality-assurance linting hooks mcp agents marketplace"
     },
     {
       "type": "plugin",
@@ -15002,6 +15018,43 @@
       "searchText": "swift ship five agent skills for shipping swift/macos apps — .icns icons, .app/dmg packaging, ci portability traps, oss readiness audit, release flow community "
     },
     {
+      "type": "plugin",
+      "id": "fiscal-odoo",
+      "slug": "fiscal-odoo",
+      "name": "fiscal-odoo",
+      "displayName": "fiscal odoo",
+      "description": "Spanish accounting and tax in Odoo - invoices with the right VAT and withholding, bank reconciliation and models 303, 111 and 349, always as drafts",
+      "category": "business-tools",
+      "keywords": [
+        "odoo",
+        "contabilidad",
+        "fiscalidad",
+        "iva",
+        "irpf",
+        "modelo-303",
+        "modelo-111",
+        "modelo-349",
+        "conciliacion-bancaria",
+        "pgc",
+        "espana",
+        "mcp"
+      ],
+      "author": {
+        "name": "Bitclick",
+        "url": "https://github.com/bitclick-solution"
+      },
+      "authorType": "community",
+      "version": "1.0.6",
+      "isFeatured": false,
+      "isNew": false,
+      "badges": [],
+      "skillCount": 6,
+      "verificationScore": 84,
+      "verificationGrade": "B",
+      "verificationBadge": "silver",
+      "searchText": "fiscal odoo spanish accounting and tax in odoo - invoices with the right vat and withholding, bank reconciliation and models 303, 111 and 349, always as drafts business-tools odoo contabilidad fiscalidad iva irpf modelo-303 modelo-111 modelo-349 conciliacion-bancaria pgc espana mcp"
+    },
+    {
       "type": "skill",
       "id": "coreweave-gpu-cost-leak-hunter",
       "slug": "coreweave-gpu-cost-leak-hunter",
@@ -16326,7 +16379,7 @@
         "Agent"
       ],
       "compatibleWith": [],
-      "version": "5.25.0",
+      "version": "5.26.0",
       "parentPlugin": {
         "name": "skill-creator",
         "category": "skill-enhancers"
@@ -37057,6 +37110,118 @@
         "category": "community"
       },
       "searchText": "firestore-operations-manager manage firebase/firestore operations including crud, queries, batch processing, and index/rule guidance. use when you need to create/update/query firestore documents, run batch writes, troubleshoot missing indexes, or plan migrations. trigger with phrases like \"firestore operations\", \"create firestore document\", \"batch write\", \"missing index\", or \"fix firestore query\". community read write edit grep glob bash(cmd:*) "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-cierre",
+      "slug": "fiscal-cierre",
+      "name": "fiscal-cierre",
+      "description": "Recorre la lista de comprobación del cierre de un trimestre en Odoo para una empresa española: facturas del periodo registradas y sin borradores, banco conciliado, retenciones, saldos de IVA, modelos 303, 111 y 349 preparados y documentos guardados. Úsala cuando el usuario pida cerrar el trimestre, revisar si está todo antes de presentar o preparar la documentación para el gestor.",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read",
+        "Glob"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-cierre recorre la lista de comprobación del cierre de un trimestre en odoo para una empresa española: facturas del periodo registradas y sin borradores, banco conciliado, retenciones, saldos de iva, modelos 303, 111 y 349 preparados y documentos guardados. úsala cuando el usuario pida cerrar el trimestre, revisar si está todo antes de presentar o preparar la documentación para el gestor. business-tools read glob "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-conciliacion",
+      "slug": "fiscal-conciliacion",
+      "name": "fiscal-conciliacion",
+      "description": "Importa extractos bancarios en Odoo (Norma 43, CSV o Excel) y concilia cada movimiento con pagos, facturas o cuentas del PGC; resuelve gastos sin factura, pagos de socios, comisiones, devoluciones y diferencias de cambio, y verifica saldos al terminar. Úsala cuando el usuario pida conciliar el banco, importar un extracto, cuadrar el saldo o resolver errores de conciliación en Odoo.",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-conciliacion importa extractos bancarios en odoo (norma 43, csv o excel) y concilia cada movimiento con pagos, facturas o cuentas del pgc; resuelve gastos sin factura, pagos de socios, comisiones, devoluciones y diferencias de cambio, y verifica saldos al terminar. úsala cuando el usuario pida conciliar el banco, importar un extracto, cuadrar el saldo o resolver errores de conciliación en odoo. business-tools read "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-facturas",
+      "slug": "fiscal-facturas",
+      "name": "fiscal-facturas",
+      "description": "Registra en Odoo, en borrador, facturas recibidas y emitidas de una empresa española: lee el PDF o el XML, decide si es factura, abono, simplificada o no factura, comprueba emisor y destinatario, asigna el caso fiscal de cada línea (IVA 21/10/4 %, exenta, no sujeta, intracomunitaria, importación de servicios con inversión del sujeto pasivo, retención de IRPF) y la cuenta del PGC, cuadra los importes y crea la factura. Úsala cuando el usuario pida registrar, revisar o corregir una factura en Odoo, o pregunte qué IVA o qué retención lleva una factura.",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read",
+        "Bash(pdftotext:*)"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-facturas registra en odoo, en borrador, facturas recibidas y emitidas de una empresa española: lee el pdf o el xml, decide si es factura, abono, simplificada o no factura, comprueba emisor y destinatario, asigna el caso fiscal de cada línea (iva 21/10/4 %, exenta, no sujeta, intracomunitaria, importación de servicios con inversión del sujeto pasivo, retención de irpf) y la cuenta del pgc, cuadra los importes y crea la factura. úsala cuando el usuario pida registrar, revisar o corregir una factura en odoo, o pregunte qué iva o qué retención lleva una factura. business-tools read bash(pdftotext:*) "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-modelos",
+      "slug": "fiscal-modelos",
+      "name": "fiscal-modelos",
+      "description": "Prepara, cuadra y contabiliza los modelos 303 (IVA), 111 (retenciones de IRPF) y 349 (operaciones intracomunitarias) de una empresa española con los datos de Odoo: calcula las casillas desde las etiquetas de los impuestos, compara lo presentado con Odoo y encuentra cada diferencia, crea el asiento de liquidación y concilia el pago. Úsala cuando el usuario hable del 303, el 111 o el 349, de cuadrar un trimestre, de un asiento de liquidación de IVA o de IVA que no se dedujo.",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-modelos prepara, cuadra y contabiliza los modelos 303 (iva), 111 (retenciones de irpf) y 349 (operaciones intracomunitarias) de una empresa española con los datos de odoo: calcula las casillas desde las etiquetas de los impuestos, compara lo presentado con odoo y encuentra cada diferencia, crea el asiento de liquidación y concilia el pago. úsala cuando el usuario hable del 303, el 111 o el 349, de cuadrar un trimestre, de un asiento de liquidación de iva o de iva que no se dedujo. business-tools read "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-odoo",
+      "slug": "fiscal-odoo",
+      "name": "fiscal-odoo",
+      "description": "Contabilidad y fiscalidad española en Odoo 16 a 19 (Community con OCA o Enterprise): registrar facturas recibidas y emitidas (nacionales, intracomunitarias, importación de servicios, con retención, exentas), conciliar el banco y preparar y cuadrar los modelos 303, 111 y 349 con lo que hay en Odoo. Úsala siempre que el usuario hable de IVA, retenciones de IRPF, inversión del sujeto pasivo, registrar una factura en Odoo, conciliar extractos, el cierre del trimestre o los modelos 303, 111 o 349, aunque no diga «skill» ni «fiscal-odoo».",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read",
+        "Glob"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-odoo contabilidad y fiscalidad española en odoo 16 a 19 (community con oca o enterprise): registrar facturas recibidas y emitidas (nacionales, intracomunitarias, importación de servicios, con retención, exentas), conciliar el banco y preparar y cuadrar los modelos 303, 111 y 349 con lo que hay en odoo. úsala siempre que el usuario hable de iva, retenciones de irpf, inversión del sujeto pasivo, registrar una factura en odoo, conciliar extractos, el cierre del trimestre o los modelos 303, 111 o 349, aunque no diga «skill» ni «fiscal-odoo». business-tools read glob "
+    },
+    {
+      "type": "skill",
+      "id": "fiscal-perfil",
+      "slug": "fiscal-perfil",
+      "name": "fiscal-perfil",
+      "description": "Crea o revisa el perfil fiscal y contable de una empresa en Odoo para el plugin Fiscalidad española para Odoo: identifica diarios, cuentas del PGC, impuestos y posiciones fiscales de la localización española por su nombre técnico, y guarda el resultado en un fichero local. Úsala al empezar con una empresa nueva, cuando falte el perfil o cuando el usuario diga «configura mi empresa», «perfil fiscal» o «/fiscal-odoo perfil».",
+      "category": "business-tools",
+      "allowedTools": [
+        "Read",
+        "Glob"
+      ],
+      "compatibleWith": [],
+      "version": "1.0.6",
+      "parentPlugin": {
+        "name": "fiscal-odoo",
+        "category": "business-tools"
+      },
+      "searchText": "fiscal-perfil crea o revisa el perfil fiscal y contable de una empresa en odoo para el plugin fiscalidad española para odoo: identifica diarios, cuentas del pgc, impuestos y posiciones fiscales de la localización española por su nombre técnico, y guarda el resultado en un fichero local. úsala al empezar con una empresa nueva, cuando falte el perfil o cuando el usuario diga «configura mi empresa», «perfil fiscal» o «/fiscal-odoo perfil». business-tools read glob "
     },
     {
       "type": "skill",
@@ -67585,7 +67750,7 @@
         "Bash(scripts/run-jrig-eval.sh:*)"
       ],
       "compatibleWith": [],
-      "version": "5.25.0",
+      "version": "5.26.0",
       "parentPlugin": {
         "name": "skill-creator",
         "category": "skill-enhancers"
@@ -71992,6 +72157,26 @@
     },
     {
       "type": "skill",
+      "id": "validate-agent",
+      "slug": "validate-agent",
+      "name": "validate-agent",
+      "description": "Validate a Claude Code subagent file against Anthropic's sub-agents specification and the Tons of Skills house rules for agents, and say which of the two each finding belongs to. Checks required and banned fields, value ranges, fields Claude Code ignores on plugin agents, and whether the body calls tools the allowlist does not grant. Use when reviewing a contributor's agent, auditing a plugin's agents folder, or checking an agent before merge. Trigger with \"/validate-agent\", \"validate this agent\", \"check this agent file\", \"audit agent frontmatter\".",
+      "category": "skill-enhancers",
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Bash(python3:*)"
+      ],
+      "compatibleWith": [],
+      "version": "1.10.0",
+      "parentPlugin": {
+        "name": "validate-plugin",
+        "category": "skill-enhancers"
+      },
+      "searchText": "validate-agent validate a claude code subagent file against anthropic's sub-agents specification and the tons of skills house rules for agents, and say which of the two each finding belongs to. checks required and banned fields, value ranges, fields claude code ignores on plugin agents, and whether the body calls tools the allowlist does not grant. use when reviewing a contributor's agent, auditing a plugin's agents folder, or checking an agent before merge. trigger with \"/validate-agent\", \"validate this agent\", \"check this agent file\", \"audit agent frontmatter\". skill-enhancers read glob bash(python3:*) "
+    },
+    {
+      "type": "skill",
       "id": "validate-consistency",
       "slug": "validate-consistency",
       "name": "validate-consistency",
@@ -72016,26 +72201,91 @@
     },
     {
       "type": "skill",
-      "id": "validate-plugin",
-      "slug": "validate-plugin",
-      "name": "validate-plugin",
-      "description": "Validate a Claude Code plugin directory against the official Anthropic spec and Intent Solutions enterprise standard. Runs structural validation (plugin.json fields, file references, permissions) and content validation (SKILL.md grading, command/agent frontmatter). Use when building a new plugin, preparing for marketplace submission, or auditing existing plugins. Trigger with \"validate this plugin\", \"check plugin structure\", \"grade my plugin\", \"/validate-plugin\".",
+      "id": "validate-hook",
+      "slug": "validate-hook",
+      "name": "validate-hook",
+      "description": "Validate Claude Code hook configuration, in a plugin's hooks file, a settings file or an inline manifest block, against Anthropic's hooks reference. Checks the top-level wrapper, the 35 documented event names, the handler type and its required fields, undocumented handler keys, conditional fields and matcher patterns. Use when reviewing a contributor's hooks, auditing a plugin's hooks before release, or finding out why a hook never fires. Trigger with \"/validate-hook\", \"validate this hook\", \"check hooks.json\", \"why does my hook not run\".",
       "category": "skill-enhancers",
       "allowedTools": [
         "Read",
-        "Bash(python3:*)",
-        "Bash(jq:*)",
-        "Bash(chmod:*)",
         "Glob",
-        "Grep"
+        "Bash(jq:*)",
+        "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "1.8.0",
+      "version": "1.10.0",
       "parentPlugin": {
         "name": "validate-plugin",
         "category": "skill-enhancers"
       },
-      "searchText": "validate-plugin validate a claude code plugin directory against the official anthropic spec and intent solutions enterprise standard. runs structural validation (plugin.json fields, file references, permissions) and content validation (skill.md grading, command/agent frontmatter). use when building a new plugin, preparing for marketplace submission, or auditing existing plugins. trigger with \"validate this plugin\", \"check plugin structure\", \"grade my plugin\", \"/validate-plugin\". skill-enhancers read bash(python3:*) bash(jq:*) bash(chmod:*) glob grep "
+      "searchText": "validate-hook validate claude code hook configuration, in a plugin's hooks file, a settings file or an inline manifest block, against anthropic's hooks reference. checks the top-level wrapper, the 35 documented event names, the handler type and its required fields, undocumented handler keys, conditional fields and matcher patterns. use when reviewing a contributor's hooks, auditing a plugin's hooks before release, or finding out why a hook never fires. trigger with \"/validate-hook\", \"validate this hook\", \"check hooks.json\", \"why does my hook not run\". skill-enhancers read glob bash(jq:*) bash(python3:*) "
+    },
+    {
+      "type": "skill",
+      "id": "validate-marketplace",
+      "slug": "validate-marketplace",
+      "name": "validate-marketplace",
+      "description": "Validate a Claude Code marketplace catalog, the .claude-plugin/marketplace.json file, against Anthropic's marketplace reference. Checks the required top-level fields, the marketplace and plugin names, every plugin source form, relative paths that must exist on disk, unknown keys and versions set in two places. Use when publishing a marketplace, reviewing a contributor's catalog, or finding out why a plugin will not install from a marketplace. Trigger with \"/validate-marketplace\", \"validate this marketplace.json\", \"audit this catalog\", \"check my marketplace\".",
+      "category": "skill-enhancers",
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Skill",
+        "Bash(jq:*)",
+        "Bash(claude:*)"
+      ],
+      "compatibleWith": [],
+      "version": "1.10.0",
+      "parentPlugin": {
+        "name": "validate-plugin",
+        "category": "skill-enhancers"
+      },
+      "searchText": "validate-marketplace validate a claude code marketplace catalog, the .claude-plugin/marketplace.json file, against anthropic's marketplace reference. checks the required top-level fields, the marketplace and plugin names, every plugin source form, relative paths that must exist on disk, unknown keys and versions set in two places. use when publishing a marketplace, reviewing a contributor's catalog, or finding out why a plugin will not install from a marketplace. trigger with \"/validate-marketplace\", \"validate this marketplace.json\", \"audit this catalog\", \"check my marketplace\". skill-enhancers read glob skill bash(jq:*) bash(claude:*) "
+    },
+    {
+      "type": "skill",
+      "id": "validate-mcp",
+      "slug": "validate-mcp",
+      "name": "validate-mcp",
+      "description": "Validate the MCP server configuration a Claude Code plugin or project declares, in a .mcp.json file or an inline mcpServers block, against Anthropic's MCP reference. Checks the transport type and its required fields, entries Claude Code would drop at load time, reserved server names, field types and credentials written in plain text. Use when reviewing a contributor's MCP configuration, auditing a plugin before release, or finding out why a server does not appear. Trigger with \"/validate-mcp\", \"validate this MCP config\", \"check .mcp.json\", \"why is my MCP server missing\".",
+      "category": "skill-enhancers",
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Bash(jq:*)",
+        "Bash(claude:*)"
+      ],
+      "compatibleWith": [],
+      "version": "1.10.0",
+      "parentPlugin": {
+        "name": "validate-plugin",
+        "category": "skill-enhancers"
+      },
+      "searchText": "validate-mcp validate the mcp server configuration a claude code plugin or project declares, in a .mcp.json file or an inline mcpservers block, against anthropic's mcp reference. checks the transport type and its required fields, entries claude code would drop at load time, reserved server names, field types and credentials written in plain text. use when reviewing a contributor's mcp configuration, auditing a plugin before release, or finding out why a server does not appear. trigger with \"/validate-mcp\", \"validate this mcp config\", \"check .mcp.json\", \"why is my mcp server missing\". skill-enhancers read glob bash(jq:*) bash(claude:*) "
+    },
+    {
+      "type": "skill",
+      "id": "validate-plugin",
+      "slug": "validate-plugin",
+      "name": "validate-plugin",
+      "description": "Validate a Claude Code plugin directory and report two separate results: whether it passes Anthropic's plugin specification, and whether it meets the Tons of Skills marketplace tier. Runs the official claude plugin validate command first, then the marketplace validator, and hands each component to its own validator skill. Use when auditing a plugin before submission, reviewing an outside contributor's plugin, or finding out why a plugin will not load. Trigger with \"/validate-plugin\", \"validate this plugin\", \"audit this plugin\", \"is this plugin ready to merge\".",
+      "category": "skill-enhancers",
+      "allowedTools": [
+        "Read",
+        "Glob",
+        "Skill",
+        "Bash(claude:*)",
+        "Bash(python3:*)",
+        "Bash(jq:*)",
+        "Bash(pnpm:*)"
+      ],
+      "compatibleWith": [],
+      "version": "1.10.0",
+      "parentPlugin": {
+        "name": "validate-plugin",
+        "category": "skill-enhancers"
+      },
+      "searchText": "validate-plugin validate a claude code plugin directory and report two separate results: whether it passes anthropic's plugin specification, and whether it meets the tons of skills marketplace tier. runs the official claude plugin validate command first, then the marketplace validator, and hands each component to its own validator skill. use when auditing a plugin before submission, reviewing an outside contributor's plugin, or finding out why a plugin will not load. trigger with \"/validate-plugin\", \"validate this plugin\", \"audit this plugin\", \"is this plugin ready to merge\". skill-enhancers read glob skill bash(claude:*) bash(python3:*) bash(jq:*) bash(pnpm:*) "
     },
     {
       "type": "skill",

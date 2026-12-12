@@ -5,10 +5,10 @@
     "generator": "marketplace/scripts/sync-catalog.mjs"
   },
   "stats": {
-    "totalPlugins": 429,
-    "totalSkills": 2721,
+    "totalPlugins": 430,
+    "totalSkills": 2731,
     "totalCommands": 82,
-    "pluginsWithSkills": 395,
+    "pluginsWithSkills": 396,
     "byCategory": {
       "productivity": 28,
       "security": 28,
@@ -23,7 +23,7 @@
       "crypto": 27,
       "skill-enhancers": 10,
       "database": 26,
-      "business-tools": 4,
+      "business-tools": 5,
       "community": 20,
       "examples": 5,
       "saas-packs": 96,
@@ -7127,7 +7127,7 @@
       "name": "skill-creator",
       "displayName": "skill creator",
       "description": "Create and validate production-grade agent skills with 100-point marketplace grading. Supports creation workflows, eval-driven development, and auto-fix for spec compliance.",
-      "version": "5.25.0",
+      "version": "5.26.0",
       "category": "skill-enhancers",
       "keywords": [
         "skill-creation",
@@ -10270,17 +10270,21 @@
       "slug": "validate-plugin",
       "name": "validate-plugin",
       "displayName": "validate plugin",
-      "description": "Validate Claude Code plugin structure against official Anthropic spec and Intent Solutions enterprise standard with 100-point grading.",
-      "version": "1.8.0",
+      "description": "Audit a Claude Code plugin and each of its parts (agents, hooks, MCP servers, marketplace catalog) and report two separate results: valid by Anthropic's spec, and meets the Tons of Skills marketplace tier.",
+      "version": "1.10.0",
       "category": "skill-enhancers",
       "keywords": [
         "validation",
         "plugin-development",
         "quality-assurance",
-        "linting"
+        "linting",
+        "hooks",
+        "mcp",
+        "agents",
+        "marketplace"
       ],
       "hasSkills": true,
-      "skillCount": 1,
+      "skillCount": 5,
       "commandCount": 0,
       "installCommand": "/plugin install validate-plugin@claude-code-plugins-plus",
       "sourcePath": "./plugins/skill-enhancers/validate-plugin",
@@ -11630,6 +11634,39 @@
       "isFeatured": false,
       "author": {
         "name": "chsistrying"
+      },
+      "type": "instruction-plugin"
+    },
+    {
+      "slug": "fiscal-odoo",
+      "name": "fiscal-odoo",
+      "displayName": "fiscal odoo",
+      "description": "Spanish accounting and tax in Odoo - invoices with the right VAT and withholding, bank reconciliation and models 303, 111 and 349, always as drafts",
+      "version": "1.0.6",
+      "category": "business-tools",
+      "keywords": [
+        "odoo",
+        "contabilidad",
+        "fiscalidad",
+        "iva",
+        "irpf",
+        "modelo-303",
+        "modelo-111",
+        "modelo-349",
+        "conciliacion-bancaria",
+        "pgc",
+        "espana",
+        "mcp"
+      ],
+      "hasSkills": true,
+      "skillCount": 6,
+      "commandCount": 0,
+      "installCommand": "/plugin install fiscal-odoo@claude-code-plugins-plus",
+      "sourcePath": "./plugins/business-tools/fiscal-odoo",
+      "isFeatured": false,
+      "author": {
+        "name": "Bitclick",
+        "url": "https://github.com/bitclick-solution"
       },
       "type": "instruction-plugin"
     }
