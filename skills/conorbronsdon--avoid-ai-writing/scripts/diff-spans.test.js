@@ -211,8 +211,10 @@ const CASES = {
       [true, true, ['html-block']],
       [true, true, ['html-block']],
     ]);
-    // Must-fail control: the same re-indent in a plain paragraph is an edit.
-    const bare = hunksOf(impl('Intro paragraph.\n  one\n  two\n\nOutro text.\n', 'Intro paragraph.\n    one\n    two\n\nOutro text.\n'));
+    // Must-fail control: re-indenting plain paragraphs is an unprotected edit.
+    // Re-indenting only a paragraph's continuation lines renders the same, so
+    // it makes no hunk (#522).
+    const bare = hunksOf(impl('Intro paragraph.\n\n  one\n\n  two\n\nOutro text.\n', 'Intro paragraph.\n\n   one\n\n   two\n\nOutro text.\n'));
     assert.deepStrictEqual(bare.map((h) => [h.whitespace, h.protected, h.regions]), [
       [true, false, []],
       [true, false, []],
@@ -528,11 +530,185 @@ const CASES = {
     }
   },
 
+  'a paragraph line indented 4 or more columns continues the paragraph'(impl) {
+    // Indented code cannot interrupt a paragraph, so CommonMark folds these
+    // lines into the paragraph above and a rewrap renders the same (#522).
+    for (const [source, final] of [
+      ['[ref]: guide.md\nSome prose\n    wraps', '[ref]: guide.md\nSome prose wraps'],
+      ['[ref]:\n  guide.md\nSome prose\n    wraps', '[ref]:\n  guide.md\nSome prose wraps'],
+      ['A paragraph that\n        wraps here.\n', 'A paragraph that wraps here.\n'],
+      ['A paragraph that\n\twraps here.\n', 'A paragraph that wraps here.\n'],
+      ['A paragraph that\n        wraps here\n        and here.\n', 'A paragraph that wraps here and here.\n'],
+      ['- Item\n\n  A paragraph that\n          wraps here.\n', '- Item\n\n  A paragraph that wraps here.\n'],
+      ['Intro paragraph.\n  one\n  two\n', 'Intro paragraph.\n    one\n    two\n'],
+    ]) {
+      assert.strictEqual(impl(source, final).hunkCount, 0, JSON.stringify(source));
+      assert.strictEqual(impl(crlf(source), final).hunkCount, 0, JSON.stringify(source));
+    }
+    // Must-fail controls, still compared exactly: indented code after a blank
+    // line (top level, inside a list item, and after a code line shaped like a
+    // list item), a line indented 4 or more columns past a list item's text
+    // (#573), and a line after a link reference definition, where the join
+    // breaks the definition, including one whose destination or title sits on
+    // its own line (the validator passes those two, so the hunk is the signal).
+    const brokenDefinition = ['See [Docs][ref].\n\n[ref]: guide.md\n    Notes\n', 'See [Docs][ref].\n\n[ref]: guide.md Notes\n'];
+    assert.strictEqual(validate(...brokenDefinition, { skipResidual: true }).preservation.ok, false);
+    const splitDestination = ['See [Docs][ref].\n\n[ref]:\n  guide.md\n        Notes\n', 'See [Docs][ref].\n\n[ref]:\n  guide.md Notes\n'];
+    const splitTitle = ['See [Docs][ref].\n\n[ref]: guide.md\n  "Title"\n        x\n', 'See [Docs][ref].\n\n[ref]: guide.md\n  "Title" x\n'];
+    for (const [source, final] of [
+      ['Intro.\n\n    code one\n    code two\n', 'Intro.\n\n    code one code two\n'],
+      ['A paragraph that\n\n        wraps here.\n', 'A paragraph that wraps here.\n'],
+      ['- Item\n\n      code one\n      code two\n', '- Item\n\n      code one code two\n'],
+      ['- One\n      two\n', '- One two\n'],
+      ['- One\n      two\n      three\n', '- One\n      two three\n'],
+      ['Intro.\n\n    - alpha\n    beta\n    gamma\n', 'Intro.\n\n    - alpha\n    beta gamma\n'],
+      brokenDefinition,
+      splitDestination,
+      splitTitle,
+      ['- [ref]:\n  guide.md\n    Notes', '- [ref]:\n  guide.md Notes'],
+      ['[two\nlines]: guide.md\n    Notes', '[two\nlines]: guide.md Notes'],
+      ['<!--\n- text -->\n    code\n    more', '<!--\n- text -->\n    code more'],
+      ['``alpha `x` \n    beta``', '``alpha `x` beta``'],
+      ['[ref]:\n  guide.md\n  "Two\n  lines"\n    x\n', '[ref]:\n  guide.md\n  "Two\n  lines" x\n'],
+    ]) {
+      assert.strictEqual(impl(source, final).hunkCount, 1, JSON.stringify(source));
+    }
+  },
+
   'Japanese compares by character and sentences end at 。'(impl) {
     const ja = impl('今日は晴れです。明日は雨です。\n', '今日は曇りです。明日は雪です。\n');
     assert.deepStrictEqual(ja.sentences.map((s) => [s.sentence, s.hunks.length]), [[1, 1], [2, 1]]);
     assert.deepStrictEqual(pairs(ja), [['晴れ', '曇り'], ['雨', '雪']]);
     assert.deepStrictEqual(ja.sentences.map((s) => s.final), ['今日は曇りです。', '明日は雪です。']);
+  },
+
+  'Thai, Lao, Khmer and Myanmar compare by character, not as one run'(impl) {
+    // These scripts are written without spaces between words, so a run used
+    // to compare as one word and a one-word edit returned the whole run (#522).
+    assert.deepStrictEqual(pairs(impl('วันนี้อากาศดีมาก\n', 'วันนี้อากาศร้อนมาก\n')), [['ดี', 'ร้อน']]);
+    assert.deepStrictEqual(pairs(impl('วันนี้อากาศดีมาก\n', 'วันนี้อากาศดีมากนะ\n')), [['', 'นะ']]);
+    assert.deepStrictEqual(pairs(impl('ຂ້ອຍກິນເຂົ້າ\n', 'ຂ້ອຍກິນໝີ່\n')), [['ເຂົ້າ', 'ໝີ່']]);
+    assert.deepStrictEqual(pairs(impl('ខ្ញុំញ៉ាំបាយ\n', 'ខ្ញុំញ៉ាំនំ\n')), [['បាយ', 'នំ']]);
+    assert.deepStrictEqual(pairs(impl('ကျွန်တော်ထမင်းစားတယ်\n', 'ကျွန်တော်ခေါက်ဆွဲစားတယ်\n')), [['ထမင်း', 'ခေါက်ဆွဲ']]);
+    // Must-fail control: Latin words still compare whole, so the split
+    // applies to these scripts only.
+    assert.deepStrictEqual(pairs(impl('The colour is fine.\n', 'The color is fine.\n')), [['colour', 'color']]);
+  },
+
+  'a combining mark or subscript consonant stays with its base'(impl) {
+    // Dropping a Thai tone mark, swapping a Myanmar medial or a Khmer
+    // subscript consonant: the hunk is the whole character, never a bare mark.
+    assert.deepStrictEqual(pairs(impl('ข้าวสวย\n', 'ขาวสวย\n')), [['ข้', 'ข']]);
+    assert.deepStrictEqual(pairs(impl('ကျ\n', 'ကြ\n')), [['ကျ', 'ကြ']]);
+    assert.deepStrictEqual(pairs(impl('ស្រី\n', 'ស្តី\n')), [['ស្រី', 'ស្តី']]);
+    // Must-fail control: a mark-only change is still an edit.
+    assert.strictEqual(impl('ข้าวสวย\n', 'ขาวสวย\n').hunkCount, 1);
+  },
+
+  'Khmer and Myanmar sentences end at their full stops'(impl) {
+    const km = impl('ខ្ញុំញ៉ាំបាយ។ គាត់ញ៉ាំនំ។\n', 'ខ្ញុំញ៉ាំនំ។ គាត់ញ៉ាំនំ។\n');
+    assert.deepStrictEqual(km.sentences.map((s) => [s.sentence, s.source]), [[1, 'ខ្ញុំញ៉ាំបាយ។']]);
+    const my = impl('ကျွန်တော်ထမင်းစားတယ်။ သူလည်းစားတယ်။\n', 'ကျွန်တော်ထမင်းစားတယ်။ သူလည်းသောက်တယ်။\n');
+    assert.deepStrictEqual(my.sentences.map((s) => [s.sentence, s.source]), [[2, 'သူလည်းစားတယ်။']]);
+  },
+
+  'Thai and Lao sara am stays with its consonant'(impl) {
+    // U+0E33 and U+0EB3 are letters (Lo), not marks, but they are written
+    // after a consonant like a vowel sign: the hunk is the whole character.
+    assert.deepStrictEqual(pairs(impl('ทำงาน\n', 'ทางาน\n')), [['ทำ', 'ทา']]);
+    assert.deepStrictEqual(pairs(impl('ຄຳເວົ້າ\n', 'ຄາເວົ້າ\n')), [['ຄຳ', 'ຄາ']]);
+    // Must-fail control: other Thai letters still compare one at a time, so
+    // the attachment is limited to sara am.
+    assert.deepStrictEqual(pairs(impl('ทำงาน\n', 'ทำงาม\n')), [['น', 'ม']]);
+  },
+
+  'a zero-width joiner inside a character stays with it'(impl) {
+    assert.deepStrictEqual(pairs(impl('ក\u200dា\n', 'ក\u200dី\n')), [['ក\u200dា', 'ក\u200dី']]);
+    assert.deepStrictEqual(pairs(impl('ក\u200cា\n', 'ក\u200cី\n')), [['ក\u200cា', 'ក\u200cី']]);
+    // Must-fail control: the joiner attaches a following mark, not a
+    // following consonant.
+    assert.deepStrictEqual(pairs(impl('ក\u200dខ\n', 'ក\u200dគ\n')), [['ខ', 'គ']]);
+  },
+
+  'sentences end at other scripts\' full stops'(impl) {
+    // [mark, first sentence, second sentence, edited second sentence]
+    const stops = [
+      ['। Devanagari danda', 'यह पहला वाक्य है।', 'यह दूसरा है।', 'यह तीसरा है।'],
+      ['॥ double danda', 'पहली पंक्ति यहाँ है॥', 'दूसरी पंक्ति यहाँ है॥', 'दूसरी पंक्ति वहाँ है॥'],
+      ['। Bengali danda', 'আমি ভাত খাই।', 'সে রুটি খায়।', 'সে মাছ খায়।'],
+      ['؟ Arabic question mark', 'هل أنت بخير؟', 'أنا بخير.', 'أنا متعب.'],
+      ['۔ Urdu full stop', 'یہ پہلا جملہ ہے۔', 'یہ دوسرا ہے۔', 'یہ تیسرا ہے۔'],
+      ['։ Armenian full stop', 'Սա առաջին նախադասությունն է։', 'Սա երկրորդն է։', 'Սա վերջինն է։'],
+      ['። Ethiopic full stop', 'ይህ የመጀመሪያው ነው።', 'ይህ ሁለተኛው ነው።', 'ይህ ሦስተኛው ነው።'],
+      ['፧ Ethiopic question mark', 'ደህና ነህ፧', 'እኔ ደህና ነኝ።', 'እኔ ደክሞኛል።'],
+    ];
+    for (const [label, first, second, edited] of stops) {
+      const result = impl(`${first} ${second}\n`, `${first} ${edited}\n`);
+      assert.deepStrictEqual(result.sentences.map((s) => [s.sentence, s.source]), [[2, second]], label);
+    }
+    // Must-fail control: a comma or abbreviation sign in these scripts does
+    // not end a sentence, so the edit groups with the whole line. The Tibetan
+    // shad marks a clause, not a sentence, so it is in this list too.
+    const commas = [
+      ['، Arabic comma', 'هل أنت بخير، أنا بخير.', 'هل أنت بخير، أنا متعب.'],
+      ['՝ Armenian comma', 'Սա առաջինն է՝ սա երկրորդն է։', 'Սա առաջինն է՝ սա վերջինն է։'],
+      ['፣ Ethiopic comma', 'ይህ የመጀመሪያው ነው፣ ይህ ሁለተኛው ነው።', 'ይህ የመጀመሪያው ነው፣ ይህ ሦስተኛው ነው።'],
+      ['॰ Devanagari abbreviation sign', 'डॉ॰ शर्मा यहाँ हैं।', 'डॉ॰ वर्मा यहाँ हैं।'],
+      ['། Tibetan shad mid-sentence', 'ཁྱེད་རང་སྐུ་གཟུགས་བདེ་པོ་ཡིན་པས། ང་དགའ་པོ་བྱུང་།', 'ཁྱེད་རང་སྐུ་གཟུགས་བདེ་པོ་ཡིན་པས། ང་སྐྱིད་པོ་བྱུང་།'],
+    ];
+    for (const [label, source, final] of commas) {
+      assert.deepStrictEqual(impl(`${source}\n`, `${final}\n`).sentences.map((s) => [s.sentence, s.source]), [[1, source]], label);
+    }
+  },
+
+  'character gaps distinguish spaces from adjacency and preserve soft wraps'(impl) {
+    for (const [a, b] of [['กข', 'ก ข'], ['-ไทย', '- ไทย'], ['中文', '中 文'], ['ກຂ', 'ກ ຂ']]) {
+      assert.deepStrictEqual(pairs(impl(a, b)), [['', ' ']]);
+      assert.deepStrictEqual(pairs(impl(b, a)), [[' ', '']]);
+    }
+    assert.strictEqual(impl('ก ข', 'ก\nข').hunkCount, 0);
+    assert.strictEqual(impl('    กข', '    ก ข').protectedHunkCount, 1);
+  },
+
+  'switching scripts leaves neighboring inline code alone'(impl) {
+    for (const [a, b] of [['good', 'ดี'], ['ดี', 'good']]) {
+      const result = impl('`ok` ' + a + ' `ok`', '`ok` ' + b + ' `ok`');
+      assert.deepStrictEqual(pairs(result), [[a, b]]);
+      assert.strictEqual(result.protectedHunkCount, 0);
+    }
+  },
+
+  'adjacent sentence stops and closing quotes stay with their sentence'(impl) {
+    for (const [first, second, edited] of [
+      ['«حقا؟» ', 'ثم', 'نعم'],
+      ['حقا؟! ', 'ثم', 'نعم'],
+      ['حقا!؟ ', 'ثم', 'نعم'],
+      ['هل أنت بخير؟', 'أنا متعب.', 'أنا سعيد.'],
+      ['यह पहला है।', 'दूसरा है।', 'तीसरा है।'],
+      ['“ខ្ញុំ។”', 'គាត់។', 'ថ្មី។'],
+      ['“သူ။”', 'သူလည်းစားတယ်။', 'သူလည်းသွားတယ်။'],
+      ['እሺ፧፧', 'አዎ።', 'አይ።'],
+    ]) {
+      const result = impl(first + second, first + edited);
+      assert.deepStrictEqual(result.sentences.map(s => [s.sentence, s.source]), [[2, second]]);
+    }
+  },
+
+  'stacking signs do not absorb letters from other scripts'(impl) {
+    assert.deepStrictEqual(pairs(impl('ก្ក', 'ก្ខ')), [['ក', 'ខ']]);
+    assert.deepStrictEqual(pairs(impl('ก္က', 'ก္ခ')), [['က', 'ခ']]);
+    assert.deepStrictEqual(pairs(impl('ក្A', 'ក្B')), [['A', 'B']]);
+    assert.deepStrictEqual(pairs(impl('က္日', 'က္月')), [['日', '月']]);
+  },
+
+  'a long Thai replacement retains protected edits at run granularity'(impl) {
+    const code = c => '    ' + c.repeat(3600) + 'ค' + c.repeat(3600);
+    const result = impl('ก.ข\n\n' + code('ก'), 'ก.ค\n\n' + code('ข'));
+    assert.strictEqual(result.sentences[0].sentence, 2);
+    assert.strictEqual(result.sentences[0].source, 'ข');
+    assert.strictEqual(result.status, 'ok');
+    assert.strictEqual(result.protectedHunkCount, 1);
+    assert.strictEqual(impl(code('ก'), code('ข'), { maxWork: 10 }).status, 'too-large');
   },
 
   'the work limit falls back to model-only'(impl) {

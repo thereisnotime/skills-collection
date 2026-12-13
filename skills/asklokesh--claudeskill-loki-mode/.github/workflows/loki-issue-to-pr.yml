@@ -8,7 +8,7 @@
 #   jobs:
 #     loki:
 #       permissions: { contents: write, pull-requests: write, issues: write, statuses: write }
-#       uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.244.0
+#       uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.245.0
 #       secrets: { ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}" }
 #
 # Rule of Two: issue text is untrusted, so the job that runs the agent never holds a write token.
@@ -46,7 +46,7 @@ on:
         description: 'loki-mode npm version to install: an exact x.y.z release (never latest). Keep it equal to the tag this workflow is called at.'
         type: string
         required: false
-        default: '11.244.0'
+        default: '11.245.0'
     secrets:
       ANTHROPIC_API_KEY:
         description: 'Model key. When it is missing the run stops before any model call and the issue gets a comment saying so.'
@@ -197,7 +197,7 @@ jobs:
               "checks_passed": sum(1 for c in checks if c.get("result") == "pass"),
               "checks_total": len(checks),
               "not_proven": len(r.get("not_proven") or []),
-              "cost_usd": cost.get("usd") if cost.get("source") != "cli-invoker-unmetered" else None,
+              "cost_usd": None if cost.get("source") == "cli-invoker-unmetered" else cost.get("usd") if cost.get("usd") is not None else (cost.get("partial_usd") or None),
               "cost_partial": cost.get("measured_sessions") != cost.get("total_sessions"),
           }
           if e:

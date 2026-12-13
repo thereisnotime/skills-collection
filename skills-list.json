@@ -11810,11 +11810,11 @@
   "Imbad0202--academic-research-skills": [
     {
       "name": "academic-paper",
-      "description": "\"12-agent academic paper writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation f",
+      "description": "\"12-agent academic writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation formats",
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
-      "lines": 691,
-      "words": 9541,
+      "lines": 692,
+      "words": 9786,
       "code_blocks": 4,
       "languages": []
     },
@@ -11823,8 +11823,8 @@
       "description": "\"Orchestrator for the full academic research pipeline: research -> write -> integrity check -> review -> revise -> re-review -> re-revise -> final integrity check -> finalize. Coordinates deep-researc",
       "path": "Imbad0202--academic-research-skills/academic-pipeline/SKILL.md",
       "remote_path": "academic-pipeline/SKILL.md",
-      "lines": 778,
-      "words": 8132,
+      "lines": 779,
+      "words": 8322,
       "code_blocks": 11,
       "languages": []
     },
@@ -12047,8 +12047,8 @@
       "description": "\"Multi-perspective academic paper review with dynamic reviewer personas. Runs a 5-seat, role-separated review panel (Journal-Fit Reviewer + 3 peer-review roles + Devil's Advocate) with field-specific ",
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/SKILL.md",
       "remote_path": "academic-paper-reviewer/SKILL.md",
-      "lines": 574,
-      "words": 8125,
+      "lines": 575,
+      "words": 8315,
       "code_blocks": 4,
       "languages": []
     },
@@ -12057,8 +12057,8 @@
       "description": "\"Protocol-driven study screening for systematic, scoping and rapid reviews. Turns a proposal or PROSPERO protocol into confirmed eligibility rules, then screens titles/abstracts and full texts with tw",
       "path": "Imbad0202--academic-research-skills/sr-screener/SKILL.md",
       "remote_path": "sr-screener/SKILL.md",
-      "lines": 517,
-      "words": 4823,
+      "lines": 518,
+      "words": 5013,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -12070,8 +12070,8 @@
       "description": "\"Universal deep research agent team. 13-agent pipeline for rigorous academic research on any topic. 8 modes: full research, quick brief, paper review, lit-review, fact-check, three-way literature scan",
       "path": "Imbad0202--academic-research-skills/deep-research/SKILL.md",
       "remote_path": "deep-research/SKILL.md",
-      "lines": 730,
-      "words": 6799,
+      "lines": 731,
+      "words": 6989,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -16090,7 +16090,7 @@
       "path": "NeoLabHQ--context-engineering-kit/agents/business-analyst.md",
       "remote_path": "agents/business-analyst.md",
       "lines": 3218,
-      "words": 25294,
+      "words": 25202,
       "code_blocks": 57,
       "languages": [
         "bash",
@@ -16170,7 +16170,7 @@
       "path": "NeoLabHQ--context-engineering-kit/agents/code-reviewer.md",
       "remote_path": "agents/code-reviewer.md",
       "lines": 1950,
-      "words": 16948,
+      "words": 16979,
       "code_blocks": 34,
       "languages": [
         "markdown",
@@ -16184,9 +16184,9 @@
       "description": "Use this agent when researching unknown technologies, libraries, frameworks, and dependencies to gather relevant resources and documentation for implementation tasks. Creates reusable skills that all ",
       "path": "NeoLabHQ--context-engineering-kit/agents/researcher.md",
       "remote_path": "agents/researcher.md",
-      "lines": 773,
-      "words": 3482,
-      "code_blocks": 24,
+      "lines": 751,
+      "words": 3445,
+      "code_blocks": 23,
       "languages": [
         "bash",
         "markdown"
@@ -16197,8 +16197,8 @@
       "description": "Use this agent when generating evaluation rubrics, checklists, criteria, metrics, and weights for a user prompt BEFORE implementation begins. Produces structured YAML evaluation specifications that th",
       "path": "NeoLabHQ--context-engineering-kit/agents/meta-judge.md",
       "remote_path": "agents/meta-judge.md",
-      "lines": 852,
-      "words": 6051,
+      "lines": 851,
+      "words": 6080,
       "code_blocks": 15,
       "languages": [
         "js",
@@ -16248,7 +16248,7 @@
       "path": "NeoLabHQ--context-engineering-kit/agents/judge.md",
       "remote_path": "agents/judge.md",
       "lines": 1130,
-      "words": 8410,
+      "words": 8438,
       "code_blocks": 18,
       "languages": [
         "markdown",
@@ -16276,9 +16276,9 @@
       "description": "Use this agent when analyzing existing codebase features, tracing execution paths, mapping architecture, identifying files affected by proposed changes, or understanding integration points for new dev",
       "path": "NeoLabHQ--context-engineering-kit/agents/code-explorer.md",
       "remote_path": "agents/code-explorer.md",
-      "lines": 1004,
-      "words": 5231,
-      "code_blocks": 21,
+      "lines": 837,
+      "words": 4914,
+      "code_blocks": 12,
       "languages": [
         "markdown"
       ]
@@ -16288,8 +16288,8 @@
       "description": "Use this agent when breaking down architecture into implementation steps with success criteria, dependencies, and risk assessment, and reorganizing those steps for maximum parallel execution. Transfor",
       "path": "NeoLabHQ--context-engineering-kit/agents/tech-lead.md",
       "remote_path": "agents/tech-lead.md",
-      "lines": 1685,
-      "words": 13731,
+      "lines": 1686,
+      "words": 13763,
       "code_blocks": 26,
       "languages": [
         "bash",
@@ -16321,8 +16321,8 @@
       "description": "Use this agent when synthesizing research findings, codebase analysis, and business requirements into architectural solutions for task specifications.",
       "path": "NeoLabHQ--context-engineering-kit/agents/software-architect.md",
       "remote_path": "agents/software-architect.md",
-      "lines": 829,
-      "words": 4742,
+      "lines": 830,
+      "words": 4781,
       "code_blocks": 21,
       "languages": [
         "markdown",
@@ -16354,8 +16354,8 @@
       "description": "Use this agent when generating evaluation rubrics, checklists, criteria, metrics, and weights for a user prompt BEFORE implementation begins. Produces structured YAML evaluation specifications that th",
       "path": "NeoLabHQ--context-engineering-kit/plugins/sadd/agents/meta-judge.md",
       "remote_path": "plugins/sadd/agents/meta-judge.md",
-      "lines": 853,
-      "words": 6053,
+      "lines": 852,
+      "words": 6082,
       "code_blocks": 15,
       "languages": [
         "js",
@@ -16369,7 +16369,7 @@
       "path": "NeoLabHQ--context-engineering-kit/plugins/sadd/agents/judge.md",
       "remote_path": "plugins/sadd/agents/judge.md",
       "lines": 1131,
-      "words": 8412,
+      "words": 8440,
       "code_blocks": 18,
       "languages": [
         "markdown",
@@ -16782,7 +16782,7 @@
     },
     {
       "name": "kaizen",
-      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provide tehniquest to avoid over-engineering and ap",
+      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provides techniques to avoid over-engineering and a",
       "path": "NeoLabHQ--context-engineering-kit/plugins/kaizen/skills/kaizen/SKILL.md",
       "remote_path": "plugins/kaizen/skills/kaizen/SKILL.md",
       "lines": 734,
@@ -16921,7 +16921,7 @@
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/business-analyst.md",
       "remote_path": "plugins/sdd/agents/business-analyst.md",
       "lines": 3219,
-      "words": 25296,
+      "words": 25204,
       "code_blocks": 57,
       "languages": [
         "bash",
@@ -16954,7 +16954,7 @@
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/code-reviewer.md",
       "remote_path": "plugins/sdd/agents/code-reviewer.md",
       "lines": 1951,
-      "words": 16950,
+      "words": 16981,
       "code_blocks": 34,
       "languages": [
         "markdown",
@@ -16968,9 +16968,9 @@
       "description": "Use this agent when researching unknown technologies, libraries, frameworks, and dependencies to gather relevant resources and documentation for implementation tasks. Creates reusable skills that all ",
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/researcher.md",
       "remote_path": "plugins/sdd/agents/researcher.md",
-      "lines": 774,
-      "words": 3484,
-      "code_blocks": 24,
+      "lines": 752,
+      "words": 3447,
+      "code_blocks": 23,
       "languages": [
         "bash",
         "markdown"
@@ -16995,9 +16995,9 @@
       "description": "Use this agent when analyzing existing codebase features, tracing execution paths, mapping architecture, identifying files affected by proposed changes, or understanding integration points for new dev",
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/code-explorer.md",
       "remote_path": "plugins/sdd/agents/code-explorer.md",
-      "lines": 1005,
-      "words": 5233,
-      "code_blocks": 21,
+      "lines": 838,
+      "words": 4916,
+      "code_blocks": 12,
       "languages": [
         "markdown"
       ]
@@ -17007,8 +17007,8 @@
       "description": "Use this agent when breaking down architecture into implementation steps with success criteria, dependencies, and risk assessment, and reorganizing those steps for maximum parallel execution. Transfor",
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/tech-lead.md",
       "remote_path": "plugins/sdd/agents/tech-lead.md",
-      "lines": 1686,
-      "words": 13733,
+      "lines": 1687,
+      "words": 13765,
       "code_blocks": 26,
       "languages": [
         "bash",
@@ -17020,8 +17020,8 @@
       "description": "Use this agent when synthesizing research findings, codebase analysis, and business requirements into architectural solutions for task specifications.",
       "path": "NeoLabHQ--context-engineering-kit/plugins/sdd/agents/software-architect.md",
       "remote_path": "plugins/sdd/agents/software-architect.md",
-      "lines": 830,
-      "words": 4744,
+      "lines": 831,
+      "words": 4783,
       "code_blocks": 21,
       "languages": [
         "markdown",
@@ -17918,7 +17918,7 @@
     },
     {
       "name": "kaizen",
-      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provide tehniquest to avoid over-engineering and ap",
+      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provides techniques to avoid over-engineering and a",
       "path": "NeoLabHQ--context-engineering-kit/skills/kaizen/SKILL.md",
       "remote_path": "skills/kaizen/SKILL.md",
       "lines": 734,
@@ -18356,7 +18356,7 @@
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/business-analyst.md",
       "remote_path": "antigravity/agents/business-analyst.md",
       "lines": 3222,
-      "words": 25301,
+      "words": 25209,
       "code_blocks": 57,
       "languages": [
         "bash",
@@ -18436,7 +18436,7 @@
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/code-reviewer.md",
       "remote_path": "antigravity/agents/code-reviewer.md",
       "lines": 1954,
-      "words": 16955,
+      "words": 16986,
       "code_blocks": 34,
       "languages": [
         "markdown",
@@ -18450,9 +18450,9 @@
       "description": "Use this agent when researching unknown technologies, libraries, frameworks, and dependencies to gather relevant resources and documentation for implementation tasks. Creates reusable skills that all ",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/researcher.md",
       "remote_path": "antigravity/agents/researcher.md",
-      "lines": 777,
-      "words": 3489,
-      "code_blocks": 24,
+      "lines": 755,
+      "words": 3452,
+      "code_blocks": 23,
       "languages": [
         "bash",
         "markdown"
@@ -18463,8 +18463,8 @@
       "description": "Use this agent when generating evaluation rubrics, checklists, criteria, metrics, and weights for a user prompt BEFORE implementation begins. Produces structured YAML evaluation specifications that th",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/meta-judge.md",
       "remote_path": "antigravity/agents/meta-judge.md",
-      "lines": 856,
-      "words": 6058,
+      "lines": 855,
+      "words": 6087,
       "code_blocks": 15,
       "languages": [
         "js",
@@ -18514,7 +18514,7 @@
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/judge.md",
       "remote_path": "antigravity/agents/judge.md",
       "lines": 1134,
-      "words": 8417,
+      "words": 8445,
       "code_blocks": 18,
       "languages": [
         "markdown",
@@ -18542,9 +18542,9 @@
       "description": "Use this agent when analyzing existing codebase features, tracing execution paths, mapping architecture, identifying files affected by proposed changes, or understanding integration points for new dev",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/code-explorer.md",
       "remote_path": "antigravity/agents/code-explorer.md",
-      "lines": 1008,
-      "words": 5238,
-      "code_blocks": 21,
+      "lines": 841,
+      "words": 4921,
+      "code_blocks": 12,
       "languages": [
         "markdown"
       ]
@@ -18554,8 +18554,8 @@
       "description": "Use this agent when breaking down architecture into implementation steps with success criteria, dependencies, and risk assessment, and reorganizing those steps for maximum parallel execution. Transfor",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/tech-lead.md",
       "remote_path": "antigravity/agents/tech-lead.md",
-      "lines": 1689,
-      "words": 13738,
+      "lines": 1690,
+      "words": 13770,
       "code_blocks": 26,
       "languages": [
         "bash",
@@ -18587,8 +18587,8 @@
       "description": "Use this agent when synthesizing research findings, codebase analysis, and business requirements into architectural solutions for task specifications.",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/agents/software-architect.md",
       "remote_path": "antigravity/agents/software-architect.md",
-      "lines": 833,
-      "words": 4749,
+      "lines": 834,
+      "words": 4788,
       "code_blocks": 21,
       "languages": [
         "markdown",
@@ -19051,7 +19051,7 @@
     },
     {
       "name": "kaizen",
-      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provide tehniquest to avoid over-engineering and ap",
+      "description": "Use when Code implementation and refactoring, architecturing or designing systems, process and workflow improvements, error handling and validation. Provides techniques to avoid over-engineering and a",
       "path": "NeoLabHQ--context-engineering-kit/antigravity/skills/kaizen/SKILL.md",
       "remote_path": "antigravity/skills/kaizen/SKILL.md",
       "lines": 734,
@@ -22590,13 +22590,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1376,
-      "words": 30328,
+      "lines": 1398,
+      "words": 31511,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22604,13 +22604,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 333,
-      "words": 5456,
+      "lines": 347,
+      "words": 5985,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22618,11 +22618,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1373,
-      "words": 30065,
+      "lines": 1395,
+      "words": 31202,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22630,13 +22630,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
-      "lines": 333,
-      "words": 5456,
+      "lines": 347,
+      "words": 5985,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22644,13 +22644,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
-      "lines": 333,
-      "words": 5456,
+      "lines": 347,
+      "words": 5985,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22662,7 +22662,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22670,13 +22670,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "skills/avoid-ai-writing/SKILL.md",
-      "lines": 326,
-      "words": 5440,
+      "lines": 340,
+      "words": 5969,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22688,7 +22688,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22702,7 +22702,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22717,7 +22717,7 @@
         "bash",
         "js"
       ],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22729,7 +22729,7 @@
       "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     },
     {
@@ -22741,7 +22741,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.41.0",
+      "version": "3.42.0",
       "license": "MIT"
     }
   ],
@@ -33762,7 +33762,7 @@
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 115,
-      "words": 1358,
+      "words": 1369,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -58215,7 +58215,7 @@
         "markdown",
         "yaml"
       ],
-      "version": "3.30.0",
+      "version": "3.31.0",
       "license": "MIT"
     },
     {
@@ -86784,8 +86784,8 @@
       "description": "'Manage Sentry rate limits, quotas, and event volume optimization.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-rate-limits/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-rate-limits/SKILL.md",
-      "lines": 476,
-      "words": 2053,
+      "lines": 499,
+      "words": 2313,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -86800,8 +86800,8 @@
       "description": "'Build reliable Sentry integrations with graceful degradation, circuit",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-reliability-patterns/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-reliability-patterns/SKILL.md",
-      "lines": 131,
-      "words": 862,
+      "lines": 136,
+      "words": 899,
       "code_blocks": 0,
       "languages": [],
       "version": "1.51.0",
@@ -86827,8 +86827,8 @@
       "description": "'Identify and fix common Sentry SDK pitfalls that cause silent data loss,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-known-pitfalls/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-known-pitfalls/SKILL.md",
-      "lines": 340,
-      "words": 1578,
+      "lines": 351,
+      "words": 1692,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -86889,8 +86889,8 @@
       "description": "'Execute incident response procedures using Sentry error monitoring.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-incident-runbook/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-incident-runbook/SKILL.md",
-      "lines": 305,
-      "words": 1943,
+      "lines": 326,
+      "words": 2162,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -86996,8 +86996,8 @@
       "description": "'Production deployment checklist for Sentry integration.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-prod-checklist/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-prod-checklist/SKILL.md",
-      "lines": 496,
-      "words": 2197,
+      "lines": 477,
+      "words": 2268,
       "code_blocks": 15,
       "languages": [
         "bash",
@@ -87044,9 +87044,9 @@
       "description": "'Configure Sentry security settings and data protection.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-security-basics/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-security-basics/SKILL.md",
-      "lines": 478,
-      "words": 1804,
-      "code_blocks": 16,
+      "lines": 378,
+      "words": 1869,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "python",
@@ -87172,8 +87172,8 @@
       "description": "'Optimize Sentry costs, reduce event volume, and manage quota spend.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/sentry-pack/skills/sentry-cost-tuning/SKILL.md",
       "remote_path": "plugins/saas-packs/sentry-pack/skills/sentry-cost-tuning/SKILL.md",
-      "lines": 456,
-      "words": 2173,
+      "lines": 493,
+      "words": 2407,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -112594,8 +112594,8 @@
       "description": "'Manage Sentry rate limits, quotas, and event volume optimization.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-rate-limits/SKILL.md",
       "remote_path": "skills/.curated/sentry-rate-limits/SKILL.md",
-      "lines": 476,
-      "words": 2053,
+      "lines": 499,
+      "words": 2313,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -112652,8 +112652,8 @@
       "description": "'Build reliable Sentry integrations with graceful degradation, circuit",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-reliability-patterns/SKILL.md",
       "remote_path": "skills/.curated/sentry-reliability-patterns/SKILL.md",
-      "lines": 131,
-      "words": 862,
+      "lines": 136,
+      "words": 899,
       "code_blocks": 0,
       "languages": [],
       "version": "1.51.0",
@@ -113686,8 +113686,8 @@
       "description": "'Identify and fix common Sentry SDK pitfalls that cause silent data loss,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-known-pitfalls/SKILL.md",
       "remote_path": "skills/.curated/sentry-known-pitfalls/SKILL.md",
-      "lines": 340,
-      "words": 1578,
+      "lines": 351,
+      "words": 1692,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -117783,8 +117783,8 @@
       "description": "'Execute incident response procedures using Sentry error monitoring.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-incident-runbook/SKILL.md",
       "remote_path": "skills/.curated/sentry-incident-runbook/SKILL.md",
-      "lines": 305,
-      "words": 1943,
+      "lines": 326,
+      "words": 2162,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -129064,8 +129064,8 @@
       "description": "'Production deployment checklist for Sentry integration.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-prod-checklist/SKILL.md",
       "remote_path": "skills/.curated/sentry-prod-checklist/SKILL.md",
-      "lines": 496,
-      "words": 2197,
+      "lines": 477,
+      "words": 2268,
       "code_blocks": 15,
       "languages": [
         "bash",
@@ -131840,9 +131840,9 @@
       "description": "'Configure Sentry security settings and data protection.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-security-basics/SKILL.md",
       "remote_path": "skills/.curated/sentry-security-basics/SKILL.md",
-      "lines": 478,
-      "words": 1804,
-      "code_blocks": 16,
+      "lines": 378,
+      "words": 1869,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "python",
@@ -140011,7 +140011,7 @@
         "markdown",
         "yaml"
       ],
-      "version": "3.30.0",
+      "version": "3.31.0",
       "license": "MIT"
     },
     {
@@ -142372,8 +142372,8 @@
       "description": "'Optimize Sentry costs, reduce event volume, and manage quota spend.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/sentry-cost-tuning/SKILL.md",
       "remote_path": "skills/.curated/sentry-cost-tuning/SKILL.md",
-      "lines": 456,
-      "words": 2173,
+      "lines": 493,
+      "words": 2407,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -148756,8 +148756,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/debugging-network-issues/SKILL.md",
       "remote_path": "debugging-network-issues/SKILL.md",
-      "lines": 553,
-      "words": 9247,
+      "lines": 555,
+      "words": 9383,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -148819,8 +148819,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 798,
-      "words": 8202,
+      "lines": 812,
+      "words": 8340,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148858,8 +148858,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 800,
-      "words": 6135,
+      "lines": 802,
+      "words": 6153,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148992,8 +148992,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 352,
-      "words": 3178,
+      "lines": 353,
+      "words": 3225,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -149153,8 +149153,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1569,
-      "words": 16913,
+      "lines": 1573,
+      "words": 17239,
       "code_blocks": 77,
       "languages": [
         "bash",
@@ -149276,8 +149276,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/data-visualization-discipline/SKILL.md",
       "remote_path": "data-visualization-discipline/SKILL.md",
-      "lines": 752,
-      "words": 2833,
+      "lines": 763,
+      "words": 2871,
       "code_blocks": 1,
       "languages": []
     },
@@ -149347,7 +149347,7 @@
       "path": "daymade--claude-code-skills/kimi-use/SKILL.md",
       "remote_path": "kimi-use/SKILL.md",
       "lines": 94,
-      "words": 453,
+      "words": 458,
       "code_blocks": 0,
       "languages": []
     },
@@ -149468,8 +149468,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/data-analysis-discipline/SKILL.md",
       "remote_path": "data-analysis-discipline/SKILL.md",
-      "lines": 298,
-      "words": 2493,
+      "lines": 307,
+      "words": 2567,
       "code_blocks": 0,
       "languages": []
     },
@@ -149516,8 +149516,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 355,
-      "words": 6058,
+      "lines": 359,
+      "words": 6242,
       "code_blocks": 0,
       "languages": []
     },
@@ -149621,8 +149621,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/event-driven-observers.md",
       "remote_path": "daymade-macos/macos-watchdog/references/event-driven-observers.md",
-      "lines": 296,
-      "words": 2584,
+      "lines": 302,
+      "words": 2645,
       "code_blocks": 0,
       "languages": []
     },
@@ -150066,8 +150066,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 102,
-      "words": 1184,
+      "lines": 114,
+      "words": 1314,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150190,8 +150190,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/publishing-and-packaging.md",
       "remote_path": "daymade-skill/skill-creator/references/publishing-and-packaging.md",
-      "lines": 357,
-      "words": 3920,
+      "lines": 360,
+      "words": 4020,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -150747,8 +150747,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1453,
-      "words": 15749,
+      "lines": 1481,
+      "words": 15951,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -150889,8 +150889,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/local-codex/SKILL.md",
       "remote_path": "daymade-codex/local-codex/SKILL.md",
-      "lines": 227,
-      "words": 1663,
+      "lines": 233,
+      "words": 1712,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -150989,8 +150989,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/ci-demand-and-notifications.md",
       "remote_path": "github-ops/references/ci-demand-and-notifications.md",
-      "lines": 324,
-      "words": 3108,
+      "lines": 338,
+      "words": 3309,
       "code_blocks": 3,
       "languages": [
         "bash"

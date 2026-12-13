@@ -1611,6 +1611,10 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[akseolabs-seo/seo-coach](https://github.com/akseolabs-seo/seo-coach)** - Beginner SEO coaching on your own site, step by step
 - **[Melvynx/video-agent-skills](https://github.com/Melvynx/video-agent-skills)** - Script, edit and publish short-form and YouTube videos
 - **[ScrapeAtlas/social-media-agent-skills](https://github.com/ScrapeAtlas/social-media-agent-skills)** - Social media research skills: outlier posts, comment mining, ads, influencers
+- **[A7s-AI/a7s-analytics](https://github.com/A7s-AI/a7s/tree/main/skills/a7s-analytics)** - Inventory web analytics and plan verified two-stage migrations
+- **[PopostAI/popost](https://github.com/PopostAI/popost/tree/main/skills/popost)** - Remake viral social videos and carousels with editable projects
+- **[Virlo-AI/openshortform](https://github.com/Virlo-AI/openshortform)** - Audit short videos and research trends across social platforms
+- **[danfeistar/house-skills-kit](https://github.com/danfeistar/house-skills-kit)** - Role-based real estate workflows and calculators for Chinese teams
 
 </details>
 
@@ -1699,6 +1703,10 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[eph5xx/tweakidea](https://github.com/eph5xx/tweakidea)** - Evaluate startup ideas across 14 dimensions with cited research
 - **[taskade/mcp](https://github.com/taskade/mcp)** - Run Taskade projects, agents and automations from your agent
 - **[humanpen/humanpen-skill](https://github.com/humanpen/humanpen-skill)** - Rewrite DOCX/PPTX in place, incl. Arabic
+- **[emrekgn/tailored-resume](https://github.com/emrekgn/tailored-resume-skill)** - Tailor resumes to job listings while preserving verified experience
+- **[jordan-gibbs/prosode](https://github.com/jordan-gibbs/prosode/blob/main/skills/prosode/SKILL.md)** - Train local writing-style adapters and draft text through MCP
+- **[JasperLin2333/yuanxing](https://github.com/JasperLin2333/yuanxing)** - Interactive AI prototyping workbench with flow canvas and PRD
+- **[AlphaMao1/AlphaMao_Skills](https://github.com/AlphaMao1/AlphaMao_Skills)** - Agent workflows for creator research, course planning, and prototyping
 
 </details>
 
@@ -1898,6 +1906,15 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[lusor-ai/skills](https://github.com/lusor-ai/lusor/tree/main/skills)** - Phone app skills for agents on real iPhone and Android
 - **[mintdotgg/mint-threejs-skills](https://github.com/mintdotgg/mint-threejs-skills)** - Build Three.js apps and games with Mint MCP 3D assets
 - **[sendbird/sendbird-client-plugin](https://github.com/sendbird/sendbird-client-plugin)** - Sendbird Chat, UIKit and Calls for iOS, Android and React
+- **[caru-ini/stack-diagram](https://github.com/caru-ini/stack-diagram)** - Architecture diagrams of your stack with official logos
+- **[LeoStehlik/no-slop-ui](https://github.com/LeoStehlik/no-slop-ui)** - Reviews AI-generated interfaces for layout problems and missing states
+- **[signerlabs/shipswift-skills](https://github.com/signerlabs/shipswift-skills)** - SwiftUI components, animations, Metal shaders, charts and iOS backends
+- **[mikaozhao-dot/hardfence](https://github.com/mikaozhao-dot/hardfence)** - Add local guardrails for agent tools and file changes
+- **[TranNhatPhi/ptechstack](https://github.com/TranNhatPhi/ptechstack)** - Compile agent skills and load workflow context on demand
+- **[romene-dev/echo](https://github.com/romene-dev/echo)** - Great engineers' and designers' principles review your code and designs
+- **[441777523/setup-gemini-hub](https://github.com/441777523/gemini-local-master-hub/tree/main/skills/setup-gemini-hub)** - Interactive setup and agent scanner for Gemini Local Master Hub
+- **[nia-teams/agent-bridge](https://github.com/nia-teams/agent-bridge)** - Connect local AI coding CLIs to multi-user team chats.
+- **[komako-workshop/stringers](https://github.com/komako-workshop/stringers/tree/main/skills/stringers)** - Research mobile apps and run local App Store preflight
 
 </details>
 
@@ -1945,6 +1962,9 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[Protocol-zero-0/compound-memory](https://github.com/Protocol-zero-0/compound-memory/tree/main/skills/compound-memory)** - Cross-session, cross-machine long-term memory for Claude Code and Codex
 - **[cocoindex-io/ccc](https://github.com/cocoindex-io/cocoindex-code/tree/main/skills/ccc)** - AST-based semantic code search and incremental indexing for coding agents
 - **[Memories-ai-labs/Luci-skills](https://github.com/Memories-ai-labs/Luci-skills)** - Search local screen history and meeting notes with LUCI
+- **[muqsitnawaz/mq](https://github.com/muqsitnawaz/mq/tree/main/skills/mq)** - Query document structure, then read only the sections you need
+- **[NB-Corp/gpt-with-taste](https://github.com/NB-Corp/gpt-with-taste/tree/master/skills/gpt-with-taste)** - Plain-language coding rules and judgment calibration for GPT-6.2
+- **[avalonreset/cto-legends](https://github.com/avalonreset/cto-legends/blob/main/cto_legends/SKILL.md)** - Single-skill CLI router loading isolated agent modules on demand
 
 </details>
 
@@ -2040,6 +2060,16 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[nospicyplease/amazon-ppc-advanced-skills](https://github.com/nospicyplease/amazon-ppc-advanced-skills)** - Amazon Ads PPC diagnosis, growth planning and search-term harvesting
 - **[Hithink-Tech-Org/ThsFund-Skill](https://github.com/Hithink-Tech-Org/ThsFund-Skill)** - Query portfolios and trade Chinese mutual funds through iFund
 - **[watchingyourback1/ai-video-pricing](https://github.com/watchingyourback1/ai-video-pricing-index/tree/main/skills/ai-video-pricing)** - Live AI video pricing, retry clip costs, and MCP
+- **[komako-workshop/digital-oracle](https://github.com/komako-workshop/digital-oracle)** - Compares Polymarket and Kalshi odds with macroeconomic indicators
+- **[initMAX/zabbix-ai-skills](https://github.com/initMAX/zabbix-ai-skills)** - 46 skills for operating Zabbix through the Zabbix MCP Server
+- **[midasmatterhorn/artcraft-skills](https://github.com/midasmatterhorn/artcraft-skills)** - 20 agent skills for the ArtCraft creative apps
+- **[pihu26112005/ghibli-stickman-story](https://github.com/pihu26112005/claude-editing-skills/tree/main/skills/168-ai-ghibli-stickman-story)** - Painted stick-figure story reels from one idea
+- **[pihu26112005/one-take-ink-story](https://github.com/pihu26112005/claude-editing-skills/tree/main/skills/169-ai-one-take-ink-story)** - Ink-wash story reels in one continuous camera move
+- **[JunLin615/optical-design](https://github.com/JunLin615/os-optics-kit/tree/main/skills/optical-design)** - Optical design, ray tracing, and 3D physical optics simulation
+- **[AlphaMao1/AlphaMao-technology-mapping](https://github.com/AlphaMao1/AlphaMao-technology-mapping)** - Map technology lineages and commercialization with sources and diagrams
+- **[tasteray/elicitation](https://github.com/tasteray/skills/tree/main/elicitation)** - Uncover user values and taste through natural conversation
+- **[tasteray/recommendations](https://github.com/tasteray/skills/tree/main/recommendations)** - Explained, taste-matched recommendations across movies, books, and games
+- **[felipealvarenga/fintech-skills](https://github.com/felipealvarenga/fintech-skills)** - 13 fintech engineering skills with vectors and measured evals
 
 </details>
 
