@@ -426,7 +426,10 @@ separate verdict command.
 The executing agent can group several doubts in one utterance and reuse two
 distinct windows covering that utterance and its surrounding speech. Use an
 already available, authorized second recognizer; local GPU execution follows
-`asr-transcribe-to-text`. Keep each window's full output, source-time range and
+`asr-transcribe-to-text`. In a deployment that supplies daudio, use
+[shared service access in `audio-router`](https://github.com/daymade/claude-code-skills/blob/main/daymade-audio/audio-router/references/shared-service-access.md)
+to select the second-engine backend. An unconfigured endpoint keeps the local runner.
+A transport error never switches backends on its own. Keep each window's full output, source-time range and
 source identity before adjudicating each occurrence. For the existing local MLX
 runner, add `--engine-format mlx-file` and point `--engine-script` at
 `asr-transcribe-to-text`'s `transcribe_local_mlx.py`. The helper invokes that owner
@@ -471,6 +474,22 @@ re-cuts at two; a token that cannot be pinned after that stays pending with
 the drift recorded as evidence. A cut that lands silently off-target is worse
 than no cut, because "the engine didn't produce the token" reads as
 corroboration of a wrong guess.
+
+**A near-floor span needs one gain re-listen before an empty/noisy disposition.** A span near
+the noise floor (measured: RMS ≈ −49 dB) can be unreadable in a long window — the engine may
+return only the loud opening of the window and skip the rest, so thin wide-window output is a
+coverage report, not proof that the span is silent. Before recording "empty window" or
+"genuinely noisy", re-cut the disputed span once with a one-shot boost and high-pass
+(`volume=20dB,highpass=f=80`) and re-run the same engine. Then:
+
+- Boosted re-run reads the span and is stable → normal matrix.
+- Boosted re-run reads the span but the same engine's readings are unstable across runs
+  (measured: digit strings differed run to run) → the ladder is exhausted and no reliable
+  replacement text exists: adjudicate through the normal verdict command as `kept_original`
+  with the row's confidence explicitly lowered in `asr_review` — a terminal disposition on
+  sufficient evidence ("no reliable replacement exists"), not a pending state; do not select
+  a fluent guess.
+- Boosted re-run still empty or unstable → genuinely noisy; the row stays pending.
 
 **Adjudication matrix** (per row, both windows in hand):
 

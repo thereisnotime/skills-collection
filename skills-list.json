@@ -11813,8 +11813,8 @@
       "description": "\"12-agent academic writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation formats",
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
-      "lines": 692,
-      "words": 9786,
+      "lines": 719,
+      "words": 10104,
       "code_blocks": 4,
       "languages": []
     },
@@ -12135,8 +12135,8 @@
       "description": "\"Verifies citations against the target journals format requirements and flags non-compliant entries\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
-      "lines": 499,
-      "words": 5131,
+      "lines": 561,
+      "words": 6681,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -12491,8 +12491,8 @@
       "description": "\"Grades evidence, detects predatory publications, and fact-checks claims entering the research pipeline\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/source_verification_agent.md",
       "remote_path": "deep-research/agents/source_verification_agent.md",
-      "lines": 309,
-      "words": 3092,
+      "lines": 313,
+      "words": 3582,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -22360,11 +22360,11 @@
     },
     {
       "name": "cf-cli",
-      "description": "Cloudflare's official cf CLI (beta) for the public Cloudflare API and Workers projects. Use for finding and running Cloudflare commands from the terminal \u2014 sign-in and profiles, cf cli search, cf sche",
+      "description": "Cloudflare's official cf CLI (1.0, generally available) \u2014 the recommended default CLI for all new and existing Cloudflare projects. Use for finding and running Cloudflare commands from the terminal \u2014 ",
       "path": "cloudflare--skills/skills/cf-cli/SKILL.md",
       "remote_path": "skills/cf-cli/SKILL.md",
       "lines": 97,
-      "words": 1015,
+      "words": 1134,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -22489,8 +22489,8 @@
       "description": "Build, migrate, and deploy web-framework applications on Cloudflare Workers. Use when a framework project such as Astro, SvelteKit, React Router, TanStack Start, Nuxt, Hono, or a React or Vue SPA targ",
       "path": "cloudflare--skills/skills/frameworks-on-cloudflare/SKILL.md",
       "remote_path": "skills/frameworks-on-cloudflare/SKILL.md",
-      "lines": 37,
-      "words": 665,
+      "lines": 38,
+      "words": 740,
       "code_blocks": 0,
       "languages": []
     },
@@ -22514,7 +22514,7 @@
       "path": "cloudflare--skills/skills/workers-profiling/SKILL.md",
       "remote_path": "skills/workers-profiling/SKILL.md",
       "lines": 49,
-      "words": 312,
+      "words": 309,
       "code_blocks": 0,
       "languages": []
     },
@@ -22534,7 +22534,7 @@
       "path": "cloudflare--skills/skills/cloudflare/SKILL.md",
       "remote_path": "skills/cloudflare/SKILL.md",
       "lines": 178,
-      "words": 4055,
+      "words": 4127,
       "code_blocks": 0,
       "languages": []
     },
@@ -22544,17 +22544,17 @@
       "path": "cloudflare--skills/skills/workers-best-practices/SKILL.md",
       "remote_path": "skills/workers-best-practices/SKILL.md",
       "lines": 69,
-      "words": 745,
+      "words": 753,
       "code_blocks": 0,
       "languages": []
     },
     {
       "name": "wrangler",
-      "description": "Run or troubleshoot Wrangler CLI commands in projects that have a wrangler.jsonc, wrangler.json, or wrangler.toml file, including local development, Previews, deployment, and resource management. For ",
+      "description": "Run or troubleshoot Wrangler CLI commands in existing projects that still have a wrangler.jsonc, wrangler.json, or wrangler.toml file, including local development, Previews, deployment, and resource m",
       "path": "cloudflare--skills/skills/wrangler/SKILL.md",
       "remote_path": "skills/wrangler/SKILL.md",
-      "lines": 76,
-      "words": 1348,
+      "lines": 78,
+      "words": 1442,
       "code_blocks": 0,
       "languages": []
     },
@@ -22779,7 +22779,7 @@
       "path": "coreyhaines31--marketingskills/skills/copy-editing/SKILL.md",
       "remote_path": "skills/copy-editing/SKILL.md",
       "lines": 492,
-      "words": 2822,
+      "words": 2890,
       "code_blocks": 0,
       "languages": []
     },
@@ -22789,7 +22789,7 @@
       "path": "coreyhaines31--marketingskills/skills/churn-prevention/SKILL.md",
       "remote_path": "skills/churn-prevention/SKILL.md",
       "lines": 442,
-      "words": 3023,
+      "words": 3070,
       "code_blocks": 4,
       "languages": []
     },
@@ -22829,7 +22829,7 @@
       "path": "coreyhaines31--marketingskills/skills/ai-seo/SKILL.md",
       "remote_path": "skills/ai-seo/SKILL.md",
       "lines": 443,
-      "words": 4966,
+      "words": 5025,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -23029,8 +23029,8 @@
       "description": "\"When the user wants to plan, run, sponsor, or speak at events, or asks whether an event or booth is worth the money: webinars, conferences, booths, meetups, show-up rates, and follow-up into pipeline",
       "path": "coreyhaines31--marketingskills/skills/events/SKILL.md",
       "remote_path": "skills/events/SKILL.md",
-      "lines": 140,
-      "words": 1818,
+      "lines": 141,
+      "words": 1848,
       "code_blocks": 0,
       "languages": []
     },
@@ -23040,7 +23040,7 @@
       "path": "coreyhaines31--marketingskills/skills/competitors/SKILL.md",
       "remote_path": "skills/competitors/SKILL.md",
       "lines": 288,
-      "words": 1670,
+      "words": 1720,
       "code_blocks": 0,
       "languages": []
     },
@@ -23191,7 +23191,7 @@
       "path": "coreyhaines31--marketingskills/skills/sales-enablement/SKILL.md",
       "remote_path": "skills/sales-enablement/SKILL.md",
       "lines": 435,
-      "words": 3268,
+      "words": 3307,
       "code_blocks": 0,
       "languages": []
     },
@@ -23200,8 +23200,8 @@
       "description": "\"When the user wants to list a product in startup, SaaS, AI, MCP, and review directories, or asks which directories are worth it or whether listings are working: Product Hunt, G2, Capterra, Alternativ",
       "path": "coreyhaines31--marketingskills/skills/directory-submissions/SKILL.md",
       "remote_path": "skills/directory-submissions/SKILL.md",
-      "lines": 440,
-      "words": 5021,
+      "lines": 439,
+      "words": 5069,
       "code_blocks": 0,
       "languages": []
     },
@@ -25005,7 +25005,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-realtime/SKILL.md",
       "lines": 208,
-      "words": 2004,
+      "words": 1998,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25058,7 +25058,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
       "lines": 265,
-      "words": 3505,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25097,7 +25097,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-realtime/SKILL.md",
       "lines": 208,
-      "words": 2004,
+      "words": 1998,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25150,7 +25150,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon/SKILL.md",
       "lines": 265,
-      "words": 3505,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25189,7 +25189,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-realtime/SKILL.md",
       "lines": 208,
-      "words": 2004,
+      "words": 1998,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25242,7 +25242,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon/SKILL.md",
       "lines": 265,
-      "words": 3505,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25281,7 +25281,7 @@
       "path": "neondatabase--agent-skills/skills/neon-realtime/SKILL.md",
       "remote_path": "skills/neon-realtime/SKILL.md",
       "lines": 208,
-      "words": 2004,
+      "words": 1998,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25334,7 +25334,7 @@
       "path": "neondatabase--agent-skills/skills/neon/SKILL.md",
       "remote_path": "skills/neon/SKILL.md",
       "lines": 265,
-      "words": 3505,
+      "words": 3498,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -26853,7 +26853,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "display-captions",
@@ -26892,7 +26892,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-best-practices",
@@ -26900,12 +26900,12 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/SKILL.md",
       "remote_path": "skills/remotion-best-practices/SKILL.md",
       "lines": 126,
-      "words": 652,
+      "words": 653,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "transparent-videos",
@@ -26930,7 +26930,7 @@
       "words": 384,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "transitions",
@@ -27028,8 +27028,8 @@
       "description": "Correct exposure, white balance, and tone with primary adjustments, Levels, Curves, and 3D Cube LUTs.",
       "path": "remotion-dev--skills/skills/remotion-markup/color-correction.md",
       "remote_path": "skills/remotion-markup/color-correction.md",
-      "lines": 191,
-      "words": 947,
+      "lines": 192,
+      "words": 949,
       "code_blocks": 3,
       "languages": [
         "tsx"
@@ -27221,7 +27221,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-create",
@@ -27234,7 +27234,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "tailwind",
@@ -27255,7 +27255,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "get-video-dimensions",
@@ -27302,7 +27302,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-interactivity",
@@ -27316,18 +27316,20 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-license",
-      "description": "Answer Remotion licensing questions, open checkout for a configured license, and manage project members and invitations.",
+      "description": "Answer Remotion licensing questions, create a project for checkout, open checkout for a configured license, and manage project members and invitations.",
       "path": "remotion-dev--skills/skills/remotion-license/SKILL.md",
       "remote_path": "skills/remotion-license/SKILL.md",
-      "lines": 37,
-      "words": 373,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "4.0.549"
+      "lines": 76,
+      "words": 813,
+      "code_blocks": 1,
+      "languages": [
+        "tsx"
+      ],
+      "version": "4.0.550"
     },
     {
       "name": "rendering",
@@ -27372,7 +27374,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-docs",
@@ -27383,7 +27385,7 @@
       "words": 145,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-studio",
@@ -27391,12 +27393,12 @@
       "path": "remotion-dev--skills/skills/remotion-studio/SKILL.md",
       "remote_path": "skills/remotion-studio/SKILL.md",
       "lines": 33,
-      "words": 214,
+      "words": 215,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-upgrade",
@@ -27409,7 +27411,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-elements",
@@ -27422,7 +27424,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "display-captions",
@@ -27448,7 +27450,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "import-srt-captions",
@@ -27486,7 +27488,7 @@
       "words": 382,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "transitions",
@@ -27577,7 +27579,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "3d",
@@ -27597,8 +27599,8 @@
       "description": "Correct exposure, white balance, and tone with primary adjustments, Levels, Curves, and 3D Cube LUTs.",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/color-correction.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/color-correction.md",
-      "lines": 191,
-      "words": 947,
+      "lines": 192,
+      "words": 949,
       "code_blocks": 3,
       "languages": [
         "tsx"
@@ -27790,7 +27792,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "tailwind",
@@ -27811,7 +27813,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-multimedia",
@@ -27822,7 +27824,7 @@
       "words": 87,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "get-video-dimensions",
@@ -27872,18 +27874,20 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-license",
-      "description": "Answer Remotion licensing questions, open checkout for a configured license, and manage project members and invitations.",
+      "description": "Answer Remotion licensing questions, create a project for checkout, open checkout for a configured license, and manage project members and invitations.",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-license/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-license/REFERENCE.md",
-      "lines": 37,
-      "words": 373,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "4.0.549"
+      "lines": 76,
+      "words": 813,
+      "code_blocks": 1,
+      "languages": [
+        "tsx"
+      ],
+      "version": "4.0.550"
     },
     {
       "name": "remotion-saas",
@@ -27894,7 +27898,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "rendering",
@@ -27939,7 +27943,7 @@
       "words": 143,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-studio",
@@ -27947,12 +27951,12 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-studio/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-studio/REFERENCE.md",
       "lines": 33,
-      "words": 214,
+      "words": 215,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-upgrade",
@@ -27965,7 +27969,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "remotion-maps",
@@ -27976,7 +27980,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "maps-mapbox",
@@ -28067,7 +28071,7 @@
       "words": 139,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.549"
+      "version": "4.0.550"
     },
     {
       "name": "maps-mapbox",
@@ -28706,8 +28710,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 119,
-      "words": 1705,
+      "lines": 120,
+      "words": 1723,
       "code_blocks": 1,
       "languages": []
     }
@@ -29083,7 +29087,7 @@
     },
     {
       "name": "audit-website",
-      "description": "Audit a website with the squirrelscan CLI or the hosted squirrelscan MCP server and fix the findings in code. Runs SEO, performance, security, technical, content, accessibility, and 16 other rule cate",
+      "description": "Audit a website with the squirrelscan CLI or the hosted squirrelscan MCP server and fix the findings in code. Runs performance, security, accessibility, technical, content, SEO, and 9 other rule categ",
       "path": "squirrelscan--skills/skills/audit-website/SKILL.md",
       "remote_path": "skills/audit-website/SKILL.md",
       "lines": 135,
@@ -29124,7 +29128,7 @@
     },
     {
       "name": "squirrelscan",
-      "description": "\"squirrelscan audits websites for SEO, performance, security, accessibility, content, and structured data issues (370+ rules) and scores site health, via the squirrel CLI. Use when the user wants to c",
+      "description": "\"squirrelscan audits websites for performance, security, SEO, accessibility, content, and structured data issues (380+ rules) and scores site health, via the squirrel CLI. Use when the user wants to c",
       "path": "squirrelscan--skills/skills/squirrelscan/SKILL.md",
       "remote_path": "skills/squirrelscan/SKILL.md",
       "lines": 204,
@@ -148858,8 +148862,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 802,
-      "words": 6153,
+      "lines": 804,
+      "words": 6169,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -149321,8 +149325,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1052,
-      "words": 12246,
+      "lines": 1054,
+      "words": 12313,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -149516,8 +149520,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 359,
-      "words": 6242,
+      "lines": 361,
+      "words": 6343,
       "code_blocks": 0,
       "languages": []
     },
@@ -150066,8 +150070,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 114,
-      "words": 1314,
+      "lines": 121,
+      "words": 1381,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150155,8 +150159,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/change-verification.md",
       "remote_path": "daymade-skill/skill-creator/references/change-verification.md",
-      "lines": 238,
-      "words": 4863,
+      "lines": 240,
+      "words": 4986,
       "code_blocks": 0,
       "languages": []
     },
@@ -150517,8 +150521,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/read-claude-code-history/SKILL.md",
       "remote_path": "daymade-claude-code/read-claude-code-history/SKILL.md",
-      "lines": 521,
-      "words": 4471,
+      "lines": 525,
+      "words": 4513,
       "code_blocks": 8,
       "languages": [
         "bash",
@@ -150747,8 +150751,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1481,
-      "words": 15951,
+      "lines": 1493,
+      "words": 16117,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -150989,8 +150993,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/ci-demand-and-notifications.md",
       "remote_path": "github-ops/references/ci-demand-and-notifications.md",
-      "lines": 338,
-      "words": 3309,
+      "lines": 362,
+      "words": 3517,
       "code_blocks": 3,
       "languages": [
         "bash"

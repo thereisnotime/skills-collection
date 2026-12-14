@@ -4288,3 +4288,159 @@ action, and a nonblocking fault must not be reported as a healthy no-match.
      `-k` patterns) instead of `"test_a or test_b"`, and verify that the run
      actually executed the expected tests (`Ran N tests` with `N >= expected`)
      rather than treating exit `0` alone as proof (#46).
+
+## 91. Git hooks inheriting `GIT_DIR` into temp `git init` corrupt parent repos into `core.bare = true`, and mocked CLI stubs hide format-template bugs
+
+- **Failure:** two high-blast-radius defects show up when writing repository
+  hooks, shift-left pre-commit guards, and their test harnesses:
+  1. **Inherited `GIT_DIR` inside hook-invoked scratch repos:** Git exports
+     `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, and `GIT_COMMON_DIR` into
+     `pre-commit`/`pre-push` hook processes. If a hook or hook-called check
+     script initializes a temporary repo with `git -C "$tmpdir" init`, `-C`
+     does **not** override `GIT_DIR`; when triggered from a linked worktree,
+     `git init` mutates the **parent repository's** `.git/config` to
+     `bare = true`, breaking working-tree operations on the primary checkout
+     (`fatal: this operation must be run in a work tree`).
+  2. **Mocked CLI stubs hiding external format-template grammars (and legacy
+     fleet alert fatigue):** unit tests that replace an external CLI (for
+     example, `docker inspect --format '{{json .A}}\t{{json .B}}'`) with a
+     hand-written stub test the author's *assumption* of the CLI's escaping
+     rules instead of the real binary — Go `text/template` prints raw `\t`
+     literally outside quoted `{{"\t"}}`, breaking 100% of live runs even while
+     mocked unit tests stay green. Similarly, shift-left pre-commit workflow
+     guards that block on legacy files without ratchet mode (or flag valid
+     partial-clone idioms such as `fetch-depth: 0` paired with
+     `filter: blob:none`) generate advisory fatigue on real multi-repo fleets.
+- **Fix:**
+  1. **Always strip Git local env vars around scratch-repo calls in hooks:**
+     invoke temporary-repo commands through
+     `env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u GIT_COMMON_DIR git -C "$tmpdir" ...`
+     (or `unset $(git rev-parse --local-env-vars)`), and test the hook from
+     inside a **linked worktree** to verify the parent `.git/config` stays
+     `bare = false`.
+  2. **Parse raw structured JSON and calibrate shift-left guards with ratchet
+     mode:** prefer piping raw JSON (`docker inspect <container>`) into
+     `python3`/`jq` over delimiter-concatenated format strings, and exercise at
+     least one real CLI binary before fleet rollout. For fleet-wide pre-commit
+     guards, combine a zero-fork fast path (exit `0` when staged paths do not
+     match target globs), ratchet mode on modified legacy files (block only
+     newly introduced violations vs. `HEAD` plus always-block critical defects,
+     surface unchanged debt as advisory), reason-bearing inline opt-outs, and
+     real-fleet calibration against legitimate idioms (`fetch-depth: 0` +
+     `filter: blob:none`/`tree:0`).
+
+## 92. Cross-host core-safety adapters fail open on confirmation timeout inversion, shell fast-path bypasses, FIFO/stem transcripts, shell-c argv unwrapping, and cwd fallbacks
+
+- **Failure:** consolidating Tier-0 and high-frequency safety rules across
+  multiple agent hosts (such as Claude Code, Codex, and Antigravity) introduces
+  five subtle fail-open and wrong-target bugs that pass naive unit tests:
+  1. **Hook timeout shorter than confirmation budget & missing standalone
+     helper:** setting a host hook timeout (e.g., `120s`) below an upstream
+     human-confirmation dialog budget (`150s–310s`) causes unattended prompts to
+     be killed by the hook manager and **fail open**; omitting companion runner
+     scripts (such as a bounded hook runner) from standalone install manifests
+     crashes live GUI confirmations with `FileNotFoundError` even when
+     mock-based tests stay green.
+  2. **Shell fast-path vs. classifier drift & unanchored event detection:**
+     narrow 0-fork Bash fast-path regexes miss `egrep`/`fgrep`, ANSI-C
+     `$'...'` hex/octal escapes, `osascript` `key code` payloads, and edits to
+     nested files below a `SKILL.md` directory (when only the immediate parent
+     is checked instead of walking all ancestors). Unanchored JSON event-type
+     auto-detection lets nested tool arguments containing `"PostToolUse"`
+     downgrade a `PreToolUse` event into a non-blocking pass.
+  3. **Transcript projection FIFO hang & `stem == session_id` fail-open:**
+     opening an untrusted `transcript_path` before `os.fstat` blocks until hook
+     timeout on a FIFO; returning the original event unchanged when rejecting a
+     corrupt/non-regular transcript silently fails **open** whenever
+     `Path(tp).stem == session_id`, because downstream JSONL readers skip
+     non-JSON lines (`except ValueError: continue`).
+  4. **Naive shell `-c` argv unwrapping:** host execution logs commonly record
+     `['/bin/zsh', '-lc', '--', '<script>']` or
+     `['bash', '-ec', '-o', 'pipefail', '<script>']`. Checking only
+     `token == '-c'` and reading `argv[idx + 1]` misses combined flags (`-lc`,
+     `-ec`), option values (`-o`/`+o`), and `--` terminators, leaving shell
+     commands uninspected.
+  5. **Unresolved `workdir` falling back to `os.getcwd()`, misordered dialog
+     gates, and eager rollout polling:** passing `cwd=None` into repo guards
+     that evaluate `cwd or os.getcwd() or '.'` silently checks — and pops human
+     confirmation dialogs for — the **wrong repository**. Running interactive
+     confirmation guards in the same batch as deterministic hard blocks pops a
+     dialog for an already-denied command, while eager rollout-file polling
+     (e.g., `1.5s` wait) on harmless read-only commands adds multi-second
+     per-call latency.
+- **Fix:**
+  1. **Size hook timeouts above maximum confirmation budgets and pin full
+     standalone closures:** configure the host hook timeout strictly greater
+     than the longest upstream confirmation budget (e.g., `420s > 310s`), parse
+     standalone file manifests via AST directly from the pinned Git blob
+     instead of duplicating file lists, and test the real installed standalone
+     confirmation path without mocking away companion scripts.
+  2. **Keep 0-fork fast paths strictly broader than downstream classifiers and
+     anchor event detection:** cover `egrep`/`fgrep`, ANSI-C `$'...'`, and
+     `key code` in both fast-path and Python pre-filters; walk all directory
+     ancestors for marker files such as `SKILL.md`; check `PreToolUse` first
+     with anchored event-name matching; reject `.`/`..` in session IDs used as
+     state filenames; and preserve `0600` permissions when rewriting hook
+     configs.
+  3. **Open transcripts non-blocking and fail closed on rejection:** open with
+     `os.open(path, O_RDONLY | O_NONBLOCK)` → `os.fstat(fd)` (`stat.S_ISREG` +
+     size cap) → `os.fdopen(fd)` with `fd = None` handoff and `finally`
+     cleanup; on any rejection or parse error, explicitly blank
+     `transcript_path = ""` so downstream readers never inherit an unverified
+     file whose stem matches `session_id`.
+  4. **Parse shell `-c` flags structurally:** walk argv tokens starting after
+     the shell binary, recognize combined short flags containing `c` (`-lc`,
+     `-ec`), skip valued `-o`/`+o` option arguments and `--`, and take the
+     first positional operand as the script string.
+  5. **Order hard blocks before dialogs and bound workdir lookup:** evaluate
+     cwd-independent hard blocks first and short-circuit before any interactive
+     confirmation rule; gate slow rollout-workdir polling strictly to mutating
+     or recursive operations; and pass a non-existent sentinel (or skip
+     repo-scoped checks) rather than `None` whenever `workdir` cannot be
+     resolved and no explicit `-C`/`cd` target is present.
+
+## 93. Multi-host parity verifiers report fake-green from stale snapshots, while Git hooks miss octal-escaped non-ASCII paths and unisolated tests pollute HOME
+
+- **Failure:** three verification blind spots repeatedly produce false
+  confidence when shipping cross-host safety mechanisms and repository Git
+  hooks:
+  1. **Snapshot-only parity verifiers report fake-green:** a cross-host parity
+     checker that inspects only internal consolidation `snapshot.json` files
+     still exits `0` when the live host config (`settings.json` or
+     `hooks.json`) is empty (`{"hooks": {}}`), when a `--group` flag narrows
+     the active rules to a subset, when `--selection` points to a stale file,
+     when standalone copies are symlinked back to a mutable source checkout, or
+     when a host's tool matcher is narrowed to a single tool (`"read_file"`).
+  2. **Octal-escaped non-ASCII paths in Git hooks:** `git diff --name-only`
+     and `git ls-tree` quote non-ASCII/CJK paths in octal by default
+     (`"\346..."`), causing filename prefix/regex guards in `pre-commit` and
+     `pre-push` hooks to silently miss matching files. Similarly, sparse
+     worktree root-dotfile checks that omit root-anchoring (`:/dotfile`) or
+     only test `--no-cone` miss `--cone` mode edge cases.
+  3. **Unisolated hook tests leaking into live `$HOME` or host daemons:** test
+     suites that run real hook entrypoints without isolating `HOME`,
+     `CLAUDE_CONFIG_DIR`, `XDG_STATE_HOME`, `GIT_GUARD_TTY=/dev/null`,
+     `GIT_GUARD_OSASCRIPT`, and stripping `GIT_*` env vars write into live
+     `$HOME/.cache`, trigger real desktop dialogs, or flake depending on
+     optional host daemons (for example, testing `pkill -9 sshd` fails when
+     Remote Login is disabled).
+- **Fix:**
+  1. **Start parity verifiers from the live host entry config and wire them
+     into startup checks:** parse each active host's actual entry config
+     (`settings.json`, Codex `hooks.json`, Antigravity `hooks.json`) first,
+     resolve `--group` flags against real execution-bundle definitions, verify
+     the exact `--selection` path and SHA-256 against the pinned commit, assert
+     `not path.is_symlink()` on standalone copies, validate required tool
+     coverage across matchers, and invoke the verifier from `SessionStart`
+     health checks so drift is surfaced automatically.
+  2. **Pass `-c core.quotepath=false` and test non-ASCII + `--cone` cases:**
+     use `git -c core.quotepath=false` for every path-inspecting Git command in
+     `pre-commit`/`pre-push` hooks, root-anchor dotfile pathspecs
+     (`:/dotfile`), and include real non-ASCII filenames plus both `--cone` and
+     `--no-cone` sparse worktrees in the hook's regression suite.
+  3. **Fully isolate hook test environments and use deterministic triggers:**
+     point `HOME`, `CLAUDE_CONFIG_DIR`, and `XDG_STATE_HOME` to a temp
+     directory, strip `GIT_*` variables, set `GIT_GUARD_TTY=/dev/null` and
+     explicit non-interactive decline overrides, and assert against
+     unconditionally blocked patterns (such as variable-expanded `pkill -9
+     '$TARGET'`) instead of host-dependent system daemons.

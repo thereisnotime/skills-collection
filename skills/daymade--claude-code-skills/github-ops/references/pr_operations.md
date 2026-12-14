@@ -49,7 +49,7 @@ The [active-rule endpoint](https://docs.github.com/en/rest/repos/rules#get-rules
 includes applicable repository and organization rules; legacy protection is read
 separately through [BranchProtectionRule](https://docs.github.com/en/graphql/reference/branches#branchprotectionrule).
 
-Require exit 0 and `status=ready`, then use `route=pull_request` for a feature
+To rely on the helper's route, require exit 0 and `status=ready`. Use `route=pull_request` for a feature
 branch/PR or `route=direct` only under the task's existing authorization and after
 all remaining repository checks. `direct` means no PR gate was found; it does not
 approve the commit, verify the Git SSH actor, or waive checks/reviews. Private
@@ -59,6 +59,23 @@ Re-run after a target, actor or policy change. A PR-required base uses an author
 branch/PR; do not discover that rule by attempting a direct base push. A dry-run
 push does not exercise server-side protection. Unknown policy or a rejected push
 requires inspection and readback before any retry, not a bypass.
+
+**When a rules lookup is unavailable**, inspect the failing read with the
+same actor, repository and base. A 403 explicitly reporting a plan restriction
+on a private repository describes that endpoint. It does not establish that
+Git transport or PR creation was denied. Keep the helper result `unknown`
+and direct base pushes off the table. Do not change credentials, billing or
+visibility to diagnose it.
+
+If this is the only missing read, check the API actor and Git transport
+identity, repository visibility and push permission, the live base SHA and
+protection flag, and the resolved base ref's legacy protection. Where the
+task and repository policy independently authorize an ordinary feature PR,
+use the candidate checks below, publish only the new branch and verify its
+tip. Keep every review, CI and guarded merge requirement. An unexplained
+403/404, conflicting evidence, a denied write or a policy requiring a ready
+preflight still blocks this path. Neither admin access nor `protected: false`
+alone suffices.
 
 ```bash
 git checkout -b feature/new-feature
@@ -745,6 +762,20 @@ gh api 'repos/{owner}/{repo}/branches?per_page=100' --paginate \
 
 Refresh `origin/main` before any local content comparison. Keep the GitHub branch list and local
 remote-tracking refs separate: the first is server authority; the second is a cache.
+
+For stacked PRs, record both repository/ref pairs and their full SHAs. A PR
+depends on another when its base names the other's head in the same repository.
+Compare each head with its own frozen base using the three-dot diff. This isolates
+the child's contribution from work inherited from the parent. Account for
+branches without PRs separately.
+
+If one replacement PR lands the stack, verify each contribution on the
+maintained branch before closing anything. Process superseded children before
+their parents, regardless of PR number. Before retiring any head, recheck open
+PRs that use it as a base, including PRs outside the cleanup set. Keep the base
+if a dependent remains. Stop on a changed head, unexpected retarget or unresolved
+dependency and rebuild the affected comparisons. Read back each closure and
+distinguish it from a merge.
 
 #### 2. Verify what landed after squash/rebase
 

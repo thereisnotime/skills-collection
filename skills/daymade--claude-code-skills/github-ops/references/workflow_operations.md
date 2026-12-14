@@ -170,7 +170,7 @@ When a job fails on a **shared self-hosted runner** (for example, a host that sh
 
 When tuning intra-step test parallelism on shared Linux self-hosted runners (Vitest, Playwright, or Python worker pools), derive the worker cap from the runner's Linux cgroup v2 `cpu.max` quota (capped to a safe shared-host ceiling) instead of `os.availableParallelism()`, which reports full physical cores and starves sibling jobs. Account for the **parent cgroup slice quota** shared across concurrent matrix shards (`concurrent_shards × workers_per_job ≤ parent_slice_cpus`), not only the individual runner's `cpu.max`. In custom parallel test runners, poll and reap sibling process groups immediately via `os.killpg` on first failure or `SIGTERM` from a single main-thread event loop so failed shards do not leave orphan workers consuming shared host cores. Measure speedup separately on isolated single-domain PR runs versus full-matrix runs where multiple jobs contend for the same host cores.
 
-In a read-only diagnosis, report the classification and recommended next step without mutating Actions state. When rerun writes are explicitly authorized, confirm the PR `head_sha` has not moved, invoke the rerun through the checked `gh` wrapper (`python3 <github-ops-dir>/scripts/checked_gh.py --expected-login EXPECTED_LOGIN --host HOST -- run rerun RUN_ID -R OWNER/REPO --failed`), confirm `run_attempt` has incremented (or status has left `completed`) so post-rerun monitoring does not match the stale prior failure, and monitor the rerun to a verified terminal state with `--interval 15` or the resilient watch loop below. Cap unchanged retries: if **untouched** files time out again on rerun, stop retrying and escalate to persistent runner/cgroup capacity diagnosis ([Self-Hosted Runner Capacity and Acceptance](#self-hosted-runner-capacity-and-acceptance)) or a `main` baseline comparison — and never treat repeated timeouts in PR-touched paths as runner flakiness.
+In a read-only diagnosis, report the classification and recommended next step without mutating Actions state. When a rerun remains `queued` on a mixed-architecture self-hosted pool, check `busy` per required label subset (for example, X64 browser runners saturated by concurrent PRs while ARM64 runners sit idle) and inspect active `in_progress` job steps before declaring a runner dead or touching sibling runs. When rerun writes are explicitly authorized, confirm the PR `head_sha` has not moved, invoke the rerun through the checked `gh` wrapper (`python3 <github-ops-dir>/scripts/checked_gh.py --expected-login EXPECTED_LOGIN --host HOST -- run rerun RUN_ID -R OWNER/REPO --failed`), confirm `run_attempt` has incremented (or status has left `completed`) so post-rerun monitoring does not match the stale prior failure, and monitor the rerun to a verified terminal state with `--interval 15` or the resilient watch loop below. Right after a rerun turns green, a guarded merge can briefly return `mergeability_unknown` while GitHub recomputes mergeability — issue one fresh `gh pr view` read before retrying the merge. Cap unchanged retries: if **untouched** files time out again on rerun, stop retrying and escalate to persistent runner/cgroup capacity diagnosis ([Self-Hosted Runner Capacity and Acceptance](#self-hosted-runner-capacity-and-acceptance)) or a `main` baseline comparison — and never treat repeated timeouts in PR-touched paths as runner flakiness.
 
 **Resilient monitoring for long runs (>5 min) and flaky links:** `gh pr checks --watch` and `gh run watch` can hang silently after a transient proxy/API `EOF` or laptop sleep, exit non-zero on a transient GitHub API error (such as `HTTP 499`) while checks are still running, or report `no checks reported` when invoked immediately after `git push` before runs register. Confirm actual check state against the expected `headSha` before treating a watch exit as a CI failure (and inspect check buckets even after exit `0`, since canceled checks can finish with exit `0` when no check failed or stayed pending). When polling instead of watching, choose the loop that matches your scope and fail explicitly on timeout rather than exiting `0`:
 
@@ -430,6 +430,27 @@ gh workflow run deploy.yml \
   -f debug=true
 ```
 
+#### Declarative reconcile, rollback locks, and paginated Actions queries
+
+- **Keep always-on production toggles in Git, not `workflow_dispatch` `default: false` inputs.**
+  Putting active production capabilities behind manual boolean dispatch inputs that default to
+  `false` turns any zero-flag manual deploy into a silent feature rollback. Store desired release
+  configuration in a versioned policy file (e.g., `release-policy.json`), make `workflow_dispatch`
+  default to an idempotent `reconcile` mode (short-circuiting to `noop` when serving SHA equals
+  target SHA and downgrading schema-touching diffs to read-only plan mode), and keep an explicit
+  **active-rollback lock**: scan completed owner-dispatched runs and block automated `reconcile`
+  whenever the newest successful `rollback` run ID is newer than the newest successful forward
+  `deploy`/`release` run ID until an explicit forward run clears it.
+- **Fail closed on truncated `check-runs` pages.** When gating automated deploys on
+  `repos/{owner}/{repo}/commits/{sha}/check-runs?check_name=<name>`, paginate with `per_page=100`
+  across bounded pages and compare `len(collected) < total_count`. Never declare CI green when the
+  collected count is below `total_count` or while any matching run is still non-completed.
+- **Watch payload size on `actions/workflows/{id}/runs` in size-capped HTTP clients.** Rich run
+  objects (embedding head-commit and repository metadata) can exceed 1 MiB at `per_page=100` (e.g.,
+  ~1.15 MiB observed live), causing 100% failure in daemons with a 1 MiB response cap while 2-item
+  unit-test mocks pass. Use `per_page=40` (~460 KiB) with multi-page pagination and verify with one
+  live read-only client call before shipping.
+
 ---
 
 ## Monitoring and Debugging
@@ -553,6 +574,19 @@ read back the new attempt's actual environment, installation result and all
 required checks. Keep earlier valid evidence only while its inputs remain
 unchanged. Do not replace the failed required job with an unrelated local pass
 or turn one image mismatch into a blanket ban on moving runner labels.
+
+If the same prerequisite fails again, compare attempts by runner, failing
+command and time left when tests started. A dependency fetch inside a step
+named “Run tests” can still leave every test unrun. Before another retry,
+identify what changed or which uncertainty the attempt will resolve. If the
+project provides an isolated test entry, use it on the exact revision and
+affected groups while the hosted prerequisite is being resolved. Keep that
+diagnosis separate from the required hosted result.
+
+When the default branch advances during diagnosis, compare the affected code,
+fixtures and workflow inputs. Check which groups the successor selected and
+which actually ran or reused verified results. Report a passing successor
+against its own SHA and preserve the earlier failure in the record.
 
 ### Preserve failure evidence across workspace cleanup
 
@@ -915,13 +949,18 @@ long-lived process.
    is a quoting minefield (`-replace '"',''''` is a parse error) — construct records with
    `ConvertTo-Json`.
 
-4. **Docker Compose `up -d` can silently skip recreating a drifted runner container.** When
+4. **Docker Compose `up -d` can silently skip recreating a drifted runner container (and avoid Go `text/template` delimiter traps in `docker inspect` readbacks).** When
    updating security hardening (`cap_drop: [ALL]`) or proxy environment variables on a
    Docker-hosted runner, Docker Compose can print `Container ... Running` and exit `0` without
    recreating an existing container whose `com.docker.compose.config-hash` label already matches
    despite stale runtime `HostConfig.CapDrop` or `Config.Env`. After confirming the runner is
    isolated and idle, pass `docker compose up -d --force-recreate --no-deps` and independently
-   read back the live container via `docker inspect --format '{{json .HostConfig.CapDrop}} {{json .Config.Env}}' <container>`.
+   read back the live container by parsing raw JSON (`docker inspect <container> | python3 -c ...`
+   or `jq '.[0] | {cap_drop: .HostConfig.CapDrop, env: .Config.Env}'`) rather than concatenating
+   multiple fields in a Go `text/template` `--format` string: raw `\t` outside a quoted `{{"\t"}}`
+   action prints literal `\t`, space delimiters break when env values contain spaces, and
+   hand-written mock `docker` stubs in unit tests hide format-template bugs until real-daemon
+   rollout. Always verify the readback against one live container before rolling across a fleet.
    When upgrading a legacy runner to `cap_drop: [ALL]`, also clear any root-owned directories
    left inside `_work/` before running isolated validation so the job-completed hygiene hook does
    not fail with `PermissionError`.
