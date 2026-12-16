@@ -1943,6 +1943,24 @@
   ],
   "conorbronsdon--avoid-ai-writing": [
     {
+      "sha": "2da78ab",
+      "message": "Map Mintlify's AI-writing tells and flag unnamed industry sources (#602)",
+      "date": "2026-12-16",
+      "author": "harshwardhan"
+    },
+    {
+      "sha": "2a547f1",
+      "message": "Strip bundled-command instructions from the plugin-directory copy (#614)",
+      "date": "2026-12-16",
+      "author": "Conor Bronsdon"
+    },
+    {
+      "sha": "aa4f790",
+      "message": "Mask prose after a list-item fence that follows indented code (#501) (#612)",
+      "date": "2026-12-16",
+      "author": "Chaitanya Reddy"
+    },
+    {
       "sha": "be9d873",
       "message": "Trim plain-mode highlight regions to their sentence (#613)",
       "date": "2026-12-15",
@@ -1981,24 +1999,6 @@
     {
       "sha": "c3c4c41",
       "message": "feat(corpus): add 1995 W3C www-talk page reloads reply as third conversational seed (#85) (#607)",
-      "date": "2026-12-15",
-      "author": "rvyyvn"
-    },
-    {
-      "sha": "c2401fe",
-      "message": "docs(catalog): qualify five frequency claims (#249) (#606)",
-      "date": "2026-12-15",
-      "author": "rvyyvn"
-    },
-    {
-      "sha": "f895053",
-      "message": "Pin trailing-whitespace and boundary-region behavior in diff-spans (#605)",
-      "date": "2026-12-15",
-      "author": "Indra Prasetya"
-    },
-    {
-      "sha": "e5a070a",
-      "message": "Allow CRLF line endings in list-item fence masking (#604)",
       "date": "2026-12-15",
       "author": "rvyyvn"
     }
@@ -5265,6 +5265,24 @@
   ],
   "daymade--claude-code-skills": [
     {
+      "sha": "8593405",
+      "message": "fix(ghostty-use): survive Ghostty 1.4 move_tab semantics in apply_recorded_tab_order (#2088)",
+      "date": "2026-12-16",
+      "author": "daymade"
+    },
+    {
+      "sha": "c902b63",
+      "message": "docs(skill-creator): add 6-gate evidence-first skill design loop and pre-ship checklist (v1.85.0) (#2087)",
+      "date": "2026-12-16",
+      "author": "daymade"
+    },
+    {
+      "sha": "d7e3c69",
+      "message": "fix: restore global instructions in isolated profiles",
+      "date": "2026-12-16",
+      "author": "daymade"
+    },
+    {
       "sha": "664777b",
       "message": "docs: route sparse checkout warnings to the worktree safety procedure (#2085)",
       "date": "2026-12-16",
@@ -5303,24 +5321,6 @@
     {
       "sha": "13b17b0",
       "message": "Document constructed shell call and working directory controls (#2079)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "69d31eb",
-      "message": "Verify author email on hosted squash commits (#2078)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "098abef",
-      "message": "Verify shell hook routing and filtered test discovery (#2077)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "1bd986e",
-      "message": "docs(github-ops): forbid memory-typed PR/issue numbers in mutations (#2075)",
       "date": "2026-12-15",
       "author": "daymade"
     }
@@ -5513,63 +5513,63 @@
   ],
   "shanraisshan--claude-code-best-practice": [
     {
-      "sha": "9d8d16f",
-      "message": "docs(subagents): update Last Updated badge to Dec 15, 2026 \u2014 v2.1.347",
-      "date": "2026-12-15",
+      "sha": "cee187a",
+      "message": "chore(badge): update Last Updated badge to Dec 16, 2026 v2.1.348",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "cff1f61",
-      "message": "changelog(subagents): append 2026-12-15 drift check entry \u2014 v2.1.347",
-      "date": "2026-12-15",
+      "sha": "fd80d83",
+      "message": "chore(changelog): add subagents drift entry for 2026-12-16 (v2.1.348)",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "a2434ad",
-      "message": "Append Dec 15, 2026 drift-check entry (v2.1.347)",
-      "date": "2026-12-15",
+      "sha": "586f150",
+      "message": "chore(changelog): append 2026-12-16 v2.1.348 drift-check entry",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "2eeb37f",
-      "message": "Add /tags command, update /design descriptions, bump badge to v2.1.347",
-      "date": "2026-12-15",
+      "sha": "e967fe8",
+      "message": "feat(commands): add /buddy, update /review signature, /plan and /design-login descriptions (v2.1.348)",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "38ebbee",
-      "message": "chore(changelog): append Dec 15 PKT skills drift entry \u2014 no new drift, v2.1.347",
-      "date": "2026-12-15",
+      "sha": "8c9f049",
+      "message": "docs(claude-skills): update version badge v2.1.347 \u2192 v2.1.348, date Dec 15 \u2192 Dec 16",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "d3a9009",
-      "message": "chore(skills): update Last Updated badge and version badge to v2.1.347 (Dec 15 PKT)",
-      "date": "2026-12-15",
+      "sha": "0477ebf",
+      "message": "changelog(claude-skills): add 2026-12-16 no-drift entry for v2.1.348",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "86a4991",
-      "message": "chore(readme): update Last Updated badge to Dec 15, 2026 9:38 AM PKT",
-      "date": "2026-12-15",
+      "sha": "c8ee20e",
+      "message": "chore(readme): bump Last Updated badge to Dec 16, 2026 9:39 AM PKT",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "f9c53a3",
-      "message": "chore(concepts-changelog): append 2026-12-15 v2.1.347 drift check entry",
-      "date": "2026-12-15",
+      "sha": "21cbf43",
+      "message": "chore(concepts-changelog): append v2.1.348 drift check entry (2026-12-16)",
+      "date": "2026-12-16",
       "author": "Claude"
     },
     {
-      "sha": "c7b9147",
-      "message": "chore(dev-workflows-changelog): append 2026-12-15 drift check entry",
-      "date": "2026-12-15",
+      "sha": "bac6969",
+      "message": "chore(dev-workflows-changelog): append 2026-12-16 drift check entry",
+      "date": "2026-12-16",
       "author": "Claude Routine"
     },
     {
-      "sha": "59af9df",
-      "message": "chore(dev-workflows): update star counts Dec 15, 2026",
-      "date": "2026-12-15",
+      "sha": "c3fed1a",
+      "message": "chore(dev-workflows): update Development Workflows table \u2014 Dec 16, 2026 9:13 AM PKT",
+      "date": "2026-12-16",
       "author": "Claude Routine"
     }
   ],
@@ -5637,6 +5637,36 @@
   ],
   "hesreallyhim--awesome-claude-code": [
     {
+      "sha": "178d876",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "a453b26",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "104de4d",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "2c34829",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "aac4579",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
       "sha": "c6c61f6",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-12-16",
@@ -5664,36 +5694,6 @@
       "sha": "ecfce7f",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "1747623",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "8656ff0",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "89a65b0",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "47496dc",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "050db3c",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-14",
       "author": "github-actions[bot]"
     }
   ],

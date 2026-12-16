@@ -58,8 +58,8 @@
       "md": 7,
       "html": 2,
       "js": 1,
-      "sh": 1,
-      "css": 1
+      "css": 1,
+      "sh": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -186,10 +186,10 @@
       "ttf": 54,
       "txt": 42,
       "xml": 6,
-      "sh": 2,
       "json": 2,
+      "sh": 2,
       "pdf": 1,
-      "gz": 1
+      "yml": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -234,9 +234,9 @@
       "txt": 47,
       "xml": 6,
       "html": 3,
-      "js": 2,
       "sh": 2,
-      "mjs": 2
+      "mjs": 2,
+      "js": 2
     },
     "has_license": false,
     "has_readme": true,
@@ -296,9 +296,9 @@
     "file_types": {
       "md": 23,
       "tex": 5,
-      "png": 2,
-      "cls": 2,
       "pdf": 2,
+      "cls": 2,
+      "png": 2,
       "txt": 1,
       "py": 1
     },
@@ -355,8 +355,8 @@
       "yml": 11,
       "html": 8,
       "lock": 6,
-      "sh": 4,
-      "ps1": 4
+      "ps1": 4,
+      "sh": 4
     },
     "has_license": true,
     "has_readme": true,
@@ -400,8 +400,8 @@
       "sh": 3,
       "ps1": 2,
       "txt": 1,
-      "jpeg": 1,
-      "json": 1
+      "json": 1,
+      "jpeg": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -480,8 +480,8 @@
     "total_size_mb": 0.22,
     "file_types": {
       "md": 37,
-      "tmpl": 1,
       "json": 1,
+      "tmpl": 1,
       "yml": 1
     },
     "has_license": true,
@@ -520,14 +520,14 @@
     "reference_files": 295,
     "eval_files": 1,
     "test_files": 317,
-    "total_files": 2332,
-    "total_size_mb": 20.73,
+    "total_files": 2330,
+    "total_size_mb": 20.72,
     "file_types": {
       "md": 1138,
       "ts": 387,
       "js": 255,
       "json": 216,
-      "yaml": 70,
+      "yaml": 68,
       "py": 55,
       "sh": 27,
       "tsx": 24,
@@ -620,8 +620,8 @@
       "yml": 4,
       "npy": 2,
       "lammps": 2,
-      "toml": 1,
-      "in": 1
+      "in": 1,
+      "toml": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -741,8 +741,8 @@
       "csv": 42,
       "gz": 20,
       "tex": 16,
-      "yml": 10,
       "tsv": 10,
+      "yml": 10,
       "txt": 9
     },
     "has_license": true,
@@ -1322,8 +1322,8 @@
       "job": 8,
       "json": 5,
       "yml": 2,
-      "yaml": 2,
       "pl": 2,
+      "yaml": 2,
       "txt": 1
     },
     "has_license": true,
@@ -1449,8 +1449,8 @@
       "sh": 4,
       "py": 2,
       "yml": 2,
-      "svg": 1,
       "png": 1,
+      "svg": 1,
       "mdc": 1
     },
     "has_license": true,
@@ -1483,9 +1483,9 @@
     "file_types": {
       "md": 3,
       "csv": 2,
-      "txt": 1,
+      "zip": 1,
       "py": 1,
-      "zip": 1
+      "txt": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -1494,14 +1494,14 @@
   "conorbronsdon--avoid-ai-writing": {
     "description": "Claude Code & OpenClaw skill that audits and rewrites content to remove AI writing patterns",
     "skill_count": 12,
-    "skill_lines_total": 4820,
-    "skill_lines_avg": 402,
+    "skill_lines_total": 4814,
+    "skill_lines_avg": 401,
     "skill_lines_min": 82,
     "skill_lines_max": 1405,
     "skill_lines_median": 340,
-    "skill_words_total": 92582,
-    "skill_words_avg": 7715,
-    "code_blocks_total": 10,
+    "skill_words_total": 92318,
+    "skill_words_avg": 7693,
+    "code_blocks_total": 9,
     "code_blocks_avg": 0.8,
     "code_languages": [
       "bash",
@@ -1518,19 +1518,19 @@
     "reference_files": 7,
     "eval_files": 6,
     "test_files": 46,
-    "total_files": 745,
-    "total_size_mb": 10.15,
+    "total_files": 746,
+    "total_size_mb": 10.19,
     "file_types": {
       "json": 258,
       "md": 165,
-      "js": 103,
+      "js": 104,
       "yml": 88,
       "txt": 86,
       "yaml": 10,
       "py": 9,
       "jsonl": 4,
-      "svg": 3,
-      "sh": 3
+      "sh": 3,
+      "svg": 3
     },
     "has_license": true,
     "has_readme": true,
@@ -1619,8 +1619,8 @@
       "mjs": 10,
       "sh": 4,
       "py": 4,
-      "fixture": 4,
-      "txt": 4
+      "txt": 4,
+      "fixture": 4
     },
     "has_license": true,
     "has_readme": true,
@@ -1657,11 +1657,11 @@
       "json": 7,
       "yml": 6,
       "toml": 2,
-      "jsonc": 1,
       "yaml": 1,
-      "tape": 1,
+      "jsonc": 1,
       "sh": 1,
-      "gif": 1
+      "tape": 1,
+      "lock": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1746,8 +1746,8 @@
       "py": 5,
       "png": 4,
       "swift": 4,
-      "js": 2,
-      "mjs": 2
+      "mjs": 2,
+      "js": 2
     },
     "has_license": true,
     "has_readme": true,
@@ -1877,10 +1877,10 @@
       "toml": 5,
       "txt": 3,
       "yml": 3,
-      "ps1": 1,
       "example": 1,
       "lock": 1,
-      "gif": 1
+      "ps1": 1,
+      "sh": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1920,8 +1920,8 @@
       "png": 4,
       "pdf": 3,
       "js": 2,
-      "example": 1,
-      "lock": 1
+      "lock": 1,
+      "example": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1962,8 +1962,8 @@
       "md": 28,
       "json": 12,
       "svg": 9,
-      "yaml": 4,
       "sh": 4,
+      "yaml": 4,
       "py": 3,
       "txt": 1,
       "yml": 1
@@ -2112,8 +2112,8 @@
       "html": 12,
       "json": 6,
       "sh": 3,
-      "toml": 1,
       "example": 1,
+      "toml": 1,
       "gif": 1
     },
     "has_license": true,
@@ -2297,8 +2297,8 @@
       "py": 6,
       "mjs": 5,
       "yaml": 2,
-      "png": 2,
-      "yml": 2
+      "yml": 2,
+      "png": 2
     },
     "has_license": true,
     "has_readme": true,
@@ -2463,8 +2463,8 @@
       "ts": 14,
       "json": 10,
       "tsx": 8,
-      "geojson": 4,
-      "mjs": 4
+      "mjs": 4,
+      "geojson": 4
     },
     "has_license": false,
     "has_readme": true,
@@ -2506,11 +2506,11 @@
       "md": 239,
       "py": 5,
       "yaml": 5,
-      "yml": 3,
       "json": 3,
+      "yml": 3,
       "sh": 3,
-      "toml": 1,
       "lock": 1,
+      "toml": 1,
       "csv": 1,
       "txt": 1
     },
@@ -2719,8 +2719,8 @@
     "file_types": {
       "md": 37,
       "yaml": 13,
-      "png": 13,
       "svg": 13,
+      "png": 13,
       "json": 11,
       "ts": 5,
       "yml": 1
@@ -2758,11 +2758,11 @@
     "reference_files": 210,
     "eval_files": 0,
     "test_files": 10,
-    "total_files": 363,
+    "total_files": 360,
     "total_size_mb": 3.45,
     "file_types": {
       "md": 305,
-      "json": 22,
+      "json": 19,
       "mjs": 17,
       "yml": 7,
       "png": 3,
@@ -3095,8 +3095,8 @@
       "ts": 33,
       "md": 10,
       "json": 4,
-      "sh": 3,
       "mjs": 3,
+      "sh": 3,
       "js": 2,
       "yml": 2,
       "schema": 1
@@ -3180,11 +3180,11 @@
     "total_size_mb": 3.37,
     "file_types": {
       "md": 147,
-      "json": 4,
       "sh": 4,
+      "json": 4,
       "css": 2,
-      "js": 2,
-      "py": 2
+      "py": 2,
+      "js": 2
     },
     "has_license": true,
     "has_readme": true,
@@ -3375,7 +3375,7 @@
     "reference_files": 78,
     "eval_files": 0,
     "test_files": 231,
-    "total_files": 3184,
+    "total_files": 3183,
     "total_size_mb": 38.25,
     "file_types": {
       "html": 1995,
@@ -3384,7 +3384,7 @@
       "yaml": 83,
       "tsx": 75,
       "png": 34,
-      "json": 30,
+      "json": 29,
       "svg": 23,
       "txt": 20,
       "ts": 14
@@ -3520,10 +3520,10 @@
       "json": 2,
       "sh": 2,
       "csv": 2,
-      "txt": 1,
-      "toml": 1,
       "example": 1,
-      "yml": 1
+      "toml": 1,
+      "txt": 1,
+      "pdf": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -3652,7 +3652,7 @@
       "yml": 7,
       "mjs": 6,
       "drawio": 2,
-      "yaml": 1
+      "example": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -3792,8 +3792,8 @@
     "total_size_mb": 0.26,
     "file_types": {
       "md": 1,
-      "jpeg": 1,
-      "svg": 1
+      "svg": 1,
+      "jpeg": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -3959,12 +3959,12 @@
     ],
     "reference_files": 8565,
     "eval_files": 7,
-    "test_files": 1189,
-    "total_files": 26110,
-    "total_size_mb": 173.68,
+    "test_files": 1183,
+    "total_files": 25963,
+    "total_size_mb": 170.81,
     "file_types": {
-      "md": 19990,
-      "json": 2300,
+      "md": 19865,
+      "json": 2294,
       "py": 1318,
       "sh": 361,
       "yaml": 326,
@@ -3972,7 +3972,7 @@
       "ts": 222,
       "csv": 153,
       "sql": 125,
-      "txt": 120
+      "txt": 118
     },
     "has_license": true,
     "has_readme": true,
@@ -4038,8 +4038,8 @@
       "md": 473,
       "json": 139,
       "js": 19,
-      "sh": 1,
       "yml": 1,
+      "sh": 1,
       "py": 1
     },
     "has_license": true,
@@ -4048,16 +4048,16 @@
   },
   "daymade--claude-code-skills": {
     "description": "Professional Claude Code skills marketplace featuring production-ready skills for enhanced development workflows.",
-    "skill_count": 193,
-    "skill_lines_total": 49919,
-    "skill_lines_avg": 259,
+    "skill_count": 194,
+    "skill_lines_total": 50053,
+    "skill_lines_avg": 258,
     "skill_lines_min": 13,
     "skill_lines_max": 1573,
     "skill_lines_median": 189,
-    "skill_words_total": 407676,
-    "skill_words_avg": 2112,
-    "code_blocks_total": 1091,
-    "code_blocks_avg": 5.7,
+    "skill_words_total": 409233,
+    "skill_words_avg": 2109,
+    "code_blocks_total": 1092,
+    "code_blocks_avg": 5.6,
     "code_languages": [
       "bash",
       "caddy",
@@ -4098,14 +4098,14 @@
       "name",
       "title"
     ],
-    "reference_files": 539,
+    "reference_files": 540,
     "eval_files": 30,
-    "test_files": 436,
-    "total_files": 1958,
-    "total_size_mb": 36.74,
+    "test_files": 437,
+    "total_files": 1960,
+    "total_size_mb": 36.77,
     "file_types": {
-      "md": 838,
-      "py": 788,
+      "md": 839,
+      "py": 789,
       "sh": 60,
       "json": 56,
       "html": 45,
@@ -4160,9 +4160,9 @@
       "js": 3,
       "yml": 2,
       "cmd": 1,
-      "dot": 1,
+      "py": 1,
       "ts": 1,
-      "py": 1
+      "dot": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -4265,12 +4265,12 @@
     "reference_files": 145,
     "eval_files": 0,
     "test_files": 901,
-    "total_files": 4994,
-    "total_size_mb": 63.1,
+    "total_files": 4993,
+    "total_size_mb": 63.09,
     "file_types": {
       "md": 2958,
       "js": 1167,
-      "json": 281,
+      "json": 280,
       "py": 191,
       "yaml": 60,
       "cjs": 38,
@@ -4387,7 +4387,7 @@
     "eval_files": 0,
     "test_files": 0,
     "total_files": 466,
-    "total_size_mb": 78.7,
+    "total_size_mb": 78.72,
     "file_types": {
       "png": 132,
       "md": 124,
@@ -4496,8 +4496,8 @@
       "yml": 6,
       "csv": 3,
       "svg": 3,
-      "txt": 2,
       "yaml": 2,
+      "txt": 2,
       "png": 1
     },
     "has_license": true,
@@ -4613,12 +4613,12 @@
       "json": 14,
       "py": 13,
       "yml": 7,
-      "ts": 3,
       "mjs": 3,
+      "ts": 3,
       "jsonl": 2,
       "png": 1,
-      "ps1": 1,
-      "sh": 1
+      "sh": 1,
+      "ps1": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -4697,8 +4697,8 @@
       "md": 84,
       "py": 3,
       "yml": 3,
-      "json": 1,
       "sh": 1,
+      "json": 1,
       "png": 1
     },
     "has_license": true,
@@ -4797,7 +4797,7 @@
       "toml": 7,
       "yaml": 5,
       "jpg": 5,
-      "mjs": 4
+      "ts": 4
     },
     "has_license": true,
     "has_readme": true,
