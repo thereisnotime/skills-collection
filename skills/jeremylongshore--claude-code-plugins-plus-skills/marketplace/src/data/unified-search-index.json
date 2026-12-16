@@ -5370,7 +5370,7 @@
       "slug": "excel-analyst-pro",
       "name": "excel-analyst-pro",
       "displayName": "excel analyst pro",
-      "description": "Professional financial modeling toolkit for Claude Code with auto-invoked Skills and Excel MCP integration. Build DCF models, LBO analysis, variance reports, and pivot tables using natural language.",
+      "description": "Financial modeling skills for Claude Code: DCF, LBO, variance analysis and pivot tables. The LBO modeler builds a fully formula-linked Excel workbook from sourced inputs and verifies that every output recalculates when an assumption changes.",
       "category": "business-tools",
       "keywords": [
         "excel",
@@ -5391,15 +5391,15 @@
         "email": "jeremy@intentsolutions.io"
       },
       "authorType": "official",
-      "version": "1.22.0",
+      "version": "1.23.0",
       "isFeatured": true,
       "isNew": false,
       "badges": [],
       "skillCount": 4,
-      "verificationScore": 96,
+      "verificationScore": 95,
       "verificationGrade": "A",
       "verificationBadge": "gold",
-      "searchText": "excel analyst pro professional financial modeling toolkit for claude code with auto-invoked skills and excel mcp integration. build dcf models, lbo analysis, variance reports, and pivot tables using natural language. business-tools excel financial-modeling dcf lbo valuation variance-analysis pivot-tables investment-banking private-equity financial-analysis skills mcp"
+      "searchText": "excel analyst pro financial modeling skills for claude code: dcf, lbo, variance analysis and pivot tables. the lbo modeler builds a fully formula-linked excel workbook from sourced inputs and verifies that every output recalculates when an assumption changes. business-tools excel financial-modeling dcf lbo valuation variance-analysis pivot-tables investment-banking private-equity financial-analysis skills mcp"
     },
     {
       "type": "plugin",
@@ -11173,7 +11173,7 @@
       "slug": "langfuse-pack",
       "name": "langfuse-pack",
       "displayName": "langfuse pack",
-      "description": "Five executable Langfuse operator workflows for trace ingestion, experiment regressions, prompt release review, recorded cost and data-boundary evidence. Offline receipt analysis without provider calls.",
+      "description": "Five Langfuse operators for trace ingestion, experiment regressions, prompt release review, recorded cost and data boundaries. Each probes access, captures read-only evidence from the current public API, and analyses it with tested scripts.",
       "category": "saas-packs",
       "keywords": [
         "langfuse",
@@ -11190,15 +11190,15 @@
         "url": "https://github.com/jeremylongshore"
       },
       "authorType": "official",
-      "version": "2.0.0",
+      "version": "2.1.0",
       "isFeatured": false,
       "isNew": false,
       "badges": [],
       "skillCount": 5,
-      "verificationScore": 93,
+      "verificationScore": 97,
       "verificationGrade": "A",
       "verificationBadge": "gold",
-      "searchText": "langfuse pack five executable langfuse operator workflows for trace ingestion, experiment regressions, prompt release review, recorded cost and data-boundary evidence. offline receipt analysis without provider calls. saas-packs langfuse observability tracing prompts evaluation llm-ops monitoring"
+      "searchText": "langfuse pack five langfuse operators for trace ingestion, experiment regressions, prompt release review, recorded cost and data boundaries. each probes access, captures read-only evidence from the current public api, and analyses it with tested scripts. saas-packs langfuse observability tracing prompts evaluation llm-ops monitoring"
     },
     {
       "type": "plugin",
@@ -33842,7 +33842,7 @@
         "Bash(cmd:*)"
       ],
       "compatibleWith": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "parentPlugin": {
         "name": "excel-analyst-pro",
         "category": "business-tools"
@@ -33854,23 +33854,21 @@
       "id": "excel-lbo-modeler",
       "slug": "excel-lbo-modeler",
       "name": "excel-lbo-modeler",
-      "description": "Build leveraged buyout (LBO) models in Excel with debt schedules and IRR analysis. Use when structuring LBO transactions or analyzing PE returns. Trigger with phrases like 'excel lbo', 'build lbo model', 'calculate pe returns'.",
+      "description": "Build a leveraged buyout model as a real Excel workbook in which every calculated cell is a formula linked to one Assumptions sheet, then prove it recalculates. Use when structuring a buyout, sizing debt, or estimating private equity returns from supplied financials. Trigger with phrases like \"excel lbo\", \"build lbo model\", \"calculate pe returns\".",
       "category": "business-tools",
       "allowedTools": [
         "Read",
         "Write",
         "Edit",
-        "Grep",
-        "Glob",
-        "Bash(cmd:*)"
+        "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "parentPlugin": {
         "name": "excel-analyst-pro",
         "category": "business-tools"
       },
-      "searchText": "excel-lbo-modeler build leveraged buyout (lbo) models in excel with debt schedules and irr analysis. use when structuring lbo transactions or analyzing pe returns. trigger with phrases like 'excel lbo', 'build lbo model', 'calculate pe returns'. business-tools read write edit grep glob bash(cmd:*) "
+      "searchText": "excel-lbo-modeler build a leveraged buyout model as a real excel workbook in which every calculated cell is a formula linked to one assumptions sheet, then prove it recalculates. use when structuring a buyout, sizing debt, or estimating private equity returns from supplied financials. trigger with phrases like \"excel lbo\", \"build lbo model\", \"calculate pe returns\". business-tools read write edit bash(python3:*) "
     },
     {
       "type": "skill",
@@ -33888,7 +33886,7 @@
         "Bash(cmd:*)"
       ],
       "compatibleWith": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "parentPlugin": {
         "name": "excel-analyst-pro",
         "category": "business-tools"
@@ -33911,7 +33909,7 @@
         "Bash(cmd:*)"
       ],
       "compatibleWith": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "parentPlugin": {
         "name": "excel-analyst-pro",
         "category": "business-tools"
@@ -47289,95 +47287,97 @@
       "id": "langfuse-cost-forensics",
       "slug": "langfuse-cost-forensics",
       "name": "langfuse-cost-forensics",
-      "description": "Audit Langfuse recorded-cost observations for missing usage, unavailable cost, cursor gaps and scope mismatches. Separate explicit zero from unknown and partial subtotals from complete retrieved sets. Use when reviewing this evidence. Trigger with \"Langfuse spend looks wrong\", \"missing generation cost\" or \"does this first page prove our total?\".",
+      "description": "Capture and audit Langfuse recorded-cost observations for missing usage, unavailable cost, cursor gaps and scope mismatches. Separate explicit zero from unknown and partial subtotals from complete retrieved sets. Use when reviewing Langfuse cost evidence for a time window. Trigger with \"Langfuse spend looks wrong\", \"missing generation cost\" or \"does this first page prove our total?\".",
       "category": "saas-packs",
       "allowedTools": [
         "Read",
-        "Bash(python3:*)"
+        "Bash(python3:*)",
+        "Bash(date:*)"
       ],
       "compatibleWith": [],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "parentPlugin": {
         "name": "langfuse-pack",
         "category": "saas-packs"
       },
-      "searchText": "langfuse-cost-forensics audit langfuse recorded-cost observations for missing usage, unavailable cost, cursor gaps and scope mismatches. separate explicit zero from unknown and partial subtotals from complete retrieved sets. use when reviewing this evidence. trigger with \"langfuse spend looks wrong\", \"missing generation cost\" or \"does this first page prove our total?\". saas-packs read bash(python3:*) "
+      "searchText": "langfuse-cost-forensics capture and audit langfuse recorded-cost observations for missing usage, unavailable cost, cursor gaps and scope mismatches. separate explicit zero from unknown and partial subtotals from complete retrieved sets. use when reviewing langfuse cost evidence for a time window. trigger with \"langfuse spend looks wrong\", \"missing generation cost\" or \"does this first page prove our total?\". saas-packs read bash(python3:*) bash(date:*) "
     },
     {
       "type": "skill",
       "id": "langfuse-data-boundary-auditor",
       "slug": "langfuse-data-boundary-auditor",
       "name": "langfuse-data-boundary-auditor",
-      "description": "Audit supplied Langfuse observation payloads for unapproved fields, incomplete cursor coverage and retention evidence gaps. Separate project retention from Cloud access windows and dataset/audit/external-copy scope. Use when reviewing this evidence. Trigger with \"review a Langfuse debug export\", \"did anonymization leave metadata?\" or \"does retention cover all these Langfuse records?\".",
+      "description": "Audit Langfuse observation payloads for fields outside a reviewed field policy, incomplete cursor coverage and retention evidence gaps, capturing the evidence with read-only API calls. Separate project retention from Cloud access windows and dataset/audit/external-copy scope. Use when reviewing what Langfuse stores. Trigger with \"review a Langfuse debug export\", \"did anonymization leave metadata?\" or \"does retention cover all these Langfuse records?\".",
       "category": "saas-packs",
       "allowedTools": [
         "Read",
         "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "parentPlugin": {
         "name": "langfuse-pack",
         "category": "saas-packs"
       },
-      "searchText": "langfuse-data-boundary-auditor audit supplied langfuse observation payloads for unapproved fields, incomplete cursor coverage and retention evidence gaps. separate project retention from cloud access windows and dataset/audit/external-copy scope. use when reviewing this evidence. trigger with \"review a langfuse debug export\", \"did anonymization leave metadata?\" or \"does retention cover all these langfuse records?\". saas-packs read bash(python3:*) "
+      "searchText": "langfuse-data-boundary-auditor audit langfuse observation payloads for fields outside a reviewed field policy, incomplete cursor coverage and retention evidence gaps, capturing the evidence with read-only api calls. separate project retention from cloud access windows and dataset/audit/external-copy scope. use when reviewing what langfuse stores. trigger with \"review a langfuse debug export\", \"did anonymization leave metadata?\" or \"does retention cover all these langfuse records?\". saas-packs read bash(python3:*) "
     },
     {
       "type": "skill",
       "id": "langfuse-experiment-guardian",
       "slug": "langfuse-experiment-guardian",
       "name": "langfuse-experiment-guardian",
-      "description": "Compare Langfuse experiment baseline and candidate results at case level using reviewed dataset, content and evaluator identities. Detect missing cases, evaluator errors and critical regressions before proposing a release. Use when reviewing these cases. Trigger with \"Langfuse experiment passed on average\", \"candidate lost evaluation cases\" or \"can this experiment replace our reviewed baseline?\".",
+      "description": "Compare Langfuse experiment baseline and candidate results at case level using reviewed dataset, content and evaluator identities. Detect missing cases, evaluator errors and critical regressions before proposing a release. Use when reviewing whether a candidate experiment can replace a reviewed baseline. Trigger with \"Langfuse experiment passed on average\", \"candidate lost evaluation cases\" or \"can this experiment replace our reviewed baseline?\".",
       "category": "saas-packs",
       "allowedTools": [
         "Read",
         "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "parentPlugin": {
         "name": "langfuse-pack",
         "category": "saas-packs"
       },
-      "searchText": "langfuse-experiment-guardian compare langfuse experiment baseline and candidate results at case level using reviewed dataset, content and evaluator identities. detect missing cases, evaluator errors and critical regressions before proposing a release. use when reviewing these cases. trigger with \"langfuse experiment passed on average\", \"candidate lost evaluation cases\" or \"can this experiment replace our reviewed baseline?\". saas-packs read bash(python3:*) "
+      "searchText": "langfuse-experiment-guardian compare langfuse experiment baseline and candidate results at case level using reviewed dataset, content and evaluator identities. detect missing cases, evaluator errors and critical regressions before proposing a release. use when reviewing whether a candidate experiment can replace a reviewed baseline. trigger with \"langfuse experiment passed on average\", \"candidate lost evaluation cases\" or \"can this experiment replace our reviewed baseline?\". saas-packs read bash(python3:*) "
     },
     {
       "type": "skill",
       "id": "langfuse-prompt-release-guardian",
       "slug": "langfuse-prompt-release-guardian",
       "name": "langfuse-prompt-release-guardian",
-      "description": "Review Langfuse prompt promotions or rollbacks using explicit versions, fresh label snapshots, reviewed content hashes and runtime variable contracts. Verify supplied prompt webhooks without treating signatures as release approval. Use when reviewing this evidence. Trigger with \"promote this Langfuse prompt\", \"check a prompt rollback\" or \"is this signed prompt update enough to deploy?\".",
+      "description": "Review Langfuse prompt promotions or rollbacks using explicit versions, fresh label snapshots, reviewed content hashes and runtime template-variable contracts. Capture the evidence with read-only API calls and verify supplied prompt webhooks without treating signatures as release approval. Use when reviewing a prompt release. Trigger with \"promote this Langfuse prompt\", \"check a prompt rollback\" or \"is this signed prompt update enough to deploy?\".",
       "category": "saas-packs",
       "allowedTools": [
         "Read",
+        "Edit",
         "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "parentPlugin": {
         "name": "langfuse-pack",
         "category": "saas-packs"
       },
-      "searchText": "langfuse-prompt-release-guardian review langfuse prompt promotions or rollbacks using explicit versions, fresh label snapshots, reviewed content hashes and runtime variable contracts. verify supplied prompt webhooks without treating signatures as release approval. use when reviewing this evidence. trigger with \"promote this langfuse prompt\", \"check a prompt rollback\" or \"is this signed prompt update enough to deploy?\". saas-packs read bash(python3:*) "
+      "searchText": "langfuse-prompt-release-guardian review langfuse prompt promotions or rollbacks using explicit versions, fresh label snapshots, reviewed content hashes and runtime template-variable contracts. capture the evidence with read-only api calls and verify supplied prompt webhooks without treating signatures as release approval. use when reviewing a prompt release. trigger with \"promote this langfuse prompt\", \"check a prompt rollback\" or \"is this signed prompt update enough to deploy?\". saas-packs read edit bash(python3:*) "
     },
     {
       "type": "skill",
       "id": "langfuse-trace-ingestion-medic",
       "slug": "langfuse-trace-ingestion-medic",
       "name": "langfuse-trace-ingestion-medic",
-      "description": "Investigate missing, partial or incorrectly nested Langfuse observations by reconciling a captured OTLP batch with Observations API v2 readbacks. Use when traces disappear after a serverless exit, exported spans are absent, or parent context differs. Trigger with \"Langfuse spans missing\", \"flush succeeded but no observations\" or \"why is this Langfuse child at the root?\".",
+      "description": "Detect and analyze missing, partial or incorrectly nested Langfuse observations by reconciling a captured OTLP batch with Observations API v2 readbacks. Use when traces disappear after a serverless exit, exported spans are absent, or parent context differs. Trigger with \"Langfuse spans missing\", \"flush succeeded but no observations\" or \"why is this Langfuse child at the root?\".",
       "category": "saas-packs",
       "allowedTools": [
         "Read",
         "Bash(python3:*)"
       ],
       "compatibleWith": [],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "parentPlugin": {
         "name": "langfuse-pack",
         "category": "saas-packs"
       },
-      "searchText": "langfuse-trace-ingestion-medic investigate missing, partial or incorrectly nested langfuse observations by reconciling a captured otlp batch with observations api v2 readbacks. use when traces disappear after a serverless exit, exported spans are absent, or parent context differs. trigger with \"langfuse spans missing\", \"flush succeeded but no observations\" or \"why is this langfuse child at the root?\". saas-packs read bash(python3:*) "
+      "searchText": "langfuse-trace-ingestion-medic detect and analyze missing, partial or incorrectly nested langfuse observations by reconciling a captured otlp batch with observations api v2 readbacks. use when traces disappear after a serverless exit, exported spans are absent, or parent context differs. trigger with \"langfuse spans missing\", \"flush succeeded but no observations\" or \"why is this langfuse child at the root?\". saas-packs read bash(python3:*) "
     },
     {
       "type": "skill",

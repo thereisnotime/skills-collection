@@ -22,13 +22,13 @@ platforms.
               |                 |                  |
               v                 v                  v
   +-----------------+  +----------------+  +------------------+
-  | DataForSEO MCP  |  | Individual     |  | Custom MCP       |
-  | (Recommended)   |  | MCP Servers    |  | Servers          |
+  | DataForSEO MCP  |  | Built-in       |  | Custom MCP       |
+  | (Recommended)   |  | Google tools   |  | Servers          |
   |                 |  |                |  |                  |
   | - SERP data     |  | - GSC          |  | - Analytics      |
-  | - Keywords      |  | - Ahrefs       |  | - CMS APIs       |
-  | - Backlinks     |  | - Semrush      |  | - Custom data    |
-  | - On-page       |  | - PageSpeed    |  |                  |
+  | - Keywords      |  | - PageSpeed    |  | - CMS APIs       |
+  | - Backlinks     |  |                |  | - Custom data    |
+  | - On-page       |  |                |  |                  |
   | - Domain data   |  |                |  |                  |
   | - Content       |  |                |  |                  |
   | - AI Optim.     |  |                |  |                  |
@@ -189,7 +189,7 @@ claude mcp add dataforseo \
 **Or remote server (no local install needed):**
 
 ```bash
-DATAFORSEO_BASIC_AUTH="$(printf '%s:%s' "$DATAFORSEO_USERNAME" "$DATAFORSEO_PASSWORD" | base64)"
+DATAFORSEO_BASIC_AUTH="$(printf '%s:%s' "$DATAFORSEO_USERNAME" "$DATAFORSEO_PASSWORD" | base64 | tr -d '\n')"
 claude mcp add --transport http dataforseo https://mcp.dataforseo.com/http \
   --header "Authorization: Basic ${DATAFORSEO_BASIC_AUTH}"
 ```
@@ -260,21 +260,20 @@ claude mcp add --transport http dataforseo https://mcp.dataforseo.com/http \
 
 ---
 
-## Alternative Individual MCP Integrations
+## Built-in Google Integrations
 
-The following individual MCP servers can be used instead of (or alongside)
-DataForSEO for teams that already have accounts with these platforms.
+`/blog google` adds free first-party data from Google alongside DataForSEO. It
+needs your own Google credentials, but no MCP server.
 
-## Google Search Console MCP
+## Google Search Console (built in)
 
 ### What It Enables
 
-| Feature | Without GSC MCP | With GSC MCP |
+| Feature | Without Search Console | With Search Console |
 |---------|----------------|--------------|
-| Content decay detection | Manual check | Automated: flags posts with 20%+ QoQ traffic decline |
+| Content decay detection | Manual check | Clicks and impressions per page, to compare between periods |
 | Keyword tracking | Not available | Live keyword rankings and CTR data |
 | Query analysis | Not available | Actual search queries driving traffic |
-| AI Overview impact | Not available | CTR changes when AI Overviews appear |
 | Freshness scheduling | Time-based (30 days) | Data-driven (based on actual performance drops) |
 
 ### Enhanced Workflows
@@ -308,22 +307,14 @@ Freshness Update Queue (Data-Driven)
 | blog-writing-tips  | 30 days ago | +5% QoQ        | Low      |
 ```
 
-### Configuration
+### Setup
 
-Add the GSC MCP server to your Claude Code settings (`~/.claude/settings.json`):
+No MCP server is needed. Search Console access is built into `claude-blog`:
 
-```json
-{
-  "mcpServers": {
-    "google-search-console": {
-      "command": "npx",
-      "args": ["-y", "@anthropic/gsc-mcp-server"],
-      "env": {
-        "GSC_CREDENTIALS_PATH": "/path/to/credentials.json"
-      }
-    }
-  }
-}
+```
+/blog google setup            # check or configure credentials
+/blog google gsc <property>   # clicks, impressions, CTR and position
+/blog google inspect <url>    # index status of one URL
 ```
 
 **Setup requirements**:
@@ -331,129 +322,19 @@ Add the GSC MCP server to your Claude Code settings (`~/.claude/settings.json`):
 2. OAuth credentials or service account key
 3. Site verified in Google Search Console
 
----
-
-## Ahrefs MCP
-
-### What It Enables
-
-| Feature | Without Ahrefs MCP | With Ahrefs MCP |
-|---------|-------------------|-----------------|
-| Backlink analysis | Not available | Referring domains, anchor text distribution |
-| Keyword research | WebSearch only | Search volume, difficulty, SERP features |
-| Competitor monitoring | Manual WebSearch | Automated gap analysis and tracking |
-| Content gap analysis | Not available | Keywords competitors rank for that you don't |
-| Domain Rating | Not available | Live DR tracking |
-
-### Enhanced Workflows
-
-**`/blog brief` with Ahrefs data**:
-
-Content briefs can include precise keyword metrics:
-
-```
-Target Keywords
-- Primary: "kubernetes monitoring" (2,400/mo, KD 45)
-- Secondary: "k8s observability" (890/mo, KD 32)
-- Question: "how to monitor kubernetes clusters" (720/mo, KD 28)
-
-Competitor Content Gap
-| Keyword                    | Competitor A | Competitor B | You  |
-|---------------------------|-------------|-------------|------|
-| kubernetes alerting setup  | #3          | #7          | -    |
-| prometheus vs datadog      | #5          | #2          | -    |
-| k8s monitoring best practices | #1       | #4          | #12  |
-```
-
-**`/blog strategy` with Ahrefs data**:
-
-Strategy documents gain competitive intelligence with actual metrics:
-
-```
-Competitive Landscape
-| Competitor      | DR  | Blog Posts | Avg Traffic/Post | Top Keywords |
-|----------------|-----|-----------|-----------------|-------------|
-| competitor-a.com | 72  | 340       | 2,100           | 890         |
-| competitor-b.com | 65  | 180       | 1,400           | 520         |
-| your-site.com    | 45  | 47        | 380             | 120         |
-
-Opportunity: 234 keywords where competitors rank but you don't
-```
-
-### Configuration
-
-```json
-{
-  "mcpServers": {
-    "ahrefs": {
-      "command": "npx",
-      "args": ["-y", "@anthropic/ahrefs-mcp-server"],
-      "env": {
-        "AHREFS_API_KEY": "your-api-key"
-      }
-    }
-  }
-}
-```
-
-**Setup requirements**:
-1. Ahrefs account with API access (Standard plan or higher)
-2. API key from Ahrefs dashboard
+Earlier versions of this guide named an npm package, `@anthropic/gsc-mcp-server`,
+that does not exist. If you added a `google-search-console` entry for it under
+`mcpServers`, remove that entry.
 
 ---
 
-## Semrush MCP
+## PageSpeed Insights (built in)
 
 ### What It Enables
 
-| Feature | Without Semrush MCP | With Semrush MCP |
-|---------|-------------------|-----------------|
-| Keyword gap analysis | Not available | Side-by-side keyword overlap with competitors |
-| Position tracking | Not available | Daily rank tracking for target keywords |
-| Topic research | WebSearch only | Semrush Topic Research data |
-| Content audit | Quality-only scoring | Quality + traffic + keyword data |
-
-### Enhanced Workflows
-
-**`/blog strategy` with Semrush data**:
-
-Topic research backed by Semrush's keyword clustering:
-
-```
-Content Pillar: Kubernetes Monitoring
-| Topic Cluster      | Keywords | Total Volume | Avg KD | Gap Score |
-|-------------------|----------|-------------|--------|-----------|
-| Setup & Config     | 34       | 12,400      | 38     | High      |
-| Tools Comparison   | 22       | 8,900       | 52     | Medium    |
-| Best Practices     | 18       | 6,200       | 41     | High      |
-| Troubleshooting    | 45       | 15,100      | 29     | Low       |
-```
-
-### Configuration
-
-```json
-{
-  "mcpServers": {
-    "semrush": {
-      "command": "npx",
-      "args": ["-y", "@anthropic/semrush-mcp-server"],
-      "env": {
-        "SEMRUSH_API_KEY": "your-api-key"
-      }
-    }
-  }
-}
-```
-
----
-
-## PageSpeed Insights MCP
-
-### What It Enables
-
-| Feature | Without PSI MCP | With PSI MCP |
+| Feature | Without PageSpeed | With PageSpeed |
 |---------|----------------|-------------|
-| Core Web Vitals | Not available | LCP, FID, CLS, INP measurements |
+| Core Web Vitals | Not available | LCP, CLS, INP measurements |
 | TTFB monitoring | Not available | Server response time (critical for AI crawlers) |
 | Performance scoring | Not available | Lighthouse performance score |
 | AI crawl readiness | Manual check | Automated TTFB < 200ms verification |
@@ -476,25 +357,23 @@ AI Crawler Readiness
 Your pages are accessible to AI crawlers (GPTBot, ClaudeBot, PerplexityBot).
 ```
 
-### Configuration
+### Setup
 
-```json
-{
-  "mcpServers": {
-    "pagespeed": {
-      "command": "npx",
-      "args": ["-y", "@anthropic/pagespeed-mcp-server"],
-      "env": {
-        "PAGESPEED_API_KEY": "your-google-api-key"
-      }
-    }
-  }
-}
+No MCP server is needed. PageSpeed Insights is built into `claude-blog`:
+
+```
+/blog google setup              # check or configure the API key
+/blog google pagespeed <url>    # Lighthouse scores plus real-user data
+/blog google crux <url>         # real-user data only
 ```
 
 **Setup requirements**:
 1. Google Cloud project with PageSpeed Insights API enabled
 2. API key from Google Cloud Console
+
+Earlier versions of this guide named an npm package,
+`@anthropic/pagespeed-mcp-server`, that does not exist. If you added a
+`pagespeed` entry for it under `mcpServers`, remove that entry.
 
 ---
 
@@ -541,10 +420,8 @@ Never commit API keys to version control. Use environment variables:
 
 ```bash
 # Add to ~/.bashrc or ~/.zshrc
-export AHREFS_API_KEY="your-key"
-export SEMRUSH_API_KEY="your-key"
-export GSC_CREDENTIALS_PATH="/path/to/credentials.json"
-export PAGESPEED_API_KEY="your-key"
+export DATAFORSEO_USERNAME="your-username"
+export DATAFORSEO_PASSWORD="your-password"
 ```
 
 Then reference them in settings:
@@ -552,11 +429,12 @@ Then reference them in settings:
 ```json
 {
   "mcpServers": {
-    "ahrefs": {
+    "dataforseo": {
       "command": "npx",
-      "args": ["-y", "@anthropic/ahrefs-mcp-server"],
+      "args": ["-y", "dataforseo-mcp-server"],
       "env": {
-        "AHREFS_API_KEY": "${AHREFS_API_KEY}"
+        "DATAFORSEO_USERNAME": "${DATAFORSEO_USERNAME}",
+        "DATAFORSEO_PASSWORD": "${DATAFORSEO_PASSWORD}"
       }
     }
   }
@@ -574,7 +452,7 @@ identify posts that need immediate attention:
 
 ```
 1. /blog audit content/blog/        # Quality scores for all posts
-2. GSC MCP provides traffic data    # QoQ traffic changes
+2. /blog google gsc <property>      # QoQ traffic changes
 3. Combined report identifies:
    - High quality but declining traffic  --> needs freshness update
    - Low quality and declining traffic   --> needs full rewrite
@@ -582,13 +460,13 @@ identify posts that need immediate attention:
 4. /blog calendar                    # Auto-prioritized update schedule
 ```
 
-### Competitor-Informed Content Strategy (Ahrefs + Strategy)
+### Competitor-Informed Content Strategy (DataForSEO + Strategy)
 
-Use Ahrefs data to ground your content strategy in competitive intelligence:
+Use DataForSEO data to ground your content strategy in competitive intelligence:
 
 ```
 1. /blog strategy "your-niche"      # Base strategy from analysis
-2. Ahrefs MCP provides:
+2. DataForSEO MCP provides:
    - Competitor keyword rankings
    - Content gap keywords
    - Backlink opportunities
@@ -605,9 +483,9 @@ Validate both content quality and technical readiness for AI crawlers:
 
 ```
 1. /blog geo content/blog/post.mdx  # Content-level GEO audit
-2. PageSpeed MCP provides:
-   - TTFB measurement (must be < 200ms)
-   - JavaScript rendering check
+2. /blog google pagespeed <url> provides:
+   - Server response time (target < 200ms)
+   - Lighthouse performance score
    - Core Web Vitals scores
 3. Combined report covers:
    - Content optimization (answer-first, freshness, FAQ)

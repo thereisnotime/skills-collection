@@ -142,7 +142,7 @@ def test_workflows_pin_reviewed_action_releases_by_sha() -> None:
 
     expected = {
         "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",
-        "actions/setup-python": "5fda3b95a4ea91299a34e894583c3862153e4b97",
+        "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
         "actions/setup-node": "949feb2413d6458794dcd2491c4babbbce0c15c1",
     }
     for action, sha in expected.items():
@@ -578,7 +578,7 @@ def test_consistency_checker_discovers_skill_relative_resources_and_agents(
 
 def _public_fixture(root: Path) -> None:
     public = "https://github.com/AgriciDaniel/claude-blog"
-    version = "2.4.0"
+    version = "2.4.1"
     raw_sh = (
         "https://raw.githubusercontent.com/AgriciDaniel/claude-blog/main/install.sh"
     )
@@ -906,7 +906,7 @@ def test_public_release_validator_rejects_version_collision(
     _public_fixture(tmp_path)
     pyproject = tmp_path / "pyproject.toml"
     pyproject.write_text(
-        pyproject.read_text(encoding="utf-8").replace("2.4.0", "2.1.0"),
+        pyproject.read_text(encoding="utf-8").replace("2.4.1", "2.1.0"),
         encoding="utf-8",
     )
     report = module.validate(tmp_path)

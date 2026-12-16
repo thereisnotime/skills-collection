@@ -1,8 +1,8 @@
 {
   "name": "stripe",
   "displayName": "Stripe",
-  "version": "0.2.7",
-  "description": "Stripe plugin for Gemini and Gemini Agent with skills for Stripe integrations, best practices, and a remote MCP server configuration.",
+  "version": "0.2.9",
+  "description": "Accept payments and manage your business with Stripe. Build and debug integrations with help from the Docs. Set up hosting, domains, and databases. Incorporate your company with Stripe Atlas.",
   "author": {
     "name": "Stripe",
     "url": "https://stripe.com"

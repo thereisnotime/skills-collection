@@ -9843,7 +9843,7 @@
       "path": "AgriciDaniel--claude-blog/agents/blog-researcher.md",
       "remote_path": "agents/blog-researcher.md",
       "lines": 282,
-      "words": 2049,
+      "words": 2069,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -9877,7 +9877,7 @@
       "path": "AgriciDaniel--claude-blog/agents/blog-reviewer.md",
       "remote_path": "agents/blog-reviewer.md",
       "lines": 301,
-      "words": 2470,
+      "words": 2477,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -10048,8 +10048,8 @@
       "description": ">",
       "path": "AgriciDaniel--claude-blog/skills/blog-google/SKILL.md",
       "remote_path": "skills/blog-google/SKILL.md",
-      "lines": 359,
-      "words": 2390,
+      "lines": 360,
+      "words": 2398,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -10287,7 +10287,7 @@
       "path": "AgriciDaniel--claude-blog/skills/blog-cluster/SKILL.md",
       "remote_path": "skills/blog-cluster/SKILL.md",
       "lines": 255,
-      "words": 2425,
+      "words": 2422,
       "code_blocks": 1,
       "languages": [],
       "license": "MIT"
@@ -10298,7 +10298,7 @@
       "path": "AgriciDaniel--claude-blog/skills/blog-geo/SKILL.md",
       "remote_path": "skills/blog-geo/SKILL.md",
       "lines": 357,
-      "words": 2130,
+      "words": 2135,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -11156,7 +11156,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-retro/SKILL.md",
       "remote_path": "skills/ce-retro/SKILL.md",
       "lines": 49,
-      "words": 1299,
+      "words": 1288,
       "code_blocks": 0,
       "languages": []
     },
@@ -11813,8 +11813,8 @@
       "description": "\"12-agent academic writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation formats",
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
-      "lines": 719,
-      "words": 10104,
+      "lines": 721,
+      "words": 10206,
       "code_blocks": 4,
       "languages": []
     },
@@ -12135,8 +12135,8 @@
       "description": "\"Verifies citations against the target journals format requirements and flags non-compliant entries\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
-      "lines": 561,
-      "words": 6681,
+      "lines": 587,
+      "words": 7519,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -22363,8 +22363,8 @@
       "description": "Cloudflare's official cf CLI (1.0, generally available) \u2014 the recommended default CLI for all new and existing Cloudflare projects. Use for finding and running Cloudflare commands from the terminal \u2014 ",
       "path": "cloudflare--skills/skills/cf-cli/SKILL.md",
       "remote_path": "skills/cf-cli/SKILL.md",
-      "lines": 97,
-      "words": 1134,
+      "lines": 98,
+      "words": 1175,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -22534,7 +22534,7 @@
       "path": "cloudflare--skills/skills/cloudflare/SKILL.md",
       "remote_path": "skills/cloudflare/SKILL.md",
       "lines": 178,
-      "words": 4127,
+      "words": 4137,
       "code_blocks": 0,
       "languages": []
     },
@@ -22590,8 +22590,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1398,
-      "words": 31511,
+      "lines": 1405,
+      "words": 31932,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22618,8 +22618,8 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1395,
-      "words": 31202,
+      "lines": 1402,
+      "words": 31623,
       "code_blocks": 0,
       "languages": [],
       "version": "3.42.0",
@@ -24819,8 +24819,8 @@
       "description": "Analyze files and get detailed metadata including size, line counts, modification times, and content statistics. Use when users request file information, statistics, or analysis without modifying file",
       "path": "mhattingpete--claude-skills-marketplace/code-operations-plugin/skills/file-operations/SKILL.md",
       "remote_path": "code-operations-plugin/skills/file-operations/SKILL.md",
-      "lines": 85,
-      "words": 336,
+      "lines": 88,
+      "words": 364,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -33858,25 +33858,27 @@
   "yusufkaraaslan--Skill_Seekers": [
     {
       "name": "skill-seekers",
-      "description": "Generate LLM skills from documentation, codebases, and GitHub repositories",
+      "description": "Use Skill Seekers to find evidence in local Markdown, turn documentation, source code or PDFs into reusable skills, and install or verify skills for an agent.",
       "path": "yusufkaraaslan--Skill_Seekers/scripts/skill_header.md",
       "remote_path": "scripts/skill_header.md",
-      "lines": 44,
-      "words": 122,
-      "code_blocks": 2,
+      "lines": 49,
+      "words": 310,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ]
     },
     {
-      "name": "skill-builder",
-      "description": "Automatically detect source types and build AI skills using Skill Seekers. Use when the user wants to create skills from documentation, repos, PDFs, videos, or other knowledge sources.",
+      "name": "skill-seekers",
+      "description": "Use Skill Seekers to look up local documentation, build a reusable agent skill from files, websites or repositories, or install and verify a generated skill for Codex. Use for conversion, enhancement ",
       "path": "yusufkaraaslan--Skill_Seekers/skills/skill-seekers/SKILL.md",
       "remote_path": "skills/skill-seekers/SKILL.md",
-      "lines": 70,
-      "words": 443,
-      "code_blocks": 0,
-      "languages": []
+      "lines": 55,
+      "words": 587,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "skill-builder",
@@ -60772,13 +60774,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/langfuse-pack/skills/langfuse-prompt-release-guardian/SKILL.md",
       "remote_path": "plugins/saas-packs/langfuse-pack/skills/langfuse-prompt-release-guardian/SKILL.md",
-      "lines": 128,
-      "words": 815,
-      "code_blocks": 1,
+      "lines": 151,
+      "words": 945,
+      "code_blocks": 5,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -60786,13 +60788,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/langfuse-pack/skills/langfuse-experiment-guardian/SKILL.md",
       "remote_path": "plugins/saas-packs/langfuse-pack/skills/langfuse-experiment-guardian/SKILL.md",
-      "lines": 127,
-      "words": 788,
-      "code_blocks": 1,
+      "lines": 139,
+      "words": 1019,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -60800,13 +60802,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/langfuse-pack/skills/langfuse-data-boundary-auditor/SKILL.md",
       "remote_path": "plugins/saas-packs/langfuse-pack/skills/langfuse-data-boundary-auditor/SKILL.md",
-      "lines": 133,
-      "words": 844,
-      "code_blocks": 1,
+      "lines": 137,
+      "words": 905,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -60814,13 +60816,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/langfuse-pack/skills/langfuse-trace-ingestion-medic/SKILL.md",
       "remote_path": "plugins/saas-packs/langfuse-pack/skills/langfuse-trace-ingestion-medic/SKILL.md",
-      "lines": 129,
-      "words": 819,
-      "code_blocks": 1,
+      "lines": 148,
+      "words": 1039,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -60828,13 +60830,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/langfuse-pack/skills/langfuse-cost-forensics/SKILL.md",
       "remote_path": "plugins/saas-packs/langfuse-pack/skills/langfuse-cost-forensics/SKILL.md",
-      "lines": 121,
-      "words": 768,
-      "code_blocks": 1,
+      "lines": 158,
+      "words": 1164,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -89044,19 +89046,21 @@
       "words": 288,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
       "name": "excel-lbo-modeler",
-      "description": "'Build leveraged buyout (LBO) models in Excel with debt schedules and",
+      "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/business-tools/excel-analyst-pro/skills/excel-lbo-modeler/SKILL.md",
       "remote_path": "plugins/business-tools/excel-analyst-pro/skills/excel-lbo-modeler/SKILL.md",
-      "lines": 70,
-      "words": 310,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.22.0",
+      "lines": 129,
+      "words": 1044,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -89068,7 +89072,7 @@
       "words": 286,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -89080,7 +89084,7 @@
       "words": 325,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -111046,7 +111050,7 @@
       "words": 288,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -113729,14 +113733,16 @@
     },
     {
       "name": "excel-lbo-modeler",
-      "description": "'Build leveraged buyout (LBO) models in Excel with debt schedules and",
+      "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/excel-lbo-modeler/SKILL.md",
       "remote_path": "skills/.curated/excel-lbo-modeler/SKILL.md",
-      "lines": 70,
-      "words": 310,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.22.0",
+      "lines": 129,
+      "words": 1044,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -117473,13 +117479,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/langfuse-prompt-release-guardian/SKILL.md",
       "remote_path": "skills/.curated/langfuse-prompt-release-guardian/SKILL.md",
-      "lines": 128,
-      "words": 815,
-      "code_blocks": 1,
+      "lines": 151,
+      "words": 945,
+      "code_blocks": 5,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -121977,13 +121983,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/langfuse-experiment-guardian/SKILL.md",
       "remote_path": "skills/.curated/langfuse-experiment-guardian/SKILL.md",
-      "lines": 127,
-      "words": 788,
-      "code_blocks": 1,
+      "lines": 139,
+      "words": 1019,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -130013,13 +130019,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/langfuse-data-boundary-auditor/SKILL.md",
       "remote_path": "skills/.curated/langfuse-data-boundary-auditor/SKILL.md",
-      "lines": 133,
-      "words": 844,
-      "code_blocks": 1,
+      "lines": 137,
+      "words": 905,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -133974,13 +133980,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/langfuse-trace-ingestion-medic/SKILL.md",
       "remote_path": "skills/.curated/langfuse-trace-ingestion-medic/SKILL.md",
-      "lines": 129,
-      "words": 819,
-      "code_blocks": 1,
+      "lines": 148,
+      "words": 1039,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -134825,7 +134831,7 @@
       "words": 286,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -138874,13 +138880,13 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/langfuse-cost-forensics/SKILL.md",
       "remote_path": "skills/.curated/langfuse-cost-forensics/SKILL.md",
-      "lines": 121,
-      "words": 768,
-      "code_blocks": 1,
+      "lines": 158,
+      "words": 1164,
+      "code_blocks": 3,
       "languages": [
-        "sh"
+        "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -142465,7 +142471,7 @@
       "words": 325,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.22.0",
+      "version": "1.23.0",
       "license": "MIT"
     },
     {
@@ -148738,8 +148744,8 @@
       "description": "Extract design systems from reference UI images and generate implementation-ready UI design prompts. Use when users provide UI screenshots/mockups and want to create consistent designs, generate desig",
       "path": "daymade--claude-code-skills/ui-designer/SKILL.md",
       "remote_path": "ui-designer/SKILL.md",
-      "lines": 192,
-      "words": 911,
+      "lines": 195,
+      "words": 926,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148823,8 +148829,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 812,
-      "words": 8340,
+      "lines": 815,
+      "words": 8356,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148862,8 +148868,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 804,
-      "words": 6169,
+      "lines": 820,
+      "words": 6273,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -149325,8 +149331,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1054,
-      "words": 12313,
+      "lines": 1066,
+      "words": 12431,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -149446,8 +149452,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/meme-creator/SKILL.md",
       "remote_path": "meme-creator/SKILL.md",
-      "lines": 155,
-      "words": 1075,
+      "lines": 189,
+      "words": 1432,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -149482,8 +149488,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/SKILL.md",
       "remote_path": "github-ops/SKILL.md",
-      "lines": 284,
-      "words": 2350,
+      "lines": 292,
+      "words": 2432,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -149884,7 +149890,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/meeting-minutes-taker/SKILL.md",
       "remote_path": "daymade-audio/meeting-minutes-taker/SKILL.md",
       "lines": 718,
-      "words": 5984,
+      "words": 6041,
       "code_blocks": 23,
       "languages": [
         "bash",
@@ -149924,7 +149930,7 @@
       "path": "daymade--claude-code-skills/daymade-audio/transcript-fixer/SKILL.md",
       "remote_path": "daymade-audio/transcript-fixer/SKILL.md",
       "lines": 223,
-      "words": 2549,
+      "words": 2590,
       "code_blocks": 0,
       "languages": []
     },
@@ -150752,7 +150758,7 @@
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
       "lines": 1493,
-      "words": 16117,
+      "words": 16118,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -150880,8 +150886,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/interaction-design-board/SKILL.md",
       "remote_path": "daymade-codex/interaction-design-board/SKILL.md",
-      "lines": 226,
-      "words": 1515,
+      "lines": 229,
+      "words": 1532,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -151785,7 +151791,7 @@
       "path": "affaan-m--everything-claude-code/agents/code-reviewer.md",
       "remote_path": "agents/code-reviewer.md",
       "lines": 324,
-      "words": 2016,
+      "words": 2061,
       "code_blocks": 8,
       "languages": [
         "tsx",
@@ -151797,8 +151803,8 @@
       "description": "Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injectio",
       "path": "affaan-m--everything-claude-code/agents/security-reviewer.md",
       "remote_path": "agents/security-reviewer.md",
-      "lines": 118,
-      "words": 780,
+      "lines": 126,
+      "words": 963,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -152970,8 +152976,8 @@
       "description": "Security review checklist and patterns for adding authentication, handling user input, managing secrets, creating API endpoints, or implementing payment and sensitive features.",
       "path": "affaan-m--everything-claude-code/.agents/skills/security-review/SKILL.md",
       "remote_path": ".agents/skills/security-review/SKILL.md",
-      "lines": 511,
-      "words": 1785,
+      "lines": 609,
+      "words": 2757,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -153702,9 +153708,9 @@
       "description": "TypeScript patterns for strict, type-safe, maintainable code in modern TypeScript and JavaScript applications. Covers strict compiler configuration, type design, narrowing, discriminated unions, gener",
       "path": "affaan-m--everything-claude-code/skills/typescript-patterns/SKILL.md",
       "remote_path": "skills/typescript-patterns/SKILL.md",
-      "lines": 593,
-      "words": 3333,
-      "code_blocks": 24,
+      "lines": 478,
+      "words": 2841,
+      "code_blocks": 17,
       "languages": [
         "bash",
         "jsonc",
@@ -154759,8 +154765,8 @@
       "description": "Instinct-based learning system that observes sessions via hooks, creates atomic instincts with confidence scoring, and evolves them into skills/commands/agents. v2.1 adds project-scoped instincts to p",
       "path": "affaan-m--everything-claude-code/skills/continuous-learning-v2/SKILL.md",
       "remote_path": "skills/continuous-learning-v2/SKILL.md",
-      "lines": 385,
-      "words": 1857,
+      "lines": 405,
+      "words": 2034,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -154983,9 +154989,9 @@
       "description": "Git workflow patterns including branching strategies, commit conventions, keeping history clean and readable, tidying local commits before merging, merge vs rebase, conflict resolution, and collaborat",
       "path": "affaan-m--everything-claude-code/skills/git-workflow/SKILL.md",
       "remote_path": "skills/git-workflow/SKILL.md",
-      "lines": 717,
-      "words": 2384,
-      "code_blocks": 31,
+      "lines": 721,
+      "words": 2689,
+      "code_blocks": 29,
       "languages": [
         "bash",
         "gitignore",
@@ -155333,7 +155339,7 @@
       "path": "affaan-m--everything-claude-code/skills/web-perimeter-owasp-2025-audit/SKILL.md",
       "remote_path": "skills/web-perimeter-owasp-2025-audit/SKILL.md",
       "lines": 260,
-      "words": 2172,
+      "words": 2301,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -156250,9 +156256,9 @@
       "description": "React and Next.js performance optimization patterns adapted from Vercel Engineering's React Best Practices (https://github.com/vercel-labs/agent-skills). Organizes 70+ rules across 8 priority categori",
       "path": "affaan-m--everything-claude-code/skills/react-performance/SKILL.md",
       "remote_path": "skills/react-performance/SKILL.md",
-      "lines": 576,
-      "words": 2507,
-      "code_blocks": 35,
+      "lines": 452,
+      "words": 2117,
+      "code_blocks": 23,
       "languages": [
         "css",
         "ts",
@@ -156396,8 +156402,8 @@
       "description": "\"PreToolUse fact-forcing gate that denies the first Edit/Write/Bash (including MultiEdit and NotebookEdit) attempt until the agent presents concrete facts (importers, data schemas, verbatim user instr",
       "path": "affaan-m--everything-claude-code/skills/gateguard/SKILL.md",
       "remote_path": "skills/gateguard/SKILL.md",
-      "lines": 725,
-      "words": 6421,
+      "lines": 765,
+      "words": 6839,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -156409,9 +156415,9 @@
       "description": "Ruby on Rails security practices for Rails 7.1+ and 8.x apps. Covers production configuration, authentication, authorization, strong parameters, SQL injection, XSS and output escaping, CSRF, file uplo",
       "path": "affaan-m--everything-claude-code/skills/rails-security/SKILL.md",
       "remote_path": "skills/rails-security/SKILL.md",
-      "lines": 525,
-      "words": 2028,
-      "code_blocks": 34,
+      "lines": 438,
+      "words": 1698,
+      "code_blocks": 29,
       "languages": [
         "bash",
         "erb",
@@ -156469,9 +156475,9 @@
       "description": "Kubernetes workload patterns, resource management, RBAC, probes, autoscaling, ConfigMap/Secret handling, and kubectl debugging for production-grade deployments. Use when writing or reviewing Kubernete",
       "path": "affaan-m--everything-claude-code/skills/kubernetes-patterns/SKILL.md",
       "remote_path": "skills/kubernetes-patterns/SKILL.md",
-      "lines": 793,
-      "words": 2777,
-      "code_blocks": 27,
+      "lines": 483,
+      "words": 1999,
+      "code_blocks": 9,
       "languages": [
         "bash",
         "yaml"
@@ -156569,8 +156575,8 @@
       "description": "Run a six-phase verification of a Claude Code session's work \u2014 build, type check, lint, tests with coverage, security grep, and diff review \u2014 then produce a PASS/FAIL verification report. Use when ver",
       "path": "affaan-m--everything-claude-code/skills/verification-loop/SKILL.md",
       "remote_path": "skills/verification-loop/SKILL.md",
-      "lines": 151,
-      "words": 606,
+      "lines": 201,
+      "words": 1147,
       "code_blocks": 8,
       "languages": [
         "bash",
@@ -156959,8 +156965,8 @@
       "description": "Security review checklist and patterns for adding authentication, handling user input, managing secrets, creating API endpoints, or implementing payment and sensitive features.",
       "path": "affaan-m--everything-claude-code/skills/security-review/SKILL.md",
       "remote_path": "skills/security-review/SKILL.md",
-      "lines": 512,
-      "words": 1786,
+      "lines": 610,
+      "words": 2758,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -157825,8 +157831,8 @@
       "description": "Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injectio",
       "path": "affaan-m--everything-claude-code/.kiro/agents/security-reviewer.md",
       "remote_path": ".kiro/agents/security-reviewer.md",
-      "lines": 110,
-      "words": 639,
+      "lines": 118,
+      "words": 822,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -158694,6 +158700,18 @@
       "code_blocks": 10,
       "languages": [
         "java"
+      ]
+    },
+    {
+      "name": "plankton-code-quality",
+      "description": "Manually check formatting on one project file in GitHub Copilot CLI using a trusted, project-installed Prettier or Biome.",
+      "path": "affaan-m--everything-claude-code/manifests/install-assets/copilot-plankton-quality-skill.md",
+      "remote_path": "manifests/install-assets/copilot-plankton-quality-skill.md",
+      "lines": 31,
+      "words": 424,
+      "code_blocks": 1,
+      "languages": [
+        "sh"
       ]
     },
     {
@@ -166988,6 +167006,18 @@
       "version": "2.1.0"
     },
     {
+      "name": "swiftui-patterns",
+      "description": "SwiftUI \uc544\ud0a4\ud14d\ucc98 \ud328\ud134\uacfc @Observable\uc744 \ud65c\uc6a9\ud55c \uc0c1\ud0dc \uad00\ub9ac, \ubdf0 \ud569\uc131, \ub0b4\ube44\uac8c\uc774\uc158, \uc131\ub2a5 \ucd5c\uc801\ud654, \ucd5c\uc2e0 iOS \ubc0f macOS \uc0ac\uc6a9\uc790 \uc778\ud130\ud398\uc774\uc2a4(UI) \ubaa8\ubc94 \uc0ac\ub840\ub97c \ub2e4\ub8f9\ub2c8\ub2e4. SwiftUI \ubdf0\ub97c \uc791\uc131\ud558\uac70\ub098 \ub9ac\ubdf0\ud560 \ub54c, \ub610\ub294 @Observable \uc0c1\ud0dc, \ub0b4\ube44\uac8c\uc774\uc158, \ub80c\ub354\ub9c1 \uc131\ub2a5\uc744 \ub2e4\ub8f0 \ub54c \uc0ac\uc6a9\ud569\ub2c8\ub2e4.",
+      "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/swiftui-patterns/SKILL.md",
+      "remote_path": "docs/ko-KR/skills/swiftui-patterns/SKILL.md",
+      "lines": 261,
+      "words": 873,
+      "code_blocks": 10,
+      "languages": [
+        "swift"
+      ]
+    },
+    {
       "name": "coding-standards",
       "description": "TypeScript, JavaScript, React, Node.js \uac1c\ubc1c\uc744 \uc704\ud55c \ubc94\uc6a9 \ucf54\ub529 \ud45c\uc900, \ubaa8\ubc94 \uc0ac\ub840 \ubc0f \ud328\ud134.",
       "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/coding-standards/SKILL.md",
@@ -167015,6 +167045,18 @@
       ]
     },
     {
+      "name": "swift-actor-persistence",
+      "description": "Swift \uc561\ud130\ub85c \uba54\ubaa8\ub9ac \ub0b4 \uce90\uc2dc\uc640 \ud30c\uc77c \uc800\uc7a5\uc18c\ub97c \uacb0\ud569\ud558\ub294 \ub370\uc774\ud130 \uc601\uc18d\uc131 \ud328\ud134\uc785\ub2c8\ub2e4. Swift\uc5d0\uc11c \ub370\uc774\ud130\ub97c \uc800\uc7a5\ud560 \ub54c \ub370\uc774\ud130 \uacbd\uc7c1\uc744 \ub9c9\uace0 \uc2a4\ub808\ub4dc \uc548\uc804\uc131\uc744 \ud655\ubcf4\ud574\uc57c \ud55c\ub2e4\uba74 \uc774 \uc2a4\ud0ac\uc744 \uc0ac\uc6a9\ud558\uc138\uc694.",
+      "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/swift-actor-persistence/SKILL.md",
+      "remote_path": "docs/ko-KR/skills/swift-actor-persistence/SKILL.md",
+      "lines": 144,
+      "words": 678,
+      "code_blocks": 3,
+      "languages": [
+        "swift"
+      ]
+    },
+    {
       "name": "backend-patterns",
       "description": "Node.js, Express, Next.js API \ub77c\uc6b0\ud2b8\ub97c \uc704\ud55c \ubc31\uc5d4\ub4dc \uc544\ud0a4\ud14d\ucc98 \ud328\ud134, API \uc124\uacc4, \ub370\uc774\ud130\ubca0\uc774\uc2a4 \ucd5c\uc801\ud654 \ubc0f \uc11c\ubc84 \uc0ac\uc774\ub4dc \ubaa8\ubc94 \uc0ac\ub840.",
       "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/backend-patterns/SKILL.md",
@@ -167038,6 +167080,18 @@
         "bash",
         "go",
         "yaml"
+      ]
+    },
+    {
+      "name": "swift-protocol-di-testing",
+      "description": "\ud14c\uc2a4\ud2b8\ud558\uae30 \uc26c\uc6b4 Swift \ucf54\ub4dc\ub97c \uc704\ud55c \ud504\ub85c\ud1a0\ucf5c \uae30\ubc18 \uc758\uc874\uc131 \uc8fc\uc785 \ud328\ud134\uc785\ub2c8\ub2e4. \uc5ed\ud560\uc774 \ubd84\uba85\ud55c \ud504\ub85c\ud1a0\ucf5c\ub85c \ud30c\uc77c \uc2dc\uc2a4\ud15c, \ub124\ud2b8\uc6cc\ud06c, \uc678\ubd80 API(\uc560\ud50c\ub9ac\ucf00\uc774\uc158 \ud504\ub85c\uadf8\ub798\ubc0d \uc778\ud130\ud398\uc774\uc2a4)\ub97c Mock\uc73c\ub85c \ub300\uccb4\ud558\uace0 Swift Testing\uc73c\ub85c \uac80\uc99d\ud569\ub2c8\ub2e4. Swift \ucf54\ub4dc\ub97c \ud14c\uc2a4\ud2b8\ud560 \ub54c \uc774\ub7f0 \uc678\ubd80 \uc758\uc874\uc131\uc744 \uc81c\uc5b4\ud574\uc57c \ud55c\ub2e4\uba74 \uc774 \uc2a4\ud0ac\uc744 \uc0ac\uc6a9\ud558\uc138\uc694.",
+      "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/swift-protocol-di-testing/SKILL.md",
+      "remote_path": "docs/ko-KR/skills/swift-protocol-di-testing/SKILL.md",
+      "lines": 191,
+      "words": 752,
+      "code_blocks": 5,
+      "languages": [
+        "swift"
       ]
     },
     {
@@ -168332,9 +168386,9 @@
       "description": "TypeScript patterns for strict, type-safe, maintainable code in modern TypeScript and JavaScript applications. Covers strict compiler configuration, type design, narrowing, discriminated unions, gener",
       "path": "affaan-m--everything-claude-code/pi/core/skills/typescript-patterns/SKILL.md",
       "remote_path": "pi/core/skills/typescript-patterns/SKILL.md",
-      "lines": 593,
-      "words": 3333,
-      "code_blocks": 24,
+      "lines": 478,
+      "words": 2841,
+      "code_blocks": 17,
       "languages": [
         "bash",
         "jsonc",
@@ -168794,9 +168848,9 @@
       "description": "Git workflow patterns including branching strategies, commit conventions, keeping history clean and readable, tidying local commits before merging, merge vs rebase, conflict resolution, and collaborat",
       "path": "affaan-m--everything-claude-code/pi/core/skills/git-workflow/SKILL.md",
       "remote_path": "pi/core/skills/git-workflow/SKILL.md",
-      "lines": 717,
-      "words": 2384,
-      "code_blocks": 31,
+      "lines": 721,
+      "words": 2689,
+      "code_blocks": 29,
       "languages": [
         "bash",
         "gitignore",
@@ -169436,9 +169490,9 @@
       "description": "React and Next.js performance optimization patterns adapted from Vercel Engineering's React Best Practices (https://github.com/vercel-labs/agent-skills). Organizes 70+ rules across 8 priority categori",
       "path": "affaan-m--everything-claude-code/pi/core/skills/react-performance/SKILL.md",
       "remote_path": "pi/core/skills/react-performance/SKILL.md",
-      "lines": 576,
-      "words": 2507,
-      "code_blocks": 35,
+      "lines": 452,
+      "words": 2117,
+      "code_blocks": 23,
       "languages": [
         "css",
         "ts",
@@ -169487,9 +169541,9 @@
       "description": "Ruby on Rails security practices for Rails 7.1+ and 8.x apps. Covers production configuration, authentication, authorization, strong parameters, SQL injection, XSS and output escaping, CSRF, file uplo",
       "path": "affaan-m--everything-claude-code/pi/core/skills/rails-security/SKILL.md",
       "remote_path": "pi/core/skills/rails-security/SKILL.md",
-      "lines": 525,
-      "words": 2028,
-      "code_blocks": 34,
+      "lines": 438,
+      "words": 1698,
+      "code_blocks": 29,
       "languages": [
         "bash",
         "erb",
@@ -169523,9 +169577,9 @@
       "description": "Kubernetes workload patterns, resource management, RBAC, probes, autoscaling, ConfigMap/Secret handling, and kubectl debugging for production-grade deployments. Use when writing or reviewing Kubernete",
       "path": "affaan-m--everything-claude-code/pi/core/skills/kubernetes-patterns/SKILL.md",
       "remote_path": "pi/core/skills/kubernetes-patterns/SKILL.md",
-      "lines": 793,
-      "words": 2777,
-      "code_blocks": 27,
+      "lines": 483,
+      "words": 1999,
+      "code_blocks": 9,
       "languages": [
         "bash",
         "yaml"
@@ -169577,8 +169631,8 @@
       "description": "Run a six-phase verification of a Claude Code session's work \u2014 build, type check, lint, tests with coverage, security grep, and diff review \u2014 then produce a PASS/FAIL verification report. Use when ver",
       "path": "affaan-m--everything-claude-code/pi/core/skills/verification-loop/SKILL.md",
       "remote_path": "pi/core/skills/verification-loop/SKILL.md",
-      "lines": 151,
-      "words": 606,
+      "lines": 201,
+      "words": 1147,
       "code_blocks": 8,
       "languages": [
         "bash",
@@ -169752,8 +169806,8 @@
       "description": "Security review checklist and patterns for adding authentication, handling user input, managing secrets, creating API endpoints, or implementing payment and sensitive features.",
       "path": "affaan-m--everything-claude-code/pi/core/skills/security-review/SKILL.md",
       "remote_path": "pi/core/skills/security-review/SKILL.md",
-      "lines": 512,
-      "words": 1786,
+      "lines": 610,
+      "words": 2758,
       "code_blocks": 22,
       "languages": [
         "bash",
