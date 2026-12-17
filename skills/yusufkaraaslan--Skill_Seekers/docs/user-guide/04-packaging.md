@@ -20,6 +20,9 @@ The CLI writes packages next to the source skill. Use `--target` to choose a spe
 | **Qwen** | ZIP | `.zip` | Qwen platform |
 | **OpenRouter** | ZIP | `.zip` | Multi-model routing |
 | **Requesty** | ZIP | `.zip` | Multi-model routing |
+| **TeamoRouter** | ZIP | `.zip` | Multi-model routing |
+| **Straitly** | ZIP | `.zip` | Multi-model routing |
+| **LiteLLM** | ZIP | `.zip` | SDK-managed model routing |
 | **Together AI** | ZIP | `.zip` | Open-source models |
 | **Fireworks AI** | ZIP | `.zip` | Fast inference |
 | **LangChain** | Documents | `.json` | RAG pipelines |

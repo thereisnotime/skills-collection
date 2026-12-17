@@ -71,6 +71,7 @@ class SkillAdaptor(ABC):
     PLATFORM: str = "unknown"  # e.g., "claude", "gemini", "openai"
     PLATFORM_NAME: str = "Unknown"  # e.g., "Claude AI (Anthropic)"
     DEFAULT_API_ENDPOINT: str | None = None
+    VALIDATION_ONLY = False
 
     def __init__(self, config: dict[str, Any] | None = None):
         """
@@ -175,6 +176,10 @@ class SkillAdaptor(ABC):
         """
         return f"{self.PLATFORM.upper()}_API_KEY"
 
+    def requires_api_key(self) -> bool:
+        """Return whether the caller must supply this platform's own API key."""
+        return bool(self.get_env_var_name())
+
     def supports_enhancement(self) -> bool:
         """
         Whether this platform supports AI-powered SKILL.md enhancement.
@@ -186,12 +191,13 @@ class SkillAdaptor(ABC):
 
     def supports_upload(self) -> bool:
         """
-        Whether this platform's ``upload()`` performs a real upload/push.
+        Whether this platform supports an explicit ``upload()`` operation.
 
         Default is False. Adaptors whose ``upload()`` only returns an
         "unsupported" message (e.g. markdown, or vector-DB adaptors that direct
-        users to a client library) leave this False; only adaptors that actually
-        push to a remote platform override it to True. Used to derive the
+        users to a client library) leave this False; adaptors that push data or validate
+        instructions remotely override it to True. ``VALIDATION_ONLY`` distinguishes
+        chat validation from a persistent upload. Used to derive the
         ``--target`` choices for the upload command from the registry.
 
         Returns:
@@ -332,19 +338,9 @@ class SkillAdaptor(ABC):
         Returns:
             SKILL.md content without YAML frontmatter
         """
-        skill_md_path = skill_dir / "SKILL.md"
-        if not skill_md_path.exists():
-            return ""
-
-        content = skill_md_path.read_text(encoding="utf-8")
-
-        # Strip YAML frontmatter if present
-        if content.startswith("---"):
-            parts = content.split("---", 2)
-            if len(parts) >= 3:
-                return parts[2].strip()
-
-        return content
+        content = self._read_skill_md(skill_dir)
+        header, body = split_frontmatter(content)
+        return body.strip() if header is not None else content
 
     def _extract_quick_reference(self, skill_dir: Path) -> str:
         """

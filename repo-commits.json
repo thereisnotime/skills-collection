@@ -691,6 +691,12 @@
   ],
   "EveryInc--compound-engineering-plugin": [
     {
+      "sha": "febc380",
+      "message": "feat(packs): let a pack extend another pack (#2176)",
+      "date": "2026-12-17",
+      "author": "Kieran Klaassen"
+    },
+    {
       "sha": "6ac8fc3",
       "message": "chore: release main (#2135)",
       "date": "2026-12-15",
@@ -743,12 +749,6 @@
       "message": "fix(instructions): keep instruction-file writes out of other tools' managed blocks (#2159)",
       "date": "2026-12-13",
       "author": "Trevin Chow"
-    },
-    {
-      "sha": "e0f0e82",
-      "message": "fix(afg): render decision pages within the allowed write scope (#2141)",
-      "date": "2026-12-12",
-      "author": "Kieran Klaassen"
     }
   ],
   "Eyadkelleh--awesome-claude-skills-security": [
@@ -877,6 +877,18 @@
   ],
   "Imbad0202--academic-research-skills": [
     {
+      "sha": "a7a917e",
+      "message": "docs(readme): say the Method 5 note covers existing app imports and optional migration (#1285) (#1290)",
+      "date": "2026-12-17",
+      "author": "Edward Cheng-I Wu"
+    },
+    {
+      "sha": "4d7a2c5",
+      "message": "docs(readme): number the SETUP install methods in the README list, Cowork included (#1285) (#1289)",
+      "date": "2026-12-17",
+      "author": "Tanmay Shah"
+    },
+    {
       "sha": "58c9e98",
       "message": "fix(sr-screener): read the year column of a Covidence CSV export (#1284)",
       "date": "2026-12-15",
@@ -921,18 +933,6 @@
     {
       "sha": "dd78576",
       "message": "fix(citation): don't treat out-of-order numbered [N] lists as IEEE (#1240)",
-      "date": "2026-12-14",
-      "author": "pinjun99"
-    },
-    {
-      "sha": "6a83b05",
-      "message": "fix(deep-research): a publisher-confirmed work whose DOI resolves elsewhere ends in PLAUSIBLE (#1159) (#1160)",
-      "date": "2026-12-14",
-      "author": "pinjun99"
-    },
-    {
-      "sha": "90e4ea0",
-      "message": "fix(deep-research): Tier 2 checks every mandatory reference before sampling (#1149) (#1242)",
       "date": "2026-12-14",
       "author": "pinjun99"
     }
@@ -2253,6 +2253,18 @@
   ],
   "expo--skills": [
     {
+      "sha": "c97d6a8",
+      "message": "[expo-migrate-module] Add Android migration guidance for SDK 59 (#345)",
+      "date": "2026-12-16",
+      "author": "Tomasz Sapeta"
+    },
+    {
+      "sha": "87711f5",
+      "message": "[expo-migrate-module] Update for SDK 59 (#341)",
+      "date": "2026-12-16",
+      "author": "Tomasz Sapeta"
+    },
+    {
       "sha": "6ec5639",
       "message": "[expo-upgrade] Detect beta releases without the -preview suffix (#338)",
       "date": "2026-12-11",
@@ -2299,18 +2311,6 @@
       "message": "Clarify Expo SDK upgrade targets and Hermes fixes (#311)",
       "date": "2026-12-03",
       "author": "Vojtech Novak"
-    },
-    {
-      "sha": "77918e4",
-      "message": "[skills] Remove expo-skill-eval and fix remaining Snyk audit findings (#318)",
-      "date": "2026-12-03",
-      "author": "David Mokos"
-    },
-    {
-      "sha": "a857fb5",
-      "message": "[expo-overview] Drop the route to the removed expo-tailwind-setup skill (#316)",
-      "date": "2026-12-01",
-      "author": "David Mokos"
     }
   ],
   "firecrawl--cli": [
@@ -2839,6 +2839,30 @@
   ],
   "neondatabase--agent-skills": [
     {
+      "sha": "fdfb165",
+      "message": "Release 3.1.4 (#261)",
+      "date": "2026-12-17",
+      "author": "Andre Landgraf"
+    },
+    {
+      "sha": "444cfd7",
+      "message": "fix(neon): match logs guidance to Postgres branch logs (#260)",
+      "date": "2026-12-17",
+      "author": "Andre Landgraf"
+    },
+    {
+      "sha": "4262e4a",
+      "message": "fix(neon-postgres): document Postgres branch logs, telemetry opt-in, and metrics API (#244)",
+      "date": "2026-12-16",
+      "author": "sav-maya"
+    },
+    {
+      "sha": "af07c7f",
+      "message": "Fix second Antigravity Marketplace review: confirmation rule, negative triggers, logo contrast (#259)",
+      "date": "2026-12-16",
+      "author": "Tony Dang"
+    },
+    {
       "sha": "7217773",
       "message": "fix(skills): scope neon.ts expiry examples to temporary branches (#251)",
       "date": "2026-12-15",
@@ -2873,30 +2897,6 @@
       "message": "fix(neon-functions): use named handler exports in code samples (#215)",
       "date": "2026-12-10",
       "author": "Andre Landgraf"
-    },
-    {
-      "sha": "5ed0daf",
-      "message": "fix(neon-postgres): answer can't-pay Free plan quota suspensions (#220)",
-      "date": "2026-12-10",
-      "author": "Andre Landgraf"
-    },
-    {
-      "sha": "13b4b84",
-      "message": "Add skill external link checker and upstream postgres-skills sync check (#242)",
-      "date": "2026-12-07",
-      "author": "Andre Landgraf"
-    },
-    {
-      "sha": "c8a07aa",
-      "message": "feat: add MiniMax plugin with the Neon skills and the Neon MCP Server as an App (#239)",
-      "date": "2026-12-04",
-      "author": "Tony Dang"
-    },
-    {
-      "sha": "5930d49",
-      "message": "feat(neon-postgres): add a Postgres logs section (#240)",
-      "date": "2026-12-04",
-      "author": "sav-maya"
     }
   ],
   "netlify--context-and-tools": [
@@ -3397,6 +3397,12 @@
   ],
   "sanity-io--agent-toolkit": [
     {
+      "sha": "28fe933",
+      "message": "docs(skills): clarify Studio v7 migration guidance (#132)",
+      "date": "2026-12-16",
+      "author": "Daniel Shapiro"
+    },
+    {
       "sha": "a20c30f",
       "message": "docs(skills): offer Sanity MCP before claiming (#130)",
       "date": "2026-12-15",
@@ -3448,12 +3454,6 @@
       "sha": "8894f92",
       "message": "docs(skills): update token recovery steps for unclaimed projects (#119)",
       "date": "2026-12-07",
-      "author": "David Annez"
-    },
-    {
-      "sha": "c4ab758",
-      "message": "docs(skills): guide unauthenticated agents to run sanity new (#113)",
-      "date": "2026-12-04",
       "author": "David Annez"
     }
   ],
@@ -3645,6 +3645,12 @@
   ],
   "stripe--ai": [
     {
+      "sha": "3154ef8",
+      "message": "sync skills",
+      "date": "2026-12-16",
+      "author": "stripe-ai-sync[bot]"
+    },
+    {
       "sha": "43ac9d1",
       "message": "sync skills",
       "date": "2026-12-15",
@@ -3694,12 +3700,6 @@
     },
     {
       "sha": "80e8d15",
-      "message": "sync skills",
-      "date": "2026-12-09",
-      "author": "stripe-ai-sync[bot]"
-    },
-    {
-      "sha": "7ba87e3",
       "message": "sync skills",
       "date": "2026-12-09",
       "author": "stripe-ai-sync[bot]"
@@ -4527,63 +4527,63 @@
   ],
   "yusufkaraaslan--Skill_Seekers": [
     {
-      "sha": "e87279b",
-      "message": "Merge main into development for the Skill Seekers workspace update",
-      "date": "2026-12-15",
+      "sha": "64140df",
+      "message": "Merge pull request #531 from yusufkaraaslan/feat/integrate-straitly",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "9e9223d",
-      "message": "docs: introduce the developer workspace and refresh the quick start",
-      "date": "2026-12-15",
+      "sha": "95a7565",
+      "message": "Include the reviewed changes from #530",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "7e16dc5",
-      "message": "feat(ui): turn Seeker HUD into a local developer workspace",
-      "date": "2026-12-15",
+      "sha": "db3c9d7",
+      "message": "Expose gateway model selection to FastMCP agents",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "891edf0",
-      "message": "feat(cli): search local guides and build portable project skills",
-      "date": "2026-12-15",
+      "sha": "502d9a1",
+      "message": "Keep MCP marketplace delivery independent from provider validation",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "111d7ee",
-      "message": "Merge pull request #515 from yusufkaraaslan/chore/refresh-sponsor-listing",
-      "date": "2026-12-15",
+      "sha": "a695f9b",
+      "message": "Merge pull request #530 from yusufkaraaslan/feat/integrate-teamorouter",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "dad79e5",
-      "message": "Merge pull request #514 from yusufkaraaslan/fix/512-claude-temperature",
-      "date": "2026-12-15",
+      "sha": "0f06e9e",
+      "message": "Include the reviewed changes from #529",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "8788c3c",
-      "message": "Refresh sponsor listings after the Bronze sponsorship ended",
-      "date": "2026-12-15",
+      "sha": "7e0c682",
+      "message": "Merge pull request #529 from yusufkaraaslan/fix/provider-credentials-and-validation",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "11afa47",
-      "message": "Merge pull request #513 from yusufkaraaslan/fix/511-claude-default",
-      "date": "2026-12-15",
+      "sha": "f1a39d9",
+      "message": "Check Straitly delivery and document gateway choices for users and agents",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "5105929",
-      "message": "Omit unsupported temperature on native Anthropic requests",
-      "date": "2026-12-15",
+      "sha": "93d5764",
+      "message": "Merge #500 from HashimSyedUBC to add the Straitly adaptor",
+      "date": "2026-12-16",
       "author": "yusyus"
     },
     {
-      "sha": "b2b6c3b",
-      "message": "Merge pull request #495 from Goldloli/fix/claude-enhancement-no-temperature",
-      "date": "2026-12-15",
+      "sha": "23b8e6b",
+      "message": "Route Actions targets through package and verify opt-in gateway delivery",
+      "date": "2026-12-16",
       "author": "yusyus"
     }
   ],
@@ -5141,6 +5141,36 @@
   ],
   "jeremylongshore--claude-code-plugins-plus-skills": [
     {
+      "sha": "6b79293",
+      "message": "content(blog): dual-publish claude-code-allowedtools-needs-dontask-headless-agents to tonsofskills.com/blog",
+      "date": "2026-12-17",
+      "author": "Jeremy Longshore"
+    },
+    {
+      "sha": "d0c73c9",
+      "message": "docs(plugins-saas-packs): record Mistral live proof and add tests-and-evidence to operator skills (#2004)",
+      "date": "2026-12-17",
+      "author": "intentsolutions.io"
+    },
+    {
+      "sha": "1fb9943",
+      "message": "fix(plugins-saas-packs): make the langfuse-pack client refuse redirects so keys never follow (#2003)",
+      "date": "2026-12-17",
+      "author": "intentsolutions.io"
+    },
+    {
+      "sha": "4cb070f",
+      "message": "feat(plugins-saas-packs): rebuild mistral-pack 2.0.0 as five read-only operators (#2001)",
+      "date": "2026-12-17",
+      "author": "intentsolutions.io"
+    },
+    {
+      "sha": "1777bb4",
+      "message": "fix(deps): move vite 8.2.4 to 8.2.6 for the critical GHSA-p4f5-76q4-ffq7 advisory (#2002)",
+      "date": "2026-12-17",
+      "author": "intentsolutions.io"
+    },
+    {
       "sha": "ccac697",
       "message": "docs(docs-governance): file the skill build method as one canonical cluster folder, 844-DR-buildplan (#2000)",
       "date": "2026-12-15",
@@ -5169,36 +5199,6 @@
       "message": "content(blog): dual-publish llm-judge-eval-alert-floor-sample-size-standard-error to tonsofskills.com/blog",
       "date": "2026-12-14",
       "author": "Jeremy Longshore"
-    },
-    {
-      "sha": "25f3863",
-      "message": "content(blog): dual-publish pre-push-test-selection-git-gaps-full-suite to tonsofskills.com/blog",
-      "date": "2026-12-14",
-      "author": "Jeremy Longshore"
-    },
-    {
-      "sha": "b798d77",
-      "message": "content(blog): dual-publish hybrid-search-frozen-embedding-index-coverage-gate to tonsofskills.com/blog",
-      "date": "2026-12-14",
-      "author": "Jeremy Longshore"
-    },
-    {
-      "sha": "6d71109",
-      "message": "fix(sentry-pack): repair unsafe operational guidance [skip auto-bump] (#1894)",
-      "date": "2026-12-13",
-      "author": "intentsolutions.io"
-    },
-    {
-      "sha": "7387653",
-      "message": "fix(external-sync): require outside source PRs to carry their mirrored files, not a waiver (#1993)",
-      "date": "2026-12-13",
-      "author": "intentsolutions.io"
-    },
-    {
-      "sha": "ad46ea3",
-      "message": "fix(plugins-productivity): end consistency audit records with one blank line before the receipt (#1992)",
-      "date": "2026-12-13",
-      "author": "intentsolutions.io"
     }
   ],
   "rohitg00--awesome-claude-code-toolkit": [
@@ -5265,6 +5265,30 @@
   ],
   "daymade--claude-code-skills": [
     {
+      "sha": "d4940f9",
+      "message": "docs(frontend-visual-qa): verify populated decision panels (#2092)",
+      "date": "2026-12-17",
+      "author": "daymade"
+    },
+    {
+      "sha": "0dbf81a",
+      "message": "docs(cloudflare-troubleshooting,tunnel-doctor): record R2 403/1010 UA probe and custom DERP Self.Relay verification (v1.",
+      "date": "2026-12-17",
+      "author": "daymade"
+    },
+    {
+      "sha": "a37a8ef",
+      "message": "docs(macos-cleaner): deduplicate high-inode lsof fallback to whole-volume SSOT (v1.36.15) (#2090)",
+      "date": "2026-12-16",
+      "author": "daymade"
+    },
+    {
+      "sha": "db388f8",
+      "message": "docs(macos-cleaner): add high-inode lsof and parallel du guardrails (v1.36.14) (#2089)",
+      "date": "2026-12-16",
+      "author": "daymade"
+    },
+    {
       "sha": "8593405",
       "message": "fix(ghostty-use): survive Ghostty 1.4 move_tab semantics in apply_recorded_tab_order (#2088)",
       "date": "2026-12-16",
@@ -5298,30 +5322,6 @@
       "sha": "ea3b390",
       "message": "fix(git-safety-net): verify linked destinations before sparse writes (#2083)",
       "date": "2026-12-16",
-      "author": "daymade"
-    },
-    {
-      "sha": "fd136bf",
-      "message": "docs(git-safety-net): verify staged residue before closing out (#2082)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "a7708ef",
-      "message": "docs(meme-creator): reuse canonical static templates (#2081)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "47a01a4",
-      "message": "docs(github-ops,github-review-pr): add ruleset merge-queue boundary and cross-PR mock checks (#2080)",
-      "date": "2026-12-15",
-      "author": "daymade"
-    },
-    {
-      "sha": "13b17b0",
-      "message": "Document constructed shell call and working directory controls (#2079)",
-      "date": "2026-12-15",
       "author": "daymade"
     }
   ],
@@ -5389,64 +5389,64 @@
   ],
   "affaan-m--everything-claude-code": [
     {
-      "sha": "bf100d5",
-      "message": "fix(commands): resolve ECC scripts from the install root (#4128)",
-      "date": "2026-12-15",
-      "author": "Oscar"
-    },
-    {
-      "sha": "98f77d1",
-      "message": "Merge pull request #4307 from haelyra/repair/gateguard-batch-and-retry",
-      "date": "2026-12-15",
+      "sha": "212717e",
+      "message": "Merge pull request #4341 from affaan-m/fix/verified-hooks-providers-and-session-reliability",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "2eac1f4",
-      "message": "test(gateguard): enforce pass boundaries and document batch limits",
-      "date": "2026-12-15",
+      "sha": "4bd107d",
+      "message": "test(eval): avoid journal stat-read race",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "33d14f4",
-      "message": "Merge main into repair/gateguard-batch-and-retry",
-      "date": "2026-12-15",
+      "sha": "3a84460",
+      "message": "Merge PR #4287",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "9ed38b5",
-      "message": "feat(commands): support GitLab merge requests in /review-pr (#4060)",
-      "date": "2026-12-15",
-      "author": "Bradley"
-    },
-    {
-      "sha": "ec9896a",
-      "message": "Merge main into repair/gateguard-batch-and-retry",
-      "date": "2026-12-15",
+      "sha": "4c09659",
+      "message": "Merge PR #4159",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "6327455",
-      "message": "fix(gateguard): retain exact batch evidence and preserve failed snapshots",
-      "date": "2026-12-15",
+      "sha": "73c6b91",
+      "message": "Merge PR #4167",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "49ae5e4",
-      "message": "docs(ko-KR): translate Swift skill guides (#4057)",
-      "date": "2026-12-15",
-      "author": "bard"
-    },
-    {
-      "sha": "9d3e058",
-      "message": "Merge current main into GateGuard batch and retry integration",
-      "date": "2026-12-15",
+      "sha": "64ac24b",
+      "message": "Merge PR #4192",
+      "date": "2026-12-17",
       "author": "haelyra"
     },
     {
-      "sha": "b3da8c5",
-      "message": "fix(gateguard): preserve exact batch checks and durable inference exits",
-      "date": "2026-12-15",
+      "sha": "8e475d1",
+      "message": "Merge PR #4155",
+      "date": "2026-12-17",
       "author": "haelyra"
+    },
+    {
+      "sha": "139bf0f",
+      "message": "Merge PR #4107",
+      "date": "2026-12-17",
+      "author": "haelyra"
+    },
+    {
+      "sha": "9f5ef7e",
+      "message": "Merge PR #4092",
+      "date": "2026-12-17",
+      "author": "haelyra"
+    },
+    {
+      "sha": "9bf35cb",
+      "message": "chore(deps): bump ruby/setup-ruby (#4310)",
+      "date": "2026-12-17",
+      "author": "dependabot[bot]"
     }
   ],
   "glebis--claude-skills": [
@@ -5637,6 +5637,42 @@
   ],
   "hesreallyhim--awesome-claude-code": [
     {
+      "sha": "6e5438a",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-17",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "b79d628",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-17",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "01d550c",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-17",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "343286c",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-17",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "9cd2955",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
+      "sha": "bafdb2b",
+      "message": "chore: update repo ticker data and SVGs [skip ci]",
+      "date": "2026-12-16",
+      "author": "github-actions[bot]"
+    },
+    {
       "sha": "178d876",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-12-16",
@@ -5658,42 +5694,6 @@
       "sha": "2c34829",
       "message": "chore: update repo ticker data and SVGs [skip ci]",
       "date": "2026-12-16",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "aac4579",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-16",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "c6c61f6",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-16",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "9b70ba2",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "82d33cb",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "4d8fceb",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
-      "author": "github-actions[bot]"
-    },
-    {
-      "sha": "ecfce7f",
-      "message": "chore: update repo ticker data and SVGs [skip ci]",
-      "date": "2026-12-15",
       "author": "github-actions[bot]"
     }
   ],

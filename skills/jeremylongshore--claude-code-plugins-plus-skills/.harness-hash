@@ -43,7 +43,7 @@ f7b81d302dacd600eabfc35666b0c283b3b23b36262a8321c620c503ae56e964  .github/workfl
 700682c6d788a1a413274d2d34ccab013487a6343e07d9c32a332431c407c1d5  .harness-hash-extra-patterns
 75ec49ffe4f0ae364f0f924bbecde6e18cab436644cb2e39f70a28e3f23e68f3  ci/emit-evidence/assemble-manifest.ts
 102fe04659b3e89804110f198ecdcfdc8f2932cd3238e65e4380bdd86c29e86c  ci/emit-evidence/emit-evidence.ts
-aedbe9526c01b6dd6d2b4f0cb7110755e0c2208ae10b82724e5a4ea44d489db1  package.json
+a9727f0bfba5884cfbc0eb90a60ae2941955b68b0d2a717b71cc7bc08892ead5  package.json
 d3301fdce10b1e3ec9c6a399d0d6ff572f935df7104a8c003af27aa47ed2fef1  plugins/business-tools/excel-analyst-pro/skills/excel-lbo-modeler/eval-spec.yaml
 903555ec7e0e7d80db9f18076b50b8b9184a2f0a2b438859d15c9f8757428220  plugins/productivity/intent-labs-pack/skills/audit-tests/eval-spec.yaml
 b91ee2d8ee323ac9591cdad232d31dbf639d7d4b2d32cc105dfa4bb05ab83ec8  plugins/productivity/intent-labs-pack/skills/validate-skillmd/eval-spec.yaml
@@ -77,6 +77,11 @@ aec1ccbc2020a4a52670a8ee090dbb20c6a2d9b1bcfb6a92ae5fd76d1b74f051  plugins/saas-p
 21998994ae5f29c8d73b6b8fb2312a8bc1f415675477550f6920a17cde020a29  plugins/saas-packs/langfuse-pack/skills/langfuse-experiment-guardian/eval-spec.yaml
 f177fa6b8a5348f217b050075e4c26279a7eae8993dced79da8fee7d2a9ddcf8  plugins/saas-packs/langfuse-pack/skills/langfuse-prompt-release-guardian/eval-spec.yaml
 ca0f21812561d399fd980dafa5abefd37009daf35bf960c5367a0e982dfce460  plugins/saas-packs/langfuse-pack/skills/langfuse-trace-ingestion-medic/eval-spec.yaml
+ef37367552bf5c865a2c692ca94b6e4c6cf43697faf12e61431903a5c2d53b93  plugins/saas-packs/mistral-pack/skills/mistral-batch-file-reconciler/eval-spec.yaml
+92a395c1cef95bb70daff21ebc0b735eb419f2ee090e76098b3ff9effd9ab7d4  plugins/saas-packs/mistral-pack/skills/mistral-data-boundary-auditor/eval-spec.yaml
+653eb8c81268b704a0ad427c51011af958c51793f965cacb4f5702c7f72f8d85  plugins/saas-packs/mistral-pack/skills/mistral-failure-triage/eval-spec.yaml
+0347cfc190d5117b1e518a437a0bf73712ca923347010c4f442be270fc98ca27  plugins/saas-packs/mistral-pack/skills/mistral-model-sdk-drift-auditor/eval-spec.yaml
+7b181fb41a40e4ad28212361cc892aff0f0b1be8a61c5f1fbf4903ffabf17676  plugins/saas-packs/mistral-pack/skills/mistral-spend-forensics/eval-spec.yaml
 0641f41902098fc3397b5c7d4be97f32b4e336191d510942ecaabd4b81a128fb  plugins/saas-packs/sentry-pack/skills/sentry-advanced-troubleshooting/eval-spec.yaml
 88141d7d00318be3049b409d7d129613b346b4e9aba1f1f6b8a4ea8ac9b38247  plugins/saas-packs/sentry-pack/skills/sentry-architecture-variants/eval-spec.yaml
 ee9ba24e856cafa26226f8770a02f5c661d80efb22fd8f94b24cfa9bcae740a5  plugins/saas-packs/sentry-pack/skills/sentry-ci-integration/eval-spec.yaml
@@ -160,6 +165,11 @@ aec1ccbc2020a4a52670a8ee090dbb20c6a2d9b1bcfb6a92ae5fd76d1b74f051  skills/.curate
 21998994ae5f29c8d73b6b8fb2312a8bc1f415675477550f6920a17cde020a29  skills/.curated/langfuse-experiment-guardian/eval-spec.yaml
 f177fa6b8a5348f217b050075e4c26279a7eae8993dced79da8fee7d2a9ddcf8  skills/.curated/langfuse-prompt-release-guardian/eval-spec.yaml
 ca0f21812561d399fd980dafa5abefd37009daf35bf960c5367a0e982dfce460  skills/.curated/langfuse-trace-ingestion-medic/eval-spec.yaml
+ef37367552bf5c865a2c692ca94b6e4c6cf43697faf12e61431903a5c2d53b93  skills/.curated/mistral-batch-file-reconciler/eval-spec.yaml
+92a395c1cef95bb70daff21ebc0b735eb419f2ee090e76098b3ff9effd9ab7d4  skills/.curated/mistral-data-boundary-auditor/eval-spec.yaml
+653eb8c81268b704a0ad427c51011af958c51793f965cacb4f5702c7f72f8d85  skills/.curated/mistral-failure-triage/eval-spec.yaml
+0347cfc190d5117b1e518a437a0bf73712ca923347010c4f442be270fc98ca27  skills/.curated/mistral-model-sdk-drift-auditor/eval-spec.yaml
+7b181fb41a40e4ad28212361cc892aff0f0b1be8a61c5f1fbf4903ffabf17676  skills/.curated/mistral-spend-forensics/eval-spec.yaml
 4ec96e380060eeca8a3e106de6052f61927005482b007af8d090c06ca46ce0a4  skills/.curated/production-upgrade/eval-spec.yaml
 0641f41902098fc3397b5c7d4be97f32b4e336191d510942ecaabd4b81a128fb  skills/.curated/sentry-advanced-troubleshooting/eval-spec.yaml
 88141d7d00318be3049b409d7d129613b346b4e9aba1f1f6b8a4ea8ac9b38247  skills/.curated/sentry-architecture-variants/eval-spec.yaml
