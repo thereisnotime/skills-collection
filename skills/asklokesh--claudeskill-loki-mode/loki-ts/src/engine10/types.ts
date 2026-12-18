@@ -70,6 +70,24 @@ export function armTimer(fn: () => void, ms: number, o: { unref?: boolean } = {}
   arm();
   return { clear: () => { done = true; if (t) clearTimeout(t); } };
 }
+/** RELEASE A ASK ONCE: timers that stop while a person is answering. timer() is armTimer whose remaining time is frozen during hold(); hold(wait) runs
+ *  wait with every live timer stopped, then arms each again with what it had left and calls onHeld with the milliseconds held. A hold inside a hold is one hold. */
+export function clockHold(onHeld: (heldMs: number) => void = () => {}): { timer: (fn: () => void, ms: number) => { clear: () => void }; hold: <T>(wait: () => Promise<T>) => Promise<T> } {
+  const live = new Set<{ pause: () => void; resume: () => void }>(); let holding = false;
+  const timer = (fn: () => void, ms: number): { clear: () => void } => {
+    const fire = (): void => { live.delete(h); fn(); }; // a fired timer leaves the live set, so a later hold never arms it again
+    let due = Date.now() + ms, left = ms, t = armTimer(fire, ms);
+    const h = { pause: (): void => { t.clear(); left = due - Date.now(); }, resume: (): void => { due = Date.now() + left; t = armTimer(fire, Math.max(0, left)); } };
+    live.add(h); if (holding) h.pause();
+    return { clear: (): void => { t.clear(); live.delete(h); } };
+  };
+  const hold = async <T>(wait: () => Promise<T>): Promise<T> => {
+    if (holding) return wait();
+    const t0 = Date.now(); holding = true; for (const h of live) h.pause();
+    try { return await wait(); } finally { holding = false; for (const h of live) h.resume(); onHeld(Date.now() - t0); }
+  };
+  return { timer, hold };
+}
 const warnedCap = new Set<string>();
 /** Warn once per source+value on stderr that a set cap is unusable and the default applies. Never loosens the cap. */
 export function warnBadCap(source: string, raw: string): void {
@@ -91,7 +109,7 @@ export const MAX_FIX_ROUNDS = 2;
 export const VERIFY_STOPPED_NOTE = { limit: "verify stopped at its time limit before all checks ran", cap: "verify stopped at the run time cap before all checks ran" } as const;
 export const EVENT_TYPES = [
   "run.started", "run.resumed", "stage.started", "stage.completed", "stage.failed", "stage.skipped",
-  "heartbeat", "session.started", "session.ended", "session.stalled", "session.looping", "session.waiting", "cost", "budget", "wall.sealed", "wall.reauthor", "wall.arbitrated",
+  "heartbeat", "session.started", "session.ended", "session.stalled", "session.looping", "session.waiting", "person.waited", "cost", "budget", "wall.sealed", "wall.reauthor", "wall.arbitrated",
   "tests.restored", "test.result", "test.scoped_out", "test.skipped_on_base", "fix.round", "already.satisfied", "already.vetoed", "spec.conflict",
   "session.group_reaped",
   "escalated", "cap.hit", "cap.sized", "tamper.detected", "receipt.sealed", "pr.opened",
@@ -254,7 +272,7 @@ export interface RunContext {
   timeline?: { stage: StageName; startMs: number; endMs: number }[]; // every stage the machine ran (any outcome), for the receipt's time buckets
   sessionIds?: () => string[]; // iteration ids of every session the machine started, recorded at launch; seal unions them into the cost read
   wallSealed?: boolean; // P12-13c: set when wall.sealed is emitted, so steer staleness holds even if outputs.wall never lands
-  intentRevisions?: import("../util/steer.ts").IntentRevision[]; startedAtMs?: number; // intentRevisions: P12-02, machine memory, never the repo file; startedAtMs: set by the machine at run start (epoch ms); seal falls back to it for time.total_s
+  intentRevisions?: import("../util/steer.ts").IntentRevision[]; startedAtMs?: number; heldMs?: number; // intentRevisions: P12-02, machine memory, never the repo file; startedAtMs: set by the machine at run start (epoch ms), the real start the receipt keeps (seal falls back to it for time.total_s); heldMs: the total time the run waited for a person's answer (machine.ts holdClock), taken off every limit measured from startedAtMs
   runId: string;
   repoDir: string;
   runDir: string;
@@ -266,6 +284,7 @@ export interface RunContext {
   capS: number; overCap?: () => boolean; // D60-5: priced cost reached the per-run dollar cap
   emit(type: EventType, stage: StageName | null, data: Record<string, unknown>): void;
   sessions: SessionRunner;
+  holdClock?: <T>(wait: () => Promise<T>) => Promise<T>; // RELEASE A ASK ONCE: runs wait with the run cap and stage limits stopped (a person is answering); absent outside the machine
   implementLeftS?: () => number; // FC-19b: seconds left in the implement window; absent outside the machine
   partial?: (stage: StageName, data: Record<string, unknown>) => void; // verify: the evidence gathered so far; the machine keeps the latest one when the stage is stopped at its limit or the cap; absent outside the machine
   failovers?: () => import("../runner/provider_failover.ts").FailoverRecord[]; // T9: read by seal
@@ -311,7 +330,7 @@ export interface Receipt {
   unit_spec?: { sha256: string }; // #317b: present only for a unit run; the sha256 of its canonical spec (id, items, acceptance, writeSet, base)
   spec?: { path: string; sha256: string }; triage?: { class: "implement" | "spec" | "human"; reason: string }; intent_revisions?: { rev: number; source: string | null; actor: string | null; sha: string }[]; // P12-02 (omitted when none); SPEC-FIRST-INTENT: present only when a user spec file drove the run
   seeded_corpus?: import("../util/run_outputs.ts").SeededCorpus; /* TEN-GATES-15 */ supply?: import("../supply/supply_guard.ts").SupplyBlock; // T10: present only when the guard found newly added dependencies
-  context?: import("../util/context_pack.ts").ContextCoverage; seal_accuracy?: string; // L022: brief coverage of the changed files. GAME10-03: signed line read from the measured wrong-pass results, or "Seal accuracy: not measured"
+  context?: import("../util/context_pack.ts").ContextCoverage; seal_accuracy?: string; // L022: brief coverage of the changed files. GAME10-03: signed line read from the measured wrong-pass results, absent when nothing was measured
   route?: import("../runner/router/route_block.ts").RouteBlock; // R1-15: present only while the router is on.
   named_unchanged?: { symbol: string; path: string; line: number; reason: string | null }[]; // R2 LOKI_E10_NAMED_SITES: each named site the diff left unchanged, with the run's reason (null: none given, which caps VERIFIED); omitted (hash unchanged) when none
   pinned_test_updates?: import("../util/test_guard.ts").PinnedTestUpdate[]; // Z2 LOKI_E10_PINNED_TEST_UPDATE: each existing test updated to the issue's stated behavior; omitted (hash unchanged) when none
@@ -336,7 +355,7 @@ export interface Receipt {
   could_not_run?: string[];
   /** OWN-PROOF (G3): Loki's run of the kept proof script in a copy of the checkout with the change's non-test files put back to the base commit. */
   own_proof?: { ok: boolean; steps: string[]; seconds: number; checks_control: number; checks_without: number; built?: true; why?: string; by_item?: Record<string, { change: number; before: number }>; before?: { step: string; lines: string[] }[]
-    hidden_start?: number /* HIDDEN-START (#742): counted steps that are a start failure only on the wider text of their output; observe only */ };
+    hidden_start?: number /* HIDDEN-START (#742): steps that failed without the change and read as a start failure only on the wider text of their output; never counted as proof (proof_rerun.ts ownProofOf) */ };
   seal_steps?: { step: string; seconds: number; reused?: true }[];
   /** T2: the counted outcome for METRICS: "yes" | "no" | "inconclusive". */
   mutation_outcome?: "yes" | "no" | "inconclusive";

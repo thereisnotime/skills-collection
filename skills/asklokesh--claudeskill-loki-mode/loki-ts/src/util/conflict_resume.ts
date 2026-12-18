@@ -44,13 +44,13 @@ export function blockedCompletion(events: readonly EventEnvelope[], mark: number
   return c && c.data["verdict"] === "SPEC_CONFLICT" ? c : null;
 }
 
-/** The events a resume reasons over: a hard-killed resume's unsigned tail (see killedTailIndexes) is dropped first; with an answer pending, the blocked attempt's stage events from the conflicting stage on (plan when it declared the change out of repo, else implement), its run.completed and its log.sealed are dropped. Events after the answer are kept. */
+/** The events a resume reasons over: a hard-killed resume's unsigned tail (see killedTailIndexes) is dropped first; with an answer pending, the blocked attempt's stage events from the conflicting stage on (plan when it declared the change out of repo or stopped on a question, else implement), its run.completed and its log.sealed are dropped. Events after the answer are kept. */
 export function effectiveEvents(events: readonly EventEnvelope[], assumeNext = false): readonly EventEnvelope[] {
   const gone = killedTailIndexes(events); // a hard-killed resume's unsigned tail is never counted as settled work
   if (gone.size) events = events.filter((_, i) => !gone.has(i));
   const mark = answerMark(events, assumeNext);
   if (mark < 0 || !blockedCompletion(events, mark)) return events;
-  const plan = events.slice(0, mark).findLast((e) => e.type === "stage.completed" && e.stage === "plan"), drop = new Set(plan?.data["out_of_repo"] === true ? FROM_PLAN : AFTER_PLAN);
+  const plan = events.slice(0, mark).findLast((e) => e.type === "stage.completed" && e.stage === "plan"), drop = new Set(plan?.data["out_of_repo"] === true || plan?.data["question_blocked"] === true ? FROM_PLAN : AFTER_PLAN); // RELEASE A: a question the plan stage stopped on is asked again over the answered task
   return events.filter((e, i) => i >= mark || !((e.stage !== null && drop.has(e.stage)) || e.type === "run.completed" || e.type === "log.sealed"));
 }
 
@@ -215,7 +215,8 @@ async function resumeWith(ctx: RunContext, first: SessionRunOptions, firstSessio
 // treeFingerprint), RESUME_MIN_LEFT_S holds, the resume count is under LOKI_E10_CONTINUE_MAX (any size the user sets; 4 with budgets on) and the run's measured spend is under
 // LOKI_E10_CONTINUE_MAX_USD (default 5.00, see CONTINUE_MAX_USD_DEFAULT). Why 4: the one measured case listed three open pieces of work;
 // one resume each plus one to finish, and the second resume in a row that changes nothing ends the loop (one is allowed: a reply that only waits on a subagent). Each resume is a new query, so the per-session caps
-// (effort_policy.ts HAIKU_CAPS) start from zero. A session still without a finish line ends with implement exit "incomplete" (PARTIAL, never VERIFIED).
+// (effort_policy.ts HAIKU_CAPS) start from zero. A session still without a finish line ends with implement exit "incomplete": seal caps it at PARTIAL, unless every
+// acceptance line is met on a proof an independent prover session wrote (#841, seal.ts proverWroteProof), when the unfinished reply is disclosed instead.
 export const CONTINUE_MAX_DEFAULT = 4, CONTINUE_MAX_USD_DEFAULT = 5.0; // was 1.00: a whole-issue Sonnet run spends 1.2 to 2.5 dollars before its first continue, so the line was crossed at once and an unfinished session got 0 resumes
 export const continueMax = (env: NodeJS.ProcessEnv = process.env): number => {
   const v = (env["LOKI_E10_CONTINUE_MAX"] ?? "").trim().toLowerCase();
@@ -345,7 +346,8 @@ export function compactionsOf(ctx: Pick<RunContext, "repoDir">, iterationIds: re
   for (const id of iterationIds) { try { const c = (JSON.parse(readFileSync(resultCostPath(join(ctx.repoDir, ".loki"), id), "utf8")) as { compactions?: unknown }).compactions; if (typeof c === "number" && c > 0) n += c; } catch { /* no cost file for this iteration */ } }
   return n;
 }
-/** The NOT PROVEN line for implement exit "incomplete" (seal reads it; the exit itself caps the verdict at PARTIAL). */
+/** The NOT PROVEN line for implement exit "incomplete". Seal holds the label at PARTIAL with it, except when every acceptance line is met on a proof an independent
+ *  prover session wrote (#841, seal.ts proverWroteProof): then it is disclosed and does not cap. The exit itself caps nothing. */
 export function unfinishedNotes(implement: Record<string, unknown> | undefined): string[] {
   const f = implement?.finish as ContinueRecord | undefined;
   return implement?.exit === "incomplete" && f ? [`implement ended without a finish line (${f.ended} after ${f.continues} resume${f.continues === 1 ? "" : "s"}): ${f.outstanding ?? "the reply named nothing"}`] : [];

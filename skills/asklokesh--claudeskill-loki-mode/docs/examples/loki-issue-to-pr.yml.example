@@ -42,8 +42,8 @@
 # the sandboxed `loki verify-pr reseal` on the pushed head, never from agent output. (The `loki` job's
 # publish step sets it from the receipt the agent job handed over, only on a commit whose tree is the
 # tree that receipt measured.)
-# `explain` and `reseal` run the PR code only in the verify-pr container sandbox:
-# set the repository variable LOKI_VPR_IMAGE (see scripts/verify-pr-sandbox.sh).
+# `explain` and `reseal` run the PR code only in the verify-pr container sandbox. The image is picked from the
+# repository and pulled once; the repository variable LOKI_VPR_IMAGE overrides it (docs/verify-pr.md).
 # /loki fix cannot push to a fork PR; it replies and stops.
 # Delete the pr-* jobs and the issue_comment trigger if you only want label-to-PR.
 name: Loki - Issue to PR
@@ -76,10 +76,10 @@ jobs:
       issues: write          # comment the result on the issue
       statuses: write        # loki/receipt on the pushed commit
     # A release tag, and the same loki-mode version: never main, never npm latest.
-    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.245.0
+    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v11.247.1
     with:
       issue: ${{ inputs.issue }}   # only set by workflow_dispatch; an issue event names its own issue
-      version: '11.245.0'
+      version: '11.247.1'
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 
@@ -196,7 +196,7 @@ jobs:
           path: ${{ runner.temp }}/loki-cmd
 
       - name: Install Loki Mode
-        run: npm install -g loki-mode@11.245.0
+        run: npm install -g loki-mode@11.247.1
 
       - name: Apply the request (model key, no GitHub token)
         env:
@@ -294,7 +294,7 @@ jobs:
           node-version: '20'
 
       - name: Install Loki Mode
-        run: npm install -g loki-mode@11.245.0
+        run: npm install -g loki-mode@11.247.1
 
       - name: Prove the PR and report
         env:
@@ -302,7 +302,6 @@ jobs:
           VERB: ${{ needs.pr-command.outputs.verb }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.issue.number }}
-          LOKI_VERIFY_PR: '1'
           LOKI_VPR_IMAGE: ${{ vars.LOKI_VPR_IMAGE }}
         run: |
           set -uo pipefail

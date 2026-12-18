@@ -480,7 +480,7 @@
 # FNP7. proof_rerun.ts scriptFunctions: read definitions inside here-documents (FN14 reads runner).
 # FNP8. proof_rerun.ts functionKind: drop the cycle guard and the depth limit (FN10 never returns: the bun cell fails).
 # FNP9. proof_rerun.ts scriptFunctions: open a body that cannot be read to its end (FN11 reads runner).
-# FNP10. proof_rerun.ts ownProofOf: let hidden_start change ok (`ok: steps.length > 0 && hidden === 0`; FN18 reads false first).
+# FNP10. proof_rerun.ts hiddenStart: return false always (FN18 reads 2 steps first, FN23 counts scaleBy); or drop the invented-symbol test (FN18 cell 3, FN23 cells 1 and 2 read 1 step less).
 # FNP11. proof_rerun.ts proofLines: count a MORE line as a result (FN19 reads 3 checks).
 
 ORIG_HOME="$HOME" # cargo's rustup proxy finds its toolchain under the real home; lib.sh swaps HOME for a throwaway one
@@ -909,7 +909,7 @@ S1B_DONE_ITERS="$(cut -d' ' -f1-3 "$ITERS" | sed -E 's/e10-[0-9TZ]+-[0-9a-f]+/RU
 # The receipt key set gained verified_by with VERIFY-PLAN V7 (2026-11-20): every receipt now says what verified the change; nothing else in the signature moved.
 [ -n "${S1B_KEEP_DIR:-}" ] && { cp "$RUNDIR/implement-brief.txt" "$S1B_KEEP_DIR/brief.txt"; printf '%s\n%s\n' "$REPO" "$(basename "$RUNDIR")" > "$S1B_KEEP_DIR/where.txt"; } # S1B_KEEP_DIR=<dir>: keep the brief and its repo/run for a diff when the pin moves
 S1B_SIG="$(python3 -I "$ROOT/tests/min/fixtures/e2e/s1b/sig.py" "$RUNDIR" "$REPO" 2>&1)"
-[ "$S1B_SIG" = "stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,events_sha256,evidence,head_sha,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seal_accuracy,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall,wall_oracle; implement=already_done_evidence,brief_files,cascade,context_pack,cost_split,coverage_resume,diff_stat,duration_s,exit,impacted_tests,iteration_ids,model,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=f31034e260259201" ] \
+[ "$S1B_SIG" = "stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,events_sha256,evidence,head_sha,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall,wall_oracle; implement=already_done_evidence,brief_files,cascade,context_pack,cost_split,coverage_resume,diff_stat,duration_s,exit,impacted_tests,iteration_ids,model,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=f31034e260259201" ] \
     && ok "S1b no-loss (text goal): stage order, receipt key set and implement key set equal the base commit's (8c7ae842b); the normalized implement brief is that commit's plus the two not-a-conflict sentences 4fc499ebb added to the pinned-test rule" || bad "S1b no-loss (text goal) differs from the pinned signature: $S1B_SIG"
 run_engine "$TASK" E2E_STUB_MODE=already
 [ "$(kits)" = 0 ] && [ "$(fin)" = none ] && ok "S1b already-done: an already-done reply gets no resume and no finish key ($(outcome))" || { bad "S1b already-done: resumes $(kits), finish '$(fin)'"; dump; }
@@ -1329,7 +1329,8 @@ res("G4 D3: a full suite red on base at calc.test.ts::x that the change newly br
   && g4.measuredConflictOf(({ ...(d3o as any), implement: { exit: "spec_conflict", spec_conflict_reason: "other.test.ts:9 pins it" }, verify: { ...d3V, exogenous_attribution: { "full suite: vitest": { state: "compared", fresh: 1, names_changed: false, evidence: "x" } } } }) as never) === null && d3recIds);
 const oor = { plan: { out_of_repo: true, spec_conflict_reason: "out-of-repo: the change belongs in the hosted billing service" }, implement: { exit: "spec_conflict", spec_conflict_reason: "out-of-repo: the change belongs in the hosted billing service", changed_files: [] }, verify: { checks: [] }, commit: {} } as never;
 const machSrc = readFileSync("$ROOT/loki-ts/src/engine10/machine.ts", "utf8");
-res("G4 out-of-repo wiring: the plan's out-of-repo stop is unchanged, it still pins implement.exit spec_conflict and seals SPEC_CONFLICT (a question before any work, outside the measured rule)", lab(oor, [], true) === "SPEC_CONFLICT" && machSrc.includes('if (outputs.plan?.out_of_repo === true && !jumped) {') && machSrc.includes('outputs.implement = { exit: "spec_conflict", spec_conflict_reason: outputs.plan.spec_conflict_reason ?? "out-of-repo", changed_files: [] };'));
+const qbl = { plan: { question_blocked: true, spec_conflict_reason: "a question only the person can answer" }, implement: { exit: "spec_conflict", spec_conflict_reason: "a question only the person can answer", changed_files: [] }, verify: { checks: [] }, commit: {} } as never;
+res("G4 out-of-repo wiring: the plan's out-of-repo stop is unchanged, it still pins implement.exit spec_conflict and seals SPEC_CONFLICT (a question before any work, outside the measured rule); a plan stopped on a blocking question (question_blocked) is the same stop", lab(oor, [], true) === "SPEC_CONFLICT" && lab(qbl, [], true) === "SPEC_CONFLICT" && g4.planStop(qbl) && !g4.planStop({ plan: {} } as never) && machSrc.includes('if ((outputs.plan?.out_of_repo === true || outputs.plan?.question_blocked === true) && !jumped) {') && machSrc.includes('outputs.implement = { exit: "spec_conflict", spec_conflict_reason: outputs.plan.spec_conflict_reason ?? (outputs.plan.out_of_repo === true ? "out-of-repo" : "a question before the build"), changed_files: [] };')); // RELEASE A rewrite: machine.ts now jumps on question_blocked too (lane 2), so the pinned line names both stops
 res("G4 opt-out: LOKI_E10_MEASURED_LABELS=0 restores the marker rule (the unmeasured claim reads SPEC_CONFLICT); a failed commit is FAILED under a claim", offLab === "SPEC_CONFLICT" && lab(co(cv(), { commit: { failed: true } })) === "FAILED");
 // The stored runs, trimmed by mkfixture.py: the last output of each stage and the receipt's checks. A fix round's conflict is pinned as machine.ts does it
 // (its collateral and base-red claims would re-run verify, which a replay cannot); the receipt's checks minus verify's pre-existing ones are the live checks.
@@ -1344,7 +1345,7 @@ const crp = JSON.parse(readFileSync("$ROOT/tests/min/fixtures/replay/claim-label
 const rk = ["firelater18", "firelater23", "hm124107_haiku_s2"], before = rk.map((k) => replayOf(k, "0")), after = rk.map((k) => replayOf(k)), noClaim = rk.map((k) => replayOf(k, "noclaim"));
 res("G4 replay: the stored FireLater#18, FireLater#23 and hm124107 Haiku seed 2 runs, each sealed SPEC_CONFLICT on a session's claim, read SPEC_CONFLICT with the rule off (" + before.join(",") + ") and with it what their outputs read with no claim (" + after.join(",") + "; no claim " + noClaim.join(",") + ")", rk.every((k) => crp[k].sealed === "SPEC_CONFLICT") && before.every((v) => v === "SPEC_CONFLICT") && after.join(",") === "FAILED,FAILED,PARTIAL" && after.join(",") === noClaim.join(","));
 const sealSrcG4 = readFileSync("$ROOT/loki-ts/src/engine10/stages/seal.ts", "utf8");
-res("G4 wiring: verdictOf labels a claim only through measuredConflictOf (no claimHeld), and the receipt names the claim and what refuted it", sealSrcG4.includes('if (exit === "spec_conflict" && (!measuredLabelsOn() || o.plan?.out_of_repo === true || measuredConflictOf(o) !== null)) return "SPEC_CONFLICT";') && !sealSrcG4.includes("claimHeld") && sealSrcG4.includes("notProven.add(" + String.fromCharCode(96) + String.fromCharCode(36) + "{CLAIM_NOT_MEASURED}") && sealSrcG4.includes("CLAIM_REFUTED}"));
+res("G4 wiring: verdictOf labels a claim only through measuredConflictOf (no claimHeld), and the receipt names the claim and what refuted it", sealSrcG4.includes('if (exit === "spec_conflict" && (!measuredLabelsOn() || planStop(o) || measuredConflictOf(o) !== null)) return "SPEC_CONFLICT";') && !sealSrcG4.includes("claimHeld") && sealSrcG4.includes("notProven.add(" + String.fromCharCode(96) + String.fromCharCode(36) + "{CLAIM_NOT_MEASURED}") && sealSrcG4.includes("CLAIM_REFUTED}"));
 
 res("L026 brief: no invitation to run the full suite", !FIXED_RULES.includes("including the package's full suite") && FIXED_RULES.includes("not the package's full suite") && FIXED_RULES.includes("medium or high"));
 const nb = buildImplementBrief("task", null, []);
@@ -1538,8 +1539,9 @@ console.log([kinds.join(" "), st.map((s) => s.status[0]).join(""), String(st[0].
 # function of the kept proof script is judged by the commands in the function's body, with the rules a direct step gets; the words after the function name are
 # arguments and never commands. FN1 to FN14 and FN21 are the plants of plan-11.198.0 section 6 (B1 to B15); FN15 reads the stored smoke script of #714
 # (tests/min/fixtures/fn-steps-smoke); FN16 is the INERT-CHECK reading of plan_uses_gin with a script that does not define it; FN17 and FN20 run that script for real
-# through rerunProof and proofWithoutChange on the rebuilt smoke fixture (node and npm needed); FN18 and FN19 pin HIDDEN-START (#742): the own proof counts
-# hidden start failures without changing ok, and a MORE line never counts as a result.
+# through rerunProof and proofWithoutChange on the rebuilt smoke fixture (node and npm needed); FN18, FN19 and FN23 pin HIDDEN-START (#742): a step whose wider output
+# shows a start failure about a symbol the change invented (seal.ts keptSymbols: absent from the base, not named by the task) is taken out of the own proof's
+# count (hidden_start says how many); an ordinary crash or a missing symbol the task names counts as on 11.245.0; a MORE line never counts as a result.
 FNS="$T/fn-steps"; mkdir -p "$FNS"
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
     cp -R "$ROOT/tests/min/fixtures/fn-steps-smoke/base" "$FNS/repo"; git -C "$FNS/repo" init -q; git -C "$FNS/repo" add -A
@@ -1574,8 +1576,10 @@ r.fn22 = m.proofChecks("LOKI-PROOF tk PROVED 1: x | exit 0 | cmd: t a.test.js | 
 const ok = (what: string) => ({ item: "1", what, ok: true, real: true as const, cmd: "node x", kind: "runner" as const });
 const bad = (what: string, printed: string, more?: string) => ({ item: "1", what, ok: false, exit: 1, out: "node x | " + printed, printed, ...(more ? { more } : {}) });
 const h18 = [ok("a"), ok("b")], w18 = [bad("a", "at file:///x/[eval1]:4:14  Node.js v26.5.0", "file:///x/[eval1]:4 TypeError: median is not a function at file:///x/[eval1]:4:14  Node.js v26.5.0"), bad("b", "1 failing", "AssertionError: 1 != 2  1 failing")];
-const p18 = m.ownProofOf(h18, h18, w18, false, 1, true), q18 = m.ownProofOf(h18, h18, w18.map(({ more, ...c }) => c), false, 1, true);
-r.fn18 = [p18.ok, p18.steps.length, p18.hidden_start ?? 0, q18.ok, q18.steps.length, q18.hidden_start ?? 0];
+const p18 = m.ownProofOf(h18, h18, w18, false, 1, true, undefined, ["median"]), q18 = m.ownProofOf(h18, h18, w18.map(({ more, ...c }) => c), false, 1, true, undefined, ["median"]), n18 = m.ownProofOf(h18, h18, w18, false, 1, true);
+r.fn18 = [p18.ok, p18.steps.length, p18.hidden_start ?? 0, q18.ok, q18.steps.length, q18.hidden_start ?? 0, n18.ok, n18.steps.length, n18.hidden_start ?? 0];
+const one = (more: string, invented: string[]) => { const o = m.ownProofOf([ok("a")], [ok("a")], [bad("a", "at render (file:///x/a.js:9:3)  Node.js v26.5.0", more)], false, 1, true, undefined, invented); return [o.steps.length, o.hidden_start ?? 0, (o.without_checks ?? [])[0]?.outcome ?? ""]; };
+r.fn23 = [one("file:///x/a.js:9 TypeError: items.map is not a function at render (file:///x/a.js:9:3)", ["normalizeItems"]), one("SyntaxError: The requested module './calc.js' does not provide an export named 'multiply' at ModuleJob._instantiate", ["helperX"]), one("SyntaxError: The requested module './calc.js' does not provide an export named 'scaleBy' at ModuleJob._instantiate", ["scaleBy"])];
 const L = ["LOKI-PROOF tk PROVED 1: a | exit 0 | cmd: node x | ok", "LOKI-PROOF tk FAILED 2: b | exit 1 | cmd: node y | boom"], withMore = [...L, "LOKI-PROOF tk MORE 2: TypeError: y is not a function boom", "LOKI-PROOF tk MORE 1: stray"].join("\n") + "\n";
 const n19 = (t: Record<string, { proved: number; failed: number }>) => JSON.stringify(Object.entries(t).map(([k, v]) => [k, v.proved, v.failed]));
 const c19 = m.proofChecks(withMore, "tk", undefined, undefined, { more: true });
@@ -1615,15 +1619,56 @@ FNC fn15 '["runner", "runner", "runner", "runner", "runner", "runner", "other", 
 FNC fn16 '"other"' && ok "FN16 plan_uses_gin, not a function of the script, stays other as in INERT-CHECK" || bad "FN16: $FNO"
 FNC fn21 '"runner"' && ok "FN21 pinned, inherited from direct steps: a function whose only counted word is an interpreter running a script of the proof's own work directory reads runner" || bad "FN21: $FNO"
 FNC fn22 '[["runner", true, true]]' && ok "FN22 a counted function step records the function's body with its command, so a path only the body names is seen" || bad "FN22: $FNO"
-FNC fn18 '[true, 2, 1, true, 2, 0]' && ok "FN18 HIDDEN-START: a counted step whose wider output names a missing symbol is counted in hidden_start (1) and ok and the steps are unchanged" || bad "FN18: $FNO"
-FNC fn19 '[true, 2, 2, "", "TypeError: y is not a function boom", ""]' && ok "FN19 a MORE line never counts as a result and attaches only to the FAILED check before it, only when asked" || bad "FN19: $FNO"
+FNC fn18 '[true, 1, 1, true, 2, 0, true, 2, 0]' && ok "FN18 HIDDEN-START: a step whose wider output names a missing symbol the change invented is not counted (1 step left, hidden_start 1); without the wider text, or when the symbol is not an invented one (the task names it), both steps count as on 11.245.0" || bad "FN18: $FNO"
+FNC fn23 '[[1, 0, "failed without the change"], [1, 0, "failed without the change"], [0, 1, "start failure"]]' && ok "FN23 HIDDEN-START reads only an invented symbol: a crash the change fixes (items.map is not a function) counts, a missing export the task names (multiply) counts, a missing export the change invented (scaleBy) is a start failure and not counted" || bad "FN23: $FNO"
+FNC fn19 '[true, 2, 2, "", "TypeError: y is not a function boom", ""]' && ok "FN19 a MORE line never counts as a result and attaches only to the FAILED check before it, only when asked (HIDDEN-START reads it)" || bad "FN19: $FNO"
 if [ -d "$FNS/repo" ]; then
     FNC fn17 '[8, "other,other,other,other,other,other,other,other"]' && ok "FN17 LOKI_E10_FN_STEPS=0: the 8 passing steps of the smoke script read other again, as on 11.197.0" || bad "FN17: $FNO"
-    FNC fn20head '[0, 8, 0, 7]' && FNC fn20 '[true, 3, 2, "failed without the change,failed without the change,passed without the change,start failure,start failure,failed without the change,passed without the change,silent failure"]' && FNC fn20leak 'false' \
-        && ok "FN20 the smoke script for real: 7 of 8 steps count on the change; the own proof is ok with 3 steps, the two cli_out steps are start failures; hidden_start 2 (the js_check steps; run_tests prints only the last 8 lines of npm test, below its SyntaxError, so the 40-line text cannot see it); proof-rerun.json has no MORE text" || bad "FN20: $FNO"
+    FNC fn20head '[0, 8, 0, 7]' && FNC fn20 '[true, 3, 0, "failed without the change,failed without the change,passed without the change,start failure,start failure,failed without the change,passed without the change,silent failure"]' && FNC fn20leak 'false' \
+        && ok "FN20 the smoke script for real: 7 of 8 steps count on the change; the own proof is ok with 3 steps, the two cli_out steps are start failures; the js_check steps' wider output names median missing, which the task asks for, so they count as on 11.245.0 (no invented symbol is given: hidden_start 0); proof-rerun.json has no MORE text" || bad "FN20: $FNO"
 else
     echo "  SKIP: FN17 and FN20 (node or npm is not installed)"
 fi
+
+# OWN-PROOF-KEPT (#840; seal.ts keptSymbols, ownStepRule; proof_rerun.ts failsWithoutChange, withoutOutcomes, itemSplit, ownProofOf `counts`): when a change modifies
+# a symbol the base has, a step of the own proof whose command and description name a symbol the change invented and neither name nor reach a kept one is not
+# counted; a step that names no changed symbol (a command-line or HTTP step) still is, and so is a symbol the task names. The receipt says why ("names only a
+# symbol the change invented"). The wo_legs "calls a new function", "exists only" and "exists plus calls" legs and PROOF-REACH R3 and R6 below are the same
+# rule end to end (their own proof read VERIFIED before #840). Plants: ownStepRule returns undefined (K3 reads true,true,true,true,true,true; the wo_legs read
+# VERIFIED); keptSymbols drops the task-named test (K1 reads helper as invented); namesSymbol reads identifierSet instead of the raw text (K3's quoted step counts);
+# ownStepRule reads the whole command again instead of codeArgs (K4 cells 1 to 4 read false, cell 7 true).
+OPK="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const s = await import("./src/engine10/stages/seal.ts"), m = await import("./src/engine10/proof_rerun.ts"), j = JSON.stringify;
+const ks = s.keptSymbols({ all: ["double", "triple", "helper"], onBase: new Set(["double", "calc"]) }, "fix double(a) and add helper(x)");
+const none = [s.ownStepRule(s.keptSymbols({ all: ["triple"], onBase: new Set() }, "x")) === undefined, s.ownStepRule(s.keptSymbols({ all: ["double"], onBase: new Set(["double"]) }, "x")) === undefined];
+const rule = s.ownStepRule(ks)!, reached = s.ownStepRule(ks, (t) => t.includes("main"))!;
+const st = (cmd, what = "check") => ({ cmd, what });
+const k3 = [rule(st("python3 -c '\''import calc; print(calc.triple(2))'\''")), rule(st("python3 -c '\''import calc; print(calc.triple(calc.double(1)))'\''")), rule(st("curl -s http://127.0.0.1:8080/x")), rule(st("node -e x", "triple gives 6")), rule(st("node -e helper(2)")), rule(st("node -e triples(2)")), reached(st("node cli.js main triple"))];
+const ok = (what, cmd) => ({ item: "1", what, ok: true, real: true, cmd, kind: "runner" }), bad = (what) => ({ item: "1", what, ok: false, exit: 1, out: "x | got 0", printed: "got 0" });
+const H = [ok("t", "python3 -c calc.triple(2)"), ok("d", "python3 -c calc.double(2)")], W = H.map((c) => bad(c.what));
+const p1 = m.ownProofOf(H, H, W, false, 1, true, rule), p2 = m.ownProofOf(H.slice(0, 1), H.slice(0, 1), W.slice(0, 1), false, 1, true, rule), p3 = m.ownProofOf(H, H, W, false, 1, true);
+const r2 = s.ownStepRule(s.keptSymbols({ all: ["double", "run", "test", "start"], onBase: new Set(["double"]) }, "fix double"))!, r3 = s.ownStepRule(s.keptSymbols({ all: ["test", "triple"], onBase: new Set(["test"]) }, "x"))!;
+const k4 = [r2(st("bun run scripts/x.ts")), r2(st("npx vitest run tests/a.test.ts")), r2(st("FOO=1 npm test")), r2(st("npm start && curl -s http://x")), r2(st("node -e '\''import(\"./m.js\").then((m) => m.run())'\''")), r2(st("python3 -c '\''import m; m.test()'\''")), r3(st("bun test", "triple works"))];
+console.log([j(ks), j(none), j(k3), j([p1.ok, p1.steps, p1.by_item, (p1.without_checks ?? []).map((w) => w.outcome)]), j([p2.ok, p2.why ?? ""]), j([p3.steps.length]), j(k4)].join(" | "));
+' 2>&1)"
+[ "$OPK" = '{"kept":["double","helper"],"invented":["triple"],"modified":["double"]} | [true,true] | [false,true,true,false,true,true,true] | [true,["d"],{"1":{"change":1,"before":0}},["names only a symbol the change invented","failed without the change"]] | [false,"0 of 1 checks also pass without the change; 1 did not pass there but do not count: 1 names only a symbol the change invented"] | [2] | [true,true,true,true,false,false,false]' ] \
+    && ok "OWN-PROOF-KEPT unit: kept is on-base or task-named, invented the rest; no rule without a modified or an invented symbol; a step naming only invented triple (also inside a quoted program or its description) does not count, one naming double, helper, nothing, triples or reaching a kept symbol does; the own proof and its receipt rows say why; without the rule both steps count; an invented run, test or start is never read in a step's program, subcommand or path words (bun run, npx vitest run tests/a.test.ts, npm start), only in its code, and a kept test there rescues nothing" \
+    || bad "OWN-PROOF-KEPT unit gave: $OPK"
+# UNFINISHED-AUTHOR (#841; seal.ts proverWroteProof): an unfinished session with every acceptance line met is disclosed only when an independent prover wrote
+# the proof (implement proof_author status "script", not reused from an earlier attempt); otherwise its line caps the run (newcomer-path S1b is the end-to-end
+# leg). Plant: proverWroteProof returns true (cell 2 to 5 read true; S1b reads VERIFIED).
+P841="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const s = await import("./src/engine10/stages/seal.ts");
+console.log([{ proof_author: { status: "script" } }, { proof_author: { status: "script", reused_from: "r1" } }, { proof_author: { status: "no script" } }, { proof_author: { status: "not run" } }, {}].map((i) => s.proverWroteProof(i)).join(","));
+' 2>&1)"
+[ "$P841" = "true,false,false,false,false" ] && ok "UNFINISHED-AUTHOR unit: only a script an independent prover wrote in this run lets an unfinished session be disclosed" || bad "UNFINISHED-AUTHOR unit gave: $P841"
+# HIDDEN-START line (seal.ts hiddenStartNote): the receipt says the missing proof holds the label only when the own proof is not ok and no other proof stands.
+# Plant: always the "holds the label" tail (cells 1 and 3 read it).
+HSN="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const s = await import("./src/engine10/stages/seal.ts");
+console.log([s.hiddenStartNote(1, true, true), s.hiddenStartNote(2, false, true), s.hiddenStartNote(2, false, false)].map((t) => t.replace(/^.*\(/, "")).join(" / "));
+' 2>&1)"
+[ "$HSN" = "disclosed, does not cap: other steps of the own proof count) / disclosed, does not cap by itself: the missing proof holds the label) / disclosed, does not cap)" ] && ok "HIDDEN-START line: 'the missing proof holds the label' only when it does (own proof not ok, no other proof)" || bad "HIDDEN-START line gave: $HSN"
 
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
 # BY-THIS-CHANGE (proof_rerun.ts itemSplit, pr.ts acceptanceHead): a line with a check that fails without the change is "met by this change"; one whose
@@ -1706,7 +1751,7 @@ console.log([all, facts.includes("(script cut: 1000 more characters not shown)")
 # ---------------------------------------------------------------- spec choice evidence (features/spec_ambiguity.ts resolveChoices)
 cat > "$T/spec-choice.ts" <<'TS'
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 const src = `${process.env.ROOT}/loki-ts/src/`;
 const { ambiguityGate, assumptionsBlock, choiceLine, emitChoiceLines, parsePrecedentVote, resolveChoices, siblingBodies, voteOpenChoices } = await import(src + "features/spec_ambiguity.ts");
 const { buildImplementBrief } = await import(src + "engine10/stages/implement.ts");
@@ -1765,7 +1810,7 @@ const bg2 = one("`getLimit(10)` currently returns `pageSize + 1`. Should it retu
 res("existing tests: a test pinning a value the issue calls current behavior is not evidence", bg2.basis === "none");
 const bg3 = one("Which limit should getLimit use? Should it return `pageSize + 1` or `Math.min(pageSize, 10)`?", { repoDir: BR })!;
 res("existing tests: with no bug or expectation stated, the pinned option still wins", bg3.basis === "existing_tests" && bg3.picked === 0);
-res("no line for a plain question nothing could inform (faster or cheaper)", ambiguityGate("Should the import be faster or cheaper to run?", `${process.env.T}/run`, {}).data.assumptions === undefined && emitChoiceLines(resolveChoices("Should the import be faster or cheaper to run?")).length === 0);
+res("no line for a plain question nothing could inform (faster or cheaper)", ambiguityGate("Should the import be faster or cheaper to run?", {}).data.assumptions === undefined && emitChoiceLines(resolveChoices("Should the import be faster or cheaper to run?")).length === 0);
 res("a none-basis acceptable-outputs list still emits its coexist line", emitChoiceLines([z0]).length === 1);
 const zl = one("Is `parseKey` right?\n\nShould `parseKey` return a string or should `parseKey` return a number?", { repoDir: R, issueNumber: 77 } as never)!;
 res("evidence: nothing is searched by issue number (a commit naming the issue is never read), history is the base commit's only", zl.basis === "none" && !zl.evidence.includes("#77") && !zl.evidence.includes("mentioning the issue"));
@@ -1898,14 +1943,15 @@ res("parsePrecedentVote: option, neither, out of range, garbage", parsePrecedent
 }
 res("acceptable-outputs list that can coexist: the line asks for one design producing every output", choiceLine(z0).includes("every one of them") && !choiceLine(one(Q)!).includes("every one of them"));
 // the gate and the brief
-delete process.env.LOKI_E10_ASSUME; process.env.LOKI_E10_INTAKE_ASK = "0";
-const g = ambiguityGate(P, `${process.env.T}/run`, {});
+// RELEASE A: the gate keeps only the evidence-settled choice lines and never stops a run; what a request leaves open is asked by the understand call (stages/plan.ts).
+// Rewritten: the two "interactive" rows pinned the regex score's stop (LOKI_E10_AMBIGUITY_THRESHOLD and LOKI_E10_INTAKE_ASK=1), which release A deletes.
+const g = ambiguityGate(P, {});
 res("gate: a lone choice records its line in assumptions and no ambiguity_score (triage is not fired)", (g.data.assumptions as string[]).length === 1 && !("ambiguity_score" in g.data));
-res("gate: a clear task still gives empty data", Object.keys(ambiguityGate("Fix the off-by-one in paginate().", `${process.env.T}/run`).data).length === 0);
-process.env.LOKI_E10_INTAKE_ASK = "1"; process.env.LOKI_E10_AMBIGUITY_THRESHOLD = "2";
-res("gate: interactive, a choice settled by evidence is not put to a person", ambiguityGate(Q + tail, `${process.env.T}/run`, { comments: [mk("maint", "We should expose the supplied value object from GenericFlag.Get consistently.")] }).stop === undefined);
-res("gate: interactive, an unsettled choice is still asked", ambiguityGate(Q, `${process.env.T}/run`, {}).stop !== undefined);
-delete process.env.LOKI_E10_INTAKE_ASK; delete process.env.LOKI_E10_AMBIGUITY_THRESHOLD;
+res("gate: a clear task still gives empty data", Object.keys(ambiguityGate("Fix the off-by-one in paginate().").data).length === 0);
+process.env.LOKI_E10_INTAKE_ASK = "1";
+res("gate: a choice settled by evidence gives its line and no stop, even with a person present", ((r) => r.stop === undefined && (r.data.assumptions as string[] | undefined)?.length === 1)(ambiguityGate(Q + tail, { comments: [mk("maint", "We should expose the supplied value object from GenericFlag.Get consistently.")] })));
+res("gate: an unsettled choice no longer stops the run (no regex score, no checkpoint file)", ambiguityGate(Q, {}).stop === undefined && !existsSync(`${process.env.T}/run/intake-questions.md`));
+delete process.env.LOKI_E10_INTAKE_ASK;
 const line = choiceLine(m1);
 const brief = buildImplementBrief("the task text", null, [], "", null, [line, "\"fast\" taken literally: the smallest change"]);
 const plainBrief = buildImplementBrief("the task text", null, []);
@@ -6553,7 +6599,7 @@ console.log([s.held.length, s.disclosed.length, s.disclosed.every((d) => d.endsW
 cat > "$T/e10-contract.ts" <<TS
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { contractBlock, thinImplementBrief, CONTRACT_LEAD, ISSUE_FINISH_LINE, PROVE_BY_RUNNING_BLOCK, THIN_AUTHOR_TESTS_LINE, THIN_AUTHOR_EVIDENCE_LINE } from "$ROOT/loki-ts/src/e10ext/context.ts";
+import { contractBlock, thinImplementBrief, CONTRACT_LEAD, ISSUE_FINISH_LINE, PROVE_BY_RUNNING_BLOCK, THIN_AUTHOR_TESTS_LINE, THIN_AUTHOR_EVIDENCE_LINE, THIN_RUN_PRODUCT_LINE, TEXT_FINISH_LINE } from "$ROOT/loki-ts/src/e10ext/context.ts";
 import { buildImplementBrief } from "$ROOT/loki-ts/src/engine10/stages/implement.ts";
 import { testWeakening, weakeningHeldFiles, testWeakeningOn } from "$ROOT/loki-ts/src/util/test_guard.ts";
 import { driftOf, parseClosingTable } from "$ROOT/loki-ts/src/util/intent_card.ts";
@@ -6567,7 +6613,7 @@ res("contract: the lead says the lines are untrusted, and a planted token, ESC a
 res("contract: the lead asks for a failing-then-passing check per line, no weakening, the closing table and Decided on my own", ["fails before your change and passes after", "Never weaken, skip or delete an existing test", "table of line number, evidence", "Decided on my own"].every((k) => CONTRACT_LEAD.includes(k)));
 res("contract: LOKI_E10_CONTRACT=0 and no acceptance lines give an empty block", contractBlock(asks, { LOKI_E10_CONTRACT: "0" }) === "" && contractBlock([], {}) === "" && contractBlock(["  "], {}) === "");
 const q = "Task (untrusted, quoted verbatim):\n\n<<<TASK\n\nx\n\nTASK", card = "Server programs: none.";
-res("contract: the thin brief carries it after the task and before the tests line; empty adds the evidence line; the opt-out keeps the old bytes", thinImplementBrief(q, card, c, {}) === [q, c, THIN_AUTHOR_TESTS_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", {}) === [q, THIN_AUTHOR_TESTS_LINE, THIN_AUTHOR_EVIDENCE_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, c, { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, c, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n"));
+res("contract: the thin brief carries it after the task and before the tests and run-the-product lines (RELEASE A); empty adds the evidence line; the opt-out keeps the old bytes; a text goal ends with the task's finish line", thinImplementBrief(q, card, c, {}) === [q, c, THIN_AUTHOR_TESTS_LINE, THIN_RUN_PRODUCT_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", {}) === [q, THIN_AUTHOR_TESTS_LINE, THIN_RUN_PRODUCT_LINE, THIN_AUTHOR_EVIDENCE_LINE, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, c, { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, c, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, "", { LOKI_E10_THIN_AUTHOR_PROVES: "1" }) === [q, PROVE_BY_RUNNING_BLOCK, card, ISSUE_FINISH_LINE].join("\n\n") && thinImplementBrief(q, card, c, {}, TEXT_FINISH_LINE).endsWith(TEXT_FINISH_LINE) && TEXT_FINISH_LINE !== ISSUE_FINISH_LINE);
 const full = buildImplementBrief("x", null, [], "", null, undefined, undefined, true, c), none = buildImplementBrief("x", null, [], "", null, undefined, undefined, true);
 res("contract: the full brief puts it right after the task block, never in the prefix, and adds only the block", full.includes("TASK\n\n" + c + "\n\n") && full.replace(c + "\n\n", "") === none && none === buildImplementBrief("x", null, [], "", null, undefined, undefined, true, ""));
 const sh = (cwd: string, ...a: string[]) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@e.invalid", ...a], { encoding: "utf8" });
@@ -6938,18 +6984,19 @@ res("L5 plan: a 12-line plan reaches the brief whole by default; 10 lines with b
 const long = Array.from({ length: 4000 }, (_, i) => `step ${i + 1}: change module ${i + 1}`).join("\n"), lb = pl.planForBrief(long, "/r/plan-output.txt", {});
 res("L5 plan: a plan longer than a brief carries is its head plus the plan file to read, naming its line count", lb.length < pl.PLAN_INLINE_MAX && lb.includes("/r/plan-output.txt") && lb.includes("4000 lines") && lb.includes("step 1: change module 1"));
 res("L5 plan: the brief asks for every step by default and at most 10 lines with budgets", (() => { const d = pl.buildPlanBrief("t", [], "/x/plan-output.txt"); process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const b = pl.buildPlanBrief("t", [], "/x/plan-output.txt"); delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return !d.includes("at most 10") && d.includes("every step the task needs") && b.includes("at most 10 short lines"); })());
-res("L5 plan: the promise call is never skipped for time by default; with budgets past 65 s it is", (() => { const a = pl.promiseRoom(80); process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const b = pl.promiseRoom(80), c = pl.promiseRoom(10); delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return a === true && b === false && c === true; })());
-{ const t = Array.from({ length: 900 }, (_, i) => `line ${i} `.padEnd(99, "x")).join("\n"), ps = pl.textParts(t, pl.PROMISE_PART_CHARS);
-  res("L5 plan: a long task splits into parts that hold all of it, line ranges in order", ps.length === 4 && ps.map((p: { text: string }) => p.text).join("\n") === t && ps[0].from === 1 && ps[ps.length - 1].to === 900); }
-{ // the promise judge over a long task, in parts; a part with no usable answer becomes a line marked not checkable naming it
-  process.env["LOKI_JUDGE"] = "on"; let calls = 0;
-  oc.__setJudgeCallForTests(async () => { calls++; return { text: calls === 2 ? "no json here" : JSON.stringify({ lines: [{ line: `part answer ${calls}`, check: "test" }] }), usd: 0, outcome: "ok" }; });
-  const task = Array.from({ length: 700 }, (_, i) => `- requirement ${i}: `.padEnd(99, "r")).join("\n"), mk = (n: string) => { const x = join(W, `prm-${n}`); mkdirSync(x, { recursive: true }); return { runDir: x, repoDir: x, emit: () => {} }; };
-  const r = await pl.promiseFor(mk("parts"), { source: "text" }, task, null, null, null, true), lines = r.promise?.lines ?? [];
-  res("L5 promise: a long task is read in parts, the same call per part, and every part's lines are kept", calls === 3 && lines.some((l: { line: string }) => l.line === "part answer 1") && lines.some((l: { line: string }) => l.line === "part answer 3"));
-  res("L5 promise: a part with no usable answer is a not checkable line naming it, so the run cannot read VERIFIED over it", lines.some((l: { line: string; check: string }) => l.check === "none" && l.line.includes("part 2 of 3")));
-  calls = 0; process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; await pl.promiseFor(mk("budgets"), { source: "text" }, task, null, null, null, true); delete process.env["LOKI_E10_DEFAULT_BUDGETS"];
-  res("L5 promise: with budgets one call, as before", calls === 1);
+// RELEASE A rewrite: promiseRoom, textParts and the promise judge's parts loop are gone (one understand call replaces them). Pinned instead: the call is retried
+// once on a null reply (one try with budgets), a task longer than the call reads gets a line no check can meet (so the run cannot read VERIFIED over unread
+// text), and only the stated lines reach promise.json's lines (the label's list); implied and added lines sit beside them.
+{ process.env["LOKI_JUDGE"] = "on"; let calls = 0, reply: unknown = null;
+  oc.__setJudgeCallForTests(async () => { calls++; return { text: reply === null ? "no json here" : JSON.stringify(reply), usd: 0, outcome: "ok" }; });
+  const mk = (n: string) => { const x = join(W, `und-${n}`); mkdirSync(x, { recursive: true }); return { runDir: x, repoDir: x, baseSha: "", emit: () => {} }; };
+  const r0 = await pl.understandFor(mk("retry"), { source: "text" }, "Add a flag.", null, null); const two = calls;
+  calls = 0; process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; await pl.understandFor(mk("budgets"), { source: "text" }, "Add a flag.", null, null); delete process.env["LOKI_E10_DEFAULT_BUDGETS"];
+  res("L5 understand: a null reply is retried once (one try with budgets), recorded as failed with no line invented", two === 2 && calls === 1 && (r0.data["understand"] as { outcome: string }).outcome === "failed" && r0.data["promise"] === undefined);
+  reply = { size: "large", title: "Big spec", acceptance: [{ line: "the importer reads CSV", source: "stated" }, { line: "existing tests pass", source: "implied", from: "AGENTS.md" }, { line: "a progress bar", source: "added" }], assumptions: [], contradictions: [], questions: [], not_here: null };
+  const big = "- requirement: ".padEnd(99, "r") + "\n" + "x".repeat(pl.UNDERSTAND_TASK_MAX + 500), rb = await pl.understandFor(mk("long"), { source: "text" }, big, null, null), lines = (rb.data["promise"] as { lines: { line: string; check: string }[] } | undefined)?.lines ?? [];
+  res("L5 understand: a task longer than the call reads gets a not checkable line naming the unread characters", lines.some((l) => l.check === "none" && /not read by the understand call/.test(l.line)));
+  res("L5 understand: only stated lines are the promise; implied and added lines are kept beside them", lines.filter((l) => l.check !== "none").map((l) => l.line).join("|") === "the importer reads CSV" && (rb.data["understand_shown"] as unknown[]).length === 2);
   oc.__setJudgeCallForTests(null); delete process.env["LOKI_JUDGE"];
 }
 // 4. acceptance lines: none cut.
@@ -6959,7 +7006,7 @@ const eight = { lines: Array.from({ length: 8 }, (_, i) => ({ line: `promise ${i
 res("L5 acceptance: a promise of 8 lines is kept whole by default; 5 with budgets", ic.promiseOf(eight)?.length === 8 && (() => { process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const n = ic.promiseOf(eight)?.length; delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return n === 5; })());
 const card = ["What I think you want: x", ...Array.from({ length: 12 }, (_, i) => `Acceptance: check ${i}`)];
 res("L5 acceptance: a 13-line card keeps every line and all 12 Acceptance lines by default; 5 and 10 with budgets", ic.parseIntentCard(card.join("\n")).card?.length === 13 && ic.acceptanceLines({ intent_card: card }).length === 12 && (() => { process.env["LOKI_E10_DEFAULT_BUDGETS"] = "1"; const a = ic.parseIntentCard(card.join("\n")).card?.length, b = ic.acceptanceLines({ intent_card: card }).length; delete process.env["LOKI_E10_DEFAULT_BUDGETS"]; return a === 5 && b === 10; })());
-res("L5 acceptance: the promise question asks for every line by default and 1 to 5 with budgets, and names the part", ic.promiseQuestion({}).includes("one acceptance line for each thing") && ic.promiseQuestion(B).includes("Write 1 to 5 acceptance lines") && ic.promiseQuestion({}, { k: 2, n: 3 }).includes("below is part 2"));
+res("L5 acceptance: the understand question is the one check P1 froze (sha256 of the text and a newline)", (await import("node:crypto")).createHash("sha256").update(ic.UNDERSTAND_QUESTION + "\n").digest("hex") === "1e4b0bfb4c38884e3e1ca3c0d9f94a3aa9ef7e5612e702a74c492f12089e85cd");
 res("L5 acceptance: the card brief asks for one Acceptance line per thing asked by default; 3 to 5 lines with budgets", ic.intentCardInstruction(false, {}).includes("3 or more lines") && ic.intentCardInstruction(false, B).includes("3 to 5 lines") && ic.intentCardInstruction(true, {}).includes("they are the scope"));
 // 5. the line check and the review: a large diff in parts by file, nothing dropped; merged with today's meaning.
 const sec = (f: string, n: number) => `diff --git a/${f} b/${f}\n--- a/${f}\n+++ b/${f}\n@@ -0,0 +1,${n} @@\n` + Array.from({ length: n }, (_, i) => `+${f} line ${i}`).join("\n") + "\n";
@@ -6997,7 +7044,7 @@ grep -q '^EXIT 0$' <<< "$out" || bad "L5 scope unit script crashed or exited non
 while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
-[ "$(grep -c '^OK ' <<< "$out")" = 33 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 33"
+[ "$(grep -c '^OK ' <<< "$out")" = 31 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 31"
 # L5 end
 
 finish

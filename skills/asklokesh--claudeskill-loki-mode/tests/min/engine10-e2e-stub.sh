@@ -620,9 +620,11 @@ grep -q 'export function multiply' "$REPO/calc.ts" && ok "stub's change landed i
 # PR-BASE: the one long start line became at most three short ones (target and base; model; cap and estimate), so they are counted as printed and the cap is 10 (it was 1 line and 8).
 # #765: nothing is folded any more (the founder's run had five things on its Time line): readiness got its own line, so the cap is 11; the Time line
 # carries time only and the one Next: line carries the proof line (DTIME, DNEXT).
+# RELEASE A (lead, 2026-12-17): the summary says what the run assumed in one Assumed: line (here the stub's understand call gives no usable answer, which
+# the line states), so the cap is 12.
 DSUM="$(printf '%s\n' "$OUT" | sed -n '/^Outcome:/,$p')"; DHEAD="$(awk '/^(Loki 10 engine|model |cap |estimate:)/ && !done { n++; next } { done = 1 } END { print n + 0 }' <<< "$OUT")"; DLN=$(( $(printf '%s\n' "$DSUM" | grep -c '') + DHEAD )); DPC="$(printf '%s\n' "$DSUM" | grep -ciE '(^|; )proof: (yes|no|not run)')"; DFULL="$(printf '%s\n' "$OUT" | grep -cE '^(  Before: |Not proven:)')"
 DTIME="$(printf '%s\n' "$DSUM" | grep -c '^Time: .*); ')"; DNEXT="$(printf '%s\n' "$DSUM" | grep -cE '^Next: .*; proof: (yes|no|not run)')"
-[ -n "$DSUM" ] && [ "$DHEAD" -ge 1 ] && [ "$DHEAD" -le 3 ] && [ "$DLN" -le 11 ] && [ "$DPC" = 1 ] && [ "$DFULL" = 0 ] && [ "$DTIME" = 0 ] && [ "$DNEXT" = 1 ] && ok "D48: the done run's default output is $DLN lines (cap 11: at most 3 start lines; #765: time only on Time, proof on the one Next: line) with the one-line proof card on, no full card" || { bad "D48 cap with the proof card: $DLN lines, $DPC proof lines, $DFULL full-card lines"; printf '%s\n' "$OUT" | sed 's/^/    | /'; }
+[ -n "$DSUM" ] && [ "$DHEAD" -ge 1 ] && [ "$DHEAD" -le 3 ] && [ "$DLN" -le 12 ] && [ "$DPC" = 1 ] && [ "$DFULL" = 0 ] && [ "$DTIME" = 0 ] && [ "$DNEXT" = 1 ] && ok "D48: the done run's default output is $DLN lines (cap 12: at most 3 start lines, room for one Assumed: line; #765: time only on Time, proof on the one Next: line) with the one-line proof card on, no full card" || { bad "D48 cap with the proof card: $DLN lines, $DPC proof lines, $DFULL full-card lines"; printf '%s\n' "$OUT" | sed 's/^/    | /'; }
 # BARE-SESSION T6 (D8): a default run (LOKI_SESSION unset) carries no session_mode on run.started and prints no Build line, so the D48 header above is unchanged.
 started_mode() { python3 -I -c 'import json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if l.strip().startswith("{")]
@@ -1353,6 +1355,36 @@ console.log([j(h(undefined)), j(h(null)), j(h("x")), j(h({})), j(h({ ...b, level
 ' 2>&1)"
 [ "$RH7" = '[] | [] | [] | [] | [] | [] | 1 | true | 2 | reviewer finding still open after the fix: alpha | 1 | true | 1y,1y,1y' ] \
     && ok "REVIEW-HOLDS unit 7: reviewHolds gives nothing for no state, a pass, or a flag the session rebutted; one line for a block, for a follow-up that did not say, and for an unread change; one line per finding still open" || bad "REVIEW-HOLDS unit 7 gave: $RH7"
+# REVIEW-REREAD and CLOSURE-FOLLOW units (#842; closure.ts reviewReread, reviewHoldsAfter; seal.ts followMerged): an open finding of the implement loop's review
+# whose code changed after that review is read again from its tree, and only a finding the read lists as still open (or a question for the person, or a new
+# DEFECT, UNMET or unkinded finding in the changed code) still holds; without a usable read (none, no STILL OPEN line, not a model read) every hold stays as it
+# was. After a closure round the seal review reads only the round's change: an earlier note it lists as still open is kept word for word, and the level stays
+# a block while a block note is open. When the earlier review had more findings than its notes show (the notes are capped), nothing is re-judged: the
+# holds stay and the whole change is read again. With nothing to re-judge (a block or an unread change whose read left no note, as a follow-up that replied
+# "VERDICT: BLOCK / STILL OPEN: none"), nothing is read again and the hold stays, as on 11.245.0: a clean read cannot lift a hold it never judged (RR cells 12,
+# 15 and 16; CF cell 11). Plants: reviewHoldsAfter ignores still_open (RR cell 6 loses "A bug"); followMerged keeps the follow-up's level only
+# (CF cell 1 reads pass and minVerdict VERIFIED); followMerged accepts a follow-up with no STILL OPEN line (CF cell 4 reads a review, not null); reviewReread
+# returns a read with no finding (RR cells 12, 15 and 16 lose the hold); followMerged drops the no-note guard (CF cell 11 reads false).
+RRF="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const x = await import("./src/engine10/closure.ts"), sl = await import("./src/engine10/stages/seal.ts"), xv = await import("./src/engine10/stages/xreview.ts"), j = JSON.stringify;
+const T1 = "a".repeat(40), T2 = "b".repeat(40), M = { reviewed_by: "model", provider: "claude" };
+const s1 = { level: "flag", findings: 2, follow: true, still_open: ["A bug", "QUESTION: which"], changed_unread: false, tree: T1, read: { notes: [] } };
+const sb = { level: "block", findings: 1, follow: false, still_open: null, changed_unread: false, tree: T1, read: { notes: ["cross-review block (claude): DEFECT: x"] } };
+const su = { level: "pass", findings: 0, follow: false, still_open: null, changed_unread: true, tree: T1, read: { notes: [] } };
+const sn = { level: "block", findings: 0, follow: true, still_open: [], changed_unread: false, tree: T1, read: { notes: [] } }; // a follow-up that replied "VERDICT: BLOCK / STILL OPEN: none" (parseReview gives a block with no note)
+const rr = x.reviewReread(s1, T2), H = (s, r, f) => j(x.reviewHoldsAfter(s, r, f));
+const rrCells = [j(x.reviewReread(s1, T1)), j(rr), j(x.reviewReread({ ...s1, still_open: null }, T2)), j(x.reviewReread(sb, T2)), j(x.reviewReread({ ...s1, tree: undefined }, T2)),
+  H(s1, rr, { ...M, level: "pass", notes: [], still_open: [1] }), H(s1, rr, { ...M, level: "pass", notes: [], still_open: [] }), H(s1, rr, { ...M, level: "pass", notes: [], still_open: null }) === j(x.reviewHolds(s1)), H(s1, rr, null) === j(x.reviewHolds(s1)),
+  H(s1, rr, { ...M, level: "flag", notes: ["cross-review flag (claude): DEFECT: y", "cross-review flag (claude): INFO: z"], kinds: ["DEFECT", "INFO"], still_open: [] }),
+  H(sb, x.reviewReread(sb, T2), { ...M, level: "pass", notes: [], still_open: [1] }), H(su, x.reviewReread(su, T2), { ...M, level: "pass", notes: [], still_open: [] }) === j(x.reviewHolds(su)), H(su, x.reviewReread(su, T2), { level: "not_run", notes: [], provider: "claude" }) === j(x.reviewHolds(su)), j(x.reviewReread({ ...sb, read: { ...sb.read, reasons: ["DEFECT: x", "DEFECT: w"] } }, T2)),
+  j(x.reviewReread(sn, T2)), H(sn, x.reviewReread(sn, T2), { ...M, level: "pass", notes: [], still_open: [] })];
+const prev = { ...M, level: "block", notes: ["cross-review block (claude): DEFECT: a", "cross-review block (claude): DEFECT: b"], kinds: ["DEFECT", "DEFECT"] };
+const f = (fr) => { const m = sl.followMerged(prev, fr); return m ? [m.level, m.notes.length, m.notes.join("+"), xv.minVerdict("VERIFIED", m)].join("/") : "null"; };
+const cfCells = [f({ ...M, level: "pass", notes: [], still_open: [2] }), f({ ...M, level: "pass", notes: [], still_open: [] }), f({ ...M, level: "flag", notes: ["cross-review flag (claude): DEFECT: c"], kinds: ["DEFECT"], still_open: [] }), f({ ...M, level: "pass", notes: [] }), f(null), f({ level: "not_run", notes: [], provider: "claude" }), sl.followMerged({ ...prev, reasons: ["a", "b", "c"] }, { ...M, level: "pass", notes: [], still_open: [] }) === null, sl.followMerged({ ...prev, notes: ["1", "2", "3", "4", "5"].map((n) => "cross-review flag (claude): DEFECT: " + n), kinds: undefined, level: "flag" }, { ...M, level: "pass", notes: [], still_open: [] }) === null, x.notesCapped(4, 4), x.notesCapped(5, 2), sl.followMerged({ ...M, level: "block", notes: [] }, { ...M, level: "pass", notes: [], still_open: [] }) === null];
+console.log(rrCells.join(" | ") + " || " + cfCells.join(" | "));
+' 2>&1)"
+[ "$RRF" = 'null | {"from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","findings":["A bug"]} | null | {"from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","findings":["DEFECT: x"]} | null | ["reviewer finding still open after the fix: QUESTION: which","reviewer finding still open after the fix: A bug"] | ["reviewer finding still open after the fix: QUESTION: which"] | true | true | ["reviewer finding still open after the fix: QUESTION: which","changed after the last review: a review of that change found: DEFECT: y"] | ["review block open: the last review of this change in the run was a block","reviewer finding still open after the fix: DEFECT: x"] | true | true | null | null | ["review block open: the last review of this change in the run was a block"] || block/1/cross-review block (claude): DEFECT: b/PARTIAL | pass/0//VERIFIED | flag/1/cross-review flag (claude): DEFECT: c/VERIFIED | null | null | null | true | true | false | true | true' ] \
+    && ok "REVIEW-REREAD and CLOSURE-FOLLOW units: a finding whose code changed is read again and holds only while the read lists it open (a question always holds, a new DEFECT holds, a closed one does not); no usable read, or nothing to re-judge, keeps every hold; after a closure round an earlier note stays word for word while open and a block stays a block" || bad "REVIEW-REREAD and CLOSURE-FOLLOW units gave: $RRF"
 # HANDBACK-KINDS (11.193.0 lane B): a flag review hands only DEFECT, UNMET and untagged findings to the fix turn; LIMIT and INFO are disclosed; the count the label rule reads stays raw.
 # Plant HB-1: remove the kind filter in handBackReasons (the soft reasons stay in the list): the first cell reads 7, not 2, and goes red.
 HB1="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
@@ -1426,7 +1458,7 @@ console.log([a === b, c.reviewHolds(base).length].join(" | "));
 # turn, undone when it breaks a check that passed; a run whose independent proof session left no script is never VERIFIED (LABEL: proof_rerun.ts noOwnProofNotes,
 # seal.ts one call). LOKI_E10_THIN_WRAP=0 restores 11.185.0. Pure cells 4, 4b, 5 and 6 here; the stub-run legs (7 to 13) follow the RW-02 legs further down.
 # Plants: regressedChecks returns [] always (cells 5 and 10 go red); the put-back after the prover removed from runProofAuthor (cells 4b and 8 go red);
-# `independent` ignored in noOwnProofNotes (cells 6 and 11 go red).
+# `independent` ignored in noOwnProofNotes (cells 6 and 11 go red); noOwnProofNotes reads `listed` or `source === "issue"` again for the independent note (unit 6 cells 10 to 12 go red).
 # ENTRY-PATH (11.194.0, LOKI_E10_PROOF_ENTRY_PATH) plants: entryChecks returns {n:0,failed:0} always (cell 5c and stub run 7 go red); the `hasAuthor &&` guard removed from
 # proofAuthorBrief (cell 4 and stub run 13 go red); entryPathProofOn returns true always (cell 4 goes red).
 TWG="$T/twg"; mkdir -p "$TWG/repo" "$TWG/run" "$TWG/scratch"; printf 'export const a = 1;\n' > "$TWG/repo/a.ts"
@@ -1485,10 +1517,10 @@ console.log([j(x.entryChecks([c("entry path: reads the record", true), c("item #
     && ok "THIN-WRAP unit 5c: entryChecks counts checks whose description starts with entry path: (also after the item tag proofLines keeps) and how many failed, and not history entry: or re-entry path:" || bad "THIN-WRAP unit 5c gave: $TW5C"
 TW6="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const pr = await import("./src/engine10/proof_rerun.ts"), n = pr.noOwnProofNotes, j = JSON.stringify, env = {}, ran = { exit: 0, failed: 0, proved: 1, lines: {} };
-console.log([j(n("issue", 6, null, env, true)) === j([pr.NO_INDEPENDENT_PROOF_NOTE]), j(n("issue", 6, null, env)), j(n("issue", 6, null, env, false)), j(n("text", 6, null, env)) === j([pr.NO_OWN_PROOF_NOTE]), j(n("issue", 6, ran, env, true)), j(n("text", 6, ran, env)), j(n("issue", 0, null, env, true)), j(n("issue", 6, null, { LOKI_E10_PROOF_RERUN: "0" }, true)), pr.NO_INDEPENDENT_PROOF_NOTE.startsWith("no proof script: the independent proof session")].join(" "));
+console.log([j(n("issue", 6, null, env, true)) === j([pr.NO_INDEPENDENT_PROOF_NOTE]), j(n("issue", 6, null, env)), j(n("issue", 6, null, env, false)), j(n("text", 6, null, env)) === j([pr.NO_OWN_PROOF_NOTE]), j(n("issue", 6, ran, env, true)), j(n("text", 6, ran, env)), j(n("issue", 0, null, env, true)), j(n("issue", 6, null, { LOKI_E10_PROOF_RERUN: "0" }, true)), pr.NO_INDEPENDENT_PROOF_NOTE.startsWith("no proof script: the independent proof session"), j(n("text", 6, null, env, true)) === j([pr.NO_INDEPENDENT_PROOF_NOTE]), j(n("issue", 0, null, env, true, 2)) === j([pr.NO_INDEPENDENT_PROOF_NOTE]), j(n("text", 0, null, env, true, 1)) === j([pr.NO_INDEPENDENT_PROOF_NOTE]), j(n("issue", 0, null, env, false, 2)), j(n("text", 0, ran, env, true, 2))].join(" "));
 ' 2>&1)"
-[ "$TW6" = 'true [] [] true [] [] [] [] true' ] \
-    && ok "THIN-WRAP unit 6: noOwnProofNotes gives the independent-proof note only for an issue run with lines, no run of Loki's own and an independent prover; an issue run without one, a non-null rerun, no lines and the re-run off give none; a text task keeps today's note" || bad "THIN-WRAP unit 6 gave: $TW6"
+[ "$TW6" = 'true [] [] true [] [] [] [] true true true true [] []' ] \
+    && ok "THIN-WRAP unit 6: noOwnProofNotes gives the independent-proof note for any run with lines, no run of Loki's own and an independent prover, whatever its source and whether the lines are the issue's own, the plan's or a title stand-in; a run without one, a non-null rerun, no lines and the re-run off give none; a text task keeps today's note" || bad "THIN-WRAP unit 6 gave: $TW6"
 
 # G5 SKIP-NOTE end to end (oc63960): a full suite red only on base ids must seal without the "fix round skipped" note holding it; the same run with one
 # new failing id in that suite is held by it. Plant G5-10: util/check_result.ts suiteSkipHolds always false: the new-id run seals without the note.
@@ -1509,8 +1541,9 @@ run_pr new-g6 new
 f="$(pr_facts)"; set -- $f
 [ "$6" = FAILED ] && ok "G6: a low-tier run with a new full-suite failure seals FAILED at the seal, not VERIFIED with a later deep-worker failure (the work still goes out as a draft PR)" || bad "G6: low-tier new failure gave verdict $6 ($f)"
 # K5: the G6 leg above (a break only the full suite sees) must still read FAILED with FULL-SUITE-FINAL-ONLY and FULL-SUITE-REUSE on (both default on).
-# G6 RELIEF unit (verify.ts fullSuiteKey, depStamp, deferFullSuite, reusableRun, nextSuiteRuns; deep.ts runFullSuite reuse). K1: the key moves with a changed
-# file's content, an added untracked file, a deleted file and a dependency entry, and (a deliberate deviation from the spec's per-package scope) with a changed
+# G6 RELIEF unit (verify.ts fullSuiteKey, suiteEnvStamp, depStamp, deferFullSuite, reusableRun, nextSuiteRuns; deep.ts runFullSuite reuse). K1: the key moves with a changed
+# file's content, an added untracked file, a deleted file, a dependency entry, the suite's environment and any new model session (reuse runs at every tier, so
+# a session that changed an ignored file never reuses a result), and (a deliberate deviation from the spec's per-package scope) with a changed
 # file in another package too: a package suite reads its dependencies' sources and a relative import across packages declares nothing, so every changed
 # path is in every suite's key. depStamp ignores a runner cache and moves with an added or reinstalled package. deferFullSuite defers at low tier only on a
 # red that feeds the fix round. reusableRun (K3, K3b, 7i): equal key and a pass or fail record reuses, marked on the check; another key, a stopped
@@ -1522,7 +1555,9 @@ const { mkdirSync, writeFileSync } = await import("node:fs"); const { spawnSync 
 const H = { "calc.ts": "a1", "calc.test.ts": "b1" }, B = { baseSha: "s0", name: "full suite: bun", cmd: "bun test", cwd: ".", hashes: H, deps: ["node_modules/x=pkg:10:1"] }, K = (o) => v.fullSuiteKey({ ...B, ...o }), k0 = K({});
 const PA = { cwd: "packages/a", name: "full suite: a" };
 const k1 = [K({}) === k0, K({ hashes: { ...H, "calc.ts": "a2" } }) !== k0, K({ hashes: { ...H, "new.ts": "c1" } }) !== k0, K({ hashes: { ...H, "calc.ts": "-" } }) !== k0, K({ deps: [...B.deps, "node_modules/y=pkg:3:1"] }) !== k0,
-  K({ ...PA, hashes: { ...H, "packages/b/x.ts": "d1" } }) !== K(PA), K({ ...PA, hashes: { ...H, "root.ts": "r1" } }) !== K(PA), K({ hashes: { "calc.test.ts": "b1", "calc.ts": "a1" } }) === k0].every(Boolean);
+  K({ ...PA, hashes: { ...H, "packages/b/x.ts": "d1" } }) !== K(PA), K({ ...PA, hashes: { ...H, "root.ts": "r1" } }) !== K(PA), K({ hashes: { "calc.test.ts": "b1", "calc.ts": "a1" } }) === k0,
+  K({ env: "e1" }) !== k0, K({ env: "e1" }) !== K({ env: "e2" }), K({ env: "e1", sessions: ["i1"] }) !== K({ env: "e1", sessions: ["i1", "i2"] }), K({ env: "e1", sessions: ["i2", "i1"] }) === K({ env: "e1", sessions: ["i1", "i2"] }),
+  v.suiteEnvStamp({ A: "1", B: "2" }) === v.suiteEnvStamp({ B: "2", A: "1" }), v.suiteEnvStamp({ A: "1" }) !== v.suiteEnvStamp({ A: "2" })].every(Boolean);
 const d = process.env.G6R_DIR; mkdirSync(d + "/node_modules/foo", { recursive: true }); writeFileSync(d + "/node_modules/foo/package.json", "{\"version\":\"1.0.0\"}");
 const s1 = v.depStamp(d, "."); mkdirSync(d + "/node_modules/.vite", { recursive: true }); writeFileSync(d + "/node_modules/.vite/dep.json", "{}"); const s2 = v.depStamp(d, ".");
 mkdirSync(d + "/node_modules/bar", { recursive: true }); writeFileSync(d + "/node_modules/bar/package.json", "{}"); const s3 = v.depStamp(d, ".");
@@ -3411,7 +3446,9 @@ rw_engine() { # rw_engine <name> <task or file> [VAR=value...] -> RWOUT, RWRUN (
     fi
     RWDIR="$d"; RWP="$d/prompt"
     # LOKI_E10_DEFAULT_BUDGETS=1 below: the RW-02 legs read the issue cap rule (cap=2400), which sizes only a run cap; with no budget there is none (NO-DEFAULT-BUDGET)
-    RWOUT="$(cd "$d/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_ISSUE_JSON -u LOKI_E10_WORK_ROAD LOKI_E10_DEFAULT_BUDGETS=1 LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$RWD/bin/claude" PATH="$FIX/bin:$PATH" \
+    # LOKI_E10_THIN_WRAP=0 below (RELEASE A): these legs pin the route on which the author session writes the proof (the stub writes it there). A text task with
+    # acceptance lines now takes the thin route by default, as an issue does; that route is pinned by the THIN-WRAP stub-run legs (ASK5 runs a text task on it).
+    RWOUT="$(cd "$d/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_ISSUE_JSON -u LOKI_E10_WORK_ROAD LOKI_E10_DEFAULT_BUDGETS=1 LOKI_E10_THIN_WRAP=0 LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$RWD/bin/claude" PATH="$FIX/bin:$PATH" \
         E2E_STUB_MODE=done E2E_STUB_LOG="$d/stub.log" E2E_STUB_PROMPT_LOG="$RWP" E2E_STUB_LINECHECK_FILE="$RWD/met.txt" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" "$@" \
         ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "$task" --no-pr </dev/null 2>&1)" # the work road is the default (RELEASE B2); a leg that passes LOKI_E10_ONE_ROAD=0 takes the plain road
     RWRUN="$(dirname "$(ls "$d"/repo/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")"; RWSTAGES="$(tr '\n' ' ' < "$d/stub.log" 2>/dev/null)"
@@ -3508,21 +3545,22 @@ case "$E1H" in "receipt=0 md=0 events=0 cache=0 without=start failure") ok "E1 h
 # FN-STEPS (#714) on the stub run: the same two bun checks once written as direct loki_cmd steps and once moved into functions of the proof script. Both runs have an
 # own proof on the receipt, with the same label, acceptance facts and own-proof outcomes: a wrapped step counts exactly as the direct one. (With
 # LOKI_E10_FN_STEPS=0 the wrapped run has no counted step, so no own proof: that is the 11.197.0 reading the leg guards against.) Without the change bun prints
-# "SyntaxError: Export named 'multiply' not found" above its last three lines, so both counted steps are hidden start failures (#742): the receipt carries
-# hidden_start 2 and its one NOT PROVEN line, and the label does not move for it.
+# "SyntaxError: Export named 'multiply' not found" above its last three lines. The task asks for multiply, so that is not a hidden start failure (#742, which
+# takes out only a symbol the change invented and the task does not name): both steps count as on 11.245.0, and the receipt has no hidden_start and no line
+# for it (scope-and-fix FN18 and FN23 pin the invented case).
 FN_M1="bun -e 'import { multiply } from \"./calc.ts\"; if (multiply(2, 3) !== 6) process.exit(1);'"; FN_M2="bun -e 'import { multiply } from \"./calc.ts\"; if (multiply(-2, 3) !== -6) process.exit(1);'"
 fn_own() { python3 -I -c 'import json, os, sys
 try: r = json.load(open(os.path.join(sys.argv[1], "receipt.json")))
 except Exception: print("no receipt"); sys.exit(0)
 o = r.get("own_proof")
-hs = sum(1 for x in r.get("not_proven", []) if "steps of the own proof fail without the change only where something the change adds is missing (disclosed, does not cap)" in x)
+hs = sum(1 for x in r.get("not_proven", []) if "step(s) of the own proof failed without the change only where a symbol the change invented is missing" in x and "not counted as proof" in x)
 print("own=none" if not o else "own=%s steps=%d without=%s hidden_start=%s hidden_line=%d" % (o.get("ok"), len(o.get("steps") or []), ",".join(str(x.get("outcome")) for x in (o.get("without_checks") or [])), o.get("hidden_start", 0), hs))' "$RWRUN"; }
 printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\nloki_cmd 1 "item one" %s\nloki_cmd 2 "item two" %s\n' "$FN_M1" "$FN_M2" > "$RWD/cfg/proof.sh"
 rw_engine fndirect "$RWD/list.md"; FN_D="$(rw_facts) $(fn_own)"
 printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\nm1() { %s; }\nm2() { %s; }\nloki_cmd 1 "item one" m1\nloki_cmd 2 "item two" m2\n' "$FN_M1" "$FN_M2" > "$RWD/cfg/proof.sh"
 rw_engine fnwrapped "$RWD/list.md"; FN_W="$(rw_facts) $(fn_own)"
 rm -f "$RWD/cfg/proof.sh"
-case "$FN_D" in *" own=none"*|"no "*) bad "FN-STEPS stub run: the direct leg has no own proof ($FN_D)" ;; *" hidden_start=2 hidden_line=1") ;; *) bad "HIDDEN-START stub run: the direct leg's receipt does not carry hidden_start 2 and its NOT PROVEN line ($FN_D)" ;; esac
+case "$FN_D" in *" own=none"*|"no "*) bad "FN-STEPS stub run: the direct leg has no own proof ($FN_D)" ;; *" own=True steps=2 "*" hidden_start=0 hidden_line=0") ;; *) bad "HIDDEN-START stub run: the direct leg's own proof drops a step whose missing symbol the task names, or the receipt carries a hidden_start line ($FN_D)" ;; esac
 case "$FN_D" in *" own=none"*|"no "*) ;; *) [ "$FN_W" = "$FN_D" ] && ok "FN-STEPS stub run: checks moved into functions of the proof script give the direct steps' label, facts and own proof ($FN_W)" || bad "FN-STEPS stub run: wrapped '$FN_W', direct '$FN_D'" ;; esac
 # COST-REPORT unit: reviewUsd reads the reviewer's own result-cost file onto its review.early event; no figure, no file, no cost id or an unreadable file
 # gives no usd key (never 0). Plant: return { usd: 0 } on a miss (the "none" cases go red).
@@ -3639,7 +3677,7 @@ rw_engine short "add a multiply(a, b) function to calc.ts" LOKI_E10_ONE_ROAD=0; 
 [ "$RWF" = "VERIFIED road=text source=text lines=0 receipt=none own=0 reruns=no noscript=no plan=skipped src=None cap=none" ] && ! grep -q 'loki-proof.sh' "$RWP.implement0" \
     && ok "RW-02 short, LOKI_E10_ONE_ROAD=0: a task under the small bar on the opt-out keeps the fast road: no lines, no proof brief, no plan, cap unchanged, VERIFIED as before" || bad "RW-02 short gave: $RWF"
 rw_engine spec "$RWD/spec.md"; RWF="$(rw_facts)"
-case "$RWF" in *" road=text source=text lines=0 receipt=none own=0 reruns=no noscript=no "*"src=None cap=none") ! grep -q 'loki-proof.sh' "$RWP.implement0" && ok "RW-02 spec: a file that sizes large by structure keeps the road it had (no lines, no proof brief, no issue cap)" || bad "RW-02 spec: the implement brief carries the proof instructions" ;; *) bad "RW-02 spec gave: $RWF" ;; esac
+case "$RWF" in "PARTIAL road=work source=text lines=8 "*" noscript=yes plan=ran src=issue cap=2400") grep -q 'loki-proof.sh' "$RWP.implement0" && ok "RW-02 spec (RELEASE A): a file that sizes large by structure takes the work road: its 8 lines are read, the plan session runs, the proof brief is sent, the issue cap applies, and with no proof script it is not VERIFIED" || bad "RW-02 spec: the implement brief lacks the proof instructions" ;; *) bad "RW-02 spec gave: $RWF" ;; esac
 rw_engine off "$RWD/list.md" LOKI_E10_ONE_ROAD=0; RWF="$(rw_facts)"
 [ "$RWF" = "VERIFIED road=text source=text lines=0 receipt=none own=0 reruns=no noscript=no plan=skipped src=None cap=none" ] && ok "RW-02 off: LOKI_E10_ONE_ROAD=0 keeps a text task on the plain road" || bad "RW-02 off gave: $RWF"
 rw_proof 'grep -q "export function multiply" calc.ts' 'grep -q "export function multiply" calc.ts'
@@ -3702,11 +3740,11 @@ tw_engine() { # tw_engine <name> [VAR=value...] [-- <extra loki flags>] -> TWDIR
     git -C "$d/repo" init -q -b main; git -C "$d/repo" config user.name e2e; git -C "$d/repo" config user.email e2e@example.invalid
     git -C "$d/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$d/repo" commit -q -m base
     local envs=(); while [ $# -gt 0 ]; do if [ "$1" = "--" ]; then shift; flags=("$@"); break; fi; envs+=("$1"); shift; done
-    TWDIR="$d"
-    TWOUT="$(cd "$d/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_WORK_ROAD -u LOKI_E10_THIN_WRAP LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$ROOT/tests/min/fixtures/thin-wrap/claude" PATH="$FIX/bin:$PATH" \
-        E2E_STUB_MODE=done E2E_STUB_LOG="$d/stub.log" E2E_STUB_LINECHECK_FILE="$RWD/met.txt" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" LOKI_E10_ISSUE_JSON="$RWD/issue.json" \
+    TWDIR="$d"; local issue_env=(LOKI_E10_ISSUE_JSON="$RWD/issue.json"); [ -n "${TW_TASK:-}" ] && issue_env=() # TW_TASK (ASK5): a text task, so no issue file is supplied
+    TWOUT="$(cd "$d/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_WORK_ROAD -u LOKI_E10_THIN_WRAP -u LOKI_E10_ISSUE_JSON LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$ROOT/tests/min/fixtures/thin-wrap/claude" PATH="$FIX/bin:$PATH" \
+        E2E_STUB_MODE=done E2E_STUB_LOG="$d/stub.log" E2E_STUB_LINECHECK_FILE="$RWD/met.txt" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" ${issue_env[@]+"${issue_env[@]}"} \
         TW_CFG="$TWD/cfg" TW_LOG="$d/tw.log" TW_PROMPTS="$d/prompts" ${envs[@]+"${envs[@]}"} \
-        ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "$RWD/prose.md" --no-pr ${flags[@]+"${flags[@]}"} </dev/null 2>&1)"
+        ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "${TW_TASK:-$RWD/prose.md}" --no-pr ${flags[@]+"${flags[@]}"} </dev/null 2>&1)" # TW_TASK: another task (ASK5 runs a text task)
     TWRUN="$(dirname "$(ls "$d"/repo/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")"
     TWSESS="$(grep -vE ' pass:' "$d/tw.log" 2>/dev/null | awk '{print $2}' | tr '\n' ' ')"
     echo "    thin-wrap $name: $(tr '\n' ',' < "$d/tw.log" 2>/dev/null)"
@@ -3782,6 +3820,96 @@ tw_engine noscript; TWF="$(tw_facts)"
 case "$TWF" in "PARTIAL thin=true exit=done pa=no_script rounds=1 "*" reruns=0 last=none "*" rerun=no noindep=yes "*)
     [ "$TWSESS" = "author prover " ] && ok "THIN-WRAP stub run 11: the prover left no script, the author's own script is not run, and the run is PARTIAL with the independent-proof note; no author turn asks for a script" || bad "THIN-WRAP stub run 11 sessions: '$TWSESS'" ;;
     *) bad "THIN-WRAP stub run 11 gave: $TWF (sessions '$TWSESS')" ;; esac
+# RELEASE A ASK5: a text goal with its own list (list.md, two lines, the work road) now takes the thin route: the author once, then a prover that did not write
+# the change. Cell 11's shape on a text goal: the change is wrong (multiply returns a + b), the author leaves its own proof script whose checks pass, the
+# prover leaves none, and the line check marks both lines MET. The author's script never counts, so the run must not read VERIFIED: the repository's own
+# test of multiply fails (FAILED), and the independent-proof note is there too. Plants: thinRoute back to `source === "issue"` (thin=false, brief=full); noOwnProofNotes ignores `independent` (noindep=no).
+tw_cfg; echo wrong > "$TWD/cfg/first"; tw_script author.sh 'true' 'true'
+TW_TASK="$RWD/list.md" tw_engine text-wrong; TWF="$(tw_facts)"
+case "$TWF" in "VERIFIED "*) bad "RELEASE A ASK5: a wrong text-goal change read VERIFIED: $TWF" ;;
+    "FAILED thin=true exit=done pa=no_script "*" rerun=no noindep=yes "*" brief=thin "*" leak=no")
+    [ "$TWSESS" = "author prover " ] && grep -qE '"road": ?"work"' "$TWRUN/events.jsonl" && grep -qF 'Then run the product the way a person reaches what you changed' "$TWRUN/implement-brief.txt" && grep -qF 'LOKI_UNFINISHED: <what is left> when something the task requires' "$TWRUN/implement-brief.txt" \
+        && ok "RELEASE A ASK5: a wrong text-goal change on the thin route (the author once, an independent prover, the run-the-product line and the task's finish line in the brief) whose author left a passing script of its own and whose prover left none is FAILED (the repository's own test of multiply fails) and carries the independent-proof note, never VERIFIED ($TWF)" || bad "RELEASE A ASK5 sessions '$TWSESS' road or brief: $(grep -oE '"road": ?"[a-z]*"' "$TWRUN/events.jsonl" | head -1)" ;;
+    *) bad "RELEASE A ASK5 gave: $TWF (sessions '$TWSESS')" ;; esac
+# RELEASE A DEFAULT-ROUTE legs (DT): the twelve RW-02 legs above pin the older author-proof route (LOKI_E10_THIN_WRAP=0); these run the same text goal with
+# its own list (list.md) on the default route through the plain e2e stub, which answers the thin route itself (fixtures/e2e/bin/claude THIN ROUTE): the
+# author once (no script asked or written), then a separate prover that writes one check per acceptance line from the task alone ("multiply(2, 3) returns 6":
+# calls multiply from calc.ts and passes only on 6), never seeing the author's reply or script. dt_facts reads: verdict, thin, the prover's status and
+# rounds, Loki's own re-runs, the receipt's line statuses, and whether a hold is the own-run failure, the no-script note or review open.
+# Plants (each turns its leg red; restored by commit): DT-1 seal.ts proofNotes never set (the failing re-run note is gone: prover-fails reads own=no);
+# DT-2 proof_rerun.ts ruleStatus counts a line with no check as met (cut reads met,met); DT-3 supervisor.ts runSupervisor drops the line that sets the
+# worker's flag from run.started's road (the resumed half is not thin); DT-4 closure.ts reviewHolds returns [] (reviewholds reads no review open).
+DTD="$T/dtroute"; mkdir -p "$DTD/bin"
+cat > "$DTD/bin/claude" <<DTSTUB
+#!/bin/bash
+# cut (the DT cut leg): the prover session cuts its copy of the acceptance lines to the first one before it writes its checks. fixedit (DT reviewholds):
+# the author's fix turn (-impl-pf, the thin route's only one) also adds a comment line, as RW-02's turnedit does, so the review reads the fix again.
+case "\${LOKI_E10_STAGE:-}:\${LOKI_ITERATION:-}" in implement:*-impl-pf*) [ -f "$DTD/fixedit" ] && printf '// fix turn\n' >> calc.ts ;; esac
+if [ -f "$DTD/cut" ] && [ "\${LOKI_E10_STAGE:-}" = prove ] && [ -f "\${LOKI_SCRATCH:-/nonexistent}/acceptance.txt" ]; then head -1 "\$LOKI_SCRATCH/acceptance.txt" > "\$LOKI_SCRATCH/acceptance.new" && mv "\$LOKI_SCRATCH/acceptance.new" "\$LOKI_SCRATCH/acceptance.txt"; fi
+exec "$FIX/bin/claude" "\$@"
+DTSTUB
+chmod +x "$DTD/bin/claude"
+dt_engine() { # dt_engine <name> [VAR=value...] -> DTOUT, DTRUN, DTSESS; DT_REUSE=<an earlier leg's directory> runs again in the same repository (the resume leg)
+    local name="$1" d; shift
+    if [ -n "${DT_REUSE:-}" ]; then d="$DT_REUSE"; else
+        d="$(mktemp -d "$T/dt.$name.XXXXXX")"; cp -R "$FIX/repo" "$d/repo"
+        git -C "$d/repo" init -q -b main; git -C "$d/repo" config user.name e2e; git -C "$d/repo" config user.email e2e@example.invalid
+        git -C "$d/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$d/repo" commit -q -m base
+    fi
+    DTDIR="$d"
+    DTOUT="$(cd "$d/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_ISSUE_JSON -u LOKI_E10_WORK_ROAD -u LOKI_E10_THIN_WRAP -u E2E_STUB_PROOF -u E2E_STUB_PROVER LOKI_E10_DEFAULT_BUDGETS=1 \
+        LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$DTD/bin/claude" PATH="$FIX/bin:$PATH" E2E_STUB_MODE=done E2E_STUB_LOG="$d/stub.log" E2E_STUB_PROMPT_LOG="$d/prompt" \
+        E2E_STUB_LINECHECK_FILE="$RWD/met.txt" LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" "$@" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start "$RWD/list.md" --no-pr </dev/null 2>&1)"
+    DTRUN="$(dirname "$(ls "$d"/repo/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")"; DTSESS="$(tr '\n' ' ' < "$d/stub.log" 2>/dev/null)"
+    echo "    default route $name: sessions $DTSESS"
+}
+dt_facts() { python3 -I - "$DTRUN" <<'DTPY'
+import json, os, sys
+rd = sys.argv[1]
+try: ev = [json.loads(l) for l in open(os.path.join(rd, "events.jsonl"))]
+except Exception: print("no events"); sys.exit(0)
+try: r = json.load(open(os.path.join(rd, "receipt.json")))
+except Exception: r = {}
+impl = next((e["data"] for e in ev if e["type"] == "stage.completed" and e.get("stage") == "implement"), {})
+pa = impl.get("proof_author") or {}
+held = r.get("held_by") or []
+det = lambda k, t: any(h.get("kind") == k and str(h.get("detail") or "").startswith(t) for h in held)
+print(" ".join([str(r.get("verdict")), "thin=" + str(impl.get("thin", False)).lower(), "pa=" + str(pa.get("status", "none")).replace(" ", "_"), "rounds=" + str(pa.get("rounds", 0)),
+    "reruns=" + str(sum(1 for e in ev if e["type"] == "proof.rerun")), "receipt=" + (",".join(str(x.get("status")) for x in r.get("issue_acceptance") or []) or "none"),
+    "own=" + ("yes" if det("open note", "Loki's own re-run of the session's proof script did not pass") else "no"),
+    "noscript=" + ("yes" if any(str(n).startswith("no proof script:") for n in r.get("not_proven", [])) else "no"),
+    "open=" + ("yes" if any(h.get("kind") == "review open" for h in held) else "no")]))
+DTPY
+}
+# DT ok (the anchor): a right change on the default route is VERIFIED on Loki's own run of the prover's checks; the prover's brief never carries the author's reply.
+rm -f "$DTD/cut"; dt_engine ok E2E_STUB_REPLY_MARK=DT-AUTHOR-REPLY-ONLY; DTF="$(dt_facts)"
+[ "$DTF" = "VERIFIED thin=true pa=script rounds=1 reruns=1 receipt=met,met own=no noscript=no open=no" ] && [ "$(sed 's/review prover/prover review/' <<< "$DTSESS")" = "implement prover review linecheck " ] && [ -s "$DTDIR/prompt.prover0" ] && ! grep -q DT-AUTHOR-REPLY-ONLY "$DTDIR/prompt.prover0" \
+    && ok "DT ok: a right change on the default route is VERIFIED: the author once, a prover that never saw the author's reply, both lines met by Loki's own run ($DTSESS)" || bad "DT ok gave: $DTF (sessions '$DTSESS')"
+# DT prover-fails: the change is wrong (multiply adds); the prover's checks fail in Loki's own run, the author's one fix turn changes nothing, the prover is
+# resumed once, and the run is never VERIFIED: both lines unmet and held by the own-run failure. Plant DT-1 turns it red.
+dt_engine prover-fails E2E_STUB_MODE=wrong; DTF="$(dt_facts)"
+case "$DTF" in "VERIFIED "* | "ALREADY_SATISFIED "*) bad "DT prover-fails: a wrong change on the default route read $DTF" ;;
+    *" thin=true pa=script rounds=2 "*" receipt=unmet,unmet own=yes noscript=no "*) ok "DT prover-fails: the prover's checks fail on a wrong change, the fix turn and the prover's resume run, and the run is $(cut -d' ' -f1 <<< "$DTF") with both lines unmet and the own-run failure held ($DTSESS)" ;;
+    *) bad "DT prover-fails gave: $DTF (sessions '$DTSESS')" ;; esac
+# DT cut: the right change, but the prover cuts its copy of the acceptance lines to the first one and checks only that. Loki's own lines are fixed before
+# the session: line 2 has no check, so the run is not VERIFIED and line 2 is not met. Plant DT-2 turns it red.
+: > "$DTD/cut"; dt_engine cut; DTF="$(dt_facts)"; rm -f "$DTD/cut"
+case "$DTF" in "VERIFIED "* | "ALREADY_SATISFIED "*) bad "DT cut: a run whose prover checked one of two lines read $DTF" ;;
+    *" thin=true pa=script "*" receipt=met,unmet "*) ok "DT cut: a prover that cuts its copy of the acceptance lines to one still faces both lines; the run is $(cut -d' ' -f1 <<< "$DTF") with line 2 unmet ($DTSESS)" ;;
+    *) bad "DT cut gave: $DTF (sessions '$DTSESS')" ;; esac
+# DT resume: a default-route run cut by a usage limit in the author's session and started again resumes the same run on the thin route, runs the prover and
+# is VERIFIED on its checks. Plant DT-3 turns it red.
+dt_engine resume E2E_STUB_LIMIT=implement E2E_STUB_LIMIT_MARK="$T/dt-resume.mark"; DTCUT="$(grep -E '^Outcome:' <<< "$DTOUT" | tr -s ' ')"
+DT_REUSE="$DTDIR" dt_engine resume2 E2E_STUB_LIMIT=implement E2E_STUB_LIMIT_MARK="$T/dt-resume.mark"; DTF="$(dt_facts)"
+[ "$DTCUT" = "Outcome: CANCELLED" ] && [ "$(ls "$DTDIR"/repo/.loki/runs | wc -l | tr -d ' ')" = 1 ] && [ "$DTF" = "VERIFIED thin=true pa=script rounds=1 reruns=1 receipt=met,met own=no noscript=no open=no" ] \
+    && ok "DT resume: a default-route run cut in the author's session and started again resumes the same run on the thin route, its prover runs, and it is VERIFIED on Loki's own run" || bad "DT resume gave: cut '$DTCUT', runs $(ls "$DTDIR"/repo/.loki/runs 2>/dev/null | wc -l | tr -d ' '), $DTF ($(grep -E '^(Outcome|Reason|engine10:)' <<< "$DTOUT" | tr '\n' ' ' | cut -c1-400))"
+# DT reviewholds: the reviewer flags two findings and every follow-up says they are still open; the author's fix turn adds only a comment line, so the
+# review reads it again. The prover's checks pass, and the run is still held by review open, never VERIFIED. Plant DT-4 turns it red. (A fix turn that
+# changes nothing gets no follow-up read and reads VERIFIED here, as it does on the author-proof route with LOKI_E10_THIN_WRAP=0: measured 2026-12-17.)
+: > "$DTD/fixedit"; dt_engine reviewholds LOKI_RISK_TIER=medium LOKI_REVIEW_DEFAULT=1 E2E_STUB_REVIEW=FLAG "E2E_STUB_REVIEW_EXTRA=STILL OPEN: 2"; DTF="$(dt_facts)"; rm -f "$DTD/fixedit"
+case "$DTF" in "VERIFIED "* | "ALREADY_SATISFIED "*) bad "DT reviewholds: a run whose review findings stayed open read $DTF" ;;
+    *" thin=true pa=script "*" receipt=met,met own=no noscript=no open=yes") ok "DT reviewholds: a flag still open after the author's fix turn holds a default-route run whose prover's checks pass: $(cut -d' ' -f1 <<< "$DTF"), held by review open ($DTSESS)" ;;
+    *) bad "DT reviewholds gave: $DTF (sessions '$DTSESS')" ;; esac
 # Cell 12: LOKI_E10_THIN_WRAP=0 is the 11.185.0 route: the full brief on file, no prover, no thin record. (The RW-02 issue json legs above keep their exact
 # 11.185.0 expectations with the same switch.)
 tw_cfg
@@ -5682,5 +5810,38 @@ while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$out"
 # ---- U2 end ----
+
+# ---- RELEASE A WHAT I ASSUMED without a pull request (lead, 2026-12-17) --------------------------------------------------------------------------------
+# A local --no-pr run whose understand call takes one default backed by an existing test (calc.test.ts at the base commit carries the quoted text, so the
+# choice reads Evidence (existing_tests) and is never under NOT PROVEN) shows that choice, why, and where the rest is on the terminal, and the full section
+# with how to change it in .loki/review/HANDOFF.md. The wrapper answers only the understand question; every other call is the shared stub. Plants (each red):
+# util/run_summary.ts composeHandoff keeps the section only when there is a pull request (prUrl); util/run_outputs.ts renderMainOutput passes it only with summary.pr.
+ASMD="$(mktemp -d "$T/asm.XXXXXX")"; cp -R "$FIX/repo" "$ASMD/repo"
+git -C "$ASMD/repo" init -q -b main; git -C "$ASMD/repo" config user.name e2e; git -C "$ASMD/repo" config user.email e2e@example.invalid
+git -C "$ASMD/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$ASMD/repo" commit -q -m base
+cat > "$ASMD/claude" <<'ASMSH'
+#!/bin/bash
+p=""; prev=""; for a in "$@"; do [ "$prev" = "-p" ] && p="$a"; prev="$a"; done
+case "$p" in "Question (understand)"*)
+  python3 -I -c '
+import json
+u = {"size": "small", "title": "Add multiply", "acceptance": [{"line": "calc.ts exports multiply(a, b)", "source": "stated", "from": ""}], "contradictions": [], "not_here": None, "assumptions": [],
+     "questions": [{"question": "Should multiply give back a number or a string?", "choices": ["a number", "a string"], "default": "a number", "blocks": False, "default_reason": "calc.test.ts already calls it as \"multiply: (a: number, b: number) => number\""}]}
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": json.dumps(u), "total_cost_usd": 0, "usage": {"input_tokens": 1, "output_tokens": 1}}))'; exit 0 ;;
+esac
+exec "$ASM_STUB" "$@"
+ASMSH
+chmod +x "$ASMD/claude"
+ASMOUT="$(cd "$ASMD/repo" && env -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_ISSUE_JSON LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$ASMD/claude" ASM_STUB="$FIX/bin/claude" PATH="$FIX/bin:$PATH" \
+    E2E_STUB_MODE=done E2E_STUB_LOG="$ASMD/stub.log" LOKI_E10_THIN_WRAP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$ASMD/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"
+ASMHO="$(cat "$ASMD/repo/.loki/review/HANDOFF.md" 2>/dev/null)"
+ASMTERM='^Assumed: +Should multiply give back a number or a string\? Loki took option 1, a number\. Why: calc\.test\.ts at the base commit says '
+ASMFULL='^- Should multiply give back a number or a string\? Loki took option 1, a number\. Why: calc\.test\.ts at the base commit says "multiply: \(a: number, b: number\) => number"\..* \(an existing test expects it\)\. That settles it, so it does not keep the run from VERIFIED\.$'
+if grep -Eq '^Outcome: +VERIFIED' <<< "$ASMOUT" && grep -Eq '^PR: +none' <<< "$ASMOUT" && grep -Eq "$ASMTERM" <<< "$ASMOUT" && grep -Eq '^Next: .*review: \.loki/review/HANDOFF\.md' <<< "$ASMOUT" && [ "$(grep -c 'multiply give back' <<< "$ASMOUT")" = 1 ] \
+    && ! grep -q 'NOT PROVEN:.*multiply give back' <<< "$ASMOUT" && grep -qx '## What I assumed' <<< "$ASMHO" && grep -Eq "$ASMFULL" <<< "$ASMHO" \
+    && grep -qF 'If one is wrong, start again with the right choice written in the task (loki start "<the same task>"); Loki then builds that instead.' <<< "$ASMHO"; then
+    ok "RELEASE A What I assumed, local --no-pr run: the test-backed default is on the terminal (short, with where the rest is) and in HANDOFF.md (why, and how to change it), and not under NOT PROVEN"
+else bad "RELEASE A What I assumed without a PR gave: $(sed -n '/^Outcome:/,$p' <<< "$ASMOUT" | tr '\n' '|' | cut -c1-700) || HANDOFF: $(tr '\n' '|' <<< "$ASMHO" | cut -c1-500)"; fi
+# ---- RELEASE A WHAT I ASSUMED end ----
 
 finish

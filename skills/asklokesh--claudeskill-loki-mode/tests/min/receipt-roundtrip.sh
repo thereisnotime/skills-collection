@@ -18,6 +18,14 @@
 #   P6 review_queue.ts judgePassport: trust the envelope's embedded key instead of --pubkey; PR 7 turns READY.
 #   P7 review_queue.ts assess: pass process.env to classifyRisk; PR 3 is no longer high (the test exports LOKI_RISK_TIER=low).
 #   P8 autonomy/loki _merge_pr_gated: replace the receipt head_sha filter with `true`; the stale-head leg merges.
+#   Q1 autonomy/loki cmd_merge run: drop --require-verified for a Loki pull request (gargs stays empty): the queue leg with no receipt merges.
+#   Q2 autonomy/loki _pr_is_loki_own: return 1 for every branch: the queue legs for a Loki branch with no or a PARTIAL receipt merge.
+#   Q3 autonomy/loki _pr_is_loki_own: return 1 when the branch cannot be read: the unreadable-branch leg merges.
+#   Q4 autonomy/loki _pr_is_loki_own: return 0 for every branch: the non-Loki queue leg is refused and prints no "carries no Loki receipt" line.
+#   Q5 autonomy/loki cmd_merge run: rebase every pull request before the gate (the old order): the two-entry legs call update-branch and the
+#      queue no longer says the base moved.
+#   Q6 autonomy/loki _pr_needs_update: return 1 always: the BEHIND and DIRTY legs merge or fail at gate: head instead of staying untouched.
+#   Q7 autonomy/loki _merge_pr_gated: drop the jq check (the old if around the loop): the no-jq leg reports no receipt.
 #   M1 (#682) receipt_surface.ts renderReceiptComment: pass the whole comment through maskOutbound (masking at the sink): the R1 canary leg fails on the passport.
 #   H1 seal.ts: leave the "check fails" kind out of held_by; the F0 held_by leg fails (fails [] vs [...]).
 #   V7a closure.ts ruleMode: read "observe" as enforce; S1 fails.
@@ -383,7 +391,8 @@ case "$1 $2" in
     "pr list") cat "$G/list.json" ;;
     "pr checks") rc="$(cat "$G/checks-$3" 2>/dev/null || echo 0)"; [ "$rc" = 1 ] && echo "ci fail"; exit "$rc" ;;
     "pr diff") cat "$G/diff-$3.patch" ;;
-    "pr view") case "$*" in *comments*) cat "$G/comments-$3.txt" 2>/dev/null ;; *headRefOid*) cat "$G/head-$3" ;; *isDraft*) echo false ;; esac ;;
+    "pr view") case "$*" in *comments*) cat "$G/comments-$3.txt" 2>/dev/null ;; *headRefOid*) cat "$G/head-$3" ;; *isDraft*) echo false ;; *headRefName*) cat "$G/branch-$3" 2>/dev/null ;; *mergeStateStatus*) cat "$G/mstate-$3" 2>/dev/null ;; esac ;;
+    "pr update-branch") [ -s "$G/head-after-$3" ] && cp "$G/head-after-$3" "$G/head-$3"; exit 0 ;;
     "pr edit"|"pr merge"|"label create") exit 0 ;;
     *) exit 1 ;;
 esac
@@ -457,6 +466,75 @@ grep -q "^pr merge" "$GH_LOG" && bad "merge gate: merged a PR head with no recei
 out="$(gate "$PP/bad" "$HEAD_SHA")"
 has "merge gate: a PARTIAL run receipt is refused as a verdict" "$out" "gate: verdict"
 grep -q "^pr merge" "$GH_LOG" && bad "merge gate: merged a PARTIAL run" || ok "merge gate: no gh pr merge for a PARTIAL run"
+
+# The merge queue (loki merge run): a Loki pull request (head branch loki/<run id>) needs the same VERIFIED receipt as `merge pr --require-verified`;
+# any other pull request keeps merging on green checks alone and the queue says it carries no Loki receipt; an unreadable branch counts as Loki's.
+mkdir -p "$PP/norcpt/.loki"
+qrun() { # qrun <repoDir> <branch or empty> [--dry-run] -> queue output
+    printf '%s' "$HEAD_SHA" > "$PP/gh/head-1"; printf '%s' "$2" > "$PP/gh/branch-1"; : > "$GH_LOG"
+    (cd "$1" && printf '1\n' > .loki/merge-queue && env PATH="$PP/bin:$PATH" LOKI_RECEIPT_SIGNING_KEY_FILE="$PP/k.pem" bash "$ROOT/bin/loki" merge run ${3:+"$3"} 2>&1)
+}
+nomerge() { grep -q "^pr merge" "$GH_LOG" && bad "$1: merged" || ok "$1: no gh pr merge"; }
+out="$(qrun "$PP/good" loki/e10-q1)"
+has "merge queue: a Loki pull request with a VERIFIED receipt for its head merges" "$out" "#1: merged"
+grep -q "^pr merge 1 --squash --match-head-commit $HEAD_SHA$" "$GH_LOG" && ok "merge queue: gh pr merge is pinned to the PR head" || bad "merge queue log: $(cat "$GH_LOG")"
+case "$out" in *"carries no Loki receipt"*) bad "merge queue: a Loki pull request was called receipt-less: $out" ;; *) ok "merge queue: a Loki pull request is not called receipt-less" ;; esac
+out="$(qrun "$PP/norcpt" loki/e10-q2)"
+has "merge queue: a Loki pull request with no receipt is refused at gate: head" "$out" "#1: not merged, gate: head"
+has "merge queue: the refused Loki pull request stays queued" "$out" "#1: left in queue"
+nomerge "merge queue: Loki pull request with no receipt"
+out="$(qrun "$PP/bad" loki/e10-q3)"
+has "merge queue: a Loki pull request whose run is PARTIAL is refused at gate: verdict" "$out" "gate: verdict"
+nomerge "merge queue: Loki pull request with a PARTIAL receipt"
+out="$(qrun "$PP/norcpt" '')"
+has "merge queue: a branch that cannot be read is treated as Loki's and refused" "$out" "gate: head"
+nomerge "merge queue: unreadable branch"
+out="$(qrun "$PP/norcpt" feature/hand-written)"
+has "merge queue: a pull request that is not Loki's merges on green checks" "$out" "#1: merged"
+has "merge queue: and the queue says it carries no Loki receipt" "$out" "#1: not a Loki pull request, it carries no Loki receipt; merging on green checks alone"
+out="$(qrun "$PP/norcpt" loki/e10-q5 --dry-run)"
+has "merge queue --dry-run: names the receipt rule for a Loki pull request that needs no update" "$out" "#1: Loki pull request, needs no update, would merge only with a VERIFIED receipt for its current head"
+nomerge "merge queue --dry-run"
+
+# Two entries: PR 1 merges, and the base moves under PR 2. The stub's update-branch changes PR 2's head to OTHER_SHA, so a rebase would leave
+# the receipt naming a head the pull request no longer has. A Loki pull request is checked at its current head and never rebased.
+qrun2() { # qrun2 <repoDir> <branch of PR 2> <mergeStateStatus of PR 2> [--dry-run] -> queue output
+    printf '%s' "$HEAD_SHA" > "$PP/gh/head-1"; printf '%s' "$HEAD_SHA" > "$PP/gh/head-2"; printf '%s' "$OTHER_SHA" > "$PP/gh/head-after-2"
+    printf '%s' loki/e10-qa > "$PP/gh/branch-1"; printf '%s' "$2" > "$PP/gh/branch-2"; printf '%s' "$3" > "$PP/gh/mstate-2"; : > "$GH_LOG"
+    (cd "$1" && printf '1\n2\n' > .loki/merge-queue && env PATH="$PP/bin:$PATH" LOKI_RECEIPT_SIGNING_KEY_FILE="$PP/k.pem" bash "$ROOT/bin/loki" merge run ${4:+"$4"} 2>&1; echo "queue file: $(tr '\n' ' ' < .loki/merge-queue)")
+}
+noupdate() { grep -q "^pr update-branch" "$GH_LOG" && bad "$1: the branch was updated" || ok "$1: the branch was not updated"; }
+out="$(qrun2 "$PP/good" loki/e10-qb BEHIND)"
+has "merge queue: the first Loki pull request merges" "$out" "#1: merged"
+has "merge queue: a Loki pull request behind the base says the base moved and a fresh receipt is needed" "$out" "#2: the base moved and this Loki pull request needs an update to merge; its receipt names the old head, so the branch is left untouched and queued, and a fresh receipt for the updated head is needed"
+has "merge queue: for a branch that is only behind it says no loki command writes a receipt" "$out" "#2: no loki command writes a receipt for a pull request that is only behind"
+has "merge queue: the behind Loki pull request stays queued" "$out" "queue file: 2"
+case "$out" in *"gate: head"*) bad "merge queue: the base-moved case was reported as a missing receipt: $out" ;; *) ok "merge queue: the base-moved case is not reported as a missing receipt" ;; esac
+grep -q "^pr merge 2" "$GH_LOG" && bad "merge queue: merged the pull request that needs an update" || ok "merge queue: the pull request that needs an update was not merged"
+noupdate "merge queue: Loki pull request behind the base"
+out="$(qrun2 "$PP/good" loki/e10-qb DIRTY)"
+has "merge queue: a conflicting Loki pull request is pointed at loki address" "$out" "#2: it conflicts with the base: run 'loki address <owner/repo#2> --post' on the branch"
+noupdate "merge queue: conflicting Loki pull request"
+out="$(qrun2 "$PP/good" loki/e10-qb CLEAN)"
+has "merge queue: a second Loki pull request that needs no update merges at its head" "$out" "#2: merged"
+grep -q "^pr merge 2 --squash --match-head-commit $HEAD_SHA$" "$GH_LOG" && ok "merge queue: the second merge is pinned to the verified head" || bad "merge queue log: $(cat "$GH_LOG")"
+noupdate "merge queue: Loki pull request that needs no update"
+out="$(qrun2 "$PP/good" feature/hand-written BEHIND)"
+has "merge queue: a pull request that is not Loki's is still rebased behind a merged one" "$out" "#2: rebased onto new base"
+has "merge queue: and then merges on green checks" "$out" "#2: merged"
+out="$(qrun2 "$PP/good" loki/e10-qb BEHIND --dry-run)"
+has "merge queue --dry-run: a Loki pull request behind the base would stay untouched and queued" "$out" "#2: Loki pull request, would not merge: it needs an update and its receipt names the old head; the branch stays untouched and queued"
+nomerge "merge queue --dry-run (two entries)"
+noupdate "merge queue --dry-run (two entries)"
+
+# No jq: the gate cannot read a receipt and says so, not "no receipt".
+mkdir -p "$PP/nojq"
+for d in $(printf '%s' "$PATH" | tr ':' ' '); do for f in "$d"/*; do [ -x "$f" ] && [ -f "$f" ] && [ "${f##*/}" != jq ] && ln -s "$f" "$PP/nojq/${f##*/}" 2>/dev/null; done; done
+printf '%s' "$HEAD_SHA" > "$PP/gh/head-1"; : > "$GH_LOG"
+out="$(cd "$PP/good" && env PATH="$PP/bin:$PP/nojq" LOKI_RECEIPT_SIGNING_KEY_FILE="$PP/k.pem" bash "$ROOT/bin/loki" merge pr 1 --require-verified 2>&1)"
+has "merge gate: a missing jq is named as the cause" "$out" "gate: head (jq is not installed"
+case "$out" in *"no receipt in .loki/runs records"*) bad "merge gate: a missing jq was reported as no receipt: $out" ;; *) ok "merge gate: a missing jq is not reported as no receipt" ;; esac
+nomerge "merge gate: no jq"
 
 
 # --- F0 held_by: seal's reasons (the holds that keep the verdict below VERIFIED) are written into the receipt as held_by; a VERIFIED receipt has none ---
@@ -622,6 +700,7 @@ if (process.env.C1_NOTRUN === "1") r.checks = r.checks.map((c: Record<string, un
 if (process.env.C1_REVIEW === "1") r.review = { provider: "claude", vendor_differs: false, level: "light", ran: "reviewer (claude-sonnet-5-5)" };
 if (sealed) r.log_seal = true;
 if (process.env.C1_LOKIVER) r.loki_version = process.env.C1_LOKIVER;
+if (process.env.C1_SEALACC) r.seal_accuracy = process.env.C1_SEALACC; // the signed Seal accuracy line (RELEASE A verify legs)
 r.receipt_sha256 = v.computeReceiptHash(r);
 const s = sg.signReceipt(rid, r.receipt_sha256); r.verification = { jwt: s.jwt, kid: s.kid };
 if (!s.jwt) { console.error(`C1 FIXTURE: receipt not signed: ${sg.signingKeyProblem() ?? "no key"} (key file ${process.env.LOKI_RECEIPT_SIGNING_KEY_FILE})`); process.exit(3); }
@@ -1037,5 +1116,35 @@ for d in tk-none tk-empty; do
     [ "$rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$out" && grep -qx 'attestation: VERIFIED against the local JWKS' <<< "$out" && ! grep -q 'registered' <<< "$out" \
         && ok "F6 $d (no list configured): VERIFIED rc 0 as before, no registration wording" || bad "F6 $d gave rc $rc: $(tr '\n' '|' <<< "$out" | cut -c1-300)"
 done
+
+
+# RELEASE A: the Seal accuracy line is written only from a measured number. Unmeasured results give no key; a measured stratum gives
+# the line; a receipt signed with the old "Seal accuracy: not measured" text shows nothing. Plant: sealAccuracyBlock returns the key
+# for a null line (unmeasured key appears), or receiptSealAccuracy accepts any "Seal accuracy" text.
+SA="$T/seal-acc"; mkdir -p "$SA/results" && printf '{"defects":[{"id":"d1"}]}' > "$SA/manifest.json"
+r="$(cd "$ROOT/loki-ts" && SA="$SA" bun -e '
+const { createHash } = await import("node:crypto"); const { readFileSync, writeFileSync } = await import("node:fs");
+const o = await import("./src/util/run_outputs.ts"); const { getVersion } = await import("./src/version.ts");
+const d = process.env.SA!, corpus = createHash("sha256").update(readFileSync(d + "/manifest.json")).digest("hex"), env = { LOKI_SEEDED_DEFECTS_DIR: d };
+const write = (run: Record<string, unknown>) => writeFileSync(d + "/results/wrong-pass.json", JSON.stringify({ manifest_sha256: corpus, runs: [run] }));
+const checks = [{ cmd: "pytest -q", result: "pass" }];
+write({ model: "sonnet", loki_version: getVersion(), n: 1, wrong_pass: 0 });
+const unmeasured = JSON.stringify(o.sealAccuracyBlock(["app.py"], checks, "sonnet", env));
+write({ model: "sonnet", loki_version: getVersion(), corpus_sha256: corpus, measured_at: new Date().toISOString().replace(/\.\d+Z$/, "Z"), strata: [{ language: "python", runner: "pytest", n: 40, wrong_pass: 1, wilson_upper_95: 0.12 }] });
+const measured = o.sealAccuracyBlock(["app.py"], checks, "sonnet", env).seal_accuracy ?? "none";
+console.log([unmeasured, measured.startsWith("Seal accuracy for python/pytest at this tier: 1 wrong pass in 40"), o.receiptSealAccuracy({ seal_accuracy: "Seal accuracy: not measured" }), o.receiptSealAccuracy({ seal_accuracy: measured }) === measured].join(","));' 2>&1 | tail -1)"
+[ "$r" = "{},true,,true" ] && ok "RELEASE A Seal accuracy: no line unless measured; a measured stratum gives it; an old not-measured line shows nothing" || bad "RELEASE A Seal accuracy gave: $r"
+# The same through `loki verify` on signed receipts: an unmeasured receipt (no seal_accuracy key) and an old one signed with "Seal accuracy: not measured"
+# print no Seal accuracy line and never the word null; a measured one prints its line. Plant: verify_cmd.ts writes receiptSealAccuracy(r) unguarded
+# (both unmeasured receipts print "null"); verify_cmd.ts never writes the line (the measured receipt prints none).
+SAL="Seal accuracy for python/pytest at this tier: 1 wrong pass in 40 (95% upper bound 12%)"
+c1mk sa-none; c1mk sa-old C1_SEALACC="Seal accuracy: not measured"; c1mk sa-meas C1_SEALACC="$SAL"
+sav() { (cd "$C1/tk-none" && env -u LOKI_ATTEST LOKI_RECEIPT_SIGNING_KEY_FILE="$C1/k.pem" bash "$ROOT/bin/loki" verify "$(RD "$1")/receipt.json" 2>&1); }
+SA_OK=1; SA_GOT=""
+for n in sa-none sa-old; do out="$(sav "$n")"; rc=$?; SA_GOT="$SA_GOT $n rc=$rc: $(tr '\n' '|' <<< "$out" | cut -c1-240);"
+    { [ "$rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$out" && ! grep -qx 'null' <<< "$out" && ! grep -q 'Seal accuracy' <<< "$out"; } || SA_OK=0; done
+out="$(sav sa-meas)"; rc=$?; SA_GOT="$SA_GOT sa-meas rc=$rc: $(tr '\n' '|' <<< "$out" | cut -c1-240)"
+{ [ "$rc" = 0 ] && grep -qxF "$SAL" <<< "$out" && ! grep -qx 'null' <<< "$out"; } || SA_OK=0
+[ "$SA_OK" = 1 ] && ok "RELEASE A loki verify: an unmeasured receipt and an old not-measured one print no Seal accuracy line (never null); a measured receipt prints its line" || bad "RELEASE A loki verify Seal accuracy gave:$SA_GOT"
 
 finish

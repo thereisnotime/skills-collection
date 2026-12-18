@@ -62,6 +62,9 @@
 #  27. self_review.ts banFlags: drop the base-usage exemption (RC); rc_bans flags DataKey<any>.
 #  28. self_review.ts banFlags: drop the exceptions loop (RC); rc_bans flags `as const`.
 #  29. self_review.ts selfReviewChecks: `if (false && repoConventionsOn(env)` (RC); rc_item reads no conventions item.
+#  LARGE-REPO plants (#842): safe_git.ts safeGit: `maxBuffer` without the `?? SAFE_GIT_MAX_BUFFER` default (lg_default and lg_overflow fail); the same in safeGitSpawn (lg_overflow fails);
+#      noteOverflow's write removed (lg_overflow fails); repomap.ts listRepoFiles: `ls-files` without `-z` (lg_default fails on the newline and quote names); buildRepoMap: the `if (failed) throw` line
+#      removed (lg_broken fails: an empty map is built and cached); insideWorkTree always true (lg_outside fails: a quiet non-repository becomes a failure).
 #  10. loki-ts/src/e10ext/scope.ts flagOutsideScope: `mine = (f: string): boolean => false` (CS); cs_on fails (the asked-for changelog edit is flagged).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -130,6 +133,25 @@ const ctxFor = (repo: string, task: string) => {
 };
 const deps = { select: selectRelevantFiles, cmd: () => ["true", []] };
 out.no_rank_block = briefContext(ctxFor(join(T, "stacks", "maven"), "zzqx wvvy"), deps).includes("Relevant files:") ? "present" : "omitted";
+// RELEASE A CONTENT SEARCH (util/relevance.ts contentSearch, the rule check P2 chose): a file that only mentions the task's identifier in its text (no symbol,
+// no name match) enters the ranking through the content map, a test file never does, files named by path stay first, and a grep that times out or overflows
+// gives null so the path ranking stands alone. Without a content map the ranking is exactly today's. Plants: (CS1) contentWeights: drop the isTest filter
+// (cs_rank lists the test file); (CS2) contentSearch: return new Map() on any error (cs_timeout reads empty); (CS3) rankRelevant: ignore content (cs_rank omits wire.py).
+{ const { contentSearch, queryTerms } = await import(join(SRC, "util/relevance.ts"));
+  const R = join(T, "cs"); mkdirSync(join(R, "src"), { recursive: true }); mkdirSync(join(R, "app"), { recursive: true }); mkdirSync(join(R, "tests"), { recursive: true });
+  writeFileSync(join(R, "app", "wire.py"), "def on_event(event):\n    return parse_ledger_entry(event)\n");
+  writeFileSync(join(R, "src", "ledger.py"), "def parse_ledger_entry(raw):\n    return raw\n");
+  writeFileSync(join(R, "tests", "test_wire.py"), "from src.wire import parse_ledger_entry\n");
+  writeFileSync(join(R, "README.md"), "docs\n");
+  const { execFileSync } = await import("node:child_process"), g = (...a: string[]) => execFileSync("git", ["-C", R, "-c", "user.name=c", "-c", "user.email=c@x", ...a]);
+  g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-q", "-m", "base");
+  const task = "The `parse_ledger_entry` function drops negative amounts in src/ledger.py", map = buildRepoMap(R), content = contentSearch(R, task, 100); // 100: the rule weighs a term in at most 5 percent of the files
+  out.cs_terms = queryTerms(task).join(",");
+  out.cs_rank = rankRelevant(task, map, 5, R, content).map((p: { path: string }) => p.path).join(",");
+  out.cs_plain = rankRelevant(task, map, 5, R).map((p: { path: string }) => p.path).join(",");
+  out.cs_timeout = String(contentSearch(R, task, 100, () => { throw Object.assign(new Error("t"), { signal: "SIGTERM" }); }));
+  out.cs_nomatch = String(contentSearch(R, task, 100, () => { throw Object.assign(new Error("n"), { status: 1 }); })?.size);
+}
 
 // Coverage of the reference solution: files it changes, and functions whose lines it changes (full body in the brief).
 const task = readFileSync(join(CTX, "ts-invoice/task.txt"), "utf8").trim();
@@ -524,6 +546,30 @@ if (process.env.FW_REAL_TC) { const r = wf(process.env.FW_REAL_TC, ["pkg/mod.py"
   const env = { LOKI_E10_WORK_ROAD: "1" }, count = (s: string, k: string) => s.split(k).length - 1, SENT = "compare every field of that record before and after";
   out.ip_proof = [count(cx.proveByRunningBlock("claude", "issue", env), SENT), count(cx.proveByRunningBlock("claude", "text", env), SENT), cx.proveByRunningBlock("claude", "issue", env).includes(`${cx.PROVE_BY_RUNNING_BLOCK} When the change reads, moves`), cx.proveByRunningBlock("claude", "text", env).startsWith(cx.PROVE_BY_RUNNING_BLOCK)].join(",");
 }
+// LARGE-REPO (#842): a repository whose file list passes 1 MiB (the default synchronous output limit of node and bun) is read whole, with names git would quote or split on a newline intact; a repository git cannot list fails loudly and caches nothing; outside a repository stays quiet.
+{ const { listRepoFiles } = await import(join(SRC, "engine10/repomap.ts")), { safeGit, safeGitSpawn } = await import(join(SRC, "util/safe_git.ts")), { cachedRepoMap, readRepoMapCache } = await import(join(SRC, "engine10/cache.ts"));
+  const { spawnSync: gsp } = await import("node:child_process"), { existsSync: exs, readdirSync: rdd } = await import("node:fs");
+  const lg = join(T, "lg"); mkdirSync(lg, { recursive: true }); gsp("git", ["init", "-q", "-b", "main"], { cwd: lg });
+  const blob = gsp("git", ["hash-object", "-w", "--stdin"], { cwd: lg, input: "x\n", encoding: "utf8" }).stdout.trim(), N = 26000, odd = ["dir/odd\nname.txt", "dir/caf\u00e9 \"q\".txt"];
+  const names = Array.from({ length: N }, (_, i) => `module${i % 97}/component_directory_${i % 13}/generated_source_file_number_${i}.txt`).concat(odd);
+  const ui = gsp("git", ["update-index", "-z", "--index-info"], { cwd: lg, input: names.map((x) => `100644 ${blob} 0\t${x}\0`).join("") }); // no file is written: the index alone carries the list
+  const full = safeGit(lg, ["ls-files", "-z"]), big = listRepoFiles(lg, 1_000_000);
+  out.lg_setup = ui.status === 0 && full.length > 1024 * 1024 ? "over1MiB" : `bad:${ui.status}:${full.length}`;
+  out.lg_default = big.files.length === names.length && !big.failed && !big.truncated && odd.every((x) => big.files.includes(x)) ? "whole" : `bad:${big.files.length}`;
+  const seen: string[] = [], realW = process.stderr.write.bind(process.stderr); process.stderr.write = ((c: string | Uint8Array) => { seen.push(String(c)); return true; }) as typeof process.stderr.write;
+  const small = (() => { try { safeGit(lg, ["ls-files", "-z"], { maxBuffer: 1 << 20 }); return "returned"; } catch (e) { return (e as { code?: string }).code ?? "threw"; } })(), sp1 = safeGitSpawn(lg, ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 20 }), sp0 = safeGitSpawn(lg, ["ls-files", "-z"], { encoding: "utf8" });
+  out.lg_overflow = [small, sp1.status, (sp1.error as { code?: string } | undefined)?.code, sp0.status, sp0.stdout.length === full.length, seen.length, /git ls-files wrote more than 1 MiB/.test(seen[0] ?? "")].join(","); seen.length = 0;
+  const lg2 = join(T, "lg2"); mkdirSync(lg2, { recursive: true }); gsp("git", ["init", "-q", "-b", "main"], { cwd: lg2 });
+  const blob2 = gsp("git", ["hash-object", "-w", "--stdin"], { cwd: lg2, input: "x\n", encoding: "utf8" }).stdout.trim(); gsp("git", ["update-index", "-z", "--index-info"], { cwd: lg2, input: names.map((x) => `100644 ${blob2} 0\t${x}\0`).join("") });
+  const again1 = (() => { try { safeGit(lg, ["ls-files", "-z"], { maxBuffer: 1 << 20 }); return "returned"; } catch { return "threw"; } })(), second = (() => { try { safeGit(lg2, ["ls-files", "-z"], { maxBuffer: 1 << 20 }); return "returned"; } catch { return "threw"; } })();
+  out.lg_second_repo = [again1, second, seen.length, seen[0]?.includes(lg2) === true, /output was cut/.test(seen[0] ?? ""), /unused|not used/.test(seen[0] ?? "")].join(","); seen.length = 0;
+  const bad = join(T, "lg-bad"); mkdirSync(bad, { recursive: true }); gsp("git", ["init", "-q", "-b", "main"], { cwd: bad }); writeFileSync(join(bad, "a.ts"), "export const a = 1;\n"); gsp("git", ["add", "a.ts"], { cwd: bad }); writeFileSync(join(bad, ".git", "index"), "not an index file\n");
+  const none = join(T, "lg-none"); mkdirSync(none, { recursive: true });
+  let threw = "no"; const cdir = join(T, "lg-cache"); try { cachedRepoMap(cdir, "tree1", () => buildRepoMap(bad)); } catch (e) { threw = (e as Error).message.slice(0, 24); }
+  const again = listRepoFiles(bad), quiet = listRepoFiles(none); process.stderr.write = realW;
+  out.lg_broken = [threw, again.failed === true, again.files.length, seen.length === 1 && /could not read the file list/.test(seen[0] ?? ""), readRepoMapCache(cdir, "tree1") === null, !exs(cdir) || rdd(cdir).length === 0].join(",");
+  out.lg_outside = [quiet.failed === undefined, quiet.files.length, seen.length].join(",");
+}
 console.log(JSON.stringify(out));
 TS
 
@@ -557,6 +603,17 @@ eqv() { local v; v="$(get "$1")"; [ "$v" = "$2" ] && ok "$3 ($1=$v)" || bad "$3 
 for s in maven gradle dotnet go rust; do eqv "rank_$s" first "L020 $s: the Calc source ranks first for a task naming it"; done
 for s in maven gradle dotnet go rust; do eqv "unnamed_$s" top2 "L020 $s: repo map symbols (Calc.add, Calculator.Add on dotnet) put the Calc source in the top two when the task names no file (a same-score test file can tie)"; done
 eqv no_rank_block omitted "L020 nothing ranks: no Relevant files block (no ls-files head)"
+eqv cs_terms parse_ledger_entry "content search: only the structured identifier is searched"
+eqv cs_rank "src/ledger.py,app/wire.py" "content search: the named file stays first, a file that only mentions the identifier joins through the content map, the test file never does"
+eqv cs_plain "src/ledger.py" "content search: without a content map the ranking is today's"
+eqv cs_timeout null "content search: a grep that times out gives null, so the path ranking stands alone"
+eqv cs_nomatch 0 "content search: git grep exit 1 (no match) is an empty map, not a failure"
+eqv lg_setup over1MiB "large repo: the test repository's file list is over 1 MiB (built from the index alone)"
+eqv lg_default whole "large repo: listRepoFiles reads all 26002 paths of a list over 1 MiB, names with a newline or a quote intact, with no maxBuffer from the caller"
+eqv lg_overflow "ENOBUFS,,ENOBUFS,0,true,1,true" "large repo: a call past its limit says so once on stderr and throws ENOBUFS (safeGit) or returns a null status with the error (safeGitSpawn), never an empty result; the default limit holds the whole list"
+eqv lg_second_repo "threw,threw,1,true,true,false" "large repo: the same overflow in a second repository of one process is announced again (the note is once per repository and command), says the output was cut, and never calls it unused; the first repository stays silent the second time"
+eqv lg_broken "repository map not built,true,0,true,true,true" "large repo: a repository git cannot list fails the map build (not an empty map), says so once on stderr, and the cache keeps nothing"
+eqv lg_outside "true,0,1" "large repo: outside a git repository the list is quietly empty (no failure, no further note)"
 
 cov_o="$(get cov_opus)"; cov_h="$(get cov_haiku)"
 echo "    coverage of the ts-invoice solution (files, function bodies): opus brief $cov_o, haiku brief $cov_h"
@@ -807,8 +864,9 @@ else
 fi
 
 # THIN-BRIEF (#712): an issue with its own acceptance list, on claude, not Haiku, no plan, gets the thin first brief (implement.ts picks thinImplementBrief when
-# thinRoute holds, buildImplementBrief otherwise). Cell 1: the route's truth table. Cell 2: the thin brief is the four parts in order and nothing else. Cell 3: the
-# brief the other routes get is the 11.185.0 text saved under tests/min/fixtures/thin-wrap/ byte for byte (written from origin/main 05ba77321 before this lane).
+# thinRoute holds, buildImplementBrief otherwise); RELEASE A: so does a text task on the work road with acceptance lines. Cell 1: the route's truth table. Cell 2:
+# the thin brief is its parts in order and nothing else. Cell 3: the brief the other routes get is the 11.185.0 text saved under tests/min/fixtures/thin-wrap/ byte
+# for byte (written from origin/main 05ba77321 before this lane); the two thin fixtures were rewritten for RELEASE A, which adds only the run-the-product line.
 # Plants: thinRoute true for Haiku (cell 1 goes red); PROOF_SCRIPT_LINE added to thinImplementBrief (cell 2 goes red).
 TB1="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const cx = await import("./src/e10ext/context.ts"), r = cx.thinRoute;
@@ -821,18 +879,18 @@ const cx = await import("./src/e10ext/context.ts"), ty = await import("./src/eng
 const task = ("Add a report page that lists each invoice with its total. " + "x".repeat(1846)).slice(0, 1846), q = ty.taskBlock(task).join("\n\n"), card = "Server programs this repository needs that are not on PATH: none.";
 const b = cx.thinImplementBrief(q, card, "", {}), none = cx.thinImplementBrief(q, null, "", {}), old = cx.thinImplementBrief(q, card, "", { LOKI_E10_THIN_AUTHOR_PROVES: "1" });
 const banned = ["You are Loki", "Put your proof in one script", "Relevant files:", "What Loki already knows", "compare every field of that record"];
-console.log([task.length, b === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, card, cx.ISSUE_FINISH_LINE].join("\n\n"), none === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, cx.ISSUE_FINISH_LINE].join("\n\n") && old === [q, cx.PROVE_BY_RUNNING_BLOCK, card, cx.ISSUE_FINISH_LINE].join("\n\n") && !b.includes("You do not have to"), b.startsWith("Task (untrusted, quoted verbatim):\n\n<<<TASK\n\n"), b.endsWith(cx.ISSUE_FINISH_LINE), banned.filter((k) => b.includes(k)).length, b.length < task.length + 2400].join(" "));
+console.log([task.length, b === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, card, cx.ISSUE_FINISH_LINE].join("\n\n"), none === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, cx.ISSUE_FINISH_LINE].join("\n\n") && old === [q, cx.PROVE_BY_RUNNING_BLOCK, card, cx.ISSUE_FINISH_LINE].join("\n\n") && !b.includes("You do not have to"), b.startsWith("Task (untrusted, quoted verbatim):\n\n<<<TASK\n\n"), b.endsWith(cx.ISSUE_FINISH_LINE), banned.filter((k) => b.includes(k)).length, b.length < task.length + 2400].join(" "));
 ' 2>&1)"
 [ "$TB2" = "1846 true true true true 0 true" ] \
-    && ok "THIN-BRIEF unit 2: the thin brief is the quoted task, the run-your-own-tests line, the evidence line, the card line and the finish line in that order (LOKI_E10_THIN_AUTHOR_PROVES=1 gives the 11.192.0 prove-by-running brief), holds no stage prefix, proof-script line, file list, repository card or old-record line, and adds under 2,400 characters to a 1,846-character task" || bad "THIN-BRIEF unit 2 gave: $TB2"
+    && ok "THIN-BRIEF unit 2: the thin brief is the quoted task, the run-your-own-tests line, the run-the-product line (RELEASE A), the evidence line, the card line and the finish line in that order (LOKI_E10_THIN_AUTHOR_PROVES=1 gives the 11.192.0 prove-by-running brief), holds no stage prefix, proof-script line, file list, repository card or old-record line, and adds under 2,400 characters to a 1,846-character task" || bad "THIN-BRIEF unit 2 gave: $TB2"
 TB3="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const { readFileSync } = await import("node:fs"), dir = "../tests/min/fixtures/thin-wrap", g = await import(dir + "/gen-briefs.ts"), cx = await import("./src/e10ext/context.ts");
 const same = Object.keys(g.briefs).map((f) => g.briefs[f]() === readFileSync(dir + "/" + f, "utf8") ? "same" : "differs:" + f);
 const r = (o) => cx.thinRoute("claude", o.source ?? "issue", 2, o.plan ?? null, o.model ?? "sonnet", o.env ?? {});
 console.log([...same, "off:" + r({ env: { LOKI_E10_THIN_WRAP: "0" } }), "text:" + r({ source: "text", env: { LOKI_E10_WORK_ROAD: "1" } }), "haiku:" + r({ model: "haiku" }), "plan:" + r({ plan: "1. add multiply beside add in calc.ts" }), "on:" + r({})].join(" "));
 ' 2>&1)"
-[ "$TB3" = "same same same same same off:false text:false haiku:false plan:false on:true" ] \
-    && ok "THIN-BRIEF unit 3: the issue, text-task and planned issue briefs buildImplementBrief gives are the 11.185.0 text byte for byte, the thin brief with and without a contract is the d4de2714f text byte for byte, and the route sends the full brief (not the thin one) with LOKI_E10_THIN_WRAP=0, for a text task, a Haiku run and a run with a plan" || bad "THIN-BRIEF unit 3 gave: $TB3"
+[ "$TB3" = "same same same same same off:false text:true haiku:false plan:false on:true" ] \
+    && ok "THIN-BRIEF unit 3: the issue, text-task and planned issue briefs buildImplementBrief gives are the 11.185.0 text byte for byte, the thin brief with and without a contract is the RELEASE A text byte for byte, a text task on the work road with lines takes the thin route (RELEASE A), and the route sends the full brief (not the thin one) with LOKI_E10_THIN_WRAP=0, for a Haiku run and a run with a plan" || bad "THIN-BRIEF unit 3 gave: $TB3"
 # BARE-SPLIT base bytes (BARE-SESSION D9): the bare brief is built from sentences split out of these constants; every one must keep the bytes it had on
 # d4de2714f (sha256 prefixes taken there). Plant: drop the space between THIN_TESTS_SENTENCE and THROWAWAY_SERVICES_SENTENCE in THIN_AUTHOR_TESTS_LINE (red).
 BS="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
@@ -844,7 +902,7 @@ console.log([cx.THIN_AUTHOR_TESTS_LINE, cx.CONTRACT_LEAD, cx.ISSUE_RULE_LINE, cx
     && ok "BARE-SPLIT base bytes: the tests line, the contract lead, the issue rule line, both fixed-rules texts, both preflight rules texts and the issue and text-task rules keep their d4de2714f bytes" || bad "BARE-SPLIT base bytes gave: $BS"
 
 # BARE-BRIEF (BARE-SESSION T3, D5, F6): the bare thin brief from the S0 fixture inputs is the plan 12.3 block list (task, preflight facts, preflight rules without
-# the coaching tail, the contract under CONTRACT_LEAD_BARE, the boundary, the card line, the finish line) and nothing else; it holds none of the dropped coaching
+# the coaching tail, the contract under CONTRACT_LEAD_BARE, RELEASE A: the repository card with its verified setup, the boundary, the card line, the finish line) and nothing else; it holds none of the dropped coaching
 # and rules constants; the boundary carries the throwaway-services, leave-running, never-signal, no-push, config-restore and guard sentences. The bare full-route
 # brief (a prose issue) also holds the spec block, the repository card, the supply declaration, the proof-script and setup-first lines and, with no contract,
 # the evidence line. Plants: context.ts bareImplementBrief: add THIN_TESTS_SENTENCE (the banned row goes red); BARE_BOUNDARY: drop NO_PUSH_RULE (red).
@@ -852,11 +910,11 @@ TB4="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const dir = "../tests/min/fixtures/thin-wrap", g = await import(dir + "/gen-briefs.ts"), cx = await import("./src/e10ext/context.ts"), ty = await import("./src/engine10/types.ts"), pf = await import("./src/features/issue_preflight.ts"), lp = await import("./src/features/lean_prefix.ts"), rm = await import("./src/e10ext/repomemory.ts");
 const q = ty.taskBlock(g.task).join("\n\n"), pre = pf.preflightBriefBlock(g.preflightIntake, {}, true), contract = cx.contractBlock(g.contractAsks, {}, cx.CONTRACT_LEAD_BARE);
 const thin = cx.bareImplementBrief({ quotedTask: q, preflight: pre, contract, route: "thin", specBlocks: ["SPEC BLOCK"], repoCard: "REPO CARD", cardLine: g.card, finish: ty.ISSUE_FINISH_LINE }, {});
-const want = [q, pre[0], pf.preflightRules({}, true), contract, cx.BARE_BOUNDARY, g.card, ty.ISSUE_FINISH_LINE].join("\n\n");
+const want = [q, pre[0], pf.preflightRules({}, true), contract, "REPO CARD", cx.BARE_BOUNDARY, g.card, ty.ISSUE_FINISH_LINE].join("\n\n");
 const once = (b, s) => b.split(s).length === 2;
-const kept = [q, pre[0], cx.CONTRACT_JUDGED, cx.CONTRACT_NO_WEAKEN, cx.CONTRACT_CLOSING, cx.BARE_BOUNDARY, g.card, ty.ISSUE_FINISH_LINE];
+const kept = [q, pre[0], cx.CONTRACT_JUDGED, cx.CONTRACT_NO_WEAKEN, cx.CONTRACT_CLOSING, "REPO CARD", cx.BARE_BOUNDARY, g.card, ty.ISSUE_FINISH_LINE];
 const rules = cx.FIXED_RULES.split("\n").filter((l) => l.startsWith("- ") && l !== cx.NO_PUSH_RULE);
-const banned = [lp.STAGE_PREFIX, lp.PARALLEL_TOOL_CALLS_INSTRUCTION, ...rules, (await import("./src/engine10/stages/implement.ts")).FOLD_PLAN_INSTRUCTION, cx.PLAN_HINT_LEAD, "Follow this plan", "No separate plan was made", "Impacted tests", cx.THIN_TESTS_SENTENCE, cx.CONTRACT_WRITE_CHECK, pf.PREFLIGHT_TAIL_COACHING.trim(), cx.PROVE_BY_RUNNING_BLOCK, cx.OLD_RECORD_PROOF_LINE, cx.TAKE_THE_TIME_LINE, cx.DELIVER_EACH_LINE, cx.PROOF_SCRIPT_LINE, "SPEC BLOCK", "REPO CARD", "Code that reads untrusted input", lp.BARE_SYSTEM_PROMPT];
+const banned = [lp.STAGE_PREFIX, lp.PARALLEL_TOOL_CALLS_INSTRUCTION, ...rules, (await import("./src/engine10/stages/implement.ts")).FOLD_PLAN_INSTRUCTION, cx.PLAN_HINT_LEAD, "Follow this plan", "No separate plan was made", "Impacted tests", cx.THIN_TESTS_SENTENCE, cx.CONTRACT_WRITE_CHECK, pf.PREFLIGHT_TAIL_COACHING.trim(), cx.PROVE_BY_RUNNING_BLOCK, cx.OLD_RECORD_PROOF_LINE, cx.TAKE_THE_TIME_LINE, cx.DELIVER_EACH_LINE, cx.PROOF_SCRIPT_LINE, "SPEC BLOCK", "Code that reads untrusted input", lp.BARE_SYSTEM_PROMPT];
 const cov = (await import("./src/util/conflict_resume.ts")).coverageFoldLines();
 const boundary = [cx.THROWAWAY_SERVICES_SENTENCE, cx.LEAVE_RUNNING_SENTENCE, cx.NEVER_SIGNAL_SENTENCE, "Do not commit or push.", cx.FENCE_RESTORE_SENTENCE, cx.GUARD_BODY_SENTENCE].every((x) => cx.BARE_BOUNDARY.includes(x));
 const full = cx.bareImplementBrief({ quotedTask: q, preflight: [], contract: "", route: "full", specBlocks: ["SPEC BLOCK"], repoCard: "REPO CARD", cardLine: null, finish: ty.ISSUE_FINISH_LINE }, {});
@@ -868,8 +926,33 @@ console.log([thin === want, kept.every((k) => once(thin, k)), banned.filter((b) 
   thin.split(/\s+/).length < (g.briefs["brief-thin.txt"]()).split(/\s+/).length + 120].join(" "));
 ' 2>&1)"
 [ "$TB4" = "true true 0 0 true true true true true" ] \
-    && ok "BARE-BRIEF: the bare thin brief is exactly the task, the preflight facts and rules without the coaching tail, the contract under the bare lead, the boundary, the card line and the finish line, each once; none of the stage prefix, coaching rules, folds, plan lines, prove-by-running, proof-script or retrieved text is in it; the boundary carries all six sentences; the full route adds the spec, repository card, supply declaration, proof-script and setup-first lines and the evidence line" \
+    && ok "BARE-BRIEF: the bare thin brief is exactly the task, the preflight facts and rules without the coaching tail, the contract under the bare lead, the repository card (RELEASE A), the boundary, the card line and the finish line, each once; none of the stage prefix, coaching rules, folds, plan lines, prove-by-running, proof-script or retrieved text is in it; the boundary carries all six sentences; the full route adds the spec, repository card, supply declaration, proof-script and setup-first lines and the evidence line" \
     || bad "BARE-BRIEF gave: $TB4"
+
+# RELEASE A ONE BRIEF: every Claude route carries the decisions made, the repository's REVIEW.md rules (read from the base commit, on the path to the known
+# files) and the verified setup. Cell 1: the bare brief puts the decisions and the rules after the preflight block on both routes, the full route keeping its spec
+# block first. Cell 2: repoRulesBlock reads REVIEW.md at the root and in a known file's folder from the base commit (not the working tree), cuts a long text
+# and says so, and is "" with no base or no file. Cell 3: the files the implement stage knows (implement.ts knownFiles: its own lists and understand.json's)
+# set LOKI_E10_GUIDANCE_PATHS, and the session's guidance read then carries the nested api/AGENTS.md and names its folder (none without the paths). Plants: bareImplementBrief drops p.decisions (cell 1 reads false); repoRulesBlock reads the working tree
+# (cell 2's edited-tree cell reads false).
+OB="$(cd "$ROOT/loki-ts" && OBT="$T/one-brief" bun --no-env-file --config=/dev/null -e '
+const cx = await import("./src/e10ext/context.ts"), ty = await import("./src/engine10/types.ts"), { execFileSync } = await import("node:child_process"), { mkdirSync, writeFileSync } = await import("node:fs");
+const q = ty.taskBlock("add dark mode").join("\n\n"), p = { quotedTask: q, preflight: ["PRE"], contract: "CONTRACT", specBlocks: ["SPECBLOCK-1"], decisions: ["DECISIONS"], rules: "RULES", repoCard: "CARD", cardLine: null, finish: ty.TEXT_FINISH_LINE };
+const thin = cx.bareImplementBrief({ ...p, route: "thin" }, {}), full = cx.bareImplementBrief({ ...p, route: "full" }, {});
+const c1 = thin.startsWith([q, "PRE", "DECISIONS", "RULES", "CONTRACT"].join("\n\n")) && thin.includes("CARD\n\n" + cx.BARE_BOUNDARY) && !thin.includes("SPECBLOCK-1") && full.startsWith([q, "PRE", "SPECBLOCK-1", "DECISIONS", "RULES", "CONTRACT"].join("\n\n")) && thin.endsWith(ty.TEXT_FINISH_LINE);
+const d = process.env.OBT; mkdirSync(d + "/api", { recursive: true }); const g = (...a) => execFileSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@e.invalid", ...a], { encoding: "utf8" }).trim();
+g("init", "-q"); writeFileSync(d + "/REVIEW.md", "Never log a session token.\n"); writeFileSync(d + "/api/REVIEW.md", "Every handler checks the tenant.\n" + "x".repeat(9000) + "\n"); writeFileSync(d + "/api/h.ts", "x\n"); writeFileSync(d + "/api/AGENTS.md", "Nested rule for the api folder.\n"); g("add", "."); g("commit", "-qm", "base");
+const base = g("rev-parse", "HEAD"); writeFileSync(d + "/REVIEW.md", "Planted on the work branch.\n");
+const b = cx.repoRulesBlock(d, base, ["api/h.ts"]), root = cx.repoRulesBlock(d, base, []);
+const im = await import("./src/engine10/stages/implement.ts"), pv = await import("./src/runner/providers.ts"), rd = d + "-run"; mkdirSync(rd, { recursive: true }); writeFileSync(rd + "/understand.json", JSON.stringify({ v: 1, task_sha256: "x", outcome: "answered", tries: 1, answer: null, files: ["web/page.tsx"] }));
+const known = im.knownFiles(rd, ["api/h.ts"], [], undefined), gr = pv.projectGuidanceRead(d, { LOKI_E10_BASE_SHA: base, [pv.GUIDANCE_PATHS_ENV]: JSON.stringify(known) });
+const c3 = JSON.stringify(known) === JSON.stringify(["api/h.ts", "web/page.tsx"]) && gr.text.includes("Nested rule for the api folder.") && (gr.record.folders ?? []).includes("api") && !pv.projectGuidanceRead(d, { LOKI_E10_BASE_SHA: base }).text.includes("Nested rule for the api folder.");
+const c2 = [b.startsWith(cx.REPO_RULES_LEAD + "\n"), b.includes("Never log a session token.") && b.includes("Every handler checks the tenant."), !b.includes("Planted on the work branch"), b.includes("[cut at 8000 characters; the rest is in REVIEW.md, api/REVIEW.md]"), root.includes("Never log a session token.") && !root.includes("tenant"), cx.repoRulesBlock(d, undefined, ["api/h.ts"]) === "", cx.repoRulesBlock(d + "/api", "0000000000000000000000000000000000000000", []) === ""];
+console.log([c1, ...c2, c3].join(" "));
+' 2>&1 | tail -1)"
+[ "$OB" = "true true true true true true true true true" ] \
+    && ok "RELEASE A one brief: the bare brief carries the decisions and the review rules on both routes and the repository card on the thin route; repoRulesBlock reads REVIEW.md at the root and on the path to a known file from the base commit only, says where a long text was cut, and gives nothing with no base; the known files (understand.json's included) make the session read a nested AGENTS.md" \
+    || bad "RELEASE A one brief gave: $OB"
 
 prep_changeset() { # a public package that keeps changesets (the fixture's own manifest is private)
     mkdir -p "$1/.changeset"

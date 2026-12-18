@@ -663,21 +663,26 @@ _help_answer() {
 
 # `loki help verify-pr`: a Bun-only command (loki-ts), so its help lives here.
 _help_verify_pr() {
-    echo -e "${BOLD}loki verify-pr${NC} - Verify a PR against its linked issue (experimental, LOKI_VERIFY_PR=1)"
+    echo -e "${BOLD}loki verify-pr${NC} - Run a pull request's checks on its base and its head, each in a container"
     echo ""
     echo "Usage: loki verify-pr <https://github.com/o/r/pull/N | o/r#N> [--out DIR] [--json]"
+    echo "       loki verify-pr init [--force]   write .github/workflows/loki-verify.yml: the \"Loki verify\" check"
+    echo "                                        on every pull request (never commits)"
     echo "       loki verify-pr respond <o/r#N> [--post]   same as loki address: answer review comments on a"
     echo "                                        Loki PR, one verified run per comment; --post pushes and replies"
+    echo "       loki verify-pr reseal --from FILE [--post] [--head SHA] [--require-verified]"
+    echo "                                        turn a saved result into the check; --post posts it"
     echo ""
-    echo "Derives a check from the PR's linked issue (Check: \`cmd\` or a loki-check fence)."
-    echo "VERIFIED only if the check fails on the PR base, passes on its head, and the"
-    echo "touched packages' suites pass. A PR with no linked issue, no check, a removed"
-    echo "test or a non-discriminating check is NOT PROVEN. Writes verify-pr-result.json;"
-    echo "--json also prints that verdict object on stdout instead of the text summary."
-    echo "PR code runs only in the container sandbox (scripts/verify-pr-sandbox.sh); set"
-    echo "LOKI_VPR_IMAGE to a locally present image."
+    echo "VERIFIED: a Check line in the linked issue (Check: \`cmd\` or a loki-check fence, written"
+    echo "by an owner, member or collaborator) fails on the PR base, passes on its head, and the"
+    echo "touched packages' suites pass. TESTED: no such line, and the PR's own tests fail on base"
+    echo "and pass on head (not independent proof: one author wrote the change and the tests)."
+    echo "Anything else is NOT PROVEN. Writes verify-pr-result.json; --json also prints it."
+    echo "Needs Docker only: the image is picked from the repository and pulled once, and"
+    echo "dependencies are installed per commit with install scripts off. PR code runs only in"
+    echo "the container (no network, no token). Docs: docs/verify-pr.md"
     echo ""
-    echo "Exit codes: 0 verified, 2 usage or sandbox blocked, 3 no proof to run (no linked issue or no trusted runnable check), 4 proof ran and failed."
+    echo "Exit codes: 0 verified, 5 tested, 2 usage or blocked (no verdict), 3 no proof to run, 4 the proof ran and did not hold."
 }
 
 # Appended to `loki help verify`: the v10 DSSE export flag (docs/exit-codes.md).
@@ -14442,6 +14447,12 @@ main() {
 	completions)
             cmd_completions "$@"
             ;;
+        verify-pr)
+            # Bun-only (loki-ts). bin/loki routes it to Bun when Bun is on PATH; this arm is the no-Bun path.
+            echo "loki verify-pr needs the Bun runtime, and Bun was not found on PATH." >&2
+            echo "Install Bun (https://bun.sh), or in GitHub Actions add oven-sh/setup-bun before loki." >&2
+            exit 2
+            ;;
         kpis)
             # CLI consolidation (Phase B): `kpis` is a deprecated alias of the
             # canonical `report kpis`. Emit the one-line pointer (suppressed
@@ -17631,25 +17642,28 @@ _merge_pr_gated() {
     fi
     if $need_verified; then
         local headline="" disagree=false
+        if ! command -v jq >/dev/null 2>&1; then
+            echo "$pr: not merged, gate: head (jq is not installed, so no receipt in .loki/runs can be read; install jq and run it again); PR left open" >&2
+            _pr_record_merge "$pr" "blocked:head" "head"
+            return 1
+        fi
         # The sealed run receipts in .loki/runs whose head_sha is the PR head: each counts only when
         # `loki verify <run>` agrees (rc 0 VERIFIED; rc 4 is a run outcome that is not VERIFIED; anything
         # else is not verified), and every one for this head must agree.
-        if command -v jq >/dev/null 2>&1; then
-            local rf="" rid="" vrc=0 rhl=""
-            for rf in .loki/runs/*/receipt.json; do
-                [ -f "$rf" ] || continue
-                [ "$(jq -r '.head_sha // empty' "$rf" 2>/dev/null)" = "$head" ] || continue
-                [ "$(jq -r '.schema // empty' "$rf" 2>/dev/null)" = "loki.v10.receipt/1" ] || continue
-                rid="$(basename "$(dirname "$rf")")"
-                vrc=0; "$_LOKI_SCRIPT_DIR/../bin/loki" verify "$rid" >/dev/null 2>&1 || vrc=$?
-                if [ "$vrc" = "0" ]; then rhl="VERIFIED"; else rhl="NOT VERIFIED (loki verify rc $vrc)"; fi
-                if [ -z "$headline" ]; then headline="$rhl"; elif [ "$headline" != "$rhl" ]; then disagree=true; fi
-            done
-            if $disagree; then
-                echo "$pr: not merged, gate: verdict (receipts for PR head ${head:0:12} disagree); PR left open" >&2
-                _pr_record_merge "$pr" "blocked:verdict" "verdict"
-                return 1
-            fi
+        local rf="" rid="" vrc=0 rhl=""
+        for rf in .loki/runs/*/receipt.json; do
+            [ -f "$rf" ] || continue
+            [ "$(jq -r '.head_sha // empty' "$rf" 2>/dev/null)" = "$head" ] || continue
+            [ "$(jq -r '.schema // empty' "$rf" 2>/dev/null)" = "loki.v10.receipt/1" ] || continue
+            rid="$(basename "$(dirname "$rf")")"
+            vrc=0; "$_LOKI_SCRIPT_DIR/../bin/loki" verify "$rid" >/dev/null 2>&1 || vrc=$?
+            if [ "$vrc" = "0" ]; then rhl="VERIFIED"; else rhl="NOT VERIFIED (loki verify rc $vrc)"; fi
+            if [ -z "$headline" ]; then headline="$rhl"; elif [ "$headline" != "$rhl" ]; then disagree=true; fi
+        done
+        if $disagree; then
+            echo "$pr: not merged, gate: verdict (receipts for PR head ${head:0:12} disagree); PR left open" >&2
+            _pr_record_merge "$pr" "blocked:verdict" "verdict"
+            return 1
         fi
         if [ -z "$headline" ]; then
             echo "$pr: not merged, gate: head (no receipt in .loki/runs records PR head ${head:0:12}; run it on the machine that ran loki start); PR left open" >&2
@@ -17704,10 +17718,45 @@ _merge_pr_gated() {
     return 0
 }
 
+# Whether a pull request is one Loki opened: its head branch is loki/<run id>, the name every Loki run pushes (the same test `loki review
+# queue` uses). Returns 0 for Loki's own pull request and also when the branch cannot be read (fail closed: the caller then asks for a verified
+# receipt); returns 1 for a branch with any other name.
+_pr_is_loki_own() {
+    local br=""
+    br="$(gh pr view "$1" --json headRefName -q .headRefName 2>/dev/null)" || br=""
+    case "$br" in loki/?*|"") return 0 ;; *) return 1 ;; esac
+}
+
+# Whether a pull request must be brought up to date before it can merge: prints "behind" (the base moved on) or "conflict" (it no longer merges
+# cleanly) and returns 0; returns 1 when GitHub reports neither, or the state cannot be read (the gate and the merge itself then decide).
+_pr_needs_update() {
+    local st=""
+    st="$(gh pr view "$1" --json mergeStateStatus -q .mergeStateStatus 2>/dev/null)" || st=""
+    case "$st" in BEHIND) echo behind; return 0 ;; DIRTY) echo conflict; return 0 ;; esac
+    return 1
+}
+
+# What to tell the person when the base moved under a Loki pull request: updating the branch would change its head, and its receipt names the
+# old head, so the queue leaves the branch alone. Usage: _merge_queue_base_moved <pr> <behind|conflict>
+_merge_queue_base_moved() {
+    local n="$1" why="$2"
+    echo "#$n: the base moved and this Loki pull request needs an update to merge; its receipt names the old head, so the branch is left untouched and queued, and a fresh receipt for the updated head is needed"
+    if [ "$why" = "conflict" ]; then
+        echo "#$n: it conflicts with the base: run 'loki address <owner/repo#$n> --post' on the branch, which merges the base and pushes only when its own run is VERIFIED, then queue it again"
+    else
+        echo "#$n: no loki command writes a receipt for a pull request that is only behind: update the branch yourself and merge it with 'loki merge pr $n' after your own review, or run the task again with loki start"
+    fi
+}
+
 # loki merge: serial PR merge queue. Queue lives in .loki/merge-queue (one PR
 # number per line). A PR merges only when `gh pr checks` exits 0 (all green);
 # after each merge the next PR is rebased onto the new base (gh pr update-branch
-# --rebase) and must go green again before it merges. Never forces anything.
+# --rebase) and must go green again before it merges. A Loki pull request (head
+# branch loki/<run id>) is never rebased: its VERIFIED receipt names its head, so it merges
+# through the `loki merge pr --require-verified` gate at its current head when it needs no
+# update, and otherwise stays untouched and queued with the reason and what to do. Any other
+# pull request is rebased and merges on green checks alone, and the queue prints that it
+# carries no Loki receipt. Never forces anything.
 cmd_merge() {
     local sub="${1:-help}"
     shift 2>/dev/null || true
@@ -17738,7 +17787,7 @@ cmd_merge() {
             [ "${1:-}" = "--dry-run" ] && dry=true
             if [ ! -s "$qfile" ]; then echo "Merge queue is empty"; return 0; fi
             command -v gh >/dev/null 2>&1 || { echo "gh CLI is required" >&2; return 1; }
-            local first=true n rc remaining="" merged=0 blocked=0
+            local first=true n rc why remaining="" merged=0 blocked=0 gargs=()
             while IFS= read -r n; do
                 [ -n "$n" ] || continue
                 if $dry; then
@@ -17748,16 +17797,32 @@ cmd_merge() {
                         8) echo "#$n: checks pending, would wait" ;;
                         *) echo "#$n: checks not green, would skip" ;;
                     esac
-                    $first || echo "#$n: would rebase onto new base first"
+                    if _pr_is_loki_own "$n"; then
+                        if why="$(_pr_needs_update "$n")"; then echo "#$n: Loki pull request, would not merge: it needs an update and its receipt names the old head; the branch stays untouched and queued"
+                        else echo "#$n: Loki pull request, needs no update, would merge only with a VERIFIED receipt for its current head"; fi
+                    else
+                        echo "#$n: not a Loki pull request, no Loki receipt needed"
+                        $first || echo "#$n: would rebase onto new base first"
+                    fi
                     first=false
                     continue
                 fi
-                if ! $first; then
-                    gh pr update-branch "$n" --rebase >/dev/null 2>&1 \
-                        || { echo "#$n: rebase onto new base failed, left in queue"; remaining="$remaining$n"$'\n'; blocked=$((blocked+1)); continue; }
-                    echo "#$n: rebased onto new base"
+                gargs=()
+                if _pr_is_loki_own "$n"; then
+                    if why="$(_pr_needs_update "$n")"; then
+                        _merge_queue_base_moved "$n" "$why"; echo "#$n: left in queue"
+                        remaining="$remaining$n"$'\n'; blocked=$((blocked+1)); continue
+                    fi
+                    gargs=(--require-verified)
+                else
+                    if ! $first; then
+                        gh pr update-branch "$n" --rebase >/dev/null 2>&1 \
+                            || { echo "#$n: rebase onto new base failed, left in queue"; remaining="$remaining$n"$'\n'; blocked=$((blocked+1)); continue; }
+                        echo "#$n: rebased onto new base"
+                    fi
+                    echo "#$n: not a Loki pull request, it carries no Loki receipt; merging on green checks alone"
                 fi
-                if _merge_pr_gated "$n" 2>"$qfile.err"; then
+                if _merge_pr_gated "$n" ${gargs[@]+"${gargs[@]}"} 2>"$qfile.err"; then
                     echo "#$n: merged"; merged=$((merged+1)); first=false
                 else
                     sed 's/^/#/' "$qfile.err"; echo "#$n: left in queue"
@@ -17787,7 +17852,11 @@ cmd_merge() {
             echo "  add <pr>...        Queue pull requests"
             echo "  list               Show the queue"
             echo "  run [--dry-run]    Merge one at a time, only when checks are green;"
-            echo "                     each next PR is rebased onto the new base first."
+            echo "                     A Loki pull request (head branch loki/<run id>) is never rebased: it merges at its current head"
+            echo "                     only with a VERIFIED receipt for that head, as with 'merge pr --require-verified'. If it needs an update"
+            echo "                     (the base moved) it stays untouched in the queue and the queue says a fresh receipt is needed and how to get one."
+            echo "                     Any other pull request is rebased onto the new base first and merges on green checks alone;"
+            echo "                     the queue prints that it carries no Loki receipt."
             echo "                     --dry-run lists what would happen, changes nothing."
             [ "$sub" = "help" ] || [ "$sub" = "--help" ] || [ "$sub" = "-h" ] || return 2
             ;;

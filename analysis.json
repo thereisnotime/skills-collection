@@ -57,9 +57,9 @@
     "file_types": {
       "md": 7,
       "html": 2,
-      "js": 1,
+      "css": 1,
       "sh": 1,
-      "css": 1
+      "js": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -107,9 +107,9 @@
       "go": 12,
       "png": 9,
       "mdc": 2,
-      "jsonc": 1,
-      "sh": 1,
       "cff": 1,
+      "sh": 1,
+      "jsonc": 1,
       "svg": 1
     },
     "has_license": true,
@@ -186,10 +186,10 @@
       "ttf": 54,
       "txt": 42,
       "xml": 6,
-      "sh": 2,
       "json": 2,
+      "sh": 2,
       "pdf": 1,
-      "gz": 1
+      "yml": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -235,8 +235,8 @@
       "xml": 6,
       "html": 3,
       "js": 2,
-      "sh": 2,
-      "mjs": 2
+      "mjs": 2,
+      "sh": 2
     },
     "has_license": false,
     "has_readme": true,
@@ -296,9 +296,9 @@
     "file_types": {
       "md": 23,
       "tex": 5,
-      "png": 2,
-      "cls": 2,
       "pdf": 2,
+      "cls": 2,
+      "png": 2,
       "txt": 1,
       "py": 1
     },
@@ -410,20 +410,19 @@
   "ClickHouse--agent-skills": {
     "description": "The official Agent Skills for ClickHouse and ClickHouse Cloud",
     "skill_count": 11,
-    "skill_lines_total": 2124,
-    "skill_lines_avg": 193,
+    "skill_lines_total": 1672,
+    "skill_lines_avg": 152,
     "skill_lines_min": 45,
-    "skill_lines_max": 906,
+    "skill_lines_max": 454,
     "skill_lines_median": 124,
-    "skill_words_total": 12839,
-    "skill_words_avg": 1167,
-    "code_blocks_total": 53,
-    "code_blocks_avg": 4.8,
+    "skill_words_total": 10274,
+    "skill_words_avg": 934,
+    "code_blocks_total": 37,
+    "code_blocks_avg": 3.4,
     "code_languages": [
       "bash",
       "markdown",
-      "python",
-      "yaml"
+      "python"
     ],
     "frontmatter_keys": [
       "compatibility",
@@ -432,18 +431,19 @@
       "metadata",
       "name"
     ],
-    "reference_files": 7,
+    "reference_files": 9,
     "eval_files": 0,
     "test_files": 97,
-    "total_files": 339,
-    "total_size_mb": 1.31,
+    "total_files": 345,
+    "total_size_mb": 1.32,
     "file_types": {
       "ts": 180,
-      "md": 129,
-      "json": 16,
-      "yml": 3,
-      "py": 2,
+      "md": 131,
+      "json": 17,
+      "yml": 4,
+      "py": 3,
       "yaml": 2,
+      "svg": 1,
       "mjs": 1,
       "lock": 1
     },
@@ -480,8 +480,8 @@
     "total_size_mb": 0.22,
     "file_types": {
       "md": 37,
-      "tmpl": 1,
       "json": 1,
+      "tmpl": 1,
       "yml": 1
     },
     "has_license": true,
@@ -521,7 +521,7 @@
     "eval_files": 1,
     "test_files": 317,
     "total_files": 2333,
-    "total_size_mb": 20.87,
+    "total_size_mb": 20.89,
     "file_types": {
       "md": 1139,
       "ts": 387,
@@ -618,10 +618,10 @@
       "log": 6,
       "txt": 5,
       "yml": 4,
-      "npy": 2,
       "lammps": 2,
-      "toml": 1,
-      "in": 1
+      "npy": 2,
+      "cff": 1,
+      "toml": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -635,7 +635,7 @@
     "skill_lines_min": 15,
     "skill_lines_max": 1503,
     "skill_lines_median": 299,
-    "skill_words_total": 240297,
+    "skill_words_total": 240333,
     "skill_words_avg": 3534,
     "code_blocks_total": 291,
     "code_blocks_avg": 4.3,
@@ -674,13 +674,13 @@
     ],
     "reference_files": 110,
     "eval_files": 5,
-    "test_files": 444,
-    "total_files": 2929,
-    "total_size_mb": 39.73,
+    "test_files": 445,
+    "total_files": 2933,
+    "total_size_mb": 39.88,
     "file_types": {
-      "md": 1179,
-      "json": 596,
-      "py": 513,
+      "md": 1181,
+      "json": 597,
+      "py": 514,
       "log": 302,
       "yaml": 201,
       "txt": 36,
@@ -852,9 +852,9 @@
       "png": 2,
       "yaml": 1,
       "py": 1,
+      "yml": 1,
       "lockb": 1,
-      "gif": 1,
-      "yml": 1
+      "gif": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1322,8 +1322,8 @@
       "job": 8,
       "json": 5,
       "yml": 2,
-      "yaml": 2,
       "pl": 2,
+      "yaml": 2,
       "txt": 1
     },
     "has_license": true,
@@ -1416,7 +1416,7 @@
     "skill_lines_min": 26,
     "skill_lines_max": 341,
     "skill_lines_median": 78,
-    "skill_words_total": 28856,
+    "skill_words_total": 28861,
     "skill_words_avg": 1154,
     "code_blocks_total": 41,
     "code_blocks_avg": 1.6,
@@ -1449,8 +1449,8 @@
       "sh": 4,
       "py": 2,
       "yml": 2,
-      "svg": 1,
       "png": 1,
+      "svg": 1,
       "mdc": 1
     },
     "has_license": true,
@@ -1519,7 +1519,7 @@
     "eval_files": 6,
     "test_files": 46,
     "total_files": 746,
-    "total_size_mb": 10.19,
+    "total_size_mb": 10.2,
     "file_types": {
       "json": 258,
       "md": 165,
@@ -1570,8 +1570,8 @@
       "yaml": 2,
       "svg": 2,
       "toml": 1,
-      "html": 1,
-      "css": 1
+      "css": 1,
+      "html": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1585,8 +1585,8 @@
     "skill_lines_min": 117,
     "skill_lines_max": 492,
     "skill_lines_median": 321,
-    "skill_words_total": 130819,
-    "skill_words_avg": 2468,
+    "skill_words_total": 130854,
+    "skill_words_avg": 2469,
     "code_blocks_total": 83,
     "code_blocks_avg": 1.6,
     "code_languages": [
@@ -1608,19 +1608,19 @@
     "reference_files": 261,
     "eval_files": 57,
     "test_files": 198,
-    "total_files": 954,
-    "total_size_mb": 7.87,
+    "total_files": 957,
+    "total_size_mb": 7.91,
     "file_types": {
-      "md": 531,
+      "md": 532,
       "cjs": 175,
-      "json": 107,
+      "json": 108,
       "js": 98,
       "yml": 12,
       "mjs": 10,
       "sh": 4,
       "py": 4,
-      "fixture": 4,
-      "txt": 4
+      "txt": 4,
+      "fixture": 4
     },
     "has_license": true,
     "has_readme": true,
@@ -1657,11 +1657,11 @@
       "json": 7,
       "yml": 6,
       "toml": 2,
-      "jsonc": 1,
       "yaml": 1,
-      "tape": 1,
+      "jsonc": 1,
       "sh": 1,
-      "gif": 1
+      "tape": 1,
+      "lock": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1700,13 +1700,13 @@
   "expo--skills": {
     "description": "A collection of AI agent skills for working with Expo projects and Expo Application Services",
     "skill_count": 25,
-    "skill_lines_total": 4912,
-    "skill_lines_avg": 196,
+    "skill_lines_total": 4919,
+    "skill_lines_avg": 197,
     "skill_lines_min": 47,
     "skill_lines_max": 474,
-    "skill_lines_median": 167,
-    "skill_words_total": 38285,
-    "skill_words_avg": 1531,
+    "skill_lines_median": 174,
+    "skill_words_total": 38691,
+    "skill_words_avg": 1548,
     "code_blocks_total": 162,
     "code_blocks_avg": 6.5,
     "code_languages": [
@@ -1736,7 +1736,7 @@
     "eval_files": 0,
     "test_files": 8,
     "total_files": 207,
-    "total_size_mb": 4.41,
+    "total_size_mb": 4.42,
     "file_types": {
       "md": 117,
       "yaml": 26,
@@ -1746,8 +1746,8 @@
       "py": 5,
       "png": 4,
       "swift": 4,
-      "js": 2,
-      "mjs": 2
+      "mjs": 2,
+      "js": 2
     },
     "has_license": true,
     "has_readme": true,
@@ -1777,7 +1777,7 @@
     "eval_files": 0,
     "test_files": 60,
     "total_files": 181,
-    "total_size_mb": 1.61,
+    "total_size_mb": 1.66,
     "file_types": {
       "ts": 139,
       "md": 21,
@@ -1836,8 +1836,8 @@
       "sh": 2,
       "go": 2,
       "py": 1,
-      "yaml": 1,
-      "yml": 1
+      "yml": 1,
+      "yaml": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1877,8 +1877,8 @@
       "toml": 5,
       "txt": 3,
       "yml": 3,
-      "ps1": 1,
       "example": 1,
+      "ps1": 1,
       "lock": 1,
       "gif": 1
     },
@@ -1921,7 +1921,7 @@
       "pdf": 3,
       "js": 2,
       "example": 1,
-      "lock": 1
+      "gif": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -1962,8 +1962,8 @@
       "md": 28,
       "json": 12,
       "svg": 9,
-      "yaml": 4,
       "sh": 4,
+      "yaml": 4,
       "py": 3,
       "txt": 1,
       "yml": 1
@@ -2037,8 +2037,8 @@
     "file_types": {
       "md": 6,
       "js": 5,
-      "json": 4,
       "yml": 4,
+      "json": 4,
       "html": 2
     },
     "has_license": true,
@@ -2112,9 +2112,9 @@
       "html": 12,
       "json": 6,
       "sh": 3,
-      "toml": 1,
+      "gif": 1,
       "example": 1,
-      "gif": 1
+      "toml": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -2157,13 +2157,13 @@
   "neondatabase--agent-skills": {
     "description": "Agent Skills for Neon Severless Postgres",
     "skill_count": 34,
-    "skill_lines_total": 8344,
-    "skill_lines_avg": 245,
+    "skill_lines_total": 8228,
+    "skill_lines_avg": 242,
     "skill_lines_min": 13,
     "skill_lines_max": 377,
-    "skill_lines_median": 248,
-    "skill_words_total": 83937,
-    "skill_words_avg": 2469,
+    "skill_lines_median": 230,
+    "skill_words_total": 80729,
+    "skill_words_avg": 2374,
     "code_blocks_total": 230,
     "code_blocks_avg": 6.8,
     "code_languages": [
@@ -2180,22 +2180,22 @@
       "metadata",
       "name"
     ],
-    "reference_files": 165,
+    "reference_files": 169,
     "eval_files": 1,
     "test_files": 4,
-    "total_files": 420,
-    "total_size_mb": 2.97,
+    "total_files": 424,
+    "total_size_mb": 2.96,
     "file_types": {
-      "md": 210,
+      "md": 214,
       "diff": 141,
       "json": 20,
       "ts": 15,
       "mjs": 13,
-      "svg": 4,
       "yml": 4,
+      "svg": 4,
       "lock": 2,
-      "png": 1,
-      "csv": 1
+      "csv": 1,
+      "toml": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -2297,8 +2297,8 @@
       "py": 6,
       "mjs": 5,
       "yaml": 2,
-      "png": 2,
-      "yml": 2
+      "yml": 2,
+      "png": 2
     },
     "has_license": true,
     "has_readme": true,
@@ -2381,8 +2381,8 @@
     "file_types": {
       "md": 19,
       "json": 3,
-      "zip": 1,
       "py": 1,
+      "zip": 1,
       "yml": 1
     },
     "has_license": true,
@@ -2509,10 +2509,10 @@
       "yml": 3,
       "json": 3,
       "sh": 3,
-      "toml": 1,
       "lock": 1,
-      "csv": 1,
-      "txt": 1
+      "toml": 1,
+      "txt": 1,
+      "csv": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -2719,8 +2719,8 @@
     "file_types": {
       "md": 37,
       "yaml": 13,
-      "png": 13,
       "svg": 13,
+      "png": 13,
       "json": 11,
       "ts": 5,
       "yml": 1
@@ -2732,12 +2732,12 @@
   "stripe--ai": {
     "description": "One-stop shop for building AI-powered products and businesses with Stripe.",
     "skill_count": 78,
-    "skill_lines_total": 11399,
+    "skill_lines_total": 11406,
     "skill_lines_avg": 146,
     "skill_lines_min": 48,
     "skill_lines_max": 418,
-    "skill_lines_median": 80,
-    "skill_words_total": 116739,
+    "skill_lines_median": 81,
+    "skill_words_total": 116774,
     "skill_words_avg": 1497,
     "code_blocks_total": 232,
     "code_blocks_avg": 3.0,
@@ -3026,8 +3026,8 @@
       "json": 58,
       "ts": 8,
       "zip": 5,
-      "txt": 2,
       "yml": 2,
+      "txt": 2,
       "yaml": 1
     },
     "has_license": false,
@@ -3227,8 +3227,8 @@
       "py": 6,
       "sh": 3,
       "json": 2,
-      "runtime-template": 1,
-      "yml": 1
+      "yml": 1,
+      "runtime-template": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -3328,19 +3328,19 @@
     "reference_files": 22,
     "eval_files": 0,
     "test_files": 423,
-    "total_files": 2332,
-    "total_size_mb": 41.83,
+    "total_files": 2365,
+    "total_size_mb": 42.47,
     "file_types": {
       "py": 605,
-      "ts": 523,
-      "md": 321,
-      "json": 228,
-      "sh": 129,
+      "ts": 531,
+      "md": 322,
+      "json": 229,
+      "sh": 130,
       "txt": 116,
       "go": 78,
       "yaml": 43,
       "rs": 41,
-      "js": 32
+      "js": 39
     },
     "has_license": true,
     "has_readme": true,
@@ -3375,7 +3375,7 @@
     "reference_files": 78,
     "eval_files": 0,
     "test_files": 237,
-    "total_files": 3194,
+    "total_files": 3193,
     "total_size_mb": 38.42,
     "file_types": {
       "html": 1995,
@@ -3384,7 +3384,7 @@
       "yaml": 83,
       "tsx": 75,
       "png": 34,
-      "json": 30,
+      "json": 29,
       "svg": 23,
       "txt": 20,
       "ts": 14
@@ -3520,10 +3520,10 @@
       "json": 2,
       "sh": 2,
       "csv": 2,
-      "txt": 1,
-      "toml": 1,
-      "example": 1,
-      "yml": 1
+      "yml": 1,
+      "pdf": 1,
+      "png": 1,
+      "example": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -3652,7 +3652,7 @@
       "yml": 7,
       "mjs": 6,
       "drawio": 2,
-      "yaml": 1
+      "example": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -3792,8 +3792,8 @@
     "total_size_mb": 0.26,
     "file_types": {
       "md": 1,
-      "jpeg": 1,
-      "svg": 1
+      "svg": 1,
+      "jpeg": 1
     },
     "has_license": false,
     "has_readme": true,
@@ -3960,10 +3960,10 @@
     "reference_files": 8541,
     "eval_files": 7,
     "test_files": 1212,
-    "total_files": 26297,
-    "total_size_mb": 175.44,
+    "total_files": 26298,
+    "total_size_mb": 175.46,
     "file_types": {
-      "md": 19959,
+      "md": 19960,
       "json": 2369,
       "py": 1419,
       "sh": 361,
@@ -4049,12 +4049,12 @@
   "daymade--claude-code-skills": {
     "description": "Professional Claude Code skills marketplace featuring production-ready skills for enhanced development workflows.",
     "skill_count": 194,
-    "skill_lines_total": 50067,
+    "skill_lines_total": 50074,
     "skill_lines_avg": 258,
     "skill_lines_min": 13,
     "skill_lines_max": 1573,
     "skill_lines_median": 189,
-    "skill_words_total": 409353,
+    "skill_words_total": 409405,
     "skill_words_avg": 2110,
     "code_blocks_total": 1092,
     "code_blocks_avg": 5.6,
@@ -4160,9 +4160,9 @@
       "js": 3,
       "yml": 2,
       "cmd": 1,
-      "dot": 1,
+      "py": 1,
       "ts": 1,
-      "py": 1
+      "dot": 1
     },
     "has_license": true,
     "has_readme": true,
@@ -4171,14 +4171,14 @@
   "affaan-m--everything-claude-code": {
     "description": "The agent harness performance optimization system. Skills, instincts, memory, security, and research-first development for Claude Code, Codex, Opencode, Cursor and beyond.",
     "skill_count": 1486,
-    "skill_lines_total": 353743,
+    "skill_lines_total": 354211,
     "skill_lines_avg": 238,
     "skill_lines_min": 12,
     "skill_lines_max": 960,
-    "skill_lines_median": 166,
-    "skill_words_total": 1340949,
-    "skill_words_avg": 902,
-    "code_blocks_total": 11247,
+    "skill_lines_median": 167,
+    "skill_words_total": 1348024,
+    "skill_words_avg": 907,
+    "code_blocks_total": 11223,
     "code_blocks_avg": 7.6,
     "code_languages": [
       "bash",
@@ -4264,14 +4264,14 @@
     ],
     "reference_files": 145,
     "eval_files": 0,
-    "test_files": 906,
-    "total_files": 5001,
-    "total_size_mb": 63.2,
+    "test_files": 927,
+    "total_files": 5026,
+    "total_size_mb": 63.7,
     "file_types": {
-      "md": 2958,
-      "js": 1174,
-      "json": 281,
-      "py": 191,
+      "md": 2959,
+      "js": 1193,
+      "json": 282,
+      "py": 195,
       "yaml": 60,
       "cjs": 38,
       "txt": 35,
@@ -4387,13 +4387,13 @@
     "eval_files": 0,
     "test_files": 0,
     "total_files": 466,
-    "total_size_mb": 78.72,
+    "total_size_mb": 78.74,
     "file_types": {
       "png": 132,
       "md": 124,
       "svg": 58,
-      "wav": 45,
       "mp3": 45,
+      "wav": 45,
       "webp": 14,
       "jpg": 13,
       "json": 8,
@@ -4613,8 +4613,8 @@
       "json": 14,
       "py": 13,
       "yml": 7,
-      "ts": 3,
       "mjs": 3,
+      "ts": 3,
       "jsonl": 2,
       "png": 1,
       "ps1": 1,
@@ -4697,8 +4697,8 @@
       "md": 84,
       "py": 3,
       "yml": 3,
-      "json": 1,
       "sh": 1,
+      "json": 1,
       "png": 1
     },
     "has_license": true,

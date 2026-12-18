@@ -736,15 +736,15 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     const { d } = seedRecord("o8", [{ id: "e10-o8", url: "https://github.com/acme/o8/pull/2", verdict: "VERIFIED", head: D }]);
     const runDir = join(T, "o8-run"); mkdirSync(runDir, { recursive: true });
     const env = { ...process.env, LOKI_JUDGE: "on", LOKI_ROLE_ADVISOR: "claude-opus-5-5" };
-    const prompts: string[] = [];
+    const prompts: string[] = [], freshDir = (n: string): string => { const p = join(T, n); mkdirSync(p, { recursive: true }); return p; };
     const answer = (text: string | null) => oc.__setJudgeCallForTests(async (_s: string, p: string) => { prompts.push(p); return { text, usd: 0.001, outcome: text ? "ok" : "failed" }; });
     answer('People edited the tests Loki wrote; keep test names stable.\n{"relevant": true, "advice": "People edited the tests Loki wrote; keep test names stable."}');
     const fx = fakeGh({ pr: { head: H }, compare: { st: "ahead", a: 2, m: 0, f: 1, ad: 5, de: 5, n: ["test/x.test.ts"] }, commits: [], checks: ["success"] });
     const block = await rc.outcomesBrief({ runDir, repoDir: d, runId: "e10-new" }, "Fix the parser", { env, gh: fx.gh });
-    answer('{"relevant": false, "advice": "nothing"}');
-    const irrelevant = await rc.outcomesBrief({ runDir, repoDir: d, runId: "e10-new" }, "Fix the parser", { env, gh: fakeGh({}).gh });
+    answer('{"relevant": false, "advice": "nothing"}'); // each judge answer gets its own run folder: the same question on an unchanged tree in one run reuses its answer (#827, opus_consult.ts judge)
+    const irrelevant = await rc.outcomesBrief({ runDir: freshDir("o8-run-irrelevant"), repoDir: d, runId: "e10-new" }, "Fix the parser", { env, gh: fakeGh({}).gh });
     answer(null);
-    const failed = await rc.outcomesBrief({ runDir, repoDir: d, runId: "e10-new" }, "Fix the parser", { env, gh: fakeGh({}).gh });
+    const failed = await rc.outcomesBrief({ runDir: freshDir("o8-run-failed"), repoDir: d, runId: "e10-new" }, "Fix the parser", { env, gh: fakeGh({}).gh });
     const rec = JSON.parse(readFileSync(join(runDir, "outcomes-brief.json"), "utf8")) as { rows: string[] };
     const offGh = fakeGh({}), offDir = join(T, "o8-off"); mkdirSync(offDir, { recursive: true });
     const off = await rc.outcomesBrief({ runDir: offDir, repoDir: d, runId: "e10-new" }, "Fix the parser", { env: { ...env, LOKI_OUTCOMES: "off", LOKI_COMPARE_ID: "pair-1" }, gh: offGh.gh });
@@ -752,6 +752,29 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     eq(JSON.parse(readFileSync(join(offDir, "outcomes-brief.json"), "utf8")), { off: true, bytes: 0, comparison_id: "pair-1" }, "an off run records that it was off, with its pair id");
     eq([block?.split("\n")[0], block?.includes("keep test names stable"), block?.includes("- #2 (run e10-o8, label VERIFIED): merged; edits after delivery: 2 commits after delivery, 1 file, +5 -5 (test/x.test.ts)"), prompts[0]?.includes("Fix the parser"), irrelevant, failed, off, offGh.calls.length, rec.rows],
       ["What happened to earlier Loki changes in this repository (read from their pull requests; advice from a model, it changes no label):", true, true, true, null, null, null, 0, ["e10-o8"]], `block: ${block}`);
+  });
+  await leg("ES1 earned merge counts a VERIFIED receipt only when its run's pull request is recorded as merged in outcomes.jsonl: open, closed, unread and no-pull-request runs are left out, and the refusal says how many", async () => {
+    const tr = await import(join(ROOT, "loki-ts/src/commands/trust.ts"));
+    const d = mkRepo("es1", true, "https://github.com/acme/es1.git"), r = rr.repoRecord(d, { env: { ...process.env, LOKI_RECORD_LOOKUP: "0" } });
+    const runs: { id: string; verdict: string; state: string | null }[] = [
+      { id: "e10-es-a", verdict: "VERIFIED", state: "merged" }, { id: "e10-es-b", verdict: "VERIFIED", state: "merged" }, { id: "e10-es-c", verdict: "VERIFIED", state: "open" },
+      { id: "e10-es-d", verdict: "VERIFIED", state: "closed" }, { id: "e10-es-e", verdict: "VERIFIED", state: null }, { id: "e10-es-f", verdict: "PARTIAL", state: "merged" }];
+    const base = { v: 1, verdict: null, delivered_head: null, final_head: "b".repeat(40), edit: { kind: "unknown", commits: null, base_merges: null, files: null, added: null, deleted: null, names: [] }, reverted: false, checks: null };
+    for (const x of runs) {
+      const b = g(d, "rev-parse", "HEAD");
+      writeFileSync(join(d, "a.txt"), `${x.id}\n`); g(d, "commit", "-qam", x.id);
+      mkdirSync(join(d, ".loki", "runs", x.id), { recursive: true });
+      writeFileSync(join(d, ".loki", "runs", x.id, "receipt.json"), JSON.stringify({ verdict: x.verdict, base_sha: b, head_sha: g(d, "rev-parse", "HEAD") }));
+      if (x.state) rr.appendOutcome(r.dir, { ...base, run_id: x.id, pr_url: `https://github.com/acme/es1/pull/${runs.indexOf(x) + 1}`, read_at: "2026-12-02T00:00:00Z", state: x.state, merged_at: x.state === "merged" ? "2026-12-01T00:00:00Z" : null });
+    }
+    const env = { ...process.env, LOKI_RECORD_LOOKUP: "0" }, seal = tr.computePathSeals(join(d, ".loki"), d, env).find((x: { path: string }) => x.path === "a.txt");
+    eq([seal?.verified, seal?.unmerged, seal?.other], [2, 3, 1], "a.txt counts");
+    const pol = (n: number) => ({ minVerified: n, protectedGlobs: [] as string[] });
+    const refused = tr.earnedMergeDecision("a.txt", seal, pol(5));
+    eq([refused.eligible, refused.code, refused.reason], [false, "below-threshold", "a.txt has 2 VERIFIED receipts whose pull request merged, need 5; 3 more VERIFIED receipts do not count because the pull request is not known to have merged (run 'loki runs --outcomes' to read them)"], "refusal");
+    eq(tr.earnedMergeDecision("a.txt", seal, pol(2)).eligible, true, "two merged VERIFIED receipts meet a floor of 2");
+    const none = tr.computePathSeals(join(d, ".loki"), d, { ...env, HOME: join(T, "es1-empty-home") }).find((x: { path: string }) => x.path === "a.txt");
+    eq([none?.verified, none?.unmerged], [0, 5], "no outcomes recorded: nothing counts, every VERIFIED receipt is left out");
   });
 }
 

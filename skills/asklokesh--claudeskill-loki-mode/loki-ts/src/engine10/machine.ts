@@ -1,4 +1,5 @@
 // Loki 10 state machine (ENGINE.md section 4): stage table, Plan || Wall, optional() loader, stage limits, global cap, stop reasons (stalled, fatal). Siblings arrive only through RunContext; stages come from ./stages/<name>.ts.
+import { understoodAssumptions } from "../util/intent_card.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"; import { tmpdir } from "node:os"; import { baseDepsLinker } from "../util/base_guard.ts";
 import { dirname, isAbsolute, join, relative } from "node:path";
@@ -10,7 +11,7 @@ import { assumptionOf, consultAvailable, neverStopActive, readConsults, type Nev
 import { rerunOnQuota, sessionKind, usageLimitOf, usageResetAtMs, type UsageWait } from "../runner/retry_class.ts"; import { INTERRUPTED_BRIEF, interruptedSession } from "../runner/session_resume.ts";
 import { REGISTRY } from "./registry.ts"; import { environmentShaped } from "./failures.ts";
 import { readRunControl, runControlBoundary } from "../util/run_control.ts"; import { timeBudgetNote, timeNoteOn } from "../util/run_cap.ts"; import { FINISH_LINE, issueRunBrief } from "../e10ext/context.ts"; import { discardedData, withSteer } from "../util/steer.ts"; import { attemptDeps, restoreReadOnly, savedImplementBrief, type ReadOnlyFile } from "./stages/implement.ts"; import { AttemptsRestoreError, attemptsEarly, attemptsK, isClean, MIN_ATTEMPT_WINDOW_S, runExtraAttempts, signalNotProven, type AttemptSignal } from "../features/attempts.ts"; import { stallClimb } from "../runner/router/unit_model.ts"; import { removeHoldout } from "../util/holdout.ts"; import { distrustGreenBase, observeWall } from "./stages/wall.ts";
-import { replanDue, REPLAN_REASON, type ReplanState } from "./types.ts"; import { armTimer, backstopS, defaultBudgetsOn, DEEP_IMPLEMENT_LIMIT_S, DEFAULT_CAP_S, hangSilenceS, MAX_FIX_ROUNDS, noProgressRounds, STAGE_BUDGETS, VERIFY_STOPPED_NOTE, type EventType, type Obj, type RunContext, type Stage, type StageName, type StageResult } from "./types.ts";
+import { replanDue, REPLAN_REASON, type ReplanState } from "./types.ts"; import { backstopS, clockHold, defaultBudgetsOn, DEEP_IMPLEMENT_LIMIT_S, DEFAULT_CAP_S, hangSilenceS, MAX_FIX_ROUNDS, noProgressRounds, STAGE_BUDGETS, VERIFY_STOPPED_NOTE, type EventType, type Obj, type RunContext, type Stage, type StageName, type StageResult } from "./types.ts";
 import { changedFiles, newFailingIds, stallSame, stallSignature, SUITE_FIX_SKIP_NOTE, suiteSkipHolds } from "../util/check_result.ts"; import { noopFixHolds, repeatedNoopFix } from "../util/anti_loop.ts"; import { deliverOverWallConflict, wallOnlyAfterFix, wallSignature } from "../util/conflict_resume.ts";
 import { PROVE_MIN_S, proveApplies, proveBudgetS, proveReserveOfS, proveNotRun, proveScope, recheckProve, type ProveRecord } from "./stages/prove.ts"; import { capCeilingS } from "../util/run_cap.ts"; import { parseCapUsd } from "../e10ext/budget_cap.ts";
 
@@ -151,12 +152,17 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
   const partials: Partial<Record<StageName, Obj>> = {}; // latest evidence a running stage published (verify), kept if the stage is stopped
   let capHit = false, fatal: string | null = null; if (opts.restored) Object.assign(outputs, opts.restored);
   let limited: UsageLimitHit | null = null; const limitCtl = new AbortController(); // USAGE-LIMIT: the first limit hit; aborting limitCtl cuts every running stage
-  const startMs = opts.startedAtMs ?? ctx.clock.now();
+  let startMs = opts.startedAtMs ?? ctx.clock.now(); // moved forward by the time a person took to answer (holdClock)
   if (ctx.startedAtMs === undefined) ctx.startedAtMs = startMs;
   const timeline: NonNullable<typeof ctx.timeline> = ctx.timeline ??= [], intentRevs = ctx.intentRevisions ??= [];
   let capAtMs = startMs + softCapS(ctx.capS) * 1000; // 14/15 of capS for the default/deep caps; see softCapS above
   const capCtl = new AbortController();
-  let capTimer = armTimer(() => capCtl.abort(), Math.max(0, capAtMs - ctx.clock.now())); // NO-DEFAULT-BUDGET: no cap (Infinity) arms nothing
+  // RELEASE A ASK ONCE: time spent waiting for a person's answer counts against no time cap and no stage limit. The cap timer and every running stage's
+  // limit timer stop while holdClock runs; afterwards each goes on with what it had left, and the run start and the cap move forward by the wait. ctx.startedAtMs
+  // keeps the real start (the receipt reads it); ctx.heldMs (on sctx too: stages get that copy) carries the wait, so a limit measured from the start subtracts it (xreview.ts roomS).
+  const held = clockHold((heldMs) => { startMs += heldMs; capAtMs += heldMs; ctx.heldMs = sctx.heldMs = (ctx.heldMs ?? 0) + heldMs; ctx.emit("person.waited", null, { wait_s: Math.round(heldMs / 1000) }); }), stageTimer = held.timer;
+  const holdClock = held.hold;
+  let capTimer = stageTimer(() => capCtl.abort(), Math.max(0, capAtMs - ctx.clock.now())); // NO-DEFAULT-BUDGET: no cap (Infinity) arms nothing
   // NO-DEFAULT-BUDGET: Loki sets no stage limit, round count or turn cap of its own (only LOKI_E10_DEFAULT_BUDGETS=1 restores them); a user time limit
   // bounds the run through capS alone (the soft cap, and implement and verify sized from the time left); loops end on no progress (noProgressRounds).
   const unbounded = !defaultBudgetsOn(); // a --deep run too (its 2700 s cap, 1800 s implement and stage limits are budgets)
@@ -199,13 +205,13 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     if (lim && !limited) { limited = { stage: o.stage, ...lim }; limitCtl.abort(); } // USAGE-LIMIT: not a failure of the stage; the run stops here
     return r;
   } };
-  const sctx: MachineRunContext = { ...ctx, sessions, implementLeftS: () => implementStartMs === null ? Infinity : implementBudgetS - (ctx.clock.now() - implementStartMs) / 1000, outputs: () => ({ ...outputs }), capHit: () => capHit, sessionIds: () => [...startedIds], partial: (n, d) => { partials[n] = d; } };
+  const sctx: MachineRunContext = { ...ctx, sessions, holdClock, implementLeftS: () => implementStartMs === null ? Infinity : implementBudgetS - (ctx.clock.now() - implementStartMs) / 1000, outputs: () => ({ ...outputs }), capHit: () => capHit, sessionIds: () => [...startedIds], partial: (n, d) => { partials[n] = d; } };
   const elapsedS = (): number => (ctx.clock.now() - startMs) / 1000;
   /** FC-21b: the one post-plan resize. Never below the current cap or the elapsed time; recomputes capAtMs and re-arms the soft-cap timer. */
   const applyResize = (proposedS: number): void => {
     if (!(proposedS > ctx.capS) || proposedS <= elapsedS() || capCtl.signal.aborted) return;
     ctx.capS = sctx.capS = proposedS; capAtMs = startMs + softCapS(proposedS) * 1000; capTimer.clear();
-    capTimer = armTimer(() => capCtl.abort(), Math.max(0, capAtMs - ctx.clock.now()));
+    capTimer = stageTimer(() => capCtl.abort(), Math.max(0, capAtMs - ctx.clock.now()));
     ctx.emit("cap.sized", null, { cap_s: proposedS });
   };
   // The timer alone can miss a cap that has just passed (it fires a tick later), so check the clock too.
@@ -244,7 +250,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     const ctl = new AbortController();
     let why: "limit" | "cap" | "usage" | null = null;
     const kill = (w: "limit" | "cap" | "usage"): void => { if (!why) { why = w; ctl.abort(); } };
-    const limitTimer = armTimer(() => kill("limit"), limitS * 1000);
+    const limitTimer = stageTimer(() => kill("limit"), limitS * 1000);
     const onCap = (): void => kill("cap"), onUsage = (): void => kill("usage");
     limitCtl.signal.addEventListener("abort", onUsage);
     if (underCap) {
@@ -288,12 +294,13 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     const res = r as StageResult;
     if (res.status === "completed") {
       const durationS = dur();
-      res.data.duration_s = durationS; outputs[name] = res.data; // RECEIPT-TRUTH: seal sums time.stages from outputs, so every stage records its own duration_s here; same object (not a copy) because intake mutates its own data after the stage ends (D61-04)
+      res.data.duration_s = durationS; outputs[name] = res.data; if (name === "plan" && outputs.intake) { const a = understoodAssumptions(outputs.intake, res.data); if (a) outputs.intake.assumptions = a; } // RELEASE A: the understand call's decisions and assumptions join intake's (in place: the record is shared) // RECEIPT-TRUTH: seal sums time.stages from outputs, so every stage records its own duration_s here; same object (not a copy) because intake mutates its own data after the stage ends (D61-04)
       const diff_stat = snapBefore ? treeDiffStat(ctx.repoDir, snapBefore, treeSnapshot(ctx.repoDir)) : null; // absent = unmeasured or no change, never a fabricated zero
       if (regenDropOn()) noteRegenerated(ctx.runDir, name, ((diff_stat?.paths as { path: string }[] | undefined) ?? []).map((p) => p.path)); // RD: a check's writes join the set, a model stage's writes leave it
       ctx.emit("stage.completed", name, { ...res.data, duration_s: durationS, ...(diff_stat ? { diff_stat } : {}) });
     } else if (res.status === "skipped") {
       if (Array.isArray(res.data.not_proven)) outputs[name] = res.data; // TEN-COST-09: a skip that disclosed what it left unproven reaches seal
+      if (name === "plan" && outputs.intake) { const a = understoodAssumptions(outputs.intake, res.data); if (a) outputs.intake.assumptions = a; } // RELEASE A: the understand lines of a skipped plan stage still join intake's assumptions
       ctx.emit("stage.skipped", name, { ...res.data, reason: res.reason ?? "skipped by stage" });
     } else {
       ctx.emit("stage.failed", name, { ...res.data, duration_s: dur(), reason: res.reason ?? "failed" });
@@ -367,7 +374,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     if (!st?.split) return false;
     const ctl = new AbortController(); let why: "limit" | "cap" | null = null;
     const kill = (w: "limit" | "cap"): void => { if (!why) { why = w; ctl.abort(); } };
-    const timer = armTimer(() => kill("limit"), (unbounded ? Infinity : st.limitS) * 1000), onCap = (): void => kill("cap");
+    const timer = stageTimer(() => kill("limit"), (unbounded ? Infinity : st.limitS) * 1000), onCap = (): void => kill("cap");
     if (capCtl.signal.aborted) onCap(); else capCtl.signal.addEventListener("abort", onCap);
     const aborted = new Promise<null>((res) => ctl.signal.addEventListener("abort", () => res(null)));
     ctx.emit("stage.started", "wall", { target_s: st.targetS, limit_s: st.limitS, start_ms: ctx.clock.now() });
@@ -470,7 +477,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
       const c = untouched ? null : await runStage("commit", false), committed = c?.status === "completed" && outputs.commit?.committed === true; // whatever the session left is committed
       const commitFail = c?.status === "failed" ? `closure round ${round}: its commit failed (${String((c.data as Obj | undefined)?.commit_error ?? c.reason ?? "git commit failed")}); its change is not in this commit` : null;
       outputs.commit = committed ? { ...outputs.commit, scope_notes: [...new Set([...((saved.commit?.scope_notes as string[] | undefined) ?? []), ...((outputs.commit?.scope_notes as string[] | undefined) ?? [])])] } : saved.commit;
-      const next = measured && !commitFail ? await evaluateSeal(sctx, capCtl.signal) : null, read = next !== null && !("failed" in next) ? next : null;
+      const next = measured && !commitFail ? await evaluateSeal(sctx, capCtl.signal, ev.review) : null, /* CLOSURE-FOLLOW (#842): the review reads only what this round changed since the kept reading */ read = next !== null && !("failed" in next) ? next : null;
       const afterOpen = read ? (legacy ? closurePlan(read.reasons).items.length : fir.openItemsOf(read.reasons).length) : before.open, verdictAfter = read ? read.verdict : next === null ? "not measured" : "FAILED";
       const moved = read !== null && (closureMoved(before.open, afterOpen, verdictAfter) || (!legacy && before.verdict === "FAILED" && (verdictAfter === "PARTIAL" || (verdictAfter === "FAILED" && afterOpen < before.open))));
       let cleanUndo = false; // the round was taken back to the kept reading exactly (no revert commit on top, nothing left in the tree)
@@ -561,8 +568,8 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
       }
       if (opts.resize && !resized && (todo.includes("plan") || todo.includes("wall"))) { resized = true; try { const sized = opts.resize(), add = Number(process.env["LOKI_E10_CAP_FIXED_S"]) > 0 ? 0 : proveReserveS(); applyResize(add > 0 ? Math.max(sized, Math.min(sized + add, capCeilingS(!(Number(parseCapUsd(process.env["LOKI_E10_MAX_COST_USD"])) > 0)))) : sized); } catch { /* an unreadable plan scope keeps the current cap */ } } // Q1 PROVE: a sized cap grows by the stage budget, never past the cap ceiling; an explicit cap does not grow
       if (fatal) { stopped = fatal; jumped = true; continue; }
-      if (outputs.plan?.out_of_repo === true && !jumped) { // FC-OUT-OF-REPO: seal reads implement.exit, so BLOCKED reuses the spec-conflict path
-        outputs.implement = { exit: "spec_conflict", spec_conflict_reason: outputs.plan.spec_conflict_reason ?? "out-of-repo", changed_files: [] };
+      if ((outputs.plan?.out_of_repo === true || outputs.plan?.question_blocked === true) && !jumped) { // FC-OUT-OF-REPO and RELEASE A ASK ONCE: seal reads implement.exit, so BLOCKED (not in this repository, or a question no default settles) reuses the spec-conflict path and `loki answer` resumes it
+        outputs.implement = { exit: "spec_conflict", spec_conflict_reason: outputs.plan.spec_conflict_reason ?? (outputs.plan.out_of_repo === true ? "out-of-repo" : "a question before the build"), changed_files: [] };
         jumped = true; continue;
       }
       if (outputs.plan?.intent_declined === true) return { outputs, capHit, stopped: "intent declined" }; // T3: user answered n at the intent card
