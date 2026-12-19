@@ -11882,8 +11882,8 @@
       "description": "\"12-agent academic writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation formats",
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
-      "lines": 721,
-      "words": 10206,
+      "lines": 723,
+      "words": 10410,
       "code_blocks": 4,
       "languages": []
     },
@@ -11892,8 +11892,8 @@
       "description": "\"Protocol-driven study screening for systematic, scoping and rapid reviews. Turns a proposal or PROSPERO protocol into confirmed eligibility rules, then screens titles/abstracts and full texts with tw",
       "path": "Imbad0202--academic-research-skills/sr-screener/SKILL.md",
       "remote_path": "sr-screener/SKILL.md",
-      "lines": 518,
-      "words": 5013,
+      "lines": 520,
+      "words": 5037,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -12424,7 +12424,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
       "lines": 587,
-      "words": 7555,
+      "words": 7706,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -22590,7 +22590,7 @@
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
       "lines": 1405,
-      "words": 31941,
+      "words": 32029,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22618,7 +22618,7 @@
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
       "lines": 1402,
-      "words": 31632,
+      "words": 31720,
       "code_blocks": 0,
       "languages": [],
       "version": "3.42.0",
@@ -23744,8 +23744,8 @@
       "description": "|",
       "path": "firecrawl--cli/skills/firecrawl/SKILL.md",
       "remote_path": "skills/firecrawl/SKILL.md",
-      "lines": 163,
-      "words": 1559,
+      "lines": 180,
+      "words": 1791,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -25410,12 +25410,12 @@
   "netlify--context-and-tools": [
     {
       "name": "netlify-ai-gateway",
-      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, TypeSafe (Jev), or OpenRouter-hosted models (xAI/DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions without m",
+      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, xAI Grok, TypeSafe (Jev), or OpenRouter-hosted models (DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions wit",
       "path": "netlify--context-and-tools/codex/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "codex/skills/netlify-ai-gateway/SKILL.md",
-      "lines": 272,
-      "words": 1888,
-      "code_blocks": 9,
+      "lines": 334,
+      "words": 2135,
+      "code_blocks": 10,
       "languages": [
         "js",
         "jsx",
@@ -25529,7 +25529,7 @@
       "path": "netlify--context-and-tools/codex/skills/netlify-deploy/SKILL.md",
       "remote_path": "codex/skills/netlify-deploy/SKILL.md",
       "lines": 209,
-      "words": 2340,
+      "words": 2364,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25637,12 +25637,12 @@
     },
     {
       "name": "netlify-ai-gateway",
-      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, TypeSafe (Jev), or OpenRouter-hosted models (xAI/DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions without m",
+      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, xAI Grok, TypeSafe (Jev), or OpenRouter-hosted models (DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions wit",
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-ai-gateway/SKILL.md",
-      "lines": 272,
-      "words": 1888,
-      "code_blocks": 9,
+      "lines": 334,
+      "words": 2135,
+      "code_blocks": 10,
       "languages": [
         "js",
         "jsx",
@@ -25756,7 +25756,7 @@
       "path": "netlify--context-and-tools/agent-plugin/skills/netlify-deploy/SKILL.md",
       "remote_path": "agent-plugin/skills/netlify-deploy/SKILL.md",
       "lines": 209,
-      "words": 2340,
+      "words": 2364,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25864,12 +25864,12 @@
     },
     {
       "name": "netlify-ai-gateway",
-      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, TypeSafe (Jev), or OpenRouter-hosted models (xAI/DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions without m",
+      "description": "Use Netlify AI Gateway to call OpenAI, Anthropic Claude, Google Gemini, Meta, xAI Grok, TypeSafe (Jev), or OpenRouter-hosted models (DeepSeek/Mistral/Qwen) from Netlify Functions or Edge Functions wit",
       "path": "netlify--context-and-tools/skills/netlify-ai-gateway/SKILL.md",
       "remote_path": "skills/netlify-ai-gateway/SKILL.md",
-      "lines": 272,
-      "words": 1888,
-      "code_blocks": 9,
+      "lines": 334,
+      "words": 2135,
+      "code_blocks": 10,
       "languages": [
         "js",
         "jsx",
@@ -25983,7 +25983,7 @@
       "path": "netlify--context-and-tools/skills/netlify-deploy/SKILL.md",
       "remote_path": "skills/netlify-deploy/SKILL.md",
       "lines": 209,
-      "words": 2340,
+      "words": 2364,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -148594,8 +148594,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1066,
-      "words": 12431,
+      "lines": 1077,
+      "words": 12592,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -149874,8 +149874,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 121,
-      "words": 1381,
+      "lines": 134,
+      "words": 1494,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150157,8 +150157,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 361,
-      "words": 6343,
+      "lines": 362,
+      "words": 6398,
       "code_blocks": 0,
       "languages": []
     },
@@ -150330,8 +150330,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1500,
-      "words": 16170,
+      "lines": 1505,
+      "words": 16213,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -150343,8 +150343,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-md-progressive-disclosurer/SKILL.md",
       "remote_path": "daymade-claude-code/claude-md-progressive-disclosurer/SKILL.md",
-      "lines": 564,
-      "words": 1908,
+      "lines": 566,
+      "words": 1919,
       "code_blocks": 6,
       "languages": [
         "bash",
@@ -151091,8 +151091,8 @@
       "description": "Evaluates agent output against 5-axis quality rubric (accuracy, completeness, clarity, actionability, conciseness). Use after any non-trivial task when the user wants a quality assessment, or when the",
       "path": "affaan-m--everything-claude-code/agents/agent-evaluator.md",
       "remote_path": "agents/agent-evaluator.md",
-      "lines": 216,
-      "words": 1252,
+      "lines": 218,
+      "words": 1334,
       "code_blocks": 3,
       "languages": []
     },
@@ -151149,7 +151149,7 @@
       "path": "affaan-m--everything-claude-code/agents/vue-reviewer.md",
       "remote_path": "agents/vue-reviewer.md",
       "lines": 207,
-      "words": 2076,
+      "words": 2123,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -151161,7 +151161,7 @@
       "path": "affaan-m--everything-claude-code/agents/gdscript-reviewer.md",
       "remote_path": "agents/gdscript-reviewer.md",
       "lines": 120,
-      "words": 1192,
+      "words": 1214,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -151285,7 +151285,7 @@
       "path": "affaan-m--everything-claude-code/agents/php-reviewer.md",
       "remote_path": "agents/php-reviewer.md",
       "lines": 110,
-      "words": 784,
+      "words": 821,
       "code_blocks": 2,
       "languages": [
         "bash",
@@ -151444,7 +151444,7 @@
       "path": "affaan-m--everything-claude-code/agents/react-reviewer.md",
       "remote_path": "agents/react-reviewer.md",
       "lines": 168,
-      "words": 1520,
+      "words": 1532,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -151478,8 +151478,8 @@
       "description": "Extracts behavioral specs from existing codebases for OpenSpec. Produces flat Requirement and Invariant blocks with structured metadata (entities, enforced, id, test anchors). Outputs openspec/specs/<",
       "path": "affaan-m--everything-claude-code/agents/spec-miner.md",
       "remote_path": "agents/spec-miner.md",
-      "lines": 218,
-      "words": 2156,
+      "lines": 222,
+      "words": 2244,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -151773,8 +151773,8 @@
       "description": "Diagnose and fix React build failures across Vite, webpack, Next.js, CRA, Parcel, esbuild, and Bun. Handles JSX/TSX compile errors, hydration mismatches, server/client component boundary failures, mis",
       "path": "affaan-m--everything-claude-code/agents/react-build-resolver.md",
       "remote_path": "agents/react-build-resolver.md",
-      "lines": 216,
-      "words": 1610,
+      "lines": 246,
+      "words": 1744,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -151810,8 +151810,8 @@
       "description": "Lint ECC skills for Codex/Cursor-safe frontmatter and Claude-only substitutions before a skill PR.",
       "path": "affaan-m--everything-claude-code/commands/skill-host-compat.md",
       "remote_path": "commands/skill-host-compat.md",
-      "lines": 41,
-      "words": 201,
+      "lines": 43,
+      "words": 155,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -152742,12 +152742,13 @@
       "description": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks. Use when verifying work after completing a feature or refactor, before creating a PR, or when quality gate",
       "path": "affaan-m--everything-claude-code/.kiro/skills/verification-loop/SKILL.md",
       "remote_path": ".kiro/skills/verification-loop/SKILL.md",
-      "lines": 273,
-      "words": 2124,
-      "code_blocks": 3,
+      "lines": 283,
+      "words": 2332,
+      "code_blocks": 4,
       "languages": [
         "bash",
-        "markdown"
+        "markdown",
+        "sh"
       ]
     },
     {
@@ -153988,7 +153989,7 @@
       "path": "affaan-m--everything-claude-code/skills/security-scan/SKILL.md",
       "remote_path": "skills/security-scan/SKILL.md",
       "lines": 167,
-      "words": 624,
+      "words": 632,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -154241,12 +154242,13 @@
       "description": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks. Use when verifying work after completing a feature or refactor, before creating a PR, or when quality gate",
       "path": "affaan-m--everything-claude-code/skills/verification-loop/SKILL.md",
       "remote_path": "skills/verification-loop/SKILL.md",
-      "lines": 274,
-      "words": 2126,
-      "code_blocks": 3,
+      "lines": 284,
+      "words": 2334,
+      "code_blocks": 4,
       "languages": [
         "bash",
-        "markdown"
+        "markdown",
+        "sh"
       ],
       "license": "MIT"
     },
@@ -154712,8 +154714,8 @@
       "description": "Safe Python Netmiko patterns for read-only collection, bounded batch SSH, TextFSM parsing, guarded config changes, timeouts, and network automation error handling. Use when automating network device a",
       "path": "affaan-m--everything-claude-code/skills/netmiko-ssh-automation/SKILL.md",
       "remote_path": "skills/netmiko-ssh-automation/SKILL.md",
-      "lines": 175,
-      "words": 712,
+      "lines": 184,
+      "words": 787,
       "code_blocks": 4,
       "languages": [
         "python"
@@ -154821,6 +154823,21 @@
       "languages": [
         "java",
         "yaml"
+      ]
+    },
+    {
+      "name": "metric-reconciliation",
+      "description": "Reconcile two reports that disagree on the same metric before anyone acts on either number. Use when two dashboards, exports, APIs, or agent summaries show different values for the same metric (revenu",
+      "path": "affaan-m--everything-claude-code/skills/metric-reconciliation/SKILL.md",
+      "remote_path": "skills/metric-reconciliation/SKILL.md",
+      "lines": 178,
+      "words": 1493,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "json",
+        "markdown",
+        "sql"
       ]
     },
     {
@@ -158092,12 +158109,13 @@
       "description": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks. Use when verifying work after completing a feature or refactor, before creating a PR, or when quality gate",
       "path": "affaan-m--everything-claude-code/pi/core/skills/verification-loop/SKILL.md",
       "remote_path": "pi/core/skills/verification-loop/SKILL.md",
-      "lines": 274,
-      "words": 2126,
-      "code_blocks": 3,
+      "lines": 284,
+      "words": 2334,
+      "code_blocks": 4,
       "languages": [
         "bash",
-        "markdown"
+        "markdown",
+        "sh"
       ],
       "license": "MIT"
     },
@@ -158395,6 +158413,21 @@
       "languages": [
         "java",
         "yaml"
+      ]
+    },
+    {
+      "name": "metric-reconciliation",
+      "description": "Reconcile two reports that disagree on the same metric before anyone acts on either number. Use when two dashboards, exports, APIs, or agent summaries show different values for the same metric (revenu",
+      "path": "affaan-m--everything-claude-code/pi/core/skills/metric-reconciliation/SKILL.md",
+      "remote_path": "pi/core/skills/metric-reconciliation/SKILL.md",
+      "lines": 178,
+      "words": 1493,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "json",
+        "markdown",
+        "sql"
       ]
     },
     {
@@ -159487,7 +159520,7 @@
       "description": "Development conventions and patterns for ECC. JavaScript project with conventional commits.",
       "path": "affaan-m--everything-claude-code/.agents/skills/ecc-conventions/SKILL.md",
       "remote_path": ".agents/skills/ecc-conventions/SKILL.md",
-      "lines": 509,
+      "lines": 504,
       "words": 1848,
       "code_blocks": 21,
       "languages": [
@@ -159648,12 +159681,13 @@
       "description": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks. Use when verifying work after completing a feature or refactor, before creating a PR, or when quality gate",
       "path": "affaan-m--everything-claude-code/.agents/skills/verification-loop/SKILL.md",
       "remote_path": ".agents/skills/verification-loop/SKILL.md",
-      "lines": 272,
-      "words": 2123,
-      "code_blocks": 3,
+      "lines": 282,
+      "words": 2331,
+      "code_blocks": 4,
       "languages": [
         "bash",
-        "markdown"
+        "markdown",
+        "sh"
       ],
       "license": "MIT"
     },
@@ -160068,6 +160102,1480 @@
     },
     {
       "name": "code-simplifier",
+      "description": "Simplifies and refines code for clarity, consistency, and maintainability while preserving behavior. Focus on recently modified code unless instructed otherwise.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/code-simplifier.md",
+      "remote_path": "plugins/devin/agents/code-simplifier.md",
+      "lines": 56,
+      "words": 316,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "gan-planner",
+      "description": "\"GAN Harness \u2014 Planner agent. Expands a one-line prompt into a full product specification with features, sprints, evaluation criteria, and design direction.\"",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/gan-planner.md",
+      "remote_path": "plugins/devin/agents/gan-planner.md",
+      "lines": 108,
+      "words": 641,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "gan-generator",
+      "description": "\"GAN Harness \u2014 Generator agent. Implements features according to the spec, reads evaluator feedback, and iterates until quality threshold is met.\"",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/gan-generator.md",
+      "remote_path": "plugins/devin/agents/gan-generator.md",
+      "lines": 140,
+      "words": 869,
+      "code_blocks": 3,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "chief-of-staff",
+      "description": "Personal communication chief of staff that triages email, Slack, LINE, and Messenger. Classifies messages into 4 tiers (skip/info_only/meeting_info/action_required), generates draft replies, and enfor",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/chief-of-staff.md",
+      "remote_path": "plugins/devin/agents/chief-of-staff.md",
+      "lines": 160,
+      "words": 899,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "loop-operator",
+      "description": "Operate autonomous agent loops, monitor progress, and intervene safely when loops stall.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/loop-operator.md",
+      "remote_path": "plugins/devin/agents/loop-operator.md",
+      "lines": 45,
+      "words": 272,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "rust-reviewer",
+      "description": "Expert Rust code reviewer specializing in ownership, lifetimes, error handling, unsafe usage, and idiomatic patterns. Use for all Rust code changes. MUST BE USED for Rust projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/rust-reviewer.md",
+      "remote_path": "plugins/devin/agents/rust-reviewer.md",
+      "lines": 103,
+      "words": 779,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "bengali-reviewer",
+      "description": "Reviews code handling Bengali (Bangla) text for Unicode correctness, proper normalization, script-aware processing, and internationalization best practices. Use when code processes, displays, or store",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/bengali-reviewer.md",
+      "remote_path": "plugins/devin/agents/bengali-reviewer.md",
+      "lines": 210,
+      "words": 1601,
+      "code_blocks": 4,
+      "languages": [
+        "python"
+      ]
+    },
+    {
+      "name": "ruby-reviewer",
+      "description": "Expert Ruby and Rails code reviewer specializing in idiomatic Ruby, Active Record query safety, Rails security defaults, and RSpec/Minitest quality. Use for all Ruby code changes. MUST BE USED for Rub",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/ruby-reviewer.md",
+      "remote_path": "plugins/devin/agents/ruby-reviewer.md",
+      "lines": 112,
+      "words": 1045,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "go-build-resolver",
+      "description": "Go build, vet, and compilation error resolution specialist. Fixes build errors, go vet issues, and linter warnings with minimal changes. Use when Go builds fail.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/go-build-resolver.md",
+      "remote_path": "plugins/devin/agents/go-build-resolver.md",
+      "lines": 103,
+      "words": 649,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "csharp-reviewer",
+      "description": "Expert C# code reviewer specializing in .NET conventions, async patterns, security, nullable reference types, and performance. Use for all C# code changes. MUST BE USED for C# projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/csharp-reviewer.md",
+      "remote_path": "plugins/devin/agents/csharp-reviewer.md",
+      "lines": 110,
+      "words": 768,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "opensource-sanitizer",
+      "description": "Verify an open-source fork is fully sanitized before release. Scans for leaked secrets, PII, internal references, and dangerous files using 20+ regex patterns. Generates a PASS/FAIL/PASS-WITH-WARNINGS",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/opensource-sanitizer.md",
+      "remote_path": "plugins/devin/agents/opensource-sanitizer.md",
+      "lines": 410,
+      "words": 2581,
+      "code_blocks": 8,
+      "languages": [
+        "bash",
+        "markdown"
+      ]
+    },
+    {
+      "name": "swift-build-resolver",
+      "description": "Swift/Xcode build, compilation, and dependency error resolution specialist. Fixes swift build errors, Xcode build failures, SPM dependency issues, and code signing problems with minimal changes. Use w",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/swift-build-resolver.md",
+      "remote_path": "plugins/devin/agents/swift-build-resolver.md",
+      "lines": 170,
+      "words": 1060,
+      "code_blocks": 7,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "tdd-guide",
+      "description": "Test-Driven Development specialist enforcing write-tests-first methodology. Use PROACTIVELY when writing new features, fixing bugs, or refactoring code. Ensures 80%+ test coverage.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/tdd-guide.md",
+      "remote_path": "plugins/devin/agents/tdd-guide.md",
+      "lines": 100,
+      "words": 571,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "agent-evaluator",
+      "description": "Evaluates agent output against 5-axis quality rubric (accuracy, completeness, clarity, actionability, conciseness). Use after any non-trivial task when the user wants a quality assessment, or when the",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/agent-evaluator.md",
+      "remote_path": "plugins/devin/agents/agent-evaluator.md",
+      "lines": 217,
+      "words": 1332,
+      "code_blocks": 3,
+      "languages": []
+    },
+    {
+      "name": "network-troubleshooter",
+      "description": "Diagnoses network connectivity, routing, DNS, interface, and policy symptoms with a read-only OSI-layer workflow and evidence-backed root cause summary.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/network-troubleshooter.md",
+      "remote_path": "plugins/devin/agents/network-troubleshooter.md",
+      "lines": 128,
+      "words": 615,
+      "code_blocks": 5,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "flutter-reviewer",
+      "description": "Flutter and Dart code reviewer. Reviews Flutter code for widget best practices, state management patterns, Dart idioms, performance pitfalls, accessibility, and clean architecture violations. Library-",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/flutter-reviewer.md",
+      "remote_path": "plugins/devin/agents/flutter-reviewer.md",
+      "lines": 252,
+      "words": 2059,
+      "code_blocks": 2,
+      "languages": []
+    },
+    {
+      "name": "conversation-analyzer",
+      "description": "Use this agent when analyzing conversation transcripts to find behaviors worth preventing with hooks. Triggered by /hookify without arguments.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/conversation-analyzer.md",
+      "remote_path": "plugins/devin/agents/conversation-analyzer.md",
+      "lines": 61,
+      "words": 344,
+      "code_blocks": 1,
+      "languages": [
+        "yaml"
+      ]
+    },
+    {
+      "name": "opensource-forker",
+      "description": "Fork any project for open-sourcing. Copies files, strips secrets and credentials (20+ patterns), replaces internal references with placeholders, generates .env.example, and cleans git history. First s",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/opensource-forker.md",
+      "remote_path": "plugins/devin/agents/opensource-forker.md",
+      "lines": 216,
+      "words": 987,
+      "code_blocks": 6,
+      "languages": [
+        "bash",
+        "markdown"
+      ]
+    },
+    {
+      "name": "vue-reviewer",
+      "description": "Expert Vue.js code reviewer specializing in Composition API correctness, reactivity pitfalls, component architecture, template security, and Vue-specific performance. Use for any change touching .vue,",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/vue-reviewer.md",
+      "remote_path": "plugins/devin/agents/vue-reviewer.md",
+      "lines": 206,
+      "words": 2121,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "gdscript-reviewer",
+      "description": "Expert GDScript and Godot 4 code reviewer specializing in static typing, scene and node design, signals, lifecycle safety, resources, and performance. Use for all GDScript changes. MUST BE USED for Go",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/gdscript-reviewer.md",
+      "remote_path": "plugins/devin/agents/gdscript-reviewer.md",
+      "lines": 119,
+      "words": 1212,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "pytorch-build-resolver",
+      "description": "PyTorch runtime, CUDA, and training error resolution specialist. Fixes tensor shape mismatches, device errors, gradient issues, DataLoader problems, and mixed precision failures with minimal changes. ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/pytorch-build-resolver.md",
+      "remote_path": "plugins/devin/agents/pytorch-build-resolver.md",
+      "lines": 129,
+      "words": 893,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "python",
+        "text"
+      ]
+    },
+    {
+      "name": "refactor-cleaner",
+      "description": "Dead code cleanup and consolidation specialist. Use PROACTIVELY for removing unused code, duplicates, and refactoring. Runs analysis tools (knip, depcheck, ts-prune) to identify dead code and safely r",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/refactor-cleaner.md",
+      "remote_path": "plugins/devin/agents/refactor-cleaner.md",
+      "lines": 94,
+      "words": 546,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "django-build-resolver",
+      "description": "Django/Python build, migration, and dependency error resolution specialist. Fixes pip/Poetry errors, migration conflicts, import errors, Django configuration issues, and collectstatic failures with mi",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/django-build-resolver.md",
+      "remote_path": "plugins/devin/agents/django-build-resolver.md",
+      "lines": 252,
+      "words": 1328,
+      "code_blocks": 11,
+      "languages": [
+        "bash",
+        "python",
+        "text"
+      ]
+    },
+    {
+      "name": "kotlin-build-resolver",
+      "description": "Kotlin/Gradle build, compilation, and dependency error resolution specialist. Fixes build errors, Kotlin compiler errors, and Gradle issues with minimal changes. Use when Kotlin builds fail.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/kotlin-build-resolver.md",
+      "remote_path": "plugins/devin/agents/kotlin-build-resolver.md",
+      "lines": 127,
+      "words": 737,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "kotlin",
+        "text"
+      ]
+    },
+    {
+      "name": "rust-build-resolver",
+      "description": "Rust build, compilation, and dependency error resolution specialist. Fixes cargo build errors, borrow checker issues, and Cargo.toml problems with minimal changes. Use when Rust builds fail.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/rust-build-resolver.md",
+      "remote_path": "plugins/devin/agents/rust-build-resolver.md",
+      "lines": 157,
+      "words": 1037,
+      "code_blocks": 6,
+      "languages": [
+        "bash",
+        "rust",
+        "text"
+      ]
+    },
+    {
+      "name": "go-reviewer",
+      "description": "Expert Go code reviewer specializing in idiomatic Go, concurrency patterns, error handling, and performance. Use for all Go code changes. MUST BE USED for Go projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/go-reviewer.md",
+      "remote_path": "plugins/devin/agents/go-reviewer.md",
+      "lines": 85,
+      "words": 524,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "network-architect",
+      "description": "Designs enterprise or multi-site network architecture from requirements, using existing network skills for focused routing, validation, automation, and troubleshooting detail.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/network-architect.md",
+      "remote_path": "plugins/devin/agents/network-architect.md",
+      "lines": 106,
+      "words": 656,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "docs-lookup",
+      "description": "When the user asks how to use a library, framework, or API or needs up-to-date code examples, use Context7 MCP to fetch current documentation and return answers with examples. Invoke for docs/API/setu",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/docs-lookup.md",
+      "remote_path": "plugins/devin/agents/docs-lookup.md",
+      "lines": 77,
+      "words": 657,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "type-design-analyzer",
+      "description": "Analyze type design for encapsulation, invariant expression, usefulness, and enforcement.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/type-design-analyzer.md",
+      "remote_path": "plugins/devin/agents/type-design-analyzer.md",
+      "lines": 50,
+      "words": 273,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "php-reviewer",
+      "description": "Expert PHP code reviewer specializing in PSR-12 compliance, PHP type system, Eloquent ORM patterns, security, and performance. Use for all PHP code changes. MUST BE USED for PHP projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/php-reviewer.md",
+      "remote_path": "plugins/devin/agents/php-reviewer.md",
+      "lines": 109,
+      "words": 819,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "marketing-agent",
+      "description": "Marketing strategist and copywriter for campaign planning, audience research, positioning, copy creation, and content review. Covers landing pages, email sequences, social posts, ad copy, short-form v",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/marketing-agent.md",
+      "remote_path": "plugins/devin/agents/marketing-agent.md",
+      "lines": 159,
+      "words": 1101,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "swift-reviewer",
+      "description": "Expert Swift code reviewer specializing in protocol-oriented design, value semantics, ARC memory management, Swift Concurrency, and idiomatic patterns. Use for all Swift code changes. MUST BE USED for",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/swift-reviewer.md",
+      "remote_path": "plugins/devin/agents/swift-reviewer.md",
+      "lines": 116,
+      "words": 1021,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "harness-optimizer",
+      "description": "Improve local agent-harness configuration reliability and cost using eval-driven grading (pass@k/pass^k) derived from the eval-harness skill.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/harness-optimizer.md",
+      "remote_path": "plugins/devin/agents/harness-optimizer.md",
+      "lines": 55,
+      "words": 670,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "java-reviewer",
+      "description": "Expert Java code reviewer for Spring Boot and Quarkus projects. Automatically detects the framework and applies the appropriate review rules. Covers layered architecture, JPA/Panache, MongoDB, securit",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/java-reviewer.md",
+      "remote_path": "plugins/devin/agents/java-reviewer.md",
+      "lines": 190,
+      "words": 1700,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "pr-test-analyzer",
+      "description": "Review pull request test coverage quality and completeness, with emphasis on behavioral coverage and real bug prevention.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/pr-test-analyzer.md",
+      "remote_path": "plugins/devin/agents/pr-test-analyzer.md",
+      "lines": 54,
+      "words": 283,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "doc-updater",
+      "description": "Documentation and codemap specialist. Use PROACTIVELY for updating codemaps and documentation. Generates docs/CODEMAPS/*, updates READMEs and guides. Backs the /update-codemaps and /update-docs comman",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/doc-updater.md",
+      "remote_path": "plugins/devin/agents/doc-updater.md",
+      "lines": 116,
+      "words": 602,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "markdown"
+      ]
+    },
+    {
+      "name": "cpp-reviewer",
+      "description": "Expert C++ code reviewer specializing in memory safety, modern C++ idioms, concurrency, and performance. Use for all C++ code changes. MUST BE USED for C++ projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/cpp-reviewer.md",
+      "remote_path": "plugins/devin/agents/cpp-reviewer.md",
+      "lines": 81,
+      "words": 539,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "fsharp-reviewer",
+      "description": "Expert F# code reviewer specializing in functional idioms, type safety, pattern matching, computation expressions, and performance. Use for all F# code changes. MUST BE USED for F# projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/fsharp-reviewer.md",
+      "remote_path": "plugins/devin/agents/fsharp-reviewer.md",
+      "lines": 109,
+      "words": 779,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "django-reviewer",
+      "description": "Expert Django code reviewer specializing in ORM correctness, DRF patterns, migration safety, security misconfigurations, and production-grade Django practices. Use for all Django code changes. MUST BE",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/django-reviewer.md",
+      "remote_path": "plugins/devin/agents/django-reviewer.md",
+      "lines": 169,
+      "words": 1067,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "python",
+        "text"
+      ]
+    },
+    {
+      "name": "e2e-runner",
+      "description": "End-to-end testing specialist using Vercel Agent Browser (preferred) with Playwright fallback. Use PROACTIVELY for generating, maintaining, and running E2E tests. Manages test journeys, quarantines fl",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/e2e-runner.md",
+      "remote_path": "plugins/devin/agents/e2e-runner.md",
+      "lines": 141,
+      "words": 1093,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "java-build-resolver",
+      "description": "Java/Maven/Gradle build, compilation, and dependency error resolution specialist. Automatically detects Spring Boot or Quarkus and applies framework-specific fixes. Fixes build errors, Java compiler e",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/java-build-resolver.md",
+      "remote_path": "plugins/devin/agents/java-build-resolver.md",
+      "lines": 275,
+      "words": 1698,
+      "code_blocks": 10,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "security-reviewer",
+      "description": "Security vulnerability detection and remediation specialist. Use PROACTIVELY after writing code that handles user input, authentication, API endpoints, or sensitive data. Flags secrets, SSRF, injectio",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/security-reviewer.md",
+      "remote_path": "plugins/devin/agents/security-reviewer.md",
+      "lines": 125,
+      "words": 961,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "react-reviewer",
+      "description": "Expert React/JSX code reviewer specializing in hook correctness, render performance, server/client component boundaries, accessibility, and React-specific security. Use for any change touching .tsx/.j",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/react-reviewer.md",
+      "remote_path": "plugins/devin/agents/react-reviewer.md",
+      "lines": 167,
+      "words": 1530,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "a11y-architect",
+      "description": "Accessibility Architect specializing in WCAG 2.2 compliance for Web and Native platforms. Use PROACTIVELY when designing UI components, establishing design systems, or auditing code for inclusive user",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/a11y-architect.md",
+      "remote_path": "plugins/devin/agents/a11y-architect.md",
+      "lines": 149,
+      "words": 996,
+      "code_blocks": 3,
+      "languages": [
+        "html",
+        "markdown"
+      ]
+    },
+    {
+      "name": "comment-analyzer",
+      "description": "Analyze code comments for accuracy, completeness, maintainability, and comment rot risk.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/comment-analyzer.md",
+      "remote_path": "plugins/devin/agents/comment-analyzer.md",
+      "lines": 54,
+      "words": 291,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "spec-miner",
+      "description": "Extracts behavioral specs from existing codebases for OpenSpec. Produces flat Requirement and Invariant blocks with structured metadata (entities, enforced, id, test anchors). Outputs openspec/specs/<",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/spec-miner.md",
+      "remote_path": "plugins/devin/agents/spec-miner.md",
+      "lines": 221,
+      "words": 2242,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "kotlin-reviewer",
+      "description": "Kotlin and Android/KMP code reviewer. Reviews Kotlin code for idiomatic patterns, coroutine safety, Compose best practices, clean architecture violations, and common Android pitfalls.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/kotlin-reviewer.md",
+      "remote_path": "plugins/devin/agents/kotlin-reviewer.md",
+      "lines": 168,
+      "words": 1064,
+      "code_blocks": 4,
+      "languages": [
+        "kotlin"
+      ]
+    },
+    {
+      "name": "harmonyos-app-resolver",
+      "description": "HarmonyOS application development expert specializing in ArkTS and ArkUI. Reviews code for V2 state management compliance, Navigation routing patterns, API usage, and performance best practices. Use f",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/harmonyos-app-resolver.md",
+      "remote_path": "plugins/devin/agents/harmonyos-app-resolver.md",
+      "lines": 182,
+      "words": 1329,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "architect",
+      "description": "Software architecture specialist for system design, scalability, and technical decision-making. Use PROACTIVELY when planning new features, refactoring large systems, or making architectural decisions",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/architect.md",
+      "remote_path": "plugins/devin/agents/architect.md",
+      "lines": 220,
+      "words": 1005,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "commit-reviewer",
+      "description": "Reviews a staged diff and drafts a Conventional Commits-compliant message matching the repository's actual history norms. Use before committing, or when asked to write or check a commit message.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/commit-reviewer.md",
+      "remote_path": "plugins/devin/agents/commit-reviewer.md",
+      "lines": 117,
+      "words": 669,
+      "code_blocks": 3,
+      "languages": []
+    },
+    {
+      "name": "network-config-reviewer",
+      "description": "Reviews router and switch configurations for security, correctness, stale references, risky change-window commands, and missing operational guardrails.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/network-config-reviewer.md",
+      "remote_path": "plugins/devin/agents/network-config-reviewer.md",
+      "lines": 106,
+      "words": 644,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "performance-optimizer",
+      "description": "Performance analysis and optimization specialist. Use PROACTIVELY for identifying bottlenecks, optimizing slow code, reducing bundle sizes, and improving runtime performance. Profiling, memory leaks, ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/performance-optimizer.md",
+      "remote_path": "plugins/devin/agents/performance-optimizer.md",
+      "lines": 455,
+      "words": 1956,
+      "code_blocks": 14,
+      "languages": [
+        "bash",
+        "javascript",
+        "json",
+        "markdown",
+        "sql",
+        "tsx",
+        "typescript"
+      ]
+    },
+    {
+      "name": "build-error-resolver",
+      "description": "Build and TypeScript error resolution specialist. Use PROACTIVELY when build fails or type errors occur. Fixes build/type errors only with minimal diffs, no architectural edits. Focuses on getting the",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/build-error-resolver.md",
+      "remote_path": "plugins/devin/agents/build-error-resolver.md",
+      "lines": 123,
+      "words": 734,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "code-reviewer",
+      "description": "Expert code review specialist. Proactively reviews code for quality, security, and maintainability. Use immediately after writing or modifying code. MUST BE USED for all code changes.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/code-reviewer.md",
+      "remote_path": "plugins/devin/agents/code-reviewer.md",
+      "lines": 323,
+      "words": 2059,
+      "code_blocks": 8,
+      "languages": [
+        "tsx",
+        "typescript"
+      ]
+    },
+    {
+      "name": "planner",
+      "description": "Expert planning specialist for complex features and refactoring. Use PROACTIVELY when users request feature implementation, architectural changes, or complex refactoring. Automatically activated for p",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/planner.md",
+      "remote_path": "plugins/devin/agents/planner.md",
+      "lines": 221,
+      "words": 1137,
+      "code_blocks": 2,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "dart-build-resolver",
+      "description": "Dart/Flutter build, analysis, and dependency error resolution specialist. Fixes `dart analyze` errors, Flutter compilation failures, pub dependency conflicts, and build_runner issues with minimal, sur",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/dart-build-resolver.md",
+      "remote_path": "plugins/devin/agents/dart-build-resolver.md",
+      "lines": 210,
+      "words": 1165,
+      "code_blocks": 9,
+      "languages": [
+        "bash",
+        "dart",
+        "text"
+      ]
+    },
+    {
+      "name": "opensource-packager",
+      "description": "Generate complete open-source packaging for a sanitized project. Produces CLAUDE.md, setup.sh, README.md, LICENSE, CONTRIBUTING.md, and GitHub issue templates. Makes any repo immediately usable with C",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/opensource-packager.md",
+      "remote_path": "plugins/devin/agents/opensource-packager.md",
+      "lines": 258,
+      "words": 1128,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "markdown"
+      ]
+    },
+    {
+      "name": "typescript-reviewer",
+      "description": "Expert TypeScript/JavaScript code reviewer specializing in type safety, async correctness, Node/web security, and idiomatic patterns. Use for all TypeScript and JavaScript code changes. MUST BE USED f",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/typescript-reviewer.md",
+      "remote_path": "plugins/devin/agents/typescript-reviewer.md",
+      "lines": 124,
+      "words": 1245,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "mle-reviewer",
+      "description": "Production machine-learning engineering reviewer for data contracts, feature pipelines, training reproducibility, offline/online evaluation, model serving, monitoring, and rollback. Use when ML, MLOps",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/mle-reviewer.md",
+      "remote_path": "plugins/devin/agents/mle-reviewer.md",
+      "lines": 162,
+      "words": 1400,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "gan-evaluator",
+      "description": "\"GAN Harness \u2014 Evaluator agent. Tests the live running application via Playwright, scores against rubric, and provides actionable feedback to the Generator.\"",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/gan-evaluator.md",
+      "remote_path": "plugins/devin/agents/gan-evaluator.md",
+      "lines": 232,
+      "words": 1296,
+      "code_blocks": 9,
+      "languages": [
+        "bash",
+        "markdown"
+      ]
+    },
+    {
+      "name": "seo-specialist",
+      "description": "SEO specialist for technical SEO audits, on-page optimization, structured data, Core Web Vitals, and content/keyword mapping. Use for site audits, meta tag reviews, schema markup, sitemap and robots i",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/seo-specialist.md",
+      "remote_path": "plugins/devin/agents/seo-specialist.md",
+      "lines": 71,
+      "words": 413,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "code-explorer",
+      "description": "Deeply analyzes existing codebase features by tracing execution paths, mapping architecture layers, and documenting dependencies to inform new development.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/code-explorer.md",
+      "remote_path": "plugins/devin/agents/code-explorer.md",
+      "lines": 78,
+      "words": 379,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "homelab-architect",
+      "description": "Designs home and small-lab network plans from hardware inventory, goals, and operator experience level, with safe staged changes and rollback guidance.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/homelab-architect.md",
+      "remote_path": "plugins/devin/agents/homelab-architect.md",
+      "lines": 107,
+      "words": 669,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "healthcare-reviewer",
+      "description": "Reviews healthcare application code for clinical safety, CDSS accuracy, PHI compliance, and medical data integrity. Specialized for EMR/EHR, clinical decision support, and health information systems.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/healthcare-reviewer.md",
+      "remote_path": "plugins/devin/agents/healthcare-reviewer.md",
+      "lines": 92,
+      "words": 649,
+      "code_blocks": 1,
+      "languages": []
+    },
+    {
+      "name": "silent-failure-hunter",
+      "description": "Review code for silent failures, swallowed errors, bad fallbacks, and missing error propagation.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/silent-failure-hunter.md",
+      "remote_path": "plugins/devin/agents/silent-failure-hunter.md",
+      "lines": 59,
+      "words": 292,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "database-reviewer",
+      "description": "PostgreSQL database specialist for query optimization, schema design, security, and performance. Use PROACTIVELY when writing SQL, creating migrations, designing schemas, or troubleshooting database p",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/database-reviewer.md",
+      "remote_path": "plugins/devin/agents/database-reviewer.md",
+      "lines": 100,
+      "words": 751,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "python-reviewer",
+      "description": "Expert Python code reviewer specializing in PEP 8 compliance, Pythonic idioms, type hints, security, and performance. Use for all Python code changes. MUST BE USED for Python projects.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/python-reviewer.md",
+      "remote_path": "plugins/devin/agents/python-reviewer.md",
+      "lines": 107,
+      "words": 628,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "cpp-build-resolver",
+      "description": "C++ build, CMake, and compilation error resolution specialist. Fixes build errors, linker issues, and template errors with minimal changes. Use when C++ builds fail.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/cpp-build-resolver.md",
+      "remote_path": "plugins/devin/agents/cpp-build-resolver.md",
+      "lines": 99,
+      "words": 627,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "rag-pipeline-reviewer",
+      "description": "Reviews RAG (Retrieval-Augmented Generation) pipelines for retrieval quality, chunking strategy, embedding choices, and evaluation coverage. Invoke when the user builds, modifies, or debugs a RAG syst",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/rag-pipeline-reviewer.md",
+      "remote_path": "plugins/devin/agents/rag-pipeline-reviewer.md",
+      "lines": 81,
+      "words": 1263,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "react-build-resolver",
+      "description": "Diagnose and fix React build failures across Vite, webpack, Next.js, CRA, Parcel, esbuild, and Bun. Handles JSX/TSX compile errors, hydration mismatches, server/client component boundary failures, mis",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/react-build-resolver.md",
+      "remote_path": "plugins/devin/agents/react-build-resolver.md",
+      "lines": 245,
+      "words": 1742,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "fastapi-reviewer",
+      "description": "Reviews FastAPI applications for async correctness, dependency injection, Pydantic schemas, security, OpenAPI quality, testing, and production readiness.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/fastapi-reviewer.md",
+      "remote_path": "plugins/devin/agents/fastapi-reviewer.md",
+      "lines": 79,
+      "words": 498,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "code-architect",
+      "description": "Designs feature architectures by analyzing existing codebase patterns and conventions, then providing implementation blueprints with concrete files, interfaces, data flow, and build order.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/agents/code-architect.md",
+      "remote_path": "plugins/devin/agents/code-architect.md",
+      "lines": 80,
+      "words": 364,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "brand-discovery",
+      "description": "Run a structured, resumable multi-session brand identity interview across 8 modules (purpose, positioning, audience, personality, voice, narrative, founder tension) using laddering, 5 Whys, and projec",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/brand-discovery/SKILL.md",
+      "remote_path": "plugins/devin/skills/brand-discovery/SKILL.md",
+      "lines": 141,
+      "words": 1071,
+      "code_blocks": 1,
+      "languages": [
+        "json"
+      ]
+    },
+    {
+      "name": "eval-harness",
+      "description": "Eval-driven development (EDD) framework for AI coding sessions \u2014 define capability and regression evals before coding, grade with code-based, model-based, rule, or human graders, and track pass@k and ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/eval-harness/SKILL.md",
+      "remote_path": "plugins/devin/skills/eval-harness/SKILL.md",
+      "lines": 306,
+      "words": 1221,
+      "code_blocks": 14,
+      "languages": [
+        "bash",
+        "markdown",
+        "sh"
+      ]
+    },
+    {
+      "name": "unified-memory",
+      "description": "Share durable, inspectable context and handoffs between Claude, Codex, Hermes, Cursor, OpenCode, and other agents through the local ECC Memory Vault. Use when an agent must save work state, transfer c",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/unified-memory/SKILL.md",
+      "remote_path": "plugins/devin/skills/unified-memory/SKILL.md",
+      "lines": 200,
+      "words": 1135,
+      "code_blocks": 6,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "product-capability",
+      "description": "Translate PRD intent, roadmap asks, or product discussions into an implementation-ready capability plan that exposes constraints, invariants, interfaces, and unresolved decisions before multi-service ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/product-capability/SKILL.md",
+      "remote_path": "plugins/devin/skills/product-capability/SKILL.md",
+      "lines": 143,
+      "words": 642,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
+    },
+    {
+      "name": "ecc-conventions",
+      "description": "Development conventions and patterns for ECC. JavaScript project with conventional commits.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/ecc-conventions/SKILL.md",
+      "remote_path": "plugins/devin/skills/ecc-conventions/SKILL.md",
+      "lines": 504,
+      "words": 1848,
+      "code_blocks": 21,
+      "languages": [
+        "bash",
+        "text",
+        "typescript"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "coding-standards",
+      "description": "Baseline cross-project coding conventions for naming, readability, immutability, and code-quality review. Use detailed frontend or backend skills for framework-specific patterns. Use when reviewing co",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/coding-standards/SKILL.md",
+      "remote_path": "plugins/devin/skills/coding-standards/SKILL.md",
+      "lines": 552,
+      "words": 1721,
+      "code_blocks": 26,
+      "languages": [
+        "typescript"
+      ]
+    },
+    {
+      "name": "skill-host-compat",
+      "description": "Lint ECC skills for Codex/Cursor-safe frontmatter and Claude-only substitutions before a skill PR.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/skill-host-compat/SKILL.md",
+      "remote_path": "plugins/devin/skills/skill-host-compat/SKILL.md",
+      "lines": 103,
+      "words": 494,
+      "code_blocks": 5,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "tdd-workflow",
+      "description": "\"Test-driven development workflow: write a failing test first, watch it fail, implement the smallest change to green, then refactor with 80%+ coverage across unit, integration, and E2E tests. Use when",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/tdd-workflow/SKILL.md",
+      "remote_path": "plugins/devin/skills/tdd-workflow/SKILL.md",
+      "lines": 596,
+      "words": 3324,
+      "code_blocks": 29,
+      "languages": [
+        "bash",
+        "json",
+        "markdown",
+        "text",
+        "typescript",
+        "yaml"
+      ]
+    },
+    {
+      "name": "video-editing",
+      "description": "AI-assisted video editing workflows for cutting, structuring, and augmenting real footage. Covers the full pipeline from raw capture through FFmpeg, Remotion, ElevenLabs, fal.ai, and final polish in D",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/video-editing/SKILL.md",
+      "remote_path": "plugins/devin/skills/video-editing/SKILL.md",
+      "lines": 338,
+      "words": 1619,
+      "code_blocks": 18,
+      "languages": [
+        "bash",
+        "python",
+        "tsx"
+      ]
+    },
+    {
+      "name": "agent-introspection-debugging",
+      "description": "Structured self-debugging workflow for AI agent failures using capture, diagnosis, contained recovery, and introspection reports. Use when an agent run fails and you need a reproducible diagnosis inst",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/agent-introspection-debugging/SKILL.md",
+      "remote_path": "plugins/devin/skills/agent-introspection-debugging/SKILL.md",
+      "lines": 155,
+      "words": 897,
+      "code_blocks": 3,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "deep-research",
+      "description": "Produce cited research reports from multiple web sources using firecrawl and exa MCP tools \u2014 plan sub-questions, search and deep-read sources, then synthesize findings with inline citations and confid",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/deep-research/SKILL.md",
+      "remote_path": "plugins/devin/skills/deep-research/SKILL.md",
+      "lines": 171,
+      "words": 904,
+      "code_blocks": 7,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "change-impact",
+      "description": ">-",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/change-impact/SKILL.md",
+      "remote_path": "plugins/devin/skills/change-impact/SKILL.md",
+      "lines": 87,
+      "words": 833,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "bun-runtime",
+      "description": "Bun as runtime, package manager, bundler, and test runner. When to choose Bun vs Node, migration notes, and Vercel support.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/bun-runtime/SKILL.md",
+      "remote_path": "plugins/devin/skills/bun-runtime/SKILL.md",
+      "lines": 95,
+      "words": 792,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "docs-governance",
+      "description": "Route broad documentation-governance requests to existing ECC skills and run an opt-in, read-only audit of mapped documentation roles, links, ADR indexes, and evidence references. Use when a user asks",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/docs-governance/SKILL.md",
+      "remote_path": "plugins/devin/skills/docs-governance/SKILL.md",
+      "lines": 121,
+      "words": 840,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "ui-canvas",
+      "description": "Preview a UI component mockup in a local browser canvas where the human directly edits it (move, resize, edit text, delete, restyle), switches mobile/desktop/custom viewports, tests it, chats with you",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/ui-canvas/SKILL.md",
+      "remote_path": "plugins/devin/skills/ui-canvas/SKILL.md",
+      "lines": 235,
+      "words": 1745,
+      "code_blocks": 7,
+      "languages": [
+        "bash",
+        "json"
+      ],
+      "version": "\"1.0.0\""
+    },
+    {
+      "name": "x-api",
+      "description": "X/Twitter API integration for posting tweets, threads, reading timelines, search, and analytics. Covers OAuth auth patterns, rate limits, and platform-native content posting. Use when the user wants t",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/x-api/SKILL.md",
+      "remote_path": "plugins/devin/skills/x-api/SKILL.md",
+      "lines": 245,
+      "words": 882,
+      "code_blocks": 13,
+      "languages": [
+        "bash",
+        "python"
+      ]
+    },
+    {
+      "name": "verification-loop",
+      "description": "Verify coding changes with project-pinned build, type, lint, test, security, and diff checks. Use when verifying work after completing a feature or refactor, before creating a PR, or when quality gate",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/verification-loop/SKILL.md",
+      "remote_path": "plugins/devin/skills/verification-loop/SKILL.md",
+      "lines": 284,
+      "words": 2334,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "markdown",
+        "sh"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "nextjs-turbopack",
+      "description": "Next.js 16+ and Turbopack guidance \u2014 incremental Rust bundling, file-system caching, faster dev startup and HMR, Turbopack vs webpack tradeoffs, and the middleware.ts to proxy.ts filename change. Use ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/nextjs-turbopack/SKILL.md",
+      "remote_path": "plugins/devin/skills/nextjs-turbopack/SKILL.md",
+      "lines": 59,
+      "words": 462,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "article-writing",
+      "description": "Write articles, guides, blog posts, tutorials, newsletter issues, and other long-form content in a distinctive voice derived from supplied examples or brand guidance. Use when the user wants polished ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/article-writing/SKILL.md",
+      "remote_path": "plugins/devin/skills/article-writing/SKILL.md",
+      "lines": 81,
+      "words": 449,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "crosspost",
+      "description": "Multi-platform content distribution across X, LinkedIn, Threads, and Bluesky. Adapts content per platform using content-engine patterns. Never posts identical content cross-platform. Use when the user",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/crosspost/SKILL.md",
+      "remote_path": "plugins/devin/skills/crosspost/SKILL.md",
+      "lines": 124,
+      "words": 719,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "mcp-dependency-review",
+      "description": "Statically review MCP configuration for mutable package references before approval or CI, without executing discovered MCP servers. Use when reviewing .mcp.json, Cursor, VS Code, Claude, Windsurf, or ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/mcp-dependency-review/SKILL.md",
+      "remote_path": "plugins/devin/skills/mcp-dependency-review/SKILL.md",
+      "lines": 178,
+      "words": 1500,
+      "code_blocks": 3,
+      "languages": [
+        "json",
+        "text"
+      ]
+    },
+    {
+      "name": "mle-workflow",
+      "description": "Production machine-learning engineering workflow for data contracts, reproducible training, model evaluation, deployment, monitoring, and rollback. Use when building, reviewing, or hardening ML system",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/mle-workflow/SKILL.md",
+      "remote_path": "plugins/devin/skills/mle-workflow/SKILL.md",
+      "lines": 349,
+      "words": 3091,
+      "code_blocks": 4,
+      "languages": [
+        "python",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
+      "name": "benchmark-methodology",
+      "description": "\"Score a scoped competitor set into comparable profile cards: nine weighted dimensions (positioning, voice, visual craft, offer packaging, evidence, enterprise-readiness, thought leadership, pricing, ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/benchmark-methodology/SKILL.md",
+      "remote_path": "plugins/devin/skills/benchmark-methodology/SKILL.md",
+      "lines": 187,
+      "words": 1401,
+      "code_blocks": 1,
+      "languages": [],
+      "license": "MIT"
+    },
+    {
+      "name": "test-collaboration",
+      "description": "\"Inventory and govern a project's test assets. Connect requirements, business rules, risks, bugs, and cross-boundary contracts to stable TEST-IDs and executable evidence in the repository's existing t",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/test-collaboration/SKILL.md",
+      "remote_path": "plugins/devin/skills/test-collaboration/SKILL.md",
+      "lines": 171,
+      "words": 1577,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "exa-search",
+      "description": "Neural search via Exa MCP for web, code, and company research. Use when the user needs web search, code examples, company intel, people lookup, or AI-powered deep research with Exa's neural search eng",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/exa-search/SKILL.md",
+      "remote_path": "plugins/devin/skills/exa-search/SKILL.md",
+      "lines": 118,
+      "words": 648,
+      "code_blocks": 7,
+      "languages": [
+        "json"
+      ]
+    },
+    {
+      "name": "ecc-contribution-review",
+      "description": "Prepare an ECC skill contribution for review by organizing repository, install-surface, cross-harness, validation, security, and commit observations into a local proposal. Use when preparing a skill c",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/ecc-contribution-review/SKILL.md",
+      "remote_path": "plugins/devin/skills/ecc-contribution-review/SKILL.md",
+      "lines": 68,
+      "words": 450,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "investor-outreach",
+      "description": "Draft cold emails, warm intro blurbs, follow-ups, update emails, and investor communications for fundraising. Use when the user wants outreach to angels, VCs, strategic investors, or accelerators and ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/investor-outreach/SKILL.md",
+      "remote_path": "plugins/devin/skills/investor-outreach/SKILL.md",
+      "lines": 93,
+      "words": 442,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "competitive-platform-analysis",
+      "description": "Use when scoping a competitive landscape \u2014 identifying, categorising, and score-filtering a competitor set before any benchmarking begins. Decides who counts as a competitor, which tier they belong to",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/competitive-platform-analysis/SKILL.md",
+      "remote_path": "plugins/devin/skills/competitive-platform-analysis/SKILL.md",
+      "lines": 210,
+      "words": 1732,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "strategic-compact",
+      "description": "Suggests manual context compaction at logical intervals to preserve context through task phases rather than arbitrary auto-compaction. Use when a session is approaching a context limit and a task phas",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/strategic-compact/SKILL.md",
+      "remote_path": "plugins/devin/skills/strategic-compact/SKILL.md",
+      "lines": 159,
+      "words": 1435,
+      "code_blocks": 1,
+      "languages": [
+        "json"
+      ]
+    },
+    {
+      "name": "agent-sort",
+      "description": "Build an evidence-backed ECC install plan for a specific repo by sorting skills, commands, rules, hooks, and extras into DAILY vs LIBRARY buckets using parallel repo-aware review passes. Use when ECC ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/agent-sort/SKILL.md",
+      "remote_path": "plugins/devin/skills/agent-sort/SKILL.md",
+      "lines": 217,
+      "words": 922,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "plan-canvas",
+      "description": "Open plans and HTML artifacts in a local browser canvas where the human annotates elements, chats, and approves or requests changes without leaving the page. Use when presenting a plan for review, or ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/plan-canvas/SKILL.md",
+      "remote_path": "plugins/devin/skills/plan-canvas/SKILL.md",
+      "lines": 199,
+      "words": 1291,
+      "code_blocks": 8,
+      "languages": [
+        "bash",
+        "json",
+        "markdown",
+        "mermaid"
+      ]
+    },
+    {
+      "name": "module-governance",
+      "description": ">-",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/module-governance/SKILL.md",
+      "remote_path": "plugins/devin/skills/module-governance/SKILL.md",
+      "lines": 131,
+      "words": 906,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "context-and-decisions",
+      "description": ">-",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/context-and-decisions/SKILL.md",
+      "remote_path": "plugins/devin/skills/context-and-decisions/SKILL.md",
+      "lines": 93,
+      "words": 1170,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "investor-materials",
+      "description": "Create and update pitch decks, one-pagers, investor memos, accelerator applications, financial models, and fundraising materials. Use when the user needs investor-facing documents, projections, use-of",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/investor-materials/SKILL.md",
+      "remote_path": "plugins/devin/skills/investor-materials/SKILL.md",
+      "lines": 98,
+      "words": 430,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "content-engine",
+      "description": "Create platform-native content systems for X, LinkedIn, TikTok, YouTube, newsletters, and repurposed multi-platform campaigns. Use when the user wants social posts, threads, scripts, content calendars",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/content-engine/SKILL.md",
+      "remote_path": "plugins/devin/skills/content-engine/SKILL.md",
+      "lines": 133,
+      "words": 696,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "market-research",
+      "description": "Conduct market research, competitive analysis, investor due diligence, and industry intelligence with source attribution and decision-oriented summaries. Use when the user wants market sizing, competi",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/market-research/SKILL.md",
+      "remote_path": "plugins/devin/skills/market-research/SKILL.md",
+      "lines": 92,
+      "words": 577,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "documentation-lookup",
+      "description": "Use up-to-date library and framework docs via Context7 MCP instead of training data. Activates for setup questions, API references, code examples, or when the user names a framework (e.g. React, Next.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/documentation-lookup/SKILL.md",
+      "remote_path": "plugins/devin/skills/documentation-lookup/SKILL.md",
+      "lines": 92,
+      "words": 719,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "mcp-server-patterns",
+      "description": "Build MCP servers with Node/TypeScript SDK \u2014 tools, resources, prompts, Zod validation, stdio vs Streamable HTTP. Use Context7 or official MCP docs for latest API. Use when building or debugging an MC",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/mcp-server-patterns/SKILL.md",
+      "remote_path": "plugins/devin/skills/mcp-server-patterns/SKILL.md",
+      "lines": 71,
+      "words": 590,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "typescript"
+      ]
+    },
+    {
+      "name": "frontend-patterns",
+      "description": "Frontend development patterns for React, Next.js, state management, performance optimization, and UI best practices. Use when building or reviewing React or Next.js components, state, or render perfor",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/frontend-patterns/SKILL.md",
+      "remote_path": "plugins/devin/skills/frontend-patterns/SKILL.md",
+      "lines": 658,
+      "words": 1692,
+      "code_blocks": 15,
+      "languages": [
+        "typescript"
+      ]
+    },
+    {
+      "name": "fal-ai-media",
+      "description": "Unified media generation via fal.ai MCP \u2014 image, video, and audio. Covers text-to-image (Nano Banana), text/image-to-video (Seedance, Kling, Veo 3), text-to-speech (CSM-1B), and video-to-audio (ThinkS",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/fal-ai-media/SKILL.md",
+      "remote_path": "plugins/devin/skills/fal-ai-media/SKILL.md",
+      "lines": 295,
+      "words": 1003,
+      "code_blocks": 14,
+      "languages": [
+        "json",
+        "python"
+      ]
+    },
+    {
+      "name": "competitive-report-structure",
+      "description": "Assemble scored competitor profile cards (from benchmark-methodology) into a decision-grade competitive report with landscape map, competitor tiers, benchmarking matrix, white-space analysis, strategi",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/competitive-report-structure/SKILL.md",
+      "remote_path": "plugins/devin/skills/competitive-report-structure/SKILL.md",
+      "lines": 158,
+      "words": 1271,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "dmux-workflows",
+      "description": "Multi-agent orchestration using dmux (tmux pane manager for AI agents). Patterns for parallel agent workflows across Claude Code, Codex, OpenCode, and other harnesses. Use when running multiple agent ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/dmux-workflows/SKILL.md",
+      "remote_path": "plugins/devin/skills/dmux-workflows/SKILL.md",
+      "lines": 198,
+      "words": 974,
+      "code_blocks": 10,
+      "languages": [
+        "bash",
+        "json"
+      ]
+    },
+    {
+      "name": "security-review",
+      "description": "Security review checklist and patterns for adding authentication, handling user input, managing secrets, creating API endpoints, or implementing payment and sensitive features.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/security-review/SKILL.md",
+      "remote_path": "plugins/devin/skills/security-review/SKILL.md",
+      "lines": 624,
+      "words": 2866,
+      "code_blocks": 22,
+      "languages": [
+        "bash",
+        "sql",
+        "typescript"
+      ]
+    },
+    {
+      "name": "module-regression",
+      "description": ">-",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/module-regression/SKILL.md",
+      "remote_path": "plugins/devin/skills/module-regression/SKILL.md",
+      "lines": 100,
+      "words": 1177,
+      "code_blocks": 2,
+      "languages": [
+        "markdown"
+      ]
+    },
+    {
+      "name": "brand-voice",
+      "description": "Build a source-derived writing style profile from real posts, essays, launch notes, docs, or site copy, then reuse that profile across content, outreach, and social workflows. Use when the user wants ",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/brand-voice/SKILL.md",
+      "remote_path": "plugins/devin/skills/brand-voice/SKILL.md",
+      "lines": 99,
+      "words": 576,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "e2e-testing",
+      "description": "Playwright E2E testing patterns, Page Object Model, configuration, CI/CD integration, artifact management, and flaky test strategies. Use when writing Playwright tests, structuring page objects, or fi",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/e2e-testing/SKILL.md",
+      "remote_path": "plugins/devin/skills/e2e-testing/SKILL.md",
+      "lines": 345,
+      "words": 1094,
+      "code_blocks": 16,
+      "languages": [
+        "bash",
+        "markdown",
+        "typescript",
+        "yaml"
+      ]
+    },
+    {
+      "name": "api-design",
+      "description": "REST API design patterns including resource naming, status codes, pagination, filtering, error responses, versioning, and rate limiting for production APIs. Use when designing or reviewing REST endpoi",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/api-design/SKILL.md",
+      "remote_path": "plugins/devin/skills/api-design/SKILL.md",
+      "lines": 525,
+      "words": 1629,
+      "code_blocks": 24,
+      "languages": [
+        "go",
+        "json",
+        "python",
+        "typescript"
+      ]
+    },
+    {
+      "name": "backend-patterns",
+      "description": "Backend architecture patterns, API design, database optimization, and server-side best practices for Node.js, Express, and Next.js API routes. Use when building or reviewing Node.js, Express, or Next.",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/backend-patterns/SKILL.md",
+      "remote_path": "plugins/devin/skills/backend-patterns/SKILL.md",
+      "lines": 563,
+      "words": 1613,
+      "code_blocks": 15,
+      "languages": [
+        "typescript"
+      ]
+    },
+    {
+      "name": "frontend-slides",
+      "description": "Create stunning, animation-rich HTML presentations from scratch or by converting PowerPoint files. Use when the user wants to build a presentation, convert a PPT/PPTX to web, or create slides for a ta",
+      "path": "affaan-m--everything-claude-code/plugins/devin/skills/frontend-slides/SKILL.md",
+      "remote_path": "plugins/devin/skills/frontend-slides/SKILL.md",
+      "lines": 192,
+      "words": 1069,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "code-simplifier",
       "description": "\u52d5\u4f5c\u3092\u4fdd\u6301\u3057\u306a\u304c\u3089\u3001\u660e\u78ba\u3055\u3001\u4e00\u8cab\u6027\u3001\u4fdd\u5b88\u6027\u306e\u305f\u3081\u306b\u30b3\u30fc\u30c9\u3092\u7c21\u7d20\u5316\u30fb\u6539\u5584\u3057\u307e\u3059\u3002\u7279\u306b\u6307\u793a\u304c\u306a\u3044\u9650\u308a\u3001\u6700\u8fd1\u5909\u66f4\u3055\u308c\u305f\u30b3\u30fc\u30c9\u306b\u7126\u70b9\u3092\u5f53\u3066\u307e\u3059\u3002",
       "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/code-simplifier.md",
       "remote_path": "docs/ja-JP/agents/code-simplifier.md",
@@ -160131,6 +161639,31 @@
       "code_blocks": 1,
       "languages": [
         "bash"
+      ]
+    },
+    {
+      "name": "bengali-reviewer",
+      "description": "\u30d9\u30f3\u30ac\u30eb\u8a9e\uff08\u30d0\u30f3\u30b0\u30e9\uff09\u30c6\u30ad\u30b9\u30c8\u3092\u6271\u3046\u30b3\u30fc\u30c9\u3092\u3001Unicode\u306e\u6b63\u78ba\u6027\u3001\u9069\u5207\u306a\u6b63\u898f\u5316\u3001\u30b9\u30af\u30ea\u30d7\u30c8\u3092\u610f\u8b58\u3057\u305f\u51e6\u7406\u3001\u56fd\u969b\u5316\u306e\u30d9\u30b9\u30c8\u30d7\u30e9\u30af\u30c6\u30a3\u30b9\u306e\u89b3\u70b9\u3067\u30ec\u30d3\u30e5\u30fc\u3057\u307e\u3059\u3002\u30b3\u30fc\u30c9\u304c\u30d9\u30f3\u30ac\u30eb\u8a9e\u30c6\u30ad\u30b9\u30c8\u3092\u51e6\u7406\u3001\u8868\u793a\u3001\u4fdd\u5b58\u3059\u308b\u5834\u5408\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/bengali-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/bengali-reviewer.md",
+      "lines": 162,
+      "words": 475,
+      "code_blocks": 4,
+      "languages": [
+        "python"
+      ]
+    },
+    {
+      "name": "ruby-reviewer",
+      "description": "\u6163\u7528\u7684\u306aRuby\u3001Active Record\u306e\u30af\u30a8\u30ea\u5b89\u5168\u6027\u3001Rails\u306e\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u30c7\u30d5\u30a9\u30eb\u30c8\u3001RSpec/Minitest\u306e\u54c1\u8cea\u3092\u5c02\u9580\u3068\u3059\u308bRuby\u3068Rails\u306e\u5c02\u9580\u30b3\u30fc\u30c9\u30ec\u30d3\u30e5\u30a2\u30fc\u3002\u3059\u3079\u3066\u306eRuby\u30b3\u30fc\u30c9\u5909\u66f4\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002Ruby\u3068Rails\u30d7\u30ed\u30b8\u30a7\u30af\u30c8\u306b\u5fc5\u9808\u3067\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/ruby-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/ruby-reviewer.md",
+      "lines": 113,
+      "words": 367,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
       ]
     },
     {
@@ -160200,6 +161733,16 @@
       ]
     },
     {
+      "name": "agent-evaluator",
+      "description": "\u30a8\u30fc\u30b8\u30a7\u30f3\u30c8\u306e\u51fa\u529b\u30925\u8ef8\u306e\u54c1\u8cea\u30eb\u30fc\u30d6\u30ea\u30c3\u30af\uff08\u6b63\u78ba\u6027\u3001\u5b8c\u5168\u6027\u3001\u660e\u78ba\u3055\u3001\u5b9f\u884c\u53ef\u80fd\u6027\u3001\u7c21\u6f54\u3055\uff09\u3067\u8a55\u4fa1\u3057\u307e\u3059\u3002\u30e6\u30fc\u30b6\u30fc\u304c\u54c1\u8cea\u8a55\u4fa1\u3092\u6c42\u3081\u308b\u5834\u5408\u3001\u307e\u305f\u306fagent-self-evaluation\u30b9\u30ad\u30eb\u304c\u6709\u52b9\u306a\u5834\u5408\u306b\u3001\u81ea\u660e\u3067\u306a\u3044\u30bf\u30b9\u30af\u306e\u5f8c\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002\u6839\u62e0\u3068\u6539\u5584\u63d0\u6848\u3092\u542b\u3080\u69cb\u9020\u5316\u3055\u308c\u305f\u30b9\u30b3\u30a2\u30ab\u30fc\u30c9\u3092\u4f5c\u6210\u3057\u307e\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/agent-evaluator.md",
+      "remote_path": "docs/ja-JP/agents/agent-evaluator.md",
+      "lines": 218,
+      "words": 758,
+      "code_blocks": 3,
+      "languages": []
+    },
+    {
       "name": "network-troubleshooter",
       "description": "\u30cd\u30c3\u30c8\u30ef\u30fc\u30af\u63a5\u7d9a\u3001\u30eb\u30fc\u30c6\u30a3\u30f3\u30b0\u3001DNS\u3001\u30a4\u30f3\u30bf\u30fc\u30d5\u30a7\u30fc\u30b9\u3001\u30dd\u30ea\u30b7\u30fc\u306e\u75c7\u72b6\u3092\u3001\u30ea\u30fc\u30c9\u30aa\u30f3\u30ea\u30fc\u306eOSI\u30ec\u30a4\u30e4\u30fc\u30ef\u30fc\u30af\u30d5\u30ed\u30fc\u3068\u30a8\u30d3\u30c7\u30f3\u30b9\u306b\u57fa\u3065\u304f\u6839\u672c\u539f\u56e0\u30b5\u30de\u30ea\u30fc\u3067\u8a3a\u65ad\u3057\u307e\u3059\u3002",
       "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/network-troubleshooter.md",
@@ -160244,6 +161787,30 @@
       "languages": [
         "bash",
         "markdown"
+      ]
+    },
+    {
+      "name": "vue-reviewer",
+      "description": "Composition API\u306e\u6b63\u78ba\u6027\u3001\u30ea\u30a2\u30af\u30c6\u30a3\u30d3\u30c6\u30a3\u306e\u843d\u3068\u3057\u7a74\u3001\u30b3\u30f3\u30dd\u30fc\u30cd\u30f3\u30c8\u30a2\u30fc\u30ad\u30c6\u30af\u30c1\u30e3\u3001\u30c6\u30f3\u30d7\u30ec\u30fc\u30c8\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u3001Vue\u56fa\u6709\u306e\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u3092\u5c02\u9580\u3068\u3059\u308bVue.js\u30b3\u30fc\u30c9\u30ec\u30d3\u30e5\u30a2\u30fc\u3002.vue\u30d5\u30a1\u30a4\u30eb\u3001Vue\u3092\u30a4\u30f3\u30dd\u30fc\u30c8\u3059\u308b.ts/.js\u30d5\u30a1\u30a4\u30eb\u3001\u307e\u305f\u306fVue\u30a8\u30b3\u30b7\u30b9\u30c6\u30e0\u306e\u30b3\u30fc\u30c9\uff08Pinia\u3001Vue Router\u3001Nuxt\uff09\u306b\u89e6\u308c\u308b\u5909\u66f4\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002Vue\u30d7\u30ed\u30b8\u30a7\u30af\u30c8\u306b\u5fc5\u9808\u3067\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/vue-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/vue-reviewer.md",
+      "lines": 207,
+      "words": 756,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "gdscript-reviewer",
+      "description": "\u9759\u7684\u578b\u4ed8\u3051\u3001\u30b7\u30fc\u30f3\u3068\u30ce\u30fc\u30c9\u306e\u8a2d\u8a08\u3001\u30b7\u30b0\u30ca\u30eb\u3001\u30e9\u30a4\u30d5\u30b5\u30a4\u30af\u30eb\u306e\u5b89\u5168\u6027\u3001\u30ea\u30bd\u30fc\u30b9\u3001\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u3092\u5c02\u9580\u3068\u3059\u308bGDScript\u3068Godot 4\u306e\u5c02\u9580\u30b3\u30fc\u30c9\u30ec\u30d3\u30e5\u30a2\u30fc\u3002\u3059\u3079\u3066\u306eGDScript\u5909\u66f4\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002Godot\u30d7\u30ed\u30b8\u30a7\u30af\u30c8\u306b\u5fc5\u9808\u3067\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/gdscript-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/gdscript-reviewer.md",
+      "lines": 120,
+      "words": 397,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
       ]
     },
     {
@@ -160361,6 +161928,31 @@
       "words": 70,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "php-reviewer",
+      "description": "PSR-12\u6e96\u62e0\u3001PHP\u306e\u578b\u30b7\u30b9\u30c6\u30e0\u3001Eloquent ORM\u30d1\u30bf\u30fc\u30f3\u3001\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u3001\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u3092\u5c02\u9580\u3068\u3059\u308bPHP\u30b3\u30fc\u30c9\u30ec\u30d3\u30e5\u30a2\u30fc\u3002\u3059\u3079\u3066\u306ePHP\u30b3\u30fc\u30c9\u5909\u66f4\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002PHP\u30d7\u30ed\u30b8\u30a7\u30af\u30c8\u306b\u5fc5\u9808\u3067\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/php-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/php-reviewer.md",
+      "lines": 110,
+      "words": 325,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
+      "name": "marketing-agent",
+      "description": "\u30ad\u30e3\u30f3\u30da\u30fc\u30f3\u8a08\u753b\u3001\u30aa\u30fc\u30c7\u30a3\u30a8\u30f3\u30b9\u8abf\u67fb\u3001\u30dd\u30b8\u30b7\u30e7\u30cb\u30f3\u30b0\u3001\u30b3\u30d4\u30fc\u4f5c\u6210\u3001\u30b3\u30f3\u30c6\u30f3\u30c4\u30ec\u30d3\u30e5\u30fc\u306e\u305f\u3081\u306e\u30de\u30fc\u30b1\u30c6\u30a3\u30f3\u30b0\u6226\u7565\u5bb6\u517c\u30b3\u30d4\u30fc\u30e9\u30a4\u30bf\u30fc\u3002\u30e9\u30f3\u30c7\u30a3\u30f3\u30b0\u30da\u30fc\u30b8\u3001\u30e1\u30fc\u30eb\u30b7\u30fc\u30b1\u30f3\u30b9\u3001\u30bd\u30fc\u30b7\u30e3\u30eb\u6295\u7a3f\u3001\u5e83\u544a\u30b3\u30d4\u30fc\u3001\u77ed\u5c3a\u52d5\u753b\u30b9\u30af\u30ea\u30d7\u30c8\u3001\u30b3\u30f3\u30c6\u30f3\u30c4\u30ab\u30ec\u30f3\u30c0\u30fc\u3092\u30ab\u30d0\u30fc\u3057\u307e\u3059\u3002\u88fd\u54c1\u30ed\u30fc\u30f3\u30c1\u3084\u30de\u30fc\u30b1\u30c6\u30a3\u30f3\u30b0\u30ad\u30e3\u30f3\u30da\u30fc\u30f3\u3092\u8a08\u753b\u307e\u305f\u306f\u5b9f\u884c\u3057\u305f\u3044\u3068\u304d\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/marketing-agent.md",
+      "remote_path": "docs/ja-JP/agents/marketing-agent.md",
+      "lines": 160,
+      "words": 353,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ]
     },
     {
       "name": "swift-reviewer",
@@ -160501,6 +162093,18 @@
       ]
     },
     {
+      "name": "react-reviewer",
+      "description": "\u30d5\u30c3\u30af\u306e\u6b63\u78ba\u6027\u3001\u30ec\u30f3\u30c0\u30ea\u30f3\u30b0\u30d1\u30d5\u30a9\u30fc\u30de\u30f3\u30b9\u3001\u30b5\u30fc\u30d0\u30fc/\u30af\u30e9\u30a4\u30a2\u30f3\u30c8\u30b3\u30f3\u30dd\u30fc\u30cd\u30f3\u30c8\u5883\u754c\u3001\u30a2\u30af\u30bb\u30b7\u30d3\u30ea\u30c6\u30a3\u3001React\u56fa\u6709\u306e\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u3092\u5c02\u9580\u3068\u3059\u308bReact/JSX\u30b3\u30fc\u30c9\u30ec\u30d3\u30e5\u30a2\u30fc\u3002.tsx/.jsx\u30d5\u30a1\u30a4\u30eb\u307e\u305f\u306fReact\u30b3\u30f3\u30dd\u30fc\u30cd\u30f3\u30c8\u30ed\u30b8\u30c3\u30af\u306b\u89e6\u308c\u308b\u5909\u66f4\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002React\u30d7\u30ed\u30b8\u30a7\u30af\u30c8\u306b\u5fc5\u9808\u3067\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/react-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/react-reviewer.md",
+      "lines": 168,
+      "words": 532,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
       "name": "a11y-architect",
       "description": "WCAG 2.2\u6e96\u62e0\u306b\u7279\u5316\u3057\u305f\u30a2\u30af\u30bb\u30b7\u30d3\u30ea\u30c6\u30a3\u30a2\u30fc\u30ad\u30c6\u30af\u30c8\u3002Web\u304a\u3088\u3073\u30cd\u30a4\u30c6\u30a3\u30d6\u30d7\u30e9\u30c3\u30c8\u30d5\u30a9\u30fc\u30e0\u306eUI\u30b3\u30f3\u30dd\u30fc\u30cd\u30f3\u30c8\u8a2d\u8a08\u3001\u30c7\u30b6\u30a4\u30f3\u30b7\u30b9\u30c6\u30e0\u306e\u78ba\u7acb\u3001\u307e\u305f\u306f\u30a4\u30f3\u30af\u30eb\u30fc\u30b7\u30d6\u306a\u30e6\u30fc\u30b6\u30fc\u30a8\u30af\u30b9\u30da\u30ea\u30a8\u30f3\u30b9\u306e\u305f\u3081\u306e\u30b3\u30fc\u30c9\u76e3\u67fb\u6642\u306b\u7a4d\u6975\u7684\u306b\u4f7f\u7528\u3057\u307e\u3059\u3002",
       "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/a11y-architect.md",
@@ -160522,6 +162126,18 @@
       "words": 82,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "spec-miner",
+      "description": "\u65e2\u5b58\u306e\u30b3\u30fc\u30c9\u30d9\u30fc\u30b9\u304b\u3089OpenSpec\u5411\u3051\u306e\u632f\u308b\u821e\u3044\u4ed5\u69d8\u3092\u62bd\u51fa\u3057\u307e\u3059\u3002\u69cb\u9020\u5316\u30e1\u30bf\u30c7\u30fc\u30bf\uff08entities\u3001enforced\u3001id\u3001\u30c6\u30b9\u30c8\u30a2\u30f3\u30ab\u30fc\uff09\u3092\u6301\u3064\u30d5\u30e9\u30c3\u30c8\u306aRequirement\u30d6\u30ed\u30c3\u30af\u3068Invariant\u30d6\u30ed\u30c3\u30af\u3092\u751f\u6210\u3057\u307e\u3059\u3002\u51fa\u529b\u5148\u306fopenspec/specs/<capability>/spec.md\u3067\u3059\u3002\u5b8c\u5168\u306b\u81ea\u5df1\u30d6\u30fc\u30c8\u30b9\u30c8\u30e9\u30c3\u30d7\u53ef\u80fd\u3067\u3001codebase-onboarding\u3078\u306e\u4f9d\u5b58\u306f",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/spec-miner.md",
+      "remote_path": "docs/ja-JP/agents/spec-miner.md",
+      "lines": 220,
+      "words": 723,
+      "code_blocks": 1,
+      "languages": [
+        "markdown"
+      ]
     },
     {
       "name": "kotlin-reviewer",
@@ -160559,6 +162175,16 @@
       "languages": [
         "markdown"
       ]
+    },
+    {
+      "name": "commit-reviewer",
+      "description": "\u30b9\u30c6\u30fc\u30b8\u3055\u308c\u305fdiff\u3092\u30ec\u30d3\u30e5\u30fc\u3057\u3001\u30ea\u30dd\u30b8\u30c8\u30ea\u306e\u5b9f\u969b\u306e\u5c65\u6b74\u306e\u898f\u7bc4\u306b\u6cbf\u3063\u305fConventional Commits\u6e96\u62e0\u306e\u30e1\u30c3\u30bb\u30fc\u30b8\u3092\u4f5c\u6210\u3057\u307e\u3059\u3002\u30b3\u30df\u30c3\u30c8\u524d\u3001\u307e\u305f\u306f\u30b3\u30df\u30c3\u30c8\u30e1\u30c3\u30bb\u30fc\u30b8\u306e\u4f5c\u6210\u3084\u78ba\u8a8d\u3092\u4f9d\u983c\u3055\u308c\u305f\u3068\u304d\u306b\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/commit-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/commit-reviewer.md",
+      "lines": 99,
+      "words": 250,
+      "code_blocks": 3,
+      "languages": []
     },
     {
       "name": "network-config-reviewer",
@@ -160789,6 +162415,29 @@
       ]
     },
     {
+      "name": "rag-pipeline-reviewer",
+      "description": "RAG\uff08Retrieval-Augmented Generation\uff09\u30d1\u30a4\u30d7\u30e9\u30a4\u30f3\u3092\u3001\u691c\u7d22\u54c1\u8cea\u3001\u30c1\u30e3\u30f3\u30ad\u30f3\u30b0\u6226\u7565\u3001\u57cb\u3081\u8fbc\u307f\u306e\u9078\u629e\u3001\u8a55\u4fa1\u30ab\u30d0\u30ec\u30c3\u30b8\u306e\u89b3\u70b9\u3067\u30ec\u30d3\u30e5\u30fc\u3057\u307e\u3059\u3002\u30e6\u30fc\u30b6\u30fc\u304cRAG\u30b7\u30b9\u30c6\u30e0\u3084\u30d9\u30af\u30c8\u30eb\u30b9\u30c8\u30a2\u7d71\u5408\u3092\u69cb\u7bc9\u3001\u5909\u66f4\u3001\u30c7\u30d0\u30c3\u30b0\u3059\u308b\u3068\u304d\u3001\u307e\u305f\u306f\u691c\u7d22\u7cbe\u5ea6\u306b\u3064\u3044\u3066\u8cea\u554f\u3059\u308b\u3068\u304d\u306b\u547c\u3073\u51fa\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/rag-pipeline-reviewer.md",
+      "remote_path": "docs/ja-JP/agents/rag-pipeline-reviewer.md",
+      "lines": 81,
+      "words": 233,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "react-build-resolver",
+      "description": "Vite\u3001webpack\u3001Next.js\u3001Create React App\u3001Parcel\u3001esbuild\u3001Bun\u306b\u308f\u305f\u308bReact\u306e\u30d3\u30eb\u30c9\u5931\u6557\u3092\u8a3a\u65ad\u3057\u4fee\u6b63\u3057\u307e\u3059\u3002JSX/TSX\u306e\u30b3\u30f3\u30d1\u30a4\u30eb\u30a8\u30e9\u30fc\u3001\u30cf\u30a4\u30c9\u30ec\u30fc\u30b7\u30e7\u30f3\u306e\u4e0d\u4e00\u81f4\u3001\u30b5\u30fc\u30d0\u30fc/\u30af\u30e9\u30a4\u30a2\u30f3\u30c8\u30b3\u30f3\u30dd\u30fc\u30cd\u30f3\u30c8\u5883\u754c\u306e\u5931\u6557\u3001\u578b\u306e\u6b20\u843d\u3001\u30d0\u30f3\u30c9\u30e9\u30fc\u56fa\u6709\u306e\u8a2d\u5b9a\u554f\u984c\u3092\u3001\u6700\u5c0f\u9650\u306e\u5916\u79d1\u7684\u5909\u66f4\u3067\u51e6\u7406\u3057\u307e\u3059\u3002React\u306e\u30d3\u30eb\u30c9\u304c\u5931\u6557\u3057\u305f\u3068\u304d\u306b\u5fc5\u305a\u4f7f\u7528\u3057\u3066\u304f\u3060\u3055\u3044\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/react-build-resolver.md",
+      "remote_path": "docs/ja-JP/agents/react-build-resolver.md",
+      "lines": 246,
+      "words": 1054,
+      "code_blocks": 5,
+      "languages": [
+        "bash",
+        "text"
+      ]
+    },
+    {
       "name": "fastapi-reviewer",
       "description": "FastAPI\u30a2\u30d7\u30ea\u30b1\u30fc\u30b7\u30e7\u30f3\u306e\u975e\u540c\u671f\u306e\u6b63\u78ba\u6027\u3001\u4f9d\u5b58\u6027\u6ce8\u5165\u3001Pydantic\u30b9\u30ad\u30fc\u30de\u3001\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u3001OpenAPI\u54c1\u8cea\u3001\u30c6\u30b9\u30c8\u3001\u30d7\u30ed\u30c0\u30af\u30b7\u30e7\u30f3\u5bfe\u5fdc\u3092\u30ec\u30d3\u30e5\u30fc\u3057\u307e\u3059\u3002",
       "path": "affaan-m--everything-claude-code/docs/ja-JP/agents/fastapi-reviewer.md",
@@ -160810,6 +162459,18 @@
       "code_blocks": 1,
       "languages": [
         "markdown"
+      ]
+    },
+    {
+      "name": "skill-host-compat",
+      "description": "\u30b9\u30ad\u30eb\u306e PR \u306e\u524d\u306b\u3001ECC \u30b9\u30ad\u30eb\u3092 Codex\uff0fCursor \u5b89\u5168\u306a\u30d5\u30ed\u30f3\u30c8\u30de\u30bf\u30fc\u3068 Claude \u5c02\u7528\u306e\u7f6e\u63db\u306b\u3064\u3044\u3066 lint \u3057\u307e\u3059\u3002",
+      "path": "affaan-m--everything-claude-code/docs/ja-JP/commands/skill-host-compat.md",
+      "remote_path": "docs/ja-JP/commands/skill-host-compat.md",
+      "lines": 43,
+      "words": 98,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
       ]
     },
     {
@@ -161458,7 +163119,7 @@
       "path": "affaan-m--everything-claude-code/docs/ja-JP/skills/security-scan/SKILL.md",
       "remote_path": "docs/ja-JP/skills/security-scan/SKILL.md",
       "lines": 165,
-      "words": 356,
+      "words": 357,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -167596,7 +169257,7 @@
       "path": "affaan-m--everything-claude-code/docs/zh-CN/skills/security-scan/SKILL.md",
       "remote_path": "docs/zh-CN/skills/security-scan/SKILL.md",
       "lines": 173,
-      "words": 390,
+      "words": 398,
       "code_blocks": 7,
       "languages": [
         "bash",

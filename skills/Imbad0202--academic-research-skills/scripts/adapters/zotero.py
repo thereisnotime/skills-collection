@@ -36,7 +36,7 @@ from scripts.adapters._common import (  # noqa: E402
 )
 
 ADAPTER_NAME = "zotero.py"
-ADAPTER_VERSION = "1.1.1"
+ADAPTER_VERSION = "1.1.2"
 
 # v3.10 (spec §3 PR-B item 13): Zotero item type → venue_type. Zotero's itemType
 # is structured source metadata, so this is `adapter_declared` provenance — NOT
@@ -230,8 +230,17 @@ def main() -> int:
     except json.JSONDecodeError as e:
         print(f"ERROR: input is not valid JSON: {e}", file=sys.stderr)
         return 1
+    # A Better BibTeX JSON export is an object that holds the items next to
+    # its config, version and collections. A bare array of items is also read.
+    if isinstance(data, dict) and isinstance(data.get("items"), list):
+        data = data["items"]
     if not isinstance(data, list):
-        print(f"ERROR: expected top-level JSON array, got {type(data).__name__}", file=sys.stderr)
+        got = "an object without an items array" if isinstance(data, dict) else type(data).__name__
+        print(
+            "ERROR: expected a Better BibTeX JSON export (an object with an "
+            f"items array) or an array of items, got {got}",
+            file=sys.stderr,
+        )
         return 1
 
     entries: list[dict] = []
@@ -285,8 +294,8 @@ def main() -> int:
         if not year:
             missing.append("year")
 
-        # Design §398-399: source_pointer must be a real Zotero URI — either
-        # itemID (numeric, preferred) or the 8-char library key.  @citekey is
+        # Design §5.3: source_pointer must be a real Zotero URI, built from
+        # the 8-char item key (or itemID when there is no key).  @citekey is
         # not a documented Zotero URI form and is rejected.
         if not item_id and not zotero_key:
             missing.append("source_pointer")
@@ -324,11 +333,11 @@ def main() -> int:
         # required fields are guaranteed valid at this point.
         final_key = ensure_unique_citekey(citekey, seen_keys)
 
-        source_pointer = (
-            f"zotero://select/items/0_{item_id}"
-            if item_id
-            else f"zotero://select/items/{zotero_key}"
-        )
+        # Zotero reads zotero://select/items/<libraryID>_<key>, 0 being the
+        # user's library. A Better BibTeX export gives each item its key and
+        # a numeric itemID that is local to one database, so the key comes
+        # first; an item without a key falls back to itemID.
+        source_pointer = f"zotero://select/items/0_{zotero_key or item_id}"
 
         venue = (
             item.get("publicationTitle")

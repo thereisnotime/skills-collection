@@ -393,8 +393,25 @@ def test_zotero_key_used_as_source_pointer(tmp_path, load_yaml):
     entries = pp["literature_corpus"]
     assert len(entries) == 1
     # source_pointer must use the Zotero key, not @citekey
-    assert entries[0]["source_pointer"] == "zotero://select/items/ABCD1234"
+    assert entries[0]["source_pointer"] == "zotero://select/items/0_ABCD1234"
     assert "@" not in entries[0]["source_pointer"]
+
+
+def test_source_pointer_uses_the_key_not_the_local_item_id(tmp_path, load_yaml):
+    """A Better BibTeX export gives each item a numeric itemID and an 8-char key.
+
+    Zotero reads zotero://select/items/0_1 as the item whose key is "1" in the
+    user's library, so the pointer has to carry the key."""
+    corpus, log = _run_items(tmp_path, [_full_item(itemID=1, key="ABCD1234")], load_yaml)
+    assert log["rejected"] == []
+    assert corpus[0]["source_pointer"] == "zotero://select/items/0_ABCD1234"
+
+
+def test_source_pointer_without_a_key_falls_back_to_the_item_id(tmp_path, load_yaml):
+    """A Better BibTeX export has a key on every item; without one, itemID is used."""
+    corpus, log = _run_items(tmp_path, [_full_item(itemID=42, key=None)], load_yaml)
+    assert log["rejected"] == []
+    assert corpus[0]["source_pointer"] == "zotero://select/items/0_42"
 
 
 # ---------------------------------------------------------------------------
@@ -814,3 +831,39 @@ def test_rejected_item_between_two_items_with_one_key_frees_only_its_own_key(tmp
     corpus, log = _run_items(tmp_path, items, load_yaml)
     assert [row["source"] for row in log["rejected"]] == ["2"]
     assert {e["citation_key"]: e["year"] for e in corpus} == {"smith2024": 2024, "smith2024a": 2023}
+
+
+# --- A Better BibTeX JSON export is an object with an items array -----------
+
+def _bbt_export(items):
+    """A BetterBibTeX JSON export (File > Export Library), minus its version block."""
+    return {
+        "config": {"id": "36a3b0b5-bad0-4a04-b79b-441c7cef77db", "label": "BetterBibTeX JSON",
+                   "preferences": {}, "options": {"exportNotes": True}},
+        "collections": {},
+        "items": items,
+    }
+
+
+def test_better_bibtex_json_export_object_is_read(tmp_path, load_yaml):
+    src = tmp_path / "export.json"
+    src.write_text(json.dumps(_bbt_export([_full_item()])), encoding="utf-8")
+    p = tmp_path / "p.yaml"
+    r = tmp_path / "r.yaml"
+    res = _run("--input", str(src), "--passport", str(p), "--rejection-log", str(r))
+    assert res.returncode == 0, res.stderr
+    assert [e["citation_key"] for e in load_yaml(p)["literature_corpus"]] == ["smith2024"]
+    assert load_yaml(r)["rejected"] == []
+
+
+@pytest.mark.parametrize("data", [{}, {"items": {"a": 1}}, "text"],
+                         ids=["object-without-items", "items-not-a-list", "string"])
+def test_input_that_is_neither_an_export_nor_an_array_fails_loud(tmp_path, data):
+    src = tmp_path / "in.json"
+    src.write_text(json.dumps(data), encoding="utf-8")
+    res = _run("--input", str(src), "--passport", str(tmp_path / "p.yaml"),
+               "--rejection-log", str(tmp_path / "r.yaml"))
+    assert res.returncode == 1
+    assert "an object with an items array" in res.stderr
+    assert not (tmp_path / "p.yaml").exists()
+    assert not (tmp_path / "r.yaml").exists()
