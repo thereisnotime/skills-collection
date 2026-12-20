@@ -43,15 +43,17 @@ CP="$ROOT/packages/control-plane"
 
 echo "TEST: dashboard UI logic, Start route, build"
 
-res="$(bun "$ROOT/tests/min/fixtures/control-ui.ts" "$ROOT" 2>&1)"
-while IFS= read -r l; do
-    case "$l" in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac
-done <<< "$res"
-case "$res" in *PASS*) ;; *) bad "driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
-
+# The build comes first: the frame legs (D1, D3, D8) open it in a real browser engine.
 out="$(cd "$CP/ui" && bunx tsc --noEmit 2>&1)" && ok "the UI type-checks" || bad "UI tsc errors: $(head -3 <<< "$out" | tr '\n' ' ')"
 out="$(cd "$CP/ui" && bunx vite build --outDir "$T/dist" --emptyOutDir 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ -s "$T/dist/index.html" ] && ok "the UI builds into a scratch directory" || bad "vite build failed: $(tail -3 <<< "$out" | tr '\n' ' ')"
+
+res="$(LOKI_UI_DIST="$T/dist" bun "$ROOT/tests/min/fixtures/control-ui.ts" "$ROOT" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; SKIP*) echo "$l" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 if grep -rqiE "sample data|loki-factory-v7" "$CP/ui/src" "$T/dist" 2>/dev/null; then bad "sample data text found in the UI source or build"; else ok "no sample data text in the UI"; fi
 if grep -rqE "fonts.googleapis|cdn\." "$T/dist" 2>/dev/null; then bad "the build loads a remote font or script"; else ok "the build loads nothing remote"; fi
 
@@ -380,5 +382,19 @@ console.log([j(r.promiseView([{ type: "stage.skipped", stage: "plan", data: { pr
 [ "$PRV" = '{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"},{"line":"y","check":"unclassified"}]}|{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"}]}|{"none":"LOKI_JUDGE is off, so no model wrote the list"}|null|small task: implementer plans; 2 promised lines written before the build|skipped: small task: implementer plans; 2 promised...|{"source":"judge","lines":[{"line":"Expired sessions are deleted","check":"unclassified"}]}|null' ] \
     && ok "Release B Hub: a run without its own list shows the promise the plan stage recorded (an unknown check reads unclassified), the judge event of a cut plan stage (intake-promise for a run recorded before Release A, understand after it; an understand event with no promise, as for an issue with its own list, is null), or why no list was written; nothing recorded is null; a skipped Contract stage shows the plan's own reason" \
     || bad "Release B Hub gave: $PRV"
+
+# ---- Release 11.250.0 Hub fixtures (verify in the Hub): each driver prints PASS/FAIL lines; a driver that does not exist yet is skipped with a line ----
+# control-verify-routes.ts: GET /v1/verify-pr/checks and /setup (stubbed gh). control-checks.ts: the Pull request checks page. control-setup.ts: the Loki verify setup card and the network card.
+for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:control-checks:" "setup:control-setup:"; do
+    tag="${spec%%:*}"; rest="${spec#*:}"; fx="${rest%%:*}"; dir="${rest#*:}"
+    echo "TEST: Hub $tag fixture ($fx.ts)"
+    if [ ! -f "$ROOT/tests/min/fixtures/$fx.ts" ]; then echo "SKIP: tests/min/fixtures/$fx.ts does not exist yet (its lane has not landed)"; continue; fi
+    mkdir -p "$T/home-$tag"; [ -n "$dir" ] && mkdir -p "$dir"
+    res="$(LOKI_CONTROL=0 HOME="$T/home-$tag" bun "$ROOT/tests/min/fixtures/$fx.ts" "$ROOT" ${dir:+"$dir"} 2>&1)"
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "$tag: ${l#PASS }" ;; FAIL\ *) bad "$tag: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    case "$res" in *PASS*) ;; *) bad "$tag driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+done
 
 finish

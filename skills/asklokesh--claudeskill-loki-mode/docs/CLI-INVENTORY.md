@@ -2,7 +2,7 @@
 
 Generated from `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-cli-modern-doc.ts`. Do not edit by hand; the registry guard fails when this file is stale.
 
-Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps working, never shown: machine consumers, CI, dev and enterprise ops), FOLD (behavior moves into the command in the Replacement column; the old name stays a hidden alias that runs unchanged; the replacement may not exist yet), REMOVED (no dependent found; bin/loki exits 2 with the replacement line).
+Classes: KEEP (the core commands in `loki help all` and completions), HIDE (keeps working, never shown: machine consumers, CI, dev and enterprise ops), FOLD (behavior moves into the command in the Replacement column; the old name stays a hidden alias that runs unchanged; the replacement may not exist yet), REMOVED (no dependent found; bin/loki exits 2 with the replacement line).
 
 ## Counts
 
@@ -15,14 +15,14 @@ Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps wo
 
 ## Commands
 
-Evidence (#777): real run, suite (a passing leg in a finished suite log on a release tree) or code only (nothing has shown it working; it still runs). `loki --help` lists code-only core commands under Experimental.
+Evidence (#777): real run, test suite (a passing leg in a finished log of Loki's own tests on a release tree) or code only (nothing has shown it working; it still runs). `loki --help` lists only commands shown by a real run or a test suite; the code-only core commands are named in one line and listed under Experimental in `loki help all`.
 
 | Command | Where dispatched | Class | Evidence | Reason | Replacement |
 | --- | --- | --- | --- | --- | --- |
 | version | loki-ts/src/cli.ts | HIDE | code only | Bun-native, no legacy dependency |  |
-| status | bun route, bash fallthrough | KEEP | suite | Reads both engines; fold legacy fields into the v10 view |  |
+| status | bun route, bash fallthrough | KEEP | test suite | Reads both engines; fold legacy fields into the v10 view |  |
 | stats | loki-ts/src/cli.ts | HIDE | code only | Deprecated alias; use report session |  |
-| doctor | bun route, bash fallthrough | KEEP | suite | Core onboarding gate |  |
+| doctor | bun route, bash fallthrough | KEEP | test suite | Core onboarding gate |  |
 | provider | bun route, bash fallthrough | FOLD | code only | Provider-agnostic core | loki config set provider NAME |
 | memory | bun route, bash fallthrough | HIDE | code only | Memory still carries legacy store paths |  |
 | lessons | loki-ts/src/cli.ts | HIDE | code only | R3 approved learning; the same subtree as loki memory lessons |  |
@@ -34,11 +34,11 @@ Evidence (#777): real run, suite (a passing leg in a finished suite log on a rel
 | receipt | bun route, bash fallthrough | KEEP | code only | The Evidence Receipt |  |
 | proof | bun route, bash fallthrough | KEEP | code only | Alias of receipt |  |
 | wiki | bun route, bash fallthrough | FOLD | code only | Bun-native knowledge feature | loki chat |
-| control | bun route, bash fallthrough | KEEP | suite | D56 control plane, on by default |  |
+| control | bun route, bash fallthrough | KEEP | test suite | D56 control plane, on by default |  |
 | runs | loki-ts/src/cli.ts | FOLD | code only | R100-008: one list over the loki projects registry | loki status |
 | intent | loki-ts/src/cli.ts | FOLD | code only | Read-only intent view | loki status <run> |
 | kpis | loki-ts/src/cli.ts | HIDE | code only | Bun-native KPI report |  |
-| improve | loki-ts/src/cli.ts | HIDE | suite | New: no command owns cross-run failure causes; stats --outcomes owns numbers per run, lessons owns PR lessons |  |
+| improve | loki-ts/src/cli.ts | HIDE | test suite | New: no command owns cross-run failure causes; stats --outcomes owns numbers per run, lessons owns PR lessons |  |
 | report | bun route, bash fallthrough | HIDE | code only | Mixed route; only kpis is Bun |  |
 | trust | bun route, bash fallthrough | FOLD | code only | Trust trajectory surface | loki status --json |
 | crash | bun route, bash fallthrough | HIDE | code only | Local-only crash plumbing |  |
@@ -47,10 +47,10 @@ Evidence (#777): real run, suite (a passing leg in a finished suite log on a rel
 | slack | loki-ts/src/cli.ts | HIDE | code only | Bun-native integration |  |
 | queue | loki-ts/src/cli.ts | FOLD | code only | Governor-aware batch of issue-mode runs | loki start owner/repo#1 owner/repo#2 |
 | outbox | loki-ts/src/cli.ts | HIDE | code only | Operator view of ticket and change-record deliveries |  |
-| issues | loki-ts/src/cli.ts | FOLD | suite | Mass issue pickup on the T7 queue | loki start owner/repo --label L --limit N --parallel K |
+| issues | loki-ts/src/cli.ts | FOLD | test suite | Mass issue pickup on the T7 queue | loki start owner/repo --label L --limit N --parallel K |
 | claim | loki-ts/src/cli.ts | HIDE | code only | ADR-0007 branch claim and fence |  |
 | undo | loki-ts/src/cli.ts | KEEP | code only | UNDO-1/2: --plan is read-only, apply behind LOKI_UNDO=1 |  |
-| verify-pr | loki-ts/src/cli.ts | FOLD | code only | VPR-2: fail-to-pass check (VERIFIED from the issue, TESTED from the PR's own tests) | loki verify <PR url> |
+| verify-pr | loki-ts/src/cli.ts | FOLD | real run | VPR-2: fail-to-pass check (VERIFIED from the issue, TESTED from the PR's own tests) | loki verify <PR url> |
 | address | loki-ts/src/cli.ts | HIDE | code only | R1 PR review loop: one verified run per comment; --post pushes and replies |  |
 | answer | loki-ts/src/cli.ts | FOLD | code only | v10 blocked-run flow; review questions on PARTIAL runs | loki start --answer "<text>" |
 | engine10 | loki-ts/src/cli.ts | HIDE | code only | The v10 engine |  |
@@ -67,14 +67,14 @@ Evidence (#777): real run, suite (a passing leg in a finished suite log on a rel
 | quickstart | autonomy/loki | FOLD | code only | Onboarding path | loki "<idea>" in an empty folder |
 | init | autonomy/loki | REMOVED |  | Templates predate v10 | Use: loki "<idea>" in an empty folder |
 | template | autonomy/loki | REMOVED |  | Engine-neutral | Use: loki start "<one-line goal>" |
-| verify | autonomy/loki | KEEP | suite | Legacy proof vs v10 verify split |  |
+| verify | autonomy/loki | KEEP | test suite | Legacy proof vs v10 verify split |  |
 | keys | autonomy/loki | FOLD | code only | Receipt signing | loki receipt key |
 | review | autonomy/loki | HIDE | code only | Gates are legacy-shaped |  |
 | dashboard | autonomy/loki | FOLD | code only | Overlaps Control Plane | loki control open |
 | config | autonomy/loki | KEEP | code only | Mixed legacy keys |  |
 | mcp | autonomy/loki | HIDE | code only | Engine-neutral |  |
 | acp | autonomy/loki | HIDE | code only | Engine-neutral |  |
-| stop | autonomy/loki | KEEP | suite | Session control |  |
+| stop | autonomy/loki | KEEP | test suite | Session control |  |
 | pause | bun route, bash fallthrough | FOLD | code only | Session control; Bun writes the Loki 10 run request, bash keeps the legacy PAUSE file | loki stop --graceful |
 | resume | bun route, bash fallthrough | FOLD | code only | Session control; Bun clears a Loki 10 pause, bash keeps the legacy resume | loki start |
 | cancel | bun route, bash fallthrough | FOLD | code only | Session control; Loki 10 only | loki stop --graceful |

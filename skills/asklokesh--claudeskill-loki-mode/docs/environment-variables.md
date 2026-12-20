@@ -438,7 +438,19 @@ detected full test command (the `deep.ts` per-runner table); a full-test
 failure counts like any failing check, and a `not_run` result is added to
 `not_proven`. Reviewer, council and security scan are not run by fast verify at
 any tier, so they stay recorded as not run; nothing marks a skipped check as
-passing. Record shape: `{version, tier, computed, reasons[], stats{files, lines,
+passing. Whatever the tier, a push Loki makes of a run's work first checks for
+secrets (the secret part of the security scan, `stages/pr.ts` `scanBeforePush`):
+the lines the change adds against its base, and the lines each commit being sent
+added and a later one removed, because the history is pushed too. A match is not
+pushed: the branch stays on this machine and one line names the file, the line
+and, for an earlier commit, the commit. A new file that only has a secret-like
+name (`.npmrc`, `*.pem`) is pushed, the pull request is a draft where Loki can
+open one as a draft, and one line names the file; at the high tier verify itself
+still refuses such a name. When the check cannot finish, the push goes on in the
+same way and one line says so. Not covered: what a merge commit adds and a later
+commit removes, commits already on origin, the run folder a Hub worker pushes as
+its evidence commit (`.loki/runs/<id>`), `loki github publish`, and the GitHub
+Actions publish job. Record shape: `{version, tier, computed, reasons[], stats{files, lines,
 sensitive[], tests_modified[], tests_deleted[], api[]}, checks_selected[],
 checks_deferred[], override?, override_ignored?, summary}`.
 
@@ -587,8 +599,8 @@ banners you might expect. These variables control the remaining `[INFO]` and
 | `LOKI_AI_MARKING` | unset (off) | `1` (exactly) adds machine-readable trailers to the Loki commit (`AI-Generated: true`, `AI-Provider`, `AI-Model`, `Loki-Receipt`, after `Loki-Run`) and one `AI-Generated: true (...)` marker line under the verdict in the PR body. Values are single-line and bounded. Off, the commit and PR body are byte-identical to before. |
 | `LOKI_ACTOR` | unset (git `user.name`) | Who asked for a run (`actor` in the intent record on `run.started`), and who approves with `loki policy approve` when `--by` is not given. |
 | `LOKI_SERVICENOW_URL` | unset | ServiceNow instance base URL (for example `https://acme.service-now.com`) for run write-back. ServiceNow write-back is off unless this is https (http only to a loopback host), a credential is set (`LOKI_SERVICENOW_TOKEN`, or `LOKI_SERVICENOW_USER` and `LOKI_SERVICENOW_PASSWORD`) and `LOKI_WRITEBACK_ISSUE` holds an incident or change request number (`INC...`, `CHG...`); an http URL to another host is skipped with one stderr line. `loki doctor --airgap` names the host. The other ServiceNow settings are listed at the top of `loki-ts/src/integrations/servicenow.ts`; [the enterprise page](../wiki/Enterprise.md) covers the outbox that retries the write-back. |
-| `LOKI_VPR_IMAGE` | unset (picked from the repository) | The container image `loki verify-pr` runs the pull request's checks and installs its dependencies in (`scripts/verify-pr-sandbox.sh`). Unset, Loki picks a pinned image from the repository (`node:22-bookworm-slim`, `python:3.12-slim-bookworm` or `golang:1.23-bookworm`, by digest) and pulls it once. Set, the image must already be present locally; Loki never pulls it, and a missing one is BLOCKED (exit 2). See `docs/verify-pr.md`. |
-| `LOKI_VPR_MEMORY` | `2g` | Memory limit of each `loki verify-pr` container (tmpfs use counts against it). Docker size such as `1536m` or `4g`. |
+| `LOKI_VPR_IMAGE` | unset (picked from the repository) | The container image `loki verify-pr` runs the pull request's checks and installs its dependencies in (`scripts/verify-pr-sandbox.sh`). Unset, Loki picks a pinned official image in a Node, Python or Go version the repository accepts and pulls it once. Set, the image must already be present locally; Loki never pulls it, and a missing one is BLOCKED (exit 2). See `docs/verify-pr.md`. |
+| `LOKI_VPR_MEMORY` | `2g`, `4g` for an install | Memory limit of each `loki verify-pr` container (tmpfs use counts against it). Docker size such as `1536m` or `4g`. |
 | `LOKI_VPR_CPUS` | `2` | CPUs of each `loki verify-pr` container (a number such as `1` or `1.5`). |
 | `LOKI_VPR_DISK` | `1g` | Size of the in-memory work folder each `loki verify-pr` check run copies the source into (`/work`; `/tmp` is 512m). |
 | `LOKI_VPR_TIMEOUT` | `900` | Seconds each `loki verify-pr` container run may take (an install, a check, or a package suite), 1 to 3600. |

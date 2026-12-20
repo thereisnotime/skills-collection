@@ -1,6 +1,6 @@
 // local_repos: the server-side map from source_id to a real repo path. Filled only by local discovery (never by /v1/ingest);
 // the path never leaves the server. The API exposes display names only.
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
@@ -16,6 +16,9 @@ import { deliverySettingsPath, loadDeliverySettings, OBSERVED_GITHUB } from "../
 import { githubActionsObserver } from "../../../../loki-ts/src/integrations/github.ts";
 import { ingest } from "./ingest.ts";
 import { discoverLocalRepos } from "../shipper/discover.ts";
+import { fitLines, initWorkflow, isBranchName, keptSettings, newFileLink } from "../../../../loki-ts/src/commands/verify_pr.ts";
+import { originSlug } from "./routes/workspace.ts";
+import { originOk } from "./routes/start.ts";
 
 /** Upsert every locally discovered repo. Returns the number of repos known. */
 export function syncLocalRepos(db: Db, repoDir: string, env: NodeJS.ProcessEnv = process.env): number {
@@ -47,8 +50,15 @@ export type GhRunner = (argv: string[]) => Promise<{ code: number; stdout: strin
 export const ghRunner = (bin = "gh", timeoutMs = 15000): GhRunner => (argv) => new Promise((done) => {
   let settled = false;
   const finish = (r: { code: number; stdout: string; stderr: string }): void => { if (!settled) { settled = true; clearTimeout(backstop); done(r); } };
-  const child = execFile(bin, argv, { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 2_000_000, shell: false }, (err, stdout, stderr) => {
-    finish({ code: err ? (typeof (err as { code?: unknown }).code === "number" ? (err as { code: number }).code : 1) : 0, stdout: String(stdout), stderr: String(stderr || (err?.message ?? "")) });
+  const child = execFile(bin, argv, { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 32_000_000, shell: false }, (err, stdout, stderr) => {
+    if (err) {
+      const e = err as { code?: unknown; killed?: boolean; signal?: string | null; message: string };
+      // a killed child has no code and no stderr, and Node's own message holds the whole argv (a GraphQL query): never let that reach a page
+      if (e.killed || e.signal === "SIGKILL") return finish({ code: 124, stdout: "", stderr: "timed out" });
+      const msg = /^Command failed:/.test(e.message) ? "" : e.message;
+      return finish({ code: typeof e.code === "number" ? e.code : 1, stdout: String(stdout), stderr: String(stderr || msg) });
+    }
+    finish({ code: 0, stdout: String(stdout), stderr: String(stderr) });
   });
   const backstop = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } finish({ code: 124, stdout: "", stderr: "gh did not exit" }); }, timeoutMs + 2000);
 });
@@ -289,14 +299,17 @@ export function managedWorktree(folder: string): boolean {
 }
 
 /** gh's own failure, said in plain words for the page: not installed, not signed in, or the first line of what gh printed. */
-export function ghTrouble(stderr: string, code: number): string {
+export function ghTrouble(stderr: string, code: number, what?: string): string {
   const t = stderr.trim();
-  if (/ENOENT|command not found|not found: gh|no such file/i.test(t)) return "Loki needs the GitHub CLI (gh) to list issues. Install it, then run gh auth login.";
+  if (/ENOENT|command not found|not found: gh|no such file/i.test(t)) return `Loki needs the GitHub CLI (gh) to ${what ? `read ${what}` : "list issues"}. Install it, then run gh auth login.`;
+  if (/SAML|grant your OAuth token access/i.test(t)) return "This GitHub sign-in is not authorized for the organization's single sign-on. Run gh auth refresh, authorize it for the organization on GitHub, then refresh.";
+  if (/not accessible by|HTTP 403.*(permission|scope)/i.test(t)) return "This GitHub sign-in may not read this. Its token lacks the permission, or the organization does not allow it.";
+  if (/Resource limits for this query|maxBuffer/i.test(t)) return "GitHub says this repository has too much to read in one go. Try again in a moment.";
   if (/HTTP 401|gh auth login|not logged in|authentication|bad credentials|GH_TOKEN/i.test(t)) return "The GitHub CLI (gh) is not signed in, or its sign-in has expired. Run gh auth login, then refresh.";
   if (/HTTP 404|could not resolve to a repository/i.test(t)) return "GitHub did not find this repository, or this sign-in cannot see it. Check gh auth status, then refresh.";
   if (/rate limit|HTTP 403/i.test(t)) return "GitHub refused the request for now (often its rate limit). Try again in a few minutes.";
   if (code === 124 || /timed out|timeout/i.test(t)) return "GitHub took too long to answer. Try again in a moment.";
-  return `GitHub could not list the issues: ${t.split("\n")[0]!.slice(0, 200) || `gh exited with ${code}`}`;
+  return `GitHub could not ${what ? `give ${what}` : "list the issues"}: ${t.split("\n")[0]!.slice(0, 200) || `gh exited with ${code}`}`;
 }
 
 /** The folders a person ran Loki in for this repository (the record's checkouts/<id>.json, kind user, the folder still there and still a clone of
@@ -366,8 +379,154 @@ export function liveLease(dir: string | null, n: number): { run_id: string; host
   return l && l.live ? { run_id: l.lease.run_id, host_id: l.lease.host_id, expires_at: l.lease.expires_at } : null;
 }
 
+// ---- GET /v1/verify-pr/checks and /v1/verify-pr/setup (release 11.250.0): the "Loki verify" check of open pull requests, and the file that turns it on.
+// Read from GitHub with this machine's gh login; nothing is stored or written. Loopback only, like /v1/pr-state (gh can be spawned). ----
+export const CHECKS_PRS = 50, CHECKS_TTL_MS = 60_000, CHECK_SUMMARY_MAX = 20_000;
+export const CHECK_KINDS = ["VERIFIED", "TESTED", "FAILED", "NOT_PROVEN", "NO_PROOF", "BLOCKED", "QUEUE", "OTHER_COMMIT"] as const;
+const CHECKS_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:$n,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{number title url updatedAt author{login} headRefOid commits(last:1){nodes{commit{checkSuites(first:5,filterBy:{checkName:"Loki verify"}){nodes{checkRuns(first:10,filterBy:{checkName:"Loki verify"}){nodes{name externalId title summary conclusion status completedAt permalink}}}}}}}}}}}`;
+export interface VerifyCheck { kind: (typeof CHECK_KINDS)[number] | null; conclusion: string | null; title: string; summary: string; url: string | null; completed_at: string | null }
+export interface VerifyPr { number: number; title: string; url: string; author: string | null; head_sha: string; updated_at: string | null; check: VerifyCheck | null }
+const str = (x: unknown): string | null => (typeof x === "string" ? x : null);
+/** The kind a check run carries in its external_id (`loki-verify/1 <KIND>`), or null for a run from before that form or one this code does not know. */
+export const kindOfExternalId = (x: unknown): VerifyCheck["kind"] => {
+  const m = typeof x === "string" ? /^loki-verify\/1 ([A-Z_]+)$/.exec(x) : null;
+  return m && (CHECK_KINDS as readonly string[]).includes(m[1]!) ? (m[1] as VerifyCheck["kind"]) : null;
+};
+/** The rows of one repository from gh's GraphQL answer; the newest "Loki verify" run of each head commit (a rerun adds one). Null when the answer is not the expected shape. */
+export function parseChecks(stdout: string): { prs: VerifyPr[]; truncated: boolean } | null {
+  let j: any;
+  try { j = JSON.parse(stdout); } catch { return null; }
+  const conn = j?.data?.repository?.pullRequests;
+  if (!conn || !Array.isArray(conn.nodes)) return null;
+  const prs: VerifyPr[] = [];
+  for (const n of conn.nodes) {
+    if (!n || !Number.isSafeInteger(n.number) || typeof n.title !== "string" || typeof n.url !== "string") continue;
+    const runs: any[] = [];
+    for (const s of n.commits?.nodes?.[0]?.commit?.checkSuites?.nodes ?? []) for (const r of s?.checkRuns?.nodes ?? []) if (r && r.name === "Loki verify") runs.push(r);
+    // newest first: a run still going (no completedAt) is the newest of all
+    runs.sort((a, b) => (str(b.completedAt) ?? "9").localeCompare(str(a.completedAt) ?? "9"));
+    const r = runs[0];
+    prs.push({
+      number: n.number, title: n.title, url: n.url, author: str(n.author?.login), head_sha: str(n.headRefOid) ?? "", updated_at: str(n.updatedAt),
+      check: r ? { kind: kindOfExternalId(r.externalId), conclusion: str(r.conclusion)?.toLowerCase() ?? null, title: str(r.title) ?? "", summary: (str(r.summary) ?? "").slice(0, CHECK_SUMMARY_MAX), url: str(r.permalink), completed_at: str(r.completedAt) } : null,
+    });
+  }
+  return { prs, truncated: typeof conn.totalCount === "number" && conn.totalCount > prs.length };
+}
+/** The Hub's own version: what LOKI_VERSION_FILE or the VERSION file of this install says (the version a file written now is pinned to). */
+export const hubVersion = (): string => { for (const f of [process.env.LOKI_VERSION_FILE, join(import.meta.dir, "../../../../VERSION")]) { try { if (f) { const v = readFileSync(f, "utf8").trim(); if (v) return v; } } catch { /* next */ } } return "unknown"; };
+/** The loki-mode version a workflow file is pinned to: the reusable workflow's tag, or the npm version of the self-contained file. Null when it names none. */
+export const pinnedVersion = (file: string): string | null => /loki-verify-pr\.yml@v(\d+\.\d+\.\d+[\w.-]*)/.exec(file)?.[1] ?? /loki-mode@(\d+\.\d+\.\d+[\w.-]*)/.exec(file)?.[1] ?? null;
+const CALLER_PATH = ".github/workflows/loki-verify.yml", FIT_FILES_MAX = 20_000;
+
+type VerifyRes = { status: 200 | 502; body: Record<string, unknown> };
+const execFileP = (bin: string, args: string[], o: { cwd?: string; timeout: number; maxBuffer: number }): Promise<string> => new Promise((ok, no) => { execFile(bin, args, { ...o, encoding: "utf8", shell: false }, (e, out) => (e ? no(e) : ok(String(out)))); });
+const GH_AT_ONCE = 4, MEMO_MAX = 50, FAIL_MS = 5_000, REFRESH_MIN_MS = 2_000;
+/** The folder of this machine that is a clone of github.com owner/name, found by its origin (the folder may be named anything). Null without one. */
+async function checkoutOf(db: Db, repo: string): Promise<string | null> {
+  const want = repo.toLowerCase();
+  for (const d of new Set(db.select({ p: localRepos.realpath }).from(localRepos).all().map((r) => r.p))) {
+    if (originSlug(d) !== want || !existsSync(d)) continue;
+    try {
+      const url = (await execFileP("git", ["-C", d, "remote", "get-url", "origin"], { timeout: 5000, maxBuffer: 100_000 })).trim();
+      if (/^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?github\.com[:/]/i.test(url)) return d;
+    } catch { /* not a clone with an origin: next */ }
+  }
+  return null;
+}
+
+export function mountVerifyPr(act: Hono, db: Db, peerIsLoopback: (c: Context) => boolean, ghRaw: GhRunner = defaultGh, now: () => number = Date.now): void {
+  const memo = new Map<string, { at: number; res: VerifyRes }>(), flying = new Map<string, Promise<VerifyRes>>(), fitMemo = new Map<string, { at: number; lines: string[] | null }>();
+  // at most GH_AT_ONCE gh processes at a time, however many pages ask; --hostname pins every call to the github.com the link and the file name
+  let active = 0; const waiting: (() => void)[] = [];
+  const gh: GhRunner = async (argv) => {
+    if (active >= GH_AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+    active++;
+    try { return await ghRaw(argv); } finally { active--; waiting.shift()?.(); }
+  };
+  const repoArg = (c: Context): string | null => { const r = (c.req.query("repo") ?? "").trim(); return OWNER_NAME.test(r) && r.split("/").length === 2 ? r : null; };
+  const BAD = { error: "give repo as owner/name, for example asklokesh/loki-mode" };
+  // Plain GETs, so any web page the person has open could start gh here: a browser that says the request came from another site is refused, and the
+  // answers are kept (a failure for a few seconds, an answer for CHECKS_TTL_MS) and shared while one is on its way.
+  const refuse = (c: Context): Response | null => {
+    if (!peerIsLoopback(c)) return c.json({ error: "loopback only" }, 403);
+    const site = (c.req.header("sec-fetch-site") ?? "").toLowerCase();
+    if (site === "cross-site" || site === "same-site" || !originOk(c.req.header("origin"))) return c.json({ error: "origin not allowed" }, 403);
+    return null;
+  };
+  const read = (key: string, c: Context, make: () => Promise<VerifyRes>): Promise<VerifyRes> => {
+    const hit = memo.get(key), age = hit ? now() - hit.at : Infinity;
+    if (hit && age < (hit.res.status === 200 ? CHECKS_TTL_MS : FAIL_MS) && !(hit.res.status === 200 && c.req.query("refresh") === "1" && age >= REFRESH_MIN_MS)) return Promise.resolve(hit.res);
+    let p = flying.get(key);
+    if (!p) {
+      p = make().then((res) => {
+        for (const [k, v] of memo) if (now() - v.at >= CHECKS_TTL_MS) memo.delete(k);
+        while (memo.size >= MEMO_MAX) memo.delete(memo.keys().next().value as string);
+        memo.set(key, { at: now(), res });
+        return res;
+      }).finally(() => { flying.delete(key); });
+      flying.set(key, p);
+    }
+    return p;
+  };
+  act.get("/v1/verify-pr/checks", async (c) => {
+    const no = refuse(c); if (no) return no;
+    const repo = repoArg(c);
+    if (!repo) return c.json(BAD, 400);
+    const res = await read(`checks:${repo.toLowerCase()}`, c, async () => {
+      const [owner, name] = repo.split("/") as [string, string];
+      // -f for owner and name: -F would turn a repository named 2048 into a number
+      const r = await gh(["api", "graphql", "--hostname", "github.com", "-f", `query=${CHECKS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `n=${CHECKS_PRS}`]);
+      if (r.code !== 0) return { status: 502 as const, body: { error: ghTrouble(r.stderr, r.code, "the pull requests") } };
+      const got = parseChecks(r.stdout);
+      if (!got) return { status: 502 as const, body: { error: "GitHub did not find this repository, or this sign-in cannot see it. Check gh auth status, then refresh." } };
+      return { status: 200 as const, body: { repo, read_at: new Date(now()).toISOString(), truncated: got.truncated, prs: got.prs } };
+    });
+    return c.json(res.body, res.status);
+  });
+  // { repo, default_branch, installed: { version, no_action, runs_on, require_verified } | null, file, file_no_action, link, fit: string[] | null }. installed is read from the default branch;
+  // a 404 there is "not set up". fit is what `loki verify-pr init` prints, from the checkout this machine has for the repository (null without one).
+  act.get("/v1/verify-pr/setup", async (c) => {
+    const no = refuse(c); if (no) return no;
+    const repo = repoArg(c);
+    if (!repo) return c.json(BAD, 400);
+    const res = await read(`setup:${repo.toLowerCase()}`, c, async () => {
+      const b = await gh(["api", "--hostname", "github.com", `repos/${repo}`, "--jq", ".default_branch"]);
+      const branch = b.stdout.trim();
+      if (b.code !== 0) return { status: 502 as const, body: { error: ghTrouble(b.stderr, b.code, "this repository") } };
+      if (!branch) return { status: 502 as const, body: { error: "GitHub gave no default branch for this repository. It may be empty." } };
+      if (!isBranchName(branch)) return { status: 502 as const, body: { error: "This repository's default branch has a name Loki cannot put in a link. Run loki verify-pr init in a checkout instead." } };
+      const f = await gh(["api", "--hostname", "github.com", `repos/${repo}/contents/${CALLER_PATH}?ref=${encodeURIComponent(branch)}`, "--jq", ".content"]);
+      let installed: { version: string | null; no_action: boolean; runs_on: string | null; require_verified: boolean } | null = null;
+      if (f.code === 0 && f.stdout.trim()) {
+        const old = Buffer.from(f.stdout.replace(/\s/g, ""), "base64").toString("utf8"), kept = keptSettings(old);
+        installed = { version: pinnedVersion(old), no_action: !/loki-verify-pr\.yml@/.test(old), runs_on: kept.runsOn ?? null, require_verified: kept.requireVerified };
+      }
+      else if (f.code !== 0 && !/HTTP 404|Not Found/i.test(f.stderr)) return { status: 502 as const, body: { error: ghTrouble(f.stderr, f.code, "the workflow file") } };
+      const version = hubVersion(), requireVerified = installed?.require_verified ?? false, file = initWorkflow(version, { requireVerified }), noAction = initWorkflow(version, { runsOn: installed?.runs_on ?? "ubuntu-latest", requireVerified });
+      let fit: string[] | null = null;
+      const dir = await checkoutOf(db, repo);
+      if (dir) {
+        const kept = fitMemo.get(dir);
+        if (kept && now() - kept.at < CHECKS_TTL_MS) fit = kept.lines;
+        else {
+          try {
+            const listed = (await execFileP("git", ["ls-files", "-z"], { cwd: dir, timeout: 10_000, maxBuffer: 64 * 1024 * 1024 })).split("\0").filter((x) => x !== "");
+            fit = fitLines(dir, listed.slice(0, FIT_FILES_MAX), listed.length > FIT_FILES_MAX);
+          } catch { fit = null; }
+          fitMemo.set(dir, { at: now(), lines: fit });
+          while (fitMemo.size > MEMO_MAX) fitMemo.delete(fitMemo.keys().next().value as string);
+        }
+      }
+      return { status: 200 as const, body: { repo, default_branch: branch, installed, version, file, file_no_action: noAction, link: newFileLink("github.com", repo, branch, file), fit } };
+    });
+    return c.json(res.body, res.status);
+  });
+}
+
 export function mountRepos(act: Hono, db: Db, peerIsLoopback: (c: Context) => boolean, repoDir?: string, gh: GhRunner = defaultGh, inflight: ReadonlySet<string> = new Set()): void {
   mountPrState(act, db, peerIsLoopback, gh);
+  mountVerifyPr(act, db, peerIsLoopback, gh);
   // GET /v1/repos/issues?repo=<owner/name | record key | folder name>: { repo, key, issues: IssueRow[], prs_checked, truncated, can_start,
   // cannot_start_why, checkouts }. Open issues, newest gh order, at most ISSUES_LIMIT (truncated: GitHub has more). A repository with no local folder
   // is listed when a record or a shipped run names it, but can_start is false until this machine has its record. prs_checked false: gh could not

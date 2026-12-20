@@ -49,11 +49,11 @@ export function renderDoc(repoRoot: string): string {
   const out: string[] = [];
   out.push("# CLI modernization inventory", "");
   out.push("Generated from `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-cli-modern-doc.ts`. Do not edit by hand; the registry guard fails when this file is stale.", "");
-  out.push("Classes: KEEP (the 11 commands in `loki --help` and completions), HIDE (keeps working, never shown: machine consumers, CI, dev and enterprise ops), FOLD (behavior moves into the command in the Replacement column; the old name stays a hidden alias that runs unchanged; the replacement may not exist yet), REMOVED (no dependent found; bin/loki exits 2 with the replacement line).", "");
+  out.push("Classes: KEEP (the core commands in `loki help all` and completions), HIDE (keeps working, never shown: machine consumers, CI, dev and enterprise ops), FOLD (behavior moves into the command in the Replacement column; the old name stays a hidden alias that runs unchanged; the replacement may not exist yet), REMOVED (no dependent found; bin/loki exits 2 with the replacement line).", "");
   out.push("## Counts", "");
   for (const k of ["KEEP", "HIDE", "FOLD", "REMOVED"]) out.push(`- ${k}: ${counts[k]}`);
   out.push(`- Total rows: ${rows.length}`, `- Registry paths (commands and nested subcommands): ${registryPaths().length}`, "");
-  out.push("## Commands", "", "Evidence (#777): real run, suite (a passing leg in a finished suite log on a release tree) or code only (nothing has shown it working; it still runs). `loki --help` lists code-only core commands under Experimental.", "");
+  out.push("## Commands", "", `Evidence (#777): ${EVIDENCE_WORD["real-run"]}, ${EVIDENCE_WORD.suite} (a passing leg in a finished log of Loki's own tests on a release tree) or ${EVIDENCE_WORD["code-only"]} (nothing has shown it working; it still runs). \`loki --help\` lists only commands shown by a ${EVIDENCE_WORD["real-run"]} or a ${EVIDENCE_WORD.suite}; the code-only core commands are named in one line and listed under Experimental in \`loki help all\`.`, "");
   out.push("| Command | Where dispatched | Class | Evidence | Reason | Replacement |", "| --- | --- | --- | --- | --- | --- |");
   for (const r of rows) out.push(`| ${r.command} | ${r.where} | ${r.cls} | ${r.evidence} | ${r.reason} | ${r.migrate.replace(/\|/g, "\\|")} |`);
   out.push("", "## Registry gaps (nested paths dispatched but not yet in the registry)", "");

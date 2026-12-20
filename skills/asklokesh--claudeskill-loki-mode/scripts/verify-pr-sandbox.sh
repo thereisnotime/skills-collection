@@ -12,7 +12,7 @@
 # /work and no run changes what a later run sees), DIR/.py goes on PYTHONPATH and DIR/.gomod is the Go module cache.
 # --install runs CMD (a command Loki composed, never the pull request's) to fill --deps DIR: network on, DIR writable,
 # /repo read-only, no copy to /work; still no token or secret in its environment and still as nobody.
-# Limits (one override each): LOKI_VPR_MEMORY (default 2g), LOKI_VPR_CPUS (default 2), LOKI_VPR_DISK (the /work tmpfs,
+# Limits (one override each): LOKI_VPR_MEMORY (default 2g, 4g for an install), LOKI_VPR_CPUS (default 2), LOKI_VPR_DISK (the /work tmpfs,
 # default 1g; /tmp is 512m). The check's time limit is --timeout (verify-pr passes LOKI_VPR_TIMEOUT, default 900).
 # BLOCKED is never a verdict about the PR. Writes OUT/result.json, OUT/output.txt (the capped check output) and, when --report
 # names a file the check wrote, OUT/report.txt (that file, capped at 16 MiB: a 6304-test junit report is 1.3 MB; carried outside the output cap) only.
@@ -61,6 +61,8 @@ TIMEOUT=$((10#$TIMEOUT)) MAX_OUT=$((10#$MAX_OUT))
 grep -Eq '^[1-9][0-9]{0,5}[mg]$' <<< "$MEMORY" || die "LOKI_VPR_MEMORY must look like 2g or 1536m"
 grep -Eq '^[1-9][0-9]{0,5}[mg]$' <<< "$DISK" || die "LOKI_VPR_DISK must look like 1g or 768m"
 grep -Eq '^[0-9]{1,2}(\.[0-9]{1,2})?$' <<< "$CPUS" && [ "$CPUS" != 0 ] || die "LOKI_VPR_CPUS must be a number such as 2 or 1.5"
+# A package manager that fetches a few thousand packages passes 2g; it is then killed with no message of its own.
+[ -z "$INSTALL" ] || MEMORY="${LOKI_VPR_MEMORY:-4g}"
 if [ -n "$INSTALL" ]; then [ -n "$DEPS" ] || die "--install needs --deps"; [ -z "$REPORT$HITS" ] || die "--install takes no --report or --hits"; fi
 if [ -n "$DEPS" ]; then mkdir -p "$DEPS" || die "cannot create --deps"; fi
 
@@ -104,6 +106,10 @@ NAME="loki-vpr-$$-${NONCE:0:8}"
 # A setup step that fails prints LOKI_VPR_SETUP with the nonce: the host reports ERROR, never an exit code of the check.
 # Each node_modules under /deps gets a fresh folder in /work whose entries link to /deps; a relative link (a workspace
 # package, a pnpm store entry) is copied as the same relative link so it resolves inside /work.
+# A Python project with a src folder is tested from that folder, as an editable install would: the project itself is never
+# installed, so without it the tests import nothing, or a published copy that came in as a dependency. A src that is itself
+# a package is imported by name and stays off the path. In a recorded run the recorder adds the folders after it has
+# started (loki_vpr_site.py), so a file there named like a standard module cannot run before the record.
 # shellcheck disable=SC2016  # the script is for the container shell, not this one
 WRAPPER='read -r N
 LOKI_VPR_CMD="$1" T="$2" M="$3" R="$4" H="$5" I="$6"
@@ -121,7 +127,7 @@ fi
 cp -a /repo/. /work/ 2>/dev/null || setup_fail "copy the tree to /work"
 cd /work || setup_fail "cd /work"
 if [ -d /deps ]; then
-( cd /deps && find . \( -name .py -o -name .gomod \) -prune -o -type d -name node_modules -prune -print ) > /cap/nm || setup_fail "list /deps"
+( cd /deps && find . \( -name .py -o -name .gomod -o -name .corepack \) -prune -o -type d -name node_modules -prune -print ) > /cap/nm || setup_fail "list /deps"
 while IFS= read -r d; do
 d="${d#./}"
 [ ! -e "/work/$d" ] || [ -d "/work/$d" ] || setup_fail "node_modules is a file in the tree: $d"
@@ -135,6 +141,12 @@ else ln -s "$e" "/work/$d/$b"; fi || setup_fail "link $d/$b"
 done
 done < /cap/nm
 rm -f /cap/nm
+fi
+if [ -n "${PYTHONPATH:-}" ]; then
+find /work -maxdepth 5 \( -name node_modules -o -name .git \) -prune -o -type f \( -name pyproject.toml -o -name setup.py -o -name setup.cfg \) -print > /cap/pp 2>/dev/null
+P=""; while IFS= read -r f; do d="${f%/*}/src"; case ":$P" in *":$d:"*) ;; *) [ ! -d "$d" ] || [ -e "$d/__init__.py" ] || P="$P$d:" ;; esac; done < /cap/pp
+rm -f /cap/pp
+if [ -n "$H" ]; then export LOKI_VPR_SRC="$P"; else export PYTHONPATH="$P$PYTHONPATH"; fi
 fi
 if [ -n "$H" ]; then
 mkfifo /cap/h || setup_fail "mkfifo"
@@ -163,6 +175,8 @@ PATH_ENV="/usr/local/bin:/usr/bin:/bin" DEPS_ARGS=()
 if [ -n "$DEPS_REAL" ] && [ -z "$INSTALL" ]; then
     DEPS_ARGS=(-v "$DEPS_REAL:/deps:ro")
     if [ -d "$DEPS_REAL/.py" ]; then DEPS_ARGS+=(-e PYTHONPATH=/deps/.py); PATH_ENV="/deps/.py/bin:$PATH_ENV"; fi
+    # pnpm would run an install of its own before a script (node_modules here are links): there is no network, so that is off.
+    if [ -d "$DEPS_REAL/.corepack" ]; then DEPS_ARGS+=(-e COREPACK_HOME=/deps/.corepack -e COREPACK_ENABLE_NETWORK=0 -e COREPACK_ENABLE_DOWNLOAD_PROMPT=0 -e npm_config_verify_deps_before_run=false -e pnpm_config_verify_deps_before_run=false -e pnpm_config_fetch_retries=0); PATH_ENV="$PATH_ENV:/deps/.corepack/bin"; fi
     [ ! -d "$DEPS_REAL/.gomod" ] || DEPS_ARGS+=(-e GOMODCACHE=/deps/.gomod -e GOFLAGS=-mod=mod -e GOPROXY=off -e GOCACHE=/work/.gocache -e GOTMPDIR=/work)
 fi
 if [ -n "$INSTALL" ]; then
@@ -233,7 +247,8 @@ elif [ -n "$end_line" ]; then
     else
         [ ! -f "$RAW.report" ] || mv -f "$RAW.report" "$OUT_REAL/report.txt"
         if [ -n "$HITS" ]; then : >"$RAW.hits.ok"; [ ! -f "$RAW.hits" ] || cat "$RAW.hits" >"$RAW.hits.ok"; mv -f "$RAW.hits.ok" "$OUT_REAL/hits.txt"; fi
-        grep -av "^LOKI_VPR_END $NONCE " "$RAW.main" | head -c "$MAX_OUT" >"$OUT_REAL/.output.$$" && mv -f "$OUT_REAL/.output.$$" "$OUT_REAL/output.txt"
+        grep -av "^LOKI_VPR_END $NONCE " "$RAW.main" | head -c "$MAX_OUT" >"$OUT_REAL/.output.$$" # head stops early on long output, which pipefail reports as a failure
+        mv -f "$OUT_REAL/.output.$$" "$OUT_REAL/output.txt"
         if [ "$rc" = 137 ]; then write_result TIMEOUT 137 "$trunc" "check exceeded ${TIMEOUT}s"
         else write_result COMPLETED "$rc" "$trunc" "ok"; fi
     fi

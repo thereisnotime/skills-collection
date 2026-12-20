@@ -5,26 +5,30 @@
 # The caller (`loki verify-pr init` writes it as .github/workflows/loki-verify.yml) is about 10 lines:
 #   on:
 #     pull_request:
+#       types: [opened, synchronize, reopened, edited]   # edited: the branch it targets may have changed
 #   jobs:
 #     loki:
 #       permissions: { contents: read, pull-requests: read, issues: read, checks: write }
-#       uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v11.247.1
+#       uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v11.251.0
 # Call it from a pull_request workflow only, never pull_request_target: on pull_request a fork's run gets a
 # read-only token and no secrets, so the pull request's code can never reach a write token.
 #
 # Rule of Two: the pull request's code is untrusted, so the job that runs it never holds a write token.
 #   verify   reads the pull request and its linked issue with a read-only token and runs `loki verify-pr`. The
 #            pull request's code runs only inside containers with no network and no token (dependencies are
-#            installed in a separate container with network but no token and install scripts off). Its only
+#            installed in a separate container with network but no token, where only packages the base commit already trusts run install scripts). Its only
 #            output is an artifact: verify-pr-result.json.
 #   report   holds checks: write, checks out nothing and runs no pull request code. It reads the result as data
 #            (`loki verify-pr reseal --from`, which rejects a file that is not a verify-pr result) and posts one
-#            check run, "Loki verify", on the pull request's head commit: success only for VERIFIED; neutral for
-#            TESTED, no proof and blocked; failure when the proof ran and did not hold. A result for another commit
-#            is posted as neutral. A fork's read-only token cannot post: that is a warning and the job summary
+#            check run, "Loki verify", on the pull request's head commit: success only for VERIFIED on the
+#            default branch; neutral for VERIFIED on another one, TESTED, no proof, blocked and NOT PROVEN; failure
+#            only when a test fails that the base commit does not explain (the result says failed). With require-verified every result but success is posted as failure, because
+#            GitHub lets a neutral check satisfy a required one. A result for another commit is posted as neutral. A fork's read-only token cannot post: that is a warning and the job summary
 #            still has the result.
 # A called workflow can only lower the caller's token permissions, so the calling job must grant contents: read,
 # pull-requests: read, issues: read and checks: write.
+# For github.com only. A GitHub Enterprise Server cannot call it: `loki verify-pr init --host HOST` writes a
+# self-contained file with the same three jobs (serverWorkflow in loki-ts/src/commands/verify_pr.ts). Change both together.
 # This workflow is checked offline (tests/min/verify-pr.sh: triggers, permissions, no checkout in report, no
 # expression inside a run script, Bun installed before loki in both jobs) and was first run on GitHub on 11.247.0.
 name: Loki - Verify pull request (reusable)
@@ -36,15 +40,19 @@ on:
         description: 'loki-mode npm version to install: an exact x.y.z release (never latest). Keep it equal to the tag this workflow is called at.'
         type: string
         required: false
-        default: '11.247.1'
+        default: '11.251.0'
       require-verified:
-        description: 'Fail the report job unless the result is VERIFIED (a TESTED result then blocks a merge that requires this check).'
+        description: 'Fail the report job and the "Loki verify" check unless the result is VERIFIED on the default branch (a TESTED result then blocks a merge that requires the check).'
         type: boolean
         required: false
         default: false
 
 # Nothing by default; each job asks for exactly what it needs.
 permissions: {}
+
+# No usage report from a check, whatever the runner's home folder says (the server file sets the same).
+env:
+  LOKI_TELEMETRY_DISABLED: 'true'
 
 jobs:
   verify:
@@ -79,7 +87,8 @@ jobs:
 
       - name: Run the pull request's checks in containers
         env:
-          # Read-only here. Loki uses it for GitHub reads and never passes it into a container.
+          # Read-only here. Loki uses it for GitHub reads and to fetch the pull request's commits (so a private
+          # repository works), and never passes it into a container.
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
@@ -161,3 +170,26 @@ jobs:
           loki verify-pr reseal --from "$RES" --out "$OUT" "${FLAGS[@]}" || RC=$?
           [ ! -f "$OUT/loki-verify-summary.md" ] || cat "$OUT/loki-verify-summary.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$RC"
+
+  queue:
+    # A merge queue waits for the required check on its own commit. Nothing runs again here: this only answers,
+    # neutral, and the result on the pull request is the one that counts. It checks out nothing, installs nothing and
+    # runs no pull request code; it never goes through require-verified, so its neutral stays neutral. The caller must
+    # list merge_group under on: (`loki verify-pr init --force` writes it).
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      checks: write   # the "Loki verify" check run on the queue's commit
+    steps:
+      - name: Answer the merge queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -uo pipefail
+          case "$HEAD_SHA" in ''|*[!0-9a-f]*) echo "::error::The merge queue gave no commit to answer for."; exit 1 ;; esac
+          gh api -X POST "repos/$REPO/check-runs" -f name='Loki verify' -f head_sha="$HEAD_SHA" -f external_id='loki-verify/1 QUEUE' -f status=completed -f conclusion=neutral \
+            -f 'output[title]=Checked on the pull request before it entered the queue' \
+            -f "output[summary]=Loki did not run again on the queue's merge commit. The result on the pull request is the one that counts."

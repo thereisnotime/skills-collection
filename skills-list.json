@@ -63803,20 +63803,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-install-auth",
-      "description": "'Install and configure Granola AI meeting notes with calendar and audio",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-install-auth/SKILL.md",
-      "remote_path": "skills/.curated/granola-install-auth/SKILL.md",
-      "lines": 154,
-      "words": 731,
-      "code_blocks": 5,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "openrouter-reference-architecture",
       "description": "'Design production architectures using OpenRouter as the LLM gateway.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/openrouter-reference-architecture/SKILL.md",
@@ -63939,20 +63925,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "2.0.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-performance-tuning",
-      "description": "'Optimize Granola transcription accuracy, note quality, and processing",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-performance-tuning/SKILL.md",
-      "remote_path": "skills/.curated/granola-performance-tuning/SKILL.md",
-      "lines": 189,
-      "words": 1116,
-      "code_blocks": 2,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -64086,20 +64058,6 @@
         "typescript"
       ],
       "version": "1.9.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-enterprise-rbac",
-      "description": "'Configure enterprise role-based access control for Granola workspaces.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-enterprise-rbac/SKILL.md",
-      "remote_path": "skills/.curated/granola-enterprise-rbac/SKILL.md",
-      "lines": 229,
-      "words": 1215,
-      "code_blocks": 4,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -64545,6 +64503,20 @@
         "typescript"
       ],
       "version": "1.5.0",
+      "license": "MIT"
+    },
+    {
+      "name": "granola-workspace-exposure-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-workspace-exposure-auditor/SKILL.md",
+      "remote_path": "skills/.curated/granola-workspace-exposure-auditor/SKILL.md",
+      "lines": 160,
+      "words": 1367,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -65966,21 +65938,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-migration-deep-dive",
-      "description": "'Migrate to Granola from Otter.ai, Fireflies, Fathom, tl;dv, or manual",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-migration-deep-dive/SKILL.md",
-      "remote_path": "skills/.curated/granola-migration-deep-dive/SKILL.md",
-      "lines": 263,
-      "words": 1365,
-      "code_blocks": 3,
-      "languages": [
-        "markdown",
-        "python"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -68547,18 +68504,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-security-basics",
-      "description": "'Security and privacy configuration for Granola meeting data.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-security-basics/SKILL.md",
-      "remote_path": "skills/.curated/granola-security-basics/SKILL.md",
-      "lines": 197,
-      "words": 945,
-      "code_blocks": 5,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "clade-deploy-integration",
       "description": "'Deploy Claude-powered applications to Vercel, Fly.io, and Cloud Run",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/clade-deploy-integration/SKILL.md",
@@ -70025,18 +69970,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-prod-checklist",
-      "description": "'Production readiness checklist for Granola team and enterprise deployment.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-prod-checklist/SKILL.md",
-      "remote_path": "skills/.curated/granola-prod-checklist/SKILL.md",
-      "lines": 155,
-      "words": 950,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "obsidian-ci-integration",
       "description": "'Set up GitHub Actions CI/CD for Obsidian plugin development.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/obsidian-ci-integration/SKILL.md",
@@ -70672,20 +70605,6 @@
         "typescript"
       ],
       "version": "2.7.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-rate-limits",
-      "description": "'Understand Granola plan limits, usage quotas, and API rate limiting.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-rate-limits/SKILL.md",
-      "remote_path": "skills/.curated/granola-rate-limits/SKILL.md",
-      "lines": 193,
-      "words": 1044,
-      "code_blocks": 2,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -73576,6 +73495,20 @@
       "license": "MIT"
     },
     {
+      "name": "granola-crm-sync-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-crm-sync-auditor/SKILL.md",
+      "remote_path": "skills/.curated/granola-crm-sync-auditor/SKILL.md",
+      "lines": 144,
+      "words": 1213,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "salesforce-incident-runbook",
       "description": "'Run evidence-led Salesforce integration incident response from detection through containment, recovery, reconciliation, and prevention. Use when handling service or data incidents. Trigger with \"resp",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/salesforce-incident-runbook/SKILL.md",
@@ -75502,21 +75435,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-incident-runbook",
-      "description": "'Incident response procedures for Granola meeting capture failures and",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-incident-runbook/SKILL.md",
-      "remote_path": "skills/.curated/granola-incident-runbook/SKILL.md",
-      "lines": 257,
-      "words": 1128,
-      "code_blocks": 4,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "ramp-common-errors",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/ramp-common-errors/SKILL.md",
@@ -76218,23 +76136,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "2.23.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-webhooks-events",
-      "description": "'Build event-driven automations with Granola''s Zapier webhook triggers.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-webhooks-events/SKILL.md",
-      "remote_path": "skills/.curated/granola-webhooks-events/SKILL.md",
-      "lines": 258,
-      "words": 1023,
-      "code_blocks": 9,
-      "languages": [
-        "javascript",
-        "json",
-        "python",
-        "yaml"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -78403,23 +78304,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-data-handling",
-      "description": "'Manage Granola data export, retention policies, GDPR/CCPA compliance,",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-data-handling/SKILL.md",
-      "remote_path": "skills/.curated/granola-data-handling/SKILL.md",
-      "lines": 252,
-      "words": 1216,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "markdown",
-        "python",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "cohere-sdk-patterns",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/cohere-sdk-patterns/SKILL.md",
@@ -79700,20 +79584,6 @@
         "python"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-hello-world",
-      "description": "'Capture your first meeting with Granola and review AI-enhanced notes.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-hello-world/SKILL.md",
-      "remote_path": "skills/.curated/granola-hello-world/SKILL.md",
-      "lines": 157,
-      "words": 855,
-      "code_blocks": 2,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -81327,7 +81197,7 @@
       "words": 333,
       "code_blocks": 0,
       "languages": [],
-      "version": "2.28.0",
+      "version": "2.29.0",
       "license": "MIT"
     },
     {
@@ -82498,21 +82368,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-ci-integration",
-      "description": "'Build automated pipelines from Granola meeting notes to GitHub Issues,",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-ci-integration/SKILL.md",
-      "remote_path": "skills/.curated/granola-ci-integration/SKILL.md",
-      "lines": 263,
-      "words": 955,
-      "code_blocks": 8,
-      "languages": [
-        "javascript",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "maintainx-enterprise-rbac",
       "description": "'Configure enterprise role-based access control for MaintainX integrations.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/maintainx-enterprise-rbac/SKILL.md",
@@ -82828,18 +82683,6 @@
         "typescript"
       ],
       "version": "1.11.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-core-workflow-b",
-      "description": "'Post-meeting note processing, sharing, and follow-up workflows in Granola.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-core-workflow-b/SKILL.md",
-      "remote_path": "skills/.curated/granola-core-workflow-b/SKILL.md",
-      "lines": 182,
-      "words": 990,
-      "code_blocks": 1,
-      "languages": [],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -86151,20 +85994,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-upgrade-migration",
-      "description": "'Upgrade Granola app versions and migrate between subscription plans.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-upgrade-migration/SKILL.md",
-      "remote_path": "skills/.curated/granola-upgrade-migration/SKILL.md",
-      "lines": 197,
-      "words": 955,
-      "code_blocks": 6,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "responding-to-security-incidents",
       "description": "'Analyze and guide security incident response, investigation, and remediation",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/responding-to-security-incidents/SKILL.md",
@@ -86472,6 +86301,20 @@
         "text"
       ],
       "version": "1.8.0",
+      "license": "MIT"
+    },
+    {
+      "name": "granola-commitment-ledger",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-commitment-ledger/SKILL.md",
+      "remote_path": "skills/.curated/granola-commitment-ledger/SKILL.md",
+      "lines": 139,
+      "words": 1145,
+      "code_blocks": 3,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -87710,20 +87553,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-common-errors",
-      "description": "\"Troubleshoot common Granola errors \\u2014 audio capture failures, transcription\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-common-errors/SKILL.md",
-      "remote_path": "skills/.curated/granola-common-errors/SKILL.md",
-      "lines": 219,
-      "words": 1104,
-      "code_blocks": 4,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "oraclecloud-query-transform",
       "description": "'Query OCI metrics with MQL and create monitoring alarms via the Python",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/oraclecloud-query-transform/SKILL.md",
@@ -87954,20 +87783,6 @@
         "text"
       ],
       "version": "1.5.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-core-workflow-a",
-      "description": "\"Meeting preparation and template setup in Granola \\u2014 templates,\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-core-workflow-a/SKILL.md",
-      "remote_path": "skills/.curated/granola-core-workflow-a/SKILL.md",
-      "lines": 166,
-      "words": 965,
-      "code_blocks": 2,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -89071,21 +88886,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-debug-bundle",
-      "description": "'Create diagnostic bundles for Granola support requests.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-debug-bundle/SKILL.md",
-      "remote_path": "skills/.curated/granola-debug-bundle/SKILL.md",
-      "lines": 222,
-      "words": 921,
-      "code_blocks": 7,
-      "languages": [
-        "bash",
-        "powershell"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "coderabbit-common-errors",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/coderabbit-common-errors/SKILL.md",
@@ -89696,22 +89496,6 @@
       "code_blocks": 1,
       "languages": [],
       "version": "1.10.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-observability",
-      "description": "'Monitor Granola adoption, meeting analytics, and build custom dashboards.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-observability/SKILL.md",
-      "remote_path": "skills/.curated/granola-observability/SKILL.md",
-      "lines": 246,
-      "words": 1048,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "sql",
-        "yaml"
-      ],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -90946,6 +90730,20 @@
       "license": "MIT"
     },
     {
+      "name": "granola-consent-readiness",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-consent-readiness/SKILL.md",
+      "remote_path": "skills/.curated/granola-consent-readiness/SKILL.md",
+      "lines": 146,
+      "words": 1142,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "ideogram-prod-checklist",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/ideogram-prod-checklist/SKILL.md",
@@ -91399,18 +91197,6 @@
         "python"
       ],
       "version": "1.18.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-cost-tuning",
-      "description": "\"Optimize Granola costs \\u2014 plan selection, ROI calculation, seat\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-cost-tuning/SKILL.md",
-      "remote_path": "skills/.curated/granola-cost-tuning/SKILL.md",
-      "lines": 179,
-      "words": 972,
-      "code_blocks": 3,
-      "languages": [],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -92482,18 +92268,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-reference-architecture",
-      "description": "'Enterprise reference architecture for meeting management with Granola.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-reference-architecture/SKILL.md",
-      "remote_path": "skills/.curated/granola-reference-architecture/SKILL.md",
-      "lines": 240,
-      "words": 1194,
-      "code_blocks": 7,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "openevidence-webhooks-events",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/openevidence-webhooks-events/SKILL.md",
@@ -93278,20 +93052,6 @@
       "license": "MIT"
     },
     {
-      "name": "granola-deploy-integration",
-      "description": "\"Deploy Granola native integrations \\u2014 Slack, Notion, HubSpot, Attio,\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-deploy-integration/SKILL.md",
-      "remote_path": "skills/.curated/granola-deploy-integration/SKILL.md",
-      "lines": 211,
-      "words": 1053,
-      "code_blocks": 3,
-      "languages": [
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
       "name": "vercel-enterprise-rbac",
       "description": "'Configure Vercel enterprise RBAC, access groups, SSO integration, and",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-enterprise-rbac/SKILL.md",
@@ -93304,18 +93064,6 @@
         "typescript"
       ],
       "version": "1.20.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-multi-env-setup",
-      "description": "'Configure Granola across multiple workspaces and teams with SSO/SCIM",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-multi-env-setup/SKILL.md",
-      "remote_path": "skills/.curated/granola-multi-env-setup/SKILL.md",
-      "lines": 196,
-      "words": 1156,
-      "code_blocks": 1,
-      "languages": [],
-      "version": "1.13.0",
       "license": "MIT"
     },
     {
@@ -94673,6 +94421,20 @@
         "typescript"
       ],
       "version": "2.7.0",
+      "license": "MIT"
+    },
+    {
+      "name": "granola-retention-desk",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/granola-retention-desk/SKILL.md",
+      "remote_path": "skills/.curated/granola-retention-desk/SKILL.md",
+      "lines": 161,
+      "words": 1372,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -111213,7 +110975,7 @@
       "words": 333,
       "code_blocks": 0,
       "languages": [],
-      "version": "2.28.0",
+      "version": "2.29.0",
       "license": "MIT"
     },
     {
@@ -124956,342 +124718,73 @@
       "license": "MIT"
     },
     {
-      "name": "granola-install-auth",
-      "description": "'Install and configure Granola AI meeting notes with calendar and audio",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-install-auth/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-install-auth/SKILL.md",
-      "lines": 154,
-      "words": 731,
-      "code_blocks": 5,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-performance-tuning",
-      "description": "'Optimize Granola transcription accuracy, note quality, and processing",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-performance-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-performance-tuning/SKILL.md",
-      "lines": 189,
-      "words": 1116,
-      "code_blocks": 2,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-enterprise-rbac",
-      "description": "'Configure enterprise role-based access control for Granola workspaces.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-enterprise-rbac/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-enterprise-rbac/SKILL.md",
-      "lines": 229,
-      "words": 1215,
-      "code_blocks": 4,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-migration-deep-dive",
-      "description": "'Migrate to Granola from Otter.ai, Fireflies, Fathom, tl;dv, or manual",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-migration-deep-dive/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-migration-deep-dive/SKILL.md",
-      "lines": 263,
-      "words": 1365,
-      "code_blocks": 3,
-      "languages": [
-        "markdown",
-        "python"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-security-basics",
-      "description": "'Security and privacy configuration for Granola meeting data.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-security-basics/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-security-basics/SKILL.md",
-      "lines": 197,
-      "words": 945,
-      "code_blocks": 5,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-prod-checklist",
-      "description": "'Production readiness checklist for Granola team and enterprise deployment.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-prod-checklist/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-prod-checklist/SKILL.md",
-      "lines": 155,
-      "words": 950,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-rate-limits",
-      "description": "'Understand Granola plan limits, usage quotas, and API rate limiting.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-rate-limits/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-rate-limits/SKILL.md",
-      "lines": 193,
-      "words": 1044,
-      "code_blocks": 2,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-local-dev-loop",
-      "description": "'Access Granola meeting data programmatically for developer workflows.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-local-dev-loop/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-local-dev-loop/SKILL.md",
-      "lines": 236,
-      "words": 918,
-      "code_blocks": 6,
-      "languages": [
-        "bash",
-        "json",
-        "python"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-sdk-patterns",
-      "description": "'Zapier automation patterns and Enterprise API integration for Granola.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-sdk-patterns/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-sdk-patterns/SKILL.md",
-      "lines": 226,
-      "words": 981,
-      "code_blocks": 7,
-      "languages": [
-        "bash",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-incident-runbook",
-      "description": "'Incident response procedures for Granola meeting capture failures and",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-incident-runbook/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-incident-runbook/SKILL.md",
-      "lines": 257,
-      "words": 1128,
-      "code_blocks": 4,
-      "languages": [
-        "bash",
-        "markdown"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-webhooks-events",
-      "description": "'Build event-driven automations with Granola''s Zapier webhook triggers.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-webhooks-events/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-webhooks-events/SKILL.md",
-      "lines": 258,
-      "words": 1023,
-      "code_blocks": 9,
-      "languages": [
-        "javascript",
-        "json",
-        "python",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-data-handling",
-      "description": "'Manage Granola data export, retention policies, GDPR/CCPA compliance,",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-data-handling/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-data-handling/SKILL.md",
-      "lines": 252,
-      "words": 1216,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "markdown",
-        "python",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-hello-world",
-      "description": "'Capture your first meeting with Granola and review AI-enhanced notes.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-hello-world/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-hello-world/SKILL.md",
-      "lines": 157,
-      "words": 855,
-      "code_blocks": 2,
-      "languages": [
-        "markdown"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-ci-integration",
-      "description": "'Build automated pipelines from Granola meeting notes to GitHub Issues,",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-ci-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-ci-integration/SKILL.md",
-      "lines": 263,
-      "words": 955,
-      "code_blocks": 8,
-      "languages": [
-        "javascript",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-core-workflow-b",
-      "description": "'Post-meeting note processing, sharing, and follow-up workflows in Granola.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-core-workflow-b/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-core-workflow-b/SKILL.md",
-      "lines": 182,
-      "words": 990,
-      "code_blocks": 1,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-upgrade-migration",
-      "description": "'Upgrade Granola app versions and migrate between subscription plans.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-upgrade-migration/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-upgrade-migration/SKILL.md",
-      "lines": 197,
-      "words": 955,
-      "code_blocks": 6,
-      "languages": [
-        "bash"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-common-errors",
-      "description": "\"Troubleshoot common Granola errors \\u2014 audio capture failures, transcription\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-common-errors/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-common-errors/SKILL.md",
-      "lines": 219,
-      "words": 1104,
+      "name": "granola-workspace-exposure-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-workspace-exposure-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-workspace-exposure-auditor/SKILL.md",
+      "lines": 160,
+      "words": 1367,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "1.13.0",
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "granola-core-workflow-a",
-      "description": "\"Meeting preparation and template setup in Granola \\u2014 templates,\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-core-workflow-a/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-core-workflow-a/SKILL.md",
-      "lines": 166,
-      "words": 965,
-      "code_blocks": 2,
+      "name": "granola-crm-sync-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-crm-sync-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-crm-sync-auditor/SKILL.md",
+      "lines": 144,
+      "words": 1213,
+      "code_blocks": 4,
       "languages": [
-        "markdown"
+        "bash"
       ],
-      "version": "1.13.0",
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "granola-debug-bundle",
-      "description": "'Create diagnostic bundles for Granola support requests.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-debug-bundle/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-debug-bundle/SKILL.md",
-      "lines": 222,
-      "words": 921,
-      "code_blocks": 7,
-      "languages": [
-        "bash",
-        "powershell"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-observability",
-      "description": "'Monitor Granola adoption, meeting analytics, and build custom dashboards.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-observability/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-observability/SKILL.md",
-      "lines": 246,
-      "words": 1048,
-      "code_blocks": 5,
-      "languages": [
-        "bash",
-        "sql",
-        "yaml"
-      ],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-cost-tuning",
-      "description": "\"Optimize Granola costs \\u2014 plan selection, ROI calculation, seat\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-cost-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-cost-tuning/SKILL.md",
-      "lines": 179,
-      "words": 972,
-      "code_blocks": 3,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-reference-architecture",
-      "description": "'Enterprise reference architecture for meeting management with Granola.",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-reference-architecture/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-reference-architecture/SKILL.md",
-      "lines": 240,
-      "words": 1194,
-      "code_blocks": 7,
-      "languages": [],
-      "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "granola-deploy-integration",
-      "description": "\"Deploy Granola native integrations \\u2014 Slack, Notion, HubSpot, Attio,\\",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-deploy-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-deploy-integration/SKILL.md",
-      "lines": 211,
-      "words": 1053,
+      "name": "granola-commitment-ledger",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-commitment-ledger/SKILL.md",
+      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-commitment-ledger/SKILL.md",
+      "lines": 139,
+      "words": 1145,
       "code_blocks": 3,
       "languages": [
-        "yaml"
+        "bash"
       ],
-      "version": "1.13.0",
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "granola-multi-env-setup",
-      "description": "'Configure Granola across multiple workspaces and teams with SSO/SCIM",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-multi-env-setup/SKILL.md",
-      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-multi-env-setup/SKILL.md",
-      "lines": 196,
-      "words": 1156,
-      "code_blocks": 1,
-      "languages": [],
-      "version": "1.13.0",
+      "name": "granola-consent-readiness",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-consent-readiness/SKILL.md",
+      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-consent-readiness/SKILL.md",
+      "lines": 146,
+      "words": 1142,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "granola-retention-desk",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/granola-pack/skills/granola-retention-desk/SKILL.md",
+      "remote_path": "plugins/saas-packs/granola-pack/skills/granola-retention-desk/SKILL.md",
+      "lines": 161,
+      "words": 1372,
+      "code_blocks": 4,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -148344,8 +147837,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 353,
-      "words": 3225,
+      "lines": 354,
+      "words": 3291,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148594,8 +148087,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1077,
-      "words": 12592,
+      "lines": 1081,
+      "words": 12635,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -148683,6 +148176,18 @@
       "lines": 266,
       "words": 1992,
       "code_blocks": 5,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "image-region-crop-paste",
+      "description": ">",
+      "path": "daymade--claude-code-skills/image-region-crop-paste/SKILL.md",
+      "remote_path": "image-region-crop-paste/SKILL.md",
+      "lines": 220,
+      "words": 1940,
+      "code_blocks": 3,
       "languages": [
         "bash"
       ]
@@ -149874,9 +149379,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 134,
-      "words": 1494,
-      "code_blocks": 3,
+      "lines": 146,
+      "words": 1569,
+      "code_blocks": 4,
       "languages": [
         "bash"
       ]
@@ -150157,8 +149662,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 362,
-      "words": 6398,
+      "lines": 363,
+      "words": 6436,
       "code_blocks": 0,
       "languages": []
     },
@@ -150177,8 +149682,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/native-job-readback.md",
       "remote_path": "daymade-macos/macos-watchdog/references/native-job-readback.md",
-      "lines": 164,
-      "words": 1398,
+      "lines": 168,
+      "words": 1481,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -150405,8 +149910,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "remote_path": "daymade-claude-code/claude-switch-models-setup/SKILL.md",
-      "lines": 599,
-      "words": 6662,
+      "lines": 626,
+      "words": 6888,
       "code_blocks": 14,
       "languages": [
         "bash",
@@ -150418,8 +149923,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/read-claude-code-history/SKILL.md",
       "remote_path": "daymade-claude-code/read-claude-code-history/SKILL.md",
-      "lines": 525,
-      "words": 4513,
+      "lines": 531,
+      "words": 4572,
       "code_blocks": 8,
       "languages": [
         "bash",

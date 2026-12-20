@@ -1,9 +1,10 @@
 // loki-ts/src/engine10/stages/deep.ts -- E-23 Deep verify (ENGINE.md section 4). Runs after Seal + PR: full suite, app-boot probe, secret scan; reports via engine10-push.sh (comment + addendum + status). A refused or unavailable check is NOT PROVEN, never red; only a failing full suite measured against a base run of the same suite (DEEP-BLAME suiteBlame; already red on base or never measured on base is never red) or a secret match on a line the change added or modified is failure (#765). Rule of Two: assertWorkerEnv asserts no real GitHub token, since the deep worker runs repo code. L003: no model session here; the run's one review is seal's pre-seal xreview, whose verdict and cost reach the receipt.
 import { installOwned } from "../../project_model/install.ts";
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { appProbe, type AppProbeResult } from "../../util/app_probe.ts";
 import { secureScanChanged } from "../../util/secure_scan.ts";
 import { postDeepResults, type DeepCommentFacts } from "../../util/receipt_surface.ts";
@@ -29,6 +30,8 @@ export type DeepContext = RunContext & {
 export interface DeepCheck extends ReceiptCheck {
   base_matches?: string[]; // #765 (deep only, attributeBase): "<file>:<head line>" of secret-like lines already on the base that the change did not add; a disclosure, never a failure
   secret_matches?: string[]; // SECRET-PUSH: set on every security scan fail: "<file>:<head line>" per secret hit ([] when only a secure-scan HIGH finding failed it); never the matched text
+  secret_names?: string[]; // PUSH-SCAN (pushScan): new files whose name alone looks like a secret file, with no secret found in them
+  possible_secrets?: string[]; // PUSH-SCAN (pushScan): "<file>:<head line>" of lines the generic matcher flags that are no known key format and do not look generated; for a person to read, never a fail
   load_external?: string[]; // UNRUNNABLE-EXTERNAL: the external modules a harness-owned load error misses on base and head alike (load_owner.ts harnessLoad)
   load_note?: string; // UNRUNNABLE-EXTERNAL: the exact NOT PROVEN line that load error produced, so verify can list it as a could-not-run note
   reused?: boolean; // FULL-SUITE-REUSE: this result is the previous verify's run of the same suite on the same key (verify.ts reusableRun), not a new run
@@ -46,6 +49,7 @@ export interface DeepOptions {
   noBaseMeasure?: boolean; baseRunner?: AsyncBaselineRunner; // DEEP-BASE: units only (skip the base run, or stand in for the shell)
   attributeBase?: boolean; // #765 (deep only, with scanAddedSince): also scan the whole head file of each changed file the base had, and record its matches on lines the change did not add as base_matches (never a failure); the secret-name path check also covers each base file the change added text to
   scanAddedSince?: string; // PR-FIRST-4 (verify only): scan just the lines added since this commit, and the path of a file new since it, so a match already on base never fails the run
+  pushScan?: { fresh: string[] }; // PUSH-SCAN (stages/pr.ts scanBeforePush only): ctx.repoDir is a plain folder that holds each changed file with every line the push does not add left blank, and fresh is the files new since the base. Just the two secret matchers run, the only part a push refusal reads: secure-scan.py does not, a root tests/ or fixtures/ folder gets the matcher's own exemption for such folders, only a real key format or a value that looks generated fails, and any other match (possible_secrets) or a file name alone (secret_names) is recorded
   fullSuiteTimeoutMs?: number;
   ownedOnly?: boolean; // NTF (verify only): run only the package suites that own a changed file
   scope?: boolean; suiteTimeoutMs?: () => number; ensureBase?: (spec: { name: string; cmd: string; cwd: string; run: string }) => Promise<void>; // RW-01 (verify only, package suites): scopedSuites, the per-suite timeout from the stage time left, and the on-demand base run (package_suite.ts runPackageSuites)
@@ -153,23 +157,24 @@ export async function runFullSuite(ctx: RunContext, signal: AbortSignal, opts: D
   }
 }
 /** ENGINE.md section 4 app boot: util/app_probe.ts boots via autonomy/app-runner.sh, probes health and always stops the PID it  recorded. Its checks land as-is; a not_run (no app, missing runtime, throw) is NOT PROVEN, never fail and never pass. */
-async function runAppBoot(ctx: RunContext, opts: DeepOptions, checks: DeepCheck[], notProven: Set<string>): Promise<void> {
+async function runAppBoot(ctx: RunContext, opts: DeepOptions, checks: DeepCheck[], notProven: Set<string>): Promise<string> {
   let r: AppProbeResult;
   try { r = await (opts.appProbe ?? appProbe)(ctx.repoDir, join(ctx.repoDir, ".loki")); } catch (err) { r = { checks: [{ name: "app boot", cmd: "autonomy/app-runner.sh", result: "not_run", duration_s: 0, reason: `app probe threw: ${(err as Error).message}` }], pid: null, url: null }; }
   if (!r.checks.some((c) => c.name === "app boot")) notProven.add("not run: app boot (app probe reported no result)");
   for (const c of r.checks) { if (c.result === "n/a") { notProven.add(`${NA_PREFIX}${c.name} (${c.reason ?? "not applicable"})`); continue; } checks.push(c as DeepCheck); if (c.result === "not_run") notProven.add(`not run: ${c.name} (${c.reason ?? "no reason given"})`); }
+  return r.log ?? "";
 }
 /** SECRET-PUSH: the 0-based line indexes of `rel` (under `root`) that secret-scan.sh's content matcher flags, at most `cap`, found by bisection:
  *  the matcher is per line (grep and its deny filter read one line at a time), so a slice hits exactly when one of its lines does. Each probe
  *  keeps the file's relative name, so the matcher's path exemptions apply as they did. Null when the file cannot be read or a probe fails. */
-export async function secretLines(scriptPath: string, root: string, rel: string, cap = 5): Promise<number[] | null> {
+export async function secretLines(scriptPath: string, root: string, rel: string, cap = 5, strength = ""): Promise<number[] | null> {
   let lines: string[];
   try { lines = readFileSync(join(root, rel), "utf8").split("\n"); } catch { return null; }
   if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
   const dir = mkdtempSync(join(tmpdir(), "loki-secline-")), probe = join(dir, rel), found: number[] = [];
   const hits = async (lo: number, hi: number): Promise<boolean> => {
     writeFileSync(probe, lines.slice(lo, hi).join("\n") + "\n");
-    const r = await run(["bash", "-c", '. "$1" || exit 3; _commit_scan_secret_file "$2"', "_", scriptPath, probe], { timeoutMs: 10_000 });
+    const r = await run(["bash", "-c", '. "$1" || exit 3; _commit_scan_secret_file "$2" "$3"', "_", scriptPath, probe, strength], { timeoutMs: 10_000 });
     if (r.exitCode !== 0 && r.exitCode !== 1) throw new Error(`probe exit ${r.exitCode}`);
     return r.exitCode === 0;
   };
@@ -180,19 +185,22 @@ export async function secretLines(scriptPath: string, root: string, rel: string,
   };
   try { mkdirSync(dirname(probe), { recursive: true }); await walk(0, lines.length); return found; } catch { return null; } finally { rmSync(dir, { recursive: true, force: true }); }
 }
+/** PUSH-SCAN: test data and templates (.env.example, tests/certs/ca.pem), the paths secret-scan.sh's content matcher treats the same way: their name says nothing. */
+const NAME_EXEMPT = /(^|\/)(__tests__|tests?|spec|e2e|fixtures|__fixtures__)\/|\.(example|sample|template|dist)(\.|$)|\.(test|spec)\./;
 /** One "security scan" check over the changed files: secret-scan.sh's two matchers (sourced, never edited) plus secure-scan.py.  A secret hit or a HIGH secure-scan finding is fail; else a missing or broken scanner is not_run (NOT PROVEN), never pass. */
 export async function runSecretScan(ctx: RunContext, changed: string[], opts: DeepOptions, checks: DeepCheck[], notProven: Set<string>): Promise<void> {
-  const scriptPath = opts.secretScanShPath ?? DEFAULT_SECRET_SCAN_SH, name = "security scan", cmd = "secret-scan.sh + secure-scan.py";
+  const scriptPath = opts.secretScanShPath ?? DEFAULT_SECRET_SCAN_SH, name = "security scan", cmd = opts.pushScan ? "secret-scan.sh" : "secret-scan.sh + secure-scan.py";
   if (!existsSync(scriptPath)) { checks.push({ name, cmd, result: "not_run", duration_s: 0 }); notProven.add(`not run: ${name} (secret-scan.sh not found)`); return; }
   if (changed.length === 0) { checks.push({ name, cmd, result: "pass", duration_s: 0 }); return; }
-  const inline = 'script="$1"; mode="$2"; shift 2; . "$script" || exit 3; hit=0; for f in "$@"; do if { [ "$mode" != path ] && _commit_scan_secret_file "$f"; } || { [ "$mode" != content ] && _commit_path_looks_secret "$f"; }; then printf "%s\\n" "$f"; hit=1; fi; done; exit "$hit"';
+  const inline = 'script="$1"; mode="$2"; shift 2; . "$script" || exit 3; hit=0; for f in "$@"; do if { [ "$mode" != path ] && _commit_scan_secret_file "$f" "$mode"; } || { case "$mode" in path|both) _commit_path_looks_secret "$f" ;; *) false ;; esac; }; then printf "%s\\n" "$f"; hit=1; fi; done; exit "$hit"';
   // Every scan runs on repo-relative names (from repoDir, or from the added-lines copy), so a parent directory such as
   // /home/u/credential-service/ never reaches the path heuristic.  A killed scan (null exit) is -1, never a clean 0 or 1.
   const started = Date.now(), gaps: string[] = [], reasons: string[] = [], outs: { code: number; hits: string[]; mode: string }[] = [];
   const scan = async (mode: string, cwd: string, files: string[]): Promise<void> => {
     if (!files.length) return;
-    const s = await run(["bash", "-c", inline, "_", scriptPath, mode, ...files], { cwd, timeoutMs: 30_000 });
-    outs.push({ code: s.exitCode ?? -1, hits: s.stdout.split("\n").map((l) => l.trim()).filter(Boolean), mode });
+    const pre = opts.pushScan && mode !== "path" ? "./" : ""; // the matcher exempts test data by "*/tests/*": without a leading folder, tests/x at the root never matched it
+    const s = await run(["bash", "-c", inline, "_", scriptPath, mode, ...files.map((f) => pre + f)], { cwd, timeoutMs: 30_000 });
+    outs.push({ code: s.exitCode ?? -1, hits: s.stdout.split("\n").map((l) => l.trim().slice(l.startsWith(pre) ? pre.length : 0)).filter(Boolean), mode });
   };
   // SECRET-PUSH: where each secret hit is, as "<file>:<head line>" (never the matched text). `lineOf` maps a scanned line index to its head line.
   const located = new Map<string, string[]>(), baseMatches: string[] = [];
@@ -202,8 +210,19 @@ export async function runSecretScan(ctx: RunContext, changed: string[], opts: De
       located.set(f, idx === null ? [`${f} (line not located)`] : idx.map((i) => { const n = lineOf(f, i); return n === null ? `${f} (line not located)` : `${f}:${n}`; }));
     }
   };
+  const possible: string[] = [];
   let sec: Awaited<ReturnType<typeof secureScanChanged>>;
-  if (opts.scanAddedSince) {
+  if (opts.pushScan) {
+    await scan("content", ctx.repoDir, changed);
+    const flagged = outs.filter((o) => o.code !== 3).flatMap((o) => o.hits), unfinished = outs.splice(0).filter((o) => o.code !== 1 || o.hits.length === 0).map((o) => ({ ...o, hits: [] })); // the matches are judged again below; a scan that did not finish stays a gap
+    await scan("firm", ctx.repoDir, flagged);
+    const firm = new Set(outs.flatMap((o) => o.hits));
+    for (const f of firm) located.set(f, (await secretLines(scriptPath, ctx.repoDir, f, 5, "firm"))?.map((i) => `${f}:${i + 1}`) ?? [`${f} (line not located)`]);
+    for (const f of flagged) if (!firm.has(f)) possible.push(...((await secretLines(scriptPath, ctx.repoDir, f))?.map((i) => `${f}:${i + 1}`) ?? [`${f} (line not located)`]));
+    outs.push(...unfinished);
+    await scan("path", ctx.repoDir, opts.pushScan.fresh);
+    sec = { ok: true, findings: [] };
+  } else if (opts.scanAddedSince) {
     const base = opts.scanAddedSince, root = mkdtempSync(join(tmpdir(), "loki-verify-secscan-")), fresh: string[] = [], copied: string[] = [], unread: string[] = [], headLines = new Map<string, number[]>(), hadBase: string[] = [], addedTo: string[] = [];
     try {
       for (const f of changed) {
@@ -246,7 +265,10 @@ export async function runSecretScan(ctx: RunContext, changed: string[], opts: De
     sec = await secureScanChanged(ctx.repoDir, changed, opts.secureScanPath);
   }
   // A hit printed before a scan died is still a hit; any exit outside 0 / 1-with-hits / 3 means the scan did not finish.
-  const hits = [...new Set(outs.filter((o) => o.code !== 3).flatMap((o) => o.hits))], high = sec.findings.filter((f) => String(f.severity).toUpperCase() === "HIGH");
+  // PUSH-SCAN: the path heuristic was written for an auto-commit, where a false hit only leaves a file uncommitted. Before a push a name alone (.npmrc with
+  // engine-strict=true, a public ca.pem) is recorded for a person to read, not failed.
+  const byName = (o: { mode: string }): boolean => !!opts.pushScan && o.mode === "path", seen = outs.filter((o) => o.code !== 3);
+  const hits = [...new Set(seen.filter((o) => !byName(o)).flatMap((o) => o.hits))], names = [...new Set(seen.filter(byName).flatMap((o) => o.hits))].filter((f) => !hits.includes(f) && !NAME_EXEMPT.test(f)), high = sec.findings.filter((f) => String(f.severity).toUpperCase() === "HIGH");
   if (outs.some((o) => o.code === 3)) gaps.push("secret-scan.sh failed to load");
   for (const o of outs) if (o.code !== 0 && o.code !== 3 && !(o.code === 1 && o.hits.length > 0)) gaps.push(`secret scan did not finish (exit ${o.code})`);
   if (!sec.ok) gaps.push(sec.error ?? "secure-scan failed");
@@ -254,7 +276,7 @@ export async function runSecretScan(ctx: RunContext, changed: string[], opts: De
   if (hits.length > 0) reasons.push(`secret match: ${matches.join(", ")}`);
   if (high.length > 0) reasons.push(`secure-scan: ${high.map((f) => `${f.rule}: ${f.file}:${f.line}`).join(", ")}`);
   const result = reasons.length > 0 ? "fail" : gaps.length > 0 ? "not_run" : "pass";
-  checks.push({ name, cmd, result, duration_s: (Date.now() - started) / 1000, ...(result === "pass" ? {} : { reason: (result === "fail" ? reasons : gaps).join("; ") }), ...(result === "fail" ? { secret_matches: matches } : {}), ...(baseMatches.length ? { base_matches: baseMatches } : {}) });
+  checks.push({ name, cmd, result, duration_s: (Date.now() - started) / 1000, ...(result === "pass" ? {} : { reason: (result === "fail" ? reasons : gaps).join("; ") }), ...(result === "fail" ? { secret_matches: matches } : {}), ...(baseMatches.length ? { base_matches: baseMatches } : {}), ...(names.length ? { secret_names: names } : {}), ...(possible.length ? { possible_secrets: possible } : {}) });
   if (result === "not_run") notProven.add(`not run: ${name} (${gaps.join("; ")})`);
 }
 /** #765, display only: how the base reads in the deep comment ("main (d00e244)", from the merge fact's or the receipt's target and the base sha) and
@@ -280,13 +302,9 @@ export async function measureSuiteBases(ctx: RunContext, signal: AbortSignal, ch
   try { specs = fullSuiteSpecs(ctx.repoDir, (await ctx.tests.detect(ctx.repoDir)).runners); } catch { return; }
   const todo = red.flatMap((c) => { const sp = specs.find((x) => x.name === c.name && x.cmd === c.cmd); return sp ? [{ c, sp }] : []; });
   if (!todo.length) return;
-  const dir = mkdtempSync(join(tmpdir(), "e10-deepbase-")), git = (args: string[]): void => { safeGit(ctx.repoDir, args, { stdio: "ignore", repoDrivers: true }); };
   const memo = baseMemo(ctx.runDir, ctx.baseSha);
-  try {
-    git(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", dir, ctx.baseSha]);
-    const g0 = zeroGate((ctx.outputs().intake as { zero_baseline?: unknown } | undefined)?.zero_baseline), gate = { ...g0, ignored: [] as string[] };
-    const linker = baseDepsLinker(dir, ctx.repoDir, gate), view = baseDepsView(dir, ctx.repoDir, gate);
-    const link = (cwd: string): boolean => !manifestBlocksBaseLink(changed, relative(dir, cwd) || ".", (f) => MANIFESTS.test(f)) && (linker(cwd) || view(cwd));
+  // no base worktree: every red suite stays not_measured
+  await withDeepBase(ctx, changed, async (dir, link) => {
     for (const { sp } of todo) {
       if (signal.aborted) break;
       const cwd = join(dir, sp.cwd), linked = link(cwd) && (cwd === dir || link(dir));
@@ -296,7 +314,69 @@ export async function measureSuiteBases(ctx: RunContext, signal: AbortSignal, ch
       await baselineSuiteOnDemand(ctx.repoDir, ctx.baseSha, sp, dir, rec, Number.isFinite(timeoutMs) ? Math.floor(timeoutMs / 1000) : Infinity, () => signal.aborted);
     }
     memo.save();
-  } catch { /* no base worktree: every red suite stays not_measured */ } finally {
+  });
+}
+/** The lines of a start's log that name an error, each under itself without what differs from one start to the next: paths of the checkout, numbers, ids and times. In the order of the log. */
+export function appErrors(log: string, dir: string): Map<string, string> {
+  let real = dir; try { real = realpathSync(dir); } catch { /* gone */ }
+  const strip = (l: string): string => stripAnsi(l).split(real).join("").split(dir).join("").split(basename(dir).toLowerCase()).join("").replace(/\b[0-9a-f]{8,}\b|\d+/gi, "N").replace(/\s+/g, " ").trim();
+  return new Map(log.split(/[\r\n]+/).map((l): [string, string] => [strip(l), stripAnsi(l).replace(/\s+/g, " ").trim()]).filter(([l]) => /error|exception|denied|refused|not found|no such|cannot|can't|failed|unable|missing|in use|already allocated/i.test(l)).reverse()); // reversed, so the first of two equal lines is the one kept
+}
+/** #765: a red app start or health check is compared with the base commit (verify.ts bootOutcome has the same rule): the change is blamed only when the same
+ *  check passes there. When the app does not start on either, for the very same errors, this machine cannot start it (a missing image or service), so the start
+ *  was not checked. The base copy first gets the files git does not track (.env and the like), so it starts with what the change had. Any other pair of failures stays open.
+ *  The two starts follow each other: appProbe stopped the app of the change, containers included, before it returned. */
+export async function compareAppWithBase(ctx: RunContext, signal: AbortSignal, checks: DeepCheck[], changed: readonly string[], notProven: Set<string>, headLog = "", opts: DeepOptions = {}): Promise<void> {
+  const red = checks.filter((c) => APP_CHECKS.has(c.name) && c.result === "fail");
+  if (!red.length) return;
+  const notRun = (c: DeepCheck, why: string): void => { delete c.base_compare; c.result = "not_run"; c.reason = why; notProven.add(`not run: ${c.name} (${why})`); };
+  const boot = red.find((c) => c.name === "app boot"), taken = /address already in use|EADDRINUSE|port is already allocated/i.test(headLog);
+  if (boot && taken) return notRun(boot, "another program on this machine already uses the app's port");
+  for (const c of red) c.base_compare = "not_measured";
+  if (opts.noBaseMeasure || signal.aborted) return;
+  if (sharedVolumes(ctx.repoDir)) return; // the base copy's app would write to the same data
+  await withDeepBase(ctx, changed, async (dir, link) => {
+    const dirs = [".", ...listDirs(ctx.repoDir).filter((d) => existsSync(join(dir, d)))].filter((d) => DEP_DIRS.some((x) => existsSync(join(ctx.repoDir, d, x))));
+    if (!dirs.every((d) => link(join(dir, d)))) return; // the base cannot get its dependencies: a failure there would say nothing
+    if (!copyUntracked(ctx.repoDir, dir)) return; // nor one that only misses an ignored file such as .env
+    const r = await (opts.appProbe ?? ((d: string, l: string) => appProbe(d, l, { ownProject: `loki-base-${randomBytes(6).toString("hex")}` })))(dir, join(dir, ".loki")), of = (n: string): string | undefined => r.checks.find((c) => c.name === n)?.result;
+    for (const c of red) if (of(c.name) === "pass") { delete c.base_compare; c.attributed = true; }
+    const mine = appErrors(headLog, ctx.repoDir), theirs = appErrors(r.log ?? "", dir);
+    if (boot && of("app boot") === "fail" && mine.size > 0 && mine.size === theirs.size && [...mine.keys()].every((k) => theirs.has(k))) notRun(boot, `the app does not start on this machine with or without the change, with the same error: ${[...mine.values()].at(-1)!.slice(0, 160)}`);
+  });
+}
+/** True when the compose file names a volume outside its own project (external, or with a fixed name), or cannot be read: an older app started beside it could change the user's data. */
+export function sharedVolumes(repoDir: string): boolean {
+  const f = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml", "compose.override.yaml", "compose.override.yml", "docker-compose.override.yaml", "docker-compose.override.yml"].map((n) => join(repoDir, n)).filter((p) => existsSync(p));
+  try { return f.some((p) => Object.values(((Bun.YAML.parse(readFileSync(p, "utf8")) as { volumes?: Record<string, { external?: unknown; name?: unknown } | null> } | null)?.volumes ?? {})).some((v) => v !== null && typeof v === "object" && (v.external !== undefined || v.name !== undefined))); } catch { return true; }
+}
+/** Copies what git does not track from the checkout into the base copy (which only this user can read, and which is removed right after). Dependency folders are linked instead, and caches are left out. False when something could not be copied whole: the base would then start with less. */
+export function copyUntracked(from: string, to: string): boolean {
+  const skip = ["node_modules", ".venv", ".loki", ".git", "coverage", "__pycache__", ".pytest_cache", ".next", ".turbo", ".cache"].map((d) => `:(exclude,glob)**/${d}/**`);
+  let files: string[];
+  try { files = safeGit(from, ["ls-files", "-z", "--others", "--", ".", ...skip], { maxBuffer: 16 * 1024 * 1024 }).split("\0").filter((f) => f !== "" && !/(?:^|\/)\.DS_Store$|\.(?:log|tsbuildinfo)$/.test(f)); } catch { return false; }
+  if (files.length > 500) return false;
+  try {
+    for (const f of files) {
+      const st = lstatSync(join(from, f));
+      if (!st.isFile() || st.size > 5 * 1024 * 1024) return false;
+      if (existsSync(join(to, f))) continue; // the base commit tracks a file of that name
+      mkdirSync(dirname(join(to, f)), { recursive: true }); copyFileSync(join(from, f), join(to, f));
+    }
+    return true;
+  } catch { return false; }
+}
+const APP_CHECKS: ReadonlySet<string> = new Set(["app boot", "http probe"]), DEP_DIRS = ["node_modules", ".venv"];
+const listDirs = (d: string): string[] => { try { return readdirSync(d, { withFileTypes: true }).filter((e) => e.isDirectory() && !e.name.startsWith(".") && e.name !== "node_modules").map((e) => e.name); } catch { return []; } };
+/** Runs `use` in a throwaway checkout of the base commit, with `link` giving a folder of it the dependencies of the run's own checkout. Does nothing when the checkout cannot be made, and always removes it. */
+async function withDeepBase(ctx: RunContext, changed: readonly string[], use: (dir: string, link: (cwd: string) => boolean) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "e10-deepbase-")), git = (args: string[]): void => { safeGit(ctx.repoDir, args, { stdio: "ignore", repoDrivers: true }); };
+  try {
+    git(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", dir, ctx.baseSha]);
+    const g0 = zeroGate((ctx.outputs().intake as { zero_baseline?: unknown } | undefined)?.zero_baseline), gate = { ...g0, ignored: [] as string[] };
+    const linker = baseDepsLinker(dir, ctx.repoDir, gate), view = baseDepsView(dir, ctx.repoDir, gate);
+    await use(dir, (cwd) => !manifestBlocksBaseLink(changed, relative(dir, cwd) || ".", (f) => MANIFESTS.test(f)) && (linker(cwd) || view(cwd)));
+  } catch { /* the base stays not measured */ } finally {
     try { git(["worktree", "remove", "--force", dir]); } catch { /* pruned below */ }
     rmSync(dir, { recursive: true, force: true });
     try { git(["worktree", "prune"]); } catch { /* best effort */ }
@@ -321,17 +401,18 @@ export function suiteBlame(repoDir: string, baseSha: string, c: Pick<DeepCheck, 
   return { base_compare: "differs" };
 }
 /** DEEP-BLAME: marks each failing check with what was measured and returns the commit status state. A full-suite fail not already red on base goes through
- *  suiteBlame; any other fail (the secret scan reads only lines the change added; app boot) is measured on the change itself. Only an attributed fail is
+ *  suiteBlame, a red app start or health check was compared in compareAppWithBase; the secret scan reads only lines the change added, so its fail is the change's. Only an attributed fail is
  *  "failure": a fail whose cause is not known is success with a description that names it (GitHub statuses have no neutral, "error" is a red X too, and a
  *  "pending" nothing resolves is the DEEP-POST bug). */
 export function blameDeepChecks(repoDir: string, baseSha: string, checks: DeepCheck[], suiteNames: ReadonlySet<string>): "success" | "failure" | "error" {
-  for (const c of checks) if (c.result === "fail" && !c.base_red) Object.assign(c, suiteNames.has(c.name) ? suiteBlame(repoDir, baseSha, c) : { attributed: true });
+  for (const c of checks) if (c.result === "fail" && !c.base_red && !APP_CHECKS.has(c.name)) Object.assign(c, suiteNames.has(c.name) ? suiteBlame(repoDir, baseSha, c) : { attributed: true });
   if (checks.some((c) => c.result === "fail" && c.attributed === true)) return "failure";
   const open = checks.filter((c) => c.result === "fail" && c.base_compare === "not_measured");
   if (!open.length) return "success";
   // DEEP-BASE: a suite red here whose base could not be measured is green only when every other check passed (or was measured red on base); otherwise
   // "error" (Loki could not finish its check), never "failure" (that says the change broke it) and never a quiet green beside an unchecked app boot.
-  return checks.every((c) => open.includes(c) || c.result === "pass" || (c.result === "fail" && (c.base_red === true || c.base_compare === "differs"))) ? "success" : "error";
+  // An app that fails with the change and was not compared is never green: no suite result stands in for it.
+  return !open.some((c) => APP_CHECKS.has(c.name)) && checks.every((c) => open.includes(c) || c.result === "pass" || (c.result === "fail" && (c.base_red === true || c.base_compare === "differs"))) ? "success" : "error";
 }
 export async function runDeep(ctx: DeepContext, signal: AbortSignal, opts: DeepOptions = {}): Promise<StageResult> {
   if (signal.aborted) return { status: "failed", data: {}, reason: "aborted before deep verify started" };
@@ -343,7 +424,8 @@ export async function runDeep(ctx: DeepContext, signal: AbortSignal, opts: DeepO
   await runFullSuite(ctx, signal, { ...opts, changed }, checks, notProven);
   await attributeDeep(ctx, signal, checks, changed, opts);
   const suiteNames = new Set(checks.map((c) => c.name)); // the full-suite checks: the only ones compared with a base run
-  await runAppBoot(ctx, opts, checks, notProven);
+  const appLog = await runAppBoot(ctx, opts, checks, notProven);
+  await compareAppWithBase(ctx, signal, checks, changed, notProven, appLog, opts);
   await runSecretScan(ctx, changed, { ...opts, scanAddedSince: ctx.baseSha, attributeBase: true }, checks, notProven); // #765: only lines the change added or modified can fail; a match already on the base is base_matches
   const statusState = blameDeepChecks(ctx.repoDir, ctx.baseSha, checks, suiteNames);
   const notProvenList = [...notProven].filter((n) => !naNote(n)), notApplicable = [...notProven].filter(naNote).map(naText);

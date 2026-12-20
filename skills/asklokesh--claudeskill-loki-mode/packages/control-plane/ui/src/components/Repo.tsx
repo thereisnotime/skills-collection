@@ -1,7 +1,7 @@
 // One repository's page (#repo/<name>): its pieces of work with attempts and spend (GET /v1/work?repo=), the totals they add up to, and what
 // Loki knows about it (GET /v1/repo/knowledge: the instructions files and notes as the route returns them). Read only. Hand in work opens New
 // work with this repository set when the shell passes onHandIn; without it the button is not drawn. Its open GitHub issues, with a start of several,
-// are the Open issues card (RepoIssues.tsx), drawn above the work list.
+// are the Open issues card (RepoIssues.tsx), drawn above the work list. The Loki verify card (VerifySetup.tsx) comes first: it needs no earlier run.
 import { useEffect, useState, type ReactNode } from "react";
 import { getKnowledge, getRunners, getWork, HttpError, notServed, type RepoKnowledge, type Runner, type WorkItem } from "../api";
 import { href, withQuery } from "../lib/router";
@@ -9,6 +9,7 @@ import { ago, workHref } from "../lib/model";
 import { labelClass, labelText, piecesCaption, spentCaption, usd, workMoney, workTotals } from "../lib/pages";
 import { Icon } from "./Icon";
 import { IssuesCard } from "./RepoIssues";
+import { VerifySetup } from "./VerifySetup";
 
 const KB = (n: number): string => (n < 1024 ? `${n} bytes` : `${(n / 1024).toFixed(1)} kB`);
 
@@ -30,6 +31,7 @@ export function RepoView({ name, d, onShowWork, onHandIn, issues }: { name: stri
           <button className="btn" onClick={() => onShowWork(name)}>Show its runs in All work</button>
         </div>
 
+        {name ? <VerifySetup key={name} repo={name} /> : null}
         {issues ?? null}
 
         {d.workMissing ? <div className="card"><p className="plain">This control service does not list pieces of work yet. Update Loki and restart it with <span className="cmd">loki dashboard</span>.</p></div>
@@ -42,7 +44,7 @@ export function RepoView({ name, d, onShowWork, onHandIn, issues }: { name: stri
                 <div className="card fact"><div className="k">Runs</div><div className="v">{t.runs}</div><div className="s">{t.pieces ? `${(t.runs / t.pieces).toFixed(1)} attempts per piece of work` : "none yet"}</div></div>
                 <div className="card fact"><div className="k">Spent</div><div className="v">{t.spend !== null ? usd(t.spend) : "not measured"}</div><div className="s">{spentCaption(t)}</div></div>
               </div>
-              {d.work!.length === 0 ? <div className="card"><p className="plain">Loki has no recorded work in this repository yet.</p></div> : (
+              {d.work!.length === 0 ? <div className="card"><p className="plain">This Hub has no work from this repository yet.</p></div> : (
                 <div className="card flush"><div className="tw"><table>
                   <thead><tr><th>Work</th><th>Now</th><th className="num">Attempts</th><th className="num">Spent</th><th>Last attempt</th></tr></thead>
                   <tbody>{d.work!.map((w) => (
@@ -61,12 +63,12 @@ export function RepoView({ name, d, onShowWork, onHandIn, issues }: { name: stri
 
         {d.runners && d.runners.length ? (
           <div className="card">
-            <h3>Runners</h3>
+            <h2>Runners</h2>
             <p className="plain">{d.runners.map((r) => `${r.name}${r.where ? ` (${r.where})` : ""}, ${r.state}${r.version ? `, Loki ${r.version}` : ""}`).join("; ")}. <a href={withQuery(href.hub("runners"), { repo: name, include_gone: "1" })}>See them on Runners</a></p>
           </div>
         ) : null}
         <div className="card">
-          <h3>What Loki knows about this repository</h3>
+          <h2>What Loki knows about this repository</h2>
           {d.knowErr ? <p className="plain">{d.knowErr}</p> : !d.know ? <div className="empty">Loading</div> : (
             <>
               {d.know.instructions.length === 0 && d.know.notes.length === 0 ? <p className="plain">No instructions file and no notes were found in its checkout on this machine.</p> : null}

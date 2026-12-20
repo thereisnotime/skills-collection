@@ -687,7 +687,7 @@ run_loki_env() { # run_loki_env <repo> <log> <VAR=value...> -- <args...>: run_lo
 
 # BARE-SESSION D9 stage-level pins (F4 item 1): an issue run through the real implement stage on the stub, with the issue-run brief on (the default): one with
 # its own acceptance list on the thin route (#24, LOKI_E10_THIN_WRAP=1) and one in prose on the full route (#25). sig.py prints the stage order, the receipt
-# and implement key sets and the normalized implement brief's hash; the pins were taken on the unmodified d4de2714f tree. Plant: e10ext/context.ts
+# and implement key sets and the normalized implement brief's hash; the pins were taken on the unmodified d4de2714f tree, the thin one again on 4da1b18e72 (the same on 9006432a47) after the stub learned the thin route's own sessions in bce8476ee6. Plant: e10ext/context.ts
 # THIN_AUTHOR_TESTS_LINE drops its last sentence (the thin pin moves, rebuild dist).
 bare_sig() { # bare_sig <name> <issue> <VAR=value...>: one issue run on the stub; prints its signature
     local name="$1" issue="$2"; shift 2; local d="$T/bs-$name"; make_repo "$d" 0
@@ -695,7 +695,7 @@ bare_sig() { # bare_sig <name> <issue> <VAR=value...>: one issue run on the stub
     python3 -I "$ROOT/tests/min/fixtures/e2e/s1b/sig.py" "$(dirname "$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)")" "$d" 2>&1
 }
 BS_THIN="$(bare_sig thin 24 LOKI_E10_THIN_WRAP=1)"; BS_PROSE="$(bare_sig prose 25 E2E_STUB_PROOF=off)"
-BS_THIN_PIN="stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,drift,events_sha256,evidence,head_sha,held_by,issue_acceptance,issue_acceptance_judge,issue_acceptance_source,issue_preflight,log_seal,loki_version,model,model_source,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall; implement=already_done_evidence,brief_files,cascade,contract,cost_split,duration_s,exit,finish,impacted_tests,iteration_ids,model,proof_author,session_id,session_resume,spec_conflict_reason,tests_reverted,thin; brief=786be79908c164c8" # RELEASE A: the thin brief adds the run-the-product line, so only its hash moved (was dd2e11f07cb224ae on d4de2714f); key sets and stage order are unchanged
+BS_THIN_PIN="stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,drift,events_sha256,evidence,head_sha,held_by,issue_acceptance,issue_acceptance_check,issue_acceptance_judge,issue_acceptance_source,issue_preflight,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall; implement=already_done_evidence,brief_files,cascade,contract,cost_split,diff_stat,duration_s,exit,final_reply,impacted_tests,iteration_ids,model,proof_author,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted,thin; brief=786be79908c164c8" # RELEASE A: the thin brief adds the run-the-product line, so only its hash moved (was dd2e11f07cb224ae on d4de2714f); key sets and stage order are unchanged
 BS_PROSE_PIN="stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,drift,events_sha256,evidence,head_sha,held_by,issue_acceptance,issue_acceptance_check,issue_acceptance_judge,issue_acceptance_source,issue_preflight,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,self_review,task,time,toolchain,tree,verdict,verification,verified_by,wall; implement=already_done_evidence,brief_files,cascade,context_pack,cost_split,coverage_resume,diff_stat,duration_s,exit,final_reply,impacted_tests,iteration_ids,model,self_review,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=b3bab341e3271858"
 [ "$BS_THIN" = "$BS_THIN_PIN" ] && ok "BARE-SESSION D9 stage pin (thin route, issue with its own list): stage order, receipt and implement key sets equal d4de2714f's, and the implement brief its RELEASE A hash" || bad "BARE-SESSION D9 stage pin (thin route) differs from d4de2714f: $BS_THIN"
 [ "$BS_PROSE" = "$BS_PROSE_PIN" ] && ok "BARE-SESSION D9 stage pin (full route, prose issue): stage order, receipt and implement key sets and the implement brief equal d4de2714f's" || bad "BARE-SESSION D9 stage pin (full route) differs from d4de2714f: $BS_PROSE"
@@ -3304,6 +3304,15 @@ fs.mkdirSync(D + "/wk", { recursive: true });
     / --hub /.test(fs.readFileSync(ROOT + "/autonomy/route.sh", "utf8").split("\n").find((l) => l.startsWith("_ROUTE_E10_FLAGS=")) ?? ""), fs.readFileSync(ROOT + "/loki-ts/src/cli/registry.ts", "utf8").includes('bool("--hub", "Experimental.'),
     fs.readFileSync(ROOT + "/loki-ts/src/engine10/supervisor.ts", "utf8").includes('else if (a === "--hub") remote = true;')].join(" ")); h.a.close(); }
 
+// RP11 PUSH-SCAN: a tip with a secret-like line waits and names the push by hand; once the attempt branch is on origin the next start sends the part
+{ const R = repo("rp11"), goal = "reviewed by hand", h = hub(), key = rg.programKey(goal).slice(0, 16), B = "refs/heads/loki/p-" + key + "/a/a1", plan = mkPlan([W([S("a", { lines: ["L1"] })], { goal_lines: ["a works"] })]);
+  g(R, "checkout", "-q", "-b", "work"); fs.writeFileSync(R + "/conf.txt", "ghp" + "_" + "aB3d".repeat(9) + "\n"); g(R, "add", "conf.txt"); g(R, "commit", "-q", "-m", "local"); const at = g(R, "rev-parse", "HEAD"); g(R, "checkout", "-q", "main");
+  const p0 = async (o) => { g(R, "update-ref", "refs/heads/loki/prog-" + key, at); return plan(o); }; // the program branch is ahead of main, as after a part that ran on this machine
+  const r1 = await go(R, goal, p0, h), n1 = (await items(h)).length, cmd = /push by hand: git push origin ([0-9a-f]{40}):(\S+?); then run loki start to continue/.exec(r1.out);
+  if (cmd) g(R, "push", "-q", "origin", cmd[1] + ":" + cmd[2]);
+  const p2 = go(R, goal, mkPlan([]), h); await until(async () => (await items(h)).length > 0); setWanted(R, goal, "held", "done looking"); await p2;
+  f.push("RP11 " + [n1, /matched a secret at conf\.txt:1/.test(r1.out), cmd?.[2] === B, (await items(h)).length, part(rec(R, goal), "a").attempt, g(R + ".git", "rev-parse", B) === at].join(" ")); h.a.close(); }
+
 for (const l of f) console.log(l);
 process.exit(0);
 RPJS
@@ -3330,6 +3339,8 @@ grep -qxF 'RP9 400 200 worker-a:trusted,worker-b:claimed 0 0 done true true 130 
     && ok "remote RP9: a reported runner key is only a claim (a kid that is not its key's is refused); the owner trusts worker A, whose part lands with its key kept on the part; worker B's part is held with the plain reason naming its runner and the program waits; after the owner trusts B the next start lands B's attempt without running it again and the program closes VERIFIED; a revocation or a new key never rewrites what landed" || bad "RP9: $(grep '^RP9 ' <<< "$RP" || printf '%s' "$RP" | tail -5)"
 grep -qxF 'RP10 0 true 1 true 0 true true 0 true 2 true true true true' <<< "$RP" \
     && ok "remote RP10: loki control runners keys lists runner, key id and state; trust and revoke need the reported kid (a wrong kid exits 1, bad usage 2); the held-program line names that command; --hub crosses the router, the registry (experimental) and the supervisor" || bad "RP10: $(grep '^RP10 ' <<< "$RP" || printf '%s' "$RP" | tail -5)"
+grep -qxF 'RP11 0 true true 1 1 true' <<< "$RP" \
+    && ok "remote RP11: a program tip with a secret-like line is not sent and the line names the push by hand; after that push the next start enqueues the same attempt" || bad "RP11: $(grep '^RP11 ' <<< "$RP" || printf '%s' "$RP" | tail -5)"
 
 # Fleet lane 10 (#828): the program's one pull request (issues_run.ts programPublish over engine10/stages/pr.ts runPushPr and runPrReady). Source level: the
 # planner, the part runs and the proof re-run are stubs; git, the push script and the local bare origins are real; a github.com origin goes through a

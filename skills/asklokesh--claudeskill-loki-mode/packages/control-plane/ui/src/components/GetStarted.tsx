@@ -1,23 +1,46 @@
-// Get started (#get-started): four steps from nothing to a change you can merge, each ticked only when the server knows it is done (GET
+// Get started (#get-started): first the check on pull requests (it needs no model and no run of Loki; VerifySetup.tsx has the steps), then four
+// steps from nothing to a change you can merge, each ticked only when the server knows it is done (GET
 // /v1/doctor for this machine, GET /v1/runners for a runner reporting here, GET /v1/stats for a run and a finished run), the label glossary,
 // and the pointer to Search or do anything.
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { getRunners, getStats } from "../api";
 import { href } from "../lib/router";
 import { GLOSSARY, hubGet, labelClass, labelText, stepStates, type DoctorCheck, type StepFacts } from "../lib/pages";
+import { ownerName } from "./VerifySetup";
 
 export interface StartData { facts: StepFacts; doctorErr: string | null; failing: DoctorCheck[] }
 
 const done = (on: boolean | null): string | undefined => (on ? "did" : undefined);
 
-/** The page, pure in its props. */
-export function GetStartedView({ d, onNew, onSearch }: { d: StartData; onNew: () => void; onSearch?: () => void }) {
-  const st = stepStates(d.facts), doc = d.facts.doctor;
+/** Names a repository on GitHub and opens its page, where the check is set up. For a first visit, when the Hub knows no repository yet, or another one. */
+function PickRepo() {
+  const [text, setText] = useState(""), [bad, setBad] = useState(false);
+  const go = (e: FormEvent): void => { e.preventDefault(); const slug = ownerName(text); if (slug) location.hash = href.repo(slug); else setBad(true); };
+  return (
+    <form onSubmit={go}>
+      <label className="f">Repository on GitHub, as owner/name
+        <input className="inp" autoCapitalize="none" autoComplete="off" spellCheck={false} value={text} aria-invalid={bad} aria-describedby="gs-repo-msg" onChange={(e) => { setText(e.target.value); setBad(false); }} />
+      </label>
+      <p id="gs-repo-msg" className="msg" role="status">{bad ? "Give it as owner/name, or paste its GitHub address." : ""}</p>
+      <div className="btns"><button className="btn pri">Set it up</button></div>
+    </form>
+  );
+}
+
+/** The page, pure in its props. firstRepo: the first repository the Hub knows; a name that is not owner/name is not on GitHub as far as Loki knows. */
+export function GetStartedView({ d, onNew, onSearch, firstRepo = null }: { d: StartData; onNew: () => void; onSearch?: () => void; firstRepo?: string | null }) {
+  const st = stepStates(d.facts), doc = d.facts.doctor, first = ownerName(firstRepo ?? "");
   return (
     <section className="page">
       <div className="dwrap narrow">
-        <p className="lede">Four steps from nothing to a change you can merge. A step is ticked when this control service knows it is done.</p>
+        <section className="card clip" aria-labelledby="gs-h">
+          <h2 id="gs-h">The fastest start: a check on your pull requests</h2>
+          <p className="plain">One file of about ten lines. It uses no AI model, so there is no model bill. It runs on GitHub Actions and uses your Actions minutes, which GitHub may charge for on private repositories.</p>
+          {first ? <><div className="btns"><a className="btn pri qbtn" style={{ borderRadius: 22 }} href={href.repo(first)}>Set it up on {first}</a></div><details><summary>Another repository</summary><PickRepo /></details></> : <PickRepo />}
+        </section>
         <div className="card">
+          <h2>Hand work to Loki</h2>
+          <p className="plain">Four steps from nothing to a change you can merge. A step is ticked when this control service knows it is done.</p>
           <ol className="steps">
             <li className={done(st.machine)}><div><b>Check this machine</b>
               <div className="plain">Loki looks for a model login, git and the GitHub CLI, and fixes what it can.</div>
@@ -42,13 +65,13 @@ export function GetStartedView({ d, onNew, onSearch }: { d: StartData; onNew: ()
           </ol>
         </div>
         <div className="card">
-          <h3>What the labels mean</h3>
+          <h2>What the labels mean</h2>
           <div className="tw"><table><tbody>
             {GLOSSARY.map(([k, v]) => <tr key={k}><td style={{ width: 190 }}><span className={labelClass(k)}>{labelText(k)}</span></td><td>{v}</td></tr>)}
           </tbody></table></div>
         </div>
         <div className="card">
-          <h3>Everything the command line does, from here</h3>
+          <h2>Everything the command line does, from here</h2>
           <p className="plain">Press Ctrl K or Cmd K, or use Search or do anything at the top. Type what you want in your own words. Each action shows the command it runs, so nothing in the Hub is a mystery, and anything can be scripted.</p>
           {onSearch ? <div className="btns"><button className="btn" onClick={onSearch}>Open it</button></div> : null}
         </div>
@@ -57,7 +80,7 @@ export function GetStartedView({ d, onNew, onSearch }: { d: StartData; onNew: ()
   );
 }
 
-export function GetStarted({ onNew, onSearch, tick = 0 }: { onNew: () => void; onSearch?: () => void; tick?: number }) {
+export function GetStarted({ onNew, onSearch, tick = 0, firstRepo = null }: { onNew: () => void; onSearch?: () => void; tick?: number; firstRepo?: string | null }) {
   const [d, setD] = useState<StartData>({ facts: { doctor: null, reporters: null, runs: null, finished: null }, doctorErr: null, failing: [] });
   useEffect(() => {
     let alive = true;
@@ -74,5 +97,5 @@ export function GetStarted({ onNew, onSearch, tick = 0 }: { onNew: () => void; o
     getRunners().then((r) => { if (alive) setD((o) => ({ ...o, facts: { ...o.facts, reporters: r.runners.length } })); }).catch(() => { /* falls back to the run count */ });
     return () => { alive = false; };
   }, [tick]);
-  return <GetStartedView d={d} onNew={onNew} onSearch={onSearch} />;
+  return <GetStartedView d={d} onNew={onNew} onSearch={onSearch} firstRepo={firstRepo} />;
 }
