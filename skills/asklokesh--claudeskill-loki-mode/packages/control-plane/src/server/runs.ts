@@ -1,11 +1,11 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { readRunnerBaseId } from "../../../../loki-ts/src/e10ext/runner_report.ts";
-import { conflictReasonOf, fold, partialCost } from "../../../../loki-ts/src/engine10/events.ts";
+import { changeIdFor, conflictReasonOf, fold, partialCost } from "../../../../loki-ts/src/engine10/events.ts";
 import type { EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
-import { events, runs } from "../db/schema.ts";
+import { events, prState, runs } from "../db/schema.ts";
 import { blockedCard } from "./answer.ts";
-import { displayFactsOf, displayLabel, holdItemId, plainHold, type DisplayItem, type ItemAdvice, type PlainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
+import { adviceFromEvents, displayFactsOf, displayLabel, holdItemId, plainHold, type DisplayItem, type ItemAdvice, type PlainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
 import { diffStatFor, mergeFor, readRunJson, runDirFor } from "./diffstat.ts";
 import { cacheReadShare } from "./routes/stats.ts";
 import { effectiveVerdict, pubkeysFromEnv, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity } from "./integrity.ts";
@@ -37,7 +37,7 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
   const pc = partialCost(evs, tampered);
   const sd = f.run.started?.data ?? {};
   const done = f.run.completed?.data ?? {};
-  const pr = evs.find((e) => e.type === "pr.opened")?.data;
+  const pr = sealed.find((e) => e.type === "pr.opened")?.data; // a line added after the run's end names no pull request
   // The finished run's dollar total is the one the supervisor wrote on run.completed (runCostUsd with the repo's .loki: the stage sessions plus this
   // run's child sessions, the reviewer among them, from .loki/metrics/child-sessions.jsonl). The events alone hold only the stage sessions, and this
   // server cannot read the repo's ledger, so a finished run reads the recorded total and a live run the events. A tampered log keeps the old reading.
@@ -56,7 +56,9 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
     wallS: typeof done.wall_s === "number" ? done.wall_s : null,
     lastSeq: f.lastSeq, lastEventAt: evs[evs.length - 1]?.ts ?? null, tampered: Number(tampered),
     attested: Number(integ.attested), sigChecked: Number(integ.sig_checked), integrityKeyFp: keys.fingerprint ?? "", integrityReasons: JSON.stringify(integ.reasons),
-    changeId: str(sd.change_id) ?? runId, // A1: a run that recorded no change_id (every run before it existed) is a Change of its own
+    // A run that recorded a change id of its own keeps it; one that recorded none, or only its own run id, takes its issue's id (engine10/events.ts changeIdFor,
+    // the id every newer run records), so every attempt at one issue is one Change whatever Loki wrote the older rows. A task with no issue is a Change of its own.
+    changeId: str(sd.change_id) && str(sd.change_id) !== runId ? str(sd.change_id)! : changeIdFor({ issueRef: str(sd.issue_ref), originRepo: str(sd.origin_repo), runId }),
     ...runnerColumns(sd), // RELEASE C: the runner and who started it, as run.started recorded them
   };
 }
@@ -149,7 +151,9 @@ export function fullTitleOf(d: Record<string, unknown> | undefined | null): stri
 }
 // A run with no run.completed yet is running: add its live fields (stage, files) from the stored events.
 /** #760 F2: the event types the display label reads (hold_labels.ts displayFactsOf). */
-export const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened"];
+export const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened", "run.completed", "run.resumed", "log.sealed"];
+/** What the display label is read from: the run's lines up to the seal of its end, so a line added afterwards never lifts a label. The advice on an item moves no label. */
+export const displayFacts = (evs: readonly EventEnvelope[]): ReturnType<typeof displayFactsOf> => ({ ...displayFactsOf(sealedPrefix(evs), null, "PARTIAL"), advice: adviceFromEvents(evs) });
 /** #760 F2: the display label of a finished run, from its events only (this server never reads a receipt by a path an event names). Only a PARTIAL
  *  verdict is looked at: one indexed query per PARTIAL row of a page (at most 200 a request, whatever the total). Display only: no filter, bucket or
  *  gate reads it. A failure gives the verdict itself, never an error. */
@@ -158,10 +162,10 @@ export function displayFor(db: Db, sourceId: string, runId: string, verdict: str
   try {
     const list = evs ?? db.select().from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), inArray(events.type, DISPLAY_TYPES))).orderBy(asc(events.seq)).all()
       .map((r) => ({ v: 1, seq: r.seq, ts: r.ts, run: r.runId, type: r.type, stage: r.stage, data: r.data }) as EventEnvelope);
-    const facts = displayFactsOf(list, null, "PARTIAL"), d = displayLabel(facts);
+    const facts = displayFacts(list), d = displayLabel(facts);
     // Hub: the items that hold the label, read the way the decisions and checks routes read them (holdingItems), so the work list and the run page
     // group and count the same items. Kind and raw line only (the raw line capped), the list needs nothing else.
-    const sealed = list.findLast((e) => e.type === "receipt.sealed")?.data as Record<string, unknown> | undefined;
+    const sealed = sealedPrefix(list).findLast((e) => e.type === "receipt.sealed")?.data as Record<string, unknown> | undefined;
     const plain = facts.notProven.map((l) => plainHold(l, { verdict: "PARTIAL", heldByKinds: heldByKindsOf(sealed) }));
     return { display_label: d.label, display_reason: d.reason, holds: holdingItems(plain, d.items).map((i) => ({ kind: i.kind, raw: i.raw.slice(0, 400) })) };
   } catch (e) { process.stderr.write(`control-plane: display label for ${runId} not computed: ${(e as Error).message}\n`); return { display_label: verdict, display_reason: null, holds: null }; }
@@ -183,7 +187,10 @@ export function holdingItems(plain: readonly PlainHold[], dlItems: readonly Disp
 }
 const withLive = (db: Db, r: typeof runs.$inferSelect) => {
   const intake = intakeData(db, r.sourceId, r.runId), full = fullTitleOf(intake), title = titleOf(intake);
-  const p = { ...parseRun(r), title, ...(full && full !== title && intake?.["source"] !== "text" ? { title_full: full } : {}) }; // CLEAN-TITLE: a text run's heading is its title; the request itself is under it (runDetail asked)
+  // Whether the pull request is a draft is what GitHub said when the Hub last read it; the run's own copy (as the pr step opened it) is only the answer until then.
+  // pr_state is what the run's page says about its pull request; null until GitHub was read, so no page asks another route (which only this machine may) for it.
+  const read = r.prUrl ? db.select().from(prState).where(eq(prState.prUrl, r.prUrl)).get() : undefined;
+  const p = { ...parseRun(r), ...(read?.draft === null || read === undefined ? {} : { pr_draft: read.draft === 1 }), pr_state: read ? { state: read.state, merged_at: read.mergedAt, checked_at: read.checkedAt } : null, title, ...(full && full !== title && intake?.["source"] !== "text" ? { title_full: full } : {}) }; // CLEAN-TITLE: a text run's heading is its title; the request itself is under it (runDetail asked)
   // A finished run's events carry no diff; its receipt's base and head give one (git numstat, null when unmeasurable).
   return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: diffStatFor(db, r.sourceId, r.runId), ...displayFor(db, r.sourceId, r.runId, p.effective_verdict ?? null) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null, display_label: null, display_reason: null, holds: null };
 };

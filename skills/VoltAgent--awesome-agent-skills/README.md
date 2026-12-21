@@ -64,14 +64,14 @@ The most contributed Agent Skills repository, built and maintained together with
 | [TestMu AI](#skills-by-testmu-ai) | [Modem Dev](#skills-by-modem-dev) | [Angular](#skills-by-angular) | [Composio](#skills-by-composio-team) |
 | [Supabase](#skills-by-supabase-team) | [Google Gemini](#skills-by-google-gemini) | [Stripe](#skills-by-stripe-team) | [Courier](#skills-by-courier) |
 | [CallStack](#skills-by-callstack) | [Expo](#skills-by-expo-team) | [Better Auth](#skills-by-better-auth-team) | [Tinybird](#skills-by-tinybird-team) |
-| [HashiCorp](#skills-by-hashicorp-team-for-terraform) | [Sanity](#skills-by-sanity-team) | [Firecrawl](#skills-by-firecrawl-team) | [Neon](#skills-by-neon-team) |
-| [ClickHouse](#skill-by-clickhouse) | [Remotion](#skills-by-remotion) | [Replicate](#skills-by-replicate) | [Typefully](#skills-by-typefully) |
+| [HashiCorp](#skills-by-hashicorp-team-for-terraform) | [Sanity](#skills-by-sanity-team) | [Firecrawl](#skills-by-firecrawl-team) | [Neon](#skills-by-neon) |
+| [ClickHouse](#skills-by-clickhouse) | [Remotion](#skills-by-remotion) | [Replicate](#skills-by-replicate) | [Typefully](#skills-by-typefully) |
 | [Vercel](#skills-by-vercel-engineering-team) | [Cloudflare](#skills-by-cloudflare-team) | [Netlify](#skills-by-netlify-team) | [Google Labs (Stitch)](#skills-by-google-labs-stitch) |
 | [Google Workspace CLI](#skills-by-google-workspace-cli) | [Hugging Face](#skills-by-hugging-face-team) | [Trail of Bits](#security-skills-by-trail-of-bits-team) | [Sentry](#skills-by-sentry-team-for-their-dev-team) |
 | [Microsoft](#skills-by-microsoft) | [fal.ai](#skills-by-falai-team) | [WordPress](#skills-by-wordpress-development-team) | [OpenAI](#skills-by-openai) |
 | [Figma](#skills-by-figma) | [Corey Haines](#marketing-skills-by-corey-haines) | [Binance](#skills-by-binance) | [Dean Peters](#product-manager-skills-by-dean-peters) |
 | [Paweł Huryn](#product-management-skills-by-pawel-huryn) | [MiniMax](#skills-by-minimax-team) | [DuckDB](#skills-by-duckdb) | [GSAP](#skills-by-gsap-greensock) |
-| [Garry Tan (gstack)](#skills-by-garry-tan-gstack) | [Notion](#skills-by-notion) | [Resend](#skills-by-resend) | [Addy Osmani (Web Quality)](#skills-by-addy-osmani-web-quality) |
+| [Garry Tan (gstack)](#skills-by-garry-tan-gstack) | [Notion](#skills-by-notion) | [Resend](#skills-by-resend) | [Addy Osmani (Web Quality)](#skills-by---google-chrome-team---addy-osmani-web-quality) |
 | [MongoDB](#skills-by-mongodb) | [Kim Barrett (Advertising)](#advertising-skills-by-kim-barrett) | [Apollo GraphQL](#skills-by-apollo-graphql) | [Auth0](#skills-by-auth0) |
 | [Brave](#skills-by-brave) | [Browserbase](#skills-by-browserbase) | [CodeRabbit](#skills-by-coderabbit) | [Coinbase](#skills-by-coinbase) |
 | [Datadog Labs](#skills-by-datadog-labs) | [Firebase](#skills-by-firebase) | [Flutter](#skills-by-flutter) | [Venice.ai](#skills-by-veniceai) |
@@ -212,6 +212,9 @@ Production-grade Agent Skills for every major test automation framework, maintai
 - **[testmu-ai/webdriverio-skill](https://github.com/LambdaTest/agent-skills/tree/main/webdriverio-skill)** - Generate WebdriverIO (WDIO) automation tests in JavaScript or TypeScript
 - **[testmu-ai/xcuitest-skill](https://github.com/LambdaTest/agent-skills/tree/main/xcuitest-skill)** - Generate XCUITest UI tests for iOS/iPadOS apps in Swift
 - **[testmu-ai/xunit-skill](https://github.com/LambdaTest/agent-skills/tree/main/xunit-skill)** - Generate xUnit.net tests in C# with Fact/Theory and FluentAssertions
+- **[testmu-ai/accessibility-skill](https://github.com/LambdaTest/agent-skills/tree/main/accessibility-skill)** - Add WCAG accessibility scans to Selenium, Playwright and Cypress tests
+- **[testmu-ai/rook-skill](https://github.com/LambdaTest/agent-skills/tree/main/rook-skill)** - Test, evaluate and red-team AI agents with Rook CLI
+- **[testmu-ai/embody](https://github.com/LambdaTest/embody/tree/main/.agents/skills/embody)** - Lease real phones, Macs and Linux desktops for agents
 
 </details>
 
@@ -367,6 +370,8 @@ Production-grade Agent Skills for every major test automation framework, maintai
 - **[clickhouse/clickhouse-architecture-advisor](https://officialskills.sh/clickhouse/skills/clickhouse-architecture-advisor)** - Design ClickHouse architectures and translate best practices into workload-specific decisions
 - **[clickhouse/clickhousectl-cloud-deploy](https://officialskills.sh/clickhouse/skills/clickhousectl-cloud-deploy)** - Deploy to ClickHouse Cloud and migrate from local setups with clickhousectl
 - **[clickhouse/clickhousectl-local-dev](https://officialskills.sh/clickhouse/skills/clickhousectl-local-dev)** - Spin up a local ClickHouse development environment from zero with clickhousectl
+- **[clickhouse/loom-memory](https://github.com/ClickHouse/loom/tree/main/skills/loom-memory)** - Save and recall ClickHouse Loom memories linked to your code
+- **[clickhouse/loom-code](https://github.com/ClickHouse/loom/tree/main/skills/loom-code)** - Look up code in a ClickHouse Loom index before grepping
 
 </details>
 
@@ -1580,7 +1585,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[dreammis/youtube-upload](https://github.com/dreammis/social-auto-upload/tree/main/skills/youtube-upload)** - Upload and schedule YouTube videos
 - **[dreammis/zhihu-upload](https://github.com/dreammis/social-auto-upload/tree/main/skills/zhihu-upload)** - Publish articles and videos to Zhihu
 - **[checkout-page/ecommerce-skills](https://github.com/checkout-page/ecommerce-skills)** - 19 research-based skills for ecommerce pricing, discounts, and checkout
-- **[shalintripathi/saas-marketing-agents](https://github.com/shalintripathi/saas-marketing-agents)** - B2B SaaS marketing team: 90 agents, one orchestrator
+- **[shalintripathi/saas-marketing-agents](https://github.com/shalintripathi/saas-marketing-agents)** - B2B SaaS marketing team: 97 agents, one orchestrator
 - **[emotixco/claude-skills-founder](https://github.com/emotixco/claude-skills-founder)** - Validate ideas, research competitors, price, pitch, and plan launches.
 - **[karero/croftweaver](https://github.com/karero/croftweaver)** - Builds small-business websites, then keeps improving their SEO and GEO
 - **[harshmaur/apify-reddit-scraper](https://github.com/apify/awesome-skills/tree/main/skills/apify-reddit-scraper)** - Scrape Reddit posts, comments and subreddits without an API key
@@ -1606,6 +1611,13 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[PopostAI/popost](https://github.com/PopostAI/popost/tree/main/skills/popost)** - Remake viral social videos and carousels with editable projects
 - **[Virlo-AI/openshortform](https://github.com/Virlo-AI/openshortform)** - Audit short videos and research trends across social platforms
 - **[danfeistar/house-skills-kit](https://github.com/danfeistar/house-skills-kit)** - Role-based real estate workflows and calculators for Chinese teams
+- **[kaitoInfra/twitterapi-io](https://github.com/kaitoInfra/twitterapi-io/tree/main/skills/twitterapi-io)** - X/Twitter search, profiles, followers, trends and posting, no OAuth
+- **[zhouxiaoka/autoclip](https://github.com/zhouxiaoka/autoclip/tree/main/skills/autoclip)** - Cut long videos into vertical short clips locally via CLI/MCP
+- **[naheel0/dev-skills](https://github.com/naheel0/dev-skills)** - Plan, draft, humanize and audit dev.to posts
+- **[Harmix/open-stanley](https://github.com/Harmix/open-stanley)** - Drafts LinkedIn and X posts in your voice from meetings
+- **[ParthJadhav/app-store-screenshots](https://github.com/ParthJadhav/app-store-screenshots)** - Designs localized App Store and Google Play screenshot sets
+- **[Sequenzy/sequenzy-email-marketing](https://github.com/Sequenzy/skills/tree/main/skills/sequenzy-email-marketing)** - Manage Sequenzy campaigns, sequences, subscribers, and transactional email
+- **[openclips/skills](https://github.com/openclips/skills)** - Multi-model video ads, reels, and carousels with Brand Memory
 
 </details>
 
@@ -1698,6 +1710,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[jordan-gibbs/prosode](https://github.com/jordan-gibbs/prosode/blob/main/skills/prosode/SKILL.md)** - Train local writing-style adapters and draft text through MCP
 - **[JasperLin2333/yuanxing](https://github.com/JasperLin2333/yuanxing)** - Interactive AI prototyping workbench with flow canvas and PRD
 - **[AlphaMao1/AlphaMao_Skills](https://github.com/AlphaMao1/AlphaMao_Skills)** - Agent workflows for creator research, course planning, and prototyping
+- **[huytieu/COG-second-brain](https://github.com/huytieu/COG-second-brain)** - Self-evolving Obsidian second brain with 49 skills and verification
 
 </details>
 
@@ -1797,7 +1810,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[d1vai/d1v](https://github.com/d1vai/d1v-cli/blob/main/skills/d1v/SKILL.md)** - Deploy web projects with verified previews and confirmed production releases
 - **[kensaurus/skills](https://github.com/kensaurus/skills)** - Ready-made playbooks your coding agent auto-triggers
 - **[saleh-alhaddad/itqan-engineering](https://github.com/saleh-alhaddad/itqan-engineering)** - Full software-engineering lifecycle in 12 skills: a resumable orchestrator plus spec, plan, TDD build, verify, five-axis review, security, and release — with approval gates before code and evidence before "done"
-- **[hermes-labs-ai/lintlang](https://github.com/hermes-labs-ai/lintlang/blob/main/.agents/skills/lintlang/SKILL.md)** - Lint agent instructions for ambiguous tools and missing bounds
+- **[hermes-labs-ai/lintlang](https://github.com/hermes-labs-ai/lintlang/blob/main/.agents/skills/lintlang/SKILL.md)** - Find conflicting agent instructions and unbounded retries before runtime
 - **[fishzjp/qa-skills](https://github.com/fishzjp/qa-skills)** - QA engineering for AI coding agents: full lifecycle, measured gains
 - **[UiPath/check-skill](https://github.com/UiPath/coder_eval/tree/main/plugins/coder-eval/skills/check-skill)** - Measures whether a Claude Code skill triggers: precision and recall
 - **[lukstei/slop-grader](https://github.com/lukstei/slop-grader)** - Rule-based CLI tool powered by TypeSafe Jev that evaluates documents against custom rulesets, producing document scores and line-by-line violation flags to guide auto-fixing with an AI agent
@@ -1808,7 +1821,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[ollygarden/opentelemetry-agent-skills](https://github.com/ollygarden/opentelemetry-agent-skills)** - Vendor-neutral OpenTelemetry skills: SDKs, Collector, OTTL, semantic conventions
 - **[szarkans/multi](https://github.com/szarkans/multi)** - several models review the same code, one merged report
 - **[gongdear/cline-pilot](https://github.com/gongdear/cline-pilot)** - Delegate coding tasks to Cline CLI with context management
-- **[hermes-labs-ai/little-canary](https://github.com/hermes-labs-ai/little-canary/blob/main/.agents/skills/little-canary/SKILL.md)** - Screen inbound text with a sacrificial canary
+- **[hermes-labs-ai/little-canary](https://github.com/hermes-labs-ai/little-canary/blob/main/.agents/skills/little-canary/SKILL.md)** - Screen untrusted text for prompt injection before the primary model
 - **[allxsmith/bestax](https://github.com/allxsmith/bestax/tree/main/skills)** - Build Bulma React pages, forms, and themes with Bestax
 - **[marvkr/better-design](https://github.com/marvkr/better-design/tree/main/skills/better-design)** - Build and review interfaces with Better Design design systems
 - **[UiPath/task](https://github.com/UiPath/coder_eval/tree/main/plugins/coder-eval/skills/task)** - Turns plain English into validated eval tasks for coding agents
@@ -1887,7 +1900,7 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[trustabl/trustabl-scan](https://github.com/trustabl/agent-reliability-analyzer/tree/main/skills/trustabl-scan)** - Scan AI agent code for reliability and safety gaps
 - **[57blocks/ai-security-audit](https://github.com/57blocks/ai-security-audit)** - Secure-coding rules, diff checks and P0–P3 security audits
 - **[testland/qa](https://github.com/testland/qa)** - QA skills for test automation, API, load and security testing
-- **[khasky/awesome-agent-skills](https://github.com/khasky/awesome-agent-skills)** - 50 skills for code review, audits, testing, debugging and git
+- **[khasky/agent-skills](https://github.com/khasky/agent-skills)** - 50 skills for code review, audits, testing, debugging and git
 - **[suzhe-ai/suzhe-ui](https://github.com/suzhe-ai/suzhe-ui/tree/main/skills/suzhe-ui)** - Minimalist web UI design skill with two layout registers
 - **[wasp-lang/wasp-agent-plugins](https://github.com/wasp-lang/wasp-agent-plugins)** - Official skills and plugins for building full-stack Wasp apps
 - **[JerryLiu369/agent-web-search](https://github.com/JerryLiu369/agent-web-search/tree/main/skills/agent-web-search)** - Multi-provider web search CLI, MCP server, and skill
@@ -1906,6 +1919,22 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[441777523/setup-gemini-hub](https://github.com/441777523/gemini-local-master-hub/tree/main/skills/setup-gemini-hub)** - Interactive setup and agent scanner for Gemini Local Master Hub
 - **[nia-teams/agent-bridge](https://github.com/nia-teams/agent-bridge)** - Connect local AI coding CLIs to multi-user team chats.
 - **[komako-workshop/stringers](https://github.com/komako-workshop/stringers/tree/main/skills/stringers)** - Research mobile apps and run local App Store preflight
+- **[meta-quest/agentic-tools](https://github.com/meta-quest/agentic-tools)** - 44 Meta Quest and Horizon OS skills with metavr CLI
+- **[Derrors/iphone-control](https://github.com/Derrors/iphone-control/tree/main/skills/iphone-control)** - Control real iPhones and iPads over USB or Wi-Fi
+- **[revylai/revyl-cli](https://github.com/RevylAI/revyl-cli/tree/main/skills/revyl-cli)** - Run and verify apps on cloud iOS and Android devices
+- **[Qovery/qovery-skills](https://github.com/Qovery/qovery-skills)** - Deploy and troubleshoot Kubernetes apps in your cloud with Qovery
+- **[yinnho/diting](https://github.com/yinnho/diting)** - Rust web engine for agents: rendering, search, extraction, no Chromium
+- **[ParthJadhav/ios-marketing-capture](https://github.com/ParthJadhav/ios-marketing-capture)** - Captures localized SwiftUI screenshots with seeded demo data
+- **[bklit/bklit-ui](https://github.com/bklit/bklit-ui/tree/main/skills)** - Build, theme and migrate animated React charts with Bklit UI
+- **[websanya/drawio-diagrams](https://github.com/websanya/drawio-diagrams)** - Editable .drawio diagrams with orthogonal routing and native export
+- **[magicuidesign/magic-ui](https://github.com/magicuidesign/magicui/tree/main/skills/magic-ui)** - Build animated React and Tailwind UIs with Magic UI
+- **[ivan-magda/swift-security-skill](https://github.com/ivan-magda/swift-security-skill/tree/main/swift-security-expert)** - Keychain, biometrics, CryptoKit and Secure Enclave for Apple platforms
+- **[ivan-magda/mobile-design-skills](https://github.com/ivan-magda/mobile-design-skills)** - Platform-native iOS and Android UI design that doesn't look AI-generated
+- **[LumioGames/vibe-game-publishing](https://github.com/LumioGames/vibe-game-publishing)** - Plan indie game launches across 20 global platforms
+- **[RaphaelAI-OpenLab/og-social-card-audit](https://github.com/RaphaelAI-OpenLab/raphael-agent-skills/tree/main/skills/og-social-card-audit)** - Audit OpenGraph and Twitter cards, favicons and LCP images offline
+- **[komako-workshop/find-design-skills](https://github.com/komako-workshop/awesome-tested-design-skills/tree/main/skills/find-design-skills)** - Search and compare 800+ tested open-source design skills
+- **[Correr-Zhou/code2image-master](https://github.com/Correr-Zhou/code2image-master)** - Turn prompts into high-quality, editable artwork drawn with code
+- **[IvanRublev/qa-signoff](https://github.com/IvanRublev/qa-signoff)** - Playwright regression tests for heavy multi-role, multi-device web apps
 
 </details>
 
@@ -1956,6 +1985,8 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[muqsitnawaz/mq](https://github.com/muqsitnawaz/mq/tree/main/skills/mq)** - Query document structure, then read only the sections you need
 - **[NB-Corp/gpt-with-taste](https://github.com/NB-Corp/gpt-with-taste/tree/master/skills/gpt-with-taste)** - Plain-language coding rules and judgment calibration for GPT-6.2
 - **[avalonreset/cto-legends](https://github.com/avalonreset/cto-legends/blob/main/cto_legends/SKILL.md)** - Single-skill CLI router loading isolated agent modules on demand
+- **[tinyfish-io/use-tinyfish](https://github.com/tinyfish-io/tinyfish-cookbook/tree/main/skills/use-tinyfish)** - Search the web, read pages, and automate websites
+- **[shifulegend/claude-ready](https://github.com/shifulegend/claude-ready/tree/main/skills/claude-ready)** - Audits a repo, then writes CLAUDE.md, rules, permissions, and hooks
 
 </details>
 
@@ -2061,6 +2092,16 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[tasteray/elicitation](https://github.com/tasteray/skills/tree/main/elicitation)** - Uncover user values and taste through natural conversation
 - **[tasteray/recommendations](https://github.com/tasteray/skills/tree/main/recommendations)** - Explained, taste-matched recommendations across movies, books, and games
 - **[felipealvarenga/fintech-skills](https://github.com/felipealvarenga/fintech-skills)** - 13 fintech engineering skills with vectors and measured evals
+- **[yuzhang-zhong/roblox-style-video](https://github.com/yuzhang-zhong/roblox-style-video/tree/main/skills/roblox-style-video)** - Plan vertical Roblox shorts and preview character proportions locally
+- **[coinpaprika/skills](https://github.com/coinpaprika/skills)** - Crypto market and on-chain DEX data via CoinPaprika and DexPaprika
+- **[DannylydST/sorftime-seller-agent](https://github.com/DannylydST/sorftime-seller-agent)** - Product research MCP skill for Amazon, Walmart, TikTok, 1688
+- **[Jezue/fitatu-diary](https://github.com/Jezue/fitatu_library/tree/main/skills/fitatu-diary)** - Log meals and check calories in the Fitatu calorie counter
+- **[vike-io/vike-data-cli](https://github.com/vike-io/vike-data-cli)** - Hyperliquid, Polymarket, CEX perps and wallet data for agents
+- **[ocluf/papergarden](https://github.com/ocluf/papergarden-mcp/tree/main/skills/papergarden)** - Make and print a personalized illustrated book
+- **[chainstacklabs/chainstack](https://github.com/chainstacklabs/mcp-server/tree/main/skills/chainstack)** - Deploy and manage blockchain nodes across 70+ protocols via MCP
+- **[auraflaa/yolf](https://github.com/auraflaa/yolf/tree/main/skills/yolf)** - Training-free adaptive small-object detection for high-resolution imagery
+- **[klingai-tech/skills](https://github.com/klingai-tech/skills)** - Official Kling AI skills for video, image, and audio generation
+- **[PlotPartyAI/screenplay-skills](https://github.com/PlotPartyAI/screenplay-skills)** - AI microdrama script writing and shot breakdown skills
 
 </details>
 
@@ -2088,18 +2129,10 @@ Skills in this list are curated, not audited. They may be updated, modified, or 
 
 Before installing or using any Agent Skill, review potential security risks and validate the source yourself.
 
-Recommended tools:
-
-- [Synk Skill Security Scanner](https://github.com/snyk/agent-scan)
-- [Agent Trust Hub](https://ai.gendigital.com/agent-trust-hub)
-- [SkillSignal Security & Permission Linter](https://skill-signal.org/tools/scanner) - Scan skills and agent rules for risky permissions
-
 Agent skills can include prompt injections, tool poisoning, hidden malware payloads, or unsafe data handling patterns. Always review the code and use skills at your own discretion.
 
 
 ## Skills Paths for Other AI Coding Assistants
-
-- [SkillSignal Cross-Agent Converter](https://skill-signal.org/tools/converter) - Convert skills and rules between coding assistants
 
 | Tool | Project Path | Global Path | Official Docs |
 |------|-------------|-------------|---------------|
@@ -2111,7 +2144,6 @@ Agent skills can include prompt injections, tool poisoning, hidden malware paylo
 | GitHub Copilot | `.github/skills/` | `~/.copilot/skills/` | [Copilot Skills](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills) |
 | OpenCode | `.opencode/skills/` | `~/.config/opencode/skills/` | [OpenCode Skills](https://opencode.ai/docs/skills) |
 | Windsurf | `.windsurf/skills/` | `~/.codeium/windsurf/skills/` | [Windsurf Cascade Skills](https://docs.windsurf.com/windsurf/cascade/skills) |
-| [mblode/agent-skills](https://github.com/mblode/agent-skills) | Nobody ships AI slop on purpose. These skills make sure you don't. UI audits, typography, docs, PR review, and releases. `npx skills add mblode/agent-skills` |
 
 
 ## Skill Quality Standards

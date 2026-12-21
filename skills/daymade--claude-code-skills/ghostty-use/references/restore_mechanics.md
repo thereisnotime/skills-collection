@@ -98,7 +98,19 @@ coverage stopped at the archive timestamp: consecutive `state: "unchanged"`
 rounds with `error: null` and `window_capture: "unavailable"` indicate that
 AppleScript/window capture timed out during a GUI freeze while CLI process
 inventory kept confirming the saved session set stayed unchanged through
-`last_successful_observation_at`. When the archive is missing or
+`last_successful_observation_at`. When `latest.json` is a manual
+`--scope all-cli` snapshot whose `unresolved` list includes live Ghostty tabs
+(for example, `ambiguous Antigravity conversation claim` caused by a
+`non-ghostty` process holding a handle to the same conversation) or whose
+`sessions` include `terminal_owner: non-ghostty` entries (which `restore --all`
+selects without filtering by terminal owner), compare its captured `windows`
+tab tree (`terminal_id`, `title_override`) and shared `restore_cmd` outputs
+against the nearest clean Ghostty-only `snapshot-auto-*.json` archive
+(`error: null`, `unresolved: 0`). When the Ghostty tabs and shared restore
+commands match and the Ghostty-only archive resolves the collided tab cleanly,
+prefer that explicit Ghostty-only archive (or pass `--exclude` for unintended
+`non-ghostty` IDs) and report the excluded `non-ghostty` and ordinary-terminal
+records separately. When the archive is missing or
 incomplete, follow [candidate selection](session_liveness.md#select-recovery-candidates-by-a-time-window)
 before filling gaps with verified IDs.
 
@@ -303,10 +315,19 @@ For a complete no-foreground GUI pass, keep this acceptance separate from tab
 creation and run a bounded traversal:
 
 1. Freeze the selected manifest as the coverage ledger and observe the initiating
-   tab. Read current `next_tab`, `previous_tab` and `goto_tab` bindings with
-   `ghostty +list-keybinds`; do not assume default keys. Use `press_key` with
-   `activate:false`. If AXPress or any other route is observed to foreground the
-   window, stop that route; omitting `activate` does not prove no foregrounding.
+   tab. Before sending any tab-navigation keystroke, check whether `restore`
+   reported `selection=left-unchanged-after-external-selection` or a read-only
+   `get_app_state` shows the user already switched to another tab in that window
+   (for example, starting or continuing work elsewhere): `press_key` with
+   `activate:false` avoids foregrounding the window, but `next_tab` /
+   `previous_tab` still switches tabs out from under an active user. If human
+   takeover is already present, stop input and yield immediately rather than
+   traversing tabs, and report process presence separately with readable-history
+   coverage marked unverified. Otherwise read current `next_tab`, `previous_tab`
+   and `goto_tab` bindings with `ghostty +list-keybinds`; do not assume default
+   keys. Use `press_key` with `activate:false`. If AXPress or any other route is
+   observed to foreground the window, stop that route; omitting `activate` does
+   not prove no foregrounding.
 2. Move one tab at a time, then independently re-observe with `get_app_state`.
    When the current response supports it, use `mode=ax,
    ax_filter=AXRadioButton` to obtain both the selected tab and current
@@ -471,6 +492,54 @@ saved snapshot. Exit 1 from strict verification means a requested ID is not
 observed, not that the user must restore it. Exit 0 covers only the selected AI
 set; report captured ordinary terminals and unresolved TUIs separately. Their
 recorded cwd and raw process evidence are not automatically replayed.
+
+## Rotate an Antigravity (`agy`) tab after an account or quota switch
+
+A running `agy` TUI pins both the Google account credentials and the `agy` binary
+version that were active when that process launched. Signing into a different
+Google account with fresh quota does **not** migrate already-open `agy` tabs:
+those tabs keep failing with `Individual quota reached` or `0% remaining` until
+restarted in a fresh process.
+
+Never exit or close an active AI tab without authorization, and verify the tab is
+idle (not mid-turn and not waiting on user confirmation of an outbound draft)
+before rotating it.
+
+1. **Freeze live binding before exiting the old process.**
+   Run `ghostty_watch.py probe` joined with `ghostty_windows.capture_window_structure()`
+   to record the exact `sid`, `cwd`, `window_id`, `terminal_id`, `tty`, surface
+   `pid`, and displayed tab title / `name override` (no manual copy needed).
+   Exit the old `agy` process cleanly by sending bound `Ctrl+C` twice via Ghostty
+   native AppleScript (`send key "c" modifiers "control" to t`, checked against
+   `terminal_id + tty + pid`) so the old process releases its
+   `presence/<sid>.lock` flock without closing the tab. Verify with `ps -t <tty>`
+   that only the shell remains.
+2. **Open a new tab in the target window, restore its title, and resume under the new account.**
+   Create a new native Ghostty tab via `ghostty_windows.open_restore_tab(command, cwd=..., window_id=..., selected_tab_id=..., tab_title=...)`
+   (note that `window_id` asserts against Ghostty's `front window`, so ensure the
+   target window is frontmost under foreground authorization, or omit `window_id`
+   when creating in the current front window; `tab_title` sets `name override`).
+   Pass `agy --conversation=<sid>` as `command` while preserving the original
+   tab's recorded flags (include `--dangerously-skip-permissions` only when
+   present in the original `cmdline`, or use the user's configured `agy` resume
+   alias / `ghostty_session.restore_cmd` output) so the fresh process picks up
+   the currently signed-in Google account and current `agy` binary without
+   escalating permissions. Verify via `ps -t <new-tty>` and
+   `ghostty_watch.py probe` that the new process owns `<sid>`.
+3. **Rewind past the quota error and re-submit (`Escape × 2 → Up → Return → Return`).**
+   When the conversation tail stopped on `Individual quota reached` / `0% remaining`,
+   press `Escape` twice to open `Rewind Conversation (chat only)`.
+   - The picker opens with the cursor on `> (current)` at the bottom. Press `Up`
+     once to highlight the failed user prompt immediately above `(current)`, press
+     `Return` to rewind chat history and pre-fill that prompt into the composer,
+     confirm the pre-filled composer text, and press `Return` once more to submit
+     it under the new account.
+   - Do **not** send raw ANSI `ESC[A` (`\x1b[A`) to move up inside the picker: its
+     leading `ESC` byte cancels the rewind dialog. Use real UI key events (such as
+     Kimi computer use `pressKey({ keys: 'escape' / 'up' / 'return', activate: false })`).
+   - Verify actual recovery via independent transcript/database readback (new
+     steps in `transcript.jsonl` or updated state in `conversation_summaries.db`),
+     never from keystroke return codes alone.
 
 ## Snapshot schema (output contract)
 

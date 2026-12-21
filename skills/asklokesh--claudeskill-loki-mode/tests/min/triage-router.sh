@@ -327,7 +327,7 @@ for (const i of items) { const t = triageItem({ title: i.title, body: i.body, la
 printf '%s\n' "$LIN" | sed 's/^/    linear: /'
 has "linear: lists one team's open items" "$LIN" 'request https://api.linear.app/graphql auth=lin_fixture filter={"team":{"key":{"eq":"ENG"}},"state":{"type":{"nin":["completed","canceled"]}}}'
 [ "$(printf '%s\n' "$LIN" | grep -E '^ENG-[0-9]+ ' | cut -d' ' -f1-2 | tr '\n' ' ')" = "ENG-4 implement ENG-5 spec ENG-7 implement " ] && ok "linear: items ordered by number and triaged (ENG-4 implement, ENG-5 spec, ENG-7 implement)" || bad "linear: triage gave: $(printf '%s\n' "$LIN" | grep -E '^ENG-' | tr '\n' ';')"
-grep -q '^ENG-7 implement | large (structure: 4 solution part(s), 4 acceptance criteria, backend and frontend); runs as one run, Jira and Linear items do not split yet$' <<< "$LIN" \
+grep -q '^ENG-7 implement | large (structure: 4 solution part(s), 4 acceptance criteria); runs as one run, Jira and Linear items do not split yet$' <<< "$LIN" \
     && ok "linear: the multi-part ENG-7 is large by the same rule and runs as one run" || bad "linear: ENG-7 not large by structure"
 lnokey="$(cd "$REPO" && env -u LINEAR_API_KEY ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" backlog linear:ENG --all --dry-run 2>&1)"; rc=$?
 [ "$rc" -eq 1 ] && has "linear backlog without LINEAR_API_KEY: exit 1 naming the variable" "$lnokey" "LINEAR_API_KEY is not set" || bad "linear backlog without LINEAR_API_KEY: exit $rc: $lnokey"
@@ -352,8 +352,6 @@ direct hum human "Rotate the production API key somehow, TBD. Maybe whatever wor
 LOKI_TRIAGE_CLASS=implement LOKI_TRIAGE_REASON="concrete target (call)" goal child "add a multiply(a, b) function to calc.ts"
 [ "$RC" -eq 0 ] && [ "$(receipt_key "$REPO")" = '{"class": "implement", "reason": "concrete target (call)"}' ] && ok "backlog child: class and reason sealed in the receipt" || bad "backlog child: receipt triage is $(receipt_key "$REPO") (exit $RC)"
 grep -q '"triage":{"class":"implement"' "$REPO"/.loki/runs/*/events.jsonl 2>/dev/null && ok "backlog child: class recorded in the run events" || bad "backlog child: no triage in events.jsonl"
-pr="$(bun --no-env-file --config=/dev/null -e 'const m = await import(process.argv[1]); process.stdout.write(m.triagePrLine({ triage: { class: "implement", reason: "concrete target (call)" } }) + "|" + m.triagePrLine({}))' "$ROOT/loki-ts/src/features/triage.ts" 2>&1)"
-[ "$pr" = $'\nTriage: implement (concrete target (call))\n|' ] && ok "PR body: Triage line present with a class, absent without" || bad "PR body line: $pr"
 goal clear "add a multiply(a, b) function to calc.ts"
 [ "$RC" -eq 0 ] && [ "$(receipt_key "$REPO")" = "null" ] && ok "clear goal: runs as before, no triage key in the receipt" || bad "clear goal: exit $RC, receipt triage $(receipt_key "$REPO")"
 

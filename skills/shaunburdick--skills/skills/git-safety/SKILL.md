@@ -4,7 +4,7 @@ description: Enforces safe git practices for AI coding agents. Defines branch pr
 license: MIT
 metadata:
   author: shaunburdick
-  version: "1.7.0"
+  version: "1.7.1"
 ---
 
 # Git Safety
@@ -148,10 +148,13 @@ git-agent-commit -m "feat: add widget"                       # Generated-By: ope
 OPENCODE_AGENT="my-agent" OPENCODE_MODEL="m" git-agent-commit -m "..."   # with agent and model
 ```
 
-Once per session, check the hook is installed and current:
+Once per session, check the hook is installed and current. Run the skill's own
+script, resolving `<skill-dir>` to this skill's directory — the base directory
+your harness names when it loads the skill — rather than to the project
+checkout:
 
 ```bash
-bash .agents/skills/git-safety/scripts/check-hook.sh
+bash "<skill-dir>/scripts/check-hook.sh"
 ```
 
 Install, update, detection matrix, mixed human/AI environments, uninstall and

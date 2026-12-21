@@ -15,7 +15,7 @@
 #     git-agent-commit -m "feat: add widget"
 #
 # Install once per machine:
-#   cp .agents/skills/git-safety/scripts/git-agent-commit ~/.local/bin/
+#   cp <skill-dir>/scripts/git-agent-commit ~/.local/bin/
 #   chmod +x ~/.local/bin/git-agent-commit
 #
 # All arguments pass through to `git commit` unchanged.

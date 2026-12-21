@@ -18,13 +18,28 @@ test -f ~/.claude-profiles/kimi/.claude.json
 
 ## Doctor reports a broken symlink such as `image-cache`
 
-Run:
+For a stale link whose target was under `~/.claude`, run:
 
 ```bash
 claude-profiles-init
 ```
 
 Profile symlinks intentionally point back into `~/.claude`. Claude Code may create optional runtime directories such as `image-cache/` and later remove them. Current `claude-profiles-init` prunes stale symlinks whose target was under `~/.claude`, then rebuilds the links that still have a real base directory.
+
+Doctor labels these as `Broken base-owned shared symlink`. A `Broken external symlink` is different: ordinary init preserves it. Inspect the link, then either restore its target or explicitly remove the link; only after that decision should `claude-profiles-init` and `claude-profiles-doctor` be re-run. Do not delete external target data as part of this repair.
+
+## Profile warns that `~/.claude` instructions no longer load
+
+Claude Code 2.1.347 stopped loading the default profile's instructions implicitly when `CLAUDE_CONFIG_DIR` is set. Run:
+
+```bash
+claude-profiles-init
+claude-profiles-doctor
+```
+
+The init pass applies the [user-instruction contract](../SKILL.md#how-it-works) to profiles discovered from `settings/*.json`. Restart the affected window once that profile has no `CLAUDE.md` finding. Other real-directory findings do not block this recovery; an orphan profile still needs its provider-settings or retirement decision. Use `--repair` only for shared real-directory drift, not for an import-only finding.
+
+If doctor reports that `CLAUDE.md` is not a regular file, neither ordinary init nor `--repair` replaces it. Inspect and explicitly move that object aside to preserve its contents, then run ordinary init. For a profile-local `CLAUDE.md` symlink, add the required import to its target explicitly instead of letting init write through the link; a broken external link also needs the target-restoration or link-removal decision above.
 
 ## `claude-profile` command not found
 
@@ -541,9 +556,9 @@ reads as frozen rather than failed — the failure only ever lands in
 `source-sync.err.log`:
 
 ```
-ValueError: duplicate source skill name 'read-wechat-messages':
-  .../claude-code-skills-pro/read-wechat-messages (read-wechat-messages@daymade-skills-pro)
-  and .../cemakanshan-skills/read-wechat-messages (read-wechat-messages@cmks-skills)
+ValueError: duplicate source skill name 'sample-sync-skill':
+  .../team-skills-a/sample-sync-skill (sample-sync-skill@marketplace-a)
+  and .../team-skills-b/sample-sync-skill (sample-sync-skill@marketplace-b)
 ```
 
 Two marketplaces declare the same frontmatter name. First distinguish an
@@ -556,13 +571,9 @@ no longer match. Inspect both before changing policy; never choose by discovery
 order or delete content to silence this error.
 
 For an explicitly approved ownership transfer, adding to the target and removing
-from the source are separate commits, so both registrations may coexist temporarily.
-Two past transfers illustrate that window:
-
-| skill | added to cmks main | removed from -pro main | window |
-|---|---|---|---|
-| `read-wechat-messages` | 09-16 20:21 (`7e424e8`) | 09-16 20:40 (`77542a72`) | 19 min |
-| `llm-registry` | 09-21 14:09 (`2c8fe00`) | 09-21 15:00 (`06e543b4`) | 51 min |
+from the source are separate commits, so both registrations may coexist temporarily
+for the transfer window (typically 15–60 minutes between adding to the destination
+repo and removing from the legacy repo).
 
 The two measured incidents were main-to-main: all four commits above are ancestors
 of `main`. Confirm your own pair the same way. A feature branch is not the cause of

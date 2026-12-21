@@ -1,440 +1,13 @@
-// Port of autonomy/loki cmd_status(); --json is the Loki 10 run status (run_status.ts).
-// Reproduces text output byte-for-byte (modulo ANSI normalization in tests)
-// (--badge, --probe; `loki status` and --json are run_status.ts).
-//
-// JSON path strategy: option (a) -- we shell out to python3 with the EXACT
-// same inline script the bash uses. This guarantees field parity (key order,
-// indentation, datetime parsing, edge cases) without re-deriving 100+ lines
-// of Python in TypeScript. Reviewer 1's parity diff is the design contract.
-//
-// Text path strategy: reimplemented in TS for speed, but every echo line
-// matches bash byte-for-byte. jq is shelled out (same as bash) for the
-// orchestrator phase / pending task count branches.
+// What `loki status` says beside the run itself (run_status.ts): the README badge, the machine probe, the live runs in other folders and a long goal as a program.
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { resolve, basename, dirname, join, relative } from "node:path";
-import { homedir, hostname } from "node:os";
+import { resolve, dirname, join, relative } from "node:path";
+import { hostname } from "node:os";
 import { processStartTime } from "../util/run_pid.ts"; import { safeGit } from "../util/safe_git.ts";
-import { commandExists, run } from "../util/shell.ts";
-import { BOLD, CYAN, GREEN, YELLOW, RED, DIM, NC } from "../util/colors.ts";
+import { RED, NC } from "../util/colors.ts";
 import { lokiDir } from "../util/paths.ts";
 import { otherLiveRuns } from "../util/repo_record.ts";
-import { budgetNext, lastBudgetStop } from "../e10ext/budget_cap.ts";
 
-// ---------------------------------------------------------------------------
-// context_gauge / format_tokens port (autonomy/tui.sh:176-216).
-//
-// autonomy/loki sources tui.sh at startup (autonomy/loki:59-61), so the bash
-// `status` arm ALWAYS finds context_gauge defined and renders the visual gauge
-// bar for the Budget and Context blocks. The Bun route previously emitted only
-// the plain data line, which was a real bash<->Bun output drift (not a no-op:
-// the `type context_gauge` guard succeeds in bash). These helpers reproduce the
-// gauge byte-for-byte so the two routes render identically.
-//
-// Inlined here (not added to util/) to keep the change scoped to commands/ --
-// these are the only callers.
-//
-// Contract (verified against `bash autonomy/loki status`, byte-identical modulo
-// ANSI -- bash gates the gauge COLOR on TTY via tui.sh, so a piped bash run
-// emits no color on the bar, whereas Bun always emits per the colors.ts
-// always-emit deviation; the existing route-parity convention normalizes ANSI):
-//   - bar width 30, BAR_FILL "=" (tui.sh:45), empty cell " ".
-//   - colors: green < 50%, yellow < 80%, red >= 80% (TUI_* == loki-ts colors).
-//   - line: "  <BOLD>label<NC> <color>[bar]<NC> pct% (used_fmt / total_fmt)".
-//   - format_tokens truncates at one decimal like `bc scale=1` then prints
-//     %.1f (so 1259 -> "1.2K", never rounds up).
-//   - renders nothing when total == 0, mirroring the bash
-//     `if [ "$total" -eq 0 ]; then return; fi` early-out.
-
-const GAUGE_WIDTH = 30;
-
-// Mirror tui.sh format_tokens: bc `scale=1` truncates, printf %.1f formats.
-// Under 1000 the bash branch echoes the integer verbatim.
-function formatTokens(n: number): string {
-  const v = Math.trunc(n);
-  if (v >= 1000000) {
-    const truncated = Math.trunc((v / 1000000) * 10) / 10;
-    return `${truncated.toFixed(1)}M`;
-  }
-  if (v >= 1000) {
-    const truncated = Math.trunc((v / 1000) * 10) / 10;
-    return `${truncated.toFixed(1)}K`;
-  }
-  return String(v);
-}
-
-// Mirror tui.sh context_gauge. Returns the rendered line WITHOUT a trailing
-// newline (callers add one), or null when total == 0 (the bash early-out).
-function contextGauge(used: number, total: number, label: string): string | null {
-  if (total === 0) return null;
-
-  // Integer arithmetic mirrors bash $(( )) (truncating division).
-  const pct = Math.trunc((used * 100) / total);
-  let filled = Math.trunc((used * GAUGE_WIDTH) / total);
-  if (filled > GAUGE_WIDTH) filled = GAUGE_WIDTH;
-  const empty = GAUGE_WIDTH - filled;
-
-  // Color: green < 50%, yellow < 80%, red >= 80% (tui.sh:190-193).
-  let color = GREEN;
-  if (pct >= 80) color = RED;
-  else if (pct >= 50) color = YELLOW;
-
-  const bar = "=".repeat(Math.max(0, filled)) + " ".repeat(Math.max(0, empty));
-  const usedFmt = formatTokens(used);
-  const totalFmt = formatTokens(total);
-
-  return `  ${BOLD}${label}${NC} ${color}[${bar}]${NC} ${pct}% (${usedFmt} / ${totalFmt})`;
-}
-
-// Mirror of require_jq (autonomy/loki require_jq()). Returns true if jq is available;
-// otherwise prints the same error block to stdout (bash uses echo, not >&2).
-async function requireJq(): Promise<boolean> {
-  const path = await commandExists("jq");
-  if (path) return true;
-  process.stdout.write(`${RED}Error: jq is required but not installed.${NC}\n`);
-  process.stdout.write(`Install with:\n`);
-  process.stdout.write(`  brew install jq    (macOS)\n`);
-  process.stdout.write(`  apt install jq     (Debian/Ubuntu)\n`);
-  process.stdout.write(`  yum install jq     (RHEL/CentOS)\n`);
-  return false;
-}
-
-// Mirror of `kill -0 <pid>` -- check whether a process exists (signal 0).
-function pidAlive(pid: number): boolean {
-  if (!Number.isFinite(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function readPidFile(path: string): number | null {
-  if (!existsSync(path)) return null;
-  try {
-    const raw = readFileSync(path, "utf-8").trim();
-    if (!raw) return null;
-    const n = Number.parseInt(raw, 10);
-    return Number.isFinite(n) ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-// Mirror of list_running_sessions (autonomy/loki list_running_sessions()).
-// Returns array of "sid:pid" strings; "global" sid for top-level loki.pid.
-function listRunningSessions(dir: string): string[] {
-  const sessions: string[] = [];
-
-  // Global session
-  const globalPid = readPidFile(resolve(dir, "loki.pid"));
-  if (globalPid !== null && pidAlive(globalPid)) {
-    sessions.push(`global:${globalPid}`);
-  }
-
-  // Per-session PIDs
-  const sessionsDir = resolve(dir, "sessions");
-  if (existsSync(sessionsDir)) {
-    let entries: string[] = [];
-    try {
-      entries = readdirSync(sessionsDir);
-    } catch {
-      entries = [];
-    }
-    for (const sid of entries) {
-      const sessionDir = resolve(sessionsDir, sid);
-      try {
-        if (!statSync(sessionDir).isDirectory()) continue;
-      } catch {
-        continue;
-      }
-      const pidFile = resolve(sessionDir, "loki.pid");
-      const pid = readPidFile(pidFile);
-      if (pid !== null && pidAlive(pid)) {
-        sessions.push(`${sid}:${pid}`);
-      }
-    }
-  }
-
-  // Legacy run-*.pid files
-  if (existsSync(dir)) {
-    let topEntries: string[] = [];
-    try {
-      topEntries = readdirSync(dir);
-    } catch {
-      topEntries = [];
-    }
-    for (const fname of topEntries) {
-      if (!fname.startsWith("run-") || !fname.endsWith(".pid")) continue;
-      const runPidFile = resolve(dir, fname);
-      try {
-        if (!statSync(runPidFile).isFile()) continue;
-      } catch {
-        continue;
-      }
-      const sid = basename(fname, ".pid").slice("run-".length);
-      const pid = readPidFile(runPidFile);
-      if (pid !== null && pidAlive(pid)) {
-        // Avoid duplicates already in sessions/
-        const dup = sessions.some((s) => s.startsWith(`${sid}:`));
-        if (!dup) sessions.push(`${sid}:${pid}`);
-      }
-    }
-  }
-
-  return sessions;
-}
-
-// Run jq with the given filter against a file. Returns trimmed stdout or null
-// on any failure (matches bash `2>/dev/null || echo "<fallback>"` patterns).
-async function jqEval(filter: string, file: string): Promise<string | null> {
-  const r = await run(["jq", "-r", filter, file]);
-  if (r.exitCode !== 0) return null;
-  const out = r.stdout.trim();
-  return out;
-}
-
-// Reads VERSION-style budget number with python3 (bash uses inline python3).
-// Fallback to manual JSON parse if python3 missing.
-function readBudgetField(file: string, field: "budget_limit" | "budget_used"): string {
-  try {
-    const txt = readFileSync(file, "utf-8");
-    const obj = JSON.parse(txt) as Record<string, unknown>;
-    const v = obj[field];
-    if (typeof v === "number") {
-      // Bash uses round(..., 2) for budget_used, plain print() for budget_limit.
-      if (field === "budget_used") {
-        // Python's round(x, 2) is banker's rounding but our tests use whole/half
-        // integers; close enough. Use toFixed then strip trailing zeros to match
-        // python's print(round(...)) which prints e.g. "0", "1.5", "2.34".
-        const rounded = Math.round(v * 100) / 100;
-        // python int prints as "0" not "0.0"; floats keep one decimal min.
-        if (Number.isInteger(rounded)) return String(rounded);
-        return String(rounded);
-      }
-      return String(v);
-    }
-    if (v === undefined || v === null) {
-      return field === "budget_used" ? "unmeasured" : "0";
-    }
-    return String(v);
-  } catch {
-    return "0";
-  }
-}
-
-// Reads context-usage.json fields.
-function readContextField(file: string, field: "window_size" | "used_tokens", fallback: number): number {
-  try {
-    const txt = readFileSync(file, "utf-8");
-    const obj = JSON.parse(txt) as Record<string, unknown>;
-    const v = obj[field];
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    return fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-async function runStatusText(): Promise<number> {
-  const dir = lokiDir();
-
-  if (!(await requireJq())) {
-    return 1;
-  }
-
-  if (!existsSync(dir)) {
-    process.stdout.write(`${BOLD}Loki Mode Status${NC}\n`);
-    process.stdout.write(`\n`);
-    process.stdout.write(`${YELLOW}No active session found.${NC}\n`);
-    process.stdout.write(`Loki Mode has not been initialized in this directory.\n`);
-    process.stdout.write(`\n`);
-    process.stdout.write(`To start a session:\n`);
-    process.stdout.write(`  loki start <prd>              - Start with a PRD file\n`);
-    process.stdout.write(`  loki start                    - Start without a PRD\n`);
-    process.stdout.write(`\n`);
-    process.stdout.write(`${DIM}Current directory: ${process.cwd()}${NC}\n`);
-    return 0;
-  }
-
-  process.stdout.write(`${BOLD}Loki Mode Status${NC}\n`);
-  process.stdout.write(`\n`);
-
-  // Provider
-  let savedProvider = "";
-  const providerFile = resolve(dir, "state", "provider");
-  if (existsSync(providerFile)) {
-    try {
-      savedProvider = readFileSync(providerFile, "utf-8").trim();
-    } catch {
-      savedProvider = "";
-    }
-  }
-  const currentProvider = process.env["LOKI_PROVIDER"] || savedProvider || "claude";
-  let capability = "full features";
-  switch (currentProvider) {
-    case "opencode":
-      capability = "model-agnostic mode";
-      break;
-    default:
-      capability = "full features";
-      break;
-  }
-  process.stdout.write(`${CYAN}Provider:${NC} ${currentProvider} (${capability})\n`);
-  process.stdout.write(`${DIM}  Switch with: loki provider set <claude|opencode>${NC}\n`);
-  process.stdout.write(`\n`);
-
-  // Running sessions
-  const sessions = listRunningSessions(dir);
-  if (sessions.length > 0) {
-    process.stdout.write(`${GREEN}Active Sessions: ${sessions.length}${NC}\n`);
-    for (const entry of sessions) {
-      const colon = entry.indexOf(":");
-      const sid = colon >= 0 ? entry.slice(0, colon) : entry;
-      const spid = colon >= 0 ? entry.slice(colon + 1) : "";
-      if (sid === "global") {
-        process.stdout.write(`  ${CYAN}[global]${NC} PID ${spid}\n`);
-      } else {
-        process.stdout.write(`  ${CYAN}[#${sid}]${NC} PID ${spid}\n`);
-      }
-    }
-    process.stdout.write(`\n`);
-    process.stdout.write(`${DIM}  Stop specific: loki stop <session-id>${NC}\n`);
-    process.stdout.write(`${DIM}  Stop all:      loki stop${NC}\n`);
-    process.stdout.write(`\n`);
-  }
-
-  // Signals
-  if (existsSync(resolve(dir, "PAUSE"))) {
-    process.stdout.write(`${YELLOW}Status: PAUSED${NC}\n`);
-    process.stdout.write(`${DIM}  Resume with: loki resume${NC}\n`);
-    process.stdout.write(`\n`);
-  } else if (existsSync(resolve(dir, "STOP"))) {
-    process.stdout.write(`${RED}Status: STOPPED${NC}\n`);
-    process.stdout.write(`${DIM}  Clear with: loki resume${NC}\n`);
-    process.stdout.write(`\n`);
-  }
-
-  // STATUS.txt
-  const statusTxt = resolve(dir, "STATUS.txt");
-  if (existsSync(statusTxt)) {
-    process.stdout.write(`${CYAN}Session Info:${NC}\n`);
-    try {
-      process.stdout.write(readFileSync(statusTxt, "utf-8"));
-    } catch {
-      // bash `cat` would print error to stderr; we silently skip.
-    }
-    process.stdout.write(`\n`);
-  }
-
-  // Orchestrator state (jq parity)
-  const orchFile = resolve(dir, "state", "orchestrator.json");
-  if (existsSync(orchFile)) {
-    process.stdout.write(`${CYAN}Orchestrator State:${NC}\n`);
-    const phase = await jqEval('.currentPhase // "unknown"', orchFile);
-    process.stdout.write(`${phase ?? "unknown"}\n`);
-  }
-
-  // Pending tasks (jq parity)
-  const pendingFile = resolve(dir, "queue", "pending.json");
-  if (existsSync(pendingFile)) {
-    const count = await jqEval(
-      'if type == "array" then length elif .tasks then .tasks | length else 0 end',
-      pendingFile,
-    );
-    process.stdout.write(`${CYAN}Pending Tasks:${NC} ${count ?? "0"}\n`);
-  }
-
-  // Budget
-  const budgetFile = resolve(dir, "metrics", "budget.json");
-  if (existsSync(budgetFile)) {
-    const budgetLimit = readBudgetField(budgetFile, "budget_limit");
-    const budgetUsed = readBudgetField(budgetFile, "budget_used");
-    if (budgetUsed === "unmeasured") {
-      if (budgetLimit !== "0") {
-        process.stdout.write(`${CYAN}Budget:${NC} unmeasured / \$${budgetLimit}\n`);
-      } else {
-        process.stdout.write(`${CYAN}Cost:${NC} unmeasured\n`);
-      }
-    } else if (budgetLimit !== "0") {
-      process.stdout.write(`${CYAN}Budget:${NC} \$${budgetUsed} / \$${budgetLimit}\n`);
-      // Budget gauge (autonomy/loki cmd_status(), the context_gauge "Budget" call). Bash converts dollars to integer
-      // cents via `bc scale=0` (truncation) before calling context_gauge, with
-      // empty-string guards falling back to 0 / 100. Replicate that exactly so
-      // the bar/percent match byte-for-byte.
-      const usedCents = Math.trunc((Number.parseFloat(budgetUsed) || 0) * 100);
-      const limitParsed = Number.parseFloat(budgetLimit);
-      const limitCents = Number.isFinite(limitParsed) && limitParsed !== 0
-        ? Math.trunc(limitParsed * 100)
-        : 100;
-      const gauge = contextGauge(usedCents, limitCents, "Budget");
-      if (gauge !== null) process.stdout.write(`${gauge}\n`);
-    } else {
-      process.stdout.write(`${CYAN}Cost:${NC} \$${budgetUsed} (no limit)\n`);
-    }
-  }
-  const stop = lastBudgetStop(resolve(dir, ".."));
-  if (stop) process.stdout.write(`${YELLOW}Budget stop:${NC} run ${stop.runId} spent \$${stop.spent_usd.toFixed(2)} of \$${stop.cap_usd.toFixed(2)} (${stop.source}); ${budgetNext(stop.spent_usd, stop.cap_usd)}\n`);
-
-  // Context window. Bash (autonomy/loki cmd_status(), the context_gauge "Context" call) renders the visual gauge
-  // because context_gauge is ALWAYS defined (tui.sh is sourced at startup), so
-  // the `if type context_gauge` branch is always taken and the gauge REPLACES
-  // the plain `Context:` line. The bash `else` plain-line branch is dead in the
-  // real CLI (it only fires if the helper were undefined). When total == 0 the
-  // gauge does an early `return` and prints NOTHING -- so we emit nothing too,
-  // exactly mirroring that path (no plain fallback line).
-  const ctxFile = resolve(dir, "state", "context-usage.json");
-  if (existsSync(ctxFile)) {
-    const ctxTotal = readContextField(ctxFile, "window_size", 200000);
-    const ctxUsed = readContextField(ctxFile, "used_tokens", 0);
-    const gauge = contextGauge(ctxUsed, ctxTotal, "Context");
-    if (gauge !== null) process.stdout.write(`${gauge}\n`);
-  }
-
-  // Dashboard. Check BOTH the project-local in-build dashboard and the
-  // standalone dashboard (~/.loki/dashboard, where loki dashboard/serve now
-  // write) and honor saved scheme/host/port side-files, mirroring the bash
-  // route so the two runtimes report identically.
-  const dashCandidates = [
-    resolve(dir, "dashboard", "dashboard.pid"),
-    resolve(homedir(), ".loki", "dashboard", "dashboard.pid"),
-  ];
-  const dashPidFile = dashCandidates.find((p) => existsSync(p)) ?? "";
-  if (dashPidFile && existsSync(dashPidFile)) {
-    const pid = readPidFile(dashPidFile);
-    if (pid !== null && pidAlive(pid)) {
-      const dashDir = resolve(dashPidFile, "..");
-      const sideFile = (name: string, dflt: string): string => {
-        const p = resolve(dashDir, name);
-        try {
-          return existsSync(p) ? readFileSync(p, "utf-8").trim() || dflt : dflt;
-        } catch {
-          return dflt;
-        }
-      };
-      const scheme = sideFile("scheme", "http");
-      let host = sideFile("host", "127.0.0.1");
-      const port = sideFile("port", process.env["LOKI_DASHBOARD_PORT"] || "57374");
-      if (host === "0.0.0.0") host = "127.0.0.1";
-      process.stdout.write(`${CYAN}Dashboard:${NC} ${scheme}://${host}:${port}/\n`);
-    }
-  }
-
-  // v7.5.3: Phase 1 artifacts (findings, learnings, escalations) are
-  // surfaced inline so users see them where they already look. Per the
-  // "embedded by default" mandate. Falls silent if no artifacts exist.
-  await renderPhase1Section(dir);
-
-  process.stdout.write(`${DIM}${lastRunLine(dir)}${NC}\n`);
-  await renderLastDeploy(dir);
-
-  process.stdout.write(`\n`);
-  return 0;
-}
-
-// Live runs of this folder's repository in other folders (the repository record's runs.jsonl and issue leases, util/repo_record.ts), as one line
-// for `loki status` (printed by commands/run_status.ts runModernStatus). null when there are none, so status output elsewhere is unchanged.
-// Read only: never creates a record. Never throws.
+/** Live runs of this folder's repository in other folders (the repository record), as one line; null when there are none. Read only, never throws. */
 export function otherFoldersLine(repoDir: string): string | null {
   const runs = otherLiveRuns(repoDir);
   if (runs.length === 0) return null;
@@ -445,7 +18,9 @@ export function otherFoldersLine(repoDir: string): string | null {
 // A long goal run as a program (features/speed/run_group.ts ProgramRecord, .loki/milestones/<id>.json), for `loki status` (printed by
 // commands/run_status.ts runModernStatus before the single-run lines). null when this folder holds no program record (a plain milestone record is
 // not one), so status output is then unchanged. Read only: never opens, stamps or writes the record. Never throws.
-export interface ProgramPartRow { id: string; wave: number; title: string; state: "done" | "running" | "held" | "lost" | "superseded" | "not started"; run_id: string | null; receipt: string | null; note: string | null; repo?: string }
+export interface ProgramPartRow { id: string; wave: number; title: string; state: "done" | "running" | "held" | "lost" | "superseded" | "not started"; run_id: string | null; receipt: string | null;
+  /** The verdict the part's own receipt holds, when that receipt verifies (partLabel below); never worked out from `state`. null: no receipt, or one that does not verify here. */
+  label: string | null; note: string | null; repo?: string }
 /** Fleet lane 10: one repository of a program of several: where its checkout is, its program branch and tip, how many of its parts are done, the tree its
  *  label was computed on, and its pull request. "." is the home repository (this folder). */
 export interface ProgramRepoRow { name: string; path: string; branch: string | null; tip: string | null; parts_done: number; parts: number; label_on: string | null; pull_request: string | null; draft: boolean | null }
@@ -454,24 +29,47 @@ export interface ProgramStatus {
   program_id: string; goal: string; record: string; wave: number; state: "running" | "waiting" | "stopped" | "finished" | "unknown";
   waiting_for: { reason: string; resets_at: string | null } | null;
   counts: Record<ProgramPartRow["state"], number>; parts: ProgramPartRow[];
-  acceptance: { proven: number; total: number; open: number; dropped: { id: string; text: string; reason: string | null }[] };
+  /** lines: every goal line in the record's order, whole, with the part and receipt that proved it or the reason it was dropped. */
+  acceptance: { proven: number; total: number; open: number; dropped: { id: string; text: string; reason: string | null }[]; lines: Pick<import("../features/speed/run_group.ts").AcceptanceLine, "id" | "text" | "state" | "proven_by" | "reason">[]; /** Checks the parts added for themselves, counted apart from the goal's own lines. Absent when there are none. */ part_checks?: { proven: number; total: number } };
   questions: ProgramQuestion[]; answers: number; usd_so_far: number | null; cost_measured: number; cost_runs: number;
   elapsed_s: number | null; opened_by: { host: string; pid: number; this_host: boolean; alive: boolean | null }; next: string;
+  /** The record's own words: what the program should be doing (stopped: only `loki start --program` with its goal goes on with it) and why it stopped or is held. `state`
+   *  alone cannot tell a goal somebody stopped from one whose process ended. */
+  wanted: "running" | "stopped" | "held" | null; stop_reason: string | null;
+  /** The program's own pull request once the record names one, else null. In a program of several repositories it is this folder's; `repos` has every one. */
+  pull_request: { url: string; draft: boolean } | null;
   /** Fleet lane 10: present only for a program that changes several repositories. */
   repos?: ProgramRepoRow[]; held?: string | null;
 }
+/** A part's label: the verdict its receipt holds, only when that receipt verifies (verifyReceipt, the check the program's driver counts a remote part by): signed by this
+ *  machine's own key, or by one loki.yaml receipts.trusted_keys of this checkout lists. Anything else gives null: no receipt, unreadable, edited, its signature
+ *  removed or by an unknown key (its verdict could have been typed in), or another run's (a part started again still names its earlier receipt). Never throws. */
+async function partLabel(repoDir: string, receipt: string | null, runId: string | null): Promise<string | null> {
+  if (receipt === null) return null;
+  try {
+    const path = resolve(repoDir, receipt), { verifyReceipt } = await import("../engine10/verify_cmd.ts"), { envelopeRunIdProblem, outcomeOf } = await import("../features/receipt_dsse.ts");
+    const j = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    if (runId !== null && envelopeRunIdProblem(j, runId) !== null) return null;
+    let got = (await verifyReceipt(path)).verdict;
+    if (got === "UNCHECKED") { const { keys } = (await import("../util/receipt_record.ts")).trustedKeys(repoDir); if (keys.size) got = (await verifyReceipt(path, { trustedKids: keys })).verdict; }
+    if (got !== "VERIFIED") return null;
+    const v = outcomeOf(j);
+    return /^[A-Z_]+$/.test(v) && v !== "UNREADABLE" ? v : null;
+  } catch { return null; }
+}
+const shq = (v: string): string => `'${v.replace(/'/g, "'\\''")}'`;
 export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = process.env, nowMs: number = Date.now()): Promise<{ status: ProgramStatus; text: string } | null> {
   if (!existsSync(join(repoDir, ".loki", "milestones"))) return null; // no record folder: nothing is loaded
   try {
     const rg = await import("../features/speed/run_group.ts"), ev = await import("../engine10/events.ts"), rs = await import("./run_status.ts");
     let p = rg.openProgramFor(repoDir);
-    if (!p) { // no open program: the newest finished one
+    if (!p) { // no open program (the one a bare start continues and an answer reaches): the newest finished or stopped one, so a goal that stopped never gives way to an older finished one
       const dir = join(repoDir, ".loki", "milestones"); let at = -1;
       for (const n of existsSync(dir) ? readdirSync(dir) : []) {
         if (!/^[0-9a-f]{16}\.json$/.test(n)) continue;
         const path = join(dir, n); let r: Partial<import("../features/speed/run_group.ts").ProgramRecord> | null = null, m = 0;
         try { r = JSON.parse(readFileSync(path, "utf8")); m = statSync(path).mtimeMs; } catch { continue; }
-        if (r && Array.isArray(r.waves) && Array.isArray(r.acceptance) && typeof r.goal === "string" && r.complete === true && m > at) { at = m; p = { path, rec: r as import("../features/speed/run_group.ts").ProgramRecord }; }
+        if (r && Array.isArray(r.waves) && Array.isArray(r.acceptance) && typeof r.goal === "string" && (r.complete === true || r.wanted === "stopped") && m > at) { at = m; p = { path, rec: r as import("../features/speed/run_group.ts").ProgramRecord }; }
       }
     }
     if (!p) return null;
@@ -502,19 +100,25 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
         questions.push({ part: x.id, run_id: got.run, question: (card?.summary ?? why ?? "the part stopped on a question about the goal").replace(/\s+/g, " ").slice(0, 300), answer_with: `loki answer ${got.run} --text "<your answer>"` });
       }
       const receipt = x.result?.receipt ?? (got && existsSync(join(got.root, got.run, "receipt.json")) ? relative(repoDir, join(got.root, got.run, "receipt.json")) : null);
-      rows.push({ id: x.id, wave: w.n, title: x.title.replace(/\s+/g, " ").slice(0, 100), state, run_id: x.run_id ?? got?.run ?? null, receipt, note: x.note, ...(x.repo ? { repo: x.repo } : {}) });
+      const run_id = x.run_id ?? got?.run ?? null;
+      rows.push({ id: x.id, wave: w.n, title: x.title.replace(/\s+/g, " ").slice(0, 100), state, run_id, receipt, label: await partLabel(repoDir, receipt, run_id), note: x.note, ...(x.repo ? { repo: x.repo } : {}) });
     }
     const counts = { done: 0, running: 0, held: 0, lost: 0, superseded: 0, "not started": 0 } as ProgramStatus["counts"];
     for (const r of rows) counts[r.state]++;
-    const acc = rec.acceptance, proven = acc.filter((l) => l.state === "proven").length, open = acc.filter((l) => l.state === "open").length;
+    // The goal's own lines are what the person asked for. A check a part added for itself (AcceptanceLine.part) is counted apart, so a short goal never reads as dozens of promises.
+    const all = rec.acceptance, checks = all.filter((l) => l.part), acc = checks.length < all.length ? all.filter((l) => !l.part) : all, proven = acc.filter((l) => l.state === "proven").length, open = acc.filter((l) => l.state === "open").length;
+    const goalLines = acc.map((l) => ({ id: l.id, text: l.text.replace(/\s+/g, " "), state: l.state, proven_by: l.proven_by ? { part: l.proven_by.part, receipt: l.proven_by.receipt } : null, reason: l.reason ?? null }));
     const dropped = acc.filter((l) => l.state === "dropped").map((l) => ({ id: l.id, text: l.text.replace(/\s+/g, " ").slice(0, 160), reason: l.reason }));
     const ob = rec.opened_by ?? { host: "unknown", pid: 0, pid_start: null, at: "" }, here = ob.host === hostname(), live = processStartTime(ob.pid), alive = here ? live !== null && (ob.pid_start === null || live === ob.pid_start) : null;
-    if (alive === false) for (const r of rows) if (r.state === "running") r.note = "its process is gone; loki start here resumes it";
+    const halted = !rec.complete && rec.wanted === "stopped"; // stopped by a person, a signal or the no-progress rule: a bare start does not go on with it
+    if (alive === false) for (const r of rows) if (r.state === "running") r.note = halted ? "its process is gone; it goes on once the goal is started again" : "its process is gone; loki start here resumes it";
     const login = Number.isFinite(authAt) && authAt === lastStart; // only the most recently started part's failed login, not an old one
-    const waiting_for = rec.complete || alive === false ? null : waits[0] ?? (login ? { reason: "login", resets_at: null } : questions.length && counts.running === 0 ? { reason: "an answer", resets_at: null } : null);
-    const state: ProgramStatus["state"] = rec.complete ? "finished" : alive === false ? "stopped" : waiting_for ? "waiting" : alive === true ? "running" : "unknown"; // a dead driver waits for nothing
-    const elapsed = Number.isFinite(firstStart) ? Math.max(0, ((rec.complete ? statSync(p.path).mtimeMs : nowMs) - firstStart) / 1000) : null;
+    const waiting_for = rec.complete || halted || alive === false ? null : waits[0] ?? (login ? { reason: "login", resets_at: null } : questions.length && counts.running === 0 ? { reason: "an answer", resets_at: null } : null);
+    const state: ProgramStatus["state"] = rec.complete ? "finished" : halted || alive === false ? "stopped" : waiting_for ? "waiting" : alive === true ? "running" : "unknown"; // a dead driver waits for nothing
+    const ended = rec.complete || (halted && alive !== true); // nothing works on it any more: its time stops when the record was last written
+    const elapsed = Number.isFinite(firstStart) ? Math.max(0, ((ended ? statSync(p.path).mtimeMs : nowMs) - firstStart) / 1000) : null;
     const next = rec.complete ? "Nothing to do: the program finished. Each part's receipt is listed above."
+      : halted ? `To go on with it: loki start --program ${shq(rec.goal)}${questions.length ? `. Then answer the open question: ${questions[0]!.answer_with}` : ""}`
       : questions.length ? `Answer the open question: ${questions[0]!.answer_with}. ${state === "stopped" ? "Then run loki start here: it continues the program." : "Parts that do not depend on it go on."}`
       : waiting_for?.reason === "usage_limit" ? "Nothing to do: it goes on by itself once the provider's usage limit resets."
       : waiting_for?.reason === "login" ? "Sign in to your provider again, then run loki start here: the program continues where it stopped."
@@ -522,8 +126,9 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
       : state === "running" ? "Nothing to do. To steer it: loki answer --text \"<your direction>\" (the next round's planner reads it)."
       : state === "unknown" ? `It was opened on host ${ob.host}; check it there, or run loki start here to continue it on this machine.`
       : "Run loki start here: it continues the program.";
-    const status: ProgramStatus = { program_id: id, goal: rec.goal, record: relative(repoDir, p.path), wave: rec.waves.length, state, waiting_for, counts, parts: rows, acceptance: { proven, total: acc.length, open, dropped }, questions, answers: answers.length,
-      usd_so_far: measured ? usd : null, cost_measured: measured, cost_runs: costRuns, elapsed_s: elapsed, opened_by: { host: ob.host, pid: ob.pid, this_host: here, alive }, next };
+    const status: ProgramStatus = { program_id: id, goal: rec.goal, record: relative(repoDir, p.path), wave: rec.waves.length, state, waiting_for, counts, parts: rows, acceptance: { proven, total: acc.length, open, dropped, lines: goalLines, ...(acc !== all && checks.length ? { part_checks: { proven: checks.filter((l) => l.state === "proven").length, total: checks.length } } : {}) }, questions, answers: answers.length,
+      usd_so_far: measured ? usd : null, cost_measured: measured, cost_runs: costRuns, elapsed_s: elapsed, opened_by: { host: ob.host, pid: ob.pid, this_host: here, alive }, next, wanted: rec.wanted ?? null, stop_reason: rec.stop_reason ?? null,
+      pull_request: rec.publish?.url ? { url: rec.publish.url, draft: rec.publish.draft !== false } : null }; // not recorded as ready: a draft, as programPublish reads it
     if (rec.repos && Object.keys(rec.repos).length) { // fleet lane 10: each repository's own state
       const tipOf = (dir: string, b: string | null | undefined): string | null => { if (!b) return null; try { return safeGit(dir, ["rev-parse", "--verify", "-q", `refs/heads/${b}`]).trim() || null; } catch { return null; } };
       const closing = new Set(rec.waves.flatMap((w) => Object.values(w.parts)).filter((x) => x.closing).map((x) => x.id)), mine = (n: string): ProgramPartRow[] => rows.filter((r) => r.state !== "superseded" && !closing.has(r.id) && (r.repo ?? ".") === n); // the closing check is no repository's part
@@ -532,13 +137,14 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
     }
     if (rec.wanted === "held" && !rec.complete && rec.stop_reason?.startsWith("held: ") && / names the repository /.test(rec.stop_reason)) status.held = rec.stop_reason.slice(6); // fleet lane 10: the repository question; other holds print as before
     const fmt = (await import("../engine10/output.ts")).formatDuration;
-    const doing = state === "finished" ? "is finished" : state === "running" ? "is running now" : state === "stopped" ? "is stopped (nothing is working on it)"
+    const doing = state === "finished" ? "is finished" : state === "running" ? "is running now" : halted ? (alive ? "was stopped, and the step it is on is ending" : "was stopped") : state === "stopped" ? "is stopped (nothing is working on it)"
       : state === "unknown" ? `was opened on another machine (${ob.host}), so this one cannot tell whether it is running`
       : waiting_for!.reason === "usage_limit" ? `is waiting for the provider's usage limit to reset${waiting_for!.resets_at ? ` (at ${waiting_for!.resets_at})` : ""}`
       : waiting_for!.reason === "login" ? "is waiting for you to sign in to the provider again" : waiting_for!.reason === "an answer" ? "is waiting for your answer" : `is waiting (${waiting_for!.reason})`;
     const cost = !costRuns ? "no part has run yet" : measured === 0 ? `not measured (${costRuns} part run${costRuns === 1 ? "" : "s"})` : measured < costRuns ? `partial: $${usd.toFixed(2)} for ${measured} of ${costRuns} part runs` : `$${usd.toFixed(2)} for ${costRuns} part run${costRuns === 1 ? "" : "s"}`;
     const lines = [
-      `This folder has a long goal running as a program; it ${doing}. It is on round ${rec.waves.length} of parts, ${counts.done} of ${rows.length - counts.superseded} parts are done, and ${proven} of ${acc.length} goal lines are proven.`,
+      `This folder has a long goal${halted || rec.complete ? "" : " running as a program"}; it ${doing}. It is on round ${rec.waves.length} of parts, ${counts.done} of ${rows.length - counts.superseded} parts are done, and ${proven} of ${acc.length} goal lines are proven.`,
+      ...(state === "stopped" && rec.stop_reason && !status.held ? [`  Why it stopped: ${rec.stop_reason.replace(/\s+/g, " ")}`] : []),
       `  Goal: ${rec.goal.replace(/\s+/g, " ").slice(0, 300)}`,
       `  Round: ${rec.waves.length} (a round is a set of parts planned together; the planner plans the next round when this one settles)`,
       `  Parts: ${counts.done} done, ${counts.running} running, ${counts.held} held, ${counts.lost} lost, ${counts.superseded} superseded, ${counts["not started"]} not started`,
@@ -546,41 +152,18 @@ export async function programStatus(repoDir: string, env: NodeJS.ProcessEnv = pr
       ...(status.repos ? [`  Repositories: ${status.repos.length} (each has its own program branch and pull request; no merge across them is atomic)`, ...status.repos.map((r) => `    ${r.name === "." ? "this folder" : r.name}: ${r.branch ?? "no branch yet"}${r.tip ? ` at ${r.tip.slice(0, 12)}` : ""}${r.name === "." ? "" : ` in ${r.path}`}; ${r.parts_done} of ${r.parts} parts done; ${r.label_on ? `labelled on ${r.label_on.slice(0, 12)}` : "not labelled yet"}; ${r.pull_request ? `pull request ${r.pull_request}${r.draft ? " (draft)" : ""}` : "no pull request yet"}`)] : []),
       ...(status.held ? [`  Held: ${status.held}`] : []),
       `  Goal lines: ${proven} of ${acc.length} proven, ${open} open, ${dropped.length} dropped`,
-      ...dropped.map((l) => `    dropped ${l.id}: ${l.text} (reason: ${l.reason ?? "none written"})`),
-      ...(questions.length ? [`  Open questions (nobody has answered them; other parts go on):`, ...questions.map((q) => `    part ${q.part}: ${q.question}  Answer: ${q.answer_with}`)] : []),
+      ...(acc !== all && checks.length ? [`  Checks the parts added for themselves: ${checks.filter((l) => l.state === "proven").length} of ${checks.length} proven`] : []),
+      ...goalLines.map((l) => `    ${l.state} ${l.id}: ${l.text}${l.state === "dropped" ? ` (reason: ${l.reason ?? "none written"})` : l.proven_by ? ` (by part ${l.proven_by.part}, receipt ${l.proven_by.receipt})` : ""}`),
+      ...(questions.length ? [`  Open questions (nobody has answered them; ${halted ? "start the goal again first, then answer" : "other parts go on"}):`, ...questions.map((q) => `    part ${q.part}: ${q.question}  Answer: ${q.answer_with}`)] : []),
       ...(answers.length ? [`  Answers and directions given: ${answers.length} (the next round's planner reads them)`] : []),
+      ...(status.pull_request && !status.repos ? [`  Pull request: ${status.pull_request.url} (${status.pull_request.draft ? "draft" : "ready for review"})`] : []), // several repositories: each one's is on its own line above
       `  Cost so far: ${cost}`,
-      `  Time so far: ${elapsed === null ? "no part has started yet" : `${fmt(elapsed)} since the first part started${rec.complete ? " (to when the record was last written)" : ""}`}`,
+      `  Time so far: ${elapsed === null ? "no part has started yet" : `${fmt(elapsed)} since the first part started${ended ? " (to when the record was last written)" : ""}`}`,
       `  Opened by: host ${ob.host}, process ${ob.pid}${here ? (alive ? " (alive)" : " (no longer running)") : ""}; record ${status.record}`,
       `  Next: ${next}`,
     ];
     return { status, text: lines.join("\n") };
   } catch { return null; }
-}
-
-// 133-F4: newest sealed receipt's verdict, read from the receipt field only
-// (never recomputed). Mirrors the receipt block in autonomy/loki cmd_status.
-function lastRunLine(dir: string): string {
-  const runs = resolve(dir, "runs");
-  let ids: string[] = [];
-  try {
-    ids = readdirSync(runs).filter((d) => statSync(resolve(runs, d)).isDirectory()).sort();
-  } catch {
-    ids = [];
-  }
-  const newest = ids[ids.length - 1];
-  if (newest === undefined) return "Last run: no receipt (verdict NOT AVAILABLE)";
-  try {
-    const d = JSON.parse(readFileSync(resolve(runs, newest, "receipt.json"), "utf-8")) as Record<string, unknown>;
-    const v = d["verdict"];
-    const raw = d["receipt_sha256"];
-    if (typeof v !== "string" || !/^[A-Z_]+$/.test(v) || typeof raw !== "string") throw new Error("bad");
-    const h = raw.startsWith("sha256:") ? raw.slice(7) : raw;
-    if (!/^[0-9a-f]{12,}$/.test(h)) throw new Error("bad");
-    return `Last run: ${v} (receipt sha256:${h.slice(0, 12)})`;
-  } catch {
-    return "Last run: receipt unreadable";
-  }
 }
 
 interface LastDeploy { path: string; newest: string; rec: Record<string, unknown> | null; verdict: string }
@@ -620,31 +203,6 @@ async function loadLastDeploy(dir: string): Promise<LastDeploy | null> {
     process.stderr.write = realErr;
   }
   return { path, newest, rec, verdict };
-}
-
-// Newest .loki/deploys/*.json (loki.deploy/1): target, head, health, rollback and the signature
-// verdict from the one existing verify path (verify_cmd main; its stdout is muted here). Silent when none.
-async function renderLastDeploy(dir: string): Promise<void> {
-  const d = await loadLastDeploy(dir);
-  if (d === null) return;
-  if (d.rec === null) {
-    process.stdout.write(`${DIM}Last deploy: record unreadable (${d.newest})${NC}\n`);
-    return;
-  }
-  const rec = d.rec;
-  const path = d.path;
-  const verdict = d.verdict;
-  const str = (k: string): string => (typeof rec[k] === "string" ? (rec[k] as string) : "");
-  const health = str("health_status") || "unchecked";
-  const bad = health === "FAILED_HEALTH";
-  let rb = "no rollback";
-  if (rec["rollback_attempted"] === true) {
-    const post = str("post_rollback_health");
-    rb = rec["rollback_exit"] === 0 ? `rolled back (service ${post === "healthy" ? "healthy" : post === "FAILED_HEALTH" ? "STILL UNHEALTHY" : "not re-checked"})` : `rollback failed (exit ${String(rec["rollback_exit"])})`;
-  }
-  const colour = bad || verdict === "TAMPERED" ? RED : DIM;
-  process.stdout.write(`${colour}Last deploy: ${str("target") || "unknown"} at ${str("head_sha").slice(0, 12) || "unknown"}, health ${health}, ${rb}, record ${verdict}${NC}\n`);
-  if (bad) process.stdout.write(`${RED}  UNHEALTHY: the last deploy failed its health check. Record: ${path}${NC}\n`);
 }
 
 // loki status --badge: markdown shields badge for the newest deploy record. Green ONLY when the
@@ -745,108 +303,6 @@ async function runStatusProbe(json = false): Promise<number> {
   return 1;
 }
 
-// v7.5.3: surface Phase 1 artifacts inline. Quiet on greenfield runs.
-async function renderPhase1Section(lokiBase: string): Promise<void> {
-  const stateDir = resolve(lokiBase, "state");
-  const findingsFiles = listFindingsFiles(stateDir);
-  const learningsPath = resolve(stateDir, "relevant-learnings.json");
-  const escalationsDir = resolve(lokiBase, "escalations");
-  const hasFindings = findingsFiles.length > 0;
-  const hasLearnings = existsSync(learningsPath);
-  const hasEscalations = existsSync(escalationsDir);
-  if (!hasFindings && !hasLearnings && !hasEscalations) return;
-
-  process.stdout.write(`\n${CYAN}Phase 1 artifacts:${NC}\n`);
-
-  if (hasFindings) {
-    const latest = findingsFiles[findingsFiles.length - 1]!;
-    const data = safeReadJson(latest) as
-      | { iteration?: number; findings?: Array<{ severity?: string }> }
-      | null;
-    if (data && Array.isArray(data.findings)) {
-      const counts = { Critical: 0, High: 0, Medium: 0, Low: 0 } as Record<string, number>;
-      for (const f of data.findings) {
-        const s = String(f.severity ?? "");
-        if (s in counts) counts[s] = (counts[s] ?? 0) + 1;
-      }
-      const summary = Object.entries(counts)
-        .filter(([, n]) => n > 0)
-        .map(([s, n]) => `${n} ${s.toLowerCase()}`)
-        .join(", ");
-      process.stdout.write(
-        `  Findings (iter ${data.iteration ?? "?"}): ${summary || "none"} -- ${data.findings.length} total\n`,
-      );
-    }
-  }
-
-  if (hasLearnings) {
-    const data = safeReadJson(learningsPath) as
-      | { learnings?: Array<{ trigger?: string }> }
-      | null;
-    if (data && Array.isArray(data.learnings) && data.learnings.length > 0) {
-      const counts = new Map<string, number>();
-      for (const l of data.learnings) {
-        const t = String(l.trigger ?? "unknown");
-        counts.set(t, (counts.get(t) ?? 0) + 1);
-      }
-      const top = [...counts.entries()]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 3)
-        .map(([t, n]) => `${n} ${t}`)
-        .join(", ");
-      process.stdout.write(`  Learnings: ${data.learnings.length} total (${top})\n`);
-    }
-  }
-
-  if (hasEscalations) {
-    let mdCount = 0;
-    let latestName = "";
-    try {
-      const fs = await import("node:fs");
-      const entries = fs.readdirSync(escalationsDir).filter((n) => n.endsWith(".md"));
-      mdCount = entries.length;
-      if (entries.length > 0) {
-        entries.sort();
-        latestName = entries[entries.length - 1] ?? "";
-      }
-    } catch {
-      // best-effort
-    }
-    if (mdCount > 0) {
-      process.stdout.write(
-        `  Escalations: ${mdCount} handoff doc${mdCount === 1 ? "" : "s"} (latest: ${latestName})\n`,
-      );
-    }
-  }
-}
-
-function listFindingsFiles(stateDir: string): string[] {
-  if (!existsSync(stateDir)) return [];
-  try {
-    const fs = require("node:fs") as typeof import("node:fs");
-    const all = fs
-      .readdirSync(stateDir)
-      .filter((n) => /^findings-\d+\.json$/.test(n))
-      .sort((a, b) => {
-        const na = Number.parseInt(a.replace(/[^0-9]/g, ""), 10) || 0;
-        const nb = Number.parseInt(b.replace(/[^0-9]/g, ""), 10) || 0;
-        return na - nb;
-      });
-    return all.map((n) => resolve(stateDir, n));
-  } catch {
-    return [];
-  }
-}
-
-function safeReadJson(path: string): unknown {
-  try {
-    const fs = require("node:fs") as typeof import("node:fs");
-    return JSON.parse(fs.readFileSync(path, "utf-8"));
-  } catch {
-    return null;
-  }
-}
-
 export async function runStatus(argv: readonly string[]): Promise<number> {
   // Flag parsing mirrors bash while-loop at the top of autonomy/loki cmd_status().
   const args = [...argv];
@@ -872,5 +328,5 @@ export async function runStatus(argv: readonly string[]): Promise<number> {
     if (flag === "--badge") return runStatusBadge();
     return runStatusProbe(args.includes("--json"));
   }
-  return runStatusText();
+  return (await import("./run_status.ts")).runModernStatus([]);
 }

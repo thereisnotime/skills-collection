@@ -109,7 +109,7 @@ export function recordDir(id: RepoId | string, env: NodeJS.ProcessEnv = process.
 
 let tmpSeq = 0;
 /** Temp file in the same directory, mode 0600, then rename over the target. */
-function writeAtomic(path: string, text: string | Buffer): void {
+export function writeAtomic(path: string, text: string | Buffer): void {
   const tmp = `${path}.${process.pid}.${++tmpSeq}.tmp`;
   try {
     writeFileSync(tmp, text, { mode: 0o600, flag: "wx" });
@@ -155,7 +155,7 @@ export function ensureRecordTree(env: NodeJS.ProcessEnv, key: string): string {
   for (const s of key.split("/")) { cur = join(cur, s); mkOwned(cur, false); }
   return cur;
 }
-const ensureSub = (dir: string, name: string): string => { const p = join(dir, name); mkOwned(p, false); return p; };
+export const ensureSub = (dir: string, name: string): string => { const p = join(dir, name); mkOwned(p, false); return p; };
 
 // ---------- record.json ----------
 
@@ -331,7 +331,7 @@ function appendLine(file: string, line: unknown): void {
   } finally { closeSync(fd); }
 }
 
-/** Start lines in file order, each paired with its end line (same run_id and host_id) or null. Corrupt lines are skipped. */
+/** Start lines in file order, each paired with its newest end line (same run_id and host_id; a stopped run that went on ends again) or null. Corrupt lines are skipped. */
 export function listRuns(dir: string): { start: RunStart; end: RunEnd | null }[] {
   let text = ""; try { text = readFileSync(join(dir, "runs.jsonl"), "utf8"); } catch { return []; }
   const out: { start: RunStart; end: RunEnd | null }[] = [], byKey = new Map<string, { start: RunStart; end: RunEnd | null }>();
@@ -339,7 +339,7 @@ export function listRuns(dir: string): { start: RunStart; end: RunEnd | null }[]
     if (!l.trim()) continue;
     let j: unknown; try { j = JSON.parse(l); } catch { continue; }
     if (isStart(j)) { const k = `${j.host_id}\0${j.run_id}`; if (!byKey.has(k)) { const p = { start: j, end: null }; byKey.set(k, p); out.push(p); } }
-    else if (isEnd(j)) { const p = byKey.get(`${j.host_id}\0${j.run_id}`); if (p && p.end === null) p.end = j; }
+    else if (isEnd(j)) { const p = byKey.get(`${j.host_id}\0${j.run_id}`); if (p) p.end = j; }
   }
   return out;
 }
@@ -419,7 +419,7 @@ export function readIssue(dir: string, n: number): IssueRecord | null {
 }
 
 /** A gate FILE (exclusive create, removed by unlink): one process at a time in a read-modify-write. A gate older than GATE_STALE_MS is a crashed holder's. */
-function withGate<T>(gate: string, f: () => T): T {
+export function withGate<T>(gate: string, f: () => T): T {
   const me = `${process.pid} ${Date.now()} ${Math.random().toString(16).slice(2)}\n`;
   for (let i = 0; ; i++) {
     let got = false;
@@ -659,16 +659,16 @@ export function doctorLines(repoDir: string): string[] {
   } catch { return []; }
 }
 
-/** Live runs of this repository in other folders on this machine: a start line with no end line, whose folder differs from repoDir, held either by a
- *  live issue lease for that run or by the folder's run.lock naming that run with a live process. Read only; [] when there is no record. Never throws. */
+/** Live runs of this repository in other folders on this machine: a start line whose folder differs from repoDir, held either by a live
+ *  issue lease for that run or by the folder's run.lock naming that run with a live process (a stopped run that went on has an end line already). Read only; [] when there is no record. Never throws. */
 export function otherLiveRuns(repoDir: string, now: Date = new Date()): { run_id: string; path: string; issue: number | null }[] {
   try {
     if (!inGitTree(repoDir)) return [];
     const id = repoId(repoDir), dir = recordDir(id);
     if (!readRecordJson(dir, id.key)) return [];
     const here = realOr(repoDir), host = rawHostId(), out: { run_id: string; path: string; issue: number | null }[] = [];
-    for (const { start, end } of listRuns(dir)) {
-      if (end !== null || realOr(start.path) === here) continue;
+    for (const { start } of listRuns(dir)) {
+      if (realOr(start.path) === here) continue;
       const lease = start.issue !== null ? readLease(dir, start.issue, now) : null;
       let live = lease !== null && lease.live && lease.lease.run_id === start.run_id;
       if (!live && start.host_id === host) {

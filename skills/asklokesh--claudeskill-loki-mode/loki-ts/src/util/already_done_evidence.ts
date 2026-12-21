@@ -5,10 +5,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { RepoMap } from "../engine10/repomap.ts";
 import { linkedHits } from "../e10ext/compound_match.ts";
-import { pushArgv, taskBlock } from "../engine10/types.ts";
-import type { TestMap } from "../engine10/types.ts";
 import { escapeRegex } from "./regex_escape.ts";
-import { maskOutbound } from "./redact.ts";
+import type { TestMap } from "../engine10/types.ts";
 
 export interface EvidenceHit {
   source: "code" | "test" | "changelog";
@@ -129,44 +127,26 @@ export function evidenceLines(hits: EvidenceHit[]): string[] {
   return hits.map((h) => `${h.path}: ${h.line}`);
 }
 
-export function buildConfirmBrief(task: string, hits: EvidenceHit[]): string {
-  return [
-    "You are the Loki 10 already-done confirmation check.",
-    ...taskBlock(task),
-    "A deterministic search found this candidate evidence that the task may already be done:",
-    evidenceLines(hits).map((l) => `- ${l}`).join("\n"),
-    "Open only the files named above and decide: is the requested behavior already fully implemented, tested and documented?",
-    "If yes, finish with exactly one line citing the files that prove it: LOKI_ALREADY_DONE: <file:line evidence>",
-    "If no, or you are unsure, finish with exactly one line: LOKI_DONE",
-    "Do not edit any file. Do not run tests. Do not commit.",
-  ].join("\n\n");
-}
 
-/** Whole-word substring: unlike `String.includes`, "search.ts" does not match inside
- *  "research.ts" (there is no word boundary between the "e" and the "s" that starts the citation). */
-function citesToken(text: string, token: string): boolean {
-  return new RegExp(`\\b${escapeRegex(token)}\\b`).test(text);
-}
-
-/** True when `text` names a hit's path (full or basename -- models often cite one without the
- *  other, at a real word boundary) AND that path still exists in the repo AND the hit is code or a
- *  test, never a changelog heading alone: a line in a changelog says a feature was documented, not
- *  that working code for it exists today (E-66 review findings 3 and 5). */
-export function citesRealHit(text: string, hit: EvidenceHit, repoDir: string): boolean {
-  if (hit.source === "changelog") return false;
-  return (citesToken(text, hit.path) || citesToken(text, basename(hit.path))) && existsSync(join(repoDir, hit.path));
-}
-
-/** OUTBOUND-EVIDENCE-MASK (#682): the comment is posted on the issue, so each evidence line goes through maskOutbound. */
-export function renderAlreadyDoneComment(evidence: string[]): string {
-  return ["Loki 10: no change needed. This already appears to be implemented.", "", "Evidence:", ...evidence.map((e) => `- ${maskOutbound(e)}`), ""].join("\n");
-}
-
-/** Issue-comment argv, built but not yet wired to a spawn: engine10-push.sh's "comment" subcommand
- *  is `gh pr comment <pr-number>` (autonomy/lib/engine10-push.sh), and this run has no PR (that is
- *  the point of already-done). Reuses pushArgv's existing "comment" shape (runId, ref, file) rather
- *  than inventing a new one; posting it needs the push script to grow an issue-comment subcommand,
- *  which is a follow-up slice, not this one. */
-export function buildAlreadyDoneCommentArgv(runId: string, issueRef: string, bodyFile: string): string[] {
-  return pushArgv({ cmd: "comment", runId, prUrl: issueRef, file: bodyFile });
+const DOC = /(?:^|\/)(?:CHANGELOG|README|HISTORY|RELEASES?|NEWS)[^/]*$|\.(?:md|mdx|markdown|rst|txt|adoc)$/i, SNIP_LINES = 12, SNIP_MAX = 8;
+export interface Citation { ok: true; files: string[]; code: string /* the cited lines as they stand in the tree */ }
+/** What a "this is already there" answer points at, read in the tree the answer is about: at least one line of a code or test file, every cited line inside its
+ *  file. A changelog or a README says that something was written down, not that it works. `files` resolves a file cited by its name alone. Pure reads. */
+export function citationOf(text: string, dir: string, files: readonly string[]): Citation | { ok: false; reason: string } {
+  const out: string[] = [], code: string[] = []; let last: string | null = null, docs = 0;
+  for (const m of text.matchAll(/(?<![\w@./[-])((?:[\w@.+()[\]-]+\/)*[\w@.+()[\]-]*\w\.[A-Za-z]\w{0,9})(?::(\d+)(?:-(\d+))?)?|(?<![\w:]):(\d+)(?:-(\d+))?/g)) {
+    const at = Number(m[2] ?? m[4] ?? 0), to = Number(m[3] ?? m[5] ?? 0) || at; let file: string | null = last;
+    if (m[1]) {
+      const named = m[1].replace(/^\.\//, ""), real = named.split("/").includes("..") ? [] : existsSync(join(dir, named)) ? [named] : named.includes("/") ? [] : files.filter((f) => f.endsWith(`/${named}`) && existsSync(join(dir, f)));
+      file = real[0] ?? null; last = file;
+      if (DOC.test(named)) { docs++; last = null; continue; }
+      if (!file) { if (at) return { ok: false, reason: `${named} is not in this code` }; continue; } // without a line it may be any word with a dot in it
+    }
+    if (!file || !at) continue;
+    let lines: string[]; try { lines = readFileSync(join(dir, file), "utf8").split("\n"); } catch { return { ok: false, reason: `${file} could not be read` }; }
+    if (at > lines.length || to > lines.length || to < at) return { ok: false, reason: `${file} has ${lines.length} lines, and line ${Math.max(at, to)} was cited` };
+    if (!out.includes(file)) out.push(file);
+    if (code.length < SNIP_MAX) code.push(`${file}:${at}\n${lines.slice(at - 1, Math.max(to, at - 1 + SNIP_LINES)).slice(0, 2 * SNIP_LINES).join("\n").slice(0, 1200)}`);
+  }
+  return out.length ? { ok: true, files: out, code: code.join("\n\n") } : { ok: false, reason: docs ? "it names only documentation" : "it names no line of code" };
 }

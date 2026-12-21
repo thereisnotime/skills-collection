@@ -3,10 +3,11 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { discoverControlUrl } from "../../../packages/control-plane/src/shipper/discover.ts";
-import { fold, readEvents, runCostUsd } from "../engine10/events.ts";
-import { formatDuration } from "../engine10/output.ts";
+import { endedCostUsd, fold, readEvents, runCostUsd } from "../engine10/events.ts";
+import { formatDuration, plainLine } from "../engine10/output.ts";
 import type { EventEnvelope } from "../engine10/types.ts";
-import { STALE_S, STAGE_ORDER, controlRunLink, statusNextStep, workItemBlockers, workItemId, workItemState, type WorkItemState } from "../util/run_outputs.ts";
+import { fourLines, labelOf, type RunResult } from "../engine10/hold_labels.ts";
+import { STAGE_ORDER, controlRunLink, resultOfRun, statusNextStep, workItemBlockers, workItemId, workItemState, type WorkItemState } from "../util/run_outputs.ts";
 import { liveRun, liveRuns, readRunControl, stopRunNow, writeRunControl, type RunControlAction } from "../util/run_control.ts";
 import { readRunPid, runOwnerAlive } from "../util/run_pid.ts";
 import { isRunId } from "./undo.ts";
@@ -68,7 +69,7 @@ export function projectUsd(soFar: number | null, completedStages: number, runDon
 
 /** Pure: the status record for one run's events. */
 export function summarize(runId: string, events: EventEnvelope[], root: string, nowMs: number): Omit<ModernStatus, "control_plane_url" | "control_plane_run_url"> {
-  const f = fold(events), usdNow = runCostUsd(events, false, dirname(root));
+  const f = fold(events), usdNow = (f.run.completed ? endedCostUsd : runCostUsd)(events, false, dirname(root));
   const done = f.run.completed !== null;
   const startMs = f.run.started ? Date.parse(f.run.started.ts) : (events[0] ? Date.parse(events[0].ts) : nowMs);
   const endMs = f.run.completed ? Date.parse(f.run.completed.ts) : nowMs;
@@ -79,7 +80,7 @@ export function summarize(runId: string, events: EventEnvelope[], root: string, 
     else if (TERMINAL.has(e.type)) open.delete(e.stage);
   }
   const issue = f.run.started?.data.issue_ref;
-  const pr = events.findLast((e) => e.type === "pr.opened")?.data.url ?? f.run.completed?.data.pr_url;
+  const pr = events.findLast((e) => e.type === "pr.opened")?.data.url ?? f.run.completed?.data.pr_url ?? (events.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data.continued_from as { pr_url?: unknown } | undefined)?.pr_url; // a run that goes on with a pull request works on it from the start
   const sealed = events.findLast((e) => e.type === "receipt.sealed")?.data.path;
   const receipt = join(root, runId, "receipt.json");
   const state = workItemState(events, nowMs);
@@ -117,20 +118,27 @@ export function pickRun(root: string, _nowMs: number): { id: string; events: Eve
   return null;
 }
 
-export function render(s: ModernStatus): string {
+export function render(s: ModernStatus, r: RunResult | null = null, toProve: readonly { line: string; status?: string }[] = []): string {
   const cost = s.cost_usd === null ? "cost not measured" : `$${s.cost_usd.toFixed(2)}`;
   const lines = [
-    `Loki 10 run ${s.run_id}: ${s.state}${s.outcome !== null && s.outcome !== s.state && /^[A-Z_]+$/.test(s.outcome) ? ` (${s.outcome})` : ""}${s.stage ? `, ${s.stage}` : ""}`,
+    r ? `Loki 10 run ${s.run_id}: ${labelOf(r.label).words}` : `Loki 10 run ${s.run_id}: ${s.state}${s.outcome !== null && s.outcome !== s.state && /^[A-Z_]+$/.test(s.outcome) ? ` (${s.outcome})` : ""}${s.stage ? `, ${s.stage}` : ""}`,
+    ...(r ? fourLines(r).map(([name, text]) => `  ${name}: ${text}`) : []),
     `  ${s.ref ?? "text task"}, ${formatDuration(s.elapsed_s ?? 0)} elapsed, ${cost}`,
     `  PR: ${s.pr_url ?? "none"}, receipt: ${s.receipt_path ?? "not sealed yet"}`,
   ];
-  if (s.last_event_seq !== null && s.last_event_ago_s !== null) lines.push(`  last event ${s.last_event_ago_s}s ago (seq ${s.last_event_seq})`);
-  if (s.blockers.length) lines.push(`  Blockers: ${s.blockers.join("; ")}`);
+  if (!r && s.last_event_seq !== null && s.last_event_ago_s !== null) lines.push(`  last event ${s.last_event_ago_s}s ago (seq ${s.last_event_seq})`);
+  if (!r && s.blockers.length) lines.push(`  Blockers: ${s.blockers.join("; ")}`);
+  if (toProve.length) lines.push("  To prove:", ...toProve.map((l) => `    ${l.status === "met" ? "proven" : l.status === "unmet" ? "not met" : "open"}  ${plainLine(l.line, 300)}`));
   if (s.control_plane_url) lines.push(`  Control Plane: ${s.control_plane_url}`);
   if (s.control_plane_run_url) lines.push(`  Control Plane run: ${s.control_plane_run_url}`);
   return lines.join("\n");
 }
 
+/** What the issue asks for, line by line, each with how the run found it once it did. [] when the request has no list of its own. */
+export function toProveOf(events: readonly EventEnvelope[]): { line: string; status?: string }[] {
+  const at = (st: string): Record<string, unknown> | undefined => events.findLast((e) => e.type === "stage.completed" && e.stage === st)?.data, rows = at("seal")?.["issue_acceptance"];
+  return Array.isArray(rows) && rows.length ? (rows as { line?: unknown; status?: unknown }[]).map((x) => ({ line: String(x.line ?? ""), status: String(x.status ?? "") })) : issueAcceptanceOf(at("intake")).map((line) => ({ line }));
+}
 const CONTROL_DEFAULT_PORT = 47821; // mirrors commands/control.ts DEFAULT_PORT (and its LOKI_CONTROL_DEFAULT_PORT test knob, below)
 
 /** Fallback when instance.json is missing or stale (a CP started outside `loki control serve`): probe the configured loopback port and accept it only if /health says loki-control. */
@@ -239,7 +247,8 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     return 0;
   }
   const s: ModernStatus = { ...summarize(hit.id, hit.events, root, now), control_plane_url: cp, control_plane_run_url: controlRunLink(cp, repoDir, hit.id) };
-  const next = json ? null : statusNextStep(repoDir, root, hit.id, hit.events); // SB-12: says what the next `loki start` will do with an interrupted or cancelled run
+  const result = hit.events.some((e) => e.type === "run.completed") && !runOwnerAlive(join(root, hit.id)) ? resultOfRun(join(root, hit.id), hit.id) : null; // how it ended, as every surface says it
+  const next = json || result ? null : statusNextStep(repoDir, root, hit.id, hit.events); // SB-12: says what the next `loki start` will do with an interrupted or cancelled run
   // C2: the run's Change's deploys from .loki/delivery/events.jsonl, read only when the delivery settings file is present and valid
   const deploys = await (async () => {
     try {
@@ -251,7 +260,7 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     } catch { return []; }
   })();
   const withDeploys = deploys.length === 0 ? null : json ? { ...s, deploys: deploys.map((l) => l.trim()) } : `\n  Deploys:\n${deploys.map((l) => `  ${l}`).join("\n")}`;
-  process.stdout.write(json ? `${JSON.stringify(withProg((withDeploys ?? s) as object))}\n` : `${progText}${render(s)}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
+  process.stdout.write(json ? `${JSON.stringify(withProg({ ...((withDeploys ?? s) as object), ...(result ? { result } : {}) }))}\n` : `${progText}${render(s, result, toProveOf(hit.events))}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
   return 0;
 }
 
@@ -339,7 +348,7 @@ export async function runStopVerb(env: NodeJS.ProcessEnv = process.env, repoDir:
   if (live === null) { process.stderr.write("loki stop: no live Loki 10 run in this folder\n"); return 1; }
   const r = stopRunNow(live.dir, live.id);
   if (!r.ok) { process.stderr.write(`loki stop: run ${live.id}: ${r.reason}\n`); return 1; }
-  process.stdout.write(`Stopped run ${live.id} (SIGTERM to pid ${r.pid})\n`);
+  const pr = /^answer-(\d+)$/.exec(live.id)?.[1]; process.stdout.write(pr ? `Stopped the work on pull request #${pr}. Next: start again; it goes on with what is open there\n` : `Stopped run ${live.id} (SIGTERM to pid ${r.pid})\n`);
   return 0;
 }
 

@@ -8,7 +8,7 @@ import { dotnetBuildFailedBeforeAnyTest, dotnetFullCmd, dotnetSummary, dotnetTes
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { killGroup, SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { siteFor } from "../project_model/resolve.ts";
@@ -19,6 +19,7 @@ import type { RunnerName, TestRef } from "../engine10/types.ts"; import { armTim
 import { declaresPythonDep } from "./lock_ecosystems.ts";
 import { UNITTEST_DISCOVER_ARGS } from "./python_build_check.ts";
 import { safeGit, safeGitSpawn, tokenFreeEnv } from "./safe_git.ts";
+import { CONNECTION_ENV } from "../engine10/session.ts";
 import { redactSecrets, UNSAFE_TERMINAL_CHARS_RE } from "./redact.ts";
 import { clauseGapOf, extractClauses, weakAssertionNote } from "./spec_file.ts";
 import { langOf, maskCode, symbolSpans } from "./context_pack.ts";
@@ -26,10 +27,12 @@ import { escapeRegex } from "./regex_escape.ts";
 
 /** FC-69: the ONE child env for every harness-run test or verify command. A user's FORCE_COLOR=3 makes node:test, pytest, jest and
  *  friends emit ANSI that defeats line-anchored result parsers; FORCE_COLOR=0 + NO_COLOR=1 keeps the output plain. CI is left as is.
- *  FC-87: the base is token-filtered (GH_TOKEN family and SSH_AUTH_SOCK dropped), so a test command never carries credentials whatever the parent. */
+ *  FC-87: the base is token-filtered (GH_TOKEN family and SSH_AUTH_SOCK dropped), so a test command never carries credentials whatever the parent.
+ *  The person's own database and cache settings are left out, as they are for a session and the proof: a test must never reach the database of the shell
+ *  Loki was started from. */
 export function plainTestEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries(tokenFreeEnv(base))) if (typeof v === "string") e[k] = v;
+  for (const [k, v] of Object.entries(tokenFreeEnv(base))) if (typeof v === "string" && !CONNECTION_ENV.test(k)) e[k] = v;
   e["FORCE_COLOR"] = "0"; e["NO_COLOR"] = "1";
   e["CI"] = "1"; // SAME-ENV-AS-BASE: the base runs (repo_profile.ts shellRunner, asyncShellRunner) set CI=1, and pytest prints its short summary untruncated only under CI; a head run without it read "FAILED id - Mod..." where base read the whole error, so a failure identical on base looked different (realpr 10 on 11.200.0)
   e["NX_DAEMON"] = "false"; // an Nx daemon outlives the check and keeps rewriting files (pnpm-lock.yaml) after the commit stage
@@ -751,9 +754,11 @@ export function summaryPassFailCount(out: string): number {
   return (["pass", "fail"] as const).reduce((t, k) => t + +([...out.matchAll(new RegExp(`^(?:#|\\u2139) ${k} (\\d+)$`, "gm"))].pop()?.[1] ?? 0), 0);
 }
 /** Skipped or deselected tests from the runner's FINAL summary lines only: pytest "N skipped|deselected", jest/vitest "Tests: N skipped",
- *  node "# skipped N". Test names and captured output above the summary never count (A-115). */
+ *  node "# skipped N", unittest "OK (skipped=N, expected failures=N)" as the last line, mocha "N pending" after its "N passing (Xs)" line. Test names and
+ *  captured output above the summary never count (A-115). */
 export function skipped(raw: string): number {
-  return stripAnsi(raw).split("\n").filter((l) => /^(?:=+ )?\d+ \w+.* in [\d.]+s|^\s*Tests?:?\s+\d|^(?:#|ℹ) skipped \d/.test(l.trim()))
+  const ls = stripAnsi(raw).split("\n").filter((l) => l.trim()), unit = /^(?:OK|FAILED) \((.*)\)$/.exec(ls.at(-1) ?? "")?.[1] ?? "", at = ls.findLastIndex((l) => /^\s*\d+ passing \([\d.]+\w+\)$/.test(l));
+  return [...unit.matchAll(/\b(?:skipped|expected failures)=(\d+)/g)].reduce((t, m) => t + +m[1]!, 0) + (at < 0 ? 0 : +(/^\s*(\d+) pending$/.exec(ls[at + 1] ?? "")?.[1] ?? 0)) + ls.filter((l) => /^(?:=+ )?\d+ \w+.* in [\d.]+s|^\s*Tests?:?\s+\d|^(?:#|ℹ) skipped \d/.test(l.trim()))
     .reduce((t, l) => t + [...l.matchAll(/(\d+) (?:skipped|deselected|xfailed)|skipped (\d+)/g)].reduce((u, m) => u + +(m[1] ?? m[2]!), 0), 0);
 }
 
@@ -2713,4 +2718,33 @@ export function firstFileLineAnchor(desc: string): string | null {
     if (/\.[A-Za-z][A-Za-z0-9]*$/.test(tok) || tok.includes("/") || EXTENSIONLESS.test(tok)) return `${tok}:${m[2]}`;
   }
   return null;
+}
+
+// ---------- one result per check, per tree ----------
+/** What a check result belongs to. tree: util/safe_git.ts resultTree. cwd: relative to the repository, "." for its root. command: the line with its leading
+ *  VAR=value words taken out. vars: the NAMES of the variables set for it, sorted, never a value.
+ *  A test file's record carries its path as `name`: the proof runs it with another command than verify would, on the same tree (proof_rerun.ts testFileResult). */
+export interface CheckKey { tree: string; cwd: string; command: string; vars: string[] }
+export interface CheckRecord extends CheckKey { v: 1; name: string; by: "proof" | "verify" | "seal"; result: "pass" | "fail" | "not_run"; n: number | null; seconds: number | null /* measured for this check alone, else null */; reason?: string; at: string }
+const INLINE_VAR = /^([A-Za-z_]\w*)=(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])*\s+/;
+/** The key of a command line on a tree: `env A=1 B=2 npm test` and `npm test` with vars A and B are one key. */
+export function checkKey(tree: string, command: string, cwd = ".", vars: readonly string[] = []): CheckKey {
+  const names = new Set(vars); let c = command.trim().replace(/^env\s+(?=[A-Za-z_]\w*=)/, "");
+  for (let m = INLINE_VAR.exec(c); m; m = INLINE_VAR.exec(c)) { names.add(m[1]!); c = c.slice(m[0].length); }
+  return { tree, cwd: normalize(cwd || ".").replace(/\/+$/, "") || ".", command: redactSecrets(c), vars: [...names].sort() };
+}
+export const CHECK_RECORDS_FILE = "check-records.jsonl";
+/** One line in the run folder; throws when it cannot be written, so a caller never believes a result was kept that was not. */
+export const saveCheck = (runDir: string, r: CheckRecord): void => appendFileSync(join(runDir, CHECK_RECORDS_FILE), `${JSON.stringify(r)}\n`, { mode: 0o600 });
+export function readChecks(runDir: string): CheckRecord[] {
+  let text = ""; try { text = readFileSync(join(runDir, CHECK_RECORDS_FILE), "utf8"); } catch { return []; }
+  return text.split("\n").flatMap((l) => { try { const r = JSON.parse(l) as CheckRecord; return r && r.v === 1 && typeof r.tree === "string" && r.tree !== "" && typeof r.command === "string" && typeof r.cwd === "string" && Array.isArray(r.vars) && ["pass", "fail", "not_run"].includes(r.result) ? [r] : []; } catch { return []; } });
+}
+/** THE lookup: did this command run on this tree, and what came out. null: no record for that tree. With k.vars, only a run under exactly those names
+ *  answers. Without it every set of names counts, each by its latest record: one that ran beats one that did not, then a fail beats a pass. */
+export function findCheck(runDir: string, k: Omit<CheckKey, "vars"> & { vars?: readonly string[] }): CheckRecord | null {
+  const want = checkKey(k.tree, k.command, k.cwd, k.vars ?? []), latest = new Map<string, CheckRecord>();
+  for (const r of readChecks(runDir)) if (k.tree !== "" && r.tree === k.tree && r.command === want.command && r.cwd === want.cwd && (!k.vars || r.vars.join() === want.vars.join())) latest.set(r.vars.join(), r);
+  const rank = { fail: 2, pass: 1, not_run: 0 };
+  return [...latest.values()].sort((a, b) => rank[b.result] - rank[a.result])[0] ?? null;
 }

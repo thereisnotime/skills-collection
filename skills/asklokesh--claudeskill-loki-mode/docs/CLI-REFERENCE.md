@@ -1,13 +1,13 @@
 # CLI reference
 
-Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v11.251.0. Do not edit by hand.
+Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v12.0.0. Do not edit by hand.
 Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the full inventory.
 
 | Command | Description |
 | --- | --- |
 | `loki start` | Run the autonomous build (a `jira:KEY` or `linear:KEY` ref also writes the outcome back to that ticket, see docs/trackers.md); an interrupted or cancelled run is offered for resume or a fresh start, and --fresh skips the offer |
 | `loki chat` | Interactive chat with the active provider |
-| `loki status` | Show current run status, and what the next loki start will do with an interrupted run |
+| `loki status` | Show the current run, and what the next loki start will do with an interrupted one |
 | `loki verify` | Deterministic PR verification |
 | `loki receipt` (alias: `proof`) | Inspect and share proof-of-run receipts |
 | `loki receipt key` | Print the public key that signs receipts (same as loki keys export) |

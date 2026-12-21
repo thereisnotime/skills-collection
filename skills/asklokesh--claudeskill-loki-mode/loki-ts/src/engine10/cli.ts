@@ -1,4 +1,4 @@
-// Loki 10 engine subcommand router (ENGINE.md section 11, slice E-12). Reached only through `loki-ts/src/cli.ts` case "engine10", which bin/loki selects. Every target module is loaded lazily, and no sibling module (types.ts included) is imported statically, so this file works before its siblings exist: a missing module prints "engine10: <module> not built yet" and exits 2. Module contract: each target exports `main(args: string[])` returning an exit code (or void for 0); stages/deep.ts exports `deepWorker` instead.
+// Loki 10 engine subcommand router (ENGINE.md section 11, slice E-12). Reached only through `loki-ts/src/cli.ts` case "engine10", which bin/loki selects. Every target module is loaded lazily, and no sibling module (types.ts included) is imported statically, so this file works before its siblings exist: a missing module prints "loki: <module> not built yet" and exits 2. Module contract: each target exports `main(args: string[])` returning an exit code (or void for 0); stages/deep.ts exports `deepWorker` instead.
 export interface Route {
   module: string; // path relative to this directory
   fn: string; // exported function name
@@ -9,10 +9,9 @@ export const TABLE: Record<string, { module: string; fn: string }> = { // export
   verify: { module: "verify_cmd.ts", fn: "main" },
   keys: { module: "keys_cmd.ts", fn: "main" },
   "export-sarif": { module: "../commands/export_sarif.ts", fn: "main" },
-  dashboard: { module: "../runner/engine10_dashboard.ts", fn: "main" },
   modernize: { module: "modernize/cli.ts", fn: "main" },
   plan: { module: "plan_cmd.ts", fn: "main" },
-  resume: { module: "../util/run_outputs.ts", fn: "resumeMain" },
+  resume: { module: "supervisor.ts", fn: "resumeMain" },
   // Hidden subcommands spawned by the supervisor.
   worker: { module: "worker.ts", fn: "main" },
   session: { module: "session.ts", fn: "main" },
@@ -26,7 +25,6 @@ export const USAGE = `Usage:
   loki verify [--pubkey <file>] [run-id|receipt.json]  check receipt hashes and signature
   loki keys export                print the receipt-signing public key (JWK + kid)
   loki export --sarif [run-id]    write .loki/runs/<id>/findings.sarif (SARIF 2.1.0)
-  loki dashboard                  serve the local dashboard
   loki modernize <repo> --to <target>  convert a codebase (loki modernize --help)
   loki plan <task> --spec         write the acceptance criteria to .loki/specs/<slug>.md for you to edit
   loki start --spec <file>        run against an edited spec as the authoritative intent (receipt records its sha256)
@@ -64,7 +62,6 @@ export async function runEngine10(args: string[], load: Loader = defaultLoader):
     (help ? process.stdout : process.stderr).write(USAGE);
     return help ? 0 : 2;
   }
-  if (r.module === "supervisor.ts") await (await import("../features/warm_client.ts")).tryWarmSafe(process.cwd());
   if (r.module === "supervisor.ts" && process.stderr.isTTY && !asksHelp(r.args)) {
     const { registryLoader } = await import("./registry.ts");
     const fc = (await registryLoader("./forecast.ts").catch(() => null)) as { printForecast: (d: string, r: unknown, w: (s: string) => void) => Promise<void> } | null;
@@ -77,12 +74,12 @@ export async function runEngine10(args: string[], load: Loader = defaultLoader):
     mod = await load(spec);
   } catch (err) {
     if (!isMissing(err, spec)) throw err;
-    process.stderr.write(`engine10: ${r.module} not built yet\n`);
+    process.stderr.write(`loki: ${r.module} not built yet\n`);
     return 2;
   }
   const fn = mod[r.fn];
   if (typeof fn !== "function") {
-    process.stderr.write(`engine10: ${r.module} does not export ${r.fn}\n`);
+    process.stderr.write(`loki: ${r.module} does not export ${r.fn}\n`);
     return 2;
   }
   const startedMs = Date.now();

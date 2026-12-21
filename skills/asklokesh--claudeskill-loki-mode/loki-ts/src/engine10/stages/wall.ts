@@ -1,19 +1,20 @@
 // E-15: Wall author (ENGINE.md 4). One provider session, cwd a fresh temp dir holding only task.md and repomap.txt (never sees the code), writes loki_wall_* tests, copied into the repo (never on abort/kill/timeout, E-54) and
 // sealed under <runDir>/wall/ (sha256 each); wall.sealed before Implement; clean base-tree pass short-circuits to already_satisfied. E-64: skipped outright on the small-task lean path (plan.ts logs the same decision).
+import type { ServedRun } from "../../util/mutation_proof.ts";
 import { specificPin } from "../../util/claude_model.ts";
 import { wallOnLeanOn } from "../../util/wall_knobs.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { goPackagePath } from "../../runner/repo_profile.ts";
 import { wallRequiredCases } from "../../features/self_review.ts";
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { defaultBudgetsOn, type RunContext, type RunnerName, type Stage, type StageResult, type TestMap, type TestRef, taskBlock } from "../types.ts";
 import { clauseDroppedNote, extractClauses, untaggedClauses, type ClauseSet } from "../../util/spec_file.ts";
 import { unitSpec } from "../../features/speed/unit_mode.ts";
 import type { ReadOnlyFile } from "./implement.ts";
 import { withStagePrefix } from "../../features/lean_prefix.ts";
 import { RUNNER_HINT, wallManifestFor } from "../../e10ext/wall_hints.ts";
-import { hasRelevantTests, isTinyGreenfield, WALL_TINY_BOUND, loadRepoMap, namedFiles, planMode, repoMapText, sizeFor, sizeTask, smallTaskPath, wallEnabled, wallMode, wallFirstModel, wallLimitS, wallOutputCap, wallModel, capToRunTier } from "../sizing.ts";
+import { hasRelevantTests, isTinyGreenfield, WALL_TINY_BOUND, loadRepoMap, namedFiles, planMode, repoMapText, sizeFor, sizeTask, smallTaskPath, wallEnabled, wallFirstModel, wallLimitS, wallOutputCap, wallModel, capToRunTier } from "../sizing.ts";
 import { sha256, wallGreenOnBaseOf } from "./seal.ts"; import { publishSealed, removeHoldout, sealStageDir, stashHoldout, wallHoldoutRatio } from "../../util/holdout.ts";
 import { clauseEvidenceBlock, evidenceOf, ingestWallCases, wallCasesBrief, wallCasesRunner, withUnreproducedEvidence, type WallEvidence } from "../../util/wall_cases.ts"; import { commandFor } from "./verify.ts"; import { guessRunner, harnessRunners, missingStackTool, projectInterpreter, type EngineTestMap } from "../testmap.ts";
 import type { ProjectApi } from "../../project_model/api.ts"; import { loadProjectApi } from "../../project_model/resolve.ts";
@@ -44,11 +45,17 @@ export class RealBaseTestRunner implements BaseTestRunner {
   constructor(private readonly api?: ProjectApi | null, private readonly timeoutMs: number = baseRunTimeoutMs(), private readonly extraEnv: Record<string, string> = {}, private readonly trustSystem = false, private readonly reported: ReportedErrors = { observed: [], wanted: [] }) {} // trustSystem: the repo declares no Python environment, so the system interpreter IS its interpreter and its base result counts (seal.ts failThenPass; the Wall path never sets it). FC-01: undefined = load the repo's cached Project Model per run
   /** The same runner with `env` added to its extra env (mutation_proof.ts editableBaseEnv). */
   withEnv(env: Record<string, string>): RealBaseTestRunner { return new RealBaseTestRunner(this.api, this.timeoutMs, { ...this.extraEnv, ...env }, this.trustSystem, this.reported); }
+  private given: { status: number | null; output: string } | null = null;
+  /** run() of one file whose command somebody else ran, with the services the test needs: read exactly as run() reads its own. */
+  async runServed(repoDir: string, f: TestRef, by: ServedRun, ms: number): Promise<ReturnType<RealBaseTestRunner["run"]>> {
+    const { cmd, args, cwd } = commandFor(f, repoDir, this.api === undefined ? loadProjectApi(repoDir) : this.api);
+    this.given = await by({ cmd, args: f.runner === "pytest" ? [...args, "-rfE"] : args, cwd, env: this.extraEnv, ms }); try { return this.run(repoDir, [f]); } finally { this.given = null; }
+  }
   run(repoDir: string, files: TestRef[]): { pass: number; fail: number; not_run: number; assertFail: number } {
     this.lastNotRunFiles = []; this.lastFailLines = {}; this.lastAssertFrames = {}; this.lastDnrCases = {};
     let pass = 0, fail = 0, not_run = 0, assertFail = 0; const not_run_files: NotRunRow[] = []; const api = this.api === undefined ? loadProjectApi(repoDir) : this.api; for (const f of files) {
       const { cmd, args, interpreter, cwd } = commandFor(f, repoDir, api);
-      const r = spawnGroupSync(cmd, f.runner === "pytest" ? [...args, "-rfE"] : args, { cwd, timeoutMs: Math.max(1000, this.timeoutMs), env: { ...plainTestEnv(), ...this.extraEnv } }); // FC-69: plain env in, ANSI stripped out; group-kill launcher reaps a grandchild runner
+      const r = this.given ?? spawnGroupSync(cmd, f.runner === "pytest" ? [...args, "-rfE"] : args, { cwd, timeoutMs: Math.max(1000, this.timeoutMs), env: { ...plainTestEnv(), ...this.extraEnv } }); // FC-69: plain env in, ANSI stripped out; group-kill launcher reaps a grandchild runner
       const status = r.status, out = stripAnsi(r.output), base = classify(f, status, out, repoDir, this.trustSystem ? undefined : interpreter);
       const result = base === "not_run" && status === 0 && f.runner === "go" && interpreter !== "system" && corroborateGoPassSync(classifyCheck({ kind: "test", ok: true, out, ...goRunner(cmd, args) }), out, cmd, args.filter((a, k) => a !== "-run" && args[k - 1] !== "-run"), { cwd, env: plainTestEnv() }).result === "pass" ? "pass" : base; // same Go exit 0 corroboration as runEach, synchronous
       if (result === "pass") pass++; else if (result === "fail") { fail++; this.lastFailLines[f.path] = proofExcerpt(out, [repoDir, (() => { try { return realpathSync(repoDir); } catch { return repoDir; } })()]); if (assertionFailure(f.runner, out, this.reported, reportedNeedsSource(this.reported) || (f.runner === "go" && proofGoPanicOn()) ? (() => { /* REPORTED-KIND: an observed type alone needs the test source too (pyjwt read src "" and never counted) */ try { return readFileSync(join(repoDir, f.path), "utf8"); } catch { return ""; } })() : "")) { assertFail++; this.lastAssertFrames[f.path] = baseAssertFrames(f.runner, out, f.path); if (f.runner === "pytest" && proofDidNotRaiseOn() && pytestDidNotRaiseOnly(out)) this.lastDnrCases[f.path] = pytestFailedCaseTexts((() => { try { return readFileSync(join(repoDir, f.path), "utf8"); } catch { return ""; } })(), out); } } else { not_run++; not_run_files.push({ file: f.path, reason: notRunReason(status, interpreter), ...(interpreter === "system" ? { interpreter } : {}) }); }
@@ -197,7 +204,7 @@ export async function wallAuthor(ctx: RunContext, signal: AbortSignal, retry?: {
   const goPkgPath = goPackagePath(readText, ctx.repoDir, targetDir), planned = runners.includes("go") ? plannedGoDir(ctx.repoDir, srcTexts) : null, goTested = planned?.pkg && planned.dir !== targetDir ? goPackagePath(readText, ctx.repoDir, planned.dir) : undefined; // the Wall directory's import path, and the package under test when the Wall sits elsewhere (a black-box tests/ package)
   const oor = (): { name: string; why: string }[] => readdirSync(cwd).filter((f) => f.startsWith(WALL_PREFIX)).flatMap((name) => { const text = readFileSync(join(cwd, name), "utf8"), why = outOfRepoTarget(text) ?? dotenvFileRead(text) ?? vacuousCheck(name, text, goPkgPath, goTested) ?? phantomReason(phantomRepoPaths(text, name, targetDir, ctx.repoDir, planText, task), repoFiles, relative(ctx.repoDir, targetDir), pkg?.root ?? "", task); return why ? [{ name, why }] : []; });
   const bad1 = oor(); if (bad1.length > 0 && !wallCasesRunner(runners) && !signal.aborted && !ctx.overCap?.()) await ctx.sessions.run({ stage: "wall", brief: withStagePrefix(outOfRepoReask("Rewrite these Wall files in place, keeping the same names and acceptance coverage.", bad1)), tier: "development", model, ...specificPin("test", "LOKI_E10_WALL_TIER"), iterationId: `${iterationId}-oor`, limitS: wallLimitS(sz.size), maxOutputTokens: wallOutputCap(), signal, cwd }); // FC-WALL-OUT-OF-REPO-TARGET: re-ask once in the same directory with the precise reason
-  const oorBad = new Map(oor().map((b) => [b.name, b.why])), all = readdirSync(cwd).filter((f) => f.startsWith(WALL_PREFIX)), held = wallMode() === "observe" ? null : stashHoldout({ runId: ctx.runId, repoDir: ctx.repoDir, srcDir: cwd, targetDir, names: all.filter((n) => !oorBad.has(n) && !reject(n, readFileSync(join(cwd, n), "utf8"))), runnerOf: (n) => guessRunner(n, runners) }), generated = all.filter((n) => !held?.names.has(n)); // P12-05: the held-out subset never reaches the repo, runDir or the implementer
+  const oorBad = new Map(oor().map((b) => [b.name, b.why])), all = readdirSync(cwd).filter((f) => f.startsWith(WALL_PREFIX)), held = stashHoldout({ runId: ctx.runId, repoDir: ctx.repoDir, srcDir: cwd, targetDir, names: all.filter((n) => !oorBad.has(n) && !reject(n, readFileSync(join(cwd, n), "utf8"))), runnerOf: (n) => guessRunner(n, runners) }), generated = all.filter((n) => !held?.names.has(n)); // P12-05: the held-out subset never reaches the repo, runDir or the implementer
   const sealedDir = sealStageDir(ctx.runId, ctx.repoDir); rmSync(sealedDir, { recursive: true, force: true }); // staged outside the repo tree; publishSealed moves it to <runDir>/wall at install
   if (generated.length > 0) mkdirSync(sealedDir, { recursive: true });
 
@@ -293,19 +300,6 @@ export function reauthorNote(d: Record<string, unknown>): string {
   const b = (d.base_run ?? {}) as Record<string, unknown>, rows = [...((d.discarded as { file: string; reason: string }[] | undefined) ?? []), ...((d.not_run_files as { file: string; reason: string }[] | undefined) ?? [])];
   return ["Your previous Wall attempt left no test that ran on the base tree, so it proved nothing and was dropped.", `Base run: pass ${Number(b.pass ?? 0)}, fail ${Number(b.fail ?? 0)}, not run ${Number(b.not_run ?? 0)}.`, ...rows.slice(0, 5).map((r) => `- ${String(r.file)}: ${String(r.reason).slice(0, 300)}`), "Write the Wall again so every test runs. An assertion about behaviour the repository already has must pass on the base tree; only assertions about the new behaviour may fail there."].join("\n");
 }
-/** VERIFY-PLAN V3: in observe mode the finished Wall record moves under observe_* keys, so every reader of outputs.wall (files, base_run,
- *  readOnlyFiles, holdout_dir, clauses, discarded, arbitrated) sees no Wall, and its installed files leave the checkout; the sealed copies stay
- *  under <runDir>/wall for verify's observe run. ctx.wallSealed (set by installCore) is cleared, so steer staleness (steer.ts staleAtSeal)
- *  reads an observed Wall as no Wall. Any other mode passes through unchanged. */
-export function observeWall(ctx: { wallSealed?: boolean }, r: StageResult, env = process.env): StageResult {
-  if (wallMode(env) !== "observe") return r;
-  ctx.wallSealed = false;
-  const d = (r.data ?? {}) as Record<string, unknown>, files = r.status === "completed" && Array.isArray(d.files) ? (d.files as { path: string; sha256: string; runner?: string }[]) : [];
-  for (const f of files) rmSync(f.path, { force: true });
-  const { files: _f, readOnlyFiles: _r, not_proven: _n, ...rest } = d;
-  // a skipped or failed Wall in observe mode is recorded and never fails or holds the run: no not_proven reaches seal
-  return { status: "completed", data: { observe: true, observe_status: r.status, ...(r.reason ? { observe_reason: r.reason } : {}), observe_files: files, observe_base_run: r.status === "completed" ? d.base_run ?? null : null, observe_data: rest, iteration_ids: d.iteration_ids ?? [] } };
-}
 export const WALL_REAUTHOR_EXHAUSTED = "Wall re-authored once and still no Wall test ran on the base tree";
 
 export async function runWall(ctx: RunContext, signal: AbortSignal, opts: WallOptions = {}): Promise<StageResult> {
@@ -334,7 +328,7 @@ export const wallStage: Stage = {
   name: "wall",
   targetS: 45,
   get limitS() { return wallStageLimitS(); }, // B2: room for both rungs (each a session at the wallLimitS cap plus a base run), so the sonnet retry is never cut off by the stage ceiling; read per run so a user's Wall limit sizes it
-  run: async (ctx, signal) => observeWall(ctx, await runWall(ctx, signal)),
+  run: (ctx, signal) => runWall(ctx, signal),
 };
 /** WC-01b: the split halves, read by the machine unless LOKI_E10_WALL_CONCURRENT=0. */
 export const stage = Object.assign(wallStage, { split: { author: wallAuthor, install: installWall } });

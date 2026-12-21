@@ -1,20 +1,19 @@
 // One place that loads the runs and the repositories and refreshes them when the server's event stream says a run changed. No timers.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { choicesOf as choicesOfRuns } from "../components/FilterBar";
-import { getPrState, getRepoIssues, getRunDetail, getStartRequest, getWork, getWorkspace, HttpError, listAllRuns, notServed, probeWhoami, watchRuns, type RunRow, type StartAck, type WhoAmI, type Workspace, type WorkQuery, type WorkResponse } from "../api";
-import { isRunning, runKey, repoName, startView, tenancyFrom, type PrView } from "./model";
+import { choicesOf, type FilterChoices } from "../components/FilterBar";
+import { getPrState, getRepoIssues, getStartRequest, getWork, getWorkspace, HttpError, listAllRuns, notServed, probeWhoami, watchRuns, type RunRow, type StartAck, type WhoAmI, type Workspace, type WorkItem, type WorkQuery, type WorkResponse } from "../api";
+import { repoName, startView, tenancyFrom, type GoalRow, type PrView } from "./model";
 import { hubGet, isRedCheck, type CheckLike } from "./pages";
 
-export interface Data { runs: RunRow[]; repos: string[]; /** source id to folder name, for runs that name no repository */ folders: Readonly<Record<string, string>>; blocked: ReadonlySet<string>; error: string | null; loading: boolean; tick: number; reload: () => void; /** #743: the service stopped answering (two failed stream connections in a row) */ down: boolean }
+export interface Data { runs: RunRow[]; repos: string[]; /** source id to folder name, for runs that name no repository */ folders: Readonly<Record<string, string>>; error: string | null; /** this tab holds no sign-in the Hub takes: nothing can be read until the person signs in */ signedOut: boolean; loading: boolean; tick: number; reload: () => void; /** #743: the service stopped answering (two failed stream connections in a row) */ down: boolean }
 
 export function useData(): Data {
   const [runs, setRuns] = useState<RunRow[]>([]);
   const [ws, setWs] = useState<{ repos: string[]; folders: Record<string, string> }>({ repos: [], folders: {} });
-  const [blocked, setBlocked] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
-  const [down, setDown] = useState(false);
+  const [down, setDown] = useState(false), [signedOut, setSignedOut] = useState(false);
   const busy = useRef(false), again = useRef(false);
   const reload = useCallback((): void => {
     if (busy.current) { again.current = true; return; }
@@ -22,20 +21,17 @@ export function useData(): Data {
     void (async () => {
       try {
         const [r, w] = await Promise.all([listAllRuns(), getWorkspace().catch((): Workspace => ({ repos: [] }))]);
-        // A running run holds a question for the person only in its detail; look at the few that are running.
-        const live = r.runs.filter(isRunning).slice(0, 20);
-        const asks = await Promise.all(live.map((x) => getRunDetail(x.source_id, x.run_id).then((d) => (d.blocked_question ? runKey(x) : null)).catch(() => null)));
         const folders = w.folders ?? {}, named = r.runs.map((x) => inFolder(x, x.source_id, folders));
-        setRuns(named); setWs({ repos: repoList(named, w.recorded), folders }); setBlocked(new Set(asks.filter((k): k is string => k !== null))); setError(null); setTick((t) => t + 1);
-      } catch (e) { setError((e as Error).message); }
+        setRuns(named); setWs({ repos: repoList(named, w.recorded), folders }); setError(null); setSignedOut(false); setTick((t) => t + 1);
+      } catch (e) { setSignedOut(e instanceof HttpError && e.status === 401); setError((e as Error).message); }
       finally { busy.current = false; setLoading(false); if (again.current) { again.current = false; reload(); } }
     })();
   }, []);
   useEffect(() => { reload(); return watchRuns(reload, 3000, { onDown: () => setDown(true), onUp: () => setDown(false) }); }, [reload]);
-  return { runs, repos: ws.repos, folders: ws.folders, blocked, error, loading, tick, reload, down };
+  return { runs, repos: ws.repos, folders: ws.folders, error, signedOut, loading, tick, reload, down };
 }
 
-/** Pull request states for the runs, from GET /v1/pr-state. The first answer is the server's cache; while it is asking GitHub it is asked again every 3 s, at most 10 times.
+/** Pull request states for the runs, from GET /v1/pr-state, for the weekly table of Spend (the lists and the work page read the state the server sends with the work). The first answer is the server's cache; while it is asking GitHub it is asked again every 3 s, at most 10 times.
  *  A failed call reads as unknown (empty states, not checking), never as "not merged". Null until the first answer. */
 export function usePrState(tick: number): PrView | null {
   const [pr, setPr] = useState<PrView | null>(null);
@@ -51,31 +47,47 @@ export function usePrState(tick: number): PrView | null {
   return pr;
 }
 
-/** One list of work from GET /v1/work. refresh is any value that changes when the runs change (the event stream's tick, or a signature of the rows).
- *  The last answer stays on screen while a new one loads, and an answer that arrives after a newer request started is dropped. served is false once the
- *  server answered that it has no such route (an older Control Plane): the caller then shows the per-run list it already has. Another failure is error. */
-export interface WorkState { data: WorkResponse | null; error: string | null; loading: boolean; served: boolean; retry: () => void }
-export function useWork(q: WorkQuery, refresh: unknown, enabled = true): WorkState {
+/** The first `want` pieces of work of a list, page by page through next_cursor, as one answer: a refresh reads them all again, so what is on screen is one reading of the
+ *  store. A piece that a new run moved to another page in between is kept once. */
+export const WORK_PAGE = 100;
+export async function readWork(q: WorkQuery, want = WORK_PAGE, get: typeof getWork = getWork): Promise<WorkResponse> {
+  const first = await get({ ...q, limit: Math.min(want, 200) }), work = new Map<string, WorkItem>(first.work.map((i) => [i.id, i]));
+  let cursor = first.next_cursor;
+  while (cursor && work.size < want) {
+    const p = await get({ ...q, limit: Math.min(want - work.size, 200), cursor });
+    for (const i of p.work) if (!work.has(i.id)) work.set(i.id, i);
+    cursor = p.next_cursor;
+  }
+  return { ...first, work: [...work.values()], next_cursor: cursor };
+}
+/** A reading of work that stays true: again when refresh changes (the event stream's tick, the goals' last read), and every 3 s while the Hub reads pull requests from
+ *  GitHub, at most 10 times. The last answer stays on screen while a new one loads, and an answer that arrives after a newer request started is dropped. */
+export interface WorkState { data: WorkResponse | null; error: string | null; loading: boolean; retry: () => void }
+export function useWork(q: WorkQuery, refresh: unknown, want = WORK_PAGE): WorkState {
   const [data, setData] = useState<WorkResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [served, setServed] = useState(true);
   const [again, setAgain] = useState(0);
-  const seq = useRef(0);
-  // A new list (bucket, repository, hidden rows) clears the rows on screen; a new search text keeps them until its answer comes.
-  const list = `${q.bucket ?? ""}|${q.repo ?? ""}|${q.include_hidden ? 1 : 0}|${q.runner ?? ""}|${q.actor ?? ""}|${q.model ?? ""}|${q.since ?? ""}`, key = `${list}|${q.q ?? ""}`; // RELEASE C: a new filter is a new list
+  const seq = useRef(0), asked = useRef(0);
+  // A new list (bucket, repository, filter) clears the rows on screen; a new search text keeps them until its answer comes.
+  const { q: words, ...rest } = q, list = JSON.stringify(rest), key = `${list}|${words ?? ""}|${want}`;
   const lastList = useRef(list);
+  useEffect(() => { asked.current = 0; }, [key, refresh]);
   useEffect(() => {
-    if (!enabled || !served) return;
     const my = ++seq.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     if (lastList.current !== list) { lastList.current = list; setData(null); setError(null); }
     setLoading(true);
-    getWork(q).then((w) => { if (my !== seq.current) return; setData(w); setError(null); })
-      .catch((e: unknown) => { if (my !== seq.current) return; if (notServed(e)) setServed(false); else setError((e as Error).message || "Could not load the work list."); })
+    readWork(q, want).then((w) => {
+      if (my !== seq.current) return;
+      setData(w); setError(null);
+      if (w.checking && asked.current++ < 10) timer = setTimeout(() => setAgain((n) => n + 1), 3000);
+    }).catch((e: unknown) => { if (my !== seq.current) return; setError((e as Error).message || "Could not load the work list."); })
       .finally(() => { if (my === seq.current) setLoading(false); });
-  }, [key, refresh, again, enabled, served]);
+    return () => { if (timer) clearTimeout(timer); };
+  }, [key, refresh, again]); // eslint-disable-line react-hooks/exhaustive-deps -- key holds q
   const retry = useCallback((): void => setAgain((n) => n + 1), []);
-  return { data, error, loading, served, retry };
+  return { data, error, loading, retry };
 }
 
 /** The same run or piece of work, with the folder its source is (GET /v1/workspace folders) when it names no repository of its own. */
@@ -177,15 +189,6 @@ export function choiceFor(choices: readonly RepoChoice[], want: string | null): 
   return choices.find((c) => c.value === want || c.label === want) ?? null;
 }
 
-/** A set of run keys kept in localStorage (the runs the person dismissed from Needs you). Storage can be missing or blocked: then it lives for the page only. */
-export function useSeen(): [ReadonlySet<string>, (k: string) => void] {
-  const KEY = "loki-control-seen";
-  const [seen, setSeen] = useState<ReadonlySet<string>>(() => { try { return new Set<string>(JSON.parse(localStorage.getItem(KEY) ?? "[]") as string[]); } catch { return new Set(); } });
-  const add = useCallback((k: string): void => {
-    setSeen((p) => { const n = new Set(p); n.add(k); try { localStorage.setItem(KEY, JSON.stringify([...n].slice(-500))); } catch { /* storage blocked */ } return n; });
-  }, []);
-  return [seen, add];
-}
 
 export type Theme = "light" | "dark" | null;
 export function useTheme(): [Theme, () => void] {
@@ -242,9 +245,39 @@ export function useStartWatch(): StartWatch {
   return { view, busy: view?.phase === "starting", run, clear: useCallback(() => { gen.current++; setView(null); }, []) };
 }
 
-/** HUB FILTERS R2: the filter choices every list view offers, from the newest runs (two pages of GET /v1/runs); empty until they load, never an error. */
-export function useFilterChoices(): import("../components/FilterBar").FilterChoices {
-  const [c, setC] = useState<import("../components/FilterBar").FilterChoices>({ repos: [], runners: [], actors: [], models: [] });
-  useEffect(() => { let live = true; listAllRuns({}, 2).then((r) => { if (live) setC(choicesOfRuns(r.runs)); }).catch(() => {}); return () => { live = false; }; }, []);
-  return c;
+/** The filter choices of a page that lists no work itself, from the facets GET /v1/work sends; empty until they load, never an error. */
+export function useFilterChoices(): FilterChoices { return choicesOf(useWork({ limit: 1 }, 0, 1).data?.facets); }
+
+/** The one reader of goals (GET /v1/programs, read through the CLI's own status in each checkout this machine knows). Everything that shows a goal reads here:
+ *  the sidebar count, the Needs you rows, the Goals page. One answer is kept for the page's life; it is read again at most once a minute while a page is open
+ *  (a run's event stream asking sooner changes nothing), one read at a time, and never waited on: a slow or failed read leaves the last answer where it is
+ *  and the rest of the Hub draws as before. A server with no such route (older) and one that is not this machine (403) are told apart from a failure. */
+export const GOALS_EVERY_MS = 60_000;
+export interface GoalsRead { read_at: string; programs: GoalRow[]; skipped: { repo: string; why: string }[] }
+export interface GoalsState {
+  data: GoalsRead | null; error: string | null; loading: boolean;
+  /** false: this server has no goals route (an older Control Plane); nothing about goals is shown */ served: boolean;
+  /** false: the server said this is not the machine it runs on (403), so the folders cannot be read from here */ here: boolean;
+}
+const goalsInit: GoalsState = { data: null, error: null, loading: true, served: true, here: true };
+let goalsNow: GoalsState = goalsInit, goalsAt = 0, goalsBusy = false;
+const goalsSubs = new Set<(s: GoalsState) => void>();
+const goalsPut = (s: GoalsState): void => { goalsNow = s; for (const f of goalsSubs) f(s); };
+/** Read goals unless one was read (or is being read) in the last GOALS_EVERY_MS; force skips the wait. Never throws and never blocks a caller on the answer. */
+export function readGoals(force = false, get: <T>(path: string) => Promise<T> = hubGet, now: () => number = Date.now): void {
+  if (goalsBusy || (!force && goalsAt && now() - goalsAt < GOALS_EVERY_MS) || !goalsNow.served || !goalsNow.here) return;
+  goalsBusy = true; goalsAt = now();
+  get<GoalsRead>("/v1/programs").then((d) => goalsPut({ ...goalsNow, data: { read_at: d.read_at, programs: Array.isArray(d.programs) ? d.programs : [], skipped: Array.isArray(d.skipped) ? d.skipped : [] }, error: null, loading: false }),
+    (e: unknown) => goalsPut(notServed(e) ? { ...goalsNow, served: false, loading: false } : e instanceof HttpError && e.status === 403 ? { ...goalsNow, here: false, loading: false } : { ...goalsNow, error: (e as Error).message || "Could not read the goals.", loading: false }))
+    .finally(() => { goalsBusy = false; });
+}
+/** What was last read, without subscribing (a test reads it; pages use useGoals). */
+export const goalsSnapshot = (): GoalsState => goalsNow;
+/** Forget what was read (a test starts from nothing). */
+export function resetGoals(): void { goalsNow = goalsInit; goalsAt = 0; goalsBusy = false; goalsSubs.clear(); }
+export function useGoals(tick = 0): GoalsState {
+  const [s, setS] = useState<GoalsState>(goalsNow);
+  useEffect(() => { goalsSubs.add(setS); setS(goalsNow); readGoals(); const t = setInterval(() => readGoals(), GOALS_EVERY_MS); return () => { goalsSubs.delete(setS); clearInterval(t); }; }, []);
+  useEffect(() => { readGoals(); }, [tick]); // a run changing may mean a part changed; the wait above keeps this to one read a minute
+  return s;
 }

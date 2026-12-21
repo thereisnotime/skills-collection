@@ -909,7 +909,7 @@ S1B_DONE_ITERS="$(cut -d' ' -f1-3 "$ITERS" | sed -E 's/e10-[0-9TZ]+-[0-9a-f]+/RU
 # The receipt key set gained verified_by with VERIFY-PLAN V7 (2026-11-20): every receipt now says what verified the change; nothing else in the signature moved.
 [ -n "${S1B_KEEP_DIR:-}" ] && { cp "$RUNDIR/implement-brief.txt" "$S1B_KEEP_DIR/brief.txt"; printf '%s\n%s\n' "$REPO" "$(basename "$RUNDIR")" > "$S1B_KEEP_DIR/where.txt"; } # S1B_KEEP_DIR=<dir>: keep the brief and its repo/run for a diff when the pin moves
 S1B_SIG="$(python3 -I "$ROOT/tests/min/fixtures/e2e/s1b/sig.py" "$RUNDIR" "$REPO" 2>&1)"
-[ "$S1B_SIG" = "stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,events_sha256,evidence,head_sha,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall,wall_oracle; implement=already_done_evidence,brief_files,cascade,context_pack,cost_split,coverage_resume,diff_stat,duration_s,exit,impacted_tests,iteration_ids,model,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=f31034e260259201" ] \
+[ "$S1B_SIG" = "stages=intake,{plan,wall},implement,verify,commit,seal; receipt=base_sha,checks,context,cost,cost_preview,diff_sha256,events_sha256,evidence,head_sha,log_seal,loki_version,model,model_source,mutation_outcome,mutation_proof,not_applicable,not_proven,provider,ran_under,receipt_sha256,repo,resumed,run_id,schema,seeded_corpus,task,time,toolchain,tree,verdict,verification,verified_by,wall,wall_oracle; implement=already_done_evidence,brief_files,cascade,context_pack,cost_split,coverage_resume,diff_stat,duration_s,exit,impacted_tests,iteration_ids,model,session_id,session_resume,spec_conflict_reason,summary_tail,tests_reverted; brief=f31034e260259201" ] \
     && ok "S1b no-loss (text goal): stage order, receipt key set and implement key set equal the base commit's (8c7ae842b); the normalized implement brief is that commit's plus the two not-a-conflict sentences 4fc499ebb added to the pinned-test rule" || bad "S1b no-loss (text goal) differs from the pinned signature: $S1B_SIG"
 run_engine "$TASK" E2E_STUB_MODE=already
 [ "$(kits)" = 0 ] && [ "$(fin)" = none ] && ok "S1b already-done: an already-done reply gets no resume and no finish key ($(outcome))" || { bad "S1b already-done: resumes $(kits), finish '$(fin)'"; dump; }
@@ -1271,7 +1271,7 @@ const strict2 = ({ exit: 0, proved: 3, failed: 0, lines: { "1": { proved: 1, fai
 res("ADS-REAL fresh-install line: met when the re-run has an answered request elsewhere, unmet (plant) when it has none; an ordinary line with no real step stays unmet even with a request elsewhere", asv(fl(true), fresh) === "ALREADY_SATISFIED" && asv(fl(false), fresh) === "PARTIAL" && asv(strict2, fresh) === "PARTIAL");
 res("ADS claim: a failed commit or a verify that did not agree is not an already-done claim", !alreadyDoneClaimed({ ...fl24, commit: { failed: true } } as never) && !alreadyDoneClaimed({ ...fl24, verify: { already_satisfied: false } } as never) && alreadyDoneClaimed({ intake: { already_satisfied: true }, implement: { exit: "done" }, verify: { already_satisfied: true }, commit: {} } as never));
 const sealSrc = readFileSync("$ROOT/loki-ts/src/engine10/stages/seal.ts", "utf8");
-res("ADS wiring: seal re-runs the proof on the unchanged tree, counts it as proof, reuses it for the issue lines and names a held run", sealSrc.includes('const alreadyRun = alreadyDoneClaimed(o) && (!diffOk || diff.stdout === "") ? await rerunProof(ctx.repoDir, ctx.runDir, signal) : null, alreadyLines = alreadyRun ? alreadyRealLines(ruleStatus(issueAsks, alreadyRun, null), alreadyRun) : [], alreadyOk = alreadyDoneShown(o, alreadyRun) && alreadyLinesMet(alreadyLines);') && sealSrc.includes("proof = alreadyOk || (!strictProof") && sealSrc.includes("const proofRun = alreadyRun ?? (") && sealSrc.includes("alreadyDoneShown(o, alreadyRun) ? alreadyLinesNote(alreadyLines) : alreadyDoneNotShownNote(alreadyRun)"));
+res("ADS wiring: seal re-runs the proof on the unchanged tree, counts it as proof, reuses it for the issue lines and names a held run", sealSrc.includes('const alreadyRun = alreadyDoneClaimed(o) && (!diffOk || diff.stdout === "") ? await rerunProof(ctx.repoDir, ctx.runDir, signal) : null, alreadyLines = alreadyRun ? alreadyRealLines(ruleStatus(issueAsks, alreadyRun, null), alreadyRun) : [], alreadyOk = alreadyDoneShown(o, alreadyRun) && alreadyLinesMet(alreadyLines);') && sealSrc.includes("proof = alreadyOk || (unshown(o) ? false : !strictProof") && sealSrc.includes("const proofRun = alreadyRun ?? (") && sealSrc.includes("alreadyDoneShown(o, alreadyRun) ? alreadyLinesNote(alreadyLines) : alreadyDoneNotShownNote(alreadyRun)"));
 
 // MEASURED-LABELS (G4): a label comes from Loki's measurement, never from the session's claim. A conflict claim seals SPEC_CONFLICT only when the last verify
 // shows it (a Wall red on base passes, a check the run did not write fails attributed to the change, the claim names it); with no measurement the run is
@@ -1399,9 +1399,9 @@ const { fixEffort, sessionCaps } = await import("$ROOT/loki-ts/src/contrib/effor
 const { environmentShaped } = await import("$ROOT/loki-ts/src/engine10/failures.ts");
 const { capStopOf } = await import("$ROOT/loki-ts/src/engine10/session.ts");
 const E5H = "claude-haiku-5-5", E5S = "claude-sonnet-5-5";
-res("E5 effort: Haiku is medium in every round and for a code-owned repeat, never xhigh", [1, 2, 3].every((r) => fixEffort(r, true, {}, { model: E5H }) === "medium") && fixEffort(2, false, {}, { model: E5H }) === "medium");
-res("E5 effort: Haiku with only environment-shaped groups is low", fixEffort(1, true, {}, { model: E5H, envOnly: true }) === "low");
-res("E5 effort: Sonnet keeps high then xhigh, no model keeps the old policy", fixEffort(1, true, {}, { model: E5S }) === "high" && fixEffort(2, true, {}, { model: E5S }) === "xhigh" && fixEffort(2, true, {}) === "xhigh");
+res("E5 effort: Haiku is medium whatever the repeat, never high or xhigh", fixEffort({ model: E5H }) === "medium" && fixEffort({ model: E5H, envOnly: false }) === "medium");
+res("E5 effort: Haiku with only environment-shaped groups is low", fixEffort({ model: E5H, envOnly: true }) === "low");
+res("E5 effort: every fix round is high on Sonnet and with no model, never xhigh (a later round runs at the first one's effort)", fixEffort({ model: E5S }) === "high" && fixEffort() === "high" && fixEffort({}) === "high");
 res("E5 env-shaped: a runner that never started is environment-shaped; a failing assertion, a mixed set and an empty set are not", environmentShaped([{ signature: "vitest:a", sample: "Error: No test files found" }]) && !environmentShaped([{ signature: "vitest:a", sample: "Error: Cannot find module './helperz' imported from /r/src/a.ts" }]) && !environmentShaped([{ signature: "pytest:t", sample: "ImportError: cannot import name parse_v2\nInterrupted: 1 error during collection" }]) && !environmentShaped([{ signature: "jest:t", sample: "Test suite failed to run\nSyntaxError: Unexpected token" }]) && !environmentShaped([{ signature: "vitest:a", sample: "expected 1 to be 2" }]) && !environmentShaped([{ signature: "vitest:a", sample: "No test files found" }, { signature: "vitest:b", sample: "expected 1 to be 2" }]) && !environmentShaped([]));
 res("E5 caps (with budgets): Haiku fix has turns, tokens and the no-edit turn; Haiku implement has turns and tokens only", sessionCaps("fix", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.noEditByTurn === 8 && sessionCaps("fix", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.turns === 36 && sessionCaps("implement", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.turns === 45 && sessionCaps("implement", E5H, { LOKI_E10_DEFAULT_BUDGETS: "1" })?.noEditByTurn === undefined);
 res("E5 caps: Sonnet, other stages and LOKI_E10_SESSION_CAPS=off get none; an env value replaces a cap", sessionCaps("fix", E5S, {}) === undefined && sessionCaps("verify", E5H, {}) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_CAPS: "off" }) === undefined && sessionCaps("fix", E5H, { LOKI_E10_SESSION_TURNS: "50" })?.turns === 50);
@@ -1454,7 +1454,7 @@ res("E5 caps: Sonnet, other stages and LOKI_E10_SESSION_CAPS=off get none; an en
   const adj = xr.adjudicationOf({ verdicts: [{ n: 1, kind: "decision", confidence: 0.9, evidence: ["a.ts:3"], reason: "r", question: "q?", choices: ["x", "y"] }, { n: 9, kind: "note", confidence: 1, evidence: [], reason: "r" }, { n: 2, kind: "bogus", confidence: 1, reason: "r" }] }, 2);
   res("adjudicator schema: a verdict out of range or of an unknown kind is dropped; a decision keeps its question and choices", adj?.length === 1 && adj[0]!.kind === "decision" && adj[0]!.choices?.length === 2 && xr.adjudicationOf({}, 2) === null);
   const rule = { size: "large" as const, reasons: ["task names 54 distinct files > 8: decompose"] }, judged = { size: "normal" as const, plan_or_skip: "plan" as const, reason: "one page" };
-  res("intake: a judged size larger than the rule's is used; a different one is used when the rule sized by file count or the run is a fix run; a smaller one otherwise leaves the rule", sz.effectiveSize({ size: "small", reasons: ["task 586 chars, names 0 files"] }, { ...judged, size: "large" }, "t").size === "large" && sz.effectiveSize(rule, judged, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "t").size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }, "x\n## " + sz.FIX_RUN_HEAD + "\n- f").size === "small" && sz.effectiveSize(rule, null, "t") === rule);
+  res("intake: a judged size is used whenever there is one, larger or smaller than the rule's, with its own reason; with none the rule stands", sz.effectiveSize({ size: "small", reasons: ["task 586 chars, names 0 files"] }, { ...judged, size: "large" }).size === "large" && sz.effectiveSize(rule, judged).size === "normal" && sz.effectiveSize({ size: "normal", reasons: ["task 900 chars > 600"] }, { ...judged, size: "small" }).size === "small" && sz.effectiveSize(rule, judged).reasons.length === 1 && sz.effectiveSize(rule, judged).reasons[0] === "one page" && sz.effectiveSize(rule, null) === rule);
   const item = { kind: "review open", class: "work" as const, what: "w", file: "f", todo: "Run loki start on this task again to finish it", raw: "r" }, keys = [hl.adviceKey(item)];
   const adv = hl.adviceOf({ items: [{ n: 1, can_another_run_help: false, next: "Fix the null check in a.ts before you merge.", why: "same inputs" }] }, keys), bad = hl.adviceOf({ items: [{ n: 1, can_another_run_help: false, next: "Run loki start on this task again.", why: "w" }] }, keys);
   const dl = hl.applyAdvice({ label: "PARTIAL", reason: "1 left to finish", items: [item], reviewerNotes: 0, disclosures: 0, rest: [] }, adv);
@@ -1986,7 +1986,7 @@ scopes="$(ev '[e["data"].get("verify_scope") for e in E if e["type"]=="stage.com
 suites="$(ev 'sum(1 for e in E if e["type"]=="test.result" and str(e["data"].get("name","")).startswith("full suite") and e["data"].get("result") in ("pass","fail"))')"
 [ "$scopes" = "['complete', 'quick', 'complete']" ] && ok "quick verify: round 1 is re-verified quick, the last round complete" || { bad "quick verify: verify scopes $scopes"; dump; }
 [ "$suites" = "2" ] && ok "quick verify: the full suite ran 2 times in a 2-round run (was 3)" || bad "quick verify: the full suite ran $suites times (want 2)"
-# R2-5 (9186920aa): `loki "<task>"` sets LOKI_MUTATION_STRICT=1 (bin/loki), and with the Wall off a code change whose own fail-then-pass trial said no is not VERIFIED.
+# R2-5 (9186920aa): with the Wall off a code change whose own fail-then-pass trial said no is not VERIFIED.
 # Here the only test the run wrote (extra.test.ts, add) passes on the base and calc.test.ts passes there too, so the 2-round run is PARTIAL on that hold alone.
 qv_held="$(python3 -I -c 'import json,sys; print(";".join(h.get("kind","") for h in (json.load(open(sys.argv[1])).get("held_by") or [])))' "$RUNDIR/receipt.json" 2>/dev/null)"
 [ "$(outcome)" = "PARTIAL" ] && [ "$qv_held" = "no fail-then-pass test" ] && ok "quick verify: the 2-round run is PARTIAL held only by 'no fail-then-pass test' (its new test passes on the base)" || { bad "quick verify: outcome is '$(outcome)', held by '$qv_held' (want PARTIAL, held only by no fail-then-pass test)"; dump; }
@@ -3308,9 +3308,14 @@ chk("O5", leaks(pr.provesNothingReason({ available: true, same: { "1": { on_base
   chk("O8", [out.length <= 2000, piece(out, GH), out.includes(GH.slice(0, 14)), out.includes("line 39 | exit 0 | ok")].join(","), "true,false,false,true"); }
 { const r0 = ic.issueAcceptanceStatus(asks, { met: [1, 2], unmet: [3] }, { "1": "saw " + JWT, "2": "printed " + BEARER }, { "3": "failed with " + GH }), r1 = r0.map((r, i) => (i === 0 ? { ...r, note: "reviewer note: token " + GH.slice(0, 18) } : r)), m = sl.maskRows(r1);
   chk("O9", [leaks(JSON.stringify(m)).length, leaks(pb.acceptanceHead("PARTIAL", { issue_acceptance: m })).length, m.map((r) => r.status).join("/"), r1.map((r) => r.status).join("/"), leaks(JSON.stringify(r1)).length > 0].join(","), "0,0,met/met/unmet,met/met/unmet,true"); }
-{ const cm = ad.renderAlreadyDoneComment(["found " + GH + " in the log", "a plain line"]); chk("O10", leaks(cm).length + "," + cm.includes("- a plain line"), "0,true"); }
 const sealSrc = fs.readFileSync("./src/engine10/stages/seal.ts", "utf8"), supSrc = fs.readFileSync("./src/engine10/supervisor.ts", "utf8");
-chk("W", ["evidence: strs(o.intake?.evidence).map(maskOutbound)", "tail: receiptTail(proofRun.tail)", "{ issue_acceptance: maskRows(issueRows as object[])", "asks: maskRows(issueRows as object[])", "when it ran: ${maskOutbound(d)} (", "reason: maskOutbound(s.reason)", "own_proof: ((m) =>", "(maskOwnProof(ownP))"].map((x) => Number(sealSrc.includes(x))).join("") + Number(supSrc.includes("Reason\"}: ${maskOutbound(reason)}")), "111111111");
+chk("W", ["evidence: strs(o.intake?.evidence).map(maskOutbound)", "tail: receiptTail(proofRun.tail)", "{ issue_acceptance: maskRows(issueRows as object[])", "asks: maskRows(issueRows as object[])", "when it ran: ${maskOutbound(d)} (", "reason: maskOutbound(s.reason)", "own_proof: ((m) =>", "(maskOwnProof(ownP))"].map((x) => Number(sealSrc.includes(x))).join(""), "11111111");
+{ const hl = await import("./src/engine10/hold_labels.ts"), ro = await import("./src/util/run_outputs.ts"), sev = await import("./src/util/slack_events.ts"), oo = await import("./src/engine10/output.ts");
+  const e = (type: string, data: Record<string, unknown>) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "r", type, stage: null, data });
+  const rr = hl.runResultOf({ runId: "e10-x", events: [e("run.started", {}), e("run.completed", { verdict: "PARTIAL", not_proven: ["PR not opened: engine10-push.sh push-pr failed (exit 1): remote: " + GH, "check failed: curl -H " + BEARER + " returned 401"] })], receipt: null });
+  const body = pb.resultBody({ runId: "e10-x", verdict: "PARTIAL", result: rr, receipt: null, outputs: {}, rest: [], assumed: "", lead: "", links: "", evidence: "", notes: [], sha: null, signed: null, route: null, template: null, marker: null } as never);
+  // the surfaces of a result (pull request body, issue comment, Slack text, terminal rows, the next step) hold no token: the comment step that masked the reason is gone, so every text of a result is checked where it leaves
+  chk("W2", [body, ro.issueStatusBody(rr), sev.notifyText(rr), oo.endOfRun(rr).join("\n"), JSON.stringify(rr.next)].map((t) => Number(t.includes(GH) || t.includes(BV))).join(""), "00000"); }
 console.log(n === 0 ? "none" : bad.length === 0 ? "cells=" + n + " fail=0" : "cells=" + n + " fail=" + bad.length + ": " + bad.join(" ; "));
 TS
 )" 2>&1 | tail -1)"
@@ -3372,7 +3377,7 @@ const o = { implement: { exit: "done" }, commit: {} }; r.push(sl.verdictOf(o, [p
 r.push(v.lintFallbacks(d + "/repo", "ruff", { PATH: d + "/bin" }).map(([c, a]) => (c.endsWith("/python") ? "venv-python" : c) + " " + a.join(" ")).join("|"));
 r.push(v.lintFallbacks(d + "/repo", "ruff", { PATH: d + "/bin", LOKI_E10_LINT_MISSING_DISCLOSE: "0" }).length);
 console.log(r.join(","));' 2>&1)"
-grep -q 'const live = checks.filter(.*c.repo_skipped !== true && !lintGone.includes(c.name) && ' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'lintGone.includes(c.name) ? `${LINT_MISSING_NOTE}: ${c.name}`' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "lint-missing-disclose wiring: seal drops a disclosed linter from the verdict inputs and writes the disclosure line instead of not run" || bad "lint-missing-disclose wiring: seal no longer excludes lintGone from live or no longer writes the disclosure"
+grep -q 'const live = checks.filter(.*c.repo_skipped !== true && !lintGone.includes(c.name))' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'lintGone.includes(c.name) ? `${LINT_MISSING_NOTE}: ${c.name}`' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "lint-missing-disclose wiring: seal drops a disclosed linter from the verdict inputs and writes the disclosure line instead of not run" || bad "lint-missing-disclose wiring: seal no longer excludes lintGone from live or no longer writes the disclosure"
 [ "$LMO" = "lint:ruff,-,-,-,FAILED,uvx ruff|venv-python -m ruff,0" ] && ok "lint-missing-disclose: a linter that could not be started is disclosed (not a cap) after trying uvx and the venv's python -m; a linter that reports violations still makes the run FAILED, a missing test runner is not disclosed, =0 restores the cap" || bad "lint-missing-disclose gave: $LMO"
 # SPAWN-NOT-RUN (verify-dev 2026-11-13, marshmallow and Python-Markdown: `uv run -- ruff check` printed "error: Failed to spawn: `ruff`" and read as a lint
 # failure that fix rounds chased): a check whose tool could not start is not_run with the tool named, through the real runOnce. A shell exit 127, uv's spawn
@@ -4742,7 +4747,7 @@ const fold = cr.coverageFoldLines({}), fold0 = cr.coverageFoldLines({ LOKI_E10_N
 out.push(`${fold.length},${fold[1] === cr.NAMED_SITE_LINE},${fold0.length === 1 && fold0[0] === cr.COVERAGE_FOLD},${cr.coverageFoldLines({ LOKI_E10_COVERAGE_RESUME: "0" }).length}`);
 console.log(out.join(" | "));' 2>&1)"
 [ "$R2R" = "Router@svc/router.py:1,Mirror@svc/mirror.py:1 | Mirror:open | 0,svc/mirror.py | it-ns:true:true|true|svc/mirror.py|true | Mirror:why;Mirror:open;Mirror:open;Mirror:why;none | named site unchanged without a reason: Mirror (svc/mirror.py:1) | 2,true,true,0" ] && ok "R2 named sites: both named classes resolve; the hedged one the diff left alone is open, a reason restating the hedge does not close it and a reason about the code does; one -ns resume names it and records the reason; =0 runs nothing; seal reads the final diff (open without a reason, and for a winning extra attempt with no reason of its own); the fold carries the named-site line only while on" || bad "R2 named sites gave: $R2R"
-grep -q 'const r = await resumeForNamedSites(ctx, { ...unchained(), iterationId: ids\[ids.length - 1\]! }, session, task);' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q 'named_sites: namedRec' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q '\.\.\.namedOpen.filter((s) => s.why === null).map(namedUnchangedNote)\], verdict3: Verdict = openNotes.length > 0' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'named_unchanged: namedOpen.map' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'winner_site_lines: (r.sessions\[r.winner\]?.summary' "$ROOT/loki-ts/src/features/attempts.ts" && ok "R2 wiring: implement resumes for named sites and records them, seal caps VERIFIED on an unaccounted one and writes named_unchanged, a winning extra attempt carries its own reasons" || bad "R2 wiring missing in implement.ts, seal.ts or attempts.ts"
+grep -q 'const r = await resumeForNamedSites(ctx, { ...unchained(), iterationId: ids\[ids.length - 1\]! }, session, task);' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q 'named_sites: namedRec' "$ROOT/loki-ts/src/engine10/stages/implement.ts" && grep -q 'because("change", namedOpen.filter((s) => s.why === null).map(namedUnchangedNote))\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'named_unchanged: namedOpen.map' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'winner_site_lines: (r.sessions\[r.winner\]?.summary' "$ROOT/loki-ts/src/features/attempts.ts" && ok "R2 wiring: implement resumes for named sites and records them, seal caps VERIFIED on an unaccounted one and writes named_unchanged, a winning extra attempt carries its own reasons" || bad "R2 wiring missing in implement.ts, seal.ts or attempts.ts"
 
 # acc-145 R3 intake guard. (a) LOKI_E10_PLAN_SCOPE_ANCHOR (default on, =0 opts out): a plan-scope list holding none of the files or symbols the task names is discarded, so
 # the fix file named only by its class is never "outside stated scope". Synthetic repo: a VERSION file the prose word "version" matches, and the class in pkg/fetch.py.
@@ -6537,48 +6542,21 @@ while IFS= read -r line; do
     case "$line" in "OK "*) ok "${line#OK }" ;; "NO "*) bad "${line#NO }" ;; esac
 done <<< "$v5out"
 
-# ---------------------------------------------------------------- VERIFY-PLAN V3 W5 steer staleness with an observed Wall (util/steer.ts staleAtSeal). An observed Wall froze nothing
-# the label reads, so a steer consumed after its author started does not stale the seal; an enforce record still does, and so does wallSealed (the P12-13c race rule).
-# Planted defect (reverted): drop the observe test in steer.ts (the observe cell returns the revision).
+# ---------------------------------------------------------------- VERIFY-PLAN V3 W5 steer staleness (util/steer.ts staleAtSeal). The observe Wall is gone (12.0.0), so only a Wall record or wallSealed freezes tests:
+# with neither, a steer consumed after its author started does not stale the seal; a Wall record does, and so does wallSealed (the P12-13c race rule).
+# Planted defect (reverted): treat every run as frozen (the no-Wall cell returns the revision).
 W5D="$(mktemp -d "$T/w5.XXXXXX")"
 W5="$(cd "$ROOT/loki-ts" && bun -e '
 import { staleAtSeal } from "./src/util/steer.ts";
 const dir = process.argv[1]!, rev = () => [{ rev: 1, source: null, actor: null, sha: "x", at: 2000 }], tl = [{ stage: "wall", startMs: 1000 }];
 const n = (outputs: () => object, wallSealed: boolean) => staleAtSeal(dir, { intentRevisions: rev() as never, timeline: tl, outputs: outputs as never, wallSealed }).length;
-console.log("W5", n(() => ({ wall: { observe: true } }), false), n(() => ({ wall: { files: [] } }), false), n(() => ({ wall: { observe: true } }), true));
+console.log("W5", n(() => ({}), false), n(() => ({ wall: { files: [] } }), false), n(() => ({}), true));
 ' "$W5D" 2>&1)"
-has "V3 W5: staleAtSeal: an observed Wall stales nothing, an enforce Wall record does, and wallSealed still does" "$W5" "W5 0 1 1"
-
-# ---------------------------------------------------------------- VERIFY-PLAN V4 E2E-BOOT (LOKI_E10_E2E_BOOT, off by default): verify boots the app on the change and on the base tree
-# before the seal with the post-seal app runner. E1 to E5 are pure cells on bootOutcome; E6 reads seal.ts: the outcome's observe entry goes only to the observe
-# list and its disclosure only to NOT PROVEN, never a label input. Plants (each reverted): compare head only (E5 holds); enforce without the base-pass test
-# (E5 check set); observe sets the check (E2 check set); seal pushes the disclosure into the label path (E6).
-EB="$(cd "$ROOT/loki-ts" && bun -e '
-import { bootOutcome } from "./src/engine10/stages/verify.ts";
-const s = (boot: string, http = "pass", reason: string | null = null) => ({ boot, http, reason });
-const f = (o: ReturnType<typeof bootOutcome>) => [o.hold, o.check ? o.check.name : "nocheck", o.observe ? o.observe.would_label : "noentry", o.disclosure ?? "nodisc"].join("|");
-console.log("E1", f(bootOutcome(s("fail"), s("pass"), "off")));
-console.log("E2", f(bootOutcome(s("fail"), s("pass"), "observe")));
-console.log("E3", f(bootOutcome(s("fail"), s("pass"), "enforce")));
-console.log("E4", f(bootOutcome(s("n/a", "n/a", "no app detected"), null, "enforce")));
-console.log("E5", f(bootOutcome(s("pass"), s("fail"), "enforce")), "/", f(bootOutcome(s("pass"), s("pass"), "observe")));
-' 2>&1)"
-has "V4 E1: mode off gives nothing" "$EB" "E1 false|nocheck|noentry|nodisc"
-has "V4 E2: observe, the app boots on base and not with the change: an observe entry FAILED and no check" "$EB" "E2 true|nocheck|FAILED|ran end to end: head boot fail, base boot pass (disclosed, does not cap)"
-has "V4 E3: enforce, the same: a failing app boot check and no entry" "$EB" "E3 true|app boot|noentry|ran end to end: head boot fail, base boot pass (disclosed, does not cap)"
-has "V4 E4: no app: the not run end to end disclosure, no entry, no check" "$EB" "E4 false|nocheck|noentry|not run end to end: no app detected (disclosed, does not cap)"
-has "V4 E5: a change that fixed the boot holds nothing; both booting reads ran end to end" "$EB" "E5 false|nocheck|noentry|ran end to end: head boot pass, base boot fail (disclosed, does not cap) / false|nocheck|noentry|ran end to end: the app booted and answered (head and base) (disclosed, does not cap)"
-python3 -I - "$ROOT/loki-ts/src/engine10/stages/seal.ts" <<'PY' && ok "V4 E6: seal puts the boot outcome's observe entry only in the observe list and its disclosure only in NOT PROVEN (never a label input)" || bad "V4 E6: seal reads the boot outcome beyond its observe entry and disclosure"
-import re, sys
-s = re.sub(r"//[^\n]*", "", open(sys.argv[1]).read())
-uses = re.findall(r"\be2e\b[^;\n]{0,40}", s)
-want = ["e2e = ((o.verify?.end_to_end ?? {}) as { ou", "e2e?.observe) observed.push(e2e.observe)", "e2e?.disclosure) notProven.add(e2e.disclosu"]
-sys.exit(0 if sorted(uses) == sorted(want) else 1)
-PY
+has "V3 W5: staleAtSeal: a run with no Wall record stales nothing, a Wall record does, and wallSealed still does (the observe Wall is gone)" "$W5" "W5 0 1 1"
 
 # ---------------------------------------------------------------- LABEL-TRUST (#717; xreview.ts splitFlags, seal.ts ftpHoldListed): a hold whose own text says the proof exists, or that states no defect, is not listed.
 # Fields: held and disclosed of a FLAG review with kinds UNMET, DEFECT, LIMIT, INFO and an untagged reason (3 held: UNMET, DEFECT, the untagged one; 2 disclosed, each ending in its kind),
-# the same review as a BLOCK (5 held), with LOKI_E10_REVIEW_KINDS=0 (5 held), a failing-test flag about an untouched pre-red page (disclosed 1), the same flag when the diff touches that page (held 1, planted
+# the same review as a BLOCK (its UNMET and DEFECT hold, 3 recorded: the block itself holds the label), with LOKI_E10_REVIEW_KINDS=0 (5 held), a failing-test flag about an untouched pre-red page (disclosed 1), the same flag when the diff touches that page (held 1, planted
 # defect: stays a hold), an untagged real defect (held 1, fail-safe), a BOGUS kind (held 1), an untagged real defect under a pre-red tests/ folder (held 1/0), prose that only looks like a kind, 'Info -' and 'limit.' (held 2), then ftpHoldListed: own proof ok (false), no own proof (true: a change whose tests pass on base too stays held), opt-out (true).
 # Plants: splitFlags treats an unknown or missing kind as soft (the untagged count reads 0); ftpHoldListed returns false without an own proof (the 11th field reads false); the touched check dropped (the planted field reads 0).
 LT="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
@@ -6589,7 +6567,7 @@ const s = x.splitFlags(r, c), b = x.splitFlags({ ...r, level: "block" }, c), off
 const pr = (t: string, touched = c.touched) => { const q = x.parseReview("claude", JSON.stringify({ result: "VERDICT: FLAG\n- " + t })); return x.splitFlags(q, { touched, preRedFiles: c.preRedFiles }); };
 const a = pr("INFO: The frontend vitest failures in pages this backend-only diff does not touch were not investigated"), n = pr("register page.test.tsx fails after the change", ["frontend/src/app/(auth)/register/__tests__/page.test.tsx"]), nk = x.splitFlags(x.parseReview("claude", JSON.stringify({ result: "VERDICT: FLAG\n- a real bug in the code" })), c), bg = pr("BOGUS: unknown kind"), ut = x.splitFlags(x.parseReview("claude", JSON.stringify({ result: "VERDICT: FLAG\n- The new parser fails on empty input and the tests were not changed to cover it" })), { touched: ["src/parser.py"], preRedFiles: ["tests/test_legacy.py"] }), lc = x.splitFlags(x.parseReview("claude", JSON.stringify({ result: "VERDICT: FLAG\n- Info - y\n- limit. z" })), c);
 console.log([s.held.length, s.disclosed.length, s.disclosed.every((d) => d.endsWith("does not cap: LIMIT)") || d.endsWith("does not cap: INFO)")), b.held.length, b.disclosed.length, off.held.length, a.disclosed.length, n.held.length, nk.held.length, bg.held.length, ut.held.length + "/" + ut.disclosed.length, lc.held.length, ftpHoldListed(true), ftpHoldListed(false), ftpHoldListed(true, { LOKI_E10_FTP_LISTING: "0" })].join(" ## "));' 2>&1)"
-[ "$LT" = '3 ## 2 ## true ## 5 ## 0 ## 5 ## 1 ## 1 ## 1 ## 1 ## 1/0 ## 2 ## false ## true ## true' ] && ok "LABEL-TRUST: LIMIT and INFO notes and a listed-but-proved fail-then-pass hold do not hold; DEFECT, UNMET, untagged, touched and no-own-proof still hold" || bad "LABEL-TRUST gave: $LT"
+[ "$LT" = '3 ## 2 ## true ## 2 ## 3 ## 5 ## 1 ## 1 ## 1 ## 1 ## 1/0 ## 2 ## false ## true ## true' ] && ok "LABEL-TRUST: LIMIT and INFO notes and a listed-but-proved fail-then-pass hold do not hold; DEFECT, UNMET, untagged, touched and no-own-proof still hold" || bad "LABEL-TRUST gave: $LT"
 
 # ---------------------------------------------------------------- E10 contract-first (loki-mode R188 P2)
 # Contract: the issue's acceptance lines are numbered in the first implement brief (thin and full) and nothing changes without lines or with LOKI_E10_CONTRACT=0.
@@ -7046,5 +7024,32 @@ while IFS= read -r line; do
 done <<< "$out"
 [ "$(grep -c '^OK ' <<< "$out")" = 31 ] || bad "L5 scope unit script produced $(grep -c '^OK ' <<< "$out") passing legs, want 31"
 # L5 end
+
+# ---- LANE 1 legs (12.0.0) begin ----
+# ---- LANE 1 legs (12.0.0) end ----
+
+# ---- LANE 2 legs (12.0.0) begin ----
+# ---- LANE 2 legs (12.0.0) end ----
+
+# ---- LANE 3 legs (12.0.0) begin ----
+# ---- LANE 3 legs (12.0.0) end ----
+
+# ---- LANE 4 legs (12.0.0) begin ----
+# ---- LANE 4 legs (12.0.0) end ----
+
+# ---- LANE 5 legs (12.0.0) begin ----
+# ---- LANE 5 legs (12.0.0) end ----
+
+# ---- LANE 6 legs (12.0.0) begin ----
+# ---- LANE 6 legs (12.0.0) end ----
+
+# ---- LANE 7 legs (12.0.0) begin ----
+# ---- LANE 7 legs (12.0.0) end ----
+
+# ---- LANE 8 legs (12.0.0) begin ----
+# ---- LANE 8 legs (12.0.0) end ----
+
+# ---- LANE 9 legs (12.0.0) begin ----
+# ---- LANE 9 legs (12.0.0) end ----
 
 finish

@@ -25,8 +25,6 @@ import {
   ensureClaudeHelpCache,
   autonomyAppendText,
   autonomyAppendEnabled,
-  sessionStampArgv,
-  sessionResumeArgv,
   cavemanActivateEnv,
   cavemanSuppressEnv,
   effortForTier,
@@ -76,7 +74,6 @@ import { filesAtRef, instructionRef } from "../e10ext/knowledge_facts.ts"; impor
 export const ULTRACODE_SESSION_ENV = "LOKI_E10_ULTRACODE_SESSION"; // internal: set and cleared by engine10/session.ts childEnv only, never inherited
 export const ULTRACODE_MIN_CLAUDE_CODE = "2.1.203";
 export function ultracodeOn(env: NodeJS.ProcessEnv = process.env): boolean { return /^(1|on|true|yes)$/i.test((env["LOKI_E10_ULTRACODE"] ?? "").trim()); }
-export function ultracodeOff(env: NodeJS.ProcessEnv = process.env): boolean { return /^(0|off|false|no)$/i.test((env["LOKI_E10_ULTRACODE"] ?? "").trim()); }
 /** True when this main-loop call runs with ultracode (see above). */
 export function ultracodeCall(mainLoop: boolean, model: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!mainLoop || !(env["LOKI_E10_STAGE"] ? env[ULTRACODE_SESSION_ENV] === "1" : ultracodeOn(env))) return false;
@@ -756,29 +753,6 @@ export function claudeProvider(): ProviderInvoker {
         targetDir: call.cwd,
       }), call.mainLoop === true, model);
 
-      // v7.34.0 Phase 1 (correlation-only): per-iteration --session-id, OPT-IN
-      // via LOKI_SESSION_STAMP=1. Default OFF keeps this argv byte-identical to
-      // v7.33. Distinct deterministic UUIDv5("<run-id>:<iteration>") per
-      // iteration (never a pinned id), gated on CLI support. Ported from the former
-      // run.sh main-loop block; run id + iteration read from env as it did.
-      // Session stamp attaches ONLY to the main RARV-loop call (call.mainLoop),
-      // never to subcalls like the override-council judge (council R1: the Bun
-      // claudeProvider backs both, so an ungated stamp leaked the same
-      // --session-id onto the judge subcall, breaking the main-loop-only
-      // invariant). The former bash route confined it to _loki_claude_argv the same way.
-      //
-      // Session-continuity Phase 2 (GitHub #165): on the FIRST main-loop call of
-      // a RESTARTED run (call.resumeFirstCall) with LOKI_RESUME_SESSION=1, emit
-      // `--resume <stored-uuid>` (+ optional --fork-session) INSTEAD of the stamp
-      // (--session-id and --resume are mutually exclusive on one invocation).
-      // Both default OFF -> []. Ported from the former run.sh main-loop resume-or-stamp
-      // decision. resumeFirstCall is set by the caller only on that one call.
-      let sessionArgv: string[] = [];
-      if (call.mainLoop) {
-        const resumeArgv = call.resumeFirstCall ? sessionResumeArgv(call.cwd) : [];
-        sessionArgv = resumeArgv.length > 0 ? resumeArgv : sessionStampArgv();
-      }
-
       const legacyUserSource = !process.env["LOKI_E10_STAGE"] && process.env["LOKI_PROJECT_SETTINGS"] !== "1" && call.textOnly !== true && claudeFlagSupported("--setting-sources"); // #668
       const argv: string[] = [
         cli,
@@ -788,7 +762,6 @@ export function claudeProvider(): ProviderInvoker {
         ...(call.textOnly === true ? textOnlyArgv() : []),
         ...modelArgv,
         ...autoFlags,
-        ...sessionArgv,
         ...(process.env["LOKI_E10_STAGE"] && claudeFlagSupported("--setting-sources") ? ["--setting-sources", "user"] : []), // #655: this route's own guard is a --settings hook, so hooks cannot be turned off alone; the repository's settings are not loaded at all
         ...(legacyUserSource ? ["--setting-sources", "user"] : []), // #668: the legacy route loads the user source only too; its tool bundle comes through --settings and --mcp-config
         // The run-owned scratch directory is a working directory of the session: the write fence above blocks Write and Edit outside the working
@@ -801,7 +774,7 @@ export function claudeProvider(): ProviderInvoker {
         "-p",
       ];
       const guidanceInPrompt = (process.env["LOKI_E10_STAGE"] || process.env["LOKI_PROJECT_SETTINGS"] !== "1") && call.textOnly !== true && claudeFlagSupported("--setting-sources"); // the sessions that drop the project source: an engine session (always, as on the SDK route below) and the legacy route unless LOKI_PROJECT_SETTINGS=1
-      const prompt = guidanceInPrompt && !sessionArgv.includes("--resume") ? projectGuidance(call.cwd) + call.prompt : call.prompt; // #668: the instruction files the dropped project source used to load (a resumed session already holds them); the engine session on this route lost them until now
+      const prompt = guidanceInPrompt ? projectGuidance(call.cwd) + call.prompt : call.prompt; // #668: the instruction files the dropped project source used to load; the engine session on this route lost them until now
       // #827: a prompt over ARGV_PROMPT_MAX bytes goes on stdin (`claude -p` with no prompt argument reads it there), never as one argument, so a large
       // issue body, brief or context pack never meets the operating system's per-argument limit (128 KiB on Linux). A smaller one stays an argument.
       const onStdin = Buffer.byteLength(prompt) > ARGV_PROMPT_MAX;

@@ -507,7 +507,7 @@ export interface ProgramPart { id: string; title: string; slice: string; depends
   /** Fleet lane 10: the repository the part changes, by its name in record.repos; absent for the program's home repository (the record's checkout). */
   repo?: string }
 export interface RecordWave { n: number; parts: Record<string, ProgramPart> }
-export interface AcceptanceLine { id: string; text: string; covers: string[]; added_wave: number; state: "open" | "proven" | "dropped"; proven_by: { part: string; receipt: string } | null; reason: string | null;
+export interface AcceptanceLine { /** Set on a check a part adds for itself: the part's id. A line without it is the goal's own. */ part?: string; id: string; text: string; covers: string[]; added_wave: number; state: "open" | "proven" | "dropped"; proven_by: { part: string; receipt: string } | null; reason: string | null;
   /** Fleet lane 1: the tree the line was last shown green on (a check run on the integration tree after a merge, or the closing check), and the target base commit merged into it then. */
   proven_on?: { tree: string; base: string | null } | null;
   /** Fleet lane 10: the repositories this line needs built together (names in record.repos, "." for the home repository), as the planner marked them on
@@ -613,11 +613,6 @@ export function openProgramFor(repoDir: string, goal?: string): Program | null {
   }
   return best ? { path: best.path, rec: best.rec } : null;
 }
-/** One plain line for a found open program (the bare `loki start` note). */
-export function programLine(repoDir: string, p: Program): string {
-  const parts = p.rec.waves.flatMap((w) => Object.values(w.parts)), open = p.rec.acceptance.filter((l) => l.state === "open").length;
-  return `loki: program ${p.rec.spec_sha256.slice(0, 16)} is open in this folder (goal: ${p.rec.goal.replace(/\s+/g, " ").slice(0, 80)}; wave ${p.rec.waves.length}, ${parts.filter((x) => x.state === "done").length} of ${parts.length} parts done, ${open} of ${p.rec.acceptance.length} acceptance lines open; record ${relative(repoDir, p.path)}). A bare loki start continues it.`;
-}
 /** The run ids of every part, so a caller does not offer a program's part as a standalone resume. */
 export const programRunIds = (rec: ProgramRecord): Set<string> => new Set(rec.waves.flatMap((w) => Object.values(w.parts).map((x) => x.run_id ?? "")).filter(Boolean));
 /** The newest planned entry for a part id (a lost or held part may be planned again in a later wave under the same id). */
@@ -674,13 +669,13 @@ export function recoverProgram(repoDir: string, p: Program, target: string, wher
   return res;
 }
 /** Appends goal lines (append-only; the same text is never added twice). Returns the ids of the given lines. */
-export function addAcceptance(p: Program, wave: number, lines: { text: string; covers?: string[] }[]): string[] {
+export function addAcceptance(p: Program, wave: number, lines: { text: string; covers?: string[]; part?: string }[]): string[] {
   const ids = lines.map((l) => {
     const text = l.text.trim(); if (!text) throw new Error("an acceptance line needs text");
     const had = p.rec.acceptance.find((a) => a.text === text);
     if (had) { for (const c of l.covers ?? []) if (!had.covers.includes(c)) had.covers.push(c); return had.id; } // the same line again may name the files it covers
     const id = `L${p.rec.acceptance.length + 1}`;
-    p.rec.acceptance.push({ id, text, covers: [...(l.covers ?? [])], added_wave: wave, state: "open", proven_by: null, reason: null });
+    p.rec.acceptance.push({ id, text, covers: [...(l.covers ?? [])], added_wave: wave, state: "open", proven_by: null, reason: null, ...(l.part ? { part: l.part } : {}) });
     return id;
   });
   writeProgram(p.path, p.rec);

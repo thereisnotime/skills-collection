@@ -382,10 +382,10 @@ export function Checks({ tick }: { tick: number }) {
   const query = useRoute().query ?? {}, all = useSyncExternalStore(onReads, () => reads);
   const [worked, setWorked] = useState<string[] | null>(null), [knownError, setKnownError] = useState<string | null>(null);
   const [added, setAdded] = useState<string[]>(savedRepos), [now, setNow] = useState(Date.now), [again, setAgain] = useState(0);
-  // The repositories added here, the last one first, then the ones Loki has worked in, the latest work first: only the first ten are read.
+  // The repositories added here, the last one first, then the ones Loki has worked in, the most runs first: only the first ten are read.
   useEffect(() => {
     let alive = true;
-    getWork({ bucket: "all" }).then((w) => { if (alive) { setWorked([...new Set(w.work.map((i) => i.origin_repo ?? "").filter((r) => OWNER_NAME.test(r)))]); setKnownError(null); } })
+    getWork({ limit: 1 }).then((w) => { if (alive) { setWorked((w.facets?.repos.values ?? []).map((r) => r.value).filter((r) => OWNER_NAME.test(r))); setKnownError(null); } })
       .catch((e: unknown) => { if (alive) setKnownError((e as Error).message || "Could not load the repositories."); });
     return () => { alive = false; };
   }, [tick, again]);
@@ -397,12 +397,12 @@ export function Checks({ tick }: { tick: number }) {
   const save = (f: (o: string[]) => string[]): void => setAdded((o) => { const n = f(o); try { localStorage.setItem(ADDED, JSON.stringify(n)); } catch { /* storage blocked: kept until the page closes */ } return n; });
   const refresh = useCallback((): void => { setAgain((k) => k + 1); for (const r of askKey.split(" ").filter(Boolean)) read(r, true); }, [askKey]);
 
-  // j, k and the arrows step the rows, Escape goes back to the list. This page answers those keys itself, before App sees them,
+  // j and k step the rows (the arrows are left to scroll), Escape goes back to the list. This page answers those keys itself, before App sees them,
   // because the open row may be under a closed filter.
   useEffect(() => {
     const on = (e: KeyboardEvent): void => {
       if (e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName) || document.querySelector("dialog[open], .app.nav-open")) return; // a dialog or the menu drawer is in front
-      const step = { j: 1, ArrowDown: 1, k: -1, ArrowUp: -1 }[e.key];
+      const step = { j: 1, k: -1 }[e.key];
       if (step) {
         const links = [...document.querySelectorAll<HTMLAnchorElement>(".list a.row")], i = links.findIndex((a) => a.getAttribute("aria-current") === "true");
         e.stopPropagation();

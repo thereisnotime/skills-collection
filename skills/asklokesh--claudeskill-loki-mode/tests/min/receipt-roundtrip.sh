@@ -254,17 +254,17 @@ const j = JSON.parse(pub) as { x: string };
 const flow = rr.trustedKeysFrom([`receipts:\n  trusted_keys:\n    - {kty: OKP, crv: Ed25519, x: ${j.x}}\n    - {kty: OKP, crv: Ed25519, x: ${j.x}, d: secret}\n    - not a key\n`]);
 say("flowKeys", flow.keys.size); say("flowBad", flow.bad.length);
 const yd = `${pp}/yaml`; mkdirSync(yd, { recursive: true });
-say("defaults", `${rr.receiptCommentOn(yd)},${rr.draftEarlyOn(yd)}`);
+say("defaults", `${rr.receiptCommentOn(yd)}`);
 writeFileSync(`${yd}/loki.yaml`, "receipts:\n  pr_comment: false\npr:\n  draft_early: false\n");
-say("off", `${rr.receiptCommentOn(yd)},${rr.draftEarlyOn(yd)}`);
+say("off", `${rr.receiptCommentOn(yd)}`);
 // The switches are read at the run's base commit: an edit in the working tree (what the run's agent can make) does not count; no base reads the tree.
 const gy = (...a: string[]): string => String(spawnSync("git", ["-C", yd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).stdout ?? "").trim();
 gy("init", "-q"); writeFileSync(`${yd}/README`, "r\n"); gy("add", "README"); gy("commit", "-qm", "base"); const base0 = gy("rev-parse", "HEAD");
-say("atBaseTreeOff", `${rr.receiptCommentOn(yd, base0)},${rr.draftEarlyOn(yd, base0)}`);
+say("atBaseTreeOff", `${rr.receiptCommentOn(yd, base0)}`);
 gy("add", "loki.yaml"); gy("commit", "-qm", "off"); const base1 = gy("rev-parse", "HEAD");
 writeFileSync(`${yd}/loki.yaml`, "receipts:\n  pr_comment: true\npr:\n  draft_early: true\n");
-say("atBaseOff", `${rr.receiptCommentOn(yd, base1)},${rr.draftEarlyOn(yd, base1)}`);
-say("noBaseTree", `${rr.receiptCommentOn(yd, null)},${rr.draftEarlyOn(yd)}`);
+say("atBaseOff", `${rr.receiptCommentOn(yd, base1)}`);
+say("noBaseTree", `${rr.receiptCommentOn(yd, null)}`);
 const gh = (args: string[]): { ok: boolean; out: string } => args[1]!.startsWith("repos/o/r/pulls") ? { ok: true, out: "7\thttps://github.com/o/r/pull/7\topen\ttrue\t\tloki/issue-3\t2026-12-10T00:00:00Z\n8\thttps://github.com/o/r/pull/8\tclosed\tfalse\t2026-12-09T00:00:00Z\tloki/e10-x\t2026-12-09T00:00:00Z\n" }
   : args[1]!.startsWith("repos/o/r/issues/7/") ? { ok: true, out: `${JSON.stringify(good)}\n` } : { ok: true, out: "" };
 const lr = rr.listRemoteRuns("o/r", k1, gh);
@@ -273,7 +273,7 @@ const down = rr.listRemoteRuns("o/r", k1, () => ({ ok: false, out: "" }));
 say("down", "error" in down);
 const pa = await b.buildPassport(`${pp}/bad/.loki/runs/e10-fr08-r1`, process.env, { anyVerdict: true });
 say("anyVerdict", "missing" in pa ? `missing:${pa.missing}` : `ok:${pa.verdict}`);
-if (!("missing" in pa)) say("recordHead", s.renderReceiptComment({ ...base, verdict: "PARTIAL", passport: pa }).includes("## Signed run record"));
+if (!("missing" in pa)) say("recordHead", s.renderReceiptComment({ ...base, verdict: "PARTIAL", passport: pa }).includes("It shows what the run reported, not that the change works."));
 // A public repository: the summary leaves cost out, the signed envelope keeps it, and the comment says so in one line naming receipts.pr_comment: false.
 if (!("missing" in pa)) say("envelopeCostNote", [true, false, null].map((pr) => s.renderReceiptComment({ ...base, costUsd: 1.5, publicRepo: pr, passport: pa }).includes("includes this run's cost figures")).join(","));
 say("noEnvelopeNoNote", c1.includes("cost figures"));
@@ -294,11 +294,11 @@ tampered=unverified
 otherRun=unverified
 flowKeys=1
 flowBad=2
-defaults=true,true
-off=false,false
-atBaseTreeOff=true,true
-atBaseOff=false,false
-noBaseTree=true,true
+defaults=true
+off=false
+atBaseTreeOff=true
+atBaseOff=false
+noBaseTree=true
 remote=7:draft:e10-fr08-r1:verified,8:merged:null:unverified
 down=true
 anyVerdict=ok:PARTIAL
@@ -328,7 +328,7 @@ r="$(cd "$ROOT/loki-ts" && RC_DIR="$PP/canary" bun -e 'const { readFileSync } = 
 # that classifyReceiptComment reads as unchecked (key not listed) and verified (key listed). Plain verify of that log stays UNCHECKED.
 #   IF1a verify_cmd.ts checkLogSeal: drop the `done >= 0 &&` guard; every IF1 verdict reads "passport not issued: undefined is not an object".
 #   IF1b verify_cmd.ts checkLogSeal: drop the in-flight return; every IF1 verdict reads "receipt is UNCHECKED locally".
-#   IF1c receipt_surface.ts passportLines: print the missing reason under "## Proof passport" again; the IF1 not-signed leg fails.
+#   IF1c receipt_surface.ts passportLines: say "not signed" for a comment that carries no copy; the IF1 signed leg fails.
 #   IF1d stages/pr.ts: drop the notProvenOut.push(unsigned); the IF1 pr-stage wiring leg fails.
 cat > "$PP/inflight.ts" <<'TS'
 // inflight.ts <out> <verdict>: a run directory as the pr stage sees it, then the comment built from it, checked as a reader would.
@@ -373,8 +373,8 @@ for V in VERIFIED PARTIAL FAILED; do
         && ok "IF1 $V run at the pr stage (checkpoint sealed, no run.completed yet): the comment carries an envelope that verifies; unchecked unlisted, verified listed" \
         || bad "IF1 $V in-flight comment gave: $r"
 done
-r="$(cd "$ROOT/loki-ts" && bun -e 'const s = await import("./src/util/receipt_surface.ts"); const c = s.renderReceiptComment({ verdict: "VERIFIED", draft: false, draftReason: null, notProven: [], receiptSha256: null, runId: "e10-if1", passport: { missing: "no receipt signing key on this machine; passport not issued" } }); console.log([c.includes("## Not signed"), c.includes("This receipt is not signed, so anyone checking it reads it as unverified. Why: no receipt signing key"), c.includes("Proof passport"), s.unsignedReceiptNote({ missing: "why" }), s.unsignedReceiptNote({ envelope: "e", jwk: "j", kid: "k", head: "h" })].join(","));' 2>&1 | tail -1)"
-[ "$r" = "true,true,false,receipt comment not signed: why," ] && ok "IF1 not signed: the comment says in plain words that the receipt is not signed and why; the not-proven line names it" || bad "IF1 not-signed comment gave: $r"
+r="$(cd "$ROOT/loki-ts" && bun -e 'const s = await import("./src/util/receipt_surface.ts"); const c = (signed, missing) => s.renderReceiptComment({ verdict: "VERIFIED", draft: false, draftReason: null, notProven: [], receiptSha256: "ab".repeat(32), runId: "e10-if1", signed, passport: { missing } }); const no = c(false, "no receipt signing key on this machine; passport not issued"), yes = c(true, "receipt holds local paths; passport not published"); console.log([no.includes("The record of this run is not signed (no signing key was found where it ran)"), yes.includes("The record of this run is signed"), yes.includes("not signed"), yes.includes("it names folders of the machine the run worked on, and those stay there"), s.unsignedReceiptNote({ missing: "why" }), s.unsignedReceiptNote({ envelope: "e", jwk: "j", kid: "k", head: "h" })].join(","));' 2>&1 | tail -1)"
+[ "$r" = "true,true,false,true,the receipt comment carries no copy of the signed record: why," ] && ok "IF1 signed: the comment says not signed only for a record with no signature; a signed record whose copy stays home is said to be signed, with why the copy is missing" || bad "IF1 signed comment gave: $r"
 # The pr stage puts that line in the run's not-proven list and a receipt.unsigned event whenever a comment is posted to a pull request (static: runPr needs a forge).
 PRS="$ROOT/loki-ts/src/engine10/stages/pr.ts"
 grep -qF 'const unsigned = commentOn && !localOk ? unsignedReceiptNote(passport) : null;' "$PRS" && grep -qF 'if (unsigned) { notProvenOut.push(unsigned); ctx.emit("receipt.unsigned", "pr", { reason: unsigned }); }' "$PRS" && grep -qF 'buildPassport(ctx.runDir, process.env, { anyVerdict: true, inFlight: true })' "$PRS" && grep -qF '"receipt.unsigned",' "$ROOT/loki-ts/src/engine10/types.ts" \
@@ -559,10 +559,10 @@ if not w or not d: print("no receipt: wrong=%s done=%s" % (bool(w), bool(d))); s
 hb = w.get("held_by")
 failing = sorted(c["name"] for c in w.get("checks", []) if c.get("result") == "fail")
 held_fail = sorted(h["detail"] for h in (hb or []) if h.get("kind") == "check fails")
-print("|".join([w["verdict"], "list" if isinstance(hb, list) and hb and all(set(h) == {"kind", "detail"} for h in hb) else "none", "fails-match" if failing and held_fail == failing else "fails %s vs %s" % (held_fail, failing), d["verdict"], "absent" if "held_by" not in d else "present"]))
+print("|".join([w["verdict"], "list" if isinstance(hb, list) and hb and all(set(h) == {"kind", "detail", "cause"} and isinstance(h.get("cause"), str) and h["cause"] for h in hb) else "none", "fails-match" if failing and held_fail == failing else "fails %s vs %s" % (held_fail, failing), d["verdict"], "absent" if "held_by" not in d else "present"]))
 PY
 )"
-case "$HB" in "FAILED|list|fails-match|VERIFIED|absent"|"PARTIAL|list|fails-match|VERIFIED|absent") ok "F0 held_by: a run held below VERIFIED by a failing check carries held_by [{kind, detail}] with one 'check fails' entry per failing check in the receipt; a VERIFIED receipt has no held_by" ;; *) bad "F0 held_by gave: $HB" ;; esac
+case "$HB" in "FAILED|list|fails-match|VERIFIED|absent"|"PARTIAL|list|fails-match|VERIFIED|absent") ok "F0 held_by: a run held below VERIFIED by a failing check carries held_by [{kind, detail, cause}] (cause a non-empty string) with one 'check fails' entry per failing check in the receipt; a VERIFIED receipt has no held_by" ;; *) bad "F0 held_by gave: $HB" ;; esac
 
 # --- VERIFY-PLAN V7: ruleMode (S1), verificationStamp (S2, one cell per proved_by branch in order), and the seal's stamp on real receipts (S3) ---
 S12="$(cd "$ROOT/loki-ts" && bun -e '

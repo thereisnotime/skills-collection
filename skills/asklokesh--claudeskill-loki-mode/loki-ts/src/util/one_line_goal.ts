@@ -47,12 +47,7 @@ export function goalRef(task: string, origin: string | null, isRef: (s: string) 
   if (isRef(cand)) ref = cand;
   else { const n = cand.match(/^#(\d+)$/)?.[1] ?? (issueWord ? cand.match(/^\d+$/)?.[0] : undefined), repo = n ? githubRepoFromUrl(origin) : null; if (n && repo) ref = `${repo}#${n}`; }
   if (!ref || ref === t) return null;
-  return { ref, note: `goal: read "${t.slice(0, 80)}" as issue ${ref} (LOKI_GOAL_REF=0 keeps it as text)` };
-}
-/** The exact command that lands (or publishes) a local result; "" when a PR was opened or nothing changed. */
-export function landNext(reason: LocalReason | null, branch: string | null, orig: string | null): string {
-  if (!reason || !branch) return "";
-  return reason === "gh_unauthenticated" ? `gh auth login && git push -u origin ${branch} && gh pr create --fill` : `git checkout ${orig ?? "main"} && git merge --no-ff ${branch}`;
+  return { ref, note: `goal: read "${t.slice(0, 80)}" as issue ${ref}` };
 }
 /** ANYWHERE: the one GitHub repository a start names (owner/repo#N, a github.com issue URL, several refs of one repository, or owner/repo with --label), else null. Tracker refs, other hosts and plain text are null. */
 export function startSlug(task: string, label: string | null): string | null {

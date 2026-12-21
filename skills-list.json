@@ -11207,7 +11207,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-dogfood/SKILL.md",
       "remote_path": "skills/ce-dogfood/SKILL.md",
       "lines": 61,
-      "words": 1137,
+      "words": 1146,
       "code_blocks": 0,
       "languages": []
     },
@@ -146535,6 +146535,20 @@
       ]
     },
     {
+      "name": "mocktrap",
+      "description": "\"Stop Claude Code from faking green tests. Diff-scoped Rust Tree-sitter AST gate (<75 ms, 0/200 OSS false positives) + opt-in sandboxed --mutate check across Python, TypeScript/JS, Go, and Rust.\"",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/mocktrap/SKILL.md",
+      "remote_path": "skills/mocktrap/SKILL.md",
+      "lines": 34,
+      "words": 201,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "0.2.0",
+      "license": "MIT OR Apache-2.0"
+    },
+    {
       "name": "monitoring-observability",
       "description": "Monitoring and observability with OpenTelemetry, Prometheus, Grafana dashboards, and structured logging",
       "path": "rohitg00--awesome-claude-code-toolkit/skills/monitoring-observability/SKILL.md",
@@ -146636,6 +146650,16 @@
         "html",
         "tsx"
       ]
+    },
+    {
+      "name": "onboard-repo",
+      "description": "Use at the start of work in an unfamiliar repository \u2014 produces a fast, accurate mental model (stack, architecture, entry points, conventions, risks) before any code changes.",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/onboard-repo/SKILL.md",
+      "remote_path": "skills/onboard-repo/SKILL.md",
+      "lines": 30,
+      "words": 241,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "claude-memory-kit",
@@ -147837,8 +147861,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 354,
-      "words": 3291,
+      "lines": 356,
+      "words": 3397,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -147889,8 +147913,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/SKILL.md",
       "remote_path": "github-ops/SKILL.md",
-      "lines": 292,
-      "words": 2432,
+      "lines": 295,
+      "words": 2447,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -147940,8 +147964,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/data-visualization-discipline/SKILL.md",
       "remote_path": "data-visualization-discipline/SKILL.md",
-      "lines": 763,
-      "words": 2871,
+      "lines": 767,
+      "words": 2874,
       "code_blocks": 1,
       "languages": []
     },
@@ -147950,8 +147974,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
-      "lines": 67,
-      "words": 625,
+      "lines": 69,
+      "words": 722,
       "code_blocks": 0,
       "languages": []
     },
@@ -147992,8 +148016,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-contributor/SKILL.md",
       "remote_path": "github-contributor/SKILL.md",
-      "lines": 358,
-      "words": 3065,
+      "lines": 365,
+      "words": 3086,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -148042,8 +148066,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/data-analysis-discipline/SKILL.md",
       "remote_path": "data-analysis-discipline/SKILL.md",
-      "lines": 307,
-      "words": 2567,
+      "lines": 315,
+      "words": 2655,
       "code_blocks": 0,
       "languages": []
     },
@@ -148122,9 +148146,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-sensitive-data-cleanup/SKILL.md",
       "remote_path": "github-sensitive-data-cleanup/SKILL.md",
-      "lines": 468,
-      "words": 2934,
-      "code_blocks": 15,
+      "lines": 504,
+      "words": 3254,
+      "code_blocks": 16,
       "languages": [
         "bash",
         "text"
@@ -148138,6 +148162,18 @@
       "lines": 215,
       "words": 1138,
       "code_blocks": 3,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
+      "name": "image-editor",
+      "description": ">",
+      "path": "daymade--claude-code-skills/image-editor/SKILL.md",
+      "remote_path": "image-editor/SKILL.md",
+      "lines": 177,
+      "words": 1325,
+      "code_blocks": 6,
       "languages": [
         "bash"
       ]
@@ -148173,21 +148209,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 266,
-      "words": 1992,
+      "lines": 309,
+      "words": 2387,
       "code_blocks": 5,
-      "languages": [
-        "bash"
-      ]
-    },
-    {
-      "name": "image-region-crop-paste",
-      "description": ">",
-      "path": "daymade--claude-code-skills/image-region-crop-paste/SKILL.md",
-      "remote_path": "image-region-crop-paste/SKILL.md",
-      "lines": 220,
-      "words": 1940,
-      "code_blocks": 3,
       "languages": [
         "bash"
       ]
@@ -148319,8 +148343,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 834,
-      "words": 6393,
+      "lines": 836,
+      "words": 6410,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148368,8 +148392,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/terraform-skill/SKILL.md",
       "remote_path": "terraform-skill/SKILL.md",
-      "lines": 367,
-      "words": 2674,
+      "lines": 370,
+      "words": 2688,
       "code_blocks": 15,
       "languages": [
         "bash",
@@ -148393,8 +148417,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1573,
-      "words": 17239,
+      "lines": 1575,
+      "words": 17271,
       "code_blocks": 77,
       "languages": [
         "bash",
@@ -148485,7 +148509,7 @@
       "path": "daymade--claude-code-skills/cloudflare-troubleshooting/SKILL.md",
       "remote_path": "cloudflare-troubleshooting/SKILL.md",
       "lines": 331,
-      "words": 1533,
+      "words": 1546,
       "code_blocks": 19,
       "languages": [
         "bash"
@@ -148679,11 +148703,11 @@
     },
     {
       "name": "agent-message-protocol-and-discovery",
-      "description": "Transport-neutral addressing (with >=8-hex prefix expansion), Claude UDS, Codex live/queued, Antigravity discovery/inbox/hook, DSH durable inbox, one-command reply, kqueue wait, unified inbox, message",
+      "description": "Transport-neutral addressing (with >=8-hex prefix expansion), Claude UDS, Codex live/queued, Antigravity discovery/inbox/hook, DSH durable inbox, Orca orchestration transport, one-command reply, kqueu",
       "path": "daymade--claude-code-skills/agent-message/references/protocol-and-discovery.md",
       "remote_path": "agent-message/references/protocol-and-discovery.md",
-      "lines": 453,
-      "words": 2534,
+      "lines": 467,
+      "words": 2901,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -148697,8 +148721,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/references/local-coordination.md",
       "remote_path": "agent-message/references/local-coordination.md",
-      "lines": 661,
-      "words": 2291,
+      "lines": 663,
+      "words": 2391,
       "code_blocks": 19,
       "languages": [
         "bash",
@@ -148711,7 +148735,7 @@
       "path": "daymade--claude-code-skills/agent-message/references/coordination-and-learning-loop.md",
       "remote_path": "agent-message/references/coordination-and-learning-loop.md",
       "lines": 337,
-      "words": 2163,
+      "words": 2165,
       "code_blocks": 2,
       "languages": [
         "text"
@@ -148817,8 +148841,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-audio/transcript-fixer/SKILL.md",
       "remote_path": "daymade-audio/transcript-fixer/SKILL.md",
-      "lines": 223,
-      "words": 2590,
+      "lines": 225,
+      "words": 2628,
       "code_blocks": 0,
       "languages": []
     },
@@ -149403,8 +149427,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/context-inversion-and-state.md",
       "remote_path": "daymade-skill/skill-creator/references/context-inversion-and-state.md",
-      "lines": 160,
-      "words": 1449,
+      "lines": 183,
+      "words": 1645,
       "code_blocks": 0,
       "languages": []
     },
@@ -149742,8 +149766,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/local-codex/SKILL.md",
       "remote_path": "daymade-codex/local-codex/SKILL.md",
-      "lines": 233,
-      "words": 1712,
+      "lines": 251,
+      "words": 1859,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -149779,8 +149803,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/prior-work-retrieval/SKILL.md",
       "remote_path": "daymade-claude-code/prior-work-retrieval/SKILL.md",
-      "lines": 552,
-      "words": 4603,
+      "lines": 560,
+      "words": 4684,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -149835,8 +149859,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1505,
-      "words": 16213,
+      "lines": 1506,
+      "words": 16220,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -149848,8 +149872,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-md-progressive-disclosurer/SKILL.md",
       "remote_path": "daymade-claude-code/claude-md-progressive-disclosurer/SKILL.md",
-      "lines": 566,
-      "words": 1919,
+      "lines": 569,
+      "words": 1957,
       "code_blocks": 6,
       "languages": [
         "bash",
@@ -149910,9 +149934,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "remote_path": "daymade-claude-code/claude-switch-models-setup/SKILL.md",
-      "lines": 626,
-      "words": 6888,
-      "code_blocks": 14,
+      "lines": 620,
+      "words": 6872,
+      "code_blocks": 13,
       "languages": [
         "bash",
         "json"
@@ -156589,8 +156613,8 @@
       "description": "Expert guidance for developing with the tinystruct Java framework. Use when working on the tinystruct codebase or any project built on tinystruct \u2014 including generating the bin/dispatcher and bin/disp",
       "path": "affaan-m--everything-claude-code/skills/tinystruct-patterns/SKILL.md",
       "remote_path": "skills/tinystruct-patterns/SKILL.md",
-      "lines": 451,
-      "words": 3890,
+      "lines": 472,
+      "words": 4584,
       "code_blocks": 15,
       "languages": [
         "bash",
@@ -173337,8 +173361,8 @@
       "description": "Enforces safe git practices for AI coding agents. Defines branch protection rules, commit policies, amend rules, and force-push boundaries. Load this skill at the start of any session where the agent ",
       "path": "shaunburdick--skills/skills/git-safety/SKILL.md",
       "remote_path": "skills/git-safety/SKILL.md",
-      "lines": 171,
-      "words": 973,
+      "lines": 174,
+      "words": 1003,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -173421,8 +173445,8 @@
       "description": ">-",
       "path": "shaunburdick--skills/skills/spec-driven-development/SKILL.md",
       "remote_path": "skills/spec-driven-development/SKILL.md",
-      "lines": 345,
-      "words": 2867,
+      "lines": 350,
+      "words": 2900,
       "code_blocks": 3,
       "languages": [
         "bash",

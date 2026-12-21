@@ -14,35 +14,49 @@ const eq = (a: unknown, b: unknown, w: string) => { if (JSON.stringify(a) !== JS
 
 const row = (o: Record<string, unknown>) => ({ source_id: "s", run_id: "r", origin_repo: "o/r", issue_ref: null, title: null, task_source: null, provider: null, model: null, started_at: "2026-11-24T10:00:00Z", ended_at: null, verdict: null, pr_url: null, pr_draft: null, cost_usd: null, partial_usd: null, measured_sessions: 0, total_sessions: 0, input_tokens: null, output_tokens: null, wall_s: null, last_seq: 0, last_event_at: null, tampered: false, conflict: false, attested: true, sig_checked: true, ...o });
 const none = new Set<string>();
+const ok0 = (c: unknown, w: string): void => { if (!c) throw new Error(w); };
+const { readFileSync } = await import("node:fs");
 
-await leg("running run is Running, never Needs you", () => eq(model.bucket(row({ status: "running" }), none, none), "running", "bucket"));
-await leg("a running run holding a question is Needs you", () => eq(model.bucket(row({ status: "running" }), new Set(["s/r"]), none), "needs", "bucket"));
-await leg("PARTIAL and FAILED need the person; VERIFIED without a PR is Delivered", () => {
-  eq(model.bucket(row({ verdict: "PARTIAL", status: "completed" }), none, none), "needs", "partial");
-  eq(model.bucket(row({ verdict: "FAILED", status: "completed" }), none, none), "needs", "failed");
-  eq(model.bucket(row({ verdict: "SPEC_CONFLICT", status: "completed" }), none, none), "needs", "spec conflict (the blocked question)");
-  eq(model.bucket(row({ verdict: "VERIFIED", status: "completed" }), none, none), "delivered", "verified");
+// Where a piece of work is listed is the server's answer (control-hub.ts, the LANE 7 and JOIN legs); these hold the browser to drawing it. Plants (run 2026-12-20 in a copy of
+// the tree; each turned its leg red): readWork stops after the first page (S1); a name of the old rule comes back in ui/src (S2); ackWork sends no run id (S3); prWords calls an
+// unread pull request open (S4); Spend.tsx leaves out the unchecked ones (the spend leg); FilterBar.tsx choicesOf drops the runners (the filter choices leg).
+await leg("S1: a list reads as many pieces as it shows, page by page through the server's cursor, and keeps the server's counts; a piece that moved pages is one row", async () => {
+  const data = await import(join(ui, "lib/data.ts")), all = Array.from({ length: 250 }, (_, i) => ({ id: `w${i}` })), asked: [number, string | undefined][] = [];
+  const get = async (q: { limit?: number; cursor?: string }) => { asked.push([q.limit!, q.cursor]); const at = Number(q.cursor ?? 0), n = at + q.limit!; return { work: at ? [all[at - 1], ...all.slice(at, n)] : all.slice(0, n), total: 250, counts: { all: 250 }, next_cursor: n < 250 ? String(n) : null }; };
+  const a = await data.readWork({ bucket: "needs" }, 100, get), b = await data.readWork({ bucket: "needs" }, 300, get);
+  eq([a.work.length, a.total, a.next_cursor, b.work.length, b.next_cursor, new Set(b.work.map((x: { id: string }) => x.id)).size], [100, 250, "100", 250, null, 250], "one page, then all of it");
+  eq(asked, [[100, undefined], [200, undefined], [100, "200"]], "what was asked");
 });
-await leg("VERIFIED with an open PR needs a look until dismissed", () => {
-  const r = row({ verdict: "VERIFIED", status: "completed", pr_url: "https://github.com/o/r/pull/1" });
-  eq(model.bucket(r, none, none), "needs", "open pr");
-  eq(model.bucket(r, none, new Set(["s/r"])), "delivered", "dismissed");
+await leg("S2: nothing in the pages decides a list, counts one or keeps what was seen: no such rule and no such store is in the source", () => {
+  const { readdirSync } = require("node:fs") as typeof import("node:fs");
+  const src = ["App.tsx", "api.ts", ...["lib", "components"].flatMap((d) => readdirSync(join(ui, d)).map((f) => `${d}/${f}`))].map((f) => [f, readFileSync(join(ui, f), "utf8")] as const);
+  for (const [f, t] of src) { ok0(!/shelfOf|workCounts|goalShelf|goalNeedsYou|partOfGoal|countsWithGoals|loki-control-seen/.test(t), `${f} decides a list`); if (/getPrState\(/.test(t)) ok0(["lib/data.ts", "components/Goals.tsx"].includes(f), `${f} asks the route only this machine may`); }
 });
-await leg("VERIFIED with a PR: merged or closed unmerged leaves Needs you; open, unknown and checking stay", () => {
-  const r = row({ verdict: "VERIFIED", status: "completed", pr_url: "https://github.com/o/r/pull/1" });
-  const at = (s?: "merged" | "open" | "closed", checking = false) => model.bucket(r, none, none, { states: s ? { [r.pr_url]: { state: s } } : {}, checking });
-  eq(at("merged"), "delivered", "merged");
-  eq(at("closed"), "delivered", "closed unmerged");
-  eq(at("open"), "needs", "open");
-  eq(at(undefined, false), "needs", "unknown (lookup gave nothing)");
-  eq(at(undefined, true), "needs", "checking");
-  eq(model.bucket(r, none, none, null), "needs", "no answer yet");
-  eq(model.bucket(row({ verdict: "PARTIAL", status: "completed", pr_url: r.pr_url }), none, none, { states: { [r.pr_url]: { state: "merged" } }, checking: false }), "needs", "a merged PR does not clear a PARTIAL");
+await leg("S3: Mark as seen names the attempt on screen; a newer attempt is said and opened, nothing is hidden; once marked, who and when with a way back; nothing is drawn for work that waits on nobody", async () => {
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js")), { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const { Seen } = await import(join(ui, "components/WorkDetail.tsx")), api = await import(join(ui, "api.ts")), draw = (o: Record<string, unknown>): string => renderToStaticMarkup(createElement(Seen, { work: { id: "issue:acme/api#1", bucket: "needs", waiting: { on: "review", why: "Its pull request is open." }, ack: null, latest: { run_id: "r2" }, ...o }, onChange: () => {} }));
+  const h = draw({}); ok0(h.includes("<b>Needs you.</b> Its pull request is open.") && h.includes(">Mark as seen</button>"), `the button: ${h}`);
+  const seen = draw({ bucket: "history", waiting: null, ack: { by: "ana", at: new Date().toISOString() } }); ok0(seen.includes("Marked as seen by ana just now") && seen.includes(">Put it back</button>") && !seen.includes(">Mark as seen<"), `who and when: ${seen}`);
+  eq(draw({ bucket: "delivered", waiting: null }), "", "nothing waits");
+  const was = globalThis.fetch, sent: unknown[] = []; let status = 200, body: unknown = { ok: true, by: "ana", at: "t" };
+  globalThis.fetch = (async (u: string, o: RequestInit) => { sent.push([o.method, u, o.body ?? null]); return Response.json(body, { status }); }) as never;
+  try {
+    await api.ackWork("issue:acme/api#1", "r2"); await api.unackWork("issue:acme/api#1");
+    eq(sent, [["POST", "/v1/work/issue%3Aacme%2Fapi%231/ack", '{"run_id":"r2"}'], ["DELETE", "/v1/work/issue%3Aacme%2Fapi%231/ack", null]], "what is sent");
+    status = 409; body = { error: "A newer attempt has arrived. Open it.", code: "newer_attempt", run_id: "r3" };
+    const e = await api.ackWork("issue:acme/api#1", "r2").catch((x: unknown) => x) as { status: number; code: string }; eq([e.status, e.code], [409, "newer_attempt"], "the refusal keeps its code");
+  } finally { globalThis.fetch = was; }
+});
+await leg("S4: a row says what the server last read of its pull request, and never calls an unread one open; work whose run read no task has words for a title, not a run id", () => {
+  const pr = (state: string | null, draft: boolean | null = false) => model.prWords({ url: "u", state, draft, checked_at: null });
+  eq([pr("open"), pr("open", true), pr("merged"), pr("closed"), pr(null), model.prWords(null)], ["PR open", "draft PR open", "PR merged", "PR closed", "PR not read yet", ""], "words");
+  const t = (o: Record<string, unknown>, ended: string | null = "t") => model.workTitle({ title: "r1", issue_ref: null, latest: { run_id: "r1", ended_at: ended }, ...o });
+  eq([t({}), t({}, null), t({ title: "Fix it" }), t({ title: "", issue_ref: "a/b#1" })], ["Ended before its task was read", "Reading its task", "Fix it", "a/b#1"], "titles");
+  eq([model.workSub(3, 10, "x"), model.workSub(1, 1, "x"), model.workSub(0, 0, "x")], ["3 pieces of work, 10 attempts.", "1 piece of work.", "x"], "the line above the list");
 });
 await leg("an unattested VERIFIED is never plain VERIFIED (FC-08)", () => {
   const r = row({ verdict: "VERIFIED", status: "completed", attested: false });
   eq(model.verdictOf(r), "UNVERIFIED", "label");
-  eq(model.bucket(r, none, none), "needs", "bucket");
 });
 await leg("stage table folds unknown stages into the one before", () => {
   eq(model.stageIndex("intake"), 0, "intake");
@@ -67,7 +81,6 @@ await leg("an unpriced run says why in plain words and shows the tokens it used,
   eq(model.spentPhrase({ ...base, token_sessions: 0, input_tokens: null, output_tokens: null, total_sessions: 0, status: "running" }), "nothing measured yet", "running, nothing yet");
   ok((model.unpricedWhy({ ...base, measured_sessions: 1, partial_usd: 0.5 }) ?? "").startsWith("1 of 3 sessions reported a dollar price"), "partly priced");
   eq([model.unpricedWhy({ ...base, cost_usd: 1.2 }), model.spentPhrase({ ...base, cost_usd: 1.2 })], [null, "$1.20 spent"], "priced");
-  ok(model.workCostLine({ attempts: 1, cost_usd_total: null, latest: { cost_usd: null } }).startsWith("no dollar price. Not every attempt reported a dollar price"), "work cost line");
 });
 // E3: red if releaseLine compares as strings ("11.9.0" > "11.10.0") or shows a line for an equal or older release.
 await leg("the sidebar release line shows only a newer stable release", () => {
@@ -261,7 +274,7 @@ await leg("pr-state: one gh pr list per repo, answers cached, an unanswered PR s
   eq(Object.fromEntries(Object.entries(done.states).map(([u, s]) => [u.split("/").pop(), s.state])), { "1": "merged", "2": "open", "3": "closed" }, "states from gh; PR 4 (gh gave nothing) and the run with no PR have none");
   const lists = gcalls.filter((a) => a[1] === "list");
   eq(lists.length, 1, "one pr list per repo");
-  eq(lists[0], ["pr", "list", "--repo", "o/r", "--state", "all", "--limit", "200", "--json", "number,state,mergedAt"], "fixed argv");
+  eq(lists[0], ["pr", "list", "--repo", "o/r", "--state", "all", "--limit", "200", "--json", "number,state,mergedAt,isDraft"], "fixed argv");
   eq(gcalls.filter((a) => a[1] === "view").map((a) => a[2]), ["4"], "a PR missing from the list is read singly");
   eq(t.db.select().from(prT).all().length, 3, "an unanswered PR is not stored as anything");
   const n = gcalls.length;
@@ -591,18 +604,6 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq(router.href.run("s", "r", "cost"), "#run/s/r/cost", "section address");
     eq(router.parse(router.href.run("a b", "r", "change")).run, { source: "a b", run: "r", section: "change" }, "round trip");
   });
-  await leg("work list: runs of one issue fold under the latest attempt; other work stands alone", () => {
-    const a = row({ run_id: "r3", issue_ref: "o/r#7", title: "T" }), b = row({ run_id: "r2", issue_ref: "o/r#7", title: "T" }), c = row({ run_id: "r1", issue_ref: "o/r#9", title: "U" }), t1 = row({ run_id: "x1" }), t2 = row({ run_id: "x2" });
-    const g = model.groupRuns([a, c, b, t1, t2]);
-    eq(g.map((x: { latest: { run_id: string }; earlier: { run_id: string }[] }) => `${x.latest.run_id}+${x.earlier.map((e) => e.run_id).join(",")}`), ["r3+r2", "r1+", "x1+", "x2+"], "groups");
-  });
-  await leg("work list: the label filter and the search box", () => {
-    const v = row({ verdict: "VERIFIED", status: "completed", title: "Add paging" }), f = row({ verdict: "FAILED", status: "completed", title: "Fix login" }), r = row({ status: "running", title: "Bulk api" });
-    eq([v, f, r].map((x) => model.matchesFilter(x, "attention", "")), [false, true, false], "not verified");
-    eq([v, f, r].map((x) => model.matchesFilter(x, "verified", "")), [true, false, false], "verified");
-    eq([v, f, r].map((x) => model.matchesFilter(x, "running", "")), [false, false, true], "running");
-    eq([v, f, r].map((x) => model.matchesFilter(x, "all", "LOGIN")), [false, true, false], "search ignores case");
-  });
   await leg("run page: the overview says the promise count and the holding item, and keeps the information lines out", async () => {
     const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
     const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
@@ -637,14 +638,13 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const wd = await import(join(ui, "components/WorkDetail.tsx"));
     const un = ["first unclassed line", "second unclassed line", "third unclassed line"].map((t) => ({ kind: "other", plain: t, holds: "unknown" as const, raw: t }));
     const at = (verdict: string) => { const d = { ...row({ verdict, status: "completed", title: "Add paging" }), stages: [], stages_completed: [], receipt: null, acceptance: [{ line: "a", status: "met", checks: 1, reason: null }], not_proven: un.map((x) => x.raw), not_proven_plain: un };
-      return renderToStaticMarkup(createElement(wd.RunPage, { r: d, d, err: null, section: "overview", back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {}, checks: { items: [], disclosed: { count: 0, groups: [] } } })) as string; };
+      return renderToStaticMarkup(createElement(wd.RunPage, { r: d, d, err: null, section: "overview", back: null, onGone: () => {}, checks: { items: [], disclosed: { count: 0, groups: [] } } })) as string; };
     const html = at("FAILED");
     if (!html.includes("Check the 3 things")) throw new Error("the lead card does not offer the 3 unclassed lines of a FAILED run");
-    if (html.includes("nothing holds the label")) throw new Error("the To check tile says nothing holds the label while the lead card lists 3 items");
-    if (!/<div class="k">To check<\/div><div class="v warn">3<\/div>/.test(html)) throw new Error("the To check tile does not count 3");
+    if (!/To check<i class="hot">3<\/i>/.test(html)) throw new Error("the To check tab does not count 3");
     if (html.includes("The work is done")) throw new Error("a FAILED run leads with the work is done");
     const p = at("PARTIAL");
-    if (!/<div class="k">To check<\/div><div class="v">0<\/div>/.test(p) || p.includes("Check the")) throw new Error("a PARTIAL run counted lines the server does not hold");
+    if (/To check<i class="hot"/.test(p) || p.includes("Check the")) throw new Error("a PARTIAL run counted lines the server does not hold");
   });
   await leg("run page review: the lead sentence follows the label and the promised lines, never the bare label", async () => {
     const wd = await import(join(ui, "components/WorkDetail.tsx"));
@@ -665,49 +665,35 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq(dt.runningStage("fix", [{ stage: "implement" }, { stage: "verify" }]).name, "Build", "a fix round still steps back to Build");
     eq(model.stageIndex("wall"), 1, "wall maps to Contract");
   });
-  await leg("work list review: Mark as seen moves a Needs you item to Delivered in the list and the counts; a newer attempt comes back", () => {
-    const w = (id: string, bucket: string, run: string) => ({ id, bucket, latest: { source_id: "s", run_id: run } });
-    const items = [w("a", "needs", "r1"), w("b", "needs", "r2"), w("c", "running", "r3"), w("d", "delivered", "r4")], seen = new Set(["s/r1", "s/r3"]);
-    eq(items.map((i) => model.workBucketSeen(i, seen)), ["delivered", "needs", "running", "delivered"], "buckets");
-    eq(model.workCountsSeen(items, seen), { needs: 1, running: 1, delivered: 2, all: 4 }, "counts");
-    eq(model.workBucketSeen(w("a", "needs", "r9"), seen), "needs", "a newer attempt has a new key");
-    eq(model.workCountsSeen(items, new Set()), { needs: 2, running: 1, delivered: 1, all: 4 }, "nothing seen");
-  });
 }
 
-// Lane E1/E2: the Changes list, a Change's page, the overview and the Organisation area (components/Changes.tsx, components/Org.tsx), drawn from
+// Lane E1/E2: the signed record of a piece of work and the Organisation area (components/Record.tsx, components/Org.tsx), drawn from
 // props with no fetch, and the tenancy probe read against a real createApp with the switch off and on.
 {
   const router = await import(join(ui, "lib/router.ts"));
-  const ch = await import(join(ui, "components/Changes.tsx"));
+  const rc = await import(join(ui, "components/Record.tsx"));
   const og = await import(join(ui, "components/Org.tsx"));
+  const sp = await import(join(ui, "components/Spend.tsx"));
   const sh = await import(join(ui, "components/Shell.tsx"));
   const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js"));
   const { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
   const draw = (c: unknown, p: Record<string, unknown>): string => renderToStaticMarkup(createElement(c, p));
   const chg = (o: Record<string, unknown>) => ({ change_id: "chg-1", request_ref: "acme/api#12", repo: "acme/api", status: "completed", pr_url: null, pr_state: null, verdict: "VERIFIED", last_run: null, run_count: 1,
     tampered: false, cost_usd: 1.25, partial_usd: 0, measured_sessions: 1, total_sessions: 1, decision_count: 0, approval_count: 0, deploy: null, first_seen: "2026-12-01T00:00:00Z", last_seen: "2026-12-01T00:00:00Z", ...o });
-  const st = { status: "", repo: "", q: "", cursors: [null] };
-  const list = (changes: unknown[]) => draw(ch.ChangeList, { page: { changes, total: changes.length, next_cursor: null }, err: null, loading: false, st, set: () => {}, repos: [], selected: null });
   const fact = (ts: string, data: Record<string, unknown>, signed: boolean | undefined) => ({ ts, source_id: "s", run_id: "r", seq: 1, from_stream: false, counted: signed === true, ...(signed === undefined ? {} : { in_signed_log: signed }), data });
   const detail = (o: Record<string, unknown>) => ({ ...chg({}), runs: [], runs_truncated: false, unsigned_decision_count: 0, unsigned_approval_count: 0, unsigned_deploy_count: 0, unsigned_link_count: 0,
     policy_decisions: [], approvals: [], deploys: [], links: [], ...o });
 
-  await leg("changes (E2): a Change whose cost the server gave as null reads unknown, never $0 or a sum", () => {
-    eq(model.changeCost({ cost_usd: null }), "unknown", "null");
-    eq(model.changeCost({ cost_usd: 0 }), "$0.00", "a measured zero is a zero");
-    const html = list([chg({ change_id: "chg-u", cost_usd: null, partial_usd: 3.5 })]);
-    if (!/<small>unknown<\/small>/.test(html)) throw new Error("the list row does not say unknown");
-    if (html.includes("$0.00") || html.includes("$3.50")) throw new Error("the list row shows a sum the server did not give");
+  await leg("record (E2): a tampered change says its label and its record cannot be trusted, in red words and not as a calm label", () => {
+    const page = draw(rc.RecordView, { c: detail({ verdict: "VERIFIED", tampered: true }), err: null });
+    if (!page.includes("TAMPERED") || !page.includes("cannot be trusted")) throw new Error("the record does not say tampered");
   });
-  await leg("changes (E2): a tampered Change reads TAMPERED in red even when its last run says VERIFIED", () => {
-    const t = chg({ change_id: "chg-t", verdict: "VERIFIED", tampered: true });
-    eq(model.changeVerdict(t), "TAMPERED", "label"); eq(model.changeTone(t), "bad", "tone");
-    const html = list([t]);
-    if (!html.includes('class="chip bad">TAMPERED<')) throw new Error("the list row does not show a red TAMPERED chip");
-    if (html.includes(">VERIFIED<")) throw new Error("the tampered Change shows VERIFIED");
-    const page = draw(ch.ChangePage, { c: detail({ verdict: "VERIFIED", tampered: true }), err: null, section: "overview", back: null });
-    if (!page.includes('class="chip bad">TAMPERED<') || !page.includes("cannot be trusted")) throw new Error("the Change page does not say tampered");
+  await leg("record: a piece of work with two change ids (an old attempt's change is its run id) shows the approvals and deploys of both, and TAMPERED of either", () => {
+    const w = { id: "w1", change_id: "chg-aaaa", runs: [{ change_id: "chg-aaaa" }, { change_id: "old1" }, {}] };
+    eq([rc.recordIds(w), rc.recordIds({ id: "w2", runs: [{}] }), rc.recordIds({ id: "w3", change_id: "c", runs: [] })], [["chg-aaaa", "old1"], ["w2"], ["c"]], "the ids read");
+    const both = rc.mergeChanges([detail({ change_id: "chg-aaaa" }), detail({ change_id: "old1", tampered: true, approvals: [fact("2026-12-01T01:00:00Z", { action: "merge", decision: "approved", approver: "alice" }, true)], deploy: { status: "succeeded", environment: "prod" }, deploys: [fact("2026-12-01T02:00:00Z", { environment: "prod", status: "succeeded" }, true)] })]);
+    const html = draw(rc.RecordView, { c: both, err: null });
+    if (!(html.includes("2 entries from signed") && html.includes("Deploy succeeded in prod.") && html.includes("cannot be trusted"))) throw new Error("the earlier attempt's record is not on the page");
   });
   await leg("changes (E2): unsigned events never appear in the signed group, and an event with no in_signed_log field is unsigned", () => {
     const d = detail({ approval_count: 1, unsigned_approval_count: 2,
@@ -715,15 +701,13 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
         fact("2026-12-01T03:00:00Z", { action: "deploy", decision: "approved", approver: "oldserver-nofield" }, undefined)] });
     const sp = model.splitFacts(d);
     eq([sp.signed.length, sp.unsigned.length], [1, 2], "split");
-    const html = draw(ch.ChangePage, { c: d, err: null, section: "record", back: null });
+    const html = draw(rc.RecordView, { c: d, err: null });
     const signed = /data-group="signed">([\s\S]*?)<\/div><\/div>/.exec(html)?.[1] ?? html.slice(0, html.indexOf("Not part of the signed record"));
     if (!signed.includes("alice-signed")) throw new Error("the signed approval is missing from the signed group");
     if (signed.includes("mallory") || signed.includes("oldserver")) throw new Error("an unsigned entry is in the signed group");
     const uns = html.slice(html.indexOf("Not part of the signed record"));
     if (!/<details class="grp unsigned">/.test(html) || /<details class="grp unsigned" open/.test(html)) throw new Error("the unsigned group is not a separate closed group");
     if (!uns.includes("mallory-unsigned") || !uns.includes("Unsigned approval claim") || /st ok|Approved by|approved by mallory/i.test(uns)) throw new Error("an unsigned item is shown as an approval");
-    const over = draw(ch.ChangePage, { c: d, err: null, section: "overview", back: null });
-    if (!over.includes("<b>1</b><span>0 decisions, 1 approval, all signed</span>")) throw new Error("the signed record tile does not use the server's signed counts");
   });
   await leg("changes (3d): signed true counts as signed only with counted true; neither flag is unsigned", () => {
     const base = fact("2026-12-01T01:00:00Z", { status: "succeeded", environment: "prod" }, undefined);
@@ -733,19 +717,15 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq(sp.signed.map((x: { f: { data: { status: string } } }) => x.f.data.status), ["a-signed"], "signed group");
     eq(sp.unsigned.map((x: { f: { data: { status: string } } }) => x.f.data.status).sort(), ["b-uncounted", "c-noflag"], "unsigned group");
   });
-  await leg("router (E1/E2): the new addresses round-trip and every older hash parses as before", () => {
-    const id = "CHG 0030/01?x";
-    eq(router.parse(router.href.change(id, "runs")), { view: "changes", run: null, change: { id, section: "runs" } }, "change with a section");
-    eq(router.parse(router.href.change("chg-1")), { view: "changes", run: null, change: { id: "chg-1", section: "overview" } }, "change overview");
-    eq(router.parse("#change/chg-1/nonsense").change, { id: "chg-1", section: "overview" }, "an unknown section falls back");
+  await leg("router (E1/E2): the addresses round-trip, a hash that names no page opens Needs you, and the pages that became tabs or rows have no address of their own", () => {
     eq(router.parse(router.href.org("tokens")), { view: "org", run: null, org: "tokens" }, "org tab");
     eq(router.parse("#org").org, "members", "org default tab");
-    eq([router.parse("#changes").view, router.parse("#overview").view], ["changes", "overview"], "views");
     const old: [string, unknown][] = [["#needs", { view: "needs", run: null }], ["#all", { view: "all", run: null }], ["#spend", { view: "spend", run: null }], ["#causes", { view: "causes", run: null }],
       ["#settings", { view: "setup", run: null }], ["#setup", { view: "setup", run: null }], ["", { view: "needs", run: null }], ["#junk", { view: "needs", run: null }],
+      ["#changes", { view: "needs", run: null }], ["#overview", { view: "needs", run: null }], ["#change/chg-1", { view: "needs", run: null }], ["#goals", { view: "needs", run: null }], ["#real", { view: "needs", run: null }], ["#get-started", { view: "needs", run: null }], ["#connect", { view: "needs", run: null }],
       ["#run/s/r/promised", { view: "all", run: { source: "s", run: "r", section: "promised" } }], ["#runs/s/r", { view: "all", run: { source: "s", run: "r", section: "overview" } }],
-      ["#run/s/r/change", { view: "all", run: { source: "s", run: "r", section: "change" } }]];
-    for (const [h, want] of old) eq(router.parse(h), want, `old hash ${h || "(empty)"}`);
+      ["#run/s/r/change", { view: "all", run: { source: "s", run: "r", section: "change" } }], ["#work/c1/record", { view: "all", run: null, work: { id: "c1", section: "record" } }]];
+    for (const [h, want] of old) eq(router.parse(h), want, `hash ${h || "(empty)"}`);
     eq(router.href.run("a b", "r/1", "cost"), "#run/a%20b/r%2F1/cost", "run links unchanged");
   });
   await leg("organisation (E1): tenancy off (route not mounted, or a host-guard 403) hides Organisation; on, the owner and a scoped token without org:read both show it", async () => {
@@ -766,7 +746,6 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const shell = (org: boolean) => draw(sh.Shell, { view: "needs", counts: {}, repos: [], repo: null, onRepo: () => {}, open: false, navOpen: false, setNavOpen: () => {}, onNew: () => {}, onToggleTheme: () => {}, theme: null, org, children: null });
     if (shell(false).includes("Organisation") || shell(false).includes("#org")) throw new Error("tenancy off: Organisation appears in the sidebar");
     if (!shell(true).includes('href="#org/members"')) throw new Error("tenancy on: no Organisation link");
-    if (!shell(false).includes('href="#overview"')) throw new Error("the Changes area is missing from the sidebar");
   });
   await leg("organisation (E1): a 403 on members says what this token may not see and how to do it from the terminal; the owner's 400 is explained", () => {
     const view = (err: unknown, tab = "members") => draw(og.OrgView, { tab, who: { kind: "user", actor: "user:rita@acme", role: "viewer", scopes: ["runs:read"] }, data: { err }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
@@ -785,22 +764,10 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const members = draw(og.OrgView, { tab: "members", who: null, data: { members: [{ user_id: "u1", role: "member", email: bad, name: bad }] }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
     const tokens = draw(og.OrgView, { tab: "tokens", who: null, data: { tokens: [{ id: "t1", name: bad, org_id: "acme", user_id: null, role: "viewer", scopes: ["runs:read"], created_at: "2026-12-01T00:00:00Z", expires_at: null, revoked_at: null, last_used_at: null }] }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
     const audit = draw(og.OrgView, { tab: "audit", who: null, data: { audit: { actions: [{ id: 1, ts: "2026-12-01T00:00:00Z", actor: bad, kind: bad, target: bad, result: "ok", detail: bad }], total: 1, next_cursor: null } }, loading: false, page: 0, setPage: () => {}, q: "", setQ: () => {}, auditAt: 0, onAudit: () => {} });
-    const changeList = list([chg({ request_ref: bad, repo: bad })]);
-    const page = (pr: string) => draw(ch.ChangePage, { c: detail({ request_ref: bad, pr_url: pr, approvals: [fact("2026-12-01T01:00:00Z", { approver: bad, decision: bad }, true), fact("2026-12-01T01:00:00Z", { approver: bad }, false)] }), err: null, section: "record", back: null });
-    for (const [w, h] of [["members", members], ["tokens", tokens], ["audit", audit], ["change list", changeList], ["change page", page("javascript:alert(1)")], ["change page with a ref", page("acme/api#12")]] as const) {
+    const page = draw(rc.RecordView, { c: detail({ request_ref: bad, approvals: [fact("2026-12-01T01:00:00Z", { approver: bad, decision: bad }, true), fact("2026-12-01T01:00:00Z", { approver: bad }, false)] }), err: null });
+    for (const [w, h] of [["members", members], ["tokens", tokens], ["audit", audit], ["signed record", page]] as const) {
       if (/<img|<script|href="javascript|<[^>]*\sonerror=/i.test(h) || !h.includes("&lt;img src=x onerror=alert(1)&gt;")) throw new Error(`${w}: server text became markup or a link, or was not shown as text`);
     }
-    if (/<a [^>]*href="acme/.test(page("acme/api#12"))) throw new Error("a bare ref became a relative link");
-    if (!draw(ch.ChangePage, { c: detail({ pr_url: "https://github.com/acme/api/pull/12" }), err: null, section: "overview", back: null }).includes('href="https://github.com/acme/api/pull/12"')) throw new Error("a real pull request is not linked");
-  });
-  await leg("changes (E2): a deploy that is not 'succeeded' never colours the label red; a merged pull request is never called open or waiting", () => {
-    for (const status of ["deploy_started", "deploy_failed", "deploy_brand_new_status"]) eq(model.changeTone(chg({ verdict: "VERIFIED", status })), "ok", `VERIFIED with ${status}`);
-    eq(model.changeStatusText("deploy_started"), "Deploy started", "deploy words");
-    eq(model.changeStatusText("pr_opened"), "Pull request opened", "pr_opened words");
-    const html = list([chg({ verdict: "VERIFIED", status: "deploy_started" }), chg({ change_id: "chg-m", status: "pr_opened", pr_state: { state: "merged", merged_at: null, checked_at: "2026-12-01T00:00:00Z" } })]);
-    if (html.includes('class="chip bad">VERIFIED')) throw new Error("a started deploy turned the VERIFIED label red");
-    const ov = draw(ch.OverviewView, { days: 7, setDays: () => {}, d: { active: { changes: [], total: 0, next_cursor: null }, deployed: 0, prOpen: 1, stats: null, changesErr: null, statsErr: null } });
-    if (/Pull request open[^e]|waiting on review/.test(html + ov)) throw new Error("pr_opened is worded as an open or waiting pull request");
   });
   await leg("stream (E1): a tenancy-guard 403 on /v1/stream stops the stream and never shows the service as down; a 403 with no code still counts", async () => {
     const api = await import(join(ui, "api.ts"));
@@ -819,26 +786,16 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
       if (host.down !== 1 || host.calls < 2) throw new Error(`a 403 with no tenancy code must still count as a miss: ${JSON.stringify(host)}`);
     } finally { globalThis.fetch = real; }
   });
-  await leg("overview (E2): tiles are the server's numbers; a 403 on changes says so and the run tiles still show; cost per change is not shown", () => {
-    const stats = { since: null, runs_total: 9, runs_finished: 8, runs_running: 1, blocked_waiting: 2, verified_rate: 0.5, breakdown: { verified: 4, failed: 3, already_satisfied: 0, other: 1 }, verified_unchecked: 0, cost: { measured_usd: 12.5, measured_runs: 6, partial_usd: 1, partial_runs: 2, label: "partial" } };
-    const html = draw(ch.OverviewView, { days: 30, setDays: () => {}, d: { active: null, deployed: null, prOpen: null, stats, changesErr: { status: 403, code: "scope_missing" }, statsErr: null } });
-    if (!html.includes("The signed-in token may not see changes.")) throw new Error("no 403 sentence for changes");
-    if (!html.includes("<b>4</b><span>of 8 finished runs</span>") || !html.includes("<small>Ended on a spec conflict</small><b>2</b><span>finished runs that stopped on a question") || !html.includes("$12.50")) throw new Error("the run tiles do not show the server's numbers");
-    const ok = draw(ch.OverviewView, { days: 7, setDays: () => {}, d: { active: { changes: [chg({})], total: 17, next_cursor: "5" }, deployed: 3, prOpen: 4, stats, changesErr: null, statsErr: null } });
-    if (!ok.includes("<b>17</b>") || !ok.includes("<b>3</b>") || !ok.includes("<b>4</b>")) throw new Error("the change totals are not the server's totals");
-    if (/Cost per change<\/small>/.test(ok)) throw new Error("a cost per change tile was invented");
-    // review: every run of the period is accounted for in the spend caption, and runs that needed no change are named beside Not verified
-    eq(ch.spendCaption(stats), "6 of 9 runs priced; left out: 2 not fully priced, 1 with no price", "spend caption");
-    eq(ch.spendCaption({ runs_total: 3, cost: { measured_runs: 3, partial_runs: 0 } }), "3 of 3 runs priced", "spend caption with nothing left out");
-    eq(ch.notVerifiedCaption({ breakdown: { failed: 2, already_satisfied: 4, other: 1 }, verified_unchecked: 1 }), "2 failed, partial or tampered, 2 other; 4 more needed no change", "not verified caption");
-    if (html.includes("Waiting on a person") || /href="#needs"[^>]*><small>Ended on a spec conflict/.test(html)) throw new Error("the spec conflict tile still reads as, or links to, the Needs you list");
+  await leg("spend: the three numbers are the server's one count of pieces of work; unpriced work is said, and a signature nobody checked is never counted as verified", () => {
+    const res = (o: Record<string, unknown>) => ({ since: null, pieces: 9, ended: 8, running: 1, verified: 2, unchecked: 0, spend_usd: 12.5, unpriced: 3, cost_per_verified_usd: 3.25, cost_per_verified_n: 2, ...o });
+    const page = (o: Record<string, unknown>): string => draw(sp.SpendView, { work: { work: [], total: 0, next_cursor: null, counts: {}, hidden: { count: 0, examples: [] }, results: res(o) }, err: null, runs: [], prs: null }).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+    const a = page({}); for (const t of ["Spent $12.50 6 of 9 pieces of work priced, the rest left out", "Verified 2 of 8 finished pieces of work", "Cost per verified piece $3.25 all finished work, over the 2 verified"]) if (!a.includes(t)) throw new Error(`lacks "${t}": ${a.slice(0, 500)}`);
+    const b = page({ verified: 0, unchecked: 3, cost_per_verified_usd: null, cost_per_verified_n: 0, unpriced: 9, spend_usd: 0 }); for (const t of ["Spent not measured", "3 more say verified, but nobody checked their signature", "Cost per verified piece not measured nothing verified yet"]) if (!b.includes(t)) throw new Error(`lacks "${t}": ${b.slice(0, 500)}`);
   });
-  await leg("changes (E2, review): an entry the server did not count is unsigned even when it says it is in a signed log; a pull request link names its host", () => {
+  await leg("record (E2, review): an entry the server did not count is unsigned even when it says it is in a signed log; the run page links only an https pull request", () => {
     const d = detail({ approval_count: 0, unsigned_approval_count: 1, approvals: [{ ...fact("2026-12-01T01:00:00Z", { action: "merge", decision: "approved", approver: "uncounted" }, true), counted: false }] });
     const sp = model.splitFacts(d);
     eq([sp.signed.length, sp.unsigned.length], [0, 1], "counted false is never signed");
-    const page = draw(ch.ChangePage, { c: detail({ pr_url: "https://github.com.evil.example/a/b/pull/2" }), err: null, section: "overview", back: null });
-    if (!page.includes("on github.com.evil.example")) throw new Error("the pull request link does not show its host");
     // the run page links any forge's https pull or merge request and nothing else
     eq([model.safeHttpsHref("https://gitlab.example/g/p/-/merge_requests/4"), model.safeHttpsHref("javascript:alert(1)"), model.safeHttpsHref("http://github.com/a/b/pull/1"), model.safeHttpsHref("https://u:p@github.com/a/b/pull/1"), model.safeHttpsHref("//evil.example/x"), model.safeHttpsHref("local:///tmp/o.git#b")],
       ["https://gitlab.example/g/p/-/merge_requests/4", null, null, null, null, null], "run page link targets");
@@ -858,10 +815,9 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
   await leg("F2: a check failing on the change stays PARTIAL", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "verify" && e.type === "stage.completed") (e.data.checks as unknown[]).push({ name: "vitest:new.test.ts", result: "fail" }); })), { display_label: "PARTIAL", display_reason: "1 check fails on the change" }, "failing"));
   await leg("F2: more than five items to check stays PARTIAL", () => eq(at("PARTIAL", evs((e) => { if (e.stage === "seal" && e.type === "stage.completed") (e.data.not_proven as string[]).push(...[1, 2, 3, 4, 5].map((i) => `weakened test: t${i}.test.ts`)); })), { display_label: "PARTIAL", display_reason: "6 items to check, more than 5" }, "six"));
   await leg("F2: a VERIFIED run keeps its verdict as the label", () => eq(at("VERIFIED"), { display_label: "VERIFIED", display_reason: null }, "verified"));
-  await leg("F2: chip and tone show READY FOR REVIEW in amber; bucket and filters still read the verdict", () => {
+  await leg("F2: chip and tone show READY FOR REVIEW in amber", () => {
     const r = row({ verdict: "PARTIAL", effective_verdict: "PARTIAL", status: "completed", display_label: "READY FOR REVIEW", display_reason: "1 item to check" });
-    eq(model.chipText(r), "READY FOR REVIEW", "chip"); eq(model.tone(r), "warn", "tone (amber, never bad)"); eq(model.bucket(r, none, none), "needs", "bucket");
-    eq(model.matchesFilter(r, "attention", ""), true, "Not verified filter"); eq(model.matchesFilter(r, "verified", ""), false, "Verified filter");
+    eq(model.chipText(r), "READY FOR REVIEW", "chip"); eq(model.tone(r), "warn", "tone (amber, never bad)");
     eq(model.chipText(row({ verdict: "VERIFIED", effective_verdict: "VERIFIED", status: "completed", display_label: "READY FOR REVIEW" })), "VERIFIED", "a display label never relabels a non-PARTIAL run");
     eq(model.chipText(row({ verdict: "PARTIAL", effective_verdict: "PARTIAL", status: "completed" })), "PARTIAL", "no display label: the verdict");
   });
@@ -892,17 +848,17 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
   await send("POST", "/v1/ingest", { source: "8fc4ef0141d25c4e", run_id: fx.run_id, events: fx.events.map((e, seq) => ({ v: 1, seq, ts: e.ts, run: fx.run_id, type: e.type, stage: e.stage, data: e.data })) });
   const base = `/v1/runs/8fc4ef0141d25c4e/${fx.run_id}`;
   const d = await (await send("GET", base)).json(), checks = await (await send("GET", `${base}/checks`)).json(), decisions = await (await send("GET", `${base}/decisions`)).json(), work = await (await send("GET", "/v1/work?bucket=all")).json();
-  const page = (section: string, over: Record<string, unknown> = {}): string => renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...over }, d: { ...d, ...over }, err: null, section, back: null, bucket: "needs", onDismiss: () => {}, onGone: () => {}, checks, decisions, events: [] }));
+  const page = (section: string, over: Record<string, unknown> = {}): string => renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...over }, d: { ...d, ...over }, err: null, section, back: null, onGone: () => {}, checks, decisions, events: [] }));
   const text = (h: string): string => h.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
 
-  await leg("hub actions: one count everywhere: the list row, the headline, the tab badge, the To check tile and tab all count 3 items, grouped by kind (2 reviewer findings, 1 check did not run); PR not opened is never an item", () => {
+  await leg("hub actions: one count everywhere: the list row, the headline, the tab badge and the To check tab all count 3 items, grouped by kind (2 reviewer findings, 1 check did not run); PR not opened is never an item", () => {
     eq([d.display_reason, checks.items.length], ["2 left to finish, 1 to check", 3], "the run's own reason and the server's three items");
     const line = "3 things keep it from verified: 2 reviewer findings are still open, and 1 check did not run.";
     eq(model.workReason(work.work[0]), line, "the work list row");
     const over = page("overview"), open = page("open");
     if (!text(over).includes(line) || !text(open).includes(line)) throw new Error("the Overview or To check does not name the two kinds");
     if (!/To check<i class="hot">3<\/i>/.test(over)) throw new Error("the tab badge is not 3");
-    if (!/<div class="k">To check<\/div><div class="v warn">3<\/div>/.test(over)) throw new Error("the To check tile is not 3");
+    if (/class="tiles"/.test(over)) throw new Error("the Overview repeats the tabs as tiles");
     if (!text(open).includes("3 things to check.") || !text(over).includes("Check the 3 things") || !text(over).includes("3 things need your eyes")) throw new Error("To check, the button or the headline does not say 3 things");
     const nums = (h: string): string[] => [...h.matchAll(/<span class="num">(\d+)<\/span>/g)].map((m) => m[1]!);
     eq([nums(open), nums(over)], [["1", "2", "3"], ["1", "2", "3"]], "each item numbered 1, 2, 3 on To check and the Overview");
@@ -930,22 +886,69 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     eq([f.tag, f.short, f.more, f.cut], ["UNMET", "First sentence here is long enough.", true, true], "finding reading");
     eq([model.notRunWhy("no tests executed (ran 0 tests, empty or all skipped)")?.startsWith("The file ran"), model.notRunWhy("odd reason"), model.notRunWhy(null)], [true, "Loki recorded: odd reason", null], "why a check did not run");
   });
-  await leg("hub actions: delivery is at the top: no pull request names why, the branch, the command and Open the pull request as the primary button; with a pull request it is a link and the next action is the fix", () => {
+  await leg("hub actions: delivery comes right after the result: no pull request names why, the branch, the command and Open the pull request as the primary button; with a pull request it is a link and the next action is the fix", () => {
     const over = page("overview");
     const top = over.indexOf("No pull request was opened."), lead = over.indexOf("Not verified yet.");
-    if (top < 0 || top > lead) throw new Error("the delivery card is not above the lead card");
+    if (top < 0 || lead < 0 || top < lead) throw new Error("the delivery card is not just below the lead card, the result");
     for (const want of ["Loki could not push the branch to GitHub: the push was refused or failed.", "engine10-push: push refused or failed (rc=1)", `loki/${fx.run_id}`, `loki start --resume ${fx.run_id}`]) if (!over.includes(want)) throw new Error(`delivery lacks: ${want}`);
     if (!new RegExp(`<p class="plain">Branch <span class="mono">loki/${fx.run_id}</span> at commit <span class="mono">[0-9a-f]{7}</span>, in this machine`).test(over) && !over.includes(`<p class="plain">Branch <span class="mono">loki/${fx.run_id}</span>, in this machine`)) throw new Error("the branch (and commit) are not on one line");
     if (!/<details open=""><summary>What the run recorded<\/summary>/.test(over)) throw new Error("the generic push reason does not show the run's own line open");
     eq((over.match(/class="btn pri"/g) ?? []).length, 1, "one primary button");
     if (!/<button class="btn pri"[^>]*>Open the pull request<\/button>/.test(over)) throw new Error("Open the pull request is not the primary button");
-    if (!page("promised").includes("No pull request was opened.")) throw new Error("delivery is not shown on another tab");
+    if (page("promised").includes("No pull request was opened.")) throw new Error("delivery is repeated on another tab");
     const withPr = page("overview", { pr_url: "https://github.com/asklokesh/FireLater/pull/120", pr_draft: true });
     if (!withPr.includes(">draft pull request #120 on github.com</a>") || withPr.includes(">Open the pull request</button>")) throw new Error("with a pull request the card is not its link");
     if (!/<button class="btn pri"[^>]*>Have Loki fix these 3<\/button>/.test(withPr)) throw new Error("with a pull request the fix is not the primary action");
     eq([model.nextAction({ canPublish: true, canFix: true, findings: 2, holding: 2, canReady: false }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 1, canReady: false }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 1, canReady: true }), model.nextAction({ canPublish: false, canFix: true, findings: 0, holding: 0, canReady: false })], ["publish", "check", "ready", null], "the order");
     const failed = page("overview", { verdict: "FAILED", effective_verdict: "FAILED", display_label: "FAILED" });
     if (!/<button class="btn" disabled="" title="Loki opens a pull request only for work labelled[^"]*">Open the pull request<\/button>/.test(failed)) throw new Error("a FAILED run's Open the pull request is not off with its reason");
+  });
+  // The work page (lane 8, 12.0.0). Plants (each turned its leg red, then restored): the overview draws the tiles again (W1); WorkSummary's cost card back above the verdict (W1);
+  // `again` asks for an issue ref (W2); a tab is a button again (W3); App.tsx steps on ArrowDown (W4).
+  const router = await import(join(ui, "lib/router.ts")), wk = work.work[0], onWork = (section: string, over: Record<string, unknown> = {}): string => renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...over }, d: { ...d, ...over }, err: null, section, back: null, onGone: () => {}, checks, decisions, events: [], work: wk, workPage: true, base: (x: string) => `#work/chg-1${x === "overview" ? "" : `/${x}`}` }));
+  await leg("W1 the work page opens on the result and the next step; attempts and cost are one link in the header and live in their tabs; no tile repeats a tab", () => {
+    const over = onWork("overview"), v = over.indexOf('class="verdict"');
+    ok0(v > 0, "no result sentence"); ok0(!/class="tiles"|class="card fact"/.test(over), "tiles repeat the tabs"); ok0(!text(over).includes("Cost:"), "the cost card is back on the overview");
+    ok0(/<a href="#work\/chg-1\/history">\d+ attempts?, [^<]+<\/a>/.test(over), "no attempts line in the header");
+    const buttons = [...over.matchAll(/<(?:button|a)[^>]*class="btn[^"]*"[^>]*>([^<]+)</g)].map((m) => m[1]);
+    ok0(buttons.length > 0 && over.indexOf("btn") > v, "no next step after the result");
+    ok0(over.indexOf("No pull request was opened.") > v, "the pull request is above the result");
+  });
+  await leg("W2 a failed run from a brief has a next step: Start again, from the recorded task", () => {
+    const bare = { issue_ref: null, pr_url: null, pr_draft: null, verdict: "FAILED", effective_verdict: "FAILED", display_label: "FAILED", task_source: "text", asked: "Redesign the settings page", title: "Redesign the settings page", not_proven: [], not_proven_plain: [], holds: null };
+    const brief = renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...bare }, d: { ...d, ...bare }, err: null, section: "overview", back: null, onGone: () => {}, checks: { items: [], disclosed: { count: 0, groups: [] } }, decisions: null, events: [], work: wk, workPage: true }));
+    ok0(/<button class="btn[^"]*"[^>]*>Start again<\/button>/.test(brief), "no Start again on a brief"); ok0(!brief.includes("Mark as seen"), "a seen button");
+    ok0(!/<button class="btn[^"]*" disabled=""[^>]*>Start again/.test(brief), "Start again is off");
+  });
+  await leg("W2b a brief whose pull request is open is not offered Start again: it would begin from nothing and open a second one; Open on GitHub and one sentence stand in its place", () => {
+    const draft = { issue_ref: null, pr_url: "https://github.com/acme/api/pull/9", pr_draft: true, verdict: "PARTIAL", effective_verdict: "PARTIAL", display_label: "PARTIAL", task_source: "text", asked: "Redesign the settings page", title: "Redesign the settings page" };
+    const page = (r: Record<string, unknown>, pr: unknown = undefined) => renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...r }, d: { ...d, ...r }, err: null, section: "overview", back: null, onGone: () => {}, checks: { items: [], disclosed: { count: 0, groups: [] } }, decisions: null, events: [], work: wk, workPage: true, ...(pr ? { pr } : {}) }));
+    const open = page(draft);
+    ok0(!/>Start again</.test(open), "Start again on an open draft"); ok0(/<a class="btn"[^>]*href="https:\/\/github.com\/acme\/api\/pull\/9"[^>]*>Open on GitHub<\/a>/.test(open), "no Open on GitHub"); ok0(text(open).includes("Start again would begin from nothing"), "no sentence");
+    ok0(/>Start again</.test(page({ ...draft, pr_url: null, pr_draft: null })), "a brief with no pull request has lost Start again");
+  });
+  await leg("W3 every tab has an address, Proof and Attempts too, and the digit keys count them all", () => {
+    const over = onWork("overview"), nav = /<nav class="tabs"[\s\S]*?<\/nav>/.exec(over)![0];
+    ok0(!nav.includes("<button"), "a tab is a button"); ok0(nav.includes('href="#work/chg-1/proof"') && nav.includes('href="#work/chg-1/history"') && nav.includes('href="#work/chg-1/record"'), "Proof, Attempts or the signed record has no address");
+    eq([router.parse("#work/chg-1/proof").work, router.parse("#work/chg-1/history").work, router.parse("#run/s/r/proof").run, router.href.work("chg-1", "history")], [{ id: "chg-1", section: "proof" }, { id: "chg-1", section: "history" }, { source: "s", run: "r", section: "proof" }, "#work/chg-1/history"], "routes");
+    ok0(onWork("proof").includes("aria-current=\"page\"") && /href="#work\/chg-1\/proof"[^>]*aria-current="page"/.test(onWork("proof")), "the open tab is not marked");
+  });
+  // Plants (each turned its leg red, then restored): liveSpend reads the first spend.now and not the newest (L1); a null usd reads as $0.00 (L1); the over-the-quote line stops at 1x (L1); spend.now is not kept (L1).
+  await leg("L1 a running work page shows the dollars so far from the newest spend.now, says not measured for null, and only says it when the spend passes twice the quote", async () => {
+    const at = (seq: number, data: Record<string, unknown>) => ({ seq, ts: "2026-12-20T10:00:00Z", type: "spend.now", stage: null, data });
+    const det = await import(join(ui, "lib/detail.ts"));
+    eq(det.liveSpend([]), null, "none arrived: nothing new is drawn");
+    eq(det.liveSpend([at(1, { usd: 0.4, quoted_usd: 3, sessions: 1 }), at(2, { usd: 2.5, quoted_usd: 3, sessions: 2 })]), { now: "$2.50 so far.", quote: null }, "the newest one, under the quote");
+    eq(det.liveSpend([at(1, { usd: 6.5, quoted_usd: 3, sessions: 2 })]), { now: "$6.50 so far.", quote: "That is more than twice the $3.00 the start quoted. It goes on until it ends or you stop it." }, "over twice the quote: said, never stopped");
+    eq(det.liveSpend([at(1, { usd: 6, quoted_usd: 3, sessions: 2 })])?.quote, null, "exactly twice is not more");
+    eq(det.liveSpend([at(1, { usd: null, quoted_usd: null, sessions: 0 })]), { now: "Nothing is measured yet.", quote: null }, "null is not measured, never $0.00");
+    ok0(det.keepEvent(at(1, {})), "spend.now is not kept by the page");
+    const live = { status: "running", verdict: null, effective_verdict: null, ended_at: null, current_stage: "implement", cost_usd: null, partial_usd: null };
+    const runPage = renderToStaticMarkup(createElement(wd.RunPage, { r: { ...d, ...live }, d: { ...d, ...live }, err: null, section: "overview", back: null, onGone: () => {}, events: [at(1, { usd: 6.5, quoted_usd: 3, sessions: 2 })] }));
+    ok0(text(runPage).includes("$6.50 so far.") && text(runPage).includes("more than twice the $3.00 the start quoted") && text(runPage).includes("$6.50 spent"), "the running page does not show the live dollars");
+  });
+  await leg("W4 the arrow keys scroll: j and k step the lists, no page answers an arrow to change the open work", () => {
+    for (const f of ["App.tsx", "components/Checks.tsx", "components/Goals.tsx", "components/WorkList.tsx"]) ok0(!/Arrow(Up|Down)/.test(readFileSync(join(ui, f), "utf8")), `${f} answers an arrow`);
   });
   t.close(); rmSync(dir, { recursive: true, force: true });
   if (prevAllow === undefined) delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; else process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = prevAllow;
@@ -980,6 +983,22 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
   const dec = (o: Record<string, unknown> = {}) => ({ source_id: "s", run_id: "r", display_label: "READY FOR REVIEW", decidable: true, receipt_sha256: "f".repeat(64), pr_url: "https://github.com/o/r/pull/7", items: [item()], all_fair: false, decisions: [], ready: null, ...o });
   const view = (d: unknown, extra: Record<string, unknown> = {}) => html(createElement(ci.DecisionsView, { dec: d, checks: [], busy: false, msg: null, retry: {}, onDecide: () => {}, onReady: () => {}, onSendBack: () => {}, ...extra }));
 
+  // Plants (each turned its leg red, then restored): the button is drawn for one item; it is drawn on a run that takes no decisions; it counts items already decided.
+  await leg("B1 two or more undecided items get one Mark all fair button; one item, a run that takes no decisions, and every item decided do not", () => {
+    const three = dec({ items: [item({ id: "a1" }), item({ id: "a2" }), item({ id: "a3", decision: "fair" })] });
+    ok0(view(three, { onAll: () => {} }).includes(">Mark all 2 fair</button>"), "no Mark all 2 fair for two undecided items");
+    for (const [w, d, extra] of [["one item", dec(), { onAll: () => {} }], ["not decidable", dec({ decidable: false, items: [item({ id: "a1" }), item({ id: "a2" })] }), { onAll: () => {} }], ["all decided", dec({ items: [item({ id: "a1", decision: "fair" }), item({ id: "a2", decision: "fair" })] }), { onAll: () => {} }], ["no handler", three, {}]] as const)
+      ok0(!view(d, extra).includes("Mark all"), `${w}: a Mark all button`);
+  });
+  await leg("B1b Mark all fair posts one fair decision for each undecided item and none for a decided one, and stops with the server's reason when one is refused", async () => {
+    const items = [item({ id: "a1" }), item({ id: "a2", decision: "fair" }), item({ id: "a3" }), item({ id: "a4" })], post = (id: string, d: "fair" | "not_fair") => api.postDecision("s", "r", id, d);
+    sent = []; answer = () => json({ ok: true, existing: false, decision: {}, all_fair: false, retry: null });
+    eq(await ci.markAllFair(items, post), "Recorded: 3 items are fair.", "the message");
+    eq(sent.map((x) => [x.method, x.path, x.body]), ["a1", "a3", "a4"].map((id) => ["POST", "/v1/runs/s/r/decisions", { item: id, decision: "fair" }]), "one post for each undecided item");
+    sent = []; answer = (x) => ((x.body as { item?: string } | null)?.item === "a3" ? json({ error: "Decisions are taken only on a run labelled READY FOR REVIEW.", code: "not_decidable" }, 409) : json({ ok: true, existing: false, decision: {}, all_fair: false, retry: null }));
+    let said = ""; try { await ci.markAllFair(items, post); } catch (e) { said = (e as Error).message; }
+    ok0(said.includes("READY FOR REVIEW"), `the refusal is not said: ${said}`); eq(sent.length, 2, "it stops at the refused item");
+  });
   await leg("hub wiring: To check calls GET and POST decisions, ready and the returned retry request with the server's paths and bodies", async () => {
     sent = []; answer = (s) => json(s.path.endsWith("/decisions") && s.method === "POST" ? { ok: true, existing: false, decision: {}, all_fair: false, retry: { method: "POST", path: "/v1/runs/s%201/r/retry", headers: {}, body: {}, note: "n", note_carried: false } } : s.method === "GET" ? dec() : { ok: true });
     await api.getDecisions("s 1", "r");
@@ -1118,9 +1137,9 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
   });
   // RELEASE C (written 2026-12-10, not run). Planted defects, each turning this leg red: router.ts parse ignores "?" (the query reads undefined);
   // Runners.tsx groupRunners keys a runner by its first repository only (c/d lacks the runner); RunnersView drops the "Show gone" toggle (the page
-  // lacks "Show gone (2)"); WorkDetail.tsx ranOn ignores started_by (by reads "not recorded"); WorkList.tsx workSpecs drops the runner filter.
+  // lacks "Show gone (2)"); WorkDetail.tsx ranOn ignores started_by (by reads "not recorded").
   await leg("hub wiring: list filters live in the hash query, the Runners page groups by pool and repository with a Show gone count and the remote-name note, and a run shows where it ran and who started it", async () => {
-    const router = await import(join(ui, "lib/router.ts")), wd = await import(join(ui, "components/WorkDetail.tsx")), wl = await import(join(ui, "components/WorkList.tsx"));
+    const router = await import(join(ui, "lib/router.ts")), wd = await import(join(ui, "components/WorkDetail.tsx"));
     eq([router.parse("#all?repo=a%2Fb&runner=rn_x").query, router.parse("#all").query, router.withQuery("#runners?x=1", { q: "rn_y", z: "" }), router.parse("#run/s/r/promised?x=1").run?.section], [{ repo: "a/b", runner: "rn_x" }, undefined, "#runners?q=rn_y", "promised"], "hash query");
     const rn = (o: Record<string, unknown>) => ({ id: "rn_abcdefghijklmnop", name: "laptop", kind: "cli", version: "11.218.0", running: 0, capacity: null, holding: null, last_heard_at: "2026-12-10T10:00:00Z", state: "live", version_behind: false, identity: "reported", source: null, where: "machine", pool: null, repos: [], runs_total: 0, last_run_at: null, ...o });
     const rows = [rn({ id: "rn_pppppppppppppppp", name: "pod-0", where: "pod", pool: "workers", repos: ["a/b", "c/d"] }), rn({ id: "rn_qqqqqqqqqqqqqqqq", name: "pod-1", where: "pod", pool: "workers", repos: ["a/b"] })];
@@ -1129,15 +1148,15 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     for (const t of ["workers", "2 live, 0 quiet", "Show gone (2)", "pod-0", "a/b, c/d", "A remote Hub never gets a user or host name by default"]) if (!page.includes(t)) throw new Error(`the runners page lacks: ${t}`);
     eq(wd.ranOn({ runner: { id: "rn_pppppppppppppppp", name: "pod-0", where: "pod", pool: "workers", version: "11.218.0" }, actor: "ana", started_by: "hub:local" }), { name: "pod-0", detail: "pod, pool workers, Loki 11.218.0", by: "the Hub (local), ana", href: "#runners?q=rn_pppppppppppppppp" }, "ran on");
     eq(wd.ranOn({ runner: null, actor: null, started_by: null }), null, "nothing recorded: no tile");
-    eq(wl.workSpecs([{ origin_repo: "a/b", runner: { id: "rn_pppppppppppppppp", name: "pod-0" }, actor: "ana", model: "sonnet" }] as never, 0).map((f: { key: string; options: unknown[] }) => [f.key, f.options.length]), [["repo", 1], ["runner", 1], ["actor", 1], ["model", 1], ["since", 3]], "work filters");
   });
   // HUB FILTERS R2 (written, not run). Defects: FilterBar.tsx choicesOf drops runners (the runner count reads 0); Spend.tsx runMatches ignores runner (match
   // row reads 2); Org.tsx auditSpecs drops the kind groups (kinds read 2); api.ts listAudit drops kind (the path lacks kind=run.).
   await leg("hub wiring: Changes, Spend, Why runs fail and the audit log share the filter choices, filter runs the server's way, and send their filters", async () => {
     const fb = await import(join(ui, "components/FilterBar.tsx")), sp = await import(join(ui, "components/Spend.tsx")), org = await import(join(ui, "components/Org.tsx"));
     const rows = [{ origin_repo: "a/b", runner: { id: "rn_x", name: "pod-1" }, actor: "ana", model: "sonnet", started_at: "2026-12-09T00:00:00Z" }, { origin_repo: "c/d", runner: null, actor: "bo", model: "haiku", started_at: "2026-11-01T00:00:00Z" }];
-    const c = fb.choicesOf(rows);
-    eq([c.repos.length, c.runners.length, c.actors.length, c.models.length, fb.viewSpecs(c, ["runner", "since"], 0).map((x: { key: string }) => x.key).join(",")], [2, 1, 2, 2, "runner,since"], "choices");
+    const f = (...v: string[]) => ({ values: v.map((value) => ({ value, n: 1 })), more: false }), c = fb.choicesOf({ repos: f("c/d", "a/b"), actors: f("bo", "ana"), models: f("sonnet", "haiku"), runners: { values: [{ value: "rn_x", name: "pod-1", n: 3 }, { value: "rn_y", name: null, n: 1 }], more: false } });
+    eq([c, fb.choicesOf(undefined).repos], [{ repos: ["a/b", "c/d"], runners: [["rn_x", "pod-1"], ["rn_y", "rn_y"]], actors: ["ana", "bo"], models: ["haiku", "sonnet"] }, []], "the server's facets, each by name");
+    eq([c.repos.length, c.runners.length, c.actors.length, c.models.length, fb.viewSpecs(c, ["runner", "since"], 0).map((x: { key: string }) => x.key).join(",")], [2, 2, 2, 2, "runner,since"], "choices");
     eq([rows.filter((r) => sp.runMatches(r, { runner: "rn_x" })).length, rows.filter((r) => sp.runMatches(r, { repo: "C/D" })).length, rows.filter((r) => sp.runMatches(r, { since: "2026-12-01" })).length], [1, 1, 1], "client match");
     eq(org.auditSpecs([{ actor: "owner", kind: "run.start" }, { actor: "owner", kind: "runner.seen" }], 0)[1].options.length, 4, "kinds and groups");
     sent = []; answer = () => json({ actions: [], total: 0, next_cursor: null });
@@ -1175,10 +1194,22 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const noop = () => {};
     const props = (o: Record<string, unknown> = {}) => ({ repo: "acme/api", st: { data, err: null, loading: false }, form: form(), busy: false, outcome: null, now: NOW, onToggle: noop, onAll: noop, onClear: noop, onForm: noop, onStart: noop, onRefresh: noop, ...o });
     const view = (o: Record<string, unknown> = {}) => html(createElement(ri.IssuesView, props(o)));
-    const page = (issues: unknown) => html(createElement(rp.RepoView, { name: "acme/api", d: { work: [], workErr: null, workMissing: false, know: null, knowErr: null }, onShowWork: noop, issues }));
+    const page = (issues: unknown) => html(createElement(rp.RepoView, { name: "acme/api", d: { work: { work: [], counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 0, next_cursor: null, hidden: { count: 0, examples: [] } }, workErr: null, know: null, knowErr: null }, onShowWork: noop, issues }));
     const ok = (c: unknown, w: string) => { if (!c) throw new Error(w); };
     const startBtnOff = (h: string, label: string) => new RegExp(`<button class="btn pri"[^>]*disabled=""[^>]*>${label}</button>`).test(h);
 
+    // Plants (each turned its leg red, then restored): the button for the next rows is gone (R1); the setup card above the totals again (R1); the sidebar lists every repository (R2).
+    await leg("R1 the repository page leads with its totals and its work, a page of rows at a time; the setup and the issues come after", () => {
+      const w = (n: number) => ({ id: `w${n}`, change_id: `c${n}`, title: `Piece ${n}`, issue_ref: `acme/api#${n}`, label: "VERIFIED", attempts: 1, cost_usd_total: 1, latest: { source_id: "s", run_id: `r${n}`, started_at: "2026-12-09T00:00:00Z", cost_usd: 1, pr_url: null } });
+      const many = html(createElement(rp.RepoView, { name: "acme/api", d: { work: { work: Array.from({ length: 25 }, (_, i) => w(i + 1)), counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 60, next_cursor: null, hidden: { count: 0, examples: [] } }, workErr: null, know: null, knowErr: null }, onMore: noop, onShowWork: noop, issues: createElement(ri.IssuesView, props()) }));
+      eq([(many.match(/>Piece \d+</g) ?? []).length, many.includes("Show 25 more of 35")], [25, true], "25 rows and the button");
+      ok(many.indexOf("Pieces of work") < many.indexOf("Piece 1<") && many.indexOf("Piece 25<") < many.indexOf("Loki verify on pull requests") && many.indexOf("Loki verify on pull requests") < many.indexOf(">Open issues</h2>"), "the order is totals, work, setup, issues");
+    });
+    await leg("R2 past ten repositories the sidebar lists ten and a box finds the rest", async () => {
+      const sh = await import(join(ui, "components/Shell.tsx")), rs = Array.from({ length: 13 }, (_, i) => `acme/r${String(i).padStart(2, "0")}`), h = html(createElement(sh.Shell, { view: "needs", counts: {}, repos: rs, repo: null, onRepo: () => {}, open: false, navOpen: false, setNavOpen: () => {}, onNew: () => {}, onToggleTheme: () => {}, theme: null, children: null }));
+      eq([(h.match(/class="repo"/g) ?? []).length, h.includes('aria-label="Find a repository"')], [10, true], "ten and a box");
+      ok(!html(createElement(sh.Shell, { view: "needs", counts: {}, repos: rs.slice(0, 10), repo: null, onRepo: () => {}, open: false, navOpen: false, setNavOpen: () => {}, onNew: () => {}, onToggleTheme: () => {}, theme: null, children: null })).includes("Find a repository"), "a box with ten or fewer");
+    });
     await leg("repo issues: the repository page lists open issues with a check box, labels and when each changed; covered and leased rows are disabled and say why", () => {
       const h = page(createElement(ri.IssuesView, props()));
       for (const t of [">Open issues</h2>", "#11 Login fails on Safari", "<span class=\"lbl\">bug</span>", "<span class=\"lbl\">p1</span>", ">3h ago</time>", ">2d ago</time>", "Loki has run on it before", "Another run is working on it now", "An open Loki pull request already covers it", ">Select all</button>", ">Clear</button>"])
@@ -1352,15 +1383,6 @@ await leg("HUB continued attempt: the intake's continued_from.continues replaces
   eq(model.continuesOf([{ type: "stage.completed", stage: "intake", data: { continued_from: { pr_url: "u" } } }]), null, "an older continue carries none");
   eq(model.continuesOf([{ type: "stage.completed", stage: "intake", data: { continued_from: { continues: { run_id: "r", lines_met: "3" } } } }]), null, "a malformed one is ignored");
 });
-await leg("HUB work cost and earlier attempts; the older-server list buckets by the latest attempt", () => {
-  const w = { attempts: 2, cost_usd_total: 3.5, latest: { source_id: "s", run_id: "r2", cost_usd: 1 }, runs: [{ source_id: "s", run_id: "r2" }, { source_id: "s", run_id: "r1" }] };
-  eq(model.workCostLine(w), "$3.50 across 2 attempts; the latest attempt $1.00.", "cost line");
-  eq(model.earlierAttempts(w).map((r: any) => r.run_id), ["r1"], "earlier attempts");
-  const old = row({ run_id: "r1", issue_ref: "o/r#1", verdict: "FAILED", started_at: "2026-11-24T09:00:00Z" }), cur = row({ run_id: "r2", issue_ref: "o/r#1", status: "running", started_at: "2026-11-24T10:00:00Z" });
-  const m = model.bucketByLatest([cur, old], (r: any) => model.bucket(r, none, none));
-  eq([m.get("s/r1"), m.get("s/r2")], ["running", "running"], "the earlier attempt follows the latest");
-});
-
 // loki answer on a PARTIAL run's review question: --accept writes the Hub's own "It is fair" row (run_decisions, the item id holdItemId gives) into an
 // existing Hub database once, and never creates one; --accept needs the run id and never mixes with another answer. Plant: recordFair skips the
 // idempotency read (the second call writes a second row). TRIAGE: --accept applies the Hub decision route's rule (only a run labelled READY FOR REVIEW takes
@@ -1501,7 +1523,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
   const draw = (c: unknown, p: Record<string, unknown>): string => renderToStaticMarkup(createElement(c, p));
   const ok = (c: unknown, w: string): void => { if (!c) throw new Error(w); };
   const data = await import(join(ui, "lib/data.ts")), pages = await import(join(ui, "lib/pages.ts")), router = await import(join(ui, "lib/router.ts")), api = await import(join(ui, "api.ts"));
-  const sh = await import(join(ui, "components/Shell.tsx")), ch = await import(join(ui, "components/Changes.tsx")), se = await import(join(ui, "components/Settings.tsx")), pal = await import(join(ui, "components/Palette.tsx"));
+  const sh = await import(join(ui, "components/Shell.tsx")), se = await import(join(ui, "components/Settings.tsx")), pal = await import(join(ui, "components/Palette.tsx"));
   const shell = (o: Record<string, unknown> = {}): string => draw(sh.Shell, { view: "needs", counts: {}, repos: [], repo: null, onRepo: () => {}, open: false, navOpen: false, setNavOpen: () => {}, onNew: () => {}, onToggleTheme: () => {}, theme: null, children: null, ...o });
   const tags = (h: string, re: RegExp): string[] => [...h.matchAll(re)].map((m) => m[1]!);
 
@@ -1514,7 +1536,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     eq(tags(h, /<div class="sec">([^<]+)</g), ["Repositories", "More"], "groups");
     ok(shell({ counts: { all: 3 } }).includes("No name recorded yet"), "work with no name reads as none seen");
     const links = tags(h, /<a href="(#[^"]+)"/g);
-    eq(links, ["#needs", "#running", "#delivered", "#all", "#checks", "#runners", "#spend", "#causes", "#overview", "#get-started", "#connect", "#real", "#setup"], "links in order");
+    eq(links, ["#needs", "#running", "#delivered", "#history", "#all", "#checks", "#runners", "#spend", "#causes", "#setup"], "links in order");
   });
   await leg("frame D2: an unknown repository reads in plain words with a next step and no error; the sentence the server sends for one is recognised, no other failure is", async () => {
     const h = draw(sh.RepoUnknown, { onHandIn: () => {} });
@@ -1542,25 +1564,17 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     eq([red("FAILED", ""), red("TESTED", ""), red(null, "Not proven: a test fails on this pull request"), red(null, "Not proven: the checks ran and did not hold"), pages.isRedCheck(null)], [true, false, true, false, false], "red");
     eq([pages.labelClass("PARTIAL"), pages.labelClass("READY FOR REVIEW"), pages.labelClass("SPEC_CONFLICT"), pages.labelClass("RUNNING"), pages.labelClass(null)], ["chip warn", "chip c-rev", "chip warn", "chip run", "chip idle"], "run labels unchanged");
   });
-  await leg("frame D5: Changes with no run, and a period with nothing in it, are one sentence and one next step, with no tile; while loading there is no number", () => {
-    const zero = { since: null, runs_total: 0, runs_finished: 0, runs_running: 0, blocked_waiting: 0, verified_rate: null, breakdown: { verified: 0, failed: 0, already_satisfied: 0, other: 0 }, verified_unchecked: 0, cost: { measured_usd: null, measured_runs: 0, partial_usd: null, partial_runs: 0, label: "x" } };
-    const d = { active: { changes: [], total: 0, next_cursor: null }, deployed: 0, prOpen: 0, stats: zero, changesErr: null, statsErr: null };
-    for (const [w, h] of [["no run", draw(ch.ChangesEmpty, {})], ["quiet period", draw(ch.OverviewView, { days: 30, setDays: () => {}, d })]] as const) {
-      ok(!/class="tile/.test(h), `${w}: tiles`); eq((h.match(/class="nothing"/g) ?? []).length, 1, `${w}: one sentence`); eq((h.match(/class="btn pri"/g) ?? []).length, 1, `${w}: one next step`);
-    }
-    const loading = draw(ch.OverviewView, { days: 30, setDays: () => {}, d: { active: null, deployed: null, prOpen: null, stats: null, changesErr: null, statsErr: null } });
-    ok(!/class="tile/.test(loading) && loading.includes("Reading the changes") && loading.includes("Reading the runs"), "loading draws tiles or no words");
-    ok(/class="tile/.test(draw(ch.OverviewView, { days: 30, setDays: () => {}, d: { ...d, stats: { ...zero, runs_total: 1 } } })), "one run draws no tiles");
-  });
-  await leg("frame D6: #checks is its own page, the sidebar marks it and nothing else; #overview and #changes both mark Changes", () => {
+  await leg("frame D6: #checks is its own page, the sidebar marks it and nothing else", () => {
     eq(router.parse("#checks").hub, "checks", "route");
     const cur = (o: Record<string, unknown>): string[] => tags(shell(o), /<a href="(#[^"]+)"[^>]*aria-current="page"/g);
-    eq([cur({ hub: "checks" }), cur({ view: "overview" }), cur({ view: "changes" })], [["#checks"], ["#overview"], ["#overview"]], "current");
+    eq([cur({ hub: "checks" }), cur({ view: "spend" }), cur({ view: "setup" })], [["#checks"], ["#spend"], ["#setup"]], "current");
     ok(shell({ hub: "checks" }).includes("<h1>Pull request checks</h1>"), "page title");
   });
-  await leg("frame D7: the palette opens Pull request checks, and Changes once", () => {
+  await leg("frame D7: the palette opens Pull request checks once, and Changes, Goals and the product pages are not in it", () => {
     const a = pal.paletteActions({ repos: [], org: false, onNew: () => {}, onToggleTheme: () => {} }) as { label: string }[];
-    eq(["Pull request checks", "Changes", "Changes overview"].map((l) => a.filter((x) => x.label === l).length), [1, 1, 0], "rows");
+    eq(["Pull request checks", "Changes", "Changes overview", "Get started", "Deploy and connect", "What is real today", "Goals"].map((l) => a.filter((x) => x.label === l).length), [1, 0, 0, 0, 0, 0, 0], "rows");
+    ok(["Keys"].every((g) => a.some((x) => (x as { group?: string }).group === g)) && a.filter((x) => (x as { group?: string }).group === "Keys").length >= 5, "the keys are listed in the palette");
+    const st = readFileSync(join(ui, "components/Settings.tsx"), "utf8"); ok(st.includes("<Connect />") && st.includes("<Real />"), "Deploy and connect and What is real today are folds of Settings, not pages");
   });
   await leg("frame D9: Settings shows the process ids only under Details, says what it can see of a sign-in, and loads as a row of the table", () => {
     const info = { pid: 15974, keeper_pid: 4242, supervised: true, version: "unknown", installed_version: "unknown", latest_version: null, started_at: null, restarts: [], stopped: null, failed: null };
@@ -1582,6 +1596,93 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     ok(!shell({}).includes("with a failing test") && shell({ redChecks: 2 }).includes('2<span class="sr"> with a failing test</span>'), "shown only when known");
   });
 
+  // ---- Release 12.0.0: goals in the frame (H1 to H7). Plants run 2026-12-19, each turned its leg red and was restored: programs.ts goalBucket lists a finished goal under Needs you (H1);
+  // goalIdOf links every change (H2); readGoals drops its one-minute wait (H7). ----
+  const gid = "1a2b3c4d5e6f7a8b", goal = (o: Record<string, unknown> = {}) => ({ program_id: gid, goal: "Add an invoice export. It should write a CSV and a PDF.", state: "waiting", waiting_for: { reason: "an answer", resets_at: null },
+    questions: [{ part: "p1", run_id: "e10-1", question: "Which columns?", answer_with: 'loki answer e10-1 --text "<your answer>"' }], repo: "acme/api", change_id: `program-${gid}`,
+    record: ".loki/milestones/x.json", wave: 1, parts: [{ id: "p1", wave: 1, title: "Write the CSV", state: "held", run_id: "e10-1", receipt: null, note: null }], acceptance: { proven: 0, total: 1, open: 1, dropped: [], lines: [{ id: "L1", text: "The export writes a CSV", state: "open", proven_by: null, reason: null }] },
+    answers: 0, usd_so_far: null, cost_measured: 0, cost_runs: 1, elapsed_s: 60, opened_by: { host: "h", pid: 1, this_host: true, alive: true }, next: "Answer the open question.", pull_request: null, ...o });
+  // The lists below are the server's own (routes/work.ts listWork, programs.ts goalBucket): the browser draws what they answer. How a goal stands for its parts is in control-hub.ts (JOIN goals).
+  const { goalBucket } = await import(join(ROOT, "packages/control-plane/src/server/routes/programs.ts")), placed = (g: Record<string, unknown>) => ({ origin: null, ...g, bucket: goalBucket(g) });
+  await leg("goals H1: each goal is one row on its list (Needs you while it waits on a person, Running, Delivered once finished, History once stopped); its row opens its page", async () => {
+    const fin = goal({ program_id: "f".repeat(16), state: "finished", waiting_for: null, questions: [] }), stop = goal({ program_id: "e".repeat(16), state: "stopped", waiting_for: null, wanted: "stopped", stop_reason: "stopped by you in the Loki Hub", questions: [] }), lim = goal({ program_id: "d".repeat(16), questions: [], waiting_for: { reason: "usage_limit", resets_at: null } });
+    const login = goal({ program_id: "c".repeat(16), questions: [], waiting_for: { reason: "login", resets_at: null } });
+    eq([goal(), fin, stop, lim, login].map(goalBucket), ["needs", "delivered", "history", "running", "needs"], "the lists");
+    const wl = await import(join(ui, "components/WorkList.tsx")), h = draw(wl.GoalRows, { goals: [goal(), login].map(placed) });
+    eq([...h.matchAll(/<a class="row" href="([^"]+)"/g)].map((m) => m[1]), [`#goal/${gid}`, `#goal/${"c".repeat(16)}`], "the goals the server sent, in its order");
+    ok(h.includes("Add an invoice export.") && !h.includes("It should write") && h.includes("Waiting for you: 1 question.") && h.includes("Waiting for you: sign in to your provider again."), "words");
+    const rest = draw(wl.GoalRows, { goals: [fin, stop, lim].map(placed) }); ok(rest.includes("Finished.") && rest.includes("Stopped.") && rest.includes("Waiting for your provider&#x27;s usage limit to reset."), `the other lists' words: ${rest}`);
+    eq(draw(wl.GoalRows, { goals: [] }) + draw(wl.GoalRows, { goals: undefined }), "", "none draws nothing"); ok(!/%|sample/i.test(h), "a percent or sample word");
+  });
+  await leg("goals H1c: a goal waits on a person whether or not its process is alive: wanted and the open question decide, not state", () => {
+    const dead = (o: Record<string, unknown>) => goal({ state: "stopped", waiting_for: null, ...o }), on = (...g: Record<string, unknown>[]): string[] => g.map((x) => goalBucket(x));
+    eq(on(dead({ wanted: "held", questions: [] }), dead({ wanted: "running" }), dead({ wanted: "stopped" }), goal({ state: "finished", wanted: "stopped", waiting_for: null }), dead({ wanted: "held", stop_reason: "usage cap", questions: [] }), dead({ wanted: "running", questions: [] })), ["needs", "needs", "history", "delivered", "needs", "history"], "held and dead, a question and dead, stopped, finished, the spending cap, dead with nothing asked");
+    eq(on(goal({ questions: [], waiting_for: { reason: "usage_limit", resets_at: null }, wanted: "running" }), goal({ state: "running", waiting_for: null, questions: [], wanted: "running" })), ["running", "running"], "the provider's wait and a goal that works");
+    eq(model.goalWaitLine(dead({ wanted: "held", questions: [] }) as never), "Waiting for you: it is on hold.", "a hold in words");
+    eq([model.workSub(2, 2, "x", 1), model.workSub(0, 0, "x", 1)], ["1 long goal and 2 pieces of work.", "1 long goal."], "the line above the list");
+  });
+  await leg("goals H9: goals that cannot be read are said above the rows: a failed read with Try again, each folder that was skipped, another machine; nothing when all was read", async () => {
+    const wl = await import(join(ui, "components/WorkList.tsx")), st = (o: Record<string, unknown>) => ({ data: null, error: null, loading: false, served: true, here: true, ...o });
+    const show = (o: Record<string, unknown> | undefined): string => draw(wl.GoalsNotes, { g: o === undefined ? undefined : st(o) });
+    const failed = show({ error: "the status command took too long" }), skipped = show({ data: { read_at: "t", programs: [], skipped: [{ repo: "shop", why: "`loki status` did not answer within 25 seconds." }] } });
+    ok(failed.includes("Could not read the long goals: the status command took too long") && failed.includes(">Try again</button>"), "a failed read is not said");
+    ok(skipped.includes("Could not read the goals in shop.") && skipped.includes("did not answer within 25 seconds"), "a skipped folder is not named");
+    ok(show({ here: false }).includes("Goals are read from the folders on the machine that serves the Hub"), "another machine is not said");
+    eq([show({ data: { read_at: "t", programs: [], skipped: [] } }), show({ served: false, error: "x" }), show(undefined)], ["", "", ""], "all read, an older server, not read yet: nothing");
+  });
+  await leg("goals H2: only a change whose id is program-<16 hex> is part of a long goal; its run page and its change page link the goal, a change list row says it", async () => {
+    eq(["program-" + gid, "program-1a2b", "chg-one", "xprogram-" + gid, null, undefined].map((x) => model.goalIdOf(x as string)), [gid, null, null, null, null, null], "ids");
+    ok(draw(sh.PartOfGoal, { changeId: `program-${gid}` }).includes(`href="#goal/${gid}"`) && draw(sh.PartOfGoal, { changeId: `program-${gid}`, link: false }).includes("Part of a long goal") && !draw(sh.PartOfGoal, { changeId: `program-${gid}`, link: false }).includes("href"), "the link");
+    eq(draw(sh.PartOfGoal, { changeId: "chg-one" }) + draw(sh.PartOfGoal, { changeId: null }), "", "any other change");
+    const wd = await import(join(ui, "components/WorkDetail.tsx")), run = (id: string): string => { const d = { ...row({ verdict: "VERIFIED", status: "completed", title: "Part one", change_id: id }), stages: [], stages_completed: [], receipt: null, acceptance: [], not_proven: [], not_proven_plain: [] }; return draw(wd.RunPage, { r: d, d, err: null, section: "overview", back: null, bucket: "delivered", onDismiss: () => {}, onGone: () => {} }); };
+    ok(run(`program-${gid}`).includes(`href="#goal/${gid}"`) && !run("chg-one").includes("Part of a long goal"), "run page");
+    eq(draw(sh.PartOfGoal, { changeId: `program-${gid}`, whole: true }), draw(sh.PartOfGoal, { changeId: `program-${gid}` }), "one wording: a part of a long goal");
+  });
+  await leg("goals H3: #goal/<id> is the route of one goal and marks no sidebar entry; #goals is no page, and Goals is no sidebar entry", () => {
+    eq([router.parse("#goals").hub ?? null, router.parse("#goals").view, router.parse(`#goal/${gid}`).hub, router.parse(`#goal/${gid}`).goal, router.href.goal(gid)], [null, "needs", "goals", gid, `#goal/${gid}`], "routes");
+    ok(!shell({}).includes("#goals"), "a Goals entry in the sidebar");
+  });
+  await leg("palette: the keys are text to read, not rows to choose, and a search that did not answer says so instead of saying nothing matches", async () => {
+    const acts = pal.paletteActions({ repos: [], org: false, onNew: () => {}, onToggleTheme: () => {} }), up = (search: unknown, extra: Record<string, unknown> = {}) => draw(pal.PaletteDialog, { onClose: () => {}, actions: acts, search, ...extra });
+    const fine = up(() => ({ hits: [], failed: false })), down = up(() => ({ hits: [], failed: true }));
+    ok(fine.includes("Move down and up the list") && !/role="option"[^>]*><span>(Move down|Open the row|Back to the list|Open one tab|Start new work<|Open this search)/.test(fine), "a key is a row to choose");
+    ok(/class="pkey"><span>Start new work<\/span><span class="cli">n<\/span>/.test(fine), "the key rows are not drawn as text");
+    ok(down.includes("The search did not answer. Try again.") && !down.includes("Nothing matches"), "a failed search is not said");
+    eq(await pal.findWork("x", (async () => { throw new Error("500"); }) as never), { hits: [], failed: true }, "a search that threw reads as no match");
+    eq((await pal.findWork("x", (async () => ({ work: [{ title: "Work r1", issue_ref: null, attempts: 1, change_id: "c1", latest: { source_id: "s", run_id: "r" } }] })) as never)).failed, false, "an answer is not a failure");
+  });
+  await leg("set-up page: a folder with no GitHub name offers the form that takes owner/name, not a sentence about typing an address", async () => {
+    const vs = await import(join(ui, "components/VerifySetup.tsx")), page = (repo: string) => draw(vs.VerifySetupView, { repo, st: { data: null, err: null, loading: false }, noAction: false, onNoAction: () => {}, onRefresh: () => {} });
+    const bare = page("my-folder");
+    ok(bare.includes("Repository on GitHub, as owner/name") && bare.includes(">Set it up</button>") && !bare.includes("#repo/owner/name"), "the form is not there");
+    ok(!page("acme/api").includes("Repository on GitHub, as owner/name"), "the form is on a page that knows its repository");
+  });
+  await leg("goals H4: the palette has no Goals page to open: a goal is found by its row", () => {
+    const a = pal.paletteActions({ repos: [], org: false, onNew: () => {}, onToggleTheme: () => {} }) as { label: string; go?: unknown }[];
+    eq(a.filter((x) => x.label === "Goals").length, 0, "rows");
+  });
+  await leg("goals H5: What is real today lists the goal page and its actions, each code only under Experimental, until a real run of a long goal is recorded", async () => {
+    const { FEATURES } = await import(join(ROOT, "loki-ts/src/cli/registry.ts"));
+    const rows = FEATURES.filter((f: { part: string }) => /^(Goals:|Start a long goal)/.test(f.part));
+    eq(rows.map((f: { evidence: { cls: string }; surface: string; state: string }) => [f.surface, f.state, f.evidence.cls]), [["hub", "live", "code-only"], ["hub", "live", "code-only"]], "the two rows");
+    ok(rows.every((f: { evidence: { basis: string } }) => /no long goal/i.test(f.evidence.basis) && !/program|stand-in/i.test(f.evidence.basis)), "the basis says what was not shown");
+    const g = pages.realGroups(pages.REAL), mine = (x: { part: string }[]) => x.filter((r) => /^(Goals:|Start a long goal)/.test(r.part)).length;
+    eq([mine(g.experimental), mine(g.proven), mine(g.notBuilt)], [2, 0, 0], "grouped");
+  });
+  await leg("goals H7: goals are read at most once a minute, one read at a time, never waited on; an older server, another machine and a failed read are told apart and keep the last answer", async () => {
+    data.resetGoals(); let calls = 0, at = 1_000_000, next: () => Promise<unknown> = async () => ({ read_at: "t", programs: [goal()], skipped: [] });
+    const get = (async () => { calls++; return next(); }) as never, now = () => at, settle = async (): Promise<void> => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+    data.readGoals(false, get, now); data.readGoals(false, get, now); eq(calls, 1, "two asks while one is being read"); await settle();
+    eq([data.goalsSnapshot().data?.programs.length, data.goalsSnapshot().loading], [1, false], "read");
+    at += 30_000; data.readGoals(false, get, now); eq(calls, 1, "30 s later"); at += 31_000; next = async () => { throw new api.HttpError(502, "the status command took too long"); }; data.readGoals(false, get, now); await settle();
+    eq([calls, data.goalsSnapshot().data?.programs.length, data.goalsSnapshot().error], [2, 1, "the status command took too long"], "a failed read keeps the last answer and says why");
+    at += 61_000; next = async () => { throw new api.HttpError(403, "not this machine"); }; data.readGoals(false, get, now); await settle();
+    eq([data.goalsSnapshot().here, data.goalsSnapshot().served], [false, true], "another machine"); at += 61_000; data.readGoals(true, get, now); eq(calls, 3, "not read again once the server said it is another machine");
+    data.resetGoals(); calls = 0; next = async () => { throw new api.HttpError(404, "not found"); }; data.readGoals(false, get, now); await settle();
+    eq([data.goalsSnapshot().served, data.goalsSnapshot().error], [false, null], "an older server"); at += 61_000; data.readGoals(false, get, now); eq(calls, 1, "and it is not asked again");
+    data.resetGoals();
+  });
+
   // The Hub's own server with work in it: a folder with no remote, a repository, four pieces of work of which three share one change, and a repository
   // known only from its record. HOME is a folder of this fixture's own, so no real record is read or written.
   const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import("node:fs");
@@ -1592,6 +1693,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
   writeFileSync(join(rec, "record.json"), JSON.stringify({ v: 1, id: "github.com/acme/recorded", remote: null, display: "Acme/Recorded", node_id: null, upstream: null, aliases: [], created_at: "2026-12-01T00:00:00Z", legacy: {} }));
   const worked = createApp({ dbPath: ":memory:", uiDir: existsSync(join(process.env.LOKI_UI_DIST ?? "", "index.html")) ? process.env.LOKI_UI_DIST : undefined, repoDir: plain, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
   const ask = async (path: string): Promise<any> => (await worked.app.request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1" } }, peer)).json();
+  const { changeIdFor } = await import(join(ROOT, "loki-ts/src/engine10/events.ts")), issueChange = (issueRef: string): string => changeIdFor({ env: {}, issueRef, runId: "x" });
   const folderSource = sourceId(plain);
   const work = async (source: string, run: string, hoursAgo: number, start: Record<string, unknown>, title: string, verdict: string): Promise<void> => {
     const at = new Date(Date.now() - hoursAgo * 3_600_000).toISOString(), line = "The total is rounded to two decimals";
@@ -1609,6 +1711,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     await work("src-api", "r-b", 4, { origin_repo: "acme/api", issue_ref: "acme/api#3" }, "Another piece of work", "VERIFIED");
     await work("src-api", "r-a3", 5, { origin_repo: "acme/api", issue_ref: "acme/api#4", change_id: "chg-one" }, "Third part of one change", "VERIFIED");
     await work("src-api", "r-c", 6, { origin_repo: "acme/api", issue_ref: "acme/api#5" }, "The last piece of work", "FAILED");
+    for (const [n, v] of [[30, "PARTIAL"], [50, "FAILED"], [70, "SPEC_CONFLICT"]] as const) await work("src-api", `e10-20261209T19331${n}Z-3a49`, n, { origin_repo: "acme/api", issue_ref: "acme/api#1", change_id: "chg-one" }, "First part of one change", v); // earlier attempts, folded into the first piece of work
     const w = await ask("/v1/workspace"); eq([w.folders, JSON.stringify(w).includes(box)], [{ [folderSource]: "plain-folder" }, false], "folder name, never its path");
   });
 
@@ -1632,13 +1735,17 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       row({ run_id: "r2", origin_repo: "acme/web", issue_ref: "acme/web#7", title: "Keep the search text after a reload", verdict: "PARTIAL", status: "completed", cost_usd: 2.5, started_at: ago(30) }),
       row({ run_id: "r3", origin_repo: "acme/web", issue_ref: "acme/web#9", title: "Show a message when the upload is too large", verdict: "VERIFIED", status: "completed", started_at: ago(50) })];
     const chg = (id: string, o: Record<string, unknown>) => ({ change_id: id, request_ref: "acme/api#12", repo: "acme/api", status: "completed", pr_url: null, pr_state: null, verdict: "VERIFIED", last_run: null, run_count: 1, tampered: false, cost_usd: 1.25, partial_usd: 0, measured_sessions: 1, total_sessions: 1, decision_count: 0, approval_count: 0, deploy: null, first_seen: ago(3), last_seen: ago(3), ...o });
-    const changes = { changes: [chg("chg-1", {}), chg("chg-2", { request_ref: "acme/web#7", repo: "acme/web", verdict: "PARTIAL", cost_usd: 2.5 })], total: 2, next_cursor: null };
+    const pid = "1a2b3c4d5e6f7a8b", pchg = chg(`program-${pid}`, { request_ref: null, repo: "acme/api", last_seen: ago(1) });
+    const changes = { changes: [chg("chg-1", {}), chg("chg-2", { request_ref: "acme/web#7", repo: "acme/web", verdict: "PARTIAL", cost_usd: 2.5 }), pchg], total: 3, next_cursor: null };
+    // One goal waits on an answer, one finished: GET /v1/programs (lane B's route) as the contract fixes it.
+    const programs = { read_at: ago(0), skipped: [], programs: [goal({ repo: "acme/api" }), goal({ program_id: "9f8e7d6c5b4a3921", goal: "Move the settings page to the new layout.", state: "finished", waiting_for: null, questions: [], change_id: "program-9f8e7d6c5b4a3921" })] };
     const answers: Record<string, unknown> = {
       "/health": { version: "11.250.0", installed_version: "11.250.0", pid: 1 }, "/v1/workspace": { repos: ["api", "web", "some-folder"] }, "/v1/runs": { runs, total: 3, next_cursor: null },
-      "/v1/changes": changes, "/v1/stats": { since: null, runs_total: 3, runs_finished: 3, runs_running: 0, blocked_waiting: 0, verified_rate: 0.67, breakdown: { verified: 2, failed: 1, already_satisfied: 0, other: 0 }, verified_unchecked: 0, cost: { measured_usd: 3.75, measured_runs: 2, partial_usd: 0, partial_runs: 0, label: "partial" } },
+      "/v1/changes": changes, [`/v1/changes/program-${pid}`]: { ...pchg, runs: [], runs_truncated: false, unsigned_decision_count: 0, unsigned_approval_count: 0, unsigned_deploy_count: 0, unsigned_link_count: 0, policy_decisions: [], approvals: [], deploys: [], links: [] },
+      "/v1/programs": programs, "/v1/stats": { since: null, runs_total: 3, runs_finished: 3, runs_running: 0, blocked_waiting: 0, verified_rate: 0.67, breakdown: { verified: 2, failed: 1, already_satisfied: 0, other: 0 }, verified_unchecked: 0, cost: { measured_usd: 3.75, measured_runs: 2, partial_usd: 0, partial_runs: 0, label: "partial" } },
       "/v1/stats/outcomes": { cost_per_verified_usd: { value: 1.25, n: 1, label: "x", spend_usd: 1.25, priced_runs: 1, unpriced_runs: 0, verified_runs: 1 } },
-      "/v1/work": { counts: { needs: 1, running: 0, delivered: 1, all: 2 }, hidden: { count: 0, examples: [] }, work: [["r1", "acme/api#12", "Round invoice totals to two decimals", "VERIFIED (signature not checked)", "delivered"], ["r2", "acme/web#7", "Keep the search text after a reload", "PARTIAL", "needs"]].map(([id, ref, title, label, bucket]) => ({ id: `issue:${ref}`, change_id: `chg-${id}`, issue_ref: ref, title, origin_repo: ref!.split("#")[0], label, reason: null, holds: null, bucket, attempts: 1, cost_usd_total: 1.25,
-        latest: { source_id: "s", run_id: id, status: "completed", current_stage: null, started_at: ago(3), ended_at: ago(2), cost_usd: 1.25, elapsed_s: 600, pr_url: null, pr_draft: null }, runs: [] })) },
+      "/v1/work": { work: [["r1", "acme/api#12", "Round invoice totals to two decimals", "VERIFIED (signature not checked)", "delivered"], ["r2", "acme/web#7", "Keep the search text after a reload", "PARTIAL", "needs"]].map(([id, ref, title, label, bucket]) => ({ id: `issue:${ref}`, change_id: `chg-${id}`, issue_ref: ref, title, origin_repo: ref!.split("#")[0], label, reason: null, holds: null, bucket, attempts: 1, cost_usd_total: 1.25,
+        latest: { source_id: "s", run_id: id, status: "completed", current_stage: null, started_at: ago(3), ended_at: ago(2), cost_usd: 1.25, elapsed_s: 600, pr_url: null }, runs: [] })) },
       "/v1/improve/causes": { schema: "x", window: { runs_read: 3, ok: 2, blamed: 1, skipped: {} }, groups: [{ key: "model|check", layer: "model", cause: "check", plain: "A check failed on the finished change.", count: 1, tasks: 1, cost: { usd: 2.5, priced: 1 }, wall_s: { total: 60, measured: 1 }, last_at: ago(30), runs: ["r2"], rules: ["B07"], confidence: { recorded: 1, mapped: 0, wording: 0 },
         subjects: [{ subject: "vitest:packages/storefront/src/checkout/summary/__tests__/InvoiceTotalsRoundingAndCurrencyFormatting.integration.test.tsx", count: 1, tasks: 1 }], note: null, fix: "x", fix_plain: "in the repository", next_step: "Read the failing check." }] },
       "/v1/repos/issues": { repo: "acme/api", key: "github.com/acme/api", issues: [], prs_checked: true, truncated: false, can_start: true, cannot_start_why: null, checkouts: [] },
@@ -1652,6 +1759,15 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       pull(3, "Round invoice totals", 2, "FAILED", "failure", "Not proven: a test fails on this pull request", "**NOT PROVEN**\n\n**Why**\n\n- 1 test(s) fail on the pull request and not on the base commit\n\nThe first error the test runner printed (text from the pull request's own run):\n\n`expected 2.35 to be 2.4`\n\n**What ran**\n\n- `npm test --silent`"),
       pull(4, "Add a search filter", 6, "NOT_PROVEN", "neutral", "Not proven: the tests that ran do not show that the change works", "**NOT PROVEN**\n\n**Why**\n\n- the pull request's tests also pass on the base commit\n\n**How to make it provable**\n\nAdd this line to issue #2:\n\n```\nCheck: `npx vitest run tests/search.test.ts`\n```"),
       pull(6, "Update the readme", 9, null, "", "", "")];
+    // GET /v1/work of the stand-in: its two pieces of work with what the server's own listWork answers for the goals, narrowed by list, label and search as that route does.
+    const { listWork } = await import(join(ROOT, "packages/control-plane/src/server/routes/work.ts")), noRuns = (await import(join(ROOT, "packages/control-plane/src/db/migrate.ts"))).openDb(":memory:").db;
+    const workAs = (u: URL, goals = programs.programs): unknown => {
+      const q = Object.fromEntries(u.searchParams), g = listWork(noRuns, { ...q, goals: goals.map(placed) } as never) as any, all = (answers["/v1/work"] as { work: Record<string, any>[] }).work;
+      const work = all.filter((i) => (!q.bucket || q.bucket === "all" || i.bucket === q.bucket) && (!q.label || (q.label === "work" && i.label === "PARTIAL")) && (!q.q || `${i.title} ${i.issue_ref}`.toLowerCase().includes(q.q)));
+      for (const i of all) { g.counts[i.bucket]++; g.counts.all++; }
+      return { ...g, work, total: work.length, runs: work.length, results: { ...g.results, pieces: 2, ended: 2, verified: 0, unchecked: 1, spend_usd: 2.5, unpriced: 0 }, facets: { actors: one(), models: one("a-model"), runners: one(), repos: one("acme/api", "acme/web") } };
+    };
+    const one = (...v: string[]) => ({ values: v.map((value) => ({ value, n: 1 })), more: false });
     const file = (p: string): Response => new Response(Bun.file(join(dist, p === "/" ? "index.html" : p)));
     const json = (x: unknown, status = 200): Response => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
     const fixed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (q) => {
@@ -1659,28 +1775,53 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       if (u.pathname === "/v1/verify-pr/checks") return json({ repo: u.searchParams.get("repo"), read_at: ago(0), truncated: false, prs: u.searchParams.get("repo") === "acme/web" ? checked : [] });
       if (u.pathname === "/v1/verify-pr/setup") return json({ repo: u.searchParams.get("repo"), default_branch: "main", installed: u.searchParams.get("repo") === "acme/web" ? { version: "11.249.0", no_action: false, runs_on: null, require_verified: false } : null, version: "11.250.0", file: vp.initWorkflow("11.250.0"), file_no_action: vp.initWorkflow("11.250.0", { runsOn: "ubuntu-latest" }), link: vp.newFileLink("github.com", "acme/api", "main", vp.initWorkflow("11.250.0")), fit: null });
       if (u.pathname === "/v1/stream") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(": open\n\n")) }), { headers: { "content-type": "text/event-stream" } });
+      if (u.pathname === "/v1/work") return json(workAs(u));
       return u.pathname in answers ? json(answers[u.pathname]) : u.pathname.startsWith("/v1/") ? json({ error: "not found" }, 404) : file(u.pathname);
     } });
     // The empty Hub is the real server on an empty store, started in this checkout's own folder: the state a new person opens.
     const empty = createApp({ dbPath: ":memory:", uiDir: dist, repoDir: ROOT, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
     const real = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: empty.app.fetch });
     const busy = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: worked.app.fetch });
+    // The same fixed answers, except that the goals read never answers: the rest of the Hub must draw without it.
+    const slow = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (q) => { const u = new URL(q.url); return u.pathname === "/v1/programs" ? new Promise<Response>(() => {}) : u.pathname === "/v1/work" ? json(workAs(u, [])) : fixed.fetch(q); } });
+    // Layout faults on the page as drawn, with every fold open: text over text, text outside its chip, card or button, text cut with no way to read it, sideways scroll.
+    // The owner saw it first on real data (a chip squeezed into a 22 px icon column over the text beside it), so the pages below hold real-length words.
+    const look = (): { kind: string; sig: string; text: string }[] => {
+      const out: { kind: string; sig: string; text: string }[] = [];
+      const sig = (el: Element | null): string => { const p: string[] = []; for (let x = el, i = 0; x && x !== document.body && i < 4; x = x.parentElement, i++) p.unshift(x.tagName.toLowerCase() + (typeof x.className === "string" && x.className ? "." + x.className.trim().split(/\s+/).slice(0, 2).join(".") : "")); return p.join(">"); };
+      const layer = (el: Element): Element | null => { for (let x: Element | null = el; x; x = x.parentElement) { const p = getComputedStyle(x).position; if (p === "fixed" || p === "sticky") return x; } return null; };
+      const T: { r: DOMRect; el: Element; t: string; l: Element | null }[] = [], w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) {
+        const t = (n.textContent ?? "").trim(), el = n.parentElement!; if (!t || !el.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) || el.closest("svg,script,style,option,.sr,.skip")) continue;
+        let clip: DOMRect | null = null; for (let x: Element | null = el; x && x !== document.documentElement; x = x.parentElement) { const c = getComputedStyle(x); if (c.overflowX !== "visible" || c.overflowY !== "visible") { const q = x.getBoundingClientRect(); clip = clip ? new DOMRect(Math.max(clip.x, q.x), Math.max(clip.y, q.y), Math.max(0, Math.min(clip.right, q.right) - Math.max(clip.x, q.x)), Math.max(0, Math.min(clip.bottom, q.bottom) - Math.max(clip.y, q.y))) : q; } }
+        const rg = document.createRange(); rg.selectNodeContents(n);
+        for (const r0 of rg.getClientRects()) { const x = clip ? Math.max(r0.x, clip.x) : r0.x, y = clip ? Math.max(r0.y, clip.y) : r0.y, r = clip ? Math.min(r0.right, clip.right) : r0.right, bt = clip ? Math.min(r0.bottom, clip.bottom) : r0.bottom; if (r - x > 1 && bt - y > 3) T.push({ r: new DOMRect(x, y, r - x, bt - y), el, t, l: layer(el) }); }
+        // text that leaves the nearest box with a background of its own
+        const box = el.closest(".chip,.btn,.lchip,.card,.cmd,.st,.n,button"); const scroller = (x: Element | null): boolean => { for (; x && x !== box; x = x.parentElement) if (getComputedStyle(x).overflowX !== "visible") return true; return false; }; if (box && !scroller(el)) { const q = box.getBoundingClientRect(), o = getComputedStyle(box); for (const r of rg.getClientRects()) if (r.width > 1 && o.overflowX === "visible" && (r.right > q.right + 1.5 || r.x < q.x - 1.5)) { out.push({ kind: "leaves its box", sig: sig(el), text: t.slice(0, 60) }); break; } }
+      }
+      T.sort((p, q) => p.r.y - q.r.y);
+      for (let i = 0; i < T.length; i++) for (let k = i + 1; k < T.length && T[k]!.r.y < T[i]!.r.bottom; k++) { const p = T[i]!, q = T[k]!; if (p.el === q.el || p.l !== q.l) continue; const ox = Math.min(p.r.right, q.r.right) - Math.max(p.r.x, q.r.x), oy = Math.min(p.r.bottom, q.r.bottom) - Math.max(p.r.y, q.r.y); if (ox > 2 && oy > 5) out.push({ kind: "overlap", sig: `${sig(p.el)} / ${sig(q.el)}`, text: `${p.t.slice(0, 30)} / ${q.t.slice(0, 30)}` }); }
+      for (const el of document.querySelectorAll<HTMLElement>("body *")) { if (!el.checkVisibility?.() || el.closest("svg,.sr,.skip") || !el.textContent?.trim()) continue; const c = getComputedStyle(el); const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim());
+        if (own && el.scrollWidth > el.clientWidth + 1 && c.overflowX === "hidden" && el.clientWidth > 0) out.push({ kind: c.textOverflow === "ellipsis" ? (el.title || el.closest("[title]") || el.closest("a,button") ? "" : "cut, no way to read it") : "cut without dots", sig: sig(el), text: el.textContent.trim().slice(0, 70) }); }
+      if (document.documentElement.scrollWidth > innerWidth + 1) out.push({ kind: "page scrolls sideways", sig: "html", text: String(document.documentElement.scrollWidth - innerWidth) });
+      for (const el of document.querySelectorAll<HTMLElement>(".page,.body,.detail,.list,.split,.dwrap")) if (el.checkVisibility?.() && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== "visible") out.push({ kind: "section scrolls sideways", sig: sig(el), text: String(el.scrollWidth - el.clientWidth) });
+      return out.filter((x) => x.kind);
+    };
     const b = await chromium.launch({ executablePath: browser });
-    const F = `http://127.0.0.1:${fixed.port}/`, E = `http://127.0.0.1:${real.port}/`, W = `http://127.0.0.1:${busy.port}/`;
+    const F = `http://127.0.0.1:${fixed.port}/`, E = `http://127.0.0.1:${real.port}/`, W = `http://127.0.0.1:${busy.port}/`, S = `http://127.0.0.1:${slow.port}/`;
     const open = async (url: string, width: number, colorScheme: "light" | "dark", ready: string) => {
       const p = await b.newPage({ viewport: { width, height: width < 620 ? 812 : 900 }, colorScheme, reducedMotion: "reduce" });
       p.setDefaultTimeout(10_000); await p.goto(url); await p.waitForSelector(ready); return p;
     };
     const snap = async (p: { screenshot: (o: unknown) => Promise<unknown> }, name: string): Promise<void> => { if (shots) { mkdirSync(shots, { recursive: true }); await p.screenshot({ path: join(shots, `${name}.png`) }); } };
     try {
-      await leg("frame D1b: the real empty Hub, opened in a browser, lists no repository, shows no error and no tile, and offers one first step", async () => {
+      await leg("frame D1b: the real empty Hub, opened in a browser, lists no repository, shows no error and no tile, and offers the first run panel", async () => {
         const worn = process.env.HOME; process.env.HOME = join(box, "new-person"); // no record either
         try {
         const p = await open(`${E}#needs`, 1280, "light", ".nothing");
         const got = await p.evaluate(() => ({ repos: document.querySelectorAll(".nav a.repo").length, err: document.querySelectorAll(".err,.msg.bad").length, tiles: document.querySelectorAll(".tile").length, step: [...document.querySelectorAll<HTMLElement>(".page .btn")].map((x) => x.innerText) }));
-        eq(got, { repos: 0, err: 0, tiles: 0, step: ["Get started"] }, "needs");
-        await p.goto(`${E}#overview`); await p.waitForSelector(".nothing"); await p.waitForFunction(() => document.querySelector("h1")?.textContent === "Changes");
-        eq(await p.evaluate(() => document.querySelectorAll(".tile,.err").length), 0, "changes"); await p.close();
+        eq([got.repos, got.err, got.tiles, got.step[0], got.step.includes("New work")], [0, 0, 0, "Set it up", true], "needs: the first run panel is under the one sentence, with the check first and New work among the steps");
+        await p.close();
         } finally { process.env.HOME = worn; }
       });
       await leg("frame D2b: the page of the folder the server was started in says this Hub has no work there, with no red text", async () => {
@@ -1703,9 +1844,43 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
         const at = (): Promise<string> => p.evaluate(() => decodeURIComponent(location.hash));
         const step = async (key: string): Promise<void> => { await p.keyboard.press(key); const h = await at(); await p.waitForFunction((x: string) => [...document.querySelectorAll(".list a.row[aria-current=true]")].some((a) => decodeURIComponent(a.getAttribute("href")!) === x), h); seen.push(h); };
         for (let i = 0; i < 6; i++) await step("j");
-        eq(seen, ["#work/r-plain", "#work/chg-one", "#work/r-b", "#work/chg-one", "#work/r-c", "#work/r-c"], "down"); seen.length = 0;
+        const b3 = `#work/${issueChange("acme/api#3")}`, c5 = `#work/${issueChange("acme/api#5")}`; // a run that recorded no change id has its issue's, so every attempt at one issue is one address
+        eq(seen, ["#work/r-plain", "#work/chg-one", b3, "#work/chg-one", c5, c5], "down"); seen.length = 0;
         for (let i = 0; i < 4; i++) await step("k");
-        eq(seen, ["#work/chg-one", "#work/r-b", "#work/chg-one", "#work/r-plain"], "up"); await p.close();
+        eq(seen, ["#work/chg-one", b3, "#work/chg-one", "#work/r-plain"], "up"); await p.close();
+      });
+      await leg("goals H1b: with one goal waiting and one piece of work waiting, Needs you counts both, lists the goal first, and each row opens its own page", async () => {
+        const p = await open(`${F}#needs`, 1280, "light", ".list a.row[data-goal]");
+        eq(await p.evaluate(() => ({ n: document.querySelector('.nav a[href="#needs"] .n')?.textContent, rows: [...document.querySelectorAll(".list a.row")].map((a) => a.getAttribute("href")), goals: document.querySelectorAll(".list a.row[data-goal]").length })), { n: "2", rows: [`#goal/${gid}`, "#work/chg-r2"], goals: 1 }, "count and rows");
+        await snap(p, "needs-goal-1280-light"); await p.click(".list a.row[data-goal]"); eq(await p.evaluate(() => location.hash), `#goal/${gid}`, "the goal row"); await p.goBack();
+        await p.waitForSelector(".list a.row[data-goal]"); await p.click('.list a.row[href="#work/chg-r2"]'); eq(await p.evaluate(() => location.hash), "#work/chg-r2", "the work row"); await p.close();
+      });
+      await leg("goals H1d: the number, the line above the list and the rows agree on one goal and one piece of work, and j and k keep the list on screen", async () => {
+        const p = await open(`${F}#needs`, 1280, "light", ".list a.row[data-goal]");
+        await p.waitForFunction(() => document.querySelectorAll(".list a.row").length >= 2);
+        eq(await p.evaluate(() => ({ n: document.querySelector('.nav a[href="#needs"] .n')?.textContent, rows: [...document.querySelectorAll(".list a.row")].map((a) => a.getAttribute("href")), line: document.querySelector(".lh p")?.textContent, where: document.querySelector(".list a.row[data-goal] .m")?.textContent })),
+          { n: "2", rows: [`#goal/${gid}`, "#work/chg-r2"], line: "1 long goal and 1 piece of work.", where: "acme/api \u00b7 Waiting for you: 1 question." }, "one goal row, one piece of work, a number that agrees");
+        const at = (): Promise<{ hash: string; rows: number; on: string | null }> => p.evaluate(() => ({ hash: location.hash, rows: document.querySelectorAll(".list a.row").length, on: (document.activeElement as HTMLElement | null)?.getAttribute("data-goal") ?? null }));
+        await p.keyboard.press("j"); eq(await at(), { hash: "#needs", rows: 2, on: gid }, "j steps onto the goal and stays on the list");
+        await p.keyboard.press("j"); await p.waitForFunction(() => location.hash === "#work/chg-r2"); eq((await at()).rows, 2, "j goes on to the first piece of work, the list still there");
+        await p.keyboard.press("k"); eq(await at(), { hash: "#work/chg-r2", rows: 2, on: gid }, "k goes back to the goal and the list stays");
+        await p.keyboard.press("Enter"); await p.waitForFunction((x: string) => location.hash === `#goal/${x}`, gid); await p.close();
+      });
+      await leg("goals H1e: search and the label filter treat a goal row like any row: its words are searched, and a label other than All leaves it out", async () => {
+        const p = await open(`${F}#needs`, 1280, "light", ".list a.row[data-goal]");
+        await p.fill(".lfind", "invoice"); await p.waitForFunction(() => document.querySelectorAll(".list a.row[data-goal]").length === 1); // the goal's words; the work row is searched on the server, which this fixture does not do
+        await p.fill(".lfind", "zebra"); await p.waitForFunction(() => document.querySelectorAll(".list a.row[data-goal]").length === 0); await p.fill(".lfind", "");
+        await p.waitForSelector(".list a.row[data-goal]"); await p.click('.filters button:has-text("Verified")'); await p.waitForFunction(() => document.querySelectorAll(".list a.row[data-goal]").length === 0);
+        await p.click('.filters button:has-text("All")'); await p.waitForSelector(".list a.row[data-goal]"); await p.close();
+      });
+      await leg("goals H2b: a long goal is a row with its words LONG GOAL in the list, the goal named, the words inside the row's box", async () => {
+        const l = await open(`${F}#all`, 1280, "light", ".list a.row[data-goal]");
+        eq(await l.evaluate(() => [...document.querySelectorAll(".list a.row[data-goal]")].map((a) => [a.getAttribute("href"), a.querySelector(".t")!.textContent, a.querySelector(".chip")!.textContent])), [[`#goal/${gid}`, "Add an invoice export.", "LONG GOAL"], ["#goal/9f8e7d6c5b4a3921", "Move the settings page to the new layout.", "LONG GOAL"]], "one row for each goal, in All work");
+        await l.close();
+      });
+      await leg("goals H7b: a goals read that never answers holds nothing up: the work rows and the count draw, with no goal row and no error", async () => {
+        const p = await open(`${S}#needs`, 1280, "light", ".list a.row");
+        eq(await p.evaluate(() => ({ n: document.querySelector('.nav a[href="#needs"] .n')?.textContent, goals: document.querySelectorAll("[data-goal]").length, err: document.querySelectorAll(".err").length })), { n: "1", goals: 0, err: 0 }, "drawn without it"); await p.close();
       });
       await leg("frame D3b: at 375 px every table stacks with its column names and the page never scrolls sideways", async () => {
         const list = await open(`${W}#needs`, 375, "light", ".list a.row"); // the filters stay folded, so the first piece of work is on the first screen
@@ -1713,7 +1888,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
         eq(await list.evaluate(() => document.querySelector(".list")!.scrollWidth - document.querySelector(".list")!.clientWidth), 0, "list"); await list.click(".ffold summary");
         eq(await list.evaluate(() => { const l = document.querySelector(".list")!, s = [...document.querySelectorAll(".ffold label")].map((x) => Math.round(x.getBoundingClientRect().top)); return [l.scrollWidth - l.clientWidth, s.length > 2 && s[0] === s[1]]; }), [0, true], "filters, two to a row");
         await snap(list, "filters-375-light"); await list.close();
-        for (const [hash, ready] of [["#real", ".tw td"], ["#setup", ".tw td:not(.load-cell)"], ["#spend", ".tw td .chip"], ["#causes", ".qsum"], ["#repo/acme%2Fapi", ".tw td .chip"]] as const) {
+        for (const [hash, ready] of [["#setup", ".tw td:not(.load-cell)"], ["#spend", ".tw td .chip"], ["#causes", ".qsum"], ["#repo/acme%2Fapi", ".tw td .chip"]] as const) {
           const p = await open(`${F}${hash}`, 375, "light", ready);
           const got = await p.evaluate(() => {
             const cells = [...document.querySelectorAll<HTMLElement>(".tw tbody tr:first-child td:not(.load-cell)")].filter((c) => c.childNodes.length > 0);
@@ -1725,37 +1900,86 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
           await p.close();
         }
       });
-      await leg("frame D8: axe-core finds nothing on the frame's pages, at desktop and 375 px, in light and dark", async () => {
-        const bad: string[] = [];
-        const at: [string, string, string][] = [["empty", `${E}#needs`, ".nothing"], ["unknown-repository", `${E}#repo/nowhere`, ".nothing"], ["overview", `${F}#overview`, ".tile"], ["changes", `${F}#changes`, ".list .row"], ["real", `${F}#real`, ".tw td"], ["settings", `${F}#setup`, ".tw td:not(.load-cell)"],
-          ["needs", `${W}#needs`, ".list a.row"], ["all", `${W}#all`, ".list a.row"], ["run", `${W}#run/src-api/r-b`, ".tiles .t-ac"], ["spend", `${F}#spend`, ".tw td .chip"], ["causes", `${F}#causes`, ".qsum"], ["runners", `${W}#runners`, ".tw td"],
-          ["checks", `${F}#checks?show=all`, ".list a.row"], ["check", `${F}#checks?show=all&pr=acme%2Fweb%233`, "text=expected 2.35 to be 2.4"], ["repository", `${F}#repo/acme%2Fapi`, "#vs-h"], ["repository-on", `${F}#repo/acme%2Fweb`, "#vs-h"], ["get-started", `${F}#get-started`, "#gs-h"], ["connect", `${F}#connect`, "#net-h"]];
+      await leg("frame D8 (goals H6): axe-core finds nothing on the frame's pages, with goals in them, at desktop and 375 px, in light and dark", async () => {
+        const bad: string[] = [], crooked: string[] = [], goalsPage = !/Stand-in for the Goals page/.test((await import("node:fs")).readFileSync(join(ui, "components/Goals.tsx"), "utf8"));
+        const at: [string, string, string][] = [["empty", `${E}#needs`, ".nothing"], ["unknown-repository", `${E}#repo/nowhere`, ".nothing"], ["settings", `${F}#setup`, ".tw td:not(.load-cell)"],
+          ["needs", `${W}#needs`, ".list a.row"], ["all", `${W}#all`, ".list a.row"], ["run", `${W}#run/src-api/r-b`, ".card.lead .verdict"], ["attempts", `${W}#work/chg-one/history`, ".tw td"], ["spend", `${F}#spend`, ".tw td .chip"], ["causes", `${F}#causes`, ".qsum"], ["runners", `${W}#runners`, ".tw td"],
+          ["checks", `${F}#checks?show=all`, ".list a.row"], ["check", `${F}#checks?show=all&pr=acme%2Fweb%233`, "text=expected 2.35 to be 2.4"], ["repository", `${F}#repo/acme%2Fapi`, "#vs-h"], ["repository-on", `${F}#repo/acme%2Fweb`, "#vs-h"],
+          ["needs-goal", `${F}#needs`, ".list a.row[data-goal]"], ["goal", `${F}#goal/${gid}`, goalsPage ? ".dh h2" : ".body > *"]]; // until the Goals page replaces its stand-in, the loading text is all there is to wait for
         await Promise.all(([[1280, "light"], [1280, "dark"], [375, "light"], [375, "dark"]] as const).map(async ([w, theme]) => {
           for (const [name, url, ready] of at) {
-            const p = await open(url, w, theme, ready);
+            const p = await open(url, w, theme, ready).catch((x: Error) => { throw new Error(`${name}: ${ready}: ${x.message.slice(0, 80)}`); });
             const check = async (what: string): Promise<void> => {
               await snap(p, `${what}-${w}-${theme}`);
+              if (theme === "light" && what !== "drawer") { // the layout is the same in both themes
+                await p.evaluate(() => document.querySelectorAll("details").forEach((d) => { d.open = true; }));
+                for (const x of (await p.evaluate(look)) as { kind: string; sig: string; text: string }[]) crooked.push(`${what} ${w}: ${x.kind} ${x.sig} "${x.text}"`);
+              }
               await p.setViewportSize({ width: w, height: 3600 }); // axe-core does not judge the contrast of text that is scrolled out of view
               await p.evaluate(axe);
               const v = await p.evaluate(async () => (await (globalThis as any).axe.run(document, { resultTypes: ["violations"] })).violations.map((x: any) => `${x.id}: ${x.nodes.slice(0, 3).map((n: any) => `${n.target.join(" ")} ${(n.any[0] ?? n.all[0] ?? n.none[0])?.message ?? ""}`).join(" | ")}`));
               for (const x of v as string[]) bad.push(`${what} ${w} ${theme}: ${x}`);
             };
             await check(name);
-            if (name === "overview" && w === 375) { await p.click(".menubtn"); await p.waitForSelector(".app.nav-open"); await check("drawer"); }
+            if (name === "needs" && w === 375) { await p.click(".menubtn"); await p.waitForSelector(".app.nav-open"); await check("drawer"); }
             await p.close();
           }
         }));
+        await leg("frame D14: on the same pages at both widths no text runs over other text, leaves its box or is cut with no way to read it, and nothing scrolls sideways", () => { if (crooked.length) throw new Error(`${crooked.length} faults: ${[...new Set(crooked)].slice(0, 12).join(" ;; ")}`); });
         if (bad.length) throw new Error(`${bad.length} findings: ${bad.slice(0, 12).join(" ;; ")}`);
       });
+      // Plants (run 2026-12-20 in a copy of the tree; each turned its leg red): App.tsx draws the lists in a tab with no sign-in (J1); the page looks for the token under another name
+      // than openRoute keeps it (J1); Seen swallows newer_attempt (J2); ackWork sends no run id (J2).
+      await leg("join J1: a Hub with a token: a tab opened from a plain link says one sentence and the one command that signs in, at both widths; the link that command opens signs a tab in, and every part of the page then calls with the token", async () => {
+        const auth = await import(join(ROOT, "packages/control-plane/src/server/auth.ts")), kept = createApp({ dbPath: ":memory:", uiDir: dist, repoDir: plain, loopbackOnly: true, token: "t".repeat(40), owner: "ana", ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
+        const no: string[] = [], srv = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: async (q, s) => { const a = await kept.app.fetch(q, { requestIP: s.requestIP.bind(s) }); if (a.status === 401) no.push(new URL(q.url).pathname); return a; } }), base = `http://127.0.0.1:${srv.port}`;
+        try {
+          for (const [w, theme] of [[1280, "light"], [375, "dark"]] as const) {
+            const p = await open(`${base}/#run/src-api/r-b`, w, theme, ".signin h1"); await snap(p, `sign-in-${w}-${theme}`);
+            eq(await p.evaluate(() => [document.title, document.body.innerText.replace(/\s+/g, " ").trim(), document.querySelectorAll(".cmd").length, document.querySelectorAll(".nav,.err").length, document.documentElement.scrollWidth - innerWidth]),
+              ["Sign in - Loki Hub", "L This tab is not signed in to your Loki Hub. Run loki dashboard in a terminal. It opens the Hub in a new tab, signed in.", 1, 0, 0], "a tab with no sign-in");
+            await p.evaluate(axe); eq(await p.evaluate(async () => (await (globalThis as any).axe.run(document)).violations.map((x: any) => x.id)), [], "axe"); await p.close();
+          }
+          no.length = 0; const p = await open(auth.openLink(base, "t".repeat(40), "#all"), 1280, "light", ".nothing"); await p.waitForFunction(() => location.hash === "#all");
+          for (const h of ["#needs", "#history", "#spend", "#causes", "#runners", "#checks", "#setup"]) { await p.evaluate((x: string) => { location.hash = x; }, h); await p.waitForLoadState("networkidle").catch(() => undefined); await p.waitForTimeout(150); }
+          eq([...new Set(no)], [], "calls the Hub refused for want of the token"); await p.close();
+        } finally { srv.stop(true); kept.close(); }
+      });
+      await leg("join J2: Mark as seen on the real server takes the work out of Needs you, with who and when, and Put it back returns it; pressed on an attempt that is no longer the newest it hides nothing and opens the newer one", async () => {
+        const p = await open(`${W}#work/r-plain`, 1280, "light", ".seen .btn"), n = (): Promise<number> => p.evaluate(() => Number(document.querySelector('.nav a[href="#needs"] .n')?.textContent ?? 0)), before = await n();
+        await p.click('.seen button:text-is("Mark as seen")'); await p.waitForSelector('.seen:has-text("Marked as seen by owner just now")');
+        const at = async (): Promise<string> => (await ask("/v1/work/r-plain")).work.bucket; eq(await at(), "history", "the server keeps it");
+        await p.reload(); await p.waitForFunction((x: number) => Number(document.querySelector('.nav a[href="#needs"] .n')?.textContent) === x, before - 1); await p.waitForSelector('.seen button:text-is("Put it back")'); await p.click('.seen button:text-is("Put it back")'); await p.waitForSelector('.seen button:text-is("Mark as seen")'); eq(await at(), "needs", "back");
+        await p.close();
+        // the page does not hear of the new attempt (its event stream is cut), so the person presses on the old one
+        const q = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }); q.setDefaultTimeout(10_000); await q.route("**/v1/stream", (x: { abort: () => unknown }) => x.abort());
+        await q.goto(`${W}#work/${issueChange("acme/api#8")}`); await q.waitForSelector(".detail .err, .detail .empty"); await work("src-api", "r-n1", 0.2, { origin_repo: "acme/api", issue_ref: "acme/api#8" }, "Show the tax line", "PARTIAL");
+        await q.reload(); await q.waitForSelector(".seen .btn"); await work("src-api", "r-n2", 0.1, { origin_repo: "acme/api", issue_ref: "acme/api#8" }, "Show the tax line, second try", "PARTIAL");
+        await q.click('.seen button:text-is("Mark as seen")'); await q.waitForSelector('.seen:has-text("A newer attempt arrived while you were reading, so nothing was marked. It is the one shown now.")'); await q.waitForSelector('.detail h2:has-text("second try")');
+        eq((await ask(`/v1/work/${issueChange("acme/api#8")}`)).work.bucket, "needs", "still in Needs you"); await q.close();
+      });
+      // Plants (turned the leg red, then restored): App.tsx never sets document.title (T1); the count is left out of the title (T1); index.html is Loki Mode again (T1).
+      await leg("T1 the tab title carries the Needs you count and the page, so a background tab says when it is needed; the same number as the sidebar", async () => {
+        eq(model.tabTitle(3, "Needs you"), "(3) Needs you - Loki Hub", "with a count"); eq([model.tabTitle(0, "All work"), model.tabTitle(null, "Settings")], ["All work - Loki Hub", "Settings - Loki Hub"], "none waiting");
+        ok(readFileSync(join(dist, "index.html"), "utf8").includes("<title>Loki Hub</title>"), "the page's own title");
+        for (const [hash, page] of [["#needs", "Needs you"], ["#all", "All work"], ["#setup", "Settings"]] as const) {
+          const p = await open(`${W}${hash}`, 1280, "light", ".list a.row, .tw td, .nothing");
+          try {
+            await p.waitForFunction(() => !!document.querySelector('.nav a[href="#needs"] .n'));
+            const n = Number(await p.evaluate(() => document.querySelector('.nav a[href="#needs"] .n')!.textContent)), want = `${n ? `(${n}) ` : ""}${page} - Loki Hub`;
+            await p.waitForFunction((w: string) => document.title === w, want, { timeout: 5000 }).catch(async () => { throw new Error(`${hash}: the title reads "${await p.title()}", the sidebar says ${n}`); });
+          } finally { await p.close(); }
+        }
+      });
       await leg("frame D11: by keyboard, the first Tab offers to skip to the page; the phone drawer takes the focus, and Escape closes it and gives the focus back", async () => {
-        const p = await open(`${F}#overview`, 375, "light", ".tile");
+        const p = await open(`${F}#needs`, 375, "light", ".list a.row");
         const focus = (): Promise<string> => p.evaluate(() => { const e = document.activeElement as HTMLElement; return e.className || e.tagName; });
         await p.keyboard.press("Tab"); eq(await focus(), "skip", "first Tab"); await p.keyboard.press("Enter"); eq(await focus(), "main", "skipped");
         await p.click(".menubtn"); await p.waitForFunction(() => document.querySelector(".side")!.contains(document.activeElement));
         await p.keyboard.press("Escape"); eq([await focus(), await p.evaluate(() => document.querySelectorAll(".app.nav-open").length)], ["iconbtn menubtn", 0], "closed");
         eq(await p.evaluate(() => document.querySelector('.nav a[href="#checks"] .n')?.textContent), "1 with a failing test", "the red count read from the checks route"); await p.close();
       });
-    } finally { await b.close(); fixed.stop(true); real.stop(true); busy.stop(true); }
+    } finally { await b.close(); fixed.stop(true); real.stop(true); busy.stop(true); slow.stop(true); }
   }
   worked.close?.(); process.env.HOME = was.home; if (was.tmp === undefined) delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; else process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = was.tmp; rmSync(box, { recursive: true, force: true });
 }

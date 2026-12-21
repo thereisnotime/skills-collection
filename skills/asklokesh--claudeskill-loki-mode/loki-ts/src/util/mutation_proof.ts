@@ -4,7 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { safeGit } from "./safe_git.ts";
 import { readScopeText } from "./run_cap.ts";
 import { sealedWallCopy, sealedWallDir } from "./check_result.ts";
@@ -13,7 +13,9 @@ export type MutationOutcome = "yes" | "no" | "inconclusive";
 export interface MutationProof { outcome: MutationOutcome; line: string; failed?: string[]; before?: ProofBefore[]; cases?: Record<string, number[][]>; dnr?: Record<string, string[] | null>; } // dnr (PROOF-DID-NOT-RAISE): per failed file that counted only through DID NOT RAISE, its failing test cases (null: not found); seal.ts failThenPass reads relevance on those cases // cases (RELEVANCE-PER-CASE): per failed file, the frame lines of each base assertion block; a verdict input (seal.ts proofRelevance), a file without a key is judged by the whole-file rule; before (AWE-2): each failed file's own base-run output lines, for the proof card; display only, never a verdict input
 export interface ProofBefore { file: string; lines: string[]; } // failed: the files whose run failed on the base (serially confirmed), for a caller that must know WHICH test discriminates
 export interface MutationTest { runner: string; path: string; }
-export interface MutationRunner { lastFailLines?: Record<string, string[]>; lastAssertFrames?: Record<string, number[][] | null>; lastDnrCases?: Record<string, string[] | null>; run(dir: string, files: MutationTest[]): { pass: number; fail: number; not_run?: number; assertFail?: number }; withEnv?(env: Record<string, string>): MutationRunner; /* BASE-SEES-HEAD: the same runner with extra env (editableBaseEnv) */ runEach?(dir: string, files: MutationTest[], jobs: number, corroborate: boolean, remaining?: () => number): Promise<({ pass: number; fail: number; not_run?: number } | undefined)[]>; } // runEach: same per-file result, a few files at once
+/** Runs one command with the services its test needs; status null is no result (proof_rerun.ts servedLikeCheck). */
+export type ServedRun = (c: { cmd: string; args: string[]; cwd: string; env: Record<string, string>; ms: number }) => Promise<{ status: number | null; output: string }>;
+export interface MutationRunner { /** run() of one file, its command run by `by` */ runServed?(dir: string, file: MutationTest, by: ServedRun, ms: number): Promise<{ pass: number; fail: number; not_run?: number; assertFail?: number }>; lastFailLines?: Record<string, string[]>; lastAssertFrames?: Record<string, number[][] | null>; lastDnrCases?: Record<string, string[] | null>; run(dir: string, files: MutationTest[]): { pass: number; fail: number; not_run?: number; assertFail?: number }; withEnv?(env: Record<string, string>): MutationRunner; /* BASE-SEES-HEAD: the same runner with extra env (editableBaseEnv) */ runEach?(dir: string, files: MutationTest[], jobs: number, corroborate: boolean, remaining?: () => number): Promise<({ pass: number; fail: number; not_run?: number } | undefined)[]>; } // runEach: same per-file result, a few files at once
 const envJobs = (raw: string | undefined): number => { const n = Number.parseInt(raw ?? "", 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, 8) : 1; }; // LOKI_MUTATION_PROOF_JOBS: default 1 = serial (as LOKI_E10_BASE_JOBS / LOKI_E10_VERIFY_JOBS). Opt-in >1 is faster but can give a false "yes" on a Wall test with side effects outside the worktree. Above 1 the files run at once and every file that failed there is run again alone (#737), so the proof list matches the serial run's.
 export interface MutationInput {
   repoDir: string; baseSha: string; runDir: string;
@@ -30,6 +32,8 @@ export interface MutationInput {
    *  change's other non-code files, and its code files in which the diff declares or modifies no symbol (seal.ts proofSupport). Each is written byte-exact from headSha, or removed when `deleted`, after the test overlay, so the base run differs from
    *  the head run only in the change's code (testSideSupport builds the list). */
   supportFiles?: SupportFile[];
+  /** The services and variables a test file's own check ran with, for its run on the base; null for a file that needed none. */
+  served?: (path: string) => ServedRun | null;
 }
 /** PROOF-TEST-SIDE: one test-side path of the change. `mode` is its git mode at the head (100644, 100755, 120000 for a symlink): the overlay keeps the exec bit and the link. */
 export interface SupportFile {
@@ -58,9 +62,6 @@ function insideWorktree(wt: string, rel: string): boolean {
   for (let n = 1; n < parts.length; n++) { const p = join(wt, ...parts.slice(0, n)); try { if (lstatSync(p).isSymbolicLink()) return false; } catch { return true; } }
   return true;
 }
-/** CTO ruling: the downgrade to PARTIAL is off unless LOKI_MUTATION_STRICT=1 (and then only for a model-declared behavior change). With the Wall off, LOKI_MUTATION_STRICT=1 also holds a change to code whose own proof was tried and showed nothing (seal.ts needsChangeProof, proofTried). */
-export const mutationStrict = (env: NodeJS.ProcessEnv = process.env): boolean => (env["LOKI_MUTATION_STRICT"] ?? "").trim() === "1";
-export const mutationEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => (env["LOKI_MUTATION_PROOF"] ?? "").trim() !== "0";
 /** The extra environment of every proof run in a base worktree. The base version of an edited test runs first and would leave a compiled cache; the head bytes written next can be the same length in the same second, and the interpreter then runs the stale cache in place of the new source. */
 export const PROOF_RUN_ENV: Record<string, string> = { PYTHONDONTWRITEBYTECODE: "1" };
 const LABEL = "test fails without the fix: ";
@@ -141,10 +142,11 @@ export async function mutationProof(i: MutationInput): Promise<MutationProof> {
     for (const rel of rels) { const parts = rel.split("/").slice(0, -1); for (let n = 0; n <= parts.length; n++) { const anc = parts.slice(0, n).join("/"); for (const d of DEP_DIRS) { const src = join(i.repoDir, anc, d), dst = join(wt, anc, d); if (existsSync(src) && !existsSync(dst)) { try { symlinkSync(src, dst); if (d !== "node_modules") venvs.push(src); } catch { /* the run decides */ } } } } }
     const baseEnv = editableBaseEnv(i.repoDir, wt, venvs, i.env ?? process.env), envd = (r: MutationRunner): MutationRunner => (r.withEnv && Object.keys(baseEnv).length ? r.withEnv(baseEnv) : r); // BASE-SEES-HEAD
     if (compiled) warmGoBuild(wt, tests, remaining); // PROOF-COMPILED-BUDGET: compile the base worktree's go packages once, inside the same deadline, so the timed per-file runs reuse the build cache
+    const runIn = async (r: MutationRunner, t: MutationTest): Promise<ReturnType<MutationRunner["run"]>> => { const by = i.served?.(t.path); return by && r.runServed ? r.runServed(wt as string, t, by, remaining()) : r.run(wt as string, [t]); };
     let active = tests; // the base version of an edited file runs on the pristine base before any overlay
     const bmp = new Set(i.baseMustPass ?? []);
     if (bmp.size > 0) {
-      const pre = active.filter((t) => bmp.has(t.path)); if (pre.length > 0) { if (remaining() <= 0) return np("timeout"); const pr = pre.map((t) => (remaining() <= 0 ? null : envd(typeof i.runner === "function" ? i.runner(remaining()) : i.runner).run(wt as string, [t]))); if (pr.some((r) => !r)) return np("timeout"); const red = new Set(pre.filter((_, k) => !(pr[k]!.pass > 0 && pr[k]!.fail === 0 && (pr[k]!.not_run ?? 0) === 0)).map((t) => t.path)); active = active.filter((t) => !red.has(t.path)); if (active.length === 0) return np("the base version of each edited test file is not green on the base"); }
+      const pre = active.filter((t) => bmp.has(t.path)); if (pre.length > 0) { if (remaining() <= 0) return np("timeout"); const pr: (ReturnType<MutationRunner["run"]> | null)[] = []; for (const t of pre) pr.push(remaining() <= 0 ? null : await runIn(envd(typeof i.runner === "function" ? i.runner(remaining()) : i.runner), t)); if (pr.some((r) => !r)) return np("timeout"); const red = new Set(pre.filter((_, k) => !(pr[k]!.pass > 0 && pr[k]!.fail === 0 && (pr[k]!.not_run ?? 0) === 0)).map((t) => t.path)); active = active.filter((t) => !red.has(t.path)); if (active.length === 0) return np("the base version of each edited test file is not green on the base"); }
     }
     for (const rel of rels) { // sealed copy first (byte-exact what the run sealed), else the file in the working tree; headSha: the committed bytes
       if (i.headSha) { try { const buf = execFileSync("git", ["-C", i.repoDir, "show", `${i.headSha}:${rel}`], { maxBuffer: 16 << 20, timeout: 20_000 }); mkdirSync(dirname(join(wt, rel)), { recursive: true }); writeFileSync(join(wt, rel), buf); srcs.push([rel, buf]); continue; } catch { return np(`could not read ${rel} at the head commit`); } }
@@ -167,9 +169,9 @@ export async function mutationProof(i: MutationInput): Promise<MutationProof> {
     let pass = 0, fail = 0, notRun = 0;
     if (remaining() <= 0) return np("timeout");
     const mk = (): MutationRunner => envd(typeof i.runner === "function" ? i.runner(remaining()) : i.runner), jobs = envJobs((i.env ?? process.env)["LOKI_MUTATION_PROOF_JOBS"]), first = mk();
-    const par = jobs > 1 && active.length > 1 && first.runEach !== undefined;
-    const lines: Record<string, string[]> = {}, frames: Record<string, number[][]> = {}, dnr: Record<string, string[] | null> = {}, runOne = (t: MutationTest): ReturnType<MutationRunner["run"]> => { const r = mk(), x = r.run(wt as string, [t]); const l = r.lastFailLines?.[t.path], fr = r.lastAssertFrames?.[t.path], dc = r.lastDnrCases?.[t.path]; if (x.fail > 0 && l?.length) lines[t.path] = l; if (x.fail > 0 && fr) frames[t.path] = fr; if (x.fail > 0 && dc !== undefined) dnr[t.path] = dc; return x; }; // AWE-2: a serial run's failing output lines
-    const rs = par ? await first.runEach!(wt, active, jobs, false, remaining) : active.map((t) => (remaining() <= 0 ? null : runOne(t)));
+    const par = jobs > 1 && active.length > 1 && first.runEach !== undefined && !active.some((t) => i.served?.(t.path));
+    const lines: Record<string, string[]> = {}, frames: Record<string, number[][]> = {}, dnr: Record<string, string[] | null> = {}, runOne = async (t: MutationTest): Promise<ReturnType<MutationRunner["run"]>> => { const r = mk(), x = await runIn(r, t); const l = r.lastFailLines?.[t.path], fr = r.lastAssertFrames?.[t.path], dc = r.lastDnrCases?.[t.path]; if (x.fail > 0 && l?.length) lines[t.path] = l; if (x.fail > 0 && fr) frames[t.path] = fr; if (x.fail > 0 && dc !== undefined) dnr[t.path] = dc; return x; }; // AWE-2: a serial run's failing output lines
+    const rs: ({ pass: number; fail: number; not_run?: number } | null | undefined)[] = par ? await first.runEach!(wt, active, jobs, false, remaining) : []; if (!par) for (const t of active) rs.push(remaining() <= 0 ? null : await runOne(t));
     if (rs.some((r) => !r)) return np("timeout");
     if (par && remaining() <= 0) return np("timeout"); // concurrent path: a passed deadline is a timeout before any verdict
     // A concurrent fail is not authoritative (children share the temp worktree): it counts only if it reproduces serially. #737: EVERY concurrent failure is
@@ -177,8 +179,16 @@ export async function mutationProof(i: MutationInput): Promise<MutationProof> {
     // file left one file where the serial path left three, and seal.ts's relevance filter could then drop that one (a false hold behind the opt-in knob).
     // When the deadline passes or the reset fails after at least one failure is confirmed, confirming stops there and what is confirmed is kept.
     let sure = rs.length, confirmed = 0; // results at index >= sure are concurrent and not confirmed
-    if (par) for (let k = 0; k < rs.length; k++) if (rs[k]!.fail > 0) { if (remaining() <= 0) { if (confirmed > 0) { sure = k; break; } return np("timeout"); } if (!reset()) { if (confirmed > 0) { sure = k; break; } return np("could not reset the base worktree"); } rs[k] = runOne(active[k]!); if (rs[k]!.fail > 0) confirmed++; }
+    if (par) for (let k = 0; k < rs.length; k++) if (rs[k]!.fail > 0) { if (remaining() <= 0) { if (confirmed > 0) { sure = k; break; } return np("timeout"); } if (!reset()) { if (confirmed > 0) { sure = k; break; } return np("could not reset the base worktree"); } rs[k] = await runOne(active[k]!); if (rs[k]!.fail > 0) confirmed++; }
+    // A test that was given a new, empty service fails without the change for two reasons: the change is not there, or the data is not (its check on the change may have run on a
+    // service somebody filled first). So it counts only when it passes on the change too, in this same worktree, with a service started the same way: only the code differs.
+    let unfilled = false; const own = i.headSha ? active.flatMap((t, k) => (rs[k]!.fail > 0 && i.served?.(t.path) ? [k] : [])) : [];
+    if (own.length) {
+      const there = git(wt, ["reset", "-q", "--hard", i.headSha!]).status === 0 && git(wt, ["clean", "-fdxq", ...DEP_DIRS.flatMap((d) => ["-e", d])]).status === 0;
+      for (const k of own) { const x = there && remaining() > 0 ? await runIn(mk(), active[k]!) : null; if (!x || x.pass < 1 || x.fail > 0 || (x.not_run ?? 0) > 0) { rs[k] = { pass: 0, fail: 0, not_run: 1 }; unfilled = true; } }
+    }
     for (const r of rs) { pass += r!.pass; fail += r!.fail; notRun += r!.not_run ?? 0; }
+    if (unfilled && fail === 0) return np("with a new, empty service the test does not pass on the change either, so failing without it shows nothing");
     if (remaining() <= 0 && fail === 0) return np("timeout");
     const failed = active.filter((_, k) => k < sure && rs[k]!.fail > 0 && (!i.requireAssertion || ((rs[k] as { assertFail?: number }).assertFail ?? 0) > 0)).map((t) => t.path);
     const before = failed.map((file) => ({ file, lines: lines[file] ?? [] })); // [] lines: the card says "not recorded", never a paraphrase
@@ -194,11 +204,10 @@ export async function mutationProof(i: MutationInput): Promise<MutationProof> {
   }
 }
 
-/** T3 intent: the plan brief line asking the model to declare whether the task changes observable behavior (asked for only under strict). */
+/** T3 intent: the plan brief line asking the model to declare whether the task changes observable behavior (asked for on every plan). */
 export const behaviorChangeInstruction = (scopePath: string): string => `In the same JSON object (${scopePath}) also add "behavior_change": true if this task changes observable behavior (a fix or a feature a new test can distinguish from the old code), false for a refactor, rename, docs or config-only change.`;
-/** The model-declared flag from plan-scope.json as plan output data; {} unless strict and a real boolean (undeclared never downgrades). */
-export function readBehaviorChange(runDir: string, env: NodeJS.ProcessEnv = process.env): { behavior_change?: boolean } {
-  if (!mutationStrict(env)) return {};
+/** The model-declared flag from plan-scope.json as plan output data; {} unless a real boolean (undeclared never downgrades). */
+export function readBehaviorChange(runDir: string): { behavior_change?: boolean } {
   const rd = readScopeText(runDir); if (rd.status !== "ok") return {};
   try { const bc = (JSON.parse(rd.text) as { behavior_change?: unknown }).behavior_change; return typeof bc === "boolean" ? { behavior_change: bc } : {}; } catch { return {}; }
 }

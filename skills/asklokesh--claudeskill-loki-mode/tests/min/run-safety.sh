@@ -314,7 +314,8 @@ check_case() { # check_case <name> <expected outcome regex>
 run_case failed wrong ""
 check_case failed 'FAILED|STALLED'
 run_case sigterm done TERM
-check_case sigterm CANCELLED
+check_case sigterm Stopped
+grep -Eq '^Who:[[:space:]]+you$' <<< "$OUT" && grep -Eq '^Left:[[:space:]]+you stopped it before it finished$' <<< "$OUT" && [ "$RC" != 0 ] && python3 -I -c 'import glob, json, sys; e = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]; d = [x["data"] for x in e if x["type"] == "run.completed"]; sys.exit(0 if d and d[-1].get("outcome") == "CANCELLED" else 1)' "$R" && ok "sigterm: the screen says Stopped, whose turn it is and what is left; the log keeps CANCELLED and the exit code is not 0" || bad "sigterm: rows, log or exit code: rc $RC $(grep -E '^(Outcome|Left|Who):' <<< "$OUT" | tr '\n' '|')"
 has "sigterm: the summary names the branch holding the run's work" "$OUT" "the run's work is on branch loki/"
 }
 
@@ -370,11 +371,11 @@ console.log("reruns=" + reruns);
         OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" LOKI_E10_CAP_S=1800 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
         ev="$(ls "$R"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
         [ -f "$T/ul-$name.mark" ] && ok "usage limit ($name): the stub's $stage session hit the limit" || { bad "usage limit ($name): the $stage session never ran"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; continue; }
-        grep -Eq '^Outcome:[[:space:]]+CANCELLED' <<< "$OUT" && ok "usage limit ($name): the run stops as a resumable stop (rc $RC), never FAILED or STALLED" || { bad "usage limit ($name): outcome is not CANCELLED (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
-        has "usage limit ($name): the Reason line names the stage, the limit and its reset" "$OUT" "paused by a provider usage limit at stage $stage (You've hit your weekly limit · resets Nov 18 at 12pm (America/New_York))"
-        has "usage limit ($name): the Reason line says the next start resumes it" "$OUT" "next loki start offers to resume it (settled stages are kept)"
-        has "usage limit ($name): the Reason line says why a capped run did not wait" "$OUT" "a time or cost limit is set for this run, so it did not wait for the reset"
-        [ "$(grep -c 'hit your weekly limit' <<< "$OUT")" = 1 ] && ok "usage limit ($name): the provider's limit line is printed once" || bad "usage limit ($name): the limit line is printed $(grep -c 'hit your weekly limit' <<< "$OUT") times"
+        grep -Eq '^Outcome:[[:space:]]+Stopped$' <<< "$OUT" && ok "usage limit ($name): the run stops as a resumable stop (rc $RC), never FAILED or STALLED" || { bad "usage limit ($name): outcome is not CANCELLED (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+        has "usage limit ($name): the Left row names the provider's usage limit and its reset" "$OUT" "Left:       your AI provider's usage limit stopped it; it resets Nov 18 at 12pm (America/New_York) (this machine, not the change)"
+        grep -Eq "^Next:[[:space:]]+Start it again after the reset; it goes on from where it stopped: loki start --resume e10-[0-9TZ]+-[0-9a-f]+\$" <<< "$OUT" && ok "usage limit ($name): the Next row says to start again after the reset and gives the one resume command" || bad "usage limit ($name): the Next row: $(grep -E '^Next:' <<< "$OUT")"
+        grep -Eq '^Who:[[:space:]]+Loki$' <<< "$OUT" && ! grep -Eq '^Reason:' <<< "$OUT" && ok "usage limit ($name): the stop is Loki's and there is no second Reason line" || bad "usage limit ($name): Who/Reason rows: $(grep -E '^(Who|Reason):' <<< "$OUT")"
+        [ "$(grep -c 'resets Nov 18 at 12pm' <<< "$OUT")" = 1 ] && ok "usage limit ($name): the provider's reset is printed once" || bad "usage limit ($name): the reset is printed $(grep -c 'resets Nov 18 at 12pm' <<< "$OUT") times"
         ls "$R"/.loki/runs/*/receipt.json >/dev/null 2>&1 && bad "usage limit ($name): a receipt was sealed" || ok "usage limit ($name): no receipt was sealed"
         python3 -I - "$ev" "$stage" <<'PY' > "$T/ul-$name.check" 2>&1
 import json, sys
@@ -392,7 +393,7 @@ PY
         has "usage limit ($name): run.completed is a resumable pause" "$(cat "$T/ul-$name.check")" "paused=usage_limit:True"
         [ "$(git -C "$R" branch --show-current)" = feature ] && ok "usage limit ($name): checkout is back on its start branch" || bad "usage limit ($name): checkout is on '$(git -C "$R" branch --show-current)'"
         OUT="$(cd "$R" && E2E_STUB_MODE="$mode" E2E_STUB_FIX=fixit E2E_STUB_LIMIT="$stage" E2E_STUB_LIMIT_MARK="$T/ul-$name.mark" LOKI_E10_CAP_S=1800 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"; RC=$?
-        has "usage limit ($name): the next loki start of the same task resumes the paused run" "$OUT" "resumed run $(basename "$(dirname "$ev")"): VERIFIED"
+        grep -Eq "^loki: Going on with run $(basename "$(dirname "$ev")") after its [0-9]+ settled steps?\." <<< "$OUT" && grep -Eq '^Outcome:[[:space:]]+VERIFIED$' <<< "$OUT" && ok "usage limit ($name): the next loki start of the same task goes on with the paused run, and it ends VERIFIED" || bad "usage limit ($name): the next start did not go on with the paused run: $(grep -E '^(loki: Going on|Outcome:)' <<< "$OUT" | tr '\n' '|')"
         python3 -I - "$ev" "$stage" <<'PY' > "$T/ul-$name.resume" 2>&1
 import json, sys
 ev = [json.loads(l) for l in open(sys.argv[1])]
@@ -451,9 +452,10 @@ if [ -n "$DPID" ] && kill -0 "$DPID" 2>/dev/null; then bad "detach: pid $DPID is
 [ "$(git -C "$DR" branch --show-current)" = feature ] && ok "detach: checkout is back on its start branch" || bad "detach: checkout is on '$(git -C "$DR" branch --show-current)'"
 [ "$(git -C "$DR" status --porcelain)" = "$DBEFORE" ] && ok "detach: git status --porcelain is unchanged" || bad "detach: porcelain was [$DBEFORE], now [$(git -C "$DR" status --porcelain)]"
 [ "$(cat "$DR/notes.txt" 2>/dev/null)" = 'my own notes, not part of the run' ] && ok "detach: the user's untracked file is untouched" || bad "detach: notes.txt changed or vanished"
-for i in $(seq 1 50); do grep -q 'Run finished' "$T/slack.jsonl" 2>/dev/null && break; sleep 0.1; done
+for i in $(seq 1 50); do grep -q 'Loki run e10-' "$T/slack.jsonl" 2>/dev/null && break; sleep 0.1; done
 SLK="$(cat "$T/slack.jsonl" 2>/dev/null)"
-has "detach: Slack got the finished message" "$SLK" "Run finished"
+has "detach: Slack got the finished message: the run, its label, the four lines" "$SLK" "Loki run e10-"
+grep -Fq 'VERIFIED\nDone: the one thing asked for is proven\nLeft: nothing\nWho: you\nNext: ' <<< "$SLK" && ok "detach: the Slack message is the label and the four lines of the result" || bad "detach: the Slack message is not the label and four lines: $(head -c 300 <<< "$SLK")"
 has "detach: the Slack message carries the outcome" "$SLK" "VERIFIED"
 kill -TERM "$WRAP_PID" 2>/dev/null; kill -TERM "$SINK_PID" 2>/dev/null; wait "$SINK_PID" 2>/dev/null
 
@@ -721,21 +723,21 @@ const n = got.length, off = await withTrackedRestored(d, async () => { writeFile
 console.log([...first, off, rd("config.json"), got.length - n].join(" | "));' 2>&1)"
 [ "$HRO" = '7 | config.json,sub/gone.txt,tool.sh | {"a":1} | keep | x | x | true | theirs | 1 | off | 0' ] && ok "HARNESS-RESTORE: a Loki-run command leaves tracked files as it found them; created and untracked files are not touched; =0 restores nothing" || bad "HARNESS-RESTORE gave: $HRO"
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
-# RERUN-REUSE (proof_rerun.ts saveRerun, cachedRerun): a green result is reused only on the same tree and script; a changed tracked file, a changed
-# script or a red result is not; sealStepLines prints steps of 5 s or more and reused ones.
+# RERUN-REUSE (proof_rerun.ts saveRerun, cachedRerun): a result, green or red, is the one result of its tree and script; a changed tracked file or a
+# changed script has none.
 RR="$T/rerun-reuse"; mkdir -p "$RR/.loki/runs/r1"; printf 'a\n' > "$RR/app.txt"
 git -C "$RR" init -q -b main; git -C "$RR" config user.name e2e; git -C "$RR" config user.email e2e@example.invalid; git -C "$RR" add app.txt; git -C "$RR" commit -q -m base
 printf '#!/bin/bash\ntrue\n' > "$RR/.loki/runs/r1/loki-proof.sh"
 RRO="$(cd "$ROOT/loki-ts" && RR="$RR" bun --no-env-file --config=/dev/null -e '
-const { saveRerun, cachedRerun } = await import("./src/engine10/proof_rerun.ts"); const { sealStepLines } = await import("./src/e10ext/reviewer_body.ts");
+const { saveRerun, cachedRerun } = await import("./src/engine10/proof_rerun.ts");
 const { writeFileSync } = await import("node:fs");
 const d = process.env.RR, rd = d + "/.loki/runs/r1", green = { exit: 0, seconds: 9, proved: 2, failed: 0, tail: "", script_chars: 1, stopped: 0, left: 0, lines: {} };
 saveRerun(d, rd, green); const a = cachedRerun(d, rd)?.reused === true;
 writeFileSync(d + "/app.txt", "b\n"); const b = cachedRerun(d, rd);
 writeFileSync(d + "/app.txt", "a\n"); writeFileSync(rd + "/loki-proof.sh", "#!/bin/bash\nfalse\n"); const c = cachedRerun(d, rd);
 saveRerun(d, rd, { ...green, exit: 1, failed: 1 }); const e = cachedRerun(d, rd);
-console.log([a, String(b), String(c), String(e), sealStepLines({ seal_steps: [{ step: "proof script on the change", seconds: 0, reused: true }, { step: "copies", seconds: 346.2 }, { step: "small", seconds: 2 }] })[0]].join(" | "));' 2>&1)"
-[ "$RRO" = "true | null | null | null | - Seal reran: proof script on the change (reused, tree and script unchanged); copies 346 s" ] && ok "RERUN-REUSE: only a green result on the same tree and script is reused, and the PR names what seal reran" || bad "RERUN-REUSE gave: $RRO"
+console.log([a, String(b), String(c), e?.reused + ":" + e?.failed].join(" | "));' 2>&1)"
+[ "$RRO" = "true | null | null | true:1" ] && ok "RERUN-REUSE: a tree and script have one result, green or red, and a change of either has none" || bad "RERUN-REUSE gave: $RRO"
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
 # RESUME-BRANCH (e10ext/stop_restore.ts resumeOrigBranch): on the run branch the recorded start branch wins; elsewhere the current branch; a recorded
 # branch that is gone, a missing record, or a record naming the run branch gives null (the run end detaches at the base commit).
@@ -1362,15 +1364,11 @@ XX='["mypy"] | ["tornado","typeguard"] | [] | [] | [] | [] | [] | [] | ["mypy"] 
 [ "$AX" = "$XX" ] && ok "unit, unrunnable external: a harness-owned load error missing the same external modules on base and head, none of them the repo's own, is a could-not-run candidate in the changed package, lifted only beside the change's own proof; a module only head misses, a repo-provided module, and an error naming a changed file give none" \
     || bad "unrunnable-external unit gave: $AX (want: $XX)"
 
-# VERIFY-PLAN V2 INTRODUCED (LOKI_E10_INTRODUCED, observe by default; enforce is accepted and behaves as observe). closure.ts failureClasses sorts each failing
-# check verify did not excuse into introduced, pre-existing (compared, every failing id red on base, the same error, nothing naming a changed file) or unknown;
-# seal.ts v2Live is the would-be label's checks (pre-existing dropped, unknown held as not run). Cells C1 to C15 below; W1 and W2 read seal.ts itself: the V2
-# block only writes an observe entry (enforce reads as observe), and observe entries reach the receipt's observe key only (never notProven, never the label).
-# Plants (each reverted): drop the same-error test (C3b reads pre_existing, VERIFIED); drop the full-suite exclusion (C3s); drop the id-names-changed rule
-# (C3i); treat fresh 0 as introduced (C3); treat fresh >= 1 as pre-existing (C2); drop the names_changed test (C4); classify a no-record check as
-# pre-existing (C6); drop the own_checks rule (C13); drop the no_id_compared rule (C14); drop the own changed-file rule (C1); v2Live keeps unknown checks
-# as fail (C3b); the V2 block assigns verdictE to the label (W1); enforce reads as a mode that changes the label (W1); seal writes observed entries into
-# notProven (W2, VERIFY-PLAN V7 plant V7f).
+# FAILURE CLASSES (closure.ts failureClasses): each failing check verify did not excuse is introduced, pre-existing (compared, every failing id red on base,
+# the same error, nothing naming a changed file) or unknown, on every receipt; the label never reads it. Cells C1 to C14: the class and the label.
+# Plants (each reverted): drop the same-error test (C3b reads pre_existing); drop the full-suite exclusion (C3s); drop the id-names-changed rule (C3i); treat
+# fresh 0 as introduced (C3); treat fresh >= 1 as pre-existing (C2); drop the names_changed test (C4); classify a no-record check as pre-existing (C6);
+# drop the own_checks rule (C13); drop the no_id_compared rule (C14); drop the own changed-file rule (C1).
 V2C="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
 const se = await import(process.env.ROOT + "/loki-ts/src/engine10/stages/seal.ts"), cl = await import(process.env.ROOT + "/loki-ts/src/engine10/closure.ts");
 const NEW = "bun:test/new.test.ts", OLD = "bun:test/old.test.ts", SUITE = "full suite: bun test", cmp = (fresh, o = {}) => ({ state: "compared", fresh, names_changed: false, evidence: fresh === 0 ? "every failing id is red on base" : fresh + " failing id(s) not red on base", ...o });
@@ -1380,57 +1378,35 @@ const cell = (d) => {
   const attr = d.attr === null ? {} : { [fail]: d.attr ?? cmp(0) };
   const o = { implement: { exit: "done" }, ...(d.wall ? { wall: { files: [{ path: d.wall }] } } : {}), verify: { checks: raw, changed_files: d.changed ?? ["src/x.ts", "test/new.test.ts"], pre_red_checks: d.pre ?? [], own_checks: d.own ?? [NEW], no_id_compared: d.noid ?? [], introduced_checks: [], own_lint: [], known_red_same_error: d.same ?? [fail], exogenous_attribution: attr } };
   const checks = raw.filter((c) => !(d.pre ?? []).includes(c.name)).map((c) => ({ name: c.name, cmd: "x", result: c.owner === "harness" ? "not_run" : c.result, duration_s: 1, provenance: "exogenous", ...(c.n ? { n: c.n } : {}) }));
-  const proof = d.proof ?? true, fc = cl.failureClasses(o), label = se.verdictOf(o, checks, false, false, false, proof), would = se.verdictOf(o, se.v2Live(checks, fc), false, false, false, proof);
-  const entry = (fc.pre_existing.length || fc.unknown.length) && would !== label ? would : "none";
+  const fc = cl.failureClasses(o), label = se.verdictOf(o, checks, false, false, false, true);
   const cls = fc.introduced.includes(fail) ? "introduced" : fc.pre_existing.includes(fail) ? "pre_existing" : fc.unknown.find((u) => u.name === fail) ? "unknown(" + fc.unknown.find((u) => u.name === fail).why + ")" : "none";
-  return cls + " " + label + ">" + would + " entry=" + entry + (d.detail ? " detail=" + se.v2Detail(fc, !proof) : "");
+  return cls + " " + label;
 };
 const r = {
   C1: cell({ fail: NEW, ids: [], attr: null, own: [] }), C2: cell({ attr: cmp(2) }), C3: cell({}), C3b: cell({ same: [] }), C3s: cell({ fail: SUITE, ids: ["a > b"] }), C3i: cell({ ids: ["src/x.ts > case"] }),
-  C3r: cell({ proof: false, detail: 1 }), C4: cell({ attr: cmp(0, { names_changed: true }) }), C5: cell({ attr: { state: "not comparable", evidence: "the base run was cut" } }), C6: cell({ ids: [], attr: null }),
+  C4: cell({ attr: cmp(0, { names_changed: true }) }), C5: cell({ attr: { state: "not comparable", evidence: "the base run was cut" } }), C6: cell({ ids: [], attr: null }),
   C13: cell({ fail: "bun:test/task.test.ts", own: [NEW, "bun:test/task.test.ts"], attr: null }), C14: cell({ ids: [], attr: null, noid: [OLD] }), C7: cell({ fail: "lint:eslint", ids: [], attr: null }),
   C8: cell({ pre: [OLD] }), C9: cell({ harness: true }), C10: cell({ fail: "bun:loki_wall_x.test.ts", wall: "loki_wall_x.test.ts", attr: null }),
-  C12: cell({ attr: { state: "not comparable", evidence: "cut" }, extra: [{ name: "lint:eslint", cmd: "x", result: "fail" }] }),
 };
-r.C11 = [cl.introducedMode({}), cl.introducedMode({ LOKI_E10_INTRODUCED: "0" }), cl.introducedMode({ LOKI_E10_INTRODUCED: "enforce" })].join(",");
 for (const [k, v] of Object.entries(r)) console.log(k + " " + v);
 ' 2>&1)"
 v2c() { printf '%s\n' "$V2C" | grep "^$1 " | head -1 | cut -d' ' -f2-; }
 v2leg() { local got; got="$(v2c "$1")"; [ "$got" = "$2" ] && ok "V2 $1: $3" || bad "V2 $1: $3 (got: $got; want: $2)"; }
-v2leg C1 "introduced FAILED>FAILED entry=none" "the change's own changed test file red is introduced; no entry"
-v2leg C2 "introduced FAILED>FAILED entry=none" "an untouched test compared on base with a fresh failing id is introduced"
-v2leg C3 "pre_existing FAILED>VERIFIED entry=VERIFIED" "every failing id red on base with the same error is pre-existing; the observe entry says VERIFIED, the label stays FAILED"
-v2leg C3b "unknown(every failing id is red on base, but its error differs from the base run) FAILED>PARTIAL entry=PARTIAL" "the same ids with a different error is unknown, held at PARTIAL (never the unsafe id-only VERIFIED)"
-v2leg C3s "unknown(a full suite red on base with the same error that verify did not excuse (see its not_excused line)) FAILED>PARTIAL entry=PARTIAL" "a full suite is never pre-existing here"
-v2leg C3i "introduced FAILED>FAILED entry=none" "a failing id naming a changed file is introduced"
-v2leg C3r "pre_existing FAILED>PARTIAL entry=PARTIAL detail=pre-existing: bun:test/old.test.ts; the change's own fail-then-pass proof was not run" "with no proof the would-be label is PARTIAL and the detail says the fail-then-pass proof was not run"
-v2leg C4 "introduced FAILED>FAILED entry=none" "names_changed is introduced"
-v2leg C5 "unknown(the base run was cut) PARTIAL>PARTIAL entry=none" "a base run that was not comparable is unknown with its evidence; held at PARTIAL (today's label already holds it, so no entry)"
-v2leg C6 "unknown(no base comparison was recorded for this check) FAILED>PARTIAL entry=PARTIAL" "an untouched test with no base comparison is unknown"
-v2leg C13 "introduced FAILED>FAILED entry=none" "a failing task-named test (own_checks) is introduced"
-v2leg C14 "introduced FAILED>FAILED entry=none" "a no-id failing test whose base command did not fail the same way is introduced"
-v2leg C7 "introduced FAILED>FAILED entry=none" "a failing lint is introduced"
-v2leg C8 "none VERIFIED>VERIFIED entry=none" "a check verify excused (pre_red_checks) is in no class"
-v2leg C9 "none PARTIAL>PARTIAL entry=none" "a harness-owned failure is in no class"
-v2leg C10 "introduced FAILED>FAILED entry=none" "a red Wall check is introduced"
-v2leg C11 "observe,off,enforce" "the knob: observe by default, 0 is off, enforce is read as enforce"
-v2leg C12 "unknown(cut) FAILED>FAILED entry=none" "a would-be label equal to today's writes no entry"
-SEAL_SRC="$ROOT/loki-ts/src/engine10/stages/seal.ts"
-python3 -I - "$SEAL_SRC" <<'PY' && ok "V2 W1/C15: the seal's V2 block runs for observe and enforce alike (v2 !== \"off\") and its would-be label only fills an observe entry" || bad "V2 W1/C15: the seal's V2 block reads its would-be label beyond the observe entry, or treats enforce apart"
-import re, sys
-s = open(sys.argv[1]).read()
-blk = [l for l in s.splitlines() if "const verdictE = " in l]
-ok = len(blk) == 1 and 'if (v2 !== "off" &&' in blk[0] and blk[0].count("verdictE") == 3 and "if (verdictE !== verdict0a) observed.push({ rule: \"LOKI_E10_INTRODUCED\", would_label: verdictE," in blk[0]
-ok = ok and len(re.findall(r"\bverdictE\b", s)) == 3 and not re.search(r"v2 === \"enforce\"|introducedMode\(\) === \"enforce\"", s)
-sys.exit(0 if ok else 1)
-PY
-python3 -I - "$SEAL_SRC" <<'PY' && ok "V2 W2 (V7): observe entries reach only the receipt's observe key, never notProven, reasons or a label input" || bad "V2 W2 (V7): the observed list is read somewhere other than the receipt's observe key"
-import re, sys
-s = re.sub(r"//[^\n]*", "", open(sys.argv[1]).read())
-uses = [m.group(0) for m in re.finditer(r"\bobserved\b[^;\n]{0,24}", s) if not m.group(0).startswith("observed: [], wanted")]  # an unrelated object key elsewhere in seal.ts
-ok = all(u.startswith("observed: ObservedRule[]") or u.startswith("observed.push(") or u.startswith("observed.length ? { observe: obs") for u in uses) and len(uses) >= 3
-sys.exit(0 if ok else 1)
-PY
+v2leg C1 "introduced FAILED" "the change's own changed test file red is introduced"
+v2leg C2 "introduced FAILED" "an untouched test compared on base with a fresh failing id is introduced"
+v2leg C3 "pre_existing FAILED" "every failing id red on base with the same error is pre-existing; the label does not read it"
+v2leg C3b "unknown(every failing id is red on base, but its error differs from the base run) FAILED" "the same ids with a different error is unknown"
+v2leg C3s "unknown(a full suite red on base with the same error that verify did not excuse (see its not_excused line)) FAILED" "a full suite is never pre-existing here"
+v2leg C3i "introduced FAILED" "a failing id naming a changed file is introduced"
+v2leg C4 "introduced FAILED" "names_changed is introduced"
+v2leg C5 "unknown(the base run was cut) PARTIAL" "a base run that was not comparable is unknown with its evidence; held at PARTIAL"
+v2leg C6 "unknown(no base comparison was recorded for this check) FAILED" "an untouched test with no base comparison is unknown"
+v2leg C13 "introduced FAILED" "a failing task-named test (own_checks) is introduced"
+v2leg C14 "introduced FAILED" "a no-id failing test whose base command did not fail the same way is introduced"
+v2leg C7 "introduced FAILED" "a failing lint is introduced"
+v2leg C8 "none VERIFIED" "a check verify excused (pre_red_checks) is in no class"
+v2leg C9 "none PARTIAL" "a harness-owned failure is in no class"
+v2leg C10 "introduced FAILED" "a red Wall check is introduced"
 
 # OWN-PROOF (G3 (a), LOKI_E10_OWN_PROOF, default on): the change's own proof for any tool. Loki runs the kept proof script on the change, in an untouched copy
 # of the checkout (the control) and in a copy whose non-test files are put back to the base commit. A step counts only when it ran repository code, passed on
@@ -1480,7 +1456,7 @@ X10="1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | yyynn | ok:1:1/1 | no:0:1/1
 [ "$A10" = "$X10" ] && ok "unit, own proof (F1 to F12, N, O1 to O15): a proof-script step is the change's own proof only when it ran repository code, passed on the change and in an untouched copy of the checkout, and printed FAILED in a copy without the change; stale build output is rebuilt in the copy; the user's tree is untouched" \
     || bad "own-proof unit gave: $A10 (want: $X10)"
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
-# CHANGE-PROOF (seal.ts needsChangeProof, proofTried; proof_rerun.ts failsWithoutChange readersCount): strict, a run that could be VERIFIED and a changed
+# CHANGE-PROOF (seal.ts needsChangeProof, proofTried; proof_rerun.ts failsWithoutChange readersCount): a run that could be VERIFIED and a changed
 # symbol ask for the change's own proof; the label is held only when a trial ran and said no; a step that only reads a file is the proof only when
 # readers count (a change with no code file).
 CPF="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
@@ -1488,8 +1464,8 @@ const { needsChangeProof: n, proofTried: t } = await import("./src/engine10/stag
 const ok = (what, kind) => ({ item: "1", what, ok: true, real: true, cmd: "x", kind }), bad = (what) => ({ item: "1", what, ok: false, exit: 1, out: "x | no match", printed: "no match" });
 const head = [ok("doc", "reader"), ok("unit", "runner")], ctl = [ok("doc", "reader"), ok("unit", "runner")], wo = [bad("doc"), bad("unit")];
 const tried = [t("test fails without the fix: no (warning: the Wall tests also pass on the old code)", null), t("test fails without the fix: yes", null), t("test fails without the fix: inconclusive (timeout)", null), t("", null), t("", { ok: false, checks_without: 19 }), t("", { ok: false, checks_without: 0 }), t("", { ok: true, checks_without: 19 })];
-console.log([[n(true, true, "VERIFIED", 2), n(true, true, "VERIFIED", 0), n(false, true, "VERIFIED", 2), n(true, false, "VERIFIED", 2), n(true, true, "PARTIAL", 2)].join(","), tried.join(","), JSON.stringify(f(head, ctl, wo, false)), JSON.stringify(f(head, ctl, wo, true)), JSON.stringify(f(head, ctl, wo))].join(" "));' 2>&1)"
-[ "$CPF" = 'true,false,false,false,false true,false,false,false,true,false,false ["unit"] ["doc","unit"] ["doc","unit"]' ] && ok "CHANGE-PROOF: a code change is held only when its proof was tried and showed nothing, and a file read is not that proof" || bad "CHANGE-PROOF gave: $CPF"
+console.log([[n(true, "VERIFIED", 2), n(true, "VERIFIED", 0), n(false, "VERIFIED", 2), n(true, "PARTIAL", 2)].join(","), tried.join(","), JSON.stringify(f(head, ctl, wo, false)), JSON.stringify(f(head, ctl, wo, true)), JSON.stringify(f(head, ctl, wo))].join(" "));' 2>&1)"
+[ "$CPF" = 'true,false,false,false true,false,false,false,true,false,false ["unit"] ["doc","unit"] ["doc","unit"]' ] && ok "CHANGE-PROOF: a code change is held only when its proof was tried and showed nothing, and a file read is not that proof" || bad "CHANGE-PROOF gave: $CPF"
 
 # Base run budget (v131 STALLED tq runs): a suite that takes ~250 s on the change got 60 s on base, timed out, and its pre-existing red was blamed on the change.
 # A base run now gets the same 300 s its own run gets (bounded by a third of the run cap); a cut base run is recorded on the receipt line as "base run
@@ -2244,7 +2220,7 @@ PY
     [ "$(git -C "$R" stash list --format=%H | tr '\n' ' ')" = "$USER_STASH " ] && ok "e2e stash: the stash the user made before the run is the only entry left, same SHA" || bad "e2e stash: stash list is [$(git -C "$R" stash list --format='%H %gs' | tr '\n' ';')], want only $USER_STASH"
     git -C "$R" show "loki/$(basename "$run"):calc.ts" | grep -q 'my own unfinished note' && bad "e2e stash: the user's own stash was applied to the run" || ok "e2e stash: the user's own stash was never applied"
     [ "$(git -C "$R" branch --show-current)" = feature ] && ok "e2e stash: the checkout is back on its start branch" || bad "e2e stash: checkout is on '$(git -C "$R" branch --show-current)'"
-    grep '^implement' "$T/wr-stash.argv" | grep -qF 'Bash(git stash:*)' && ! grep '^plan' "$T/wr-stash.argv" | grep -qF 'Bash(git stash:*)' \
+    grep -q '^implement.*Bash(git stash:\*)' "$T/wr-stash.argv" && ! grep -q '^plan.*Bash(git stash:\*)' "$T/wr-stash.argv" \
         && ok "e2e stash: writer sessions carry the Bash(git stash:*) deny rule, the plan session does not" || bad "e2e stash: deny rule: implement $(grep '^implement' "$T/wr-stash.argv" | grep -cF 'Bash(git stash:*)'), plan $(grep '^plan' "$T/wr-stash.argv" | grep -cF 'Bash(git stash:*)')"
 
     wr_run edit E2E_STUB_STASH_THEN=edit
@@ -2475,7 +2451,7 @@ console.log([items.length, `${items.map((i) => i.class).join("")}|${plan.blocked
   c.CLOSURE_ROUNDS_BUILT && c.verifiedReceiptBlock({ LOKI_VERIFIED: "1" }).verified_mode.rounds.length === 1 && c.verifiedReceiptBlock({}).verified_mode === undefined,
   m.includes("if (todo[0] === \"seal\" && CLOSURE_ROUNDS_BUILT && (verifiedOn() || !judgeOff()) && !jumped && !capHit && !fatal") && m.includes("if (\"failed\" in ev) { sealKept = null; return false; }"),
   f.includes("if (defaultBudgetsOn() && !replan && !closure && priorRound >= MAX_FIX_ROUNDS") && f.includes("round >= 2 && !closure && !signal.aborted") && m.includes("if (legacy.blocked !== null)") && brief.includes("1. no fail-then-pass test\n   w1") && brief.trimEnd().endsWith(FINISH_LINE.trimEnd()),
-  ((c) => c.includes("\"revert\", \"--no-edit\", head1]") && c.includes("[\"reset\", \"-q\", \"--soft\", head0]") && c.includes("const flatGoOn = unbounded && !moved && read !== null && !untouched && !commitFail && measured && cleanUndo && flatRounds < noProgressRounds();") && c.includes("if (!moved || !read) break;"))(m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (judged.size)")))].join(","));' 2>&1)"
+  ((c) => c.includes("\"revert\", \"--no-edit\", head1]") && c.includes("[\"reset\", \"-q\", \"--soft\", head0]") && !c.includes("flatGoOn") && c.includes("if (!moved || !read) break;"))(m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (judged.size)")))].join(","));' 2>&1)"
 [ "$CR" = '2,ba|open choice the issue does not decide|1null,false/true/true/false,null|dollar limit ($5.00)|null|round limit (2),true,true,true,true' ] \
     && ok "closure rounds: a round works on class a and b holds only, once each, and not at all while a hold only a person can close is open; a reviewer note is not a hold; it is kept only when the label reaches VERIFIED or fewer holds stay open; bounds stop it only when set, dollars only when priced; the receipt records the rounds; nothing runs with neither --verified nor the judge; a closure session is not cut by the fix-round limit, which applies only with budgets on; the undo is a soft reset with a revert fallback, and with no budgets a flat round that was undone cleanly is followed by another up to noProgressRounds()" \
     || bad "closure rounds gave: $CR"
@@ -2750,12 +2726,12 @@ has "usage wait: the ISO reset of the rate_limit_event marker is read past the w
 
 # e2e (CLI invoker, stub claude, no cap): the stub's implement session hits the weekly limit once; the run waits (the reset does not parse: 30 s backoff),
 # records session.waiting, starts the implement session again with the note that work is already in the tree, and ends VERIFIED in the same run, its
-# Reason line saying it waited and went on by itself. Plant: pass no UsageWait in machine.ts (the run pauses CANCELLED again).
+# result reading Left: nothing; the wait itself is on stderr and in session.waiting. Plant: pass no UsageWait in machine.ts (the run pauses CANCELLED again).
 UWR="$T/repo-uw"; new_repo "$UWR"
 UWOUT="$(cd "$UWR" && E2E_STUB_MODE=done E2E_STUB_LIMIT=implement E2E_STUB_LIMIT_MARK="$T/uw.mark" E2E_STUB_PROMPT_LOG="$T/uw.prompt" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr </dev/null 2>&1)"
 UWEV="$(ls "$UWR"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
 grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$UWOUT" && ok "usage wait (e2e): an uncapped run hit by a usage limit in implement ends VERIFIED in the same start" || { bad "usage wait (e2e): outcome is not VERIFIED"; printf '%s\n' "$UWOUT" | tail -12 | sed 's/^/    | /'; }
-has "usage wait (e2e): the Reason line says the run waited for the usage limit and went on by itself" "$UWOUT" "for a provider usage limit to reset, then went on by itself"
+grep -Eq '^Left:[[:space:]]+nothing$' <<< "$UWOUT" && ! grep -Eq '^Reason:' <<< "$UWOUT" && ok "usage wait (e2e): after the wait the result reads Left: nothing, with no Reason row (the wait is said on stderr and recorded as session.waiting, below)" || bad "usage wait (e2e): result rows: $(grep -E '^(Left|Reason):' <<< "$UWOUT")"
 has "usage wait (e2e): stderr says at the start of the wait that the run goes on by itself" "$UWOUT" "the run goes on by itself"
 [ "$(ls "$UWR"/.loki/runs | wc -l | tr -d ' ')" = 1 ] && ok "usage wait (e2e): one run, no second start needed" || bad "usage wait (e2e): $(ls "$UWR"/.loki/runs | wc -l | tr -d ' ') run dirs"
 if [ -f "$UWEV" ]; then
@@ -2812,12 +2788,25 @@ const oc = s.childEnv(call, { provider: "opencode" }); out.push(`opencode=${"OPE
 console.log(out.join(" "));' 2>&1 | tail -1)"
 has "session env: secret-shaped names are withheld (count only) while toolchain, proxy, provider login and Loki's own names stay" "$SS" "toolchain=true withheld=6 gone=true auth=true registry=true:3 bedrock=true opencode=true"
 S10="$ROOT/loki-ts/src/engine10/session.ts" SUP="$ROOT/loki-ts/src/engine10/supervisor.ts"
-grep -q 'isolation: sessionIsolationTier(cfg.provider), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(sessionExecutor(), cmd, args' "$S10" \
-    && ok "session.started carries the tier and the withheld count, and every session process starts through launchSession" || bad "session.started tier/count or launchSession wiring missing"
-grep -q 'process.stdout.write(`${headLines.join("\\n")}\\n${isoTier.line}\\n`)' "$SUP" && grep -q 'road, isolation: isoTier.tier,' "$SUP" && grep -q 'JSON.parse(out), isolation: isoTier.tier' "$SUP" \
+grep -qF '...runIsolation({ ...env, LOKI_PROVIDER: cfg.provider }), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(sessionExecutor(), cmd, args' "$S10" \
+    && ok "session.started carries what confined the session (runIsolation: the tier, the network, the push rule, the names given) and the withheld count, and every session process starts through launchSession" || bad "session.started tier/count or launchSession wiring missing"
+grep -q 'process.stdout.write(`${headLines.join("\\n")}\\n${isoTier.line}\\n`)' "$SUP" \
     && grep -q 'if (isoTier.refuse) { process.stderr.write(`loki: ${isoTier.refuse}\\n`)' "$SUP" && ! grep -q 'engine legacy' "$SUP" \
-    && ok "the run prints its isolation tier with the start lines, records it on run.started and in --json, refuses an unavailable asked-for sandbox, and no message names the removed legacy engine" \
+    && ok "the run prints its isolation tier with the start lines, refuses an unavailable asked-for sandbox, and no message names the removed legacy engine" \
     || bad "supervisor isolation tier wiring missing"
+# The tier is recorded where it is read: the --json result, run.started (isolation, network, push) and the receipt's ran_under; read from a real stub run.
+IR="$T/repo-iso"; new_repo "$IR"
+IOUT="$(cd "$IR" && E2E_STUB_MODE=done ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$TASK" --no-pr --json </dev/null 2>/dev/null)"
+IRES="$(IOUT="$IOUT" python3 -I - "$IR" <<'PY' 2>&1
+import glob, json, os, sys
+j = json.loads(next(l for l in os.environ["IOUT"].splitlines() if l.startswith("{")))
+ev = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]
+rs = next(e["data"] for e in ev if e["type"] == "run.started")
+ru = json.load(open(glob.glob(sys.argv[1] + "/.loki/runs/*/receipt.json")[0])).get("ran_under") or {}
+print(j.get("isolation"), "|", rs.get("isolation"), "|", bool(rs.get("network")) and bool(rs.get("push")), "|", ru.get("isolation"), "|", bool(ru.get("network")) and bool(ru.get("push")))
+PY
+)"
+[ "$IRES" = "process, no OS sandbox | process, no OS sandbox | True | process, no OS sandbox | True" ] && ok "the isolation tier is in the --json result, on run.started with the network and push words, and in the receipt's ran_under" || bad "isolation tier records: $IRES"
 
 # SESSION-KEEP (#827): the person's own keep list (session.keep_env in ~/.config/loki-mode/settings.json, never a repository file) keeps a
 # secret-looking name in every session; its NAMES (never values) and count are recorded; a repository's loki.yaml, .loki/config.yaml,

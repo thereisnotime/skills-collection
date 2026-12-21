@@ -698,7 +698,7 @@ function settleBranch(repoDir: string, branch: string, dir: string, stem: string
   const tip = tipOf(repoDir, `refs/heads/${branch}`);
   if (!tip) return { note: "", deleted: false };
   const unique = pushed ? 0 : Number(git(repoDir, ["rev-list", "--count", `refs/heads/${branch}`, ...NOT_ELSEWHERE]) ?? NaN);
-  if (!Number.isInteger(unique)) return { note: `engine10: kept ${branch}: could not tell whether its commits exist elsewhere\n`, deleted: false };
+  if (!Number.isInteger(unique)) return { note: `loki: kept ${branch}: could not tell whether its commits exist elsewhere\n`, deleted: false };
   let bundle: string | null = null;
   try {
     mkdirSync(dir, { recursive: true });
@@ -708,9 +708,9 @@ function settleBranch(repoDir: string, branch: string, dir: string, stem: string
       bundle = relative(repoDir, file);
     }
     writeFileSync(join(dir, `${stem}.json`), JSON.stringify({ ...extra, branch, head_sha: tip, pushed, bundle } satisfies BranchRecord, null, 2) + "\n");
-  } catch { return { note: `engine10: kept ${branch}: its ${unique} unpushed commit(s) could not be saved under ${relative(repoDir, dir)}\n`, deleted: false }; }
-  if (git(repoDir, ["update-ref", "-d", `refs/heads/${branch}`, tip]) === null) return { note: `engine10: could not delete ${branch}; remove it with: git branch -D ${branch}\n`, deleted: false };
-  return { note: bundle ? `engine10: run branch ${branch} removed, its history is saved; restore it with: git fetch ${bundle} ${branch}:${branch}\n` : "", deleted: true };
+  } catch { return { note: `loki: kept ${branch}: its ${unique} unpushed commit(s) could not be saved under ${relative(repoDir, dir)}\n`, deleted: false }; }
+  if (git(repoDir, ["update-ref", "-d", `refs/heads/${branch}`, tip]) === null) return { note: `loki: could not delete ${branch}; remove it with: git branch -D ${branch}\n`, deleted: false };
+  return { note: bundle ? `loki: run branch ${branch} removed, its history is saved; restore it with: git fetch ${bundle} ${branch}:${branch}\n` : "", deleted: true };
 }
 
 /** Puts the checkout back on `orig` when it sits on the run branch and the tracked tree is clean apart from `.loki/` (Loki's own state dir, never
@@ -720,12 +720,12 @@ function returnCheckout(repoDir: string, branch: string, orig: string | null, st
   const cur = currentBranch(repoDir);
   if (cur !== branch) return null; // already back (a stop restores it) or the user moved on: left where it is
   const detached = !orig && !!startSha && /^[0-9a-f]{40}$/.test(startSha); // RW-01: the run started on a detached HEAD checkout (no branch to record): it returns to that commit, detached
-  if (!detached && (!orig || orig === branch)) return `engine10: the checkout stays on ${branch}: the run did not record the branch it started from\n`;
+  if (!detached && (!orig || orig === branch)) return `loki: the checkout stays on ${branch}: the run did not record the branch it started from\n`;
   let dirty: string | null; // raw, never trimmed: a porcelain entry starts with a status column that may be a space
   try { dirty = safeGit(repoDir, ["status", "--porcelain", "-z", "--untracked-files=no", "--no-renames"], { timeout: 20000 }); } catch { dirty = null; }
-  if (dirty === null || dirty.split("\0").filter(Boolean).some((l) => !l.slice(3).startsWith(".loki/"))) return `engine10: the checkout stays on ${branch}: it has uncommitted changes; return with: git checkout ${detached ? `--detach ${startSha}` : orig}\n`;
-  if (detached) return git(repoDir, ["checkout", "-q", "--detach", startSha!]) === null ? `engine10: the checkout stays on ${branch}: git checkout --detach ${startSha} failed; return with: git checkout --detach ${startSha}\n` : null;
-  return git(repoDir, ["checkout", "-q", orig!]) === null ? `engine10: the checkout stays on ${branch}: git checkout ${orig} failed; return with: git checkout ${orig}\n` : null;
+  if (dirty === null || dirty.split("\0").filter(Boolean).some((l) => !l.slice(3).startsWith(".loki/"))) return `loki: the checkout stays on ${branch}: it has uncommitted changes; return with: git checkout ${detached ? `--detach ${startSha}` : orig}\n`;
+  if (detached) return git(repoDir, ["checkout", "-q", "--detach", startSha!]) === null ? `loki: the checkout stays on ${branch}: git checkout --detach ${startSha} failed; return with: git checkout --detach ${startSha}\n` : null;
+  return git(repoDir, ["checkout", "-q", orig!]) === null ? `loki: the checkout stays on ${branch}: git checkout ${orig} failed; return with: git checkout ${orig}\n` : null;
 }
 
 /** Removes this run's Wall test files that are still untracked in the user's tree at run end (a run that published no Wall commit leaves them
@@ -748,7 +748,7 @@ export function removeOwnWallFiles(repoDir: string, runId: string): string[] {
 /** The one line naming where a kept run branch's work is and how to look at it; "" when the branch is gone (settleBranch named the bundle) or still checked out. */
 function workLine(repoDir: string, branch: string, orig: string | null): string {
   if (!tipOf(repoDir, `refs/heads/${branch}`) || currentBranch(repoDir) === branch) return "";
-  return `engine10: the run's work is on branch ${branch}; your checkout is back on ${orig ?? "the starting branch"}; see it with: git diff ${orig ?? "HEAD"}...${branch}\n`;
+  return `loki: the run's work is on branch ${branch}; your checkout is back on ${orig ?? "the starting branch"}; see it with: git diff ${orig ?? "HEAD"}...${branch}\n`;
 }
 
 /** True when the run's last run.completed is SPEC_CONFLICT (outcome BLOCKED): `loki answer <run>` resumes it on its local run branch. */
@@ -774,13 +774,13 @@ export function finishRunBranch(repoDir: string, runId: string, end: RunEnd, env
       mkdirSync(runDir, { recursive: true });
       const detachedAt = !end.orig && end.baseSha && /^[0-9a-f]{40}$/.test(end.baseSha) ? end.baseSha : null; // a detached start has no branch to record: keep its commit so the deferred end can return to it
       writeFileSync(join(runDir, "branch.json"), JSON.stringify({ branch, head_sha: tip, pushed: end.pushed, bundle: null, orig_branch: end.orig, deferred: true, ...(detachedAt ? { start_sha: detachedAt } : {}) } satisfies BranchRecord, null, 2) + "\n");
-      return `engine10: the checkout stays on ${branch} while the background deep verify runs, then returns to ${end.orig ?? (detachedAt ? `commit ${detachedAt.slice(0, 7)}, detached` : "the starting branch")}\n`;
+      return `loki: the checkout stays on ${branch} while the background deep verify runs, then returns to ${end.orig ?? (detachedAt ? `commit ${detachedAt.slice(0, 7)}, detached` : "the starting branch")}\n`;
     }
     removeRunWorktrees(repoDir, end.baseSha);
     migrateSessionFiles(repoDir, runLive);
     let notes = "";
     const wallGone = removeOwnWallFiles(repoDir, runId); // the run's own untracked Wall files never stay behind in the user's tree
-    if (wallGone.length) notes += `engine10: removed Loki's own acceptance test ${wallGone.join(", ")} from your tree; its sealed copy is under .loki/runs/${runId}/wall/\n`;
+    if (wallGone.length) notes += `loki: removed Loki's own acceptance test ${wallGone.join(", ")} from your tree; its sealed copy is under .loki/runs/${runId}/wall/\n`;
     const keepHere = (end.keepWork === true || answerable(runDir)) && tip !== null && tipOf(repoDir, end.baseSha ?? "") !== tip; // DELIVER-WHAT-EXISTS: a BLOCKED run with a draft pull request keeps its local branch, `loki answer` resumes on it
     const stay = tip ? returnCheckout(repoDir, branch, end.orig, end.baseSha ?? null) : null; // run safety: every outcome returns the checkout to the start branch, a kept branch included
     if (stay) notes += stay;
@@ -789,7 +789,7 @@ export function finishRunBranch(repoDir: string, runId: string, end: RunEnd, env
     }
     if (!stay) notes += workLine(repoDir, branch, end.orig);
     return notes + sweepRunBranches(repoDir, env, runId);
-  } catch (e) { return `engine10: run-end cleanup skipped: ${(e as Error).message}\n`; }
+  } catch (e) { return `loki: run-end cleanup skipped: ${(e as Error).message}\n`; }
 }
 
 /** Called by the deep worker when it ends: finishes the cleanup finishRunBranch deferred for this run. */
@@ -821,7 +821,7 @@ export function sweepRunBranches(repoDir: string, env: NodeJS.ProcessEnv = proce
     if (r.deleted) { removed++; if (r.note) saved++; } else if (r.note) kept.push(r.note);
   }
   if (removed === 0) return kept.join("");
-  return `engine10: removed ${removed} run branch(es) left by earlier runs${saved ? `; ${saved} with unpushed commits saved as bundles under .loki/runs/ (restore one with: git fetch <bundle> <branch>:<branch>)` : ""}\n${kept.join("")}`;
+  return `loki: removed ${removed} run branch(es) left by earlier runs${saved ? `; ${saved} with unpushed commits saved as bundles under .loki/runs/ (restore one with: git fetch <bundle> <branch>:<branch>)` : ""}\n${kept.join("")}`;
 }
 
 // ---- WORK-RECOVERY: finished work is never lost -----------------------------------------------------------------------------------
@@ -1053,17 +1053,54 @@ export interface BaseMerge { target: string; target_sha: string; orig_base: stri
 /** The supervisor's base sync for a continued draft, before any model call: fetch the pull request's base once, test the merge of the draft head into it,
  *  and decide. Clean and up to date: nothing changes. Behind (clean or with conflicts) and syncing on: the run starts and measures its baseline on the
  *  fetched target tip (so the pre-red base is what would merge), and intake merges the target into the draft head. Returns the start line (or null) and the merge. */
-export function continueBaseSync(repoDir: string, runDir: string, rec: { head_sha: string; base_sha: string }, target: string, env: NodeJS.ProcessEnv = process.env): { line: string | null; merge: BaseMerge | null; state: MergeState } {
+export function continueBaseSync(repoDir: string, runDir: string, rec: { head_sha: string; base_sha: string }, target: string, env: NodeJS.ProcessEnv = process.env): { line: string | null; merge: BaseMerge | null; state: MergeState; unread?: boolean /* as resumeBaseSync */ } {
   const fetched = env.LOKI_E10_NO_FETCH === "1" ? null : fetchTarget(repoDir, target, env);
   let m = mergeState(repoDir, rec.head_sha, target);
   if (fetched === false) { m = { ...m, state: "unknown", why: "target not fetched, merge state unknown" }; process.stderr.write(`loki: could not fetch ${target} within ${BASE_FETCH_TIMEOUT_MS / 1000}s; target not fetched, merge state unknown\n`); }
   writeMergeFact(runDir, m, "start");
   const t = tname(target), n = m.behind, ahead = `${t} is ${n} commit${n === 1 ? "" : "s"} ahead of this branch`;
-  if (m.state === "unknown" || (m.state === true && n === 0)) return { line: null, merge: null, state: m };
+  const unread = target.startsWith("origin/") && fetched !== true;
+  // A conflict is the first open item of the work, whatever else is open: only a build session can solve it, so a run that was to do checks alone does not.
+  if (m.state === false) { const f = join(runDir, "continue.json"), hold = mergeHoldNote(m); try { const c = JSON.parse(readFileSync(f, "utf8")) as { holds: string[]; continues?: Record<string, unknown> }, { checks_only: _was, ...rest } = c.continues ?? {}; writeFileSync(f, `${JSON.stringify({ ...c, holds: [hold, ...c.holds.filter((h) => !h.startsWith("does not merge into "))], ...(c.continues ? { continues: rest } : {}) }, null, 2)}\n`); } catch { /* unreadable: intake refuses it */ } }
+  if (m.state === "unknown" || (m.state === true && n === 0)) return { line: null, merge: null, state: m, unread };
   if (!baseSyncOn(env)) return { line: m.state === true ? `base: ${ahead}; not merged in (LOKI_E10_BASE_SYNC=0)` : `conflicts with ${t} in ${m.conflicts.length} file${m.conflicts.length === 1 ? "" : "s"}; not merged in (LOKI_E10_BASE_SYNC=0)`, merge: null, state: m };
   const merge: BaseMerge = { target, target_sha: m.target_sha!, orig_base: rec.base_sha, conflicts: m.state === false ? m.conflicts : [] };
   try { const f = join(runDir, "continue.json"), c = JSON.parse(readFileSync(f, "utf8")) as Record<string, unknown>; writeFileSync(f, `${JSON.stringify({ ...c, base_sha: merge.target_sha, base_merge: merge }, null, 2)}\n`); } catch { return { line: `could not record the merge with ${t}; the run builds on the draft as before`, merge: null, state: m }; }
   return { line: m.state === true ? `base: ${ahead}; merged in before the build` : `conflicts with ${t} in ${m.conflicts.length} file${m.conflicts.length === 1 ? "" : "s"}; resolving them is the first task`, merge, state: m };
+}
+/** Has the target moved since a result was measured on `measuredOn`? True when its tip is another commit, false when it is that commit, null when the tip
+ *  cannot be read (the target could not be fetched, or is not a commit): never a guess. Every continue asks it, so a label measured on an old base is
+ *  measured again or capped, never carried over to a base it was not measured on. The target is fetched once, bounded, unless fetching is off; then a
+ *  remote copy that already differs says true, and one that is equal says null, since a copy that was not refreshed proves nothing. */
+export function baseMoved(repoDir: string, measuredOn: string, target: string, env: NodeJS.ProcessEnv = process.env): boolean | null {
+  if (!SHA40.test(measuredOn)) return null;
+  const remote = target.startsWith("origin/"), stale = remote && env.LOKI_E10_NO_FETCH === "1";
+  if (remote && !stale && !fetchTarget(repoDir, target, env)) return null;
+  const tip = git(repoDir, ["rev-parse", "--verify", "-q", `${target}^{commit}`]);
+  if (!tip || !SHA40.test(tip)) return null;
+  return tip !== measuredOn ? true : stale ? null : false;
+}
+/** Before a stopped or blocked run goes on, its checkout on the run's branch: has the target moved since the run started? Then the target is merged in first and
+ *  the run is measured from there (run_outputs.ts runBaseOverride reads `base_sha` from the run.resumed event), so its label never rests on a base that is gone.
+ *  A conflict is left for the pull request to say and the run goes on where it was. `line`: what to tell the person, when there is something. */
+export function resumeBaseSync(repoDir: string, runId: string, measuredOn: string | null, target: string | null, env: NodeJS.ProcessEnv = process.env): { base_sha: string | null; line: string | null; unread?: true /* not shown unmoved: the label is held (unreadBaseNotes) */ } {
+  if (!measuredOn || !target) return { base_sha: null, line: null };
+  const moved = baseMoved(repoDir, measuredOn, target, env), t = tname(target), branch = `loki/${runId}`;
+  if (moved === null) return { base_sha: null, unread: true, line: `could not read whether ${t} moved since this run started, so it goes on from the ${t} it started on, and its result says so` };
+  if (!moved) return { base_sha: null, line: null };
+  const tip = git(repoDir, ["rev-parse", "--verify", "-q", `${target}^{commit}`]), head = git(repoDir, ["rev-parse", "--verify", "-q", `refs/heads/${branch}^{commit}`]);
+  if (!tip || !head || ok(repoDir, ["merge-base", "--is-ancestor", tip, head])) return { base_sha: tip && head ? tip : null, line: null }; // already in the branch
+  if (!baseSyncOn(env)) return { base_sha: null, line: `${t} moved since this run started; not merged in (LOKI_E10_BASE_SYNC=0)` };
+  const r = intakeBaseMerge(repoDir, runId, branch, head, { target, target_sha: tip, orig_base: measuredOn, conflicts: [] });
+  if (r.ok && r.state === "merged") return { base_sha: tip, line: `${t} moved since this run started; merged in, and everything is checked again on it` };
+  if (r.ok) safeGitSpawn(repoDir, ["merge", "--abort"], { encoding: "utf8", timeout: 120000, repoDrivers: true });
+  return { base_sha: null, line: r.ok ? `${t} moved since this run started and changed the same lines (${fileList(r.conflicts)}), so the run goes on from the ${t} it started on` : `${t} moved since this run started; ${r.why}` };
+}
+/** The note that holds the label of a run that went on (a stopped run, or one on an open pull request) without being able to read where its target is now:
+ *  the last start or resume recorded `base_unread`. Nothing shows that the result holds on the code it would be merged into. */
+export function unreadBaseNotes(events: readonly { type: string; data: Record<string, unknown> }[]): string[] {
+  const t = events.findLast((e) => e.type === "run.started" || e.type === "run.resumed")?.data["base_unread"];
+  return typeof t === "string" ? [`the pull request target ${tname(t)} could not be read when this run went on, so nothing shows that this result holds on ${tname(t)} as it is now`] : [];
 }
 /** Intake, after the baseline on the target tip: put the run branch on the draft head and merge the target into it (first parent the draft head, so an
  *  abort lands back on it and the push stays a fast-forward). Clean: one merge commit with the run's trailer. Conflicts: the merge is left in progress with

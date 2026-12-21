@@ -4,7 +4,7 @@
 # Install:
 #   HOOK_DIR=$(git config core.hooksPath 2>/dev/null || true)
 #   HOOK_DIR="${HOOK_DIR:-$(git rev-parse --git-path hooks 2>/dev/null || echo .git/hooks)}"
-#   cp .agents/skills/git-safety/scripts/prepare-commit-msg "$HOOK_DIR/prepare-commit-msg"
+#   cp <skill-dir>/scripts/prepare-commit-msg "$HOOK_DIR/prepare-commit-msg"
 #   chmod +x "$HOOK_DIR/prepare-commit-msg"
 #
 # Note: If core.hooksPath is set (e.g., Husky sets it to .husky/_/),
@@ -41,7 +41,7 @@
 # The block between the "AI Commit Attribution" markers is self-contained;
 # existing hooks can extract and append it (see SKILL.md):
 #   sed -n '/^# --- AI Commit Attribution/,/^# --- end AI Commit Attribution/p' \
-#     .agents/skills/git-safety/scripts/prepare-commit-msg >> "$HOOK_PATH"
+#     <skill-dir>/scripts/prepare-commit-msg >> "$HOOK_PATH"
 
 set -euo pipefail
 

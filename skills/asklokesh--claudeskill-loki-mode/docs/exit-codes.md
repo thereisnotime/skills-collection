@@ -30,7 +30,7 @@ The run outcome and its exit code are in the "Run outcomes" table below. Usage
 errors are distinct from run outcomes: `loki start` with an unknown option exits
 64, and `loki quick` with no task description exits 64 (they were 1 and 2). A
 missing provider CLI exits 2 before any spend, and so does a working directory
-that is not a repository (`engine10: not inside a git repository`). A PRD path
+that is not a repository (`loki: not inside a git repository`). A PRD path
 that does not exist also exits 2 (`PRD file not found`). A gate that needs to
 tell "crashed" from "failed the quality gate" in a platform job can also opt
 into the durable contract further down.
@@ -47,8 +47,12 @@ into the durable contract further down.
 | 3 | BUDGET_STOP | A cost or time cap ended the run |
 | 4 | BLOCKED | Contradictory spec (SPEC_CONFLICT) |
 | 5 | STALLED | A fix round left the same failures, so fixing stopped |
-| 6 | PARTIAL | Done but not fully proven; before this release PARTIAL exited 1 like FAILED |
-| 130 | CANCELLED | SIGINT or SIGTERM during a run (143 for SIGTERM) |
+| 6 | PARTIAL, READY FOR REVIEW | Done, with things left. READY FOR REVIEW: everything asked for is proven and only a few items wait for a person |
+| 130 | CANCELLED (printed as Stopped) | SIGINT or SIGTERM during a run (143 for SIGTERM) |
+
+The run prints the outcome on its `Outcome:` line, then four lines: what is done, what is left, whose turn it is and the one next step. The same
+four lines are on the pull request, on the issue and in `loki status`. `.loki/runs/<run>/result.json` holds them for a script (`label`, `left`,
+`next.command`). It is written when nothing can change the result any more, which is after the last check that follows a pull request.
 
 A gate that treated every nonzero code as failure keeps working. A gate that tested `-eq 1` for "failed or partial" must now also accept 6.
 

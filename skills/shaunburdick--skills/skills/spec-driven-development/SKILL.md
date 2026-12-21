@@ -6,7 +6,7 @@ description: >-
 license: MIT
 metadata:
   author: shaunburdick
-  version: "2.11.2"
+  version: "2.11.3"
 ---
 
 # Spec-Driven Development
@@ -22,6 +22,9 @@ this workflow; the **`spec-kit` skill** covers installation, the slash
 commands, and state detection.
 
 ## Directory Structure
+
+**No spec ⇒ no new `specs/NNN` directory;** the plan is a design note in the
+issue or PR body.
 
 ```
 project/
@@ -82,7 +85,7 @@ explanation — gets an answer, not an artifact.
 | --- | --- | --- |
 | A question or review | Answer | None |
 | No contract change, no decision | The change + commit/PR body | None |
-| No contract change, a decision open | Plan, then change | User approves the plan |
+| No contract change, a decision open | Plan (design note in the issue or PR body; no new `specs/NNN` directory), then change | User approves the plan |
 | Contract change, one owner | Amend in place + `changelog.md`; plan if a decision is open | User approves the amendment, and the plan if there is one |
 | Contract change, no owner | Phases 2–3, then plan/tasks if decisions are open | User approves the spec, and the plan |
 
@@ -239,9 +242,10 @@ Before handing off to planning, eliminate every ambiguity.
 
 A plan exists when a decision is open, and its weight follows the decision. An
 interface choice gets a paragraph in the issue; a rewrite with a module split, a
-parity strategy and a migration gets `plan.md` and tasks. A plan with no spec
-lives where the work is tracked — the issue, or a short design note in the repo
-— not in a new spec directory invented to hold it.
+parity strategy and a migration gets `plan.md` and tasks.
+
+**No spec ⇒ no new `specs/NNN` directory.** The plan is a design note in the
+issue or PR body; never invent a `specs/###-feature-name/` directory to hold it.
 
 ### Premise check (mandatory for any external API)
 
@@ -266,12 +270,13 @@ git checkout -b 001-feature-name
 .specify/scripts/bash/setup-plan.sh --json
 ```
 
-Produce `plan.md` beside the spec, or a design note at a path the issue names:
-technical context the implementer cannot infer from the repository, constitution
-check, concrete project structure (no "Option A / Option B"), and key decisions
-with the alternative each was chosen over. A plan or task never schedules a code
-comment — the engineer decides on comments while writing the code. A planned
-doc or test appears only with the reader question or regression it answers.
+Produce `plan.md` beside the spec, or a design note in the issue or PR body
+when there is no spec: technical context the implementer cannot infer from the
+repository, constitution check, concrete project structure (no "Option A /
+Option B"), and key decisions with the alternative each was chosen over. A
+plan or task never schedules a code comment — the engineer decides on comments
+while writing the code. A planned doc or test appears only with the reader
+question or regression it answers.
 
 Supporting artifacts only when earned, never by default:
 
@@ -292,7 +297,7 @@ and a reader can only judge one against the other.
 ## Phase 5: Tasks
 
 Create the tasks in the same handoff — `tasks.md` beside the spec, or in the
-issue when there is no spec:
+issue or PR body when there is no spec:
 
 ```markdown
 # Tasks: <Feature Name>

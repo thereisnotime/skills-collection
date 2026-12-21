@@ -4,6 +4,11 @@ Moved out of `SKILL.md` so the always-loaded skill stays short. Load this when
 installing or checking the `prepare-commit-msg` hook, or when a commit was not
 attributed as expected.
 
+Commands below write `<skill-dir>` for this skill's own directory — the base
+directory your harness names when it loads the skill (for example
+`~/.config/opencode/skills/git-safety` or `~/.claude/skills/git-safety`), never
+the project checkout. Resolve it before running the command.
+
 ### How It Works
 
 A `prepare-commit-msg` hook appends the trailer when the commit environment
@@ -64,7 +69,7 @@ AI_AGENT=opencode OPENCODE_AGENT="my-agent" OPENCODE_MODEL="my-model" \
 your PATH once per machine:
 
 ```bash
-cp .agents/skills/git-safety/scripts/git-agent-commit ~/.local/bin/
+cp <skill-dir>/scripts/git-agent-commit ~/.local/bin/
 chmod +x ~/.local/bin/git-agent-commit
 ```
 
@@ -103,7 +108,7 @@ the installed hook's attribution block byte-for-byte against the shipped
 script (content hash, so any drift is caught):
 
 ```bash
-bash .agents/skills/git-safety/scripts/check-hook.sh
+bash <skill-dir>/scripts/check-hook.sh
 ```
 
 Output: `CURRENT` (exit 0) when the installed block matches the shipped
@@ -122,11 +127,10 @@ covers both install modes below.
 | Lefthook | unset (uses `.git/hooks/`) | `.git/hooks/` |
 | simple-git-hooks | respects existing | wherever `core.hooksPath` points |
 
-**If missing**, copy the hook from your agent framework's skill directory:
+**If missing**, copy the hook from this skill's directory:
 
 ```bash
-# Example path — adjust to your framework's skill location
-cp .agents/skills/git-safety/scripts/prepare-commit-msg "$HOOK_PATH"
+cp <skill-dir>/scripts/prepare-commit-msg "$HOOK_PATH"
 chmod +x "$HOOK_PATH"
 ```
 
@@ -137,7 +141,7 @@ divergence):
 
 ```bash
 sed -n '/^# --- AI Commit Attribution/,/^# --- end AI Commit Attribution/p' \
-  .agents/skills/git-safety/scripts/prepare-commit-msg >> "$HOOK_PATH"
+  <skill-dir>/scripts/prepare-commit-msg >> "$HOOK_PATH"
 ```
 
 The extracted block is self-contained: it reads `$1`/`$2` (message file and
@@ -169,7 +173,7 @@ HOOK_PATH="${HOOK_DIR}/prepare-commit-msg"
 ls -la "$HOOK_PATH"
 
 # Check hook exists and is current (attribution block hash matches shipped)
-bash .agents/skills/git-safety/scripts/check-hook.sh
+bash <skill-dir>/scripts/check-hook.sh
 
 # Check claim vars are set (in agent session)
 echo "AI_AGENT=${AI_AGENT:-unset} OPENCODE_AGENT=${OPENCODE_AGENT:-unset} OPENCODE_MODEL=${OPENCODE_MODEL:-unset}"
@@ -180,7 +184,7 @@ agent/model attribution, hook install-currency smoke tests,
 hybrid-install detection, and linked-worktree hook resolution — 28 cases):
 
 ```bash
-bash .agents/skills/git-safety/scripts/test-prepare-commit-msg.sh
+bash <skill-dir>/scripts/test-prepare-commit-msg.sh
 ```
 
 ## Uninstall

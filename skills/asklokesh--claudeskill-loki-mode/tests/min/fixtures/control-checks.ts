@@ -212,12 +212,12 @@ try {
     ok(built.success, `the UI did not build: ${built.logs.join(" ").slice(0, 300)}`);
     writeFileSync(join(dir, "index.html"), '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Loki Hub</title><link rel="icon" href="data:,"><link rel="stylesheet" href="main.css"></head><body><div id="root"></div><script type="module" src="main.js"></script></body></html>');
     const asked: string[] = [], live = (a: object): object => { const shift = Date.now() - NOW; return JSON.parse(JSON.stringify(a), (_k, v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(Date.parse(v) + shift).toISOString() : v)); };
-    let work: string[] = KNOWN;
+    let work: string[] = KNOWN; const none = { values: [], more: false };
     const says: Record<string, () => Response | Promise<Response>> = {}; // what one repository answers instead, for the states a person meets on a bad day
     server = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (req) => {
       const u = new URL(req.url), json = (b: unknown, status = 200): Response => Response.json(b, { status });
       if (u.pathname === "/v1/verify-pr/checks") { asked.push(u.search); const r = u.searchParams.get("repo")!; return says[r] ? says[r]!() : r === "acme/web" ? json(live(answer(r, WEB))) : r === "acme/api" ? json(live(answer(r, API))) : json(live(answer(r, []))); }
-      if (u.pathname === "/v1/work") return json({ work: work.map((r, i) => ({ id: `w${i}`, issue_ref: null, title: "t", origin_repo: r, label: "VERIFIED", reason: null, bucket: "delivered", attempts: 1, cost_usd_total: null, latest: { source_id: "s", run_id: `r${i}`, label: "VERIFIED", started_at: at(1) }, runs: [] })), counts: { needs: 0, running: 0, delivered: 0, all: 0 }, hidden: { count: 0, examples: [] } });
+      if (u.pathname === "/v1/work") return json({ ...{ work: [], counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 0, next_cursor: null, hidden: { count: 0, examples: [] } }, facets: { actors: none, models: none, runners: none, repos: { values: work.map((value) => ({ value, n: 1 })), more: false } } });
       if (u.pathname === "/v1/stream") return new Response(new ReadableStream({ start() { /* held open: no run changes */ } }), { headers: { "content-type": "text/event-stream" } });
       if (u.pathname === "/v1/runs") return json({ runs: [], next_cursor: null });
       if (u.pathname === "/health") return json({ version: "0.0.0", installed_version: "0.0.0" });
@@ -253,12 +253,12 @@ try {
       if (process.env["LOKI_CHECKS_SHOTS"]) for (const b of bad) console.error(b);
       ok(bad.length === 0, `${bad.length} findings, the first: ${bad[0]}`);
     });
-    await leg("K7 from the keyboard: j and the arrows step the rows, Escape returns to the list and, on a phone, the focus follows and Tab reaches Copy", async () => {
+    await leg("K7 from the keyboard: j and k step the rows and the arrows do not, Escape returns to the list and, on a phone, the focus follows and Tab reaches Copy", async () => {
       const { page, close } = await open("desktop", "light", "checks");
       try {
         await page.waitForSelector('.list a.row[aria-current="true"]');
         await page.keyboard.press("j"); eq(await key(page), "#checks?pr=acme/api#4", "j opens the second row, the first is already shown");
-        await page.keyboard.press("ArrowUp"); eq(await key(page), "#checks?pr=acme/web#13", "the arrow goes back up");
+        await page.keyboard.press("ArrowDown"); eq(await key(page), "#checks?pr=acme/api#4", "an arrow does not step the rows"); await page.keyboard.press("k"); eq(await key(page), "#checks?pr=acme/web#13", "k goes back up");
         await page.keyboard.press("Escape"); eq(await key(page), "#checks", "Escape");
         await page.evaluate("location.hash = '#checks?show=all&pr=acme%2Fweb%2314'"); await page.waitForSelector('.detail h2:has-text("Round prices")'); // the open row stays in the list under the filter
         await page.focus('.filters button:has-text("Not proven")'); await page.keyboard.press("Enter"); await page.waitForSelector('.filters button[aria-pressed="true"]:has-text("Not proven")');

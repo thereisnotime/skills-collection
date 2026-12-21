@@ -9,7 +9,7 @@ import { run } from "../../util/shell.ts";
 import { claudeCallOverlay } from "../../util/credential_env.ts";
 import { withChildLedger } from "../../util/child_ledger.ts";
 import { claudeFlagSupported, ensureClaudeHelpCache, leanReviewerFlags, REVIEW_ALLOWLIST_NO_GIT, REVIEW_GUARD_DENYLIST } from "../../providers/claude_flags.ts";
-import { ignoredPaths, safeGitRun } from "../../util/safe_git.ts"; export { ignoredPaths }; import { acceptanceLines, acceptancePromptBlock, issueAcceptanceCapOn, issueAcceptanceOf } from "../../util/intent_card.ts";
+import { ignoredPaths, safeGitRun, safeGit } from "../../util/safe_git.ts"; export { ignoredPaths }; import { acceptanceLines, acceptancePromptBlock, issueAcceptanceCapOn, issueAcceptanceOf } from "../../util/intent_card.ts";
 import { readRiskRecord } from "../../util/run_summary.ts"; import { capWhole, citesReviewRule, readReviewRules, reviewFlagLines, reviewRulesBlock, reviewRulesParts, type ReviewRules } from "../../util/reviewer_brief.ts";
 import { writeReviewerCost } from "../../providers/provider_cost.ts"; import { consultCallFor, type ConsultCall } from "../../features/opus_consult.ts";
 import { fastTierModel } from "../../runner/model_downgrades.ts";
@@ -33,20 +33,22 @@ export function isPreRedInfo(note: string, touched: readonly string[], preRedFil
   if (touched.some(names)) return false;
   return preRedFiles.some(names);
 }
-/** What of a flag-level review holds the label and what is only recorded: `held` keeps the note text as is, `disclosed` is the same text with a does-not-cap tail the closure rules read. A block holds every note (the cap is the review's own), a note with no kind or an unknown kind holds, an UNMET note holds. */
+/** What of a flag-level review holds the label and what is only recorded: `held` keeps the note text as is, `disclosed` is the same text with a does-not-cap tail the closure rules read. A note with no kind holds, unless the review is a block that names its findings by kind: what stands beside them is the reviewer talking ("I could not run anything"), recorded and never counted as a finding. A block that names none holds every note. */
 export function splitFlags(xr: CrossReview | null | undefined, ctx: { touched: readonly string[]; preRedFiles: readonly string[] }, env: NodeJS.ProcessEnv = process.env): { held: string[]; disclosed: string[] } {
   const notes = xr?.notes ?? [];
-  if (!xr || xr.level !== "flag" || !reviewKindsOn(env)) return { held: [...notes], disclosed: [] };
+  const finding = (i: number): boolean => xr!.kinds?.[i] === "DEFECT" || xr!.kinds?.[i] === "UNMET", block = xr?.level === "block";
+  if (!xr || !(xr.level === "flag" || (block && notes.some((_, i) => finding(i)))) || !reviewKindsOn(env)) return { held: [...notes], disclosed: [] };
   const held: string[] = [], disclosed: string[] = [];
   notes.forEach((n, i) => {
     const kind = xr.kinds?.[i] ?? null, body = n.replace(/^cross-review \w+ \([^)]*\):\s*/, "");
     const info = kind !== "UNMET" && kind !== "DEFECT" ? isPreRedInfo(body, ctx.touched, ctx.preRedFiles) : false, soft = kind === "LIMIT" || kind === "INFO" || kind === "QUESTION" || info;
-    if (soft && !isUnmetNote(n)) disclosed.push(`${n} (disclosed, does not cap: ${info ? "INFO, a failure in a file this change does not touch that is already red before it" : kind === "QUESTION" ? "QUESTION, what the issue means is for you to decide" : kind})`); else held.push(n);
+    if (block && kind === null && !isUnmetNote(n)) disclosed.push(`${n} (disclosed, does not cap: the reviewer's own remark, not a finding)`);
+    else if (soft && !isUnmetNote(n)) disclosed.push(`${n} (disclosed, does not cap: ${info ? "INFO, a failure in a file this change does not touch that is already red before it" : kind === "QUESTION" ? "QUESTION, what the issue means is for you to decide" : kind})`); else held.push(n);
   });
   return { held, disclosed };
 }
 export type ReviewedBy = "model" | "deterministic" | "none";
-export interface CrossReview { provider: ReviewProvider; level: ReviewLevel; notes: string[]; kinds?: (ReviewKind | null)[]; same_vendor_default?: boolean; hygiene?: string[]; reviewed_by?: ReviewedBy; reviewer_model?: string; cost_iteration?: string; reasons?: string[]; still_open?: number[] | null; questions?: Record<string, string>; requalified?: number; judged?: FindingVerdict[]; reused?: "implement loop"; rules?: { chars: number; files: number; parts?: number }; parts?: number /* NO-LIMITS (#827): the diff was reviewed in this many parts by file */; }
+export interface CrossReview { provider: ReviewProvider; level: ReviewLevel; notes: string[]; kinds?: (ReviewKind | null)[]; same_vendor_default?: boolean; hygiene?: string[]; reviewed_by?: ReviewedBy; reviewer_model?: string; cost_iteration?: string; reasons?: string[]; still_open?: number[] | null; questions?: Record<string, string>; requalified?: number; judged?: FindingVerdict[]; reused?: "implement loop"; carried_from?: string /* the run whose review of this same change stands */; rules?: { chars: number; files: number; parts?: number }; parts?: number /* NO-LIMITS (#827): the diff was reviewed in this many parts by file */; }
 /** True only when a model reviewer really returned a verdict; a deterministic-only result never credits "one reviewer". */
 export const modelReviewRan = (xr: CrossReview | null | undefined): xr is CrossReview => !!xr && xr.level !== "not_run" && xr.reviewed_by !== "deterministic" && xr.reviewed_by !== "none"; // a hygiene flag can lift level off not_run with no model call (reviewed_by none)
 // Compiled or bytecode cache files by extension or dir (generic across stacks). Any other run-added path counts only when the repo's own ignore rules ignore it (it was force-added); legit source such as src/build/index.ts never counts.
@@ -61,7 +63,41 @@ export function minVerdict(verdict: Verdict, review: CrossReview | null): Verdic
   return RANK[ceiling] < RANK[verdict] ? ceiling : verdict;
 }
 /** Exactly what review ran, for the receipt: a model verdict (fast-tier when pinned), the deterministic check alone, or none. */
-export const reviewRanWording = (xr: CrossReview | null | undefined): string => (modelReviewRan(xr) ? (xr.reviewer_model ? `reviewer (${xr.reviewer_model})` : "reviewer") + (xr.reused ? ", read during the run" : "") : (xr as CrossReview | null | undefined)?.reviewed_by === "deterministic" ? "deterministic check" : "none"); // the guard's false branch narrows xr to never, so the cast restores the real type
+export const reviewRanWording = (xr: CrossReview | null | undefined): string => (modelReviewRan(xr) ? (xr.reviewer_model ? `reviewer (${xr.reviewer_model})` : "reviewer") + (xr.carried_from ? `, of this same change in run ${xr.carried_from}` : xr.reused ? ", read during the run" : "") : (xr as CrossReview | null | undefined)?.reviewed_by === "deterministic" ? "deterministic check" : "none"); // the guard's false branch narrows xr to never, so the cast restores the real type
+/** A model read the change while it was built (implement's review_state, or that of the run whose change this run only checks again): which run, which tree. */
+export interface BuildReview { run_id: string; tree: string; level: "pass" | "flag"; provider: string; reviewer_model?: string }
+export function buildReviewOf(implement: Record<string, unknown> | undefined, runId: string): BuildReview | null {
+  const earlier = (implement?.["checked_change"] as CheckedChange | undefined)?.build_review; if (earlier) return earlier;
+  const s = implement?.["review_state"] as { level?: unknown; tree?: unknown; read?: { reviewed_by?: unknown; provider?: unknown; reviewer_model?: unknown } } | null | undefined;
+  return s && (s.level === "pass" || s.level === "flag") && typeof s.tree === "string" && /^[0-9a-f]{40,64}$/.test(s.tree) && s.read?.reviewed_by === "model" ? { run_id: runId, tree: s.tree, level: s.level, provider: String(s.read.provider ?? "claude"), ...(typeof s.read.reviewer_model === "string" ? { reviewer_model: s.read.reviewer_model } : {}) } : null;
+}
+/** The files that differ between the tree that review read and this head: [] when it covers the head, null when git cannot say. */
+export function changedSinceReview(repoDir: string, tree: string, head: string): string[] | null {
+  try { return safeGit(repoDir, ["diff", "--name-only", "-z", tree, head, "--", ".", ":(exclude).loki"], { maxBuffer: 16 << 20 }).split("\0").filter(Boolean); } catch { return null; }
+}
+/** What the receipt says when no model review covers this head. It holds no label: where a review is a condition of VERIFIED, the seal runs one. */
+export const noReviewNote = (b: BuildReview | null, since: string[] | null): string => !b ? "no model reviewed this change (disclosed, does not cap)"
+  : `a model reviewed this change while run ${b.run_id} built it, ${since === null ? "and whether it changed since could not be read" : `before its last edits (${since.slice(0, 3).join(", ")}${since.length > 3 ? ` and ${since.length - 3} more` : ""}), not as it is now`} (disclosed, does not cap)`;
+/** The change an earlier run's receipt is about, and the model review it records, for a run that only checks that change again (implement.ts checksOnly). */
+export interface CheckedChange { run_id: string; base_sha: string; head_sha: string; review?: { provider: string; level: "pass" | "flag"; reviewer_model?: string; findings: string[] }; build_review?: BuildReview }
+export function checkedChange(r: Record<string, unknown> | null): CheckedChange | null {
+  const v = r?.["review"] as { provider?: unknown; level?: unknown; ran?: unknown; reviewer_model?: unknown; findings?: unknown; during_build?: unknown } | undefined, sha = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f]{40}$/.test(x);
+  if (!r || !sha(r["base_sha"]) || !sha(r["head_sha"])) return null;
+  const read = v && v.during_build !== true && (v.level === "pass" || v.level === "flag") && String(v.ran ?? "").startsWith("reviewer");
+  return { run_id: String(r["run_id"]), base_sha: r["base_sha"], head_sha: r["head_sha"], ...(read ? { review: { provider: String(v.provider ?? "claude"), level: v.level as "pass" | "flag", ...(typeof v.reviewer_model === "string" ? { reviewer_model: v.reviewer_model } : {}), findings: Array.isArray(v.findings) ? v.findings.filter((f): f is string => typeof f === "string") : [] } } : {}) };
+}
+/** Did that run's review and acceptance check read what this run seals? The files the change touches are the same ones, and each is byte for byte what it was at the
+ *  reviewed head (also a deleted one, and its mode), wherever the base is now: a merge of the base that altered one of them is read again. Unreadable is no. */
+export function sameChange(repoDir: string, c: CheckedChange | undefined, base: string, head: string): boolean {
+  if (!c) return false;
+  const files = (a: string, b: string): string => { // one ":<old mode> <mode> <old blob> <blob> <status>" and a path per file: what the base held before is left out
+    const x = safeGit(repoDir, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", a, b], { maxBuffer: 64 << 20 }).split("\0").filter(Boolean);
+    return x.flatMap((m, i) => { if (i % 2) return []; const [, mode, , blob] = m.split(" "); return [`${mode} ${blob} ${x[i + 1]}`]; }).sort().join("\0");
+  };
+  try { return files(c.base_sha, c.head_sha) === files(base, head); } catch { return false; }
+}
+/** That run's review as this run's own; null when no model read the change there, so this run's own rule decides about one. */
+export const reviewOfChange = (c: CheckedChange): CrossReview | null => (c.review ? { provider: c.review.provider as ReviewProvider, level: c.review.level, notes: [], reasons: c.review.findings, reviewed_by: "model", carried_from: c.run_id, ...(c.review.reviewer_model ? { reviewer_model: c.review.reviewer_model } : {}) } : null);
 /** Receipt review block plus the NOT PROVEN line, only when the flag is on. vendor_differs compares the judge to the builder. */
 /** RM10: the receipt says review rules were used and how many characters, and marks each finding that cites one. Observations only: the finding keeps the kind the reviewer gave it. */
 export const reviewRulesObservations = (xr: CrossReview | null | undefined): string[] => xr?.rules ? [`review rules (REVIEW.md) were used: ${xr.rules.chars} characters from ${xr.rules.files} file${xr.rules.files === 1 ? "" : "s"}${xr.rules.parts && xr.rules.parts > 1 ? `, read in ${xr.rules.parts} parts because they are too long for one read, each part against the whole diff` : ""}`, ...xr.notes.filter((n) => /^cross-review (block|flag) /.test(n) && citesReviewRule(n)).map((n) => `from the repository's review rules: ${cleanQuoted(n.replace(/^cross-review \w+ \([^)]*\):\s*/, ""), 200)}`)] : [];
