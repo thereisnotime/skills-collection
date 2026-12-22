@@ -605,7 +605,32 @@ function jsonDuplicateKey(text) {
 }
 
 /** Top-level keys of a policies file: what engine.js, types.js and claude_permissions.js read, and the documented legacy sections. */
-const TOP_LEVEL_KEYS = ['autonomy', 'actions', 'rules', 'scope', 'approval_ttl_hours', 'pre_execution', 'pre_deployment', 'resource', 'data', 'approval_gates', 'claude_permissions', 'budgets'];
+const TOP_LEVEL_KEYS = ['autonomy', 'actions', 'rules', 'scope', 'approval_ttl_hours', 'pre_execution', 'pre_deployment', 'resource', 'data', 'approval_gates', 'claude_permissions', 'budgets', 'production', 'deploy_targets'];
+
+/**
+ * A deploy target: a host and where it lands, for example vercel-preview. `deploy_targets` in the project's policies file maps each target a
+ * person said yes to, once, to { by, at } (`loki policy approve deploy:<target>`, or the question `loki deploy --execute` asks). It only ever
+ * answers "may Loki deploy there"; what may be deployed stays with the receipt, `autonomy`, `actions` and `rules`.
+ */
+const TARGET_RE = /^[a-z][a-z0-9]{1,30}-(preview|staging|production)$/;
+function yesErrors(map) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return ['deploy_targets must be a map of target to { by, at }'];
+  const errors = [];
+  Object.keys(map).forEach(function (k) {
+    const v = map[k];
+    if (!TARGET_RE.test(k)) errors.push('deploy_targets.' + k + ': not a target (expected <host>-preview, <host>-staging or <host>-production)');
+    else if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.by !== 'string' || !v.by.trim() || typeof v.at !== 'string' || !v.at.trim()) errors.push('deploy_targets.' + k + ' must hold by (who said yes) and at (when)');
+  });
+  return errors;
+}
+/** True for a policies file that holds nothing but the yes of a person for deploy targets. It sets no policy, so it must not replace the global one or count as one. */
+function onlyTargets(file) {
+  if (!file || !file.endsWith('.json')) return false;
+  try {
+    const keys = Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')));
+    return keys.length === 1 && keys[0] === 'deploy_targets';
+  } catch (_) { return false; }
+}
 
 /**
  * Lower-case (and trim) what names an action or a result, so "Merge" and
@@ -669,6 +694,142 @@ function structuralErrors(parsed) {
   if (p.scope !== undefined && (!p.scope || typeof p.scope !== 'object' || Array.isArray(p.scope))) errors.push('scope must be a map');
   if (p.approval_ttl_hours !== undefined && !(typeof p.approval_ttl_hours === 'number' && p.approval_ttl_hours > 0)) errors.push('approval_ttl_hours must be a positive number');
   if (p.budgets !== undefined) budgetErrors(p.budgets).forEach(function (e) { errors.push(e); });
+  if (p.production !== undefined) productionErrors(p.production).forEach(function (e) { errors.push(e); });
+  if (p.deploy_targets !== undefined) yesErrors(p.deploy_targets).forEach(function (e) { errors.push(e); });
+  return errors;
+}
+
+// PRODUCTION (#1013, #1012, #1011). `production` names the deploy targets that are allowed (the allow list: a target or an environment that is not
+// listed is refused), the people who answer a held change, and the kinds of change that may merge without a reviewer. The deploy step
+// (loki-ts/src/ship) reads the block through production(). A block the engine cannot read is a structural error, so it denies every action.
+const PRODUCTION_KEYS = ['targets', 'approvers', 'merge_without_review'];
+const TARGET_KEYS = ['name', 'environments', 'provider', 'pipeline', 'kubernetes', 'gitops', 'command', 'local', 'secrets_from', 'url', 'health_path', 'database', 'read_only_checks', 'errors'];
+// A provider is any lowercase name; the deploy step refuses one Loki has no adapter for and says which it has (ship/adapters/index.ts), so there is one list.
+const PROVIDER_NAME = /^[a-z][a-z0-9-]{0,39}$/;
+const SECRET_STEPS = ['deploy', 'migrations', 'tests', 'checks'];
+const ENVIRONMENTS = ['preview', 'staging', 'production'];
+const TARGET_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const HOLD_CLASSES = ['production-data', 'sign-in', 'payments', 'personal-data', 'infrastructure', 'permissions'];
+const isMap = function (v) { return !!v && typeof v === 'object' && !Array.isArray(v); };
+const isText = function (v) { return typeof v === 'string' && v.trim() !== '' && v.length <= 300 && !/[\u0000-\u001f\u007f]/.test(v); };
+const isTextList = function (v) { return Array.isArray(v) && v.every(isText); };
+
+function unknownKeys(map, allowed, at) {
+  return Object.keys(map).filter(function (k) { return allowed.indexOf(k) === -1; }).map(function (k) { return at + '.' + k + ': unknown key (expected ' + allowed.join(', ') + ')'; });
+}
+
+/** One map of plain text values under a target: every key in `allowed`, every key of `needed` present. */
+function textMapErrors(map, allowed, needed, at) {
+  if (!isMap(map)) return [at + ' must be a map'];
+  const errors = unknownKeys(map, allowed, at);
+  needed.forEach(function (k) { if (map[k] === undefined) errors.push(at + '.' + k + ' is required'); });
+  allowed.forEach(function (k) { if (map[k] !== undefined && !isText(map[k]) && !(typeof map[k] === 'number' && map[k] >= 0)) errors.push(at + '.' + k + ' must be one line of text or a number'); });
+  return errors;
+}
+
+// One deployment serves one environment: without {environment} in its address a build moved to preview would replace the one in production.
+const KUBE_NAME = /^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$/;
+function kubernetesErrors(k, environments, at) {
+  const errors = [];
+  ['namespace', 'deployment', 'container'].forEach(function (f) { if (k[f] !== undefined && !KUBE_NAME.test(String(k[f]).split('{environment}').join('x'))) errors.push(at + '.' + f + ' must be a Kubernetes name (a-z 0-9 - .), and may hold {environment}'); });
+  ['context', 'image'].forEach(function (f) { if (isText(k[f]) && /^-|\s/.test(k[f])) errors.push(at + '.' + f + ' must not start with a dash or hold a space'); });
+  if (isText(k.image) && k.image.indexOf('{commit}') === -1) errors.push(at + '.image must hold {commit}, so each build has an image of its own');
+  if (Array.isArray(environments) && environments.length > 1 && !['namespace', 'deployment', 'context'].some(function (f) { return isText(k[f]) && k[f].indexOf('{environment}') !== -1; })) errors.push(at + ': this target has ' + environments.length + ' environments, so put {environment} in its namespace, deployment or context; otherwise each of them would replace the others');
+  return errors;
+}
+
+function gitopsErrors(g, environments, at) {
+  const errors = textMapErrors(g, ['repo', 'branch', 'path', 'image', 'port', 'namespace', 'host', 'gateway', 'replicas'], ['repo', 'path', 'image', 'port'], at);
+  if (!isMap(g)) return errors;
+  if (isText(g.image) && g.image.indexOf('{commit}') === -1) errors.push(at + '.image must hold {commit}, so each build has an image of its own');
+  if (g.port !== undefined && !(typeof g.port === 'number' && Number.isInteger(g.port) && g.port >= 1 && g.port <= 65535)) errors.push(at + '.port must be a whole number from 1 to 65535');
+  if (g.replicas !== undefined && !(typeof g.replicas === 'number' && Number.isInteger(g.replicas) && g.replicas >= 0)) errors.push(at + '.replicas must be a whole number');
+  ['repo', 'path', 'branch'].forEach(function (f) { if (isText(g[f]) && /^-|\s/.test(g[f])) errors.push(at + '.' + f + ' must not start with a dash or hold a space'); });
+  if (isText(g.path) && g.path.split(/[\\/]/).some(function (s) { return s === '..' || s.toLowerCase() === '.git'; })) errors.push(at + '.path must stay inside the repository');
+  // as for a deployment above: each environment needs files, a namespace and an address of its own, or a build moved to preview would replace production
+  if (Array.isArray(environments) && environments.length > 1) ['path', 'namespace'].concat(g.host === undefined ? [] : ['host']).forEach(function (f) { if (!(isText(g[f]) && g[f].indexOf('{environment}') !== -1)) errors.push(at + '.' + f + ' must hold {environment}, because this target has ' + environments.length + ' environments; otherwise each of them would replace the others'); });
+  return errors;
+}
+
+function commandErrors(c, at) {
+  if (!isMap(c)) return [at + ' must be a map'];
+  const errors = unknownKeys(c, ['deploy', 'rollback', 'plan', 'health', 'remove'], at);
+  ['deploy', 'rollback'].forEach(function (f) { if (c[f] === undefined) errors.push(at + '.' + f + ' is required'); });
+  ['deploy', 'rollback', 'plan', 'health', 'remove'].forEach(function (f) { if (c[f] !== undefined && !(isTextList(c[f]) && c[f].length > 0)) errors.push(at + '.' + f + ' must be a list of text: the program, then its arguments (no shell)'); });
+  return errors;
+}
+
+function localErrors(l, environments, at) {
+  if (!isMap(l)) return [at + ' must be a map'];
+  const errors = unknownKeys(l, ['start', 'port'], at);
+  if (l.start === undefined) errors.push(at + '.start is required');
+  else if (!(isTextList(l.start) && l.start.length > 0)) errors.push(at + '.start must be a list of text: the program, then its arguments (no shell)');
+  if (Array.isArray(environments) && environments.length > 1) errors.push(at + ': one port runs one build, so a local target has one environment; list another target, with a port of its own, for the next one');
+  if (l.port === undefined) errors.push(at + '.port is required');
+  else if (!(typeof l.port === 'number' && Number.isInteger(l.port) && l.port >= 1 && l.port <= 65535)) errors.push(at + '.port must be a whole number from 1 to 65535');
+  return errors;
+}
+
+function secretsFromErrors(f, at) {
+  if (!isMap(f)) return [at + ' must be a map'];
+  const errors = unknownKeys(f, ['kubernetes_secret', 'namespace', 'context', 'steps'], at);
+  if (f.kubernetes_secret === undefined) errors.push(at + '.kubernetes_secret is required: the name of the Secret to read the keys from');
+  ['kubernetes_secret', 'namespace'].forEach(function (k) { if (f[k] !== undefined && !(isText(f[k]) && KUBE_NAME.test(f[k]))) errors.push(at + '.' + k + ' must be a Kubernetes name (a-z 0-9 - .)'); });
+  if (f.context !== undefined && !(isText(f.context) && !/^-|\s/.test(f.context))) errors.push(at + '.context must not start with a dash or hold a space');
+  if (f.steps !== undefined && !(Array.isArray(f.steps) && f.steps.length > 0 && f.steps.every(function (x) { return SECRET_STEPS.indexOf(x) !== -1; }))) errors.push(at + '.steps must list one or more of ' + SECRET_STEPS.join(', '));
+  return errors;
+}
+
+function targetErrors(t, at) {
+  if (!isMap(t)) return [at + ' must be a map'];
+  const errors = unknownKeys(t, TARGET_KEYS, at);
+  if (typeof t.name !== 'string' || !TARGET_NAME.test(t.name)) errors.push(at + '.name must be 1 to 40 of a-z 0-9 -');
+  if (!Array.isArray(t.environments) || t.environments.length === 0 || !t.environments.every(function (e) { return ENVIRONMENTS.indexOf(e) !== -1; })) errors.push(at + '.environments must list one or more of ' + ENVIRONMENTS.join(', '));
+  if (typeof t.provider !== 'string' || !PROVIDER_NAME.test(t.provider)) errors.push(at + '.provider must be the name of a deploy provider: lowercase letters, digits and -');
+  if (t.pipeline !== undefined) textMapErrors(t.pipeline, ['workflow', 'ref', 'repo', 'watch_s', 'poll_s'], ['workflow'], at + '.pipeline').forEach(function (e) { errors.push(e); });
+  else if (t.provider === 'pipeline') errors.push(at + '.pipeline is required: it names the workflow file of your own pipeline');
+  if (t.kubernetes !== undefined) textMapErrors(t.kubernetes, ['namespace', 'deployment', 'container', 'image', 'context', 'rollout_s'], ['namespace', 'deployment', 'image'], at + '.kubernetes').forEach(function (e) { errors.push(e); });
+  else if (t.provider === 'kubernetes') errors.push(at + '.kubernetes is required: it names the namespace, the deployment and the image (with {commit} in it)');
+  if (isMap(t.kubernetes)) kubernetesErrors(t.kubernetes, t.environments, at + '.kubernetes').forEach(function (e) { errors.push(e); });
+  if (t.gitops !== undefined) gitopsErrors(t.gitops, t.environments, at + '.gitops').forEach(function (e) { errors.push(e); });
+  else if (t.provider === 'gitops') errors.push(at + '.gitops is required: it names the repo, the path, the image (with {commit} in it) and the port');
+  if (t.command !== undefined) commandErrors(t.command, at + '.command').forEach(function (e) { errors.push(e); });
+  else if (t.provider === 'command') errors.push(at + '.command is required: it lists the deploy and rollback commands');
+  if (t.local !== undefined) localErrors(t.local, t.environments, at + '.local').forEach(function (e) { errors.push(e); });
+  else if (t.provider === 'local') errors.push(at + '.local is required: it names the start command and the port');
+  if (t.secrets_from !== undefined) secretsFromErrors(t.secrets_from, at + '.secrets_from').forEach(function (e) { errors.push(e); });
+  if (t.url !== undefined && t.provider === 'local') errors.push(at + '.url does not go with provider local: the app answers on the port you named on this machine');
+  if (t.url !== undefined) textMapErrors(t.url, ENVIRONMENTS, [], at + '.url').forEach(function (e) { errors.push(e); });
+  if (isMap(t.url)) ENVIRONMENTS.forEach(function (e) { if (t.url[e] !== undefined && !/^https?:\/\/[^\s/@]+(\/[^\s]*)?$/.test(t.url[e])) errors.push(at + '.url.' + e + ' must be an http or https address with no user name in it'); });
+  if (t.health_path !== undefined && !(isText(t.health_path) && t.health_path[0] === '/')) errors.push(at + '.health_path must start with /');
+  if (t.database !== undefined) textMapErrors(t.database, ['provider', 'project', 'database', 'role'], [], at + '.database').forEach(function (e) { errors.push(e); });
+  if (isMap(t.database) && t.database.provider !== undefined && !(typeof t.database.provider === 'string' && PROVIDER_NAME.test(t.database.provider))) errors.push(at + '.database.provider must be the name of a database provider: lowercase letters, digits and -');
+  if (isMap(t.database) && t.database.provider !== undefined && (t.database.provider === 'rehearsal') !== (t.provider === 'rehearsal')) errors.push(at + '.database.provider: a rehearsal goes with a rehearsal, and a real provider with a real one');
+  if (t.read_only_checks !== undefined && !isTextList(t.read_only_checks)) errors.push(at + '.read_only_checks must be a list of script paths');
+  if (t.errors !== undefined) textMapErrors(t.errors, ['url', 'field', 'window_s', 'max_new'], ['url', 'field'], at + '.errors').forEach(function (e) { errors.push(e); });
+  return errors;
+}
+
+function productionErrors(p) {
+  if (!isMap(p)) return ['production must be a map'];
+  const errors = unknownKeys(p, PRODUCTION_KEYS, 'production');
+  const names = {};
+  if (p.targets !== undefined && !Array.isArray(p.targets)) errors.push('production.targets must be a list');
+  (Array.isArray(p.targets) ? p.targets : []).forEach(function (t, i) {
+    targetErrors(t, 'production.targets[' + i + ']').forEach(function (e) { errors.push(e); });
+    if (t && names[t.name]) errors.push('production.targets[' + i + ']: the name ' + t.name + ' is used twice');
+    if (t) names[t.name] = true;
+  });
+  if (p.approvers !== undefined && !Array.isArray(p.approvers)) errors.push('production.approvers must be a list');
+  (Array.isArray(p.approvers) ? p.approvers : []).forEach(function (a, i) {
+    const at = 'production.approvers[' + i + ']';
+    if (!isMap(a)) { errors.push(at + ' must be a map'); return; }
+    unknownKeys(a, ['name', 'team', 'classes'], at).forEach(function (e) { errors.push(e); });
+    if (!isText(a.name)) errors.push(at + '.name must name one person');
+    if (a.team !== undefined && !isText(a.team)) errors.push(at + '.team must be one team name');
+    if (a.classes !== undefined && !(Array.isArray(a.classes) && a.classes.length > 0 && a.classes.every(function (c) { return HOLD_CLASSES.indexOf(c) !== -1; }))) errors.push(at + '.classes must list one or more of ' + HOLD_CLASSES.join(', '));
+  });
+  if (p.merge_without_review !== undefined && !isTextList(p.merge_without_review)) errors.push('production.merge_without_review must be a list of change categories');
   return errors;
 }
 
@@ -777,7 +938,10 @@ class PolicyEngine {
     // project and a global file exist, the project file is the policy and the
     // global file's deny and require_approval rules and actions still apply
     // (the strictest wins), so a repository cannot drop an organisation deny.
-    const projectPath = fs.existsSync(jsonPath) ? jsonPath : fs.existsSync(yamlPath) ? yamlPath : null;
+    const found = fs.existsSync(jsonPath) ? jsonPath : fs.existsSync(yamlPath) ? yamlPath : null;
+    this._targetsPath = found; // where the person's yes for a deploy target is kept, whether or not the file sets a policy
+    // a policies.json that holds only that yes hides no policies.yaml beside it: the YAML file is then the policy
+    const projectPath = !onlyTargets(found) ? found : fs.existsSync(yamlPath) ? yamlPath : null;
     if (this._workDir !== this._projectDir) {
       // review A2 item 3: a policies file inside a linked worktree is not the policy; refuse it rather than skip it silently
       const own = ['policies.json', 'policies.yaml'].map(function (f) { return path.join(this._workDir, '.loki', f); }, this).filter(function (f) { return fs.existsSync(f); })[0];
@@ -1136,6 +1300,15 @@ class PolicyEngine {
     const actions = policies.actions && typeof policies.actions === 'object' && !Array.isArray(policies.actions) ? policies.actions : {};
     const override = actions[action];
     const rules = (Array.isArray(policies.rules) ? policies.rules : []).concat(this._inheritedRules());
+    const unlisted = action === 'deploy' ? this._unlistedTarget(policies, context) : null;
+    if (unlisted) {
+      meta.named = true;
+      meta.rule = 'production.targets';
+      meta.scope = null;
+      meta.inputScope = this._resolveScope(policies, context, rules);
+      meta.requirements = [];
+      return { allowed: false, decision: Decision.DENY, reason: unlisted, requiresApproval: false, violations: [{ name: 'production.targets', action: 'deny', reason: unlisted }] };
+    }
     meta.named = override !== undefined || rules.some(function (r) { return r && r.action === action; })
       || (!namedOnly && policies.autonomy !== undefined);
     meta.inputScope = this._resolveScope(policies, context, rules);
@@ -1164,6 +1337,32 @@ class PolicyEngine {
     else if (!namedOnly && policies.autonomy !== undefined) meta.rule = 'autonomy';
     else if (meta.budgets) meta.rule = 'budgets';
     return null;
+  }
+
+  /** Why a deploy is not to a target on the allow list (production.targets), or null when it is or when no list is set. */
+  _unlistedTarget(policies, context) {
+    const list = policies.production && Array.isArray(policies.production.targets) ? policies.production.targets : null;
+    if (!list) return null;
+    const names = list.map(function (t) { return t.name; }).join(', ') || 'none';
+    if (typeof context.target !== 'string' || !context.target) return 'this deploy names no target, and .loki/policies.json lists the allowed ones (' + names + '); use: loki deploy to <environment> --target <name>, or add --target <name>';
+    const t = list.filter(function (x) { return x.name === context.target; })[0];
+    if (!t) return 'target ' + context.target + ' is not on the allow list in .loki/policies.json (allowed: ' + names + ')';
+    if (t.environments.indexOf(context.environment) === -1) return 'target ' + t.name + ' is not allowed in ' + String(context.environment || 'an unnamed environment') + ' (allowed: ' + t.environments.join(', ') + ')';
+    return null;
+  }
+
+  /**
+   * The production block and the team this repository belongs to, for the deploy step: { targets, approvers, merge_without_review, team }, or null when
+   * the policy file has none. Throws when the policy file cannot be read whole, so a broken file never reads as "nothing is set".
+   */
+  production() {
+    if (this.hasLoadErrors()) throw new Error(this._validationErrors.join('; '));
+    if (this._structuralErrors.length) throw new Error(this._structuralErrors.join('; '));
+    const p = this._policies ? (this._policies.policies || this._policies) : null;
+    if (!p || p.production === undefined) return null;
+    const list = function (v) { return Array.isArray(v) ? v : []; };
+    const team = p.scope && typeof p.scope.team === 'string' && p.scope.team.trim() ? p.scope.team.trim() : null;
+    return { targets: list(p.production.targets), approvers: list(p.production.approvers), merge_without_review: list(p.production.merge_without_review), team: team };
   }
 
   /**
@@ -1689,6 +1888,52 @@ class PolicyEngine {
       return { ok: false, error: 'approval not recorded: its approval.recorded event could not be written (' + e.message + ')' + (kept ? '; the approval line could not be removed and is ignored, because it has no event' : '; nothing was kept') };
     }
     return { ok: true, approval: approval, existing: false };
+  }
+
+  /** The recorded yes for one deploy target of this project, { by, at }, or null. A file that does not load, or a malformed entry, is no yes. */
+  targetYes(target) {
+    if (!TARGET_RE.test(String(target || '')) || !this._targetsPath) return null;
+    let map;
+    try { const parsed = readPolicyFile(this._targetsPath).parsed; map = (parsed.policies || parsed).deploy_targets; } catch (_) { return null; }
+    if (map === undefined || yesErrors(map).length) return null;
+    return Object.prototype.hasOwnProperty.call(map, target) ? { by: map[target].by, at: map[target].at } : null;
+  }
+
+  /**
+   * Record a person's yes for one deploy target in .loki/policies.json of the main checkout. Asked once: a second yes returns the first.
+   * Every other key of the file is kept. A YAML policy file is never rewritten: the error carries the lines to add.
+   */
+  approveTarget(target, by) {
+    if (process.env[SESSION_MARKER]) return { ok: false, error: 'refused: this shell is inside a Loki build session (' + SESSION_MARKER + ' is set); a build session must not say yes to a deploy target' };
+    if (!TARGET_RE.test(String(target || ''))) return { ok: false, error: 'not a deploy target: ' + target + ' (expected <host>-preview, <host>-staging or <host>-production, for example vercel-preview)' };
+    const who = String(by || '').replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 200);
+    if (!who) return { ok: false, error: 'who says yes is unknown: pass --by <name> or set LOKI_ACTOR' };
+    if (this._workDir !== this._projectDir && this.hasLoadErrors()) return { ok: false, error: this._validationErrors.join('; ') };
+    const prior = this.targetYes(target);
+    if (prior) return { ok: true, existing: true, approval: Object.assign({ target: target }, prior) };
+    const yes = { by: who, at: new Date().toISOString() };
+    if (this._targetsPath && !this._targetsPath.endsWith('.json')) {
+      return { ok: false, error: 'the policy file is ' + this._targetsPath + ', which Loki does not rewrite. Add these lines to it:\ndeploy_targets:\n  ' + target + ':\n    by: ' + JSON.stringify(yes.by) + '\n    at: ' + JSON.stringify(yes.at) };
+    }
+    const file = path.join(this._projectDir, '.loki', 'policies.json');
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const ignore = path.join(path.dirname(file), '.gitignore');
+      if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n'); // as a run leaves it: the yes must not make the tree the deploy gate reads a changed one
+      withLock(file + '.lock', function () {
+        const root = fs.existsSync(file) ? readPolicyFile(file).parsed : {};
+        const holder = root.policies || root;
+        const had = holder.deploy_targets === undefined ? {} : holder.deploy_targets;
+        const problems = yesErrors(had);
+        if (problems.length) throw new Error(problems.join('; '));
+        had[target] = yes;
+        holder.deploy_targets = had;
+        const tmp = file + '.' + process.pid + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(root, null, 2) + '\n');
+        fs.renameSync(tmp, file);
+      });
+    } catch (e) { return { ok: false, error: 'the yes was not recorded: ' + e.message }; }
+    return { ok: true, existing: false, approval: Object.assign({ target: target }, yes) };
   }
 
   /**

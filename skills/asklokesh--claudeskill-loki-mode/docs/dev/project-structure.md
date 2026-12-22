@@ -9,16 +9,6 @@ providers/                  # Providers (claude, opencode)
   opencode.sh               # opencode - model-agnostic mode
   loader.sh                 # Provider loader utility
   models.sh                 # Model name registry
-memory/                     # Memory system (core v5.15.0; cross-project + RAG injector v7.1.0+; 15 modules)
-  engine.py                 # Core memory engine
-  schemas.py                # Pydantic schemas
-  storage.py                # Storage backend
-  retrieval.py              # Task-aware retrieval
-  consolidation.py          # Episodic-to-semantic pipeline
-  token_economics.py        # Token usage tracking
-  embeddings.py             # Vector embeddings (optional)
-  vector_index.py           # Vector search index
-  layers/                   # Progressive disclosure implementation
 skills/                     # On-demand skill modules (v3.0 architecture)
   model-selection.md        # Task tool, parallelization, thinking modes
   providers.md              # Multi-provider documentation
@@ -74,11 +64,7 @@ Line counts approximate; re-run `wc -l` for exact.
 |---|---|---|
 | `autonomy/loki` | `wc -l` | The commands that still run in bash (dispatch at `loki:main`) |
 | `dashboard/` | library | CLI-side Python helpers (registry, migration, phases, releases); the FastAPI server was removed (#677) |
-| `memory/retrieval.py` | ~2,100 | Task-aware memory retrieval |
-| `memory/storage.py` | ~2,000 | File-based memory backend |
-| `memory/engine.py` | ~1,600 | Memory orchestrator |
-| `memory/consolidation.py` | ~1,100 | Episodic-to-semantic pipeline |
-| `mcp/server.py` | `wc -l` | MCP server (43 tools: 27 in-file + 7 magic + 1 gated managed + 8 cp; +3 resources, 2 prompts) |
+| `loki-ts/src/mcp/server.ts` | `wc -l` | MCP server (43 tools: see docs/dev/mcp-capabilities.md; +3 resources, 2 prompts) |
 | `providers/loader.sh` | ~185 | Provider loader |
 
 ### Key Function Lookup
@@ -91,6 +77,21 @@ Verified against v7.5.13 source on 2026-04-29. Line numbers drift; re-verify wit
 | `main()` (CLI) | `autonomy/loki` | CLI dispatch |
 | `cmd_heal()` | `autonomy/loki` | Legacy system healing |
 | `hook_healing_phase_gate()` | `autonomy/hooks/migration-hooks.sh` | Healing phase transition gate |
+
+### `loki modernize` modules (moving an existing system)
+
+One way in (`transform/cli.ts`), one state (the event log under `.loki/transform/<id>/`); [guide](../v10/GUIDE-MODERNIZE.md).
+
+| File | Role |
+|---|---|
+| `loki-ts/src/transform/run.ts` | The order of the whole move, what holds a slice, the budget, going on after a stop, the pull request |
+| `loki-ts/src/transform/inventory.ts`, `cluster.ts`, `slices.ts` | What the old system is made of at one commit, and how it is cut |
+| `loki-ts/src/transform/capture.ts`, `propose.ts`, `replay.ts` | Recording the old behaviour: inputs, running them, comparing two results, the seal |
+| `loki-ts/src/transform/prepare.ts` | The commit before the new code: the switch between old and new, and the recorded tests |
+| `loki-ts/src/transform/build.ts`, `prove.ts` | The `loki start` run that writes a slice, the proof with the old code deleted, the signed statement (`loki.transform/1`) |
+| `loki-ts/src/transform/cutover.ts` | Switching a slice on one deploy target, and back, through `loki deploy --execute` |
+| `loki-ts/src/transform/record.ts`, `tree.ts` | Paths, the log and the status read from it; the worktree and throwaway checkouts |
+| `autonomy/lib/transform/py_calls.py` | Calls Python functions with recorded inputs, on Python 2.7 and 3; copied into a repository beside a slice's tests |
 
 ### `loki improve` modules (why runs fail)
 
@@ -106,7 +107,7 @@ Read and advise only; see `docs/dev/architecture-reference.md` "Why runs fail" f
 | `loki-ts/src/metrics/improve_data.ts` | Marks, agreement, export allow and the opt-in redacted training export |
 | `loki-ts/src/util/pr_lessons.ts` | Puts a trial or kept loop lesson in the brief; learnFromRun steps the loop at run end |
 | `packages/control-plane/src/server/routes/improve.ts` | `GET /v1/improve/causes` for the dashboard |
-| `packages/control-plane/ui/src/components/Causes.tsx` | The dashboard page "Why runs fail" (`#causes`) |
+| `packages/control-plane/ui/src/components/Montrics.tsx` | The dashboard page Montrics (`#montrics`; the old `#causes`, `#spend` and `#results` open it at their figure) |
 | `tests/min/fixtures/improve/` | Drivers: `core.ts` (engine10-e2e-stub), `causes.ts` (outcome-metrics), `loop.ts` (learn-from-runs), `data.ts` (redaction), shared `runs.ts` |
 
 ### Critical Data Flow

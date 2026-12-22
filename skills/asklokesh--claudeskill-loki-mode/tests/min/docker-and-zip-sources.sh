@@ -11,15 +11,14 @@
 # outside src/ (v11.118.0's image build broke on ../../data/model-pricing.json).
 #
 # Also: the control-plane server bundles the way deploy/hub/Dockerfile builds it: a tree holding only
-# packages/control-plane (with its own dependencies), loki-ts/src, loki-ts/data and schemas, and NO loki-ts node_modules.
-# Any loki-ts file the server reaches must not need a loki-ts dependency at build time (v11.135.0's image broke on a
-# static "@anthropic-ai/sdk" import reached through engine10/stages/implement.ts). Skipped when bun or the install is unavailable.
+# packages/control-plane and loki-ts/src, loki-ts/data, schemas and autonomy/lib/secret-paths.json, each package with only the dependencies its own
+# lock file installs, by the install line both Dockerfiles run (that line, and the two files it reads, must be in both). Skipped when bun or an install is unavailable.
 #
 # Planted defects used to prove this test can fail (each reverted afterwards):
 #   1. docker/Dockerfile: add `COPY --chown=loki:loki plantdir/ ./plantdir/`
 #      (a directory that does not exist).
 #   2. .github/workflows/release.yml: put `plantdir` in the `for d in ...` loop.
-#   3. loki-ts/src/runner/sdk_invoker.ts: restore v11.135.0's file (the static value import of "@anthropic-ai/sdk"):
+#   3. either Dockerfile: drop the loki-ts `bun install` line: its install leg fails. A server import of a package no lock file names:
 #      the control-plane bundle leg fails with Could not resolve.
 #   4. docker/docker-compose.yml: publish "57374:57374" again: the no-57374 leg fails.
 #   5. docker/Dockerfile.sandbox: drop `ENV LOKI_IN_CONTAINER=1`: its EXPOSE/ENV leg fails.
@@ -83,6 +82,10 @@
 #  46. deploy/hub/Dockerfile: drop the autonomy/lib/setup-requirements.json COPY: the same two legs fail (ENOENT at load).
 #  47. autonomy/loki _LOKI_AIRGAP_EGRESS_ENV: drop the LOKI_SERVICENOW_URL row: the airgap registry guard names it unlisted
 #      and the doctor leg does not name its host.
+#  49. (#793, planted 2026-12-21, each alone, seen red, restored) values.yaml worker.mode back to job, or persistence.controlDb.enabled back to false: the
+#      default-render legs fail. _helpers.tpl: drop the worker.spec refusal: its leg fails. job-worker.yaml: the fixed name back: the new-Job leg fails.
+#      docker/Dockerfile: drop the .loki folders: the mount leg fails. release.yml: drop the chart package: its leg fails. keda-scaledobject.yaml: drop
+#      selectPolicy: the scale-in leg fails. deploy/helm/exercise.sh: report the lost run as kept, or count no pods: its legs fail.
 #  48. the airgap registry leg: drop packages/control-plane from AIRGAP_TREES: the fixture mutation under it stays green
 #      and its leg fails.
 
@@ -264,16 +267,24 @@ while IFS= read -r l; do
     esac
 done < "$T/res.txt"
 
-# --- The control-plane server bundles without loki-ts's node_modules (docker/Dockerfile.control-plane build stage) ---
+# --- The control-plane server bundles as the build stages of docker/Dockerfile and deploy/hub/Dockerfile do: loki-ts gets its own packages first ---
+LTS_INSTALL="bun install --frozen-lockfile --ignore-scripts --cwd"
+for df in docker/Dockerfile deploy/hub/Dockerfile; do
+    c="$(grep -nE '^COPY loki-ts/package\.json loki-ts/bun\.lock /src/loki-ts/$' "$ROOT/$df" | head -1 | cut -d: -f1)"
+    i="$(grep -nE "^RUN $LTS_INSTALL /src/loki-ts\$" "$ROOT/$df" | head -1 | cut -d: -f1)"
+    b="$(grep -nE '^RUN bun run build:all$' "$ROOT/$df" | head -1 | cut -d: -f1)"
+    if [ -n "$c" ] && [ -n "$i" ] && [ -n "$b" ] && [ "$c" -lt "$i" ] && [ "$i" -lt "$b" ]; then ok "$df: installs loki-ts's packages before it builds the Hub"; else bad "$df: does not install loki-ts's packages before it builds the Hub (copy line ${c:-none}, install line ${i:-none}, build line ${b:-none})"; fi
+done
 if command -v bun >/dev/null 2>&1; then
     CP="$T/cp-build"; mkdir -p "$CP/packages" "$CP/loki-ts"
     cp -R "$ROOT/packages/control-plane" "$CP/packages/control-plane"; rm -rf "$CP/packages/control-plane/node_modules" "$CP/packages/control-plane/dist"
-    cp -R "$ROOT/loki-ts/src" "$ROOT/loki-ts/data" "$CP/loki-ts/"; cp -R "$ROOT/schemas" "$CP/schemas"
-    if (cd "$CP/packages/control-plane" && timeout 300 bun install --frozen-lockfile >"$T/cp-install.log" 2>&1); then
+    cp -R "$ROOT/loki-ts/src" "$ROOT/loki-ts/data" "$ROOT/loki-ts/package.json" "$ROOT/loki-ts/bun.lock" "$CP/loki-ts/"; cp -R "$ROOT/schemas" "$CP/schemas"
+    mkdir -p "$CP/autonomy/lib"; cp "$ROOT/autonomy/lib/secret-paths.json" "$CP/autonomy/lib/"
+    if (cd "$CP/packages/control-plane" && timeout 300 bun install --frozen-lockfile >"$T/cp-install.log" 2>&1) && timeout 300 $LTS_INSTALL "$CP/loki-ts" >>"$T/cp-install.log" 2>&1; then
         if (cd "$CP/packages/control-plane" && timeout 300 bun run build:server >"$T/cp-build.log" 2>&1); then
-            ok "control-plane server bundles with only its own dependencies, as the Docker build stage does"
+            ok "control-plane server bundles with the packages the Docker build stages install"
         else
-            bad "control-plane server does not bundle without loki-ts's node_modules: $(grep -m1 -E 'error' "$T/cp-build.log")"
+            bad "control-plane server does not bundle with the packages the Docker build stages install: $(grep -m1 -E 'error' "$T/cp-build.log")"
         fi
     else
         echo "  SKIP: control-plane bundle: bun install failed (offline?)"
@@ -401,9 +412,9 @@ res("both enterprise files document a restore that stops the server first and re
 bound = []
 for rel in ("deploy/helm/README.md", "docs/air-gapped.md", "deploy/docker-compose/README.md", "wiki/Enterprise-Setup.md"):
     t = re.sub(r"\s+", " ", open(os.path.join(root, rel)).read())
-    if "one SQLite Control Plane per organisation" not in t or not all(w in t for w in ("server database", "high availability", "OIDC", "SCIM")):
+    if "one Control Plane on a SQLite file" not in t or "control-plane-container.md" not in t:
         bound.append(rel)
-res("install docs state the version 1 bound and what is not built (4 files)", bound)
+res("install docs say these profiles run one Control Plane on a file, and where several on a database are set up (4 files)", bound)
 # The backup copy lands on a disk the tool can read back: compose writes it to the projects volume (not the store
 # directory, not the tmpfs /tmp, which docker cp cannot copy and which counts against mem_limit) and streams it out;
 # the Helm profile writes to a disk-backed emptyDir /tmp with a sizeLimit.
@@ -471,7 +482,7 @@ if command -v helm >/dev/null 2>&1; then
         d="$(cat "$T/def.yaml")"
         case "$d" in *writable-*|*LOKI_TENANCY*|*LOKI_AIRGAP*|*"from:"*|*"@sha256:"*) bad "default render carries a profile setting" ;; *) ok "default render carries no profile setting (writable dirs, tenancy, air-gap switches, ingress from, digest; seccomp RuntimeDefault is the default since #828)" ;; esac
         has "default render still has the chart-made token Secret" "$d" "name: rel-autonomi-control-token"
-        has "default render still has the worker Job" "$d" "name: rel-autonomi-worker"
+        has "default render has the worker pods" "$d" "name: rel-autonomi-worker"
         has "default render still mounts the service account token in the Control Plane pod" "$d" "automountServiceAccountToken: true"
     else
         bad "default render failed: $(head -c 200 "$T/def.err")"
@@ -489,9 +500,9 @@ if command -v helm >/dev/null 2>&1; then
         has "hub queue: the ScaledJob work folder is an emptyDir, not a claim" "$hq" "emptyDir: {}"
         has "worker: runtimeClassName reaches the pod" "$hq" 'runtimeClassName: "gvisor"'
         has "worker: seccomp RuntimeDefault (Pod Security restricted)" "$hq" "type: RuntimeDefault"
-        case "$hq" in *LOKI_RUN_ID*|*queue-consumer*|*LOKI_QUEUE_BACKEND*|*rel-autonomi-checkpoints*) bad "hub queue: a removed setting, the old consumer or the workspace claim still renders" ;; *) ok "hub queue: no LOKI_RUN_ID, old consumer or workspace claim" ;; esac
+        case "$hq" in *LOKI_RUN_ID*|*rel-autonomi-checkpoints*) bad "hub queue: a removed setting or the workspace claim still renders" ;; *) ok "hub queue: no LOKI_RUN_ID, old consumer or workspace claim" ;; esac
         has "hub queue: the worker serves any repository" "$hq" "name: LOKI_QUEUE_ANY_REPO"
-        has "hub queue: KEDA scales on the Hub's queued count" "$hq" "valueLocation: states.queued"
+        has "hub queue: KEDA scales on the Hub's count of items queued or being built" "$hq" "valueLocation: workers_wanted"
         has "hub queue: KEDA reads /v1/queue/stats on the in-cluster Hub" "$hq" "url: http://rel-autonomi-controlplane:47821/v1/queue/stats"
         has "hub queue: a TriggerAuthentication hands KEDA the owner token" "$hq" "kind: TriggerAuthentication"
         has "hub queue: the token comes from the named secret" "$hq" "name: hub-owner"
@@ -505,7 +516,7 @@ if command -v helm >/dev/null 2>&1; then
         bad "serverless render with a stats token failed"
     fi
     if helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=serverless --set worker.hubQueue.enabled=false --set 'queue.command={my-consumer}' > "$T/hubq0.yaml" 2>/dev/null; then
-        case "$(cat "$T/hubq0.yaml")" in *LOKI_QUEUE_ANY_REPO*|*TriggerAuthentication*|*states.queued*) bad "hub queue off still renders Hub queue settings" ;; *) ok "hub queue off with an own queue.command renders no Hub queue settings" ;; esac
+        case "$(cat "$T/hubq0.yaml")" in *LOKI_QUEUE_ANY_REPO*|*TriggerAuthentication*|*workers_wanted*) bad "hub queue off still renders Hub queue settings" ;; *) ok "hub queue off with an own queue.command renders no Hub queue settings" ;; esac
     else
         bad "serverless render with an own queue.command failed"
     fi
@@ -686,8 +697,101 @@ PY
     t="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set queue=true --set tenancy=true 2>&1)"
     has "Hub chart: queue=true sets LOKI_QUEUE=control" "$t" $'- name: LOKI_QUEUE\n              value: control'
     has "Hub chart: tenancy=true sets LOKI_TENANCY=1" "$t" $'- name: LOKI_TENANCY\n              value: "1"'
+    t="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set replicas=2 2>&1)"; rc=$?
+    t2="$(helm template rel "$HC" --set controlToken.existingSecret=hub-token --set replicas=2 --set database.existingSecret=hub-db 2>&1)"
+    [ "$rc" -ne 0 ] && grep -q "needs a Postgres store" <<< "$t" && grep -q "type: RollingUpdate" <<< "$t2" && grep -q "name: hub-db" <<< "$t2" && ! grep -qE "/data/control.db|claimName" <<< "$t2" \
+        && ok "Hub chart: two replicas need the Postgres store, which comes from a Secret, and mount no claim that one node holds" || bad "Hub chart: replicas=2 without a database rc $rc: $(head -c 200 <<< "$t")"
 else
     echo "  SKIP: Hub chart legs: helm is not installed"
+fi
+
+# --- #793: what an install with the default values is, what an upgrade keeps, and the exercise script ---
+mounts="$(sed -n '/^RUN mkdir -p \/workspace/,/[^\\]$/p' "$ROOT/docker/Dockerfile")"
+case "$mounts" in *" /home/loki/.loki/control /home/loki/.loki/dashboard/audit "*"chown -R loki:loki"*"/home/loki"*) ok "the image has the folders the chart mounts volumes on, owned by the user it runs as (the runtime would make them owned by root)" ;; *) bad "docker/Dockerfile does not make the chart's mount folders before the chown: $mounts" ;; esac
+rel="$ROOT/.github/workflows/release.yml"
+if grep -q 'helm package deploy/helm/autonomi --version "${V}" --app-version "${V}" --destination release$' "$rel" && grep -q '^            "release/loki-mode-chart-${V}.tgz" ' "$rel"; then ok "release.yml packages the chart under the release's version and attaches it"; else bad "release.yml does not package and attach the chart"; fi
+if command -v helm >/dev/null 2>&1; then
+    doc() { python3 -I -c 'import sys
+for d in open(sys.argv[1]).read().split("\n---\n"):
+    if "\nkind: " + sys.argv[2] + "\n" in "\n" + d and "\n  name: " + sys.argv[3] + "\n" in d: print(d)' "$@"; }
+    helm template rel "$H" --set secrets.controlToken=E3PINNED > "$T/d793.yaml" 2>&1
+    w="$(doc "$T/d793.yaml" Deployment rel-autonomi-worker)"; c="$(doc "$T/d793.yaml" Deployment rel-autonomi-controlplane)"
+    case "$w" in *"- loki
+            - queue
+            - work
+"*"name: LOKI_QUEUE
+              value: \"control\""*) [ -z "$(grep '^kind: Job' "$T/d793.yaml")" ] && ok "default values: worker pods take work from the Hub's queue, and there is no one-build Job" || bad "default values still render a Job" ;; *) bad "default values: the worker does not run loki queue work on the Hub's queue: $(head -c 300 <<< "$w")" ;; esac
+    has "default values: the Hub puts started work on that queue" "$c" 'name: LOKI_QUEUE'
+    wt="$(grep -A4 'name: LOKI_CONTROL_TOKEN$' <<< "$w" | tr -d ' ')"; ct="$(grep -A4 'name: LOKI_CONTROL_TOKEN$' <<< "$c" | tr -d ' ')"
+    [ -n "$wt" ] && [ "$wt" = "$ct" ] && ok "default values: the worker and the Hub read the same token Secret" || bad "default values: token sources differ: $wt | $ct"
+    pvc="$(doc "$T/d793.yaml" PersistentVolumeClaim rel-autonomi-control-db)"; dbdir="$(sed -n '/name: LOKI_CONTROL_DB$/{n;s/.*value: "\(.*\)\/[^/]*"$/\1/p;}' <<< "$c")"
+    [ -n "$dbdir" ] && grep -q "mountPath: $dbdir$" <<< "$c" && grep -q 'helm.sh/resource-policy: keep' <<< "$pvc" && grep -q 'type: Recreate' <<< "$c" && ok "default values: the Hub's database is on a volume of its own that an upgrade and an uninstall keep" || bad "default values: the Hub's database ($dbdir) is not on a kept volume"
+    t="$(helm template rel "$H" --set worker.spec=acme/shop#1 2>&1)"; rc=$?
+    [ "$rc" != 0 ] && grep -q 'Set worker.mode=job' <<< "$t" && ok "worker.spec without job mode is refused, naming the setting (0.1.0 ran it by default)" || bad "worker.spec in deployment mode rendered: rc $rc"
+    jn() { helm template rel "$H" --set secrets.controlToken=E3PINNED --set worker.mode=job "$@" | sed -n '/^kind: Job/,/^spec:/s/^  name: //p'; }
+    j1="$(jn)"; j2="$(jn)"; j3="$(jn --set image.tag=99.0.0)"
+    [ -n "$j1" ] && [ "$j1" = "$j2" ] && [ "$j1" != "$j3" ] && ok "job mode: the same values keep the Job, and a new image makes a new one (Kubernetes refuses a changed pod in the same Job)" || bad "job mode names: '$j1' '$j2' '$j3'"
+    t="$(helm template rel "$H" --set secrets.controlToken=E3PINNED --set keda.enabled=true 2>&1)"; t2="$(helm template rel "$H" --set secrets.controlToken=E3PINNED --set keda.enabled=true --set keda.minReplicaCount=1 2>&1)"
+    grep -q 'selectPolicy: Disabled' <<< "$t" && ! grep -q 'selectPolicy: Disabled' <<< "$t2" && ok "queue scaling: with minReplicaCount 0 no single pod is removed while others build; with 1 or more it can scale in" || bad "queue scaling: scale-in rules are wrong"
+    for f in production ha; do check "helm lint: values-$f.yaml" helm lint "$H" -f "$H/values-$f.yaml"; done
+    if helm package "$H" --version 9.8.7 --app-version 9.8.7 --destination "$T" >/dev/null 2>&1 && helm template rel "$T/autonomi-9.8.7.tgz" --set secrets.controlToken=E3PINNED > "$T/pk.yaml" 2>&1; then
+        [ "$(grep -c 'image: asklokesh/loki-mode:9.8.7$' "$T/pk.yaml")" = 2 ] && ok "the packaged chart renders with the image of its own release" || bad "the packaged chart does not use its release's image: $(grep 'image:' "$T/pk.yaml" | tr '\n' ' ')"
+    else bad "the chart does not package or the package does not render"; fi
+else
+    echo "  SKIP: default-install legs: helm is not installed"
+fi
+
+# The exercise script against a real Hub (tests/min/fixtures/chart-exercise.ts) with a stand-in kubectl and helm: the stand-ins answer for the cluster,
+# so these legs show that the script asks the right things, and says FAIL when the cluster misbehaves. They do not show that the chart installs.
+if [ -d "$ROOT/packages/control-plane/node_modules" ]; then
+    EX="$T/ex"; mkdir -p "$EX/bin" "$EX/hub"
+    cat > "$EX/bin/kubectl" <<'SH'
+#!/bin/bash
+echo "kubectl $*" >> "$EX_LOG"
+case "$*" in
+  *"get secret"*) printf 'exercise-token' | base64 ;;
+  *port-forward*) exec sleep 600 ;;
+  *"component=controlplane"*) cat "$EX_DIR/uid" ;;
+  *"component=worker"*) if [ -f "$EX_DIR/keda" ]; then [ "$EX_BAD" = scale ] && exit 0; printf 'header = "Authorization: Bearer exercise-token"\n' | curl -s --config - "$EX_URL/v1/queue/stats" | python3 -I -c 'import json, sys
+for i in range(min(3, json.load(sys.stdin)["workers_wanted"])): print("pod-%d" % i)'
+    else echo pod-0; fi ;;
+  *"get crd"*) [ "$EX_BAD" != nokeda ] ;;
+esac
+SH
+    cat > "$EX/bin/helm" <<'SH'
+#!/bin/bash
+echo "helm $*" >> "$EX_LOG"
+case "$*" in *" test "*) [ "$EX_BAD" != test ] || { echo "pod failed"; exit 1; } ;; *" upgrade "*)
+  [ "$EX_BAD" != install ] || { echo "Error: context deadline exceeded"; exit 1; }
+  rm -f "$EX_DIR/keda"; case "$*" in *keda.enabled=true*) touch "$EX_DIR/keda" ;; esac
+  case "$*" in *podAnnotations*) [ "$EX_BAD" = same ] || echo uid-2 > "$EX_DIR/uid"
+    [ "$EX_BAD" != lose ] || printf 'header = "Authorization: Bearer exercise-token"\n' | curl -s --config - "$EX_URL/forget" >/dev/null ;; esac ;;
+esac
+exit 0
+SH
+    chmod +x "$EX/bin/kubectl" "$EX/bin/helm"
+    printf 'ANTHROPIC_API_KEY=made-up-value-for-this-test\n' > "$EX/keys.env"
+    ex() { # ex <what misbehaves> [arguments]: a fresh Hub and one run of the script; prints its lines, rc last
+        local how="$1" hp port="" i rc; shift
+        rm -rf "${EX:?}/hub" "$EX/keda"; mkdir -p "$EX/hub"; echo uid-1 > "$EX/uid"; : > "$EX/log"
+        bun --no-env-file "$ROOT/tests/min/fixtures/chart-exercise.ts" "$ROOT" "$EX/hub" > "$EX/hub.out" 2>&1 & hp=$!
+        for i in $(seq 1 100); do port="$(sed -n 's/^port //p' "$EX/hub.out")"; [ -z "$port" ] || break; sleep 0.1; done
+        env PATH="$EX/bin:$PATH" EX_LOG="$EX/log" EX_DIR="$EX" EX_BAD="$how" EX_URL="http://127.0.0.1:$port" LOKI_EXERCISE_PORT="$port" LOKI_EXERCISE_WAIT=3 LOKI_EXERCISE_RUN_WAIT=6 LOKI_EXERCISE_STEP=0.2 \
+            bash "$ROOT/deploy/helm/exercise.sh" --context stand-in "$@" 2>&1; rc=$?
+        kill "$hp" 2>/dev/null; wait "$hp" 2>/dev/null
+        echo "rc=$rc"
+    }
+    r="$(ex "" --from old.tgz --issue acme/shop#7 --secret-env "$EX/keys.env")"
+    [ "$(grep -c '^PASS  ' <<< "$r")" = 4 ] && grep -qx 'rc=0' <<< "$r" && grep -q 'went to 3 with 3 items queued and to 0 with none (counts seen: .*3.* 0)' <<< "$r" && grep -q 'ended .* with receipt abab' <<< "$r" && ok "exercise: install, upgrade with the Hub's data kept, scaling counts and a run with a receipt are each seen and said" || bad "exercise, all well: $r"
+    grep -q ' old.tgz ' "$EX/log" && grep -q '^kubectl --context stand-in delete namespace loki-exercise-' "$EX/log" && ! grep -vE -- '--(kube-)?context stand-in( |$)' "$EX/log" | grep -q . && ok "exercise: it starts from the earlier chart, names the cluster in every call and removes only its own namespace" || bad "exercise calls: $(cut -c1-120 "$EX/log" | head -20 | tr '\n' '|')"
+    { cat "$EX/log"; printf '%s\n' "$r"; } | grep -c 'made-up-value-for-this-test\|exercise-token' > "$EX/leaks"; [ "$(cat "$EX/leaks")" != 0 ] && bad "exercise: a credential is on a command line or in its output" || ok "exercise: no key or token is printed or put on a command line"
+    r="$(ex nokeda)"; [ "$(grep -c '^SKIP  ' <<< "$r")" = 2 ] && [ "$(grep -c '^PASS  ' <<< "$r")" = 2 ] && grep -qx 'rc=0' <<< "$r" && ok "exercise: with no KEDA and no issue, both steps are said to be skipped" || bad "exercise without KEDA: $r"
+    for how in "install:install" "test:install" "lose:data" "same:data" "scale:scaling"; do
+        r="$(ex "${how%%:*}")"; grep -q "^FAIL  ${how#*:}: " <<< "$r" && grep -qx 'rc=1' <<< "$r" && ok "exercise: ${how%%:*} going wrong is a FAIL of the ${how#*:} step" || bad "exercise ${how%%:*}: $r"
+    done
+    bash "$ROOT/deploy/helm/exercise.sh" >/dev/null 2>&1; [ "$?" = 2 ] && ok "exercise: no cluster is assumed; without --context it does nothing" || bad "exercise without --context did not stop"
+else
+    echo "  SKIP: exercise legs: the Control Plane's dependencies are not installed"
 fi
 
 # The throwaway HOME hides a plugin installed under ~/.docker/cli-plugins; a standalone docker-compose still works.
@@ -814,7 +918,7 @@ esac
 
 # CONTAINER TIER (#828, fleet lane 7): selection and honesty. --isolation container (alone or with worktree) is parsed into two separate choices,
 # kept by a nested run, and the run refuses at start, never a weaker tier, when no runtime answers, the image is missing or from another Loki
-# version, no login can reach a container, the provider is not claude, or the OS sandbox is also forced on. Probes are replaced; nothing runs docker.
+# version, no login can reach a container, or the OS sandbox is also forced on. An opencode run needs the tier without asking for it (#897). Probes are replaced; nothing runs docker.
 if command -v bun >/dev/null 2>&1 && [ -d "$ROOT/loki-ts/node_modules" ]; then
     mkdir -p "$T/ctrhome"
     ctr="$(cd "$ROOT/loki-ts" && HOME="$T/ctrhome" env -u LOKI_ISOLATION -u LOKI_OS_SANDBOX -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CONFIG_DIR -u LOKI_SANDBOX_IMAGE bun -e '
@@ -822,10 +926,12 @@ const p = await import("./src/runner/providers.ts"), s = await import("./src/eng
 const up = () => ({ ok: true, runtime: "docker 29.1.0", imageVersion: v }), old = () => ({ ok: true, runtime: "docker 29.1.0", imageVersion: "1.0.0" });
 const down = () => ({ ok: false, why: "Docker is installed but its daemon is not running (docker info failed)" }), gone = () => ({ ok: false, why: "the image loki-mode:sandbox is not on this machine", imageMissing: true });
 const no = () => ({ ok: false, why: "x" }), key = { LOKI_ISOLATION: "container", ANTHROPIC_API_KEY: "x" };
-const r = (env, ctr, prov = "claude") => p.isolationTier(prov, env, no, ctr);
+const r = (env, ctr, prov = "claude") => p.isolationTier(prov, env, no, ctr), b = (env, ctr) => p.isolationTier("claude", env, no, ctr, "container"); // b: the container as the default
 console.log([
-  `parse=${["container", "docker", "worktree,container", "container+worktree", "worktree", "none"].map((x) => JSON.stringify(p.parseIsolation(x))).join(" ")}`,
-  `parse:bad=${"error" in p.parseIsolation("sandbox")}:${"error" in p.parseIsolation("none,container")}`,
+  `parse=${["container", "docker", "worktree,container", "container+worktree", "worktree", "worktree,host", "checkout", "none"].map((x) => { const i = p.parseIsolation(x); return [i.worktree, i.container, i.host].map(Number).join(""); }).join(" ")}`,
+  `parse:bad=${["sandbox", "none,container", "host,container", "worktree,checkout"].map((x) => "error" in p.parseIsolation(x)).join(":")}`,
+  `mode:default=${JSON.stringify(s.isolationMode(null, {}))}`,
+  `mode:setting=${JSON.stringify(s.isolationMode("worktree", { LOKI_ISOLATION: "worktree,host" }))}`,
   `mode:flag=${JSON.stringify(s.isolationMode("worktree,container", {}))}`,
   `mode:nested=${JSON.stringify(s.isolationMode(null, { LOKI_ISOLATED_WORKTREE: "/w", LOKI_ISOLATION: "container" }))}`,
   `mode:unit=${JSON.stringify(s.isolationMode(null, { LOKI_UNIT_ID: "u1", LOKI_ISOLATION: "worktree,container" }))}`,
@@ -837,31 +943,51 @@ console.log([
   `old=${(r(key, old).refuse ?? "").includes("built for Loki 1.0.0")}`,
   `nologin=${(r({ LOKI_ISOLATION: "container" }, up).refuse ?? "").includes("claude setup-token")}`,
   `oauth=${r({ LOKI_ISOLATION: "container", CLAUDE_CODE_OAUTH_TOKEN: "x" }, up).refuse === undefined}`,
-  `opencode=${(r(key, up, "opencode").refuse ?? "").includes("claude sessions only")}`,
+  `opencode=${r({ HOME: process.env.HOME, OPENROUTER_API_KEY: "x", LOKI_OPENCODE_MODEL: "openrouter/a/b" }, up, "opencode").line}`,
+  `opencode:down=${r({ HOME: process.env.HOME, OPENROUTER_API_KEY: "x", LOKI_OPENCODE_MODEL: "openrouter/a/b" }, down, "opencode").refuse}`,
+  `opencode:nomodel=${(r({ HOME: process.env.HOME }, up, "opencode").refuse ?? "").includes("no model is named")}`,
+  `opencode:nokey=${(r({ HOME: process.env.HOME, LOKI_OPENCODE_MODEL: "openrouter/a/b" }, up, "opencode").refuse ?? "").includes("export OPENROUTER_API_KEY")}`,
   `ossb:on=${(r({ ...key, LOKI_OS_SANDBOX: "on" }, up).refuse ?? "").includes("LOKI_OS_SANDBOX=off")}`,
   `ossb:auto=${r({ ...key, LOKI_OS_SANDBOX: "auto" }, up).refuse === undefined}`,
   `nosandbox=${p.osSandboxSettings({ ...key, LOKI_OS_SANDBOX: "on" }, undefined, undefined, () => ({ ok: true })) === undefined}`,
-  `process=${r({}, up).line}`,
+  `default=${r({ ANTHROPIC_API_KEY: "x" }, up).line}:${p.sessionBoundary({ ANTHROPIC_API_KEY: "x" }, up).container}`,
+  `boxed=${b({ ANTHROPIC_API_KEY: "x" }, up).line}`,
+  `boxed:down=${b({ ANTHROPIC_API_KEY: "x" }, down).line}`,
+  `boxed:nologin=${b({}, up).refuse === undefined}:${/^isolation: process, no sandbox \(the container was not used: no Claude login reaches a container/.test(b({}, up).line)}`,
+  `boxed:gone=${b({ ANTHROPIC_API_KEY: "x" }, gone).build}:${b({}, gone).build}`,
+  `host=${r({ LOKI_ISOLATION: "worktree,host", ANTHROPIC_API_KEY: "x" }, up).line}`,
+  `host:why=${r({ LOKI_ISOLATION: "none", LOKI_ISOLATION_REASON: "a reason", ANTHROPIC_API_KEY: "x" }, up).line}`,
 ].join("\n"));' 2>&1)"
-    want_ctr='parse={"worktree":false,"container":true} {"worktree":false,"container":true} {"worktree":true,"container":true} {"worktree":true,"container":true} {"worktree":true,"container":false} {"worktree":false,"container":false}
-parse:bad=true:true
-mode:flag={"mode":"worktree","container":true}
-mode:nested={"mode":"none","container":true}
-mode:unit={"mode":"none","container":true}
+    want_ctr='parse=010 010 110 110 100 101 000 001
+parse:bad=true:true:true:true
+mode:default={"mode":"worktree","container":null,"named":false}
+mode:setting={"mode":"worktree","container":false,"named":true}
+mode:flag={"mode":"worktree","container":true,"named":true}
+mode:nested={"mode":"none","container":true,"named":true}
+mode:unit={"mode":"none","container":true,"named":true}
 mode:bad=true
-ready=isolation: container (docker 29.1.0 loki-mode:sandbox); sessions in container, checks on host
+ready=isolation: container (docker 29.1.0 loki-mode:sandbox); sessions and checks in containers; network: api.anthropic.com:443 and the package registries only; model login: held outside the session by the proxy
 ready:refuse=true
 down=true
 gone=true
 old=true
 nologin=true
 oauth=true
-opencode=true
+opencode=isolation: container (docker 29.1.0 loki-mode:sandbox); sessions and checks in containers; network: openrouter.ai:443 and the package registries only; model login: held outside the session by the proxy
+opencode:down=opencode sessions run only in a container, but Docker is installed but its daemon is not running (docker info failed); start Docker and run again, or use --provider claude. Nothing was run.
+opencode:nomodel=true
+opencode:nokey=true
 ossb:on=true
 ossb:auto=true
 nosandbox=true
-process=isolation: process, no OS sandbox'
-    [ "$ctr" = "$want_ctr" ] && ok "container tier: --isolation container parses alone or with worktree, survives nesting, prints 'container (<runtime> <image>); sessions in container, checks on host', and refuses (never a weaker tier) on no runtime, a missing or stale image, no login, opencode or a forced OS sandbox" \
+default=isolation: process, no sandbox:false
+boxed=isolation: container (docker 29.1.0 loki-mode:sandbox); sessions and checks in containers; network: api.anthropic.com:443 and the package registries only; model login: held outside the session by the proxy
+boxed:down=isolation: process, no sandbox (the container was not used: Docker is installed but its daemon is not running (docker info failed); start Docker and run again, or use --isolation worktree,host)
+boxed:nologin=true:true
+boxed:gone=true:undefined
+host=isolation: process, no sandbox
+host:why=isolation: process, no sandbox (the container was not used: a reason)'
+    [ "$ctr" = "$want_ctr" ] && ok "container tier: --isolation container parses alone or with worktree, survives nesting, is not used by Claude Code unasked (as the default it would say why where the machine cannot give one), and refuses (never a weaker tier) on no runtime, a missing or stale image, no login or a forced OS sandbox; opencode needs it unasked and refuses without a runtime, a model or a key" \
         || { bad "container tier selection or refusal"; diff <(printf '%s\n' "$want_ctr") <(printf '%s\n' "$ctr") | sed 's/^/    | /'; }
 else
     echo "  SKIP: container tier legs: need bun and loki-ts/node_modules"
@@ -897,7 +1023,8 @@ console.log([
   `nohome=${!a.some((x) => x.includes("/Users/me") || x.includes("docker.sock"))}`,
   `tail=${a.slice(a.indexOf("--entrypoint")).join(" ")}`,
   `refuse=${typeof p.sandboxHardeningFlags(() => ({ status: 0, out: "--cpus=2\n--memory=4g\n--pids-limit=256\n--cap-drop=ALL\n--security-opt=no-new-privileges:true\n" }))}`,
-  `executor=${s.sessionExecutor({ LOKI_ISOLATION: "worktree,container" })}:${s.sessionExecutor({})}`,
+  `executor=${s.sessionExecutor({ LOKI_ISOLATION: "worktree,container" })}:${s.sessionExecutor({ LOKI_ISOLATION: "worktree,host" })}`,
+  `network=${seq("--network", "none")}`,
 ].join("\n"));' 2>&1)"
     want_cx='mounts=/w/repo-wt /w/repo/.git /w/repo/.git/config:ro /w/repo/.git/hooks:ro /w/repo/.git/info:ro /w/repo/.git/worktrees:ro /w/repo/.git/worktrees/repo-wt /w/repo/.git/worktrees/repo-wt/commondir:ro /w/repo/.git/worktrees/repo-wt/gitdir:ro /w/repo/.git/worktrees/repo-wt/config.worktree:ro /w/repo-wt/.git:ro
 fixed=true
@@ -909,7 +1036,8 @@ novalue=true
 nohome=true
 tail=--entrypoint bun img:t --no-env-file --config=/dev/null /opt/loki-mode/loki-ts/dist/loki.js engine10 session
 refuse=string
-executor=container:process'
+executor=container:process
+network=true'
     [ "$cx" = "$want_cx" ] && ok "container session argv: shared hardening, read-only root with a /tmp tmpfs, the person's uid, no tty, values off argv, strict name allowlist (no PATH, HOME, toolchain or registry token), host-only LOKI_ paths dropped, git config/hooks/pointers read-only over a writable common dir, the image's own Loki as the command, and a missing seccomp line refused" \
         || { bad "container session argv"; diff <(printf '%s\n' "$want_cx") <(printf '%s\n' "$cx") | sed 's/^/    | /'; }
 else

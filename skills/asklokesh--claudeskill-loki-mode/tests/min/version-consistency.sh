@@ -30,13 +30,13 @@ expect() {
 expect package.json "\"version\": \"$VERSION_NOW\"" 1
 expect server.json "\"version\": \"$VERSION_NOW\"" 2
 expect plugins/loki-mode/.claude-plugin/plugin.json "\"version\": \"$VERSION_NOW\"" 1
+expect packages/loki-seal/.claude-plugin/plugin.json "\"version\": \"$VERSION_NOW\"" 1 # #918: the loki-seal plugin is published at the release version (release.yml publish-plugin). Plant: set it back to 0.1.0.
 expect SKILL.md "# Loki Mode v$VERSION_NOW" 1
 expect SKILL.md "**v$VERSION_NOW |" 1
 expect docker/Dockerfile "LABEL version=\"$VERSION_NOW\"" 1
 expect docker/Dockerfile "org.opencontainers.image.version=\"$VERSION_NOW\"" 1
 expect docker/Dockerfile.sandbox "LABEL version=\"$VERSION_NOW\"" 1
 expect dashboard/__init__.py "__version__ = \"$VERSION_NOW\"" 1
-expect mcp/__init__.py "__version__ = '$VERSION_NOW'" 1
 for c in deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml; do
     [ -f "$c" ] && expect "$c" "appVersion: \"$VERSION_NOW\"" 1
 done
@@ -46,9 +46,9 @@ n="$(grep -c -F "\"$VERSION_NOW\"" loki-ts/dist/loki.js)"
 
 # The Agent SDK pin: both package.json files name one version, and SDK_BUNDLED_CLAUDE_CODE (advisor probing on the
 # SDK route, runner/providers.ts) equals that SDK's claudeCodeVersion, so a bump that forgets the constant fails here.
-sdk_root="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["optionalDependencies"]["@anthropic-ai/claude-agent-sdk"])' package.json)"
+sdk_root="$(python3 -c 'import json,sys; o=json.load(open(sys.argv[1]))["optionalDependencies"]; print(" ".join(sorted(set(o.values()))))' loki-ts/data/agent-sdk/package.json)" # the fetch pin (#901): the root package.json no longer carries the SDK
 sdk_ts="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["dependencies"]["@anthropic-ai/claude-agent-sdk"])' loki-ts/package.json)"
-[ -n "$sdk_root" ] && [ "$sdk_root" = "$sdk_ts" ] && ok "both package.json files pin claude-agent-sdk $sdk_root" || bad "claude-agent-sdk pins differ: package.json $sdk_root, loki-ts/package.json $sdk_ts"
+[ -n "$sdk_root" ] && [ "$sdk_root" = "$sdk_ts" ] && ok "the fetch pin and loki-ts/package.json pin claude-agent-sdk $sdk_root" || bad "claude-agent-sdk pins differ: loki-ts/data/agent-sdk/package.json '$sdk_root', loki-ts/package.json $sdk_ts"
 sdk_meta="loki-ts/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
 if [ -f "$sdk_meta" ]; then
     sdk_inst="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["version"], d["claudeCodeVersion"])' "$sdk_meta")"
@@ -64,13 +64,29 @@ expect docker/Dockerfile "@anthropic-ai/claude-agent-sdk@$sdk_ts " 1
 expect docker/Dockerfile "@anthropic-ai/sdk@$sdk_api " 1
 expect loki-ts/bun.lock "\"@anthropic-ai/claude-agent-sdk@$sdk_ts\"" 1
 expect loki-ts/bun.lock "\"@anthropic-ai/sdk@$sdk_api\"" 1
-lock_pair="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["packages"]; print(p["node_modules/@anthropic-ai/claude-agent-sdk"]["version"], p["node_modules/@anthropic-ai/sdk"]["version"])' package-lock.json)"
-[ "$lock_pair" = "$sdk_ts $sdk_api" ] && ok "package-lock.json resolves claude-agent-sdk $sdk_ts and sdk $sdk_api" || bad "package-lock.json resolves '$lock_pair', want '$sdk_ts $sdk_api'"
+lock_pair="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["packages"]; print(" ".join(sorted(set(v["version"] for k,v in p.items() if "claude-agent-sdk-" in k))))' loki-ts/data/agent-sdk/package-lock.json)"
+[ "$lock_pair" = "$sdk_ts" ] && ok "the fetch lock resolves every platform binary at claude-agent-sdk $sdk_ts" || bad "the fetch lock resolves '$lock_pair', want '$sdk_ts'"
+root_sdk="$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1]))["packages"]; print(" ".join(k for k in p if "claude-agent-sdk" in k))' package-lock.json)"
+[ -z "$root_sdk" ] && ok "package-lock.json carries no claude-agent-sdk package (the binary is fetched on first use)" || bad "package-lock.json carries $root_sdk"
 
 # The freshness guard (scripts/dep-inventory.py --sdk-freshness, run it locally; no workflow runs it) is offline-testable:
 # its self-test covers the grace, the dist-tag latest bound and the bundled Claude Code pin.
 python3 scripts/dep-inventory.py --self-test >"$T/di.out" 2>&1 && ok "scripts/dep-inventory.py --self-test" || bad "scripts/dep-inventory.py --self-test: $(grep -E 'FAIL' "$T/di.out" | head -3 | tr '\n' ' ')"
 
+# #918: release.yml has a publish-plugin job that fails the release (no continue-on-error), checks the manifest against the release version, and
+# installs from the marketplace as a smoke. Plant: add `continue-on-error: true` under publish-plugin, or delete its marketplace add line.
+pp="$(python3 - <<'PY'
+import re
+y = open(".github/workflows/release.yml").read()
+m = re.search(r"\n  publish-plugin:\n(.*?)(?=\n  [a-z][a-z0-9-]*:\n|\Z)", y, re.S)
+b = m.group(1) if m else ""
+need = ["plugin.json", "claude plugin marketplace add", "claude plugin install loki-seal@loki-mode", "loki-seal.js"]
+miss = [n for n in need if n not in b]
+miss += [] if "\"release/loki-seal-${V}.tgz\"" in y else ["the tarball at gh release create (a published release takes no more files)"]
+print("missing:" + ",".join(miss) if miss else ("continue-on-error" if "continue-on-error" in b else "ok") if b else "no job")
+PY
+)"
+[ "$pp" = ok ] && ok "release.yml publish-plugin: manifest check, tarball, marketplace install smoke, and it fails the release" || bad "release.yml publish-plugin: $pp"
 bash tests/test-server-json-current.sh >"$T/sj.out" 2>&1 && ok "tests/test-server-json-current.sh" || bad "tests/test-server-json-current.sh: $(tail -3 "$T/sj.out" | tr '\n' ' ')"
 bash tests/test-plugin-json-current.sh >"$T/pj.out" 2>&1 && ok "tests/test-plugin-json-current.sh" || bad "tests/test-plugin-json-current.sh: $(tail -3 "$T/pj.out" | tr '\n' ' ')"
 
@@ -80,14 +96,14 @@ bash tests/test-plugin-json-current.sh >"$T/pj.out" 2>&1 && ok "tests/test-plugi
 # cells fail); set one pin to 0.3.330 (the agreement cell fails).
 rm8_pins="$(python3 -c '
 import json,re,sys
-a=json.load(open("package.json"))["optionalDependencies"]["@anthropic-ai/claude-agent-sdk"]
+a=json.load(open("loki-ts/data/agent-sdk/package.json"))["optionalDependencies"]["@anthropic-ai/claude-agent-sdk-darwin-arm64"]
 b=json.load(open("loki-ts/package.json"))["dependencies"]["@anthropic-ai/claude-agent-sdk"]
-c=json.load(open("package-lock.json"))["packages"]["node_modules/@anthropic-ai/claude-agent-sdk"]["version"]
+c=json.load(open("loki-ts/data/agent-sdk/package-lock.json"))["packages"]["node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64"]["version"]
 d=re.search(r"\"@anthropic-ai/claude-agent-sdk@([0-9.]+)\"", open("loki-ts/bun.lock").read()).group(1)
 print(a,b,c,d)')"
 rm8_floor="$(printf '%s\n%s\n' 0.3.336 "${rm8_pins%% *}" | sort -V | head -1)"
 set -- $rm8_pins
-[ "$#" = 4 ] && [ "$1" = "$2" ] && [ "$2" = "$3" ] && [ "$3" = "$4" ] && [ "$rm8_floor" = "0.3.336" ] && ok "RM8 both package.json pins and both lockfiles agree on claude-agent-sdk $1 (at least 0.3.336)" || bad "RM8 pins and lockfiles disagree or sit below 0.3.336: '$rm8_pins'"
+[ "$#" = 4 ] && [ "$1" = "$2" ] && [ "$2" = "$3" ] && [ "$3" = "$4" ] && [ "$rm8_floor" = "0.3.336" ] && ok "RM8 the fetch pin, loki-ts/package.json and both lockfiles agree on claude-agent-sdk $1 (at least 0.3.336)" || bad "RM8 pins and lockfiles disagree or sit below 0.3.336: '$rm8_pins'"
 cat >"$T/rm8-catalog.json" <<'JSON'
 {"providers":{"claude":{"cli_aliases":{"small":"claude-test-small"},"models":[{"id":"claude-test-small","alias":"small","tier":"development","context_window":200000}]}}}
 JSON
@@ -124,7 +140,7 @@ rm8_cell knob-haiku 'null'
 rm8_cell small-catalog 'null'
 rm8_cell small-alias 'null'
 # Both routes read the one helper: the CLI route folds it into its --settings JSON, the SDK route into Options.settings.
-n="$(grep -cE '^      const window = compactWindowSettings\(model\);|const sessionSettings = routed\?\.settings \|\| window \|\| memory \? \{ \.\.\.window,' loki-ts/src/runner/providers.ts)"
+n="$(grep -cE '^ +const window = compactWindowSettings\(model\);|const sessionSettings = routed\?\.settings \|\| window \|\| memory \? \{ \.\.\.window,' loki-ts/src/runner/providers.ts)"
 [ "$n" = 2 ] && ok "RM8 the CLI route builds its --settings JSON from compactWindowSettings" || bad "RM8 the CLI route no longer folds compactWindowSettings into --settings ($n of 2 lines)"
 n="$(grep -cE '^  const window = compactWindowSettings\(out\.model \?\? args\.model\);|^  if \(window\) out\.settings = \{ \.\.\.window, \.\.\.out\.settings \};' loki-ts/src/runner/providers.ts)"
 [ "$n" = 2 ] && ok "RM8 the SDK route builds Options.settings from compactWindowSettings" || bad "RM8 the SDK route no longer folds compactWindowSettings into Options.settings ($n of 2 lines)"

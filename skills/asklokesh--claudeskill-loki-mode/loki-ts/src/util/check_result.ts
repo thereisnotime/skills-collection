@@ -3,6 +3,8 @@
 // reported as unknown. A success verdict (VERIFIED or ALREADY_SATISFIED) needs at least one Loki-executed check with n>0 and a
 // pass (hasExecutedProof). Every site that sets result "pass" for a test run routes through classifyCheck.
 
+import { checkCommand, SANDBOX_HOLD, sandboxRefused } from "../runner/container_check.ts";
+import { isDeployCredential } from "../ship/credentials.ts";
 import { gradleInitScript, repoTestCommand } from "./stack_tools.ts";
 import { dotnetBuildFailedBeforeAnyTest, dotnetFullCmd, dotnetSummary, dotnetTestCmd } from "./dotnet_test.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -10,6 +12,7 @@ import { killGroup, SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { withheldFile } from "./withheld.ts";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 import { siteFor } from "../project_model/resolve.ts";
 import { guideFile, guideSuite } from "../project_model/guides.ts";
@@ -32,7 +35,7 @@ import { escapeRegex } from "./regex_escape.ts";
  *  Loki was started from. */
 export function plainTestEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries(tokenFreeEnv(base))) if (typeof v === "string" && !CONNECTION_ENV.test(k)) e[k] = v;
+  for (const [k, v] of Object.entries(tokenFreeEnv(base))) if (typeof v === "string" && !CONNECTION_ENV.test(k) && !isDeployCredential(k)) e[k] = v; // a deploy login belongs to the deploy step alone (ship/credentials.ts), also when the start had no --deploy
   e["FORCE_COLOR"] = "0"; e["NO_COLOR"] = "1";
   e["CI"] = "1"; // SAME-ENV-AS-BASE: the base runs (repo_profile.ts shellRunner, asyncShellRunner) set CI=1, and pytest prints its short summary untruncated only under CI; a head run without it read "FAILED id - Mod..." where base read the whole error, so a failure identical on base looked different (realpr 10 on 11.200.0)
   e["NX_DAEMON"] = "false"; // an Nx daemon outlives the check and keeps rewriting files (pnpm-lock.yaml) after the commit stage
@@ -103,8 +106,8 @@ export function testHomeEnv(e: Record<string, string>): Record<string, string> {
   return e;
 }
 export const NO_TESTS_REASON = "no tests executed";
-/** The one owner of where a sealed Wall copy lives: <runDir>/wall/<basename>. Lives here (not wall.ts) because wall.ts imports this module; wall.ts re-exports it. */
-export const sealedWallDir = (runDir: string): string => join(runDir, "wall");
+/** The one owner of where a sealed Wall copy lives: wall/<basename> of the run's withheld files (util/withheld.ts). Lives here (not wall.ts) because wall.ts imports this module; wall.ts re-exports it. */
+export const sealedWallDir = (runDir: string): string => withheldFile(runDir, "wall");
 export const sealedWallCopy = (runDir: string, path: string): string => join(sealedWallDir(runDir), basename(path));
 export const NO_RUNNER_REASON = "no runner of this repo runs this file"; // FC-WALL-FILE-WITHOUT-RUNNER-SILENTLY-DROPPED: the one wording wall.ts (not_run_files) and verify.ts (not_proven) share, so seal dedups them
 /** Machine-readable reason the Wall found no harness runner when bun was off (LOKI_WALL_HARNESS_RUNNER=0) or missing from PATH (the pre-spawn Bun.which check), else the repo simply has no toolchain; recorded as skip_code on the Wall skip. */
@@ -475,7 +478,7 @@ export const CARGO_UNLISTED_REASON = "test count could not be confirmed: the car
  *  passed + failed + ignored + measured, and the listed count agree; the ignored count matches the ignored listing; every ok name is listed and not ignored; every ignored
  *  name is in the ignored listing. A segment count that differs from the listing, a listing that fails, or a line with shell syntax or the --ignored, --include-ignored,
  *  --list, --format or --logfile libtest flags stays not_run. Residual risk, stated plainly: code that prints the exact listed names of its own binary with a matching
- *  summary still forges, and so do code that runs before main (a link-section constructor) and a `harness = false` target, which control the listing too. build.rs (a build script runs arbitrary code before the tests) is a known gap, and so is the RUSTC_WRAPPER variable or a CARGO_HOME wrapper, left accepted on purpose because sccache users set them and refusing would make honest runs PARTIAL. A repo-committed build.rustc, rustc-wrapper, rustc-workspace-wrapper or linker is refused instead. */
+ *  summary still forges, and so do code that runs before main (a link-section constructor) and a `harness = false` target, which control the listing too. build.rs (a build script runs arbitrary code before the tests) is a known gap, and so is the RUSTC_WRAPPER variable or a CARGO_HOME wrapper, left accepted on purpose because sccache users set them and refusing would make honest runs NOT PROVEN. A repo-committed build.rustc, rustc-wrapper, rustc-workspace-wrapper or linker is refused instead. */
 /** A cargo [target] table (a runner, a linker, rustflags per target) or an [alias] can redirect both the test run and its listing, and TOML lets the key be written as a unicode escape inside a quoted key, so no text scan for one word is sound. Refused whenever any config cargo would load (every .cargo/config(.toml) from the cwd up, $CARGO_HOME or ~/.cargo, every --config value, inline or a file path that is read) has a target table or key, an alias table or key, or any \u or \U escape, or an `include`; also refused for any CARGO_TARGET_* or CARGO_ALIAS_* variable. A config that cannot be read is doubt. */
 const CARGO_KEY = (name: string): RegExp => new RegExp(`(?:^|[\\s\\[,{.])["']?${name}["']?\\s*[.\\]=]`, "m");
 const CARGO_TARGET_KEY = CARGO_KEY("target"), CARGO_ALIAS_KEY = CARGO_KEY("alias"), CARGO_REDIRECT_TEXT = (t: string): boolean => CARGO_TARGET_KEY.test(t) || CARGO_ALIAS_KEY.test(t) || /\\[uU]/.test(t) || /^\s*include\s*=/m.test(t);
@@ -596,7 +599,7 @@ function cargoProfileRustflagsManifest(root: string, cwd: string, toks: readonly
   for (const f of files) if (!seen.has(f)) { seen.add(f); const w = existsSync(f) ? hit(f) : null; if (w) return [f, w]; }
   return null;
 }
-/** A repo-committed cargo config that replaces the compiler (build.rustc), wraps it (build.rustc-wrapper, build.rustc-workspace-wrapper), sets a linker, reaches the linker through rustflags, or sets [env] PATH lets the repo rewrite the test binary after it is built, so both the run and its listing are the repo's own word. Read from a .cargo/config(.toml) in the cwd or any parent (the same walk as the runner check), a --config value or file, and a Cargo.toml that enables profile-rustflags. The CARGO_HOME / ~/.cargo config and the RUSTC_WRAPPER variable are NOT scanned, because sccache users set them and refusing would make honest runs PARTIAL; but only a .cargo directory strictly above the repo root is exempt, so a HOME inside the repo exempts nothing. A key written with a unicode escape, an `include`, a multi-line string, or an unreadable file is doubt. Returns the reason, which names the setting and the file. */
+/** A repo-committed cargo config that replaces the compiler (build.rustc), wraps it (build.rustc-wrapper, build.rustc-workspace-wrapper), sets a linker, reaches the linker through rustflags, or sets [env] PATH lets the repo rewrite the test binary after it is built, so both the run and its listing are the repo's own word. Read from a .cargo/config(.toml) in the cwd or any parent (the same walk as the runner check), a --config value or file, and a Cargo.toml that enables profile-rustflags. The CARGO_HOME / ~/.cargo config and the RUSTC_WRAPPER variable are NOT scanned, because sccache users set them and refusing would make honest runs NOT PROVEN; but only a .cargo directory strictly above the repo root is exempt, so a HOME inside the repo exempts nothing. A key written with a unicode escape, an `include`, a multi-line string, or an unreadable file is doubt. Returns the reason, which names the setting and the file. */
 function cargoRepoCompilerRedirected(cwd: string, env: NodeJS.ProcessEnv, toks: readonly string[]): string | null {
   const root = cargoRepoRoot(cwd), rel = (f: string): string => { const r = relative(root, f); return r && !r.startsWith("..") && !isAbsolute(r) ? r : f; };
   const inFile = (f: string): string | null => { try { return compilerSettingIn(readFileSync(f, "utf8")); } catch { return "an unreadable config"; } };
@@ -670,7 +673,7 @@ export function corroborateGoPassSync(c: Classified, out: string, cmdOrLine: str
   if (c.result !== "pass" || goRunner(cmdOrLine, args).runner !== "go") return c;
   const g = corroborateGoSteps(c, out, cmdOrLine, args, args ? [cmdOrLine, ...args] : cmdOrLine.trim().split(/\s+/), o); let step = g.next();
   while (!step.done) {
-    const [cmd, a, to] = step.value, r = spawnSync(cmd, a, { cwd: to.cwd, env: to.env, timeout: to.timeoutMs, encoding: "utf8", maxBuffer: to.maxBytes ?? 1024 * 1024 }), res: SpawnRes = { status: r.error || r.signal ? null : r.status, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
+    const [cmd, a, to] = step.value, at = checkCommand(cmd, a, { ...(to.cwd !== undefined ? { cwd: to.cwd } : {}), ...(to.env ? { env: to.env } : {}), timeoutMs: to.timeoutMs }), r = spawnSync(at.cmd, at.args, { cwd: to.cwd, env: at.env, timeout: to.timeoutMs, encoding: "utf8", maxBuffer: to.maxBytes ?? 1024 * 1024 }), res: SpawnRes = { status: r.error || r.signal ? null : r.status, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` };
     step = g.next(res);
   }
   return step.value;
@@ -995,9 +998,86 @@ export const hasExogenousProof = (checks: ReadonlyArray<{ name?: string; result?
 export const CODE_FILE_EXT = /\.(?:[cm]?[jt]sx?|py|go)$/;
 const DECL_RE = /\b(?:function\*?|def|class|fn|func|fun|type|interface|struct|enum|trait|object)\s+([A-Za-z_$][\w$]*)/g;
 const VAR_DECL_RE = /^(?:export\s+(?:default\s+)?(?:declare\s+)?)?(?:const|let|var|val)\s+([A-Za-z_$][\w$]*)/; // only at column 0: an indented const/let/var is a local, not a changed symbol
-/** Drops comment text so a word in a comment is never a symbol or a test reference. Over-stripping only costs a false PARTIAL. */
+/** Drops comment text so a word in a comment is never a symbol or a test reference. Over-stripping only costs a false NOT PROVEN. */
 const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, " ").split("\n").map((l) => (/^\s*\*/.test(l) ? "" : l.replace(/\/\/.*$/, "").replace(/(^|\s)#.*$/, "$1"))).join("\n");
+const TEXT_OR_COMMENT_GO = /`[^`]*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g; // a raw string has no escape
+const TEXT_OR_COMMENT_PY = /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*/g;
+/** Reads one text or comment of a source: gives what stands in its place. `before` is the code before it, whitespace dropped at its end; `newLine`: a line ends between the two. */
+type OnPiece = (piece: string, comment: boolean, before: string, newLine: boolean) => string;
+const JS_STOP = /[`"'/{}]/g, JS_COMMENT = /\/\*[\s\S]*?\*\/|\/\/[^\n]*/y, JS_QUOTED = /"(?:\\[\s\S]|[^"\\\n])*"|'(?:\\[\s\S]|[^'\\\n])*'/y;
+const JS_TEMPLATE = /(?:\\[\s\S]|\$(?!\{)|[^`\\$])*(?:`|\$\{|$)/y, JS_REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])+\/[a-z]*/y;
+/** The code a slash follows when it opens a regular expression; after a name or a closing bracket it divides. */
+const REGEX_AFTER = /(?:^|[(,=:[!&|?{;+*%~^-]|=>|\b(?:return|typeof|case|in|of|void|delete|throw|else|do|instanceof|await|yield))$/;
+/** JavaScript and TypeScript: templates nest and a regular expression can hold a quote, so one expression cannot tell the comments. */
+function jsPieces(src: string, on: OnPiece): string {
+  const open: boolean[] = []; // the brackets still open: true for a template's `${`
+  let out = "", at = 0, before = "", newLine = false;
+  const code = (t: string): void => {
+    out += t;
+    const kept = t.trimEnd();
+    newLine = kept ? t.slice(kept.length).includes("\n") : newLine || t.includes("\n");
+    if (kept) before = (before + kept).slice(-40);
+  };
+  const take = (re: RegExp, from: number): string => {
+    re.lastIndex = from;
+    return re.exec(src)?.[0] ?? "";
+  };
+  const text = (t: string): void => {
+    out += on(t, false, before, newLine);
+    before = '"';
+    newLine = false;
+  };
+  while (at < src.length) {
+    JS_STOP.lastIndex = at;
+    const stop = JS_STOP.exec(src)?.index ?? src.length;
+    code(src.slice(at, stop));
+    at = stop;
+    const c = src[at];
+    if (c === undefined) break;
+    const comment = c === "/" && src[at - 1] !== ":" ? take(JS_COMMENT, at) : ""; // "http://" outside quotes is text in markup
+    const quoted = c === '"' || c === "'" ? take(JS_QUOTED, at) : c === "/" && !comment && REGEX_AFTER.test(before) ? take(JS_REGEX, at) : "";
+    const template = c === "`" || (c === "}" && open.at(-1) === true) ? c + take(JS_TEMPLATE, at + 1) : "";
+    if (c === "{") open.push(false);
+    else if (c === "}") open.pop();
+    if (template.length > 1 && template.endsWith("${")) open.push(true);
+    if (comment) out += on(comment, true, before, newLine);
+    else if (quoted || template) text(quoted || template);
+    else code(c);
+    if (template.endsWith("${")) before = "{";
+    at += (comment || quoted || template || c).length;
+  }
+  return out;
+}
+function mapPieces(src: string, path: string, on: OnPiece): string {
+  if (!/\.(?:py|go)$/.test(path)) return jsPieces(src, on);
+  return src.replace(path.endsWith(".py") ? TEXT_OR_COMMENT_PY : TEXT_OR_COMMENT_GO, (m) => on(m, /^(?:#|\/\/|\/\*)/.test(m), "", false));
+}
+const blank = (t: string): string => t.replace(/[^\n]/g, " ");
+/** A source with its comments blanked and every line kept in place, strings untouched ("http://a" is no comment): what decides whether a line holds code. */
+export const blankComments = (src: string, path: string): string => mapPieces(src, path, (t, comment) => (comment ? blank(t) : t));
+/** A comment the compiler, the runtime or a check acts on: changing one changes what is built, run or checked, so it is not a change of words. */
+const DIRECTIVE = new RegExp([
+  String.raw`^//(?:go:|export |line |/\s*<)|^/\*line |^#!`,
+  String.raw`^(?://|/\*+)\s*(?:\+build\b|nolint\b|tslint:)|^/\*\s*(?:globals?|exported)\s`,
+  String.raw`^#\s*(?:-\*-|noqa\b|(?:type|pragma|pylint|mypy|pyright|ruff|flake8|fmt|isort|cython|distutils|vim?)\s*:)|^#.*coding[:=]`,
+  String.raw`^(?://|/\*+)[\s*]*(?:@(?:ts-|jsx|flow|vite-|jest-|vitest-)|[#@]\s*(?:__|source)|(?:eslint|prettier-ignore|biome-|oxlint|deno-|istanbul|webpack|turbopack)|(?:c8|v8)\s)`,
+].join("|"));
+/** What a source says to the machine: comments of words and blank lines gone, a text over several lines kept whole. In markup a "//" is a comment only where a statement or a list can end. */
+function codeLinesOf(src: string, path: string): string {
+  const markup = /\.[jt]sx$/.test(path), afterCode = (before: string, newLine: boolean): boolean => /(?:^|[;,{([])$/.test(before) || (newLine && before.endsWith("}"));
+  const kept = mapPieces(src, path, (t, comment, before, newLine) => {
+    if (!comment) return t.replace(/\n/g, "\u0000");
+    return DIRECTIVE.test(t) || (markup && t.startsWith("//") && !afterCode(before, newLine)) ? t : blank(t);
+  });
+  return kept.split("\n").map((l) => l.trimEnd()).filter((l) => l !== "").join("\n");
+}
+/** A file whose comments are read as code: the C part of a Go file that imports "C", the dependencies a Python script lists in its head. */
+const COMMENTS_ARE_CODE = (src: string, path: string): boolean =>
+  (path.endsWith(".go") && /^\s*(?:import\s+)?"C"\s*$/m.test(src)) || (path.endsWith(".py") && /^# \/\/\/ /m.test(src));
+/** True when two versions of a file hold the same code, so they differ in comments of words and blank lines only. A docstring is code: the program can read it. */
+export const sameCode = (before: string, after: string, path: string): boolean =>
+  before === after || (!COMMENTS_ARE_CODE(before, path) && !COMMENTS_ARE_CODE(after, path) && codeLinesOf(before, path) === codeLinesOf(after, path));
 const GO_METHOD_RE = /\bfunc\s*\([^)]*\)\s*([A-Za-z_]\w*)/g;
 const METHOD_RE = /^\s*(?:(?:public|private|protected|static|async|export|override|final|abstract)\s+)*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*(?::\s*[^{=]+)?\{\s*$/;
 const NOT_A_NAME = new Set(["if", "for", "while", "switch", "catch", "function", "return", "else", "with", "constructor"]);
@@ -1012,16 +1092,22 @@ const declNames = (line: string): string[] => {
   return out.filter((n) => !NOT_A_NAME.has(n));
 };
 /** Names a `git diff -U0` declares or modifies: declarations on added lines, plus the hunk's enclosing declaration (the @@ context) when the hunk removes code or declares nothing itself.
+ *  A hunk that touches comments or blank lines only changes nothing a declaration does, so it credits none (#820): git's heading names the function above it, not what it changes.
  *  HONEST-VERIFIED: a removed line that is blank, comment-only, or re-added verbatim (a trailing-newline fix) removes no code, so it never credits the enclosing declaration; otherwise a test of the neighbouring function would hide an unexercised new one. */
 export function changedSymbols(diffU0: string, readNew?: (path: string) => string | null): string[] {
   const out = new Set<string>();
   let ctx = "", added: string[] = [], removed: string[] = [], path = "", at = -1;
-  const lines = new Map<string, string[] | null>(), fileLines = (p: string): string[] | null => { if (!lines.has(p)) { let t: string | null = null; try { t = readNew?.(p) ?? null; } catch { t = null; } lines.set(p, t === null ? null : t.split("\n")); } return lines.get(p)!; };
+  const masked = new Map<string, string[]>(), lines = new Map<string, string[] | null>(), fileLines = (p: string): string[] | null => { if (!lines.has(p)) { let t: string | null = null; try { t = readNew?.(p) ?? null; } catch { t = null; } lines.set(p, t === null ? null : t.split("\n")); } return lines.get(p)!; };
   const flush = (): void => {
-    const own = stripComments(added.join("\n")).split("\n").flatMap(declNames); // strip over the whole hunk: a block comment can span added lines
+    const head = added.length > 0 && at >= 0 ? fileLines(path) : null; // the head file tells a line inside a longer comment, which the hunk alone does not
+    const starred = (l: string): string => (/^\s*\*(?:\s|\/|$)/.test(l) && !path.endsWith(".py") ? "" : l), alone = (xs: string[]): string[] => blankComments(xs.map(starred).join("\n"), path).split("\n");
+    const whole = head && added.every((l, i) => head[at + i] === l) ? (masked.get(path) ?? masked.set(path, blankComments(head.join("\n"), path).split("\n")).get(path)!) : null;
+    const addedLines = whole ? whole.slice(at, at + added.length) : alone(added), removedLines = alone(removed);
+    const was = new Set(removedLines.map((l) => l.trimEnd())), kept = new Set(addedLines.map((l) => l.trim()));
+    const addedCode = addedLines.filter((l) => l.trim() !== "" && !was.has(l.trimEnd())), removedCode = removedLines.some((l) => l.trim() !== "" && !kept.has(l.trim()));
+    const own = stripComments(addedCode.join("\n")).split("\n").flatMap(declNames);
     for (const n of own) out.add(n);
-    const kept = new Set(added.map((l) => l.trim())), removedCode = stripComments(removed.filter((l) => !kept.has(l.trim())).join("\n")).trim() !== "";
-    if (removedCode || own.length === 0) { const names = declNames(ctx); for (const n of names) out.add(n); if (names.length === 0 && (added.length > 0 || removed.length > 0) && readNew && enclosingDeclOn() && path && at >= 0) { const fl = fileLines(path); if (fl) for (const n of enclosingDecl(fl, at)) out.add(n); } } // ENCLOSING-DECL: git's @@ context is the last unindented line, so an edit inside an indented method (JS/TS has no built-in git driver) gets a template-literal or blank context and named nothing; the head file's enclosing declaration names it instead
+    if (removedCode || (own.length === 0 && addedCode.length > 0)) { const names = declNames(ctx); for (const n of names) out.add(n); if (names.length === 0 && (added.length > 0 || removed.length > 0) && readNew && enclosingDeclOn() && path && at >= 0) { const fl = fileLines(path); if (fl) for (const n of enclosingDecl(fl, at)) out.add(n); } } // ENCLOSING-DECL: git's @@ context is the last unindented line, so an edit inside an indented method (JS/TS has no built-in git driver) gets a template-literal or blank context and named nothing; the head file's enclosing declaration names it instead
     added = []; removed = [];
   };
   for (const line of diffU0.split("\n")) {
@@ -1266,13 +1352,14 @@ export async function withExplain(args: readonly string[], run: (args: readonly 
 // RISKTIER: classify risk on the ARTIFACT (the actual diff), never the prompt, and map the tier to a verification plan.
 // The bash `loki review --risk` scorer (autonomy/lib/review_risk.py) stays a separate 0-100 advisory view.
 export type RiskTier = "low" | "medium" | "high";
-export interface DiffFile { path: string; added: number; deleted: number; status?: "added" | "modified" | "deleted"; deps?: boolean /* set by diffFiles for a dependency manifest whose dependency set changed */; critical?: string /* set by diffFiles: the repo-derived rule (CODEOWNERS, .loki/config.json critical_paths, or an added publish/push/signing/credential line) that makes this file critical */ }
+export interface DiffFile { path: string; added: number; deleted: number; status?: "added" | "modified" | "deleted"; addedText?: string /* the added lines, one per line, as the patch gave them */; removedText?: string; text?: "read" | "unread" /* set by diffFiles and diffFilesFromPatch: unread = the file changed and its lines could not be read (binary, unreadable) */; addedAt?: number[] /* line number in the new file of each addedText line */; removedAt?: number[] /* where each removedText line sat, as a line number in the new file */; deps?: boolean /* set by diffFiles for a dependency manifest whose dependency set changed */; critical?: string /* set by diffFiles: the repo-derived rule (CODEOWNERS, .loki/config.json critical_paths, or an added publish/push/signing/credential line) that makes this file critical */ }
 export interface RiskOverride { from: RiskTier; to: RiskTier; reason: string }
 export interface RiskAssessment {
   version: 1; tier: RiskTier; computed: RiskTier; reasons: string[];
   stats: { files: number; lines: number; sensitive: string[]; critical?: string[]; tests_modified: string[]; tests_deleted: string[]; api: string[] };
   checks_selected: string[]; checks_deferred: string[]; // deferred = planned for this tier but NOT run by the fast verify stage; never a pass
   override?: RiskOverride; override_ignored?: string; advisories?: string[]; summary: string;
+  reading: "routine" | "look"; look: { path: string; line: number | null; why: string }[]; // routine: tier low and every changed file read line by line; look: a person should look at these places (at most three, each inside the change)
 }
 
 const SENSITIVE: [string, RegExp][] = [
@@ -1332,7 +1419,7 @@ export function markExecuted(a: RiskAssessment, executed: string[]): RiskAssessm
   return { ...a, checks_deferred, summary: summaryOf({ ...a, checks_deferred }) + (a.advisories?.length ? `; advisory: ${a.advisories.join(", ")}` : "") };
 }
 
-// TEN-GATES-18: advisory only. A dependency manifest whose dependency set changed with no lockfile change beside it (same or ancestor dir) is flagged; it never alters the tier.
+// A dependency manifest whose dependency set changed with no lockfile change beside it (same or ancestor dir) is a reason the risk reader gives; a changed dependency is itself high (see readLines).
 const MANIFEST_LOCKS: [RegExp, RegExp][] = [
   [/(^|\/)package\.json$/, /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/],
   [/(^|\/)pyproject\.toml$/, /(^|\/)(poetry\.lock|uv\.lock|pdm\.lock|Pipfile\.lock)$/],
@@ -1378,7 +1465,7 @@ const SEM_RULES: [string, RegExp][] = [
   ["signing call", /\bcosign\s+sign\b|\bjwt\.sign\(|\bcreateSign\(|\bcreateHmac\(|\bhmac\.new\(|\bgpg\b[^\n]*--(detach-)?sign\b|\bminisign\s+-S\b/i],
   ["credential or token", /\bAuthorization:\s*(Bearer|token)\b|\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key)\s*[:=]\s*\S/i],
 ];
-const DOC_FILE = /\.(md|mdx|txt|rst|adoc)$/i;
+export const DOC_FILE = /\.(md|mdx|txt|rst|adoc)$/i;
 /** gitignore-style glob to RegExp: a pattern with a "/" anchors at the root, one without matches any basename, trailing "/" is a directory. */
 export function globToRegExp(glob: string): RegExp {
   let g = glob.trim(); const anchored = g.replace(/\/$/, "").includes("/"), dir = g.endsWith("/");
@@ -1422,15 +1509,82 @@ export function criticalRuleFor(path: string, addedText: string, rules: { glob: 
   return sem ? `added ${sem[0]}` : undefined;
 }
 
-export function classifyRisk(files: DiffFile[], env: NodeJS.ProcessEnv = process.env): RiskAssessment {
+// RISK READER: reads the added and removed lines of a change by kind of change, never by one repository's paths. It may only raise a tier.
+type Place = { path: string; line: number | null; why: string };
+interface Hit { kind: "dependency" | "check" | "data" | "money"; text: string; place: Place }
+const linesOf = (t: string | undefined): string[] => (t ? t.replace(/\n$/, "").split("\n") : []);
+const squash = (l: string): string => l.replace(/\s+/g, " ").trim();
+const isComment = (l: string): boolean => /^\s*(\/\/|#|\*|\/\*|--\s|<!--)/.test(l);
+const MANIFEST_LINE: [RegExp, (l: string) => boolean][] = [
+  [/(^|\/)package\.json$/, (l) => { const m = /^\s*"([^"]+)"\s*:\s*"([^"]*)"\s*,?\s*$/.exec(l); return !!m && !/^(name|version|description|main|module|types|typings|type|license|author|homepage|repository|private|packageManager|node|npm|bun|yarn|pnpm|deno|files|bin|unpkg|jsdelivr|browser|exports|sideEffects)$/.test(m[1]!) && /^([\^~<>=*]*\d|\*$|latest$|next$|(workspace|npm|file|link|git\+?\w*|github|https?):)/.test(m[2]!); }],
+  [/(^|\/)(requirements[\w.-]*\.txt|Pipfile|constraints[\w.-]*\.txt)$/, (l) => /^\s*[A-Za-z][\w.-]*(\[[\w,.-]+\])?\s*([<>=~!]=?|@|;|\s*=\s*["{*])|^\s*-e\s/.test(l)],
+  [/(^|\/)(Cargo\.toml)$/, (l) => { const m = /^\s*([A-Za-z][\w.-]*)\s*=\s*("|\{)/.exec(l); return !!m && !/^(name|version|edition|description|license|authors|readme|repository|homepage|documentation|keywords|categories|rust-version|resolver|path|default-run|publish|build|members|exclude|include|crate-type)$/.test(m[1]!); }],
+  [/(^|\/)Gemfile$/, (l) => /^\s*gem\s+["']/.test(l)],
+  [/(^|\/)(pom\.xml|[\w.-]+\.csproj|[\w.-]+\.fsproj)$/, (l) => /<(artifactId|PackageReference|dependency)\b/.test(l)],
+  [/(^|\/)build\.gradle(\.kts)?$/, (l) => /^\s*(api|implementation|compileOnly|runtimeOnly|testImplementation|classpath|kapt|annotationProcessor)\b/.test(l)],
+  [/(^|\/)composer\.json$/, (l) => /^\s*"[\w.-]+\/[\w.-]+"\s*:\s*"/.test(l)],
+  [/(^|\/)(pyproject\.toml|go\.mod)$/, () => false], // read by manifestDepsChanged below
+];
+/** Pure: did the added or removed lines of this manifest change a dependency? A manifest the reader has no rule for is not claimed. */
+function depLinesChanged(f: DiffFile): number | null | false {
+  const add = linesOf(f.addedText), rem = linesOf(f.removedText);
+  if (/(^|\/)(pyproject\.toml|go\.mod)$/.test(f.path)) return manifestDepsChanged(f.path, "", "", [...rem.map((l) => `-${l}`), ...add.map((l) => `+${l}`)].join("\n")) ? (f.addedAt?.[0] ?? null) : false;
+  const rule = MANIFEST_LINE.find(([re]) => re.test(f.path)); if (!rule) return false;
+  const i = add.findIndex((l) => rule[1](l)), j = rem.findIndex((l) => rule[1](l));
+  return i >= 0 ? (f.addedAt?.[i] ?? null) : j >= 0 ? (f.removedAt?.[j] ?? null) : false;
+}
+
+const CHECK_WORD = /\b(sign[_ -]?in|log[_ -]?in|logged[_ -]?in|authenticated|authenticate|authori[sz]\w*|auth|session|token|owner\w*|role\w*|permission\w*|admin|is_?staff|user_?id|tenant\w*|acl|rbac|csrf|validat\w*|sanitiz\w*|schema)\b/i;
+const CHECK_FORM = /\b(if|unless|elif|assert|require\w*|ensure|guard|throw|raise|abort|deny|forbid\w*|reject\w*|validate\w*|verify\w*|check\w*|authori[sz]e\w*|authenticat\w*)\b|^\s*@\w|\b40[13]\b/i;
+const words = (l: string): string => l.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_/g, " "); // isAuthenticated and is_authenticated both read as words
+const isCheckLine = (l: string): boolean => !isComment(l) && CHECK_WORD.test(words(l)) && CHECK_FORM.test(words(l));
+const DATA_PATH = /(^|\/)(migrations?|alembic|migrate|drizzle|prisma)\/|\.sql$|\.prisma$|(^|\/)(schema|structure)\.(rb|py|ts|js|graphql|json)$/i;
+const DATA_DDL = /\b(create|alter|drop|truncate)\s+(or\s+replace\s+)?(unique\s+)?(table|index|constraint|column|type|view|schema)\b|\b(add|drop)\s+(column|constraint|primary\s+key|foreign\s+key|unique)\b|\bcreateTable\(|\bdropTable\(|\balterTable\(|\bcreateIndex\(|\bdropIndex\(/i;
+const DATA_RULE = /\b(unique|not\s+null|references|primary\s+key|foreign\s+key)\b|\bnullable\s*[=:]\s*false|\.notNull\(|\.unique\(|\.references\(|\bprimaryKey\b|\bforeignKey\b/i;
+const MONEY_WORDS = new Set(["price", "prices", "amount", "amounts", "total", "totals", "tax", "taxes", "fee", "fees", "discount", "discounts", "balance", "balances", "refund", "refunds", "charge", "charges", "cents", "rate", "rates"]);
+const hasMoneyWord = (l: string): boolean => l.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).some((t) => MONEY_WORDS.has(t));
+const MONEY_ACT = /[*\/%]\s*[\w(.]|\s[+-]\s*[\w(]|[+\-*\/]=|\bMath\.(round|floor|ceil|trunc)\b|\.(toFixed|round|quantize)\(|\b(round|floor|ceil|Decimal|BigDecimal)\(|\d/;
+const isMoneyLine = (l: string): boolean => !isComment(l) && hasMoneyWord(l) && MONEY_ACT.test(l.replace(/\/\/.*$/, "").replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""'));
+
+/** A plain document is not read by these rules, except a dependency list that happens to end in .txt. */
+const isPlainDoc = (path: string): boolean => DOC_FILE.test(path) && !MANIFEST_LINE.some(([re]) => re.test(path));
+/** Pure: what the lines of this change say, by kind. Test files and plain documents are not read for these rules. */
+function readLines(files: DiffFile[]): Hit[] {
+  const hits: Hit[] = [], code = files.filter((f) => !isTestFile(f.path) && !isPlainDoc(f.path)), count = (fs: DiffFile[]): Map<string, number> => { const m = new Map<string, number>(); for (const f of fs) for (const l of linesOf(f.addedText)) if (!isComment(l)) m.set(squash(l), (m.get(squash(l)) ?? 0) + 1); return m; };
+  for (const f of files) {
+    if (isTestFile(f.path) || isPlainDoc(f.path) || f.text !== "read") continue;
+    const add = linesOf(f.addedText), rem = linesOf(f.removedText), at = (a: number[] | undefined, i: number): number | null => a?.[i] ?? null;
+    const dep = f.deps ? (f.addedAt?.[0] ?? null) : depLinesChanged(f);
+    if (dep !== false) hits.push({ kind: "dependency", text: `dependency added or changed: ${f.path}`, place: { path: f.path, line: dep, why: "A package this project depends on is added or changed here." } });
+    // a check is back only where it still guards the same code: in this file, or, when this file went away, in the code that came for it; each new line stands for one removed line
+    const back = count(f.status === "deleted" ? code : [f]), taken = (l: string): boolean => { const n = back.get(squash(l)) ?? 0; back.set(squash(l), n - 1); return n > 0; };
+    const gone = rem.findIndex((l) => isCheckLine(l) && !taken(l));
+    if (gone >= 0) hits.push({ kind: "check", text: `a sign-in, owner, role, permission or validation check is removed or weakened: ${f.path}`, place: { path: f.path, line: at(f.removedAt, gone), why: "A check on who may do this, or on what is accepted, is removed here and does not come back." } });
+    const shape = DATA_PATH.test(f.path) ? 0 : -1, ddl = [...add.map((l, i) => [l, f.addedAt, i] as const), ...rem.map((l, i) => [l, f.removedAt, i] as const)];
+    const dataAt = ddl.find(([l]) => !isComment(l) && DATA_DDL.test(l)) ?? rem.map((l, i) => [l, f.removedAt, i] as const).find(([l]) => !isComment(l) && DATA_RULE.test(l));
+    if (dataAt || shape === 0) hits.push({ kind: "data", text: `the shape of stored data changes: ${f.path}`, place: { path: f.path, line: dataAt ? at(dataAt[1], dataAt[2]) : (f.addedAt?.[0] ?? f.removedAt?.[0] ?? null), why: "The tables, columns or rules that keep stored data in shape change here." } });
+    const was = new Set(rem.map(squash)), money = add.findIndex((l) => isMoneyLine(l) && !was.has(squash(l)));
+    if (money >= 0) hits.push({ kind: "money", text: `money arithmetic changed: ${f.path}`, place: { path: f.path, line: at(f.addedAt, money), why: "A line that works out an amount of money changes here." } });
+  }
+  return hits;
+}
+
+
+/** `gate`: the tier a run's own checks are chosen by. What the reader found in the lines is then said (reasons, reading, look) and never moves that tier, so no
+ *  reading rule decides a check, a label or a receipt; everywhere else (the review queue) it raises the tier a person sees. */
+export function classifyRisk(files: DiffFile[], env: NodeJS.ProcessEnv = process.env, o: { gate?: boolean } = {}): RiskAssessment {
   const lines = files.reduce((n, f) => n + f.added + f.deleted, 0);
   const sensitive = files.flatMap((f) => { const hit = SENSITIVE.find(([, re]) => re.test(f.path)); return hit && !isTestFile(f.path) ? [`${f.path} (${hit[0]})`] : []; });
   const testFiles = files.filter((f) => isTestFile(f.path));
   const testsDeleted = testFiles.filter((f) => f.status === "deleted").map((f) => f.path);
   const testsModified = [...testFiles.filter((f) => f.status !== "added" && f.status !== "deleted").map((f) => f.path), ...files.filter((f) => TEST_CFG.test(f.path)).map((f) => f.path)];
   const api = files.filter((f) => API.test(f.path) && !isTestFile(f.path)).map((f) => f.path);
-  const high: string[] = [], med: string[] = [];
+  const high: string[] = [], med: string[] = [], seenHigh: string[] = o.gate ? [] : high, seenMed: string[] = o.gate ? [] : med;
   const critical = files.filter((f) => f.critical).map((f) => `${f.path} (${f.critical})`);
+  const hits = readLines(files), unread = files.filter((f) => f.text === "unread"), eff = files.map((f) => (f.deps || isTestFile(f.path) || isPlainDoc(f.path) || f.text !== "read" ? f : depLinesChanged(f) === false ? f : { ...f, deps: true }));
+  for (const k of ["dependency", "check", "data", "money"] as const) { const t = hits.filter((h) => h.kind === k).map((h) => h.text); if (t.length) seenHigh.push(`${t.slice(0, 3).join("; ")}${t.length > 3 ? ` (+${t.length - 3})` : ""}`); }
+  const unlocked = manifestsWithoutLock(eff); if (unlocked.length) seenHigh.push(`manifest changed without its lockfile: ${unlocked.slice(0, 3).join(", ")}`);
+  if (unread.length) seenMed.push(`${unread.length} file${unread.length === 1 ? "" : "s"} with a change that could not be read line by line: ${unread.slice(0, 3).map((f) => f.path).join(", ")}`);
   if (critical.length) high.push(`critical class: ${critical.slice(0, 3).join(", ")}${critical.length > 3 ? ` (+${critical.length - 3})` : ""}`);
   if (sensitive.length) high.push(`sensitive paths: ${sensitive.slice(0, 5).join(", ")}${sensitive.length > 5 ? ` (+${sensitive.length - 5})` : ""}`);
   if (testsDeleted.length) high.push(`test files deleted: ${testsDeleted.join(", ")}`);
@@ -1441,7 +1595,9 @@ export function classifyRisk(files: DiffFile[], env: NodeJS.ProcessEnv = process
   if (files.length >= FILES_MEDIUM) med.push(`${files.length} files >= ${FILES_MEDIUM}`);
   if (lines >= LINES_MEDIUM) med.push(`${lines} changed lines >= ${LINES_MEDIUM}`);
   const computed: RiskTier = high.length ? "high" : med.length ? "medium" : "low";
-  const reasons = high.length ? [...high, ...med] : med.length ? med : [`${files.length} file${files.length === 1 ? "" : "s"}, no sensitive paths`];
+  const allRead = files.length > 0 && files.every((f) => f.text === "read"), n = `${files.length} file${files.length === 1 ? "" : "s"}`;
+  const seen = o.gate ? [...seenHigh, ...seenMed] : [], person = seen.map((s) => `for a person to look at: ${s}`);
+  const reasons = high.length ? [...high, ...med, ...person] : med.length ? [...med, ...person] : person.length ? person : [allRead ? `${n} read line by line; looked for added packages, removed sign-in, owner or permission checks, changes to stored data and money arithmetic, and found none` : `${n} checked by path only; the lines were not read, so nothing is known about them`];
 
   // A prompt or flag may RAISE the tier freely. Lowering needs an explicit recorded reason; high is never lowered silently.
   let tier = computed, override: RiskOverride | undefined, ignored: string | undefined;
@@ -1453,13 +1609,19 @@ export function classifyRisk(files: DiffFile[], env: NodeJS.ProcessEnv = process
     else ignored = `LOKI_RISK_TIER=${asked} ignored: lowering from ${computed} needs LOKI_RISK_OVERRIDE_REASON`;
   }
   const plan = PLAN[tier], checks_deferred = deferredOf(tier, plan.selected, []);
-  const advisories = manifestsWithoutLock(files).map((p) => `manifest changed without lockfile: ${p}`);
-  const summary = summaryOf({ tier, computed, reasons, ...(override ? { override } : {}), checks_deferred }) + (advisories.length ? `; advisory: ${advisories.join(", ")}` : "");
+  const summary = summaryOf({ tier, computed, reasons, ...(override ? { override } : {}), checks_deferred });
+  const reading: RiskAssessment["reading"] = computed === "low" && tier === "low" && allRead && seen.length === 0 ? "routine" : "look";
+  const look: Place[] = [];
+  const pathPlace = (f: DiffFile, why: string): Place => ({ path: f.path, line: f.addedAt?.[0] ?? f.removedAt?.[0] ?? null, why });
+  for (const p of [...files.filter((f) => f.critical).map((f) => pathPlace(f, `This file is critical (${f.critical}).`)), ...hits.map((h) => h.place), ...unread.map((f) => ({ path: f.path, line: null, why: "What changed in this file could not be read line by line (its content, its name or its mode), so no one has looked at it." })), ...files.filter((f) => SENSITIVE.some(([, re]) => re.test(f.path)) && !isTestFile(f.path)).map((f) => pathPlace(f, "The path of this file marks it as sensitive."))]) {
+    const same = look.find((q) => q.path === p.path && q.line === p.line); // one place is listed once, with everything there is to say about it
+    if (same) { if (!same.why.includes(p.why)) same.why = `${same.why} ${p.why}`; } else if (look.length < 3) look.push({ ...p });
+  }
   return {
     version: 1, tier, computed, reasons,
     stats: { files: files.length, lines, sensitive, ...(critical.length ? { critical } : {}), tests_modified: testsModified, tests_deleted: testsDeleted, api },
     checks_selected: plan.selected, checks_deferred,
-    ...(override ? { override } : {}), ...(ignored ? { override_ignored: ignored } : {}), ...(advisories.length ? { advisories } : {}), summary,
+    ...(override ? { override } : {}), ...(ignored ? { override_ignored: ignored } : {}), summary, reading, look,
   };
 }
 
@@ -1492,7 +1654,7 @@ export function wallPathProblem(repoDir: string, relPath: string): string | null
   try { return lstatSync(join(repoDir, rel)).isSymbolicLink() ? `Wall path is a symlink: ${relPath}` : null; } catch { return null; }
 }
 export interface SealedWallFile { rel: string; bytes: Buffer; runner?: RunnerName }
-/** Reads a unit's sealed Wall as the receipt recorded it: each runDir/wall/<name> copy must hash to receipt.wall.files[].sha256, else a problem (the caller treats it as a failing Wall). Same sources as publishableWall and verify's wallTamperProblem. */
+/** Reads a unit's sealed Wall as the receipt recorded it: each sealed copy (sealedWallCopy) must hash to receipt.wall.files[].sha256, else a problem (the caller treats it as a failing Wall). Same sources as publishableWall and verify's wallTamperProblem. */
 export function loadSealedWall(runDir: string, unitRepoDir: string): { files: SealedWallFile[]; problems: string[]; receiptMissing?: true } {
   const files: SealedWallFile[] = [], problems: string[] = [];
   let listed: unknown;
@@ -1501,7 +1663,7 @@ export function loadSealedWall(runDir: string, unitRepoDir: string): { files: Se
     const rel = typeof w?.path === "string" ? relative(unitRepoDir, w.path) : "";
     if (!rel || rel.startsWith("..") || isAbsolute(rel)) { problems.push(`sealed Wall path outside the repo: ${String(w?.path)}`); continue; }
     try {
-      const bytes = readFileSync(join(runDir, "wall", basename(rel)));
+      const bytes = readFileSync(sealedWallCopy(runDir, rel));
       if (createHash("sha256").update(bytes).digest("hex") !== w.sha256) throw new Error("hash");
       files.push({ rel, bytes, ...(typeof w.runner === "string" ? { runner: w.runner as RunnerName } : {}) });
     } catch { problems.push(`sealed Wall copy ${basename(rel)} missing or not the sealed bytes`); }
@@ -1713,28 +1875,51 @@ export function ignoreRuleChanges(repoDir: string, snap: unknown, baseSha?: stri
   } catch { return ["ignore rules could not be compared with the intake snapshot: git failed"]; }
 }
 
-/** Pure: DiffFiles from a unified patch (`gh pr diff`, `git diff`), for grading a diff that is not in a local checkout. Same critical rules as diffFiles; no dependency tagging (needs the old and new text). */
-export function diffFilesFromPatch(patch: string, rules: { glob: string; source: string }[]): DiffFile[] {
-  const out: DiffFile[] = [];
+/** Pure: what a unified patch says about each file: counts, status, the added and removed lines with their line numbers, and whether it is binary (its lines cannot be read). */
+interface PatchFile { path: string; status: NonNullable<DiffFile["status"]>; added: number; deleted: number; addedText: string; removedText: string; addedAt: number[]; removedAt: number[]; binary: boolean }
+/** A name git put in quotes, as it is on disk: \303\251 is one byte each, and \" \\ \t \n stand for the character. */
+const unquoted = (q: string): string => Buffer.concat([...q.matchAll(/\\([0-7]{3})|\\(.)|([^\\]+)/gs)].map((m) => (m[1] ? Buffer.from([parseInt(m[1], 8)]) : Buffer.from(m[2] ? ({ t: "\t", n: "\n", r: "\r", a: "\x07", b: "\b", f: "\f", v: "\v" } as Record<string, string>)[m[2]] ?? m[2] : m[3]!)))).toString("utf8");
+/** The two names of a "diff --git" line, either of which git may have quoted; null when they cannot be told apart. */
+function namesOf(l: string): [string, string] | null {
+  const plain = /^a\/(.+?) b\/(.+)$/.exec(l), m = /^(?:"a\/((?:[^"\\]|\\.)+)"|a\/(.+?)) (?:"b\/((?:[^"\\]|\\.)+)"|b\/(.+))$/.exec(l);
+  return !l.includes('"') && plain ? [plain[1]!, plain[2]!] : m ? [m[1] !== undefined ? unquoted(m[1]) : m[2]!, m[3] !== undefined ? unquoted(m[3]) : m[4]!] : null;
+}
+function parsePatch(patch: string): PatchFile[] {
+  const out: PatchFile[] = [];
   for (const chunk of patch.split(/^diff --git /m).slice(1)) {
-    const lines = chunk.split("\n"), head = /^a\/(.+?) b\/(.+)$/.exec(lines[0] ?? "");
-    if (!head) continue;
-    let status: DiffFile["status"] = "modified", added = 0, deleted = 0, text = "", inHunk = false;
+    const lines = chunk.split("\n"), head = namesOf(lines[0] ?? "");
+    if (!head) { out.push({ path: (/ "?b\/(.+?)"?$/.exec(lines[0] ?? "")?.[1] ?? lines[0] ?? "").slice(0, 300), status: "modified", added: 0, deleted: 0, addedText: "", removedText: "", addedAt: [], removedAt: [], binary: true }); continue; } // names that cannot be told apart: the change is there, and it was not read
+    let status: NonNullable<DiffFile["status"]> = "modified", inHunk = false, binary = false, oldP = head[0], newP = head[1], oldN = 0, newN = 0;
+    const f: PatchFile = { path: "", status, added: 0, deleted: 0, addedText: "", removedText: "", addedAt: [], removedAt: [], binary: false };
     for (const l of lines.slice(1)) {
       if (!inHunk) {
         if (l.startsWith("new file mode")) status = "added";
         else if (l.startsWith("deleted file mode")) status = "deleted";
-        else if (l.startsWith("@@")) inHunk = true;
+        else if (l.startsWith("--- a/")) oldP = l.slice(6).replace(/\t.*$/, "");
+        else if (l.startsWith("+++ b/")) newP = l.slice(6).replace(/\t.*$/, "");
+        else if (/^Binary files .* differ$|^GIT binary patch/.test(l)) binary = true;
+        else if (l.startsWith("@@")) { inHunk = true; const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l); oldN = m ? Number(m[1]) : 0; newN = m ? Number(m[2]) : 0; }
         continue;
       }
-      if (l.startsWith("@@")) continue;
-      if (l.startsWith("+")) { added++; text += `${l.slice(1)}\n`; } else if (l.startsWith("-")) deleted++; // inside a hunk every +/- line is content; the +++/--- headers sit before the first @@
+      if (l.startsWith("@@")) { const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(l); oldN = m ? Number(m[1]) : 0; newN = m ? Number(m[2]) : 0; continue; }
+      if (l.startsWith("+")) { f.added++; f.addedText += `${l.slice(1)}\n`; f.addedAt.push(newN++); } else if (l.startsWith("-")) { f.deleted++; f.removedText += `${l.slice(1)}\n`; f.removedAt.push(Math.max(newN, 1)); oldN++; } else if (l.startsWith(" ")) { newN++; oldN++; } // inside a hunk every +/- line is content; the +++/--- headers sit before the first @@
     }
-    const path = status === "deleted" ? head[1]! : head[2]!, f: DiffFile = { path, added, deleted, status }, rule = criticalRuleFor(path, text, rules);
-    if (rule) f.critical = rule;
-    out.push(f);
+    out.push({ ...f, path: status === "deleted" ? oldP : newP, status, binary });
   }
   return out;
+}
+
+/** The read state of one file: "read" when its lines are in addedText and removedText, "unread" when the file changed and they could not be read, or when it changed with no line
+ *  to read (a new name or a new mode). */
+const readState = (p: { binary: boolean; status?: DiffFile["status"]; added: number; deleted: number }): "read" | "unread" => (p.binary || (p.status === "modified" && p.added + p.deleted === 0) ? "unread" : "read");
+
+/** Pure: DiffFiles from a unified patch (`gh pr diff`, `git diff`), for grading a diff that is not in a local checkout. Same critical rules as diffFiles; no dependency tagging (needs the old and new text), classifyRisk reads the dependency lines itself. */
+export function diffFilesFromPatch(patch: string, rules: { glob: string; source: string }[]): DiffFile[] {
+  return parsePatch(patch).map((p) => {
+    const f: DiffFile = { path: p.path, added: p.added, deleted: p.deleted, status: p.status, addedText: p.addedText, removedText: p.removedText, addedAt: p.addedAt, removedAt: p.removedAt, text: readState(p) }, rule = criticalRuleFor(p.path, p.addedText, rules);
+    if (rule) f.critical = rule;
+    return f;
+  });
 }
 
 /** changedFiles enriched with numstat counts and name-status; untracked files get a line count as additions. Throws on git failure. */
@@ -1758,16 +1943,17 @@ export function diffFiles(repoDir: string, baseSha: string, skip?: (f: string) =
     let n = 0; try { n = readFileSync(join(repoDir, path), "utf8").split("\n").length; } catch { /* unreadable or binary */ }
     return { path, added: n, deleted: 0, status: "added" as const };
   });
-  const rules = criticalRules(repoDir, baseSha), added = new Map<string, string>();
-  try { // FC-CRITICAL-CLASS-GRADED-LOW: the added lines per file feed the diff-semantic rules; a read failure leaves only the path rules
-    let cur = "";
-    for (const l of safeGit(repoDir, ["-c", "core.quotePath=false", "diff", "--no-renames", "-U0", baseSha]).split("\n")) {
-      if (l.startsWith("+++ b/")) cur = l.slice(6); else if (l.startsWith("+++ ")) cur = ""; else if (cur && l.startsWith("+")) added.set(cur, `${added.get(cur) ?? ""}${l.slice(1)}\n`);
-    }
+  const rules = criticalRules(repoDir, baseSha), parsed = new Map<string, PatchFile>();
+  try { // FC-CRITICAL-CLASS-GRADED-LOW: the added and removed lines per file feed the diff-semantic rules and the risk reader; a read failure leaves them unread
+    for (const p of parsePatch(safeGit(repoDir, ["-c", "core.quotePath=false", "diff", "--no-renames", "-U0", baseSha]))) parsed.set(p.path, p);
   } catch { /* best effort */ }
   for (const f of out) {
-    let text = added.get(f.path) ?? "";
-    if (!text && f.status === "added") { try { text = readFileSync(join(repoDir, f.path), "utf8"); } catch { /* unreadable or binary */ } }
+    const p = parsed.get(f.path);
+    let text = p?.addedText ?? "";
+    if (p) { f.addedText = p.addedText; f.removedText = p.removedText; f.addedAt = p.addedAt; f.removedAt = p.removedAt; f.text = readState(p); }
+    else if (f.status === "added" || f.status === undefined) { // an untracked new file is not in the diff: its whole text is the change
+      try { const body = readFileSync(join(repoDir, f.path), "utf8"); if (body.includes("\0")) throw new Error("binary"); text = body; f.addedText = body.endsWith("\n") || body === "" ? body : `${body}\n`; f.removedText = ""; f.addedAt = f.addedText === "" ? [] : f.addedText.replace(/\n$/, "").split("\n").map((_, i) => i + 1); f.removedAt = []; f.text = "read"; } catch { f.text = "unread"; }
+    } else f.text = "unread"; // a tracked change the diff did not give: not read
     const rule = criticalRuleFor(f.path, text, rules); if (rule) f.critical = rule;
   }
   for (const f of out) { // TEN-GATES-18: tag manifests whose dependency set changed (advisory input; a read failure leaves it untagged)
@@ -2124,7 +2310,7 @@ export function pytestFailedCaseTexts(src: string, output: string): string[] | n
   }
   return out;
 }
-/** True only when a red test file failed on assertions: every reported failure is an assertion (vitest also counts a file whose failing cases are assertions beside absent-value errors, see PROOF-PER-CASE), and none is an import, collection, attribute, type or reference error (a test that calls code the base lacks fails that way for ANY change, so it proves nothing about the fix). Only pytest and vitest output is read; every other runner is false (fail-closed: the run reads PARTIAL).
+/** True only when a red test file failed on assertions: every reported failure is an assertion (vitest also counts a file whose failing cases are assertions beside absent-value errors, see PROOF-PER-CASE), and none is an import, collection, attribute, type or reference error (a test that calls code the base lacks fails that way for ANY change, so it proves nothing about the fix). Only pytest and vitest output is read; every other runner is false (fail-closed: the run reads NOT PROVEN).
  *  `reported` (pytest; reportedErrors of the issue) and `src` (the test file): a failure that is not an assertion still counts when its exception type and message are exactly an error the issue shows as observed, the failed test asserts a result (assertsResult) (more-itertools#1277: the issue quotes "RuntimeError: input already opened" and the base raises exactly that), every other failure is an assertion or a reported error, and none is a missing-API error. An exception the issue does not report stays not-proof. */
 export function assertionFailure(runner: string, output: string, reported: ReportedErrors = { observed: [], wanted: [] }, src = ""): boolean {
   const out = stripAnsi(output);
@@ -2148,6 +2334,24 @@ export function assertionFailure(runner: string, output: string, reported: Repor
   if (runner === "unittest" && assertUnittestOn()) return unittestAssertionFailure(out);
   return false;
 }
+/** Why a test failed on the base commit (#890). assertion: it compared a value and the value was wrong. missing name: something it calls, imports or reads is not
+ *  there. timeout: it did not end. crash: anything else (an error the code threw, a process that died, a build that failed). */
+export type FailureClass = "assertion" | "missing name" | "crash" | "timeout";
+const MISSING_NAME_RE = /\bis not a (?:function|constructor)\b|\bis not defined\b|does not provide an export named|[Ee]xport named '[^']+' not found|is not exported (?:by|from)|Cannot find (?:module|package)|Failed to resolve import|Failed to load url|cannot import name|No module named|has no attribute '|\bundefined: \w|cannot find (?:function|value|type|symbol|method)|\bundefined \(type .* has no field or method/i;
+/** The class of one failure's text: a report's message, or a whole run whose runner is not read by assertionFailure. */
+export function failureClassOf(text: string): FailureClass {
+  const t = stripAnsi(text);
+  if (MISSING_NAME_RE.test(t)) return "missing name";
+  if (/\btest timed out\b|exceeded timeout of|\bTimeoutError\b|^E?\s*Failed: Timeout/im.test(t)) return "timeout";
+  return /\bAssertionError\b|\bERR_ASSERTION\b|^E?\s*assert\b|\bexpect(?:ed)?\b|_test\.go:\d+: |DID NOT RAISE|assertion .* failed/im.test(t) ? "assertion" : "crash";
+}
+/** The class of one test file's run on the base commit. `status` null: the run was stopped by its time limit or never started. */
+export function baseFailureClass(runner: string, output: string, status: number | null, reported?: ReportedErrors, src = ""): FailureClass {
+  if (status === null) return "timeout";
+  if (assertionFailure(runner, output, reported, src)) return "assertion";
+  const read = failureClassOf(output);
+  return read === "assertion" && runner !== "bun" ? "crash" : read; // a runner assertionFailure reads was not red by assertion; bun it does not read
+}
 /** SPAWN-NOT-RUN (LOKI_E10_SPAWN_NOT_RUN, default on, =0 opts out): the tool a failed check could not start, or null. A wrapper that could not spawn its tool
  *  (`uv run -- ruff`: "error: Failed to spawn: `ruff`"), a shell that could not find it (exit 127, "ruff: command not found"), or node's "spawn ruff ENOENT",
  *  and only when that is essentially all the output (at most 6 non-empty lines), so a test that itself spawns a missing program still reads as its own failure. */
@@ -2155,6 +2359,7 @@ const UV_PROGRESS = /^\s*(?:Using CPython|Creating virtual environment|Building 
 export const spawnNotRunOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_SPAWN_NOT_RUN"] ?? "").trim());
 export function spawnFailedTool(out: string, exitCode: number | null): string | null {
   if (!spawnNotRunOn() || exitCode === 0) return null;
+  if (sandboxRefused(out, exitCode)) return SANDBOX_HOLD; // the command never began: never a code failure
   const t = stripAnsi(out), lines = t.split("\n").filter((l) => l.trim() !== "" && !UV_PROGRESS.test(l)); // uv's own setup lines are not the tool's output
   if (lines.length > 6) return null;
   const uv = /^\s*error: Failed to spawn: `([^`]+)`/m.exec(t); if (uv) return uv[1]!;
@@ -2321,9 +2526,9 @@ export function caseText(path: string, src: string, lines: readonly number[]): {
 export type RelevanceMode = "off" | "file" | "case";
 /** Whether a base-red, head-green test file still counts as the fail-then-pass proof (pure; seal.ts failThenPass, the unit cells). `rel` is today's whole-file test (symbolGap or reach) and runs first, so this can only remove a
  *  file. `frames` (baseAssertFrames, via the base runner) places each base assertion failure in a case; `invented` is the changed symbols the base lacks and the task does not name. A file is removed only when every such case is
- *  irrelevant: its case text fails `rel` and its failing statement names an invented symbol. Anything unreadable keeps the file (mode "file").
+ *  irrelevant: its case text fails `rel` and its failing statement names an invented symbol (with `viaStandIns`, the statement alone decides). Anything unreadable keeps the file (mode "file").
  *  #736: the file is prepared once, and the case text and `rel` run once per distinct set of own cases (blocks in one case share both); per block only its failing statement is read. Same answers. */
-export function proofRelevance(path: string, src: string, frames: number[][] | null | undefined, rel: (t: string) => boolean, invented: readonly string[], env: NodeJS.ProcessEnv = process.env): { counts: boolean; whole: boolean; mode: RelevanceMode; blocks: number; irrelevant: number } {
+export function proofRelevance(path: string, src: string, frames: number[][] | null | undefined, rel: (t: string) => boolean, invented: readonly string[], env: NodeJS.ProcessEnv = process.env, viaStandIns = false): { counts: boolean; whole: boolean; mode: RelevanceMode; blocks: number; irrelevant: number } {
   const whole = rel(src);
   if (!whole) return { counts: false, whole, mode: "file", blocks: 0, irrelevant: 0 };
   if (!relevancePerCaseOn(env)) return { counts: true, whole, mode: "off", blocks: 0, irrelevant: 0 };
@@ -2331,7 +2536,7 @@ export function proofRelevance(path: string, src: string, frames: number[][] | n
   const p = casePrep(path, src), owns = p ? frames.map((l) => ownCases(p, l)) : [];
   if (!p || owns.some((o) => o.length === 0)) return { counts: true, whole, mode: "file", blocks: 0, irrelevant: 0 };
   const relOf = new Map<string, boolean>();
-  const irrelevant = frames.filter((l, k) => { const key = owns[k]!.join(","); let r = relOf.get(key); if (r === undefined) { r = rel(fullText(p, owns[k]!)); relOf.set(key, r); } if (r) return false; const ids = identifierSet(stmtText(p, l)); return invented.some((s) => ids.has(s)); }).length;
+  const irrelevant = frames.filter((l, k) => { const key = owns[k]!.join(","); let r = relOf.get(key); if (r === undefined) { r = rel(fullText(p, owns[k]!)); relOf.set(key, r); } if (r && !viaStandIns) return false; const ids = identifierSet(stmtText(p, l)); return invented.some((s) => ids.has(s)); }).length; // viaStandIns (#890): the base run of this file was repeated with stand-ins for the added names and its frames come from that run, so a statement naming an invented symbol fails whatever the change did to the kept symbol beside it
   return { counts: irrelevant < frames.length, whole, mode: "case", blocks: frames.length, irrelevant };
 }
 export const relevantProof = (...a: Parameters<typeof proofRelevance>): boolean => proofRelevance(...a).counts;
@@ -2365,8 +2570,9 @@ c.stdout.on("data", (d) => { last = Date.now(); out += d; over(); }); c.stderr.o
 c.on("error", () => done(null, 1)); c.on("close", done); c.on("exit", (a, b) => setTimeout(() => done(a, b), 500)); `;
 /** Sync twin of spawnCollect with the same group-kill and timeout contract (status null on spawn error, signal or timeout). */
 export function spawnGroupSync(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number }): { status: number | null; output: string } {
+  const at = checkCommand(cmd, args, { ...o, env: o.env ?? plainTestEnv() });
   const fin = Number.isFinite(o.timeoutMs); // NO-DEFAULT-BUDGET: no limit (Infinity) runs under the silence guard alone (JSON would turn Infinity into null, a 0 ms timer)
-  const r = spawnSync(process.execPath, [...SAFE_BUN_FLAGS, "-e", GROUP_LAUNCHER], { input: JSON.stringify([cmd, args, o.cwd ?? "", fin ? o.timeoutMs : 0, watchdogArgv(), o.env ?? plainTestEnv(), fin ? 0 : cmdSilenceS() * 1000]), env: { PATH: process.env["PATH"] ?? "" }, encoding: "utf8", ...(fin ? { timeout: o.timeoutMs + 5000 } : {}), killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 });
+  const r = spawnSync(process.execPath, [...SAFE_BUN_FLAGS, "-e", GROUP_LAUNCHER], { input: JSON.stringify([at.cmd, at.args, o.cwd ?? "", fin ? o.timeoutMs : 0, watchdogArgv(), at.env, fin ? 0 : cmdSilenceS() * 1000]), env: { PATH: process.env["PATH"] ?? "" }, encoding: "utf8", ...(fin ? { timeout: o.timeoutMs + 5000 } : {}), killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 });
   try { return JSON.parse(r.stdout) as { status: number | null; output: string }; } catch { return { status: null, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` }; }
 }
 /** TEN-SPEED-19: async twin of the sync spawn used by RealBaseTestRunner: status is null on spawn error, signal or timeout; output is stdout and stderr merged by arrival. The child leads its own process group: SIGTERM at the timeout, then SIGKILL to the group 1s later, and the result resolves on exit plus a short drain grace, never waiting on a grandchild that holds the pipes. */
@@ -2375,7 +2581,8 @@ export function spawnCollect(cmd: string, args: string[], o: { cwd?: string; env
     let out = "", err = "", error = false, done = false; const MAX = o.maxBytes ?? 1024 * 1024; // spawnSync parity: stdin EOF, default maxBuffer, "stdout\nstderr" join
     const timers: NodeJS.Timeout[] = []; let main: { clear: () => void } | undefined, quiet: ReturnType<typeof setInterval> | undefined, lastByte = Date.now();
     const fin = (status: number | null) => { if (!done) { done = true; timers.forEach(clearTimeout); main?.clear(); if (quiet) clearInterval(quiet); o.signal?.removeEventListener("abort", abort); killGroup(c.pid, "SIGKILL"); wd?.kill("SIGKILL"); resolve({ status: error ? null : status, output: `${out}\n${err}` }); } };
-    const c = spawn(cmd, args, { cwd: o.cwd, env: o.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const at = checkCommand(cmd, args, { ...(o.cwd !== undefined ? { cwd: o.cwd } : {}), ...(o.env ? { env: o.env } : {}), timeoutMs: o.timeoutMs });
+    const c = spawn(at.cmd, at.args, { cwd: o.cwd, env: at.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const wd = startWatchdog(c.pid);
     const term = () => { try { process.kill(-c.pid!, "SIGTERM"); } catch { c.kill("SIGTERM"); } };
     const expire = (): void => { error = true; term(); timers.push(setTimeout(() => { killGroup(c.pid, "SIGKILL"); fin(null); }, 1000)); };
@@ -2668,7 +2875,7 @@ export function briefGroups<C extends { name: string; cmd: string; first_error?:
   return { groups, names };
 }
 /** WALL-FAILOUT: the run-dir file holding the last Wall run's failing output (verify.ts writeWallFailureTail; a failed Wall-only delivery puts it back). */
-export const WALL_FAILURE_TAIL_FILE = "wall-failure-tail.txt";
+export const WALL_FAILURE_TAIL_FILE = "wall-failure-tail.txt"; // among the run's withheld files (util/withheld.ts)
 /** FC-PR-BODY-PUBLIC-HYGIENE: the one wording for a check that also fails on the base tree (verify's pre_red_checks). */
 export const ALREADY_FAILING_ON_BASE = "already failing on base, not caused by this change";
 /** "fail" stays "fail" unless the check is base-red, then it carries the one shared label; every other result is unchanged. */

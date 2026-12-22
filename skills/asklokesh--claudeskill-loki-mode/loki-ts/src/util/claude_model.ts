@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { REPO_ROOT } from "./paths.ts";
-import { presetExecutor, routerPreset } from "../runner/router/flag.ts";
+import { presetExecutor, routerEnabled } from "../runner/router/flag.ts";
+import { agentModelVar } from "../runner/types.ts";
 
 /** Recorded when a claude run has no configured model: the provider CLI runs its own default, exactly like raw `claude -p` (L1). */
 export const PROVIDER_DEFAULT_MODEL = "claude (provider default)";
@@ -16,6 +17,38 @@ export function resolveClaudeModel(want: string): string {
   } catch {
     return want;
   }
+}
+
+/** The model a call that decides a label runs on for a family alias (haiku, sonnet, opus, fable): the catalog's label_models pin, which does not move when a
+ *  newer model takes the alias. An id already, or a family with no pin, goes through resolveClaudeModel. */
+export function resolveLabelModel(want: string): string {
+  try {
+    const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
+    const pin = JSON.parse(readFileSync(path, "utf8")).providers?.claude?.label_models?.[want] as unknown;
+    return typeof pin === "string" ? pin : resolveClaudeModel(want);
+  } catch {
+    return want;
+  }
+}
+/** True for an address of Anthropic's own API. */
+export function anthropicHost(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "anthropic.com" || host.endsWith(".anthropic.com");
+  } catch {
+    return false;
+  }
+}
+/** True when Claude's family names are answered by something else than Anthropic's own API: a route, a gateway or a cloud, which name their models themselves. */
+export const claudeModelsNamedElsewhere = (family: string, env: NodeJS.ProcessEnv = process.env): boolean =>
+  (!!env["ANTHROPIC_BASE_URL"]?.trim() && !anthropicHost(env["ANTHROPIC_BASE_URL"]))
+  || ["LOKI_MODEL_ROUTE", `ANTHROPIC_DEFAULT_${family.toUpperCase()}_MODEL`].some((k) => (env[k] ?? "").trim() !== "")
+  || ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].some((k) => /^(1|true|yes|on)$/i.test((env[k] ?? "").trim()));
+/** The same for a session or reviewer the Claude CLI starts, which is given a bare alias today: the pinned id on Anthropic's own API, and the alias unchanged
+ *  behind a route, a gateway or a cloud. */
+export function labelSessionModel(model: string | undefined, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (!model || !isUnresolvedClaudeAlias(model)) return model;
+  return claudeModelsNamedElsewhere(model, env) ? model : resolveLabelModel(model);
 }
 
 /** True when a model string is still a bare family alias, which the API would reject with a 404. */
@@ -89,6 +122,48 @@ export function claudeEffortLevels(model: string): string[] | null {
  * Context window (tokens) the catalog records for a Claude model (providers.claude.models[].context_window), looked up by id or alias.
  * Null when the model is unknown, the catalog is unreadable, or the entry records no window, so a caller never acts on a guess.
  */
+/** The agent version each adapter last passed the conformance suite on (agent_pins), by adapter name; the sandbox image installs the same versions. */
+export function agentPins(): Record<string, string> {
+  try {
+    const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
+    const providers = JSON.parse(readFileSync(path, "utf8")).providers as Record<string, { agent_pins?: Record<string, string> }>;
+    return Object.assign({}, ...Object.values(providers).map((p) => p.agent_pins ?? {}));
+  } catch {
+    return {};
+  }
+}
+/** The sha256 of an agent's program at its pinned version, by "<platform>-<arch>" (agent_checksums); {} when the catalog has none. */
+export function agentChecksums(provider: string): Record<string, string> {
+  try {
+    const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
+    const all = (JSON.parse(readFileSync(path, "utf8")).providers as Record<string, { agent_checksums?: Record<string, unknown> }>)[provider]?.agent_checksums?.[provider];
+    return all && typeof all === "object" ? all as Record<string, string> : {};
+  } catch {
+    return {};
+  }
+}
+/** The model ids one provider's catalog entry lists, in catalog order; [] when it cannot be read. */
+export function catalogModelIds(provider: string): string[] {
+  try {
+    const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
+    const models = JSON.parse(readFileSync(path, "utf8")).providers?.[provider]?.models as Array<{ id: string }> | undefined;
+    return [...new Set((models ?? []).map((m) => m.id))];
+  } catch {
+    return [];
+  }
+}
+/** What the catalog says of a model of any provider: its context window and the longest reply it gives, by the first of `ids` it lists. {} when it lists none. */
+export function catalogLimits(ids: readonly string[]): { window?: number; max_output?: number } {
+  try {
+    const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
+    const providers = JSON.parse(readFileSync(path, "utf8")).providers as Record<string, { models?: { id: string; context_window?: number; max_output?: number }[] }>;
+    const all = Object.values(providers).flatMap((p) => p.models ?? []);
+    const m = ids.flatMap((id) => all.filter((x) => x.id === id && x.context_window)).at(0);
+    return { ...(m?.context_window ? { window: m.context_window } : {}), ...(m?.max_output ? { max_output: m.max_output } : {}) };
+  } catch {
+    return {};
+  }
+}
 export function claudeContextWindow(model: string): number | null {
   try {
     const path = process.env["LOKI_MODEL_CATALOG"] || resolve(REPO_ROOT, "providers/model_catalog.json");
@@ -259,20 +334,19 @@ export function chooseSessionModel(e: NodeJS.ProcessEnv = process.env): SessionM
 /** Q1 HAIKU-SCOPE: true when this run will implement on Haiku, as far as the environment decides it before any session. Covered, in the order the
  *  engine resolves the implement model (engine10/session.ts resolveModel, runner/router): opencode with a Haiku LOKI_OPENCODE_MODEL; LOKI_MODEL_OVERRIDE,
  *  LOKI_MODEL_ROUTE, LOKI_CLAUDE_MODEL_DEVELOPMENT or LOKI_MODEL_DEVELOPMENT naming Haiku; a session pin (--session-model, LOKI_SESSION_MODEL, or the default
- *  chooseSessionModel applies, LOKI_DEFAULT_SESSION_MODEL) of haiku, or of small/fast whose fast tier is Haiku; LOKI_ROUTER=auto (also --haiku and
- *  --cost lean) with no pin, whose executor is Haiku unless LOKI_ALLOW_HAIKU=false or LOKI_ROUTER_EXECUTOR names another. Not covered: LOKI_ROUTER=1, where
- *  the plan session's route record may send implement to Haiku after this decision. LOKI_ALLOW_HAIKU=true alone moves only the fast tier (plan), not implement. */
+ *  chooseSessionModel applies, LOKI_DEFAULT_SESSION_MODEL) of haiku, or of small/fast whose fast tier is Haiku; LOKI_ROUTER on (also --haiku and
+ *  --cost lean) with no pin, whose executor is Haiku unless LOKI_ALLOW_HAIKU=false or LOKI_ROUTER_EXECUTOR names another. LOKI_ALLOW_HAIKU=true alone moves only the fast tier (plan), not implement. */
 export function haikuRun(e: NodeJS.ProcessEnv = process.env): boolean {
   const H = /haiku/i, val = (k: string): string => (e[k] ?? "").trim();
   const dev = roleModel("dev", e); if (dev !== undefined) return H.test(dev); // ROLE-MODELS: a dev role is the implement model, ahead of every rule below
-  if (val("LOKI_PROVIDER").toLowerCase() === "opencode") return H.test(val("LOKI_OPENCODE_MODEL"));
+  const own = agentModelVar(val("LOKI_PROVIDER").toLowerCase()); if (own) return H.test(val(own));
   for (const k of ["LOKI_MODEL_OVERRIDE", "LOKI_MODEL_ROUTE", "LOKI_CLAUDE_MODEL_DEVELOPMENT", "LOKI_MODEL_DEVELOPMENT"]) if (val(k)) return H.test(val(k));
   let pin: string | undefined;
   try { pin = canonicalSessionPin(e["LOKI_SESSION_MODEL"]) ?? chooseSessionModel(e).pin ?? undefined; } catch { return false; } // an unknown pin is refused by the engine before any run
   if (pin === "haiku") return true;
   if (pin === "fast") return H.test(explicitSetupModel("fast", e) ?? (val("LOKI_CLAUDE_MODEL_FAST") || val("LOKI_MODEL_FAST") || (e["LOKI_ALLOW_HAIKU"] === "true" ? "haiku" : "sonnet")));
   if (pin) return false;
-  return routerPreset(e) && H.test(presetExecutor(e).model);
+  return routerEnabled(e) && H.test(presetExecutor(e).model);
 }
 
 /** ROLE-MODELS (founder 2026-11-19): the user picks the model per role. A role is set by --<role>-model (start.ts exports LOKI_ROLE_<ROLE>), or by one
@@ -282,6 +356,8 @@ export function haikuRun(e: NodeJS.ProcessEnv = process.env): boolean {
  *  escalate= names the model. An unset role changes nothing. Values: haiku|sonnet|opus|fable or a full model id (an opencode id on opencode). */
 export const ROLES = ["plan", "dev", "test", "review", "advisor", "helper", "escalate"] as const;
 export type Role = (typeof ROLES)[number];
+/** The roles whose calls decide a label: an alias named for one is the catalog's pinned model of that family (resolveLabelModel), not the newest. */
+const LABEL_ROLES: ReadonlySet<Role> = new Set(["test", "review"]);
 /** The flag for each role and the variable it sets: --plan-model -> LOKI_ROLE_PLAN, ..., --models -> LOKI_MODELS (start.ts and the engine10 argv both read it). */
 export const ROLE_FLAG_ENV: ReadonlyMap<string, string> = new Map([...ROLES.map((r): [string, string] => [`--${r}-model`, `LOKI_ROLE_${r.toUpperCase()}`]), ["--models", "LOKI_MODELS"]]);
 const ROLE_VALUE = /^[A-Za-z0-9][\w.:@/[\]-]*$/;
@@ -316,22 +392,27 @@ const editDistance = (a: string, b: string): number => { let prev = Array.from({
 /** On a Claude run a role value must be haiku|sonnet|opus or a catalog id, so a typo (sonet, claude-sonet-5-5) or another vendor's id (gpt-5) is refused at
  *  preflight with the accepted aliases and the nearest known id. On opencode the provider validates its own ids (the start line says so). Null when valid. */
 export function roleValueError(e: NodeJS.ProcessEnv = process.env, provider: string = providerOf(e)): string | null {
-  if (provider === "opencode") return null;
-  const ids = catalogClaudeIds(), known = new Set(["haiku", "sonnet", "opus", "fable", ...ids]);
+  if (agentModelVar(provider)) return null;
   for (const [role, v] of Object.entries(roleSettings(e))) {
-    if (known.has(v)) continue;
     if (ROUTE_ID.test(v)) return `role ${role}: '${v}' is a route; set a route for the whole run with --model, per-role routes are not supported`;
-    const near = [...known].sort((a, b) => editDistance(v.toLowerCase(), a) - editDistance(v.toLowerCase(), b))[0];
-    return `role ${role}: unknown model '${v}' on the claude provider; use haiku, sonnet, opus or fable, or a model id from the catalog${near ? ` (nearest: ${near})` : ""}`;
+    const bad = unknownClaudeModel(v);
+    if (bad) return `role ${role}: ${bad}`;
   }
   return null;
+}
+/** Why `v` is no model the claude provider knows, with the nearest one it does, or null when it is one. */
+export function unknownClaudeModel(v: string): string | null {
+  const known = new Set([...FAMILY_ALIASES, ...catalogClaudeIds()]);
+  if (known.has(v)) return null;
+  const near = [...known].sort((a, b) => editDistance(v.toLowerCase(), a) - editDistance(v.toLowerCase(), b))[0];
+  return `unknown model '${v}' on the claude provider; use haiku, sonnet, opus or fable, or a model id from the catalog${near ? ` (nearest: ${near})` : ""}`;
 }
 /** A role that the run's other settings would silently override is refused, so the user resolves the conflict (no setting ever does nothing):
  *  a Claude role under LOKI_MODEL_ROUTE (the route serves every call of the run), and a role above LOKI_MAX_TIER (haiku < sonnet < opus < fable; the
  *  role pin is exact and the ceiling is a cost guard). Null when nothing conflicts, or for an id with no known family against the ceiling. */
 export function roleConflictError(e: NodeJS.ProcessEnv = process.env, provider: string = providerOf(e)): string | null {
   const route = (e["LOKI_MODEL_ROUTE"] ?? "").trim(), set = Object.entries(roleSettings(e));
-  if (route && provider !== "opencode" && set.length) return `role ${set[0]![0]} names ${set[0]![1]}, but LOKI_MODEL_ROUTE=${route} serves every call of the run; unset the role or the route`;
+  if (route && !agentModelVar(provider) && set.length) return `role ${set[0]![0]} names ${set[0]![1]}, but LOKI_MODEL_ROUTE=${route} serves every call of the run; unset the role or the route`;
   const cap = (e["LOKI_MAX_TIER"] ?? "").trim().toLowerCase(), order = ["haiku", "sonnet", "opus", "fable"];
   const fam = (m: string): number => { const f = /haiku|sonnet|opus|fable/i.exec(resolveClaudeModel(m))?.[0]?.toLowerCase(); return f ? order.indexOf(f) : -1; };
   const capRank = order.indexOf(cap);
@@ -342,7 +423,7 @@ export function roleConflictError(e: NodeJS.ProcessEnv = process.env, provider: 
 }
 const safeSettings = (e: NodeJS.ProcessEnv): Partial<Record<Role, string>> => { try { return roleSettings(e); } catch { return {}; } }; // preflight refuses a bad value before any call
 /** True when a whole-run route is active and the role value is a Claude name: the route serves every Claude call, so the role is inert (named on the start line). */
-const underRoute = (e: NodeJS.ProcessEnv, provider: string): boolean => provider !== "opencode" && (e["LOKI_MODEL_ROUTE"] ?? "").trim() !== "";
+const underRoute = (e: NodeJS.ProcessEnv, provider: string): boolean => !agentModelVar(provider) && (e["LOKI_MODEL_ROUTE"] ?? "").trim() !== "";
 export const providerOf = (e: NodeJS.ProcessEnv): string => ((e["LOKI_E10_RUN_PROVIDER"] || e["LOKI_E10_PROVIDER"] || e["LOKI_PROVIDER"] || "claude").trim().toLowerCase());
 /** The raw value of a role for this provider (an alias stays an alias), or undefined when unset or inert under a route. */
 export function roleValue(role: Role, e: NodeJS.ProcessEnv = process.env, provider: string = providerOf(e)): string | undefined {
@@ -352,14 +433,14 @@ export function roleValue(role: Role, e: NodeJS.ProcessEnv = process.env, provid
 /** The model a role runs on: a Claude alias resolved through the catalog (an opencode id stays as given), or undefined when the role is unset. */
 export function roleModel(role: Role, e: NodeJS.ProcessEnv = process.env, provider: string = providerOf(e)): string | undefined {
   const v = roleValue(role, e, provider);
-  return v === undefined ? undefined : provider === "opencode" ? v : resolveClaudeModel(v);
+  return v === undefined ? undefined : agentModelVar(provider) ? v : LABEL_ROLES.has(role) ? resolveLabelModel(v) : resolveClaudeModel(v);
 }
 /** True for a model a tool-less (Anthropic API or Agent SDK) call can run: a Claude family alias or id. */
 export const isClaudeModel = (m: string): boolean => /^(claude-|haiku$|sonnet$|opus$|fable$)/i.test(m) || /(haiku|sonnet|opus|fable)/i.test(m) && !m.includes("/");
 /** True when `model` is the value (or the resolved value) of a role the user set: the opencode tool-less skip applies only to such a model, so a run
  *  with no role keeps exactly today's calls. */
 export function roleNamesModel(model: string, e: NodeJS.ProcessEnv = process.env): boolean {
-  return Object.values(safeSettings(e)).some((v) => v === model || resolveClaudeModel(v) === model);
+  return Object.values(safeSettings(e)).some((v) => v === model || resolveClaudeModel(v) === model || resolveLabelModel(v) === model);
 }
 /** The session role of an engine stage; a caller names the role itself where the stage is ambiguous (the conflict referee runs as "wall"). */
 export const stageRole = (stage: string): Role => (stage === "plan" ? "plan" : stage === "wall" || stage === "prove" ? "test" : stage === "intake" ? "helper" : "dev");
@@ -367,7 +448,7 @@ export const stageRole = (stage: string): Role => (stage === "plan" ? "plan" : s
 export function roleStartLine(e: NodeJS.ProcessEnv = process.env, provider: string = providerOf(e)): string {
   const s = safeSettings(e);
   if (!Object.keys(s).length) return "";
-  return `models: ${ROLES.map((r) => `${r} ${s[r] ? s[r] : r === "escalate" ? (s.dev ? "none" : "auto") : "auto"}`).join(", ")}${provider === "opencode" ? " (passed to opencode as given; opencode checks the ids)" : ""}`;
+  return `models: ${ROLES.map((r) => `${r} ${s[r] ? s[r] : r === "escalate" ? (s.dev ? "none" : "auto") : "auto"}`).join(", ")}${agentModelVar(provider) ? ` (passed to ${provider} as given; ${provider} checks the ids)` : ""}`;
 }
 /** The dry-run's per-role lines, one per role in ROLES order: "<role>: <value> (<resolved id>)" for a set role (an opencode id or a catalog id is
  *  printed as given), "<role>: auto (Loki picks per call)" for an unset one (calls under one role can resolve to different models), and for an unset
@@ -377,7 +458,7 @@ export function roleResolvedLine(e: NodeJS.ProcessEnv = process.env, provider: s
   return ROLES.map((r) => {
     const v = s[r];
     if (!v) return r === "escalate" && s.dev ? `${r}: none (a set dev role is not climbed)` : `${r}: auto (Loki picks per call)`;
-    const id = provider === "opencode" ? v : resolveClaudeModel(v);
+    const id = roleModel(r, e, provider) ?? resolveClaudeModel(v);
     return id === v ? `${r}: ${v}` : `${r}: ${v} (${id})`;
   });
 }

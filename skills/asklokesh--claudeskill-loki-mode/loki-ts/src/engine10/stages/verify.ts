@@ -1,5 +1,6 @@
 // E-09 Fast verify (ENGINE.md 4 "Fast verify", 16 E-09). Runs impacted + changed test files + Wall tests, plus lint/typecheck of changed files, each under one per-check timeout. A missing tool is NOT PROVEN ("not_run"), never a failure; a failing check gets one rerun,
 // fail-then-pass is "flaky". An empty diff with the already_done marker seals ALREADY_SATISFIED; without it, FAILED (ENGINE.md 2). Reaches testmap.ts/ machine.ts only through RunContext's `tests: TestMapProvider`, injected as a fake in tests, never imported here.
+import { checkCommand } from "../../runner/container_check.ts";
 import { escapeRegex } from "../../util/regex_escape.ts";
 import { installHint } from "../../util/stack_tools.ts";
 import { atomicWriteText } from "../../util/atomic.ts"; import { redactSecrets } from "../../util/redact.ts";
@@ -7,15 +8,22 @@ import { installOwned, projectDeclaresRuff, unusedInstallNotes, withGuideNotes }
 import { scopedOutOf } from "../../project_model/scope.ts";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync } from "node:fs"; import { createHash, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
+import { dropWithheld, withheldPath } from "../../util/withheld.ts";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"; import { MANIFESTS } from "../../contrib/wall_snapshot.ts"; import { classifyRunnerOutput } from "../../runner/runner_errors.ts";
-import { hiddenConfigChanged, RUNNER_CONFIGS, testConfigChanged } from "../../features/runner_config.ts"; import { assertDeltaNotes } from "../../e10ext/assert_delta.ts"; import { failCount, failIds } from "../failures.ts";
+import { hiddenConfigChanged, INTENDED_CHANGE, protectedChanges, type ProtectedChange, protectedNote, renamesBetween, RUNNER_CONFIGS, testConfigChanged } from "../../features/runner_config.ts";
+import { linkDeps } from "../../util/mutation_proof.ts";
+import { readPlanScope } from "../../util/run_cap.ts";
+import { pointerEdit } from "../../e10ext/knowledge_facts.ts";
+import { issueAcceptanceOf } from "../../util/intent_card.ts";
+import { defectPinEdits, weakenExcuse } from "../../util/test_guard.ts";
+ import { assertDeltaNotes } from "../../e10ext/assert_delta.ts"; import { failCount, failIds } from "../failures.ts";
 import { carriedChecks, failedFirst, QUICK_ONLY_NOTE, QUICK_PRE_RED_LINE, quickPreRedReuse, quickScope, quickSplit } from "../../e10ext/select.ts"; import { dependentNotes, dependentTests } from "../../features/dependents.ts"; import { harnessLoad } from "../../runner/load_owner.ts";
 import { loadRepoMap, namedFiles } from "../sizing.ts"; import { avaTargets, guessRunner, isTestFile, mochaTargets } from "../testmap.ts"; import { coveredStem } from "../../util/test_file_text.ts"; import { unstartedSignature, comparableIds, errorsById, lineNamesChange, noiseOnlyErrors, changeLines, failedCount, sameFailures, SILENT_IDS_NOTE, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES } from "../failures.ts"; export { errorsById, sameErrors } from "../failures.ts";
 import { LINE_FALLBACK_COUNT, lineVerdict, UNMEASURED_REASON, failureLines, venvSkipNotes, goJsonStream, GO_JSON_KEEP, withoutStaleWall, failureExcerpt, EXCERPT_TOTAL_CAP, changedFiles, hiddenEdits, ignoreRuleChanges, classifyCheck, unmeasuredTail, corroboratePass, classifyRisk, mapPool, verifyJobs, diffFiles, markExecuted, recordRisk, plainTestEnv, stripAnsi, goRunner, hasExecutedProof, ran, skipped, summaryPassFailCount, SECURITY_SCAN, fileHashes, briefGroups, failureSignature } from "../../util/check_result.ts";
 import { WALL_COMPILE_REASON, wallOwnedFailure } from "../../util/wall_owned.ts"; import { isHoldoutCheck, recordHoldoutTriage, stageHoldout } from "../../util/holdout.ts";
 import { defaultBudgetsOn, cmdSilenceS, type ImplementExit, type RunContext, type RunnerName, type Stage, type StageResult, type TestRef, STAGE_BUDGETS } from "../types.ts";
 import type { ProjectApi } from "../../project_model/api.ts"; import { groupByPackage, loadProjectApi } from "../../project_model/resolve.ts";
-import { ranNoTest, settleCheck, testFileResult } from "../proof_rerun.ts"; import { resultTree } from "../../util/safe_git.ts"; import { readReport, reportArgs, reportSource, structuredResultsMode } from "../../util/test_report.ts"; import { addedLines, firedItems, readChecklist, runChecklist, type ChecklistResult } from "../../features/checklist.ts"; import { safeGit } from "../../util/safe_git.ts"; import { testFileWeakened } from "../../util/test_guard.ts"; import { baseDepsLinker, baseDepsView, depsListing, linkWorkspaceMembers, envChangedSince, depsGoneSince, manifestBlocksBaseLink, zeroGate, zeroOnBase, type ZeroGate, guardEnv, harnessCmdBegin } from "../../util/base_guard.ts"; import { fullSuiteSpecs, type SuiteSpec } from "../../project_model/package_suite.ts"; import { asyncShellRunner, baseTscRecorded, recordBaseTsc, changedForLines, baseRedIds, headRerunOn, passedOnRerun, baseOnDemandOn, baselineSuiteOnDemand, writeBaselineRecord, TOUCHED_RED, collateralOnBaseline, collateralSameOnRerun, COLLATERAL_RERUN_LINE, touchedRedOnBase, attribute, attributeFullSuite, holdsPartial, exogenousHeldLine, couldNotRun, couldNotRunIfProved, missingTool, unrunnableCheckOn, unrunnableExternalOn, unrunnableSuites, exogenousRedOn, exogenousState, type ExogenousAttribution, baseRedById, baseUnstarted, staticPreExisting, whyFullSuiteNotExcused, type StaticTool } from "../../runner/repo_profile.ts"; import { lokiEnvNotes } from "../../util/check_result.ts"; import { lokiVenvNotes } from "../../project_model/install.ts";
+import { ranNoTest, settleCheck, testFileResult } from "../proof_rerun.ts"; import { resultTree } from "../../util/safe_git.ts"; import { readReport, reportArgs, reportSource, structuredResultsMode } from "../../util/test_report.ts"; import { addedLines, firedItems, readChecklist, runChecklist, type ChecklistResult } from "../../features/checklist.ts"; import { safeGit } from "../../util/safe_git.ts"; import { testFileWeakened } from "../../util/test_guard.ts"; import { baseDepsLinker, baseDepsView, depsListing, linkWorkspaceMembers, envChangedSince, depsGoneSince, manifestBlocksBaseLink, zeroGate, zeroOnBase, type ZeroGate, guardEnv, harnessCmdBegin } from "../../util/base_guard.ts"; import { fullSuiteSpecs, narrowRootSuite, type SuiteSpec } from "../../project_model/package_suite.ts"; import { asyncShellRunner, baseTscRecorded, recordBaseTsc, changedForLines, baseRedIds, headRerunOn, passedOnRerun, baseOnDemandOn, baselineSuiteOnDemand, writeBaselineRecord, TOUCHED_RED, collateralOnBaseline, collateralSameOnRerun, COLLATERAL_RERUN_LINE, touchedRedOnBase, attribute, attributeFullSuite, holdsPartial, exogenousHeldLine, couldNotRun, couldNotRunIfProved, missingTool, unrunnableCheckOn, unrunnableExternalOn, unrunnableSuites, exogenousRedOn, exogenousState, type ExogenousAttribution, baseRedById, baseUnstarted, staticPreExisting, whyFullSuiteNotExcused, type StaticTool } from "../../runner/repo_profile.ts"; import { lokiEnvNotes } from "../../util/check_result.ts"; import { lokiVenvNotes } from "../../project_model/install.ts";
 export const timeoutCarryOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_TIMEOUT_CARRY"] ?? "").trim());
 export const TIMEOUT_CARRY_NOTE = "carried from an earlier verify of this run, not rerun (untouched file)";
 /** TIMEOUT-WAIT: after a check's timeout (or abort) fires, a process still alive this long later is SIGKILLed, so a test that ignores SIGTERM costs its limit, not minutes more. */
@@ -31,7 +39,7 @@ export function carriedTimeouts(prev: readonly VerifyCheck[], tests: readonly Te
  *  test: hermes-agent#147745, 33 files each failing in 0.06 s with ".venv/bin/python: No module named pytest"; opencode#63152 plugin-migrations) is run
  *  once more with the change removed, on a base worktree. It is the environment, not the change, only when that run fails too and prints the same set of
  *  lines (failureLines, the BASE-RED-SHAPE normalizer; checkout paths made relative) and no line names a file or symbol the change edited. Then the check
- *  is not_run with NO_ID_BASE_REASON: never fix-round input, never a pass, so the label is capped at PARTIAL. A base that passes, one line more or fewer
+ *  is not_run with NO_ID_BASE_REASON: never fix-round input, never a pass, so the label is capped at NOT PROVEN. A base that passes, one line more or fewer
  *  on either side, no base run, or an empty output keeps it a failure. */
 export const NO_ID_BASE_REASON = "the test command does not run in this checkout: it fails the same way with the change removed";
 const rootless = (out: string, roots: string[]): string => {
@@ -114,7 +122,7 @@ const failTails = new WeakMap<object, string>(); // WALL-FAILOUT: redacted tail 
 const tscOut = new WeakMap<object, string>(); // a failed lint:tsc check's whole output tail, read only by tscUntouchedLocal
 const unstartedSigs = new WeakMap<object, string>(); // UNSTARTED (failures.ts unstartedSignature): a failing check whose every test stopped on one start error before it ran
 /** UNSTARTED: the reason a check gets when its run and the same command's run on the base commit both stopped every test on the same start error. Not
- *  BCE_REASON, so it is never a could-not-run candidate (seal's unrunnableLifted): such a check holds the label at PARTIAL, never FAILED, never VERIFIED. */
+ *  BCE_REASON, so it is never a could-not-run candidate (seal's unrunnableLifted): such a check holds the label at NOT PROVEN, never FAILED, never VERIFIED. */
 export const UNSTARTED_REASON = "not run here: every test stopped before it ran, with the same error on the original code and with the change (a service or tool this machine does not have, not the change)";
 const crashSigs = new WeakMap<object, string>(); // BCE: a failing check's crash signature (a fatal signal or an import/collection error), read from the whole output
 /** BCE LOKI_E10_BASE_CRASH_ENV (default on, =0 opts out): a test check that failed with no parseable test id because its process crashed or could not import (pydantic: a
@@ -127,7 +135,7 @@ export function crashSignature(out: string): string | null {
   const m = /^(?:[.sxXFE]*(?=Fatal Python error: )Fatal Python error: [^\n]+|Segmentation fault[^\n]*|E\s+ModuleNotFoundError: No module named '[^']+'|ModuleNotFoundError: No module named '[^']+'|ImportError while (?:loading conftest|importing test module)[^\n]*)$/m.exec(out);
   return m ? m[0].replace(/^[.sxXFE]+(?=Fatal Python error: )/, "").replace(/\s+/g, " ").replace(/'\/[^']*\//g, "'").trim() : null; // pytest's progress marks before the fatal line differ between base and head
 }
-/** CHECK-FAILURE-TAILS: the redacted tail of every check that is still failing after this verify (never a held-out or opaque check: they get no tail),
+/** CHECK-FAILURE-TAILS: the redacted tail of every check that is still failing after this verify (never a held-out or opaque check: they get no tail; never a Wall test: its output is withheld, writeWallFailureTail),
  *  kept in the run dir as check-failures.txt so a failure Loki did not attribute can be read afterwards. closed-set-2 hm155462: one test file failed the same
  *  7 tests on base and on head, was not attributed, and both fix rounds chased it until the run STALLED; the base output was in base-runs.json and the head
  *  output was nowhere, so the two could not be compared. Overwritten by each verify, removed when nothing fails. 256 KiB in all, 16 KiB per check at most. */
@@ -148,11 +156,11 @@ export { WALL_FAILURE_TAIL_FILE } from "../../util/check_result.ts"; import { WA
 export const WALL_FAILURE_TAIL_CAP = 16384;
 /** Redact the whole output first, then keep the tail: a secret straddling the cut would lose its prefix and escape redaction. */
 export const wallTailOf = (out: string, repoDir: string): string => redactSecrets(stripAnsi(out).replace(/\r/g, "").split(repoDir.replace(/\/+$/, "") + "/").join("")).slice(-WALL_FAILURE_TAIL_CAP);
-/** The last Wall run's failing output, kept in the run dir so a Wall that stays red can be diagnosed. Overwritten each run; a green run removes it. Held-out checks never get a tail. Returns the file name when written. */
+/** The last Wall run's failing output, kept among the run's withheld files so a Wall that stays red can be diagnosed. Overwritten each run; a green run removes it. Held-out checks never get a tail. Returns the file name when written. */
 export function writeWallFailureTail(runDir: string, failed: { name: string; out: string }[]): string | undefined {
-  const file = join(runDir, WALL_FAILURE_TAIL_FILE);
   try {
-    if (failed.length === 0) { rmSync(file, { force: true }); return undefined; }
+    if (failed.length === 0) { dropWithheld(runDir, WALL_FAILURE_TAIL_FILE); return undefined; }
+    const file = withheldPath(runDir, WALL_FAILURE_TAIL_FILE);
     const per = Math.floor(WALL_FAILURE_TAIL_CAP / failed.length);
     const tail = (t: string): string => { const b = Buffer.from(t, "utf8"); return b.length <= per ? t : b.subarray(b.length - per).toString("utf8").replace(/^\uFFFD+/, ""); };
     atomicWriteText(file, failed.map((f) => `== ${f.name} ==\n${tail(f.out)}\n`).join("\n"), { durable: false });
@@ -312,13 +320,14 @@ async function runOnceSpawn(cmd: string, args: string[], cwd: string, signal: Ab
   const tmo = opts.timeoutMs ?? checkTimeoutMs(), silence = new AbortController(); let silent = false, lastByte = Date.now();
   const timeout = Number.isFinite(tmo) ? AbortSignal.timeout(Math.max(0, tmo)) : silence.signal; // AbortSignal.timeout(Infinity) throws in Bun: no limit is the silence guard alone
   const quiet = Number.isFinite(tmo) ? undefined : setInterval(() => { if (Date.now() - lastByte >= cmdSilenceS() * 1000) { silent = true; silence.abort(); } }, Math.min(30_000, Math.max(50, cmdSilenceS() * 250)));
-  const proc = Bun.spawn([cmd, ...args], {
+  const at = checkCommand(cmd, args, { cwd, env: opts.path ? { ...plainTestEnv(), PATH: opts.path } : plainTestEnv(), timeoutMs: tmo, ...(opts.stdin !== undefined ? { stdin: true } : {}) }); // FC-69
+  const proc = Bun.spawn([at.cmd, ...at.args], {
     cwd,
     stdin: opts.stdin !== undefined ? Buffer.from(opts.stdin) : "ignore",
     stdout: "pipe",
     stderr: "pipe",
     signal: opts.group ? undefined : AbortSignal.any([signal, timeout]), ...(opts.group ? { detached: true } : {}),
-    env: opts.path ? { ...plainTestEnv(), PATH: opts.path } : plainTestEnv(), // FC-69
+    env: at.env,
   });
   if (!opts.group) { const hard = (): void => { const t = setTimeout(() => { try { proc.kill("SIGKILL"); } catch { /* gone */ } }, KILL_AFTER_MS); void proc.exited.finally(() => clearTimeout(t)); }; const any = AbortSignal.any([signal, timeout]); if (any.aborted) hard(); else any.addEventListener("abort", hard, { once: true }); } // TIMEOUT-WAIT (dev4 aiohttp: a 60 s timeout cost 150 to 160 s)
   const killGroup = () => { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* gone */ } }; if (opts.group) { AbortSignal.any([signal, timeout]).addEventListener("abort", killGroup, { once: true }); if (signal.aborted || timeout.aborted) killGroup(); } let tail = ""; const keep = goJsonStream(cmd, args) ? GO_JSON_KEEP : 65536, rs = [proc.stdout, proc.stderr].map((s) => s.getReader()); // a go test -json stream is parsed whole (a head-truncated stream reads as torn and never counts), so it keeps far more than the 64 KB tail
@@ -532,7 +541,7 @@ export function uncausedRed(c: { name: string; ids?: string[] }, changed: readon
 /** LINT-OWN (playwright#44124: Haiku, 4 of 4 asks, 0 of 159 tests broken, sealed FAILED on two unused imports its own change added): a style lint (eslint, ruff,
  *  shellcheck) or type check (tsc) red is the change's own when it feeds a fix round (red, not on base: excuseLint and the tsc base checks already moved a
  *  base-present one to the pre-existing set) and at least one of its diagnostics sits in a file the change touched (not uncaused). Both are independent checks
- *  (they pass the Haiku fix gate, so the round gets the exact lines). Only a style lint is recorded as own_lint, which seal holds at PARTIAL when it is the run's
+ *  (they pass the Haiku fix gate, so the round gets the exact lines). Only a style lint is recorded as own_lint, which seal holds at NOT PROVEN when it is the run's
  *  only red; a type error or a shell syntax error (tsc, bash -n) that survives the rounds is a real defect and stays FAILED. */
 export const OWN_LINT = /^lint:(?:eslint|ruff|shellcheck)(?::|$)/, OWN_TYPECHECK = /^lint:(?:tsc|bash-n)(?::|$)/;
 /** INDEP-GATE LOKI_E10_HAIKU_INDEP_FIX (default on, =0 opts out): a Haiku run gets no fix round unless an independent check failed (dev2: rounds ran on 11 of 20
@@ -673,7 +682,7 @@ export async function subtractBase(
     for (const { c } of sus) {
       out.cnt[c.name] = { b: { run: base.get(c)!.n, skipped: base.get(c)!.sk }, h: { run: c.n ?? 0, skipped: c.sk ?? 0 } };
     }
-    // A-115b: sus includes an EDITED relevant file (its base-red ids now pass; the caller's `weakened test:` note keeps it PARTIAL)
+    // A-115b: sus includes an EDITED relevant file (its base-red ids now pass; the caller's `weakened test:` note keeps it NOT PROVEN)
     const progress = checks.some((c) => wall.has(c.name) && c.result === "pass")
       || sus.some(({ c }) => !out.weak.includes(c.name) && base.get(c)!.red.length > 0 && (c.n ?? 0) >= base.get(c)!.n);
     {
@@ -836,7 +845,8 @@ export async function runLintChecks(
  *  and always removed. `link` links the head's dependency dirs into a directory of it under baseDepsLinker's guards, or builds baseDepsView's node_modules when the only objection is a workspace's own member links (false: nothing linked, fail closed);
  *  no link at all when the change edits a dependency manifest. */
 interface BaseTree { get(changed: readonly string[], gate: ZeroGate): string | null; link(cwd: string): boolean; members(): { members: number; refused: string[] }; dispose(): void }
-function baseTree(ctx: RunContext): BaseTree {
+/** `rev`: the commit the worktree holds, the base commit unless a caller names another (runOnTree). */
+function baseTree(ctx: RunContext, rev: string = ctx.baseSha): BaseTree {
   let dir: string | null | undefined, linker: ((cwd: string) => boolean) | null = null, view: ((cwd: string) => boolean) | null = null, scopeBlocked: (cwd: string) => boolean = () => true;
   let mem: { members: number; refused: string[] } | null = null; // BASE-TREE-MEMBERS: settled once per base tree
   const git = (args: string[]): void => { safeGit(ctx.repoDir, args, { stdio: "ignore", repoDrivers: true }); };
@@ -847,7 +857,7 @@ function baseTree(ctx: RunContext): BaseTree {
       // The gate here asks about the dependency dirs alone (as depsAsIntake does), not every ignored file: this worktree holds the base commit's tracked files and
       // nothing ignored, whatever happened to an ignored file in the checkout since intake, so only a changed node_modules or .venv can make its run not a base run.
       gate = gate.ignored ? { ...gate, ignored: [] } : gate;
-      try { git(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", d, ctx.baseSha]); dir = d; linker = baseDepsLinker(d, ctx.repoDir, gate); view = baseDepsView(d, ctx.repoDir, gate); scopeBlocked = (cwd: string): boolean => manifestBlocksBaseLink(changed, relative(d, cwd) || ".", (f) => MANIFESTS.test(f)); } catch { rmSync(d, { recursive: true, force: true }); dir = null; }
+      try { git(["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", d, rev]); dir = d; linker = baseDepsLinker(d, ctx.repoDir, gate); view = baseDepsView(d, ctx.repoDir, gate); scopeBlocked = (cwd: string): boolean => manifestBlocksBaseLink(changed, relative(d, cwd) || ".", (f) => MANIFESTS.test(f)); } catch { rmSync(d, { recursive: true, force: true }); dir = null; }
       return dir;
     },
     link: (cwd) => (linker && view && !scopeBlocked(cwd) ? linker(cwd) || view(cwd) : false), // a workspace whose packages link to each other gets a node_modules view whose member links point at base (baseDepsView)
@@ -868,6 +878,130 @@ function baseTree(ctx: RunContext): BaseTree {
     },
   };
 }
+/** One test file's result on a tree that is not the checkout. `ids`: the failing tests it printed; `why`: its first error line. */
+export interface TreeResult { name: string; path: string; result: "pass" | "fail" | "not_run"; ids: string[]; why: string }
+/** Runs test files on the commit `rev` in a worktree of its own: the base commit's tests on the change (#888), the change merged with its target (#889).
+ *  `deps`: "checkout" links the checkout's dependencies as they are (the tree holds the checkout's own code), "guarded" links them only where nothing in
+ *  them can lead back to the checkout (baseDepsLinker). `prepare` edits the worktree before the first run. Null when the worktree could not be made. */
+export async function runOnTree(ctx: RunContext, signal: AbortSignal, o: { rev: string; tests: readonly TestRef[]; suites?: readonly SuiteSpec[]; deps: "checkout" | "guarded"; changed?: readonly string[]; prepare?: (dir: string) => void }): Promise<TreeResult[] | null> {
+  const tree = baseTree(ctx, o.rev);
+  try {
+    const dir = tree.get(o.changed ?? [], zeroGate(null));
+    if (!dir) return null;
+    o.prepare?.(dir);
+    if (o.deps === "checkout") linkDeps(ctx.repoDir, dir, o.tests.map((t) => t.path));
+    const api = loadProjectApi(ctx.repoDir);
+    const out: TreeResult[] = [];
+    for (const t of o.tests) {
+      if (signal.aborted) break;
+      if (o.deps === "guarded") {
+        tree.link(dir);
+        tree.link(commandFor(t, dir, api).cwd);
+      }
+      const c = commandFor(t, dir, api);
+      const r = await runOnce(c.cmd, c.args, c.cwd, signal, {});
+      const read = classifyCheck({ kind: "test", ok: r.ok, cut: r.cut, missing: r.missing, out: r.out, ...goRunner(c.cmd, c.args) });
+      const ranNothing = read.result === "not_run" && (r.cut || r.missing || (read.reason ?? "").startsWith(NO_TESTS_REASON));
+      const result = ranNothing ? "not_run" : r.ok ? "pass" : "fail";
+      out.push({ name: testCheckName(t), path: t.path, result, ids: result === "fail" ? failIds(r.out) : [], why: result === "pass" ? "" : firstError(r.out) || (read.reason ?? "") });
+    }
+    for (const s of o.suites ?? []) {
+      if (signal.aborted) break;
+      const cwd = join(dir, s.cwd);
+      tree.link(dir);
+      tree.link(cwd);
+      const r = await asyncShellRunner(signal)(s.run, cwd, suiteTimeoutFor(undefined, Date.now()));
+      const result = r.timedOut || r.missing ? "not_run" : r.code === 0 ? "pass" : "fail";
+      out.push({ name: s.name, path: s.cwd, result, ids: result === "fail" ? failIds(r.out) : [], why: result === "pass" ? "" : firstError(r.out) });
+    }
+    return out;
+  } catch { return null; } finally { tree.dispose(); }
+}
+/** A commit of `tree` on top of `parents`, held by no ref: what a worktree of a tree needs. Null when git cannot write it. */
+export function looseCommit(repoDir: string, tree: string, parents: readonly string[], message: string): string | null {
+  try {
+    const who = { GIT_AUTHOR_NAME: "loki", GIT_AUTHOR_EMAIL: "loki@localhost", GIT_COMMITTER_NAME: "loki", GIT_COMMITTER_EMAIL: "loki@localhost" };
+    return safeGit(repoDir, ["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-m", message], { env: { ...process.env, ...who } }).trim() || null;
+  } catch { return null; }
+}
+const VALUE = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|(?<![\w.])(-?\d+(?:\.\d+)?)(?![\w.])/g;
+/** Whether the task itself asks for what an edited base test now expects: it names the test, the edit only replaces the wrong value the issue reports, or
+ *  the issue's own acceptance lines hold every value the edit brings in. */
+export function taskAsksFor(ctx: Pick<RunContext, "repoDir" | "baseSha">, f: string, task: string, lines: readonly string[]): boolean {
+  if (weakenExcuse(ctx.repoDir, ctx.baseSha, null, f, task) !== null) return true;
+  let diff = "";
+  try { diff = safeGit(ctx.repoDir, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", ctx.baseSha, "--", f], { timeout: 20000 }); } catch { return false; }
+  const body = diff.split("\n").filter((l) => !/^(?:---|\+\+\+) /.test(l));
+  const gone = body.filter((l) => l.startsWith("-"));
+  const pins = defectPinEdits(ctx.repoDir, ctx.baseSha, null, f, task);
+  if (pins.length > 0 && pins.length === gone.length) return true;
+  const valuesIn = (ls: string[]): string[] => ls.flatMap((l) => [...l.slice(1).matchAll(VALUE)].map((m) => m[1] ?? m[2] ?? m[3] ?? "")).filter((v) => v !== "");
+  const had = new Set(valuesIn(gone));
+  const fresh = valuesIn(body.filter((l) => l.startsWith("+"))).filter((v) => !had.has(v));
+  const said = (v: string): boolean => lines.some((l) => new RegExp(`(?<![\\w.])${escapeRegex(v)}(?![\\w])`).test(l));
+  return gone.length > 0 && fresh.length > 0 && fresh.every(said);
+}
+/** #888: the base commit's tests on the change, with the base commit's copy of every protected file. The edited test files run with their base copy, and,
+ *  when a protected file changed, so does every other selected test of the base commit. A test that passes on the base commit and fails here is either a
+ *  change of behaviour the task asks for (disclosed) or one a person has to accept (it holds the label, and is never a failed check). */
+async function baseTestsOnChange(ctx: RunContext, signal: AbortSignal, o: { changed: readonly string[]; guarded: readonly ProtectedChange[]; tests: readonly TestRef[]; task: string; accept: readonly string[] }): Promise<string[]> {
+  const inBase = (f: string): boolean => {
+    try { safeGit(ctx.repoDir, ["cat-file", "-e", `${ctx.baseSha}:${f}`], { stdio: "ignore" }); return true; } catch { return false; }
+  };
+  const old = o.tests.filter((t) => inBase(t.path) && existsSync(join(ctx.repoDir, t.path)));
+  const run = old.filter((t) => o.guarded.length > 0 || o.changed.includes(t.path));
+  if (run.length === 0) return [];
+  const tree = resultTree(ctx.repoDir);
+  const rev = tree ? looseCommit(ctx.repoDir, tree, [ctx.baseSha], "loki: the change, for the base commit's tests") : null;
+  if (!rev) return [`${INTENDED_CHANGE}: Loki could not run the base commit's copy of ${run.map((t) => t.path).slice(0, 5).join(", ")} on the change`];
+  const put = [...new Set([...o.guarded.map((p) => p.path), ...o.changed.filter((f) => isTestFile(f))])];
+  const prepare = (dir: string): void => {
+    for (const f of put) {
+      if (inBase(f)) safeGit(dir, ["checkout", "-q", ctx.baseSha, "--", f], { repoDrivers: true });
+      else rmSync(join(dir, f), { force: true });
+    }
+  };
+  const now = await runOnTree(ctx, signal, { rev, tests: run, deps: "checkout", prepare });
+  const red = (now ?? []).filter((r) => r.result === "fail");
+  const silent = run.filter((t) => o.changed.includes(t.path) && (now ?? []).find((r) => r.path === t.path && r.result !== "not_run") === undefined);
+  const notes = silent.length > 0 ? [`${INTENDED_CHANGE}: the base commit's copy of ${silent.map((t) => t.path).slice(0, 5).join(", ")} did not run on the change`] : [];
+  if (red.length === 0) return notes;
+  const before = new Map((await runOnTree(ctx, signal, { rev: ctx.baseSha, tests: run.filter((t) => red.some((r) => r.path === t.path)), deps: "guarded" }) ?? []).map((r) => [r.path, r] as const));
+  for (const r of red) {
+    const b = before.get(r.path);
+    const fresh = b?.result === "fail" ? r.ids.filter((i) => !b.ids.includes(i)) : r.ids;
+    if (b?.result === "fail" && b.ids.length > 0 && fresh.length === 0) continue; // it already failed the same tests before the change
+    const which = `${r.path}${fresh.length ? ` (${fresh.slice(0, 3).join(", ")}${fresh.length > 3 ? ` and ${fresh.length - 3} more` : ""})` : ""}`;
+    if (!o.changed.includes(r.path)) notes.push(`${INTENDED_CHANGE}: ${which} fails on the change when the files that decide how the tests run are the base commit's`);
+    else if (taskAsksFor(ctx, r.path, o.task, o.accept)) notes.push(`the base commit's copy of ${which} fails on the change, and the task asks for the new behavior (disclosed, does not cap)`);
+    else notes.push(`${INTENDED_CHANGE}: the base commit's copy of ${which} fails on the change`);
+  }
+  return notes;
+}
+/** UNRELATED EDIT (#859, the gap G3): code files the change edits that have nothing to do with the rest of it: no passing check runs one (`uncovered`), the task
+ *  names neither the file nor a symbol changed in it, and no file of the repository, changed or not, mentions both it and another changed file. The scope note
+ *  alone never held the label, so a wrong edit beside a right one could be sealed VERIFIED. A change of one code file has nothing to be unrelated to. */
+export function unrelatedEdits(repoDir: string, baseSha: string, changed: readonly string[], uncovered: readonly string[], task: string, planned: readonly string[]): string[] {
+  const code = changed.filter((f) => CODE_EXT.test(f) && !isTestFile(f));
+  const stemOf = (f: string): string => basename(f).replace(/\.[^.]+$/, "");
+  const word = (w: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegex(w)}(?![\\w$])`);
+  const git = (args: string[]): string => { try { return safeGit(repoDir, args, { timeout: 20000, stdio: ["ignore", "pipe", "ignore"] }); } catch { return ""; } };
+  const textOf = (f: string): string => { try { return readFileSync(join(repoDir, f), "utf8"); } catch { return ""; } };
+  return code.filter((f) => {
+    const others = code.filter((x) => x !== f);
+    if (others.length === 0 || !uncovered.includes(f) || planned.includes(f)) return false;
+    if (git(["cat-file", "-t", `${baseSha}:${f}`]).trim() !== "blob") return false; // a file the change adds is the change's own
+    if (word(stemOf(f)).test(task) || task.includes(f)) return false;
+    const symbols = changedSymbols(git(["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", baseSha, "--", f]), textOf);
+    if (symbols.some((n) => word(n).test(task))) return false;
+    if (others.some((x) => dirname(x) === dirname(f) && x.endsWith(".go") && f.endsWith(".go"))) return false; // one Go package is one unit
+    const own = textOf(f);
+    if (others.some((x) => word(stemOf(x)).test(own))) return false;
+    const users = git(["grep", "-l", "-z", "-w", "-F", "--untracked", "-e", stemOf(f), "--", "."]).split("\0").filter((u) => u !== "" && u !== f && !u.startsWith(".loki/"));
+    return !users.some((u) => others.includes(u) || others.some((x) => word(stemOf(x)).test(textOf(u))));
+  });
+}
+export const UNRELATED_LEAD = "unrelated edit: ";
 /** SUITE-CARRY: a quick re-verify (after a fix round) runs no full suite, so a suite the earlier complete verify named "not run: full suite: <name> (...)" is still
  *  unproven. Without the carry the receipt kept only the bare deferred "full suite" and lost which suite never ran (run-safety scope limit, failing under load when
  *  the verify limit landed before any package suite started and a pre-red test then drew a fix round). */
@@ -911,7 +1045,7 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
       }
       return { status: "failed", data: { changed_files: [] }, reason: "empty diff without an already_done marker" };
     }
-    let risk = (() => { try { const r = classifyRisk(live(diffFiles(ctx.repoDir, ctx.baseSha, installOwned(ctx.repoDir, ctx.outputs().intake?.install_created)))); recordRisk(ctx.repoDir, r); return r; } catch { return null; } })(); // RISKTIER: artifact-based tier, recorded; deferred checks are never a pass
+    let risk = (() => { try { const r = classifyRisk(live(diffFiles(ctx.repoDir, ctx.baseSha, installOwned(ctx.repoDir, ctx.outputs().intake?.install_created))), process.env, { gate: true }); recordRisk(ctx.repoDir, r); return r; } catch { return null; } })(); // RISKTIER: artifact-based tier, recorded; deferred checks are never a pass
     const checks: VerifyCheck[] = [];
     const api = loadProjectApi(ctx.repoDir); // FC-01: null (repo-root behavior) unless the model has a package below the root
     const map0 = await ctx.tests.detect(ctx.repoDir), map = { ...map0, tests: live(map0.tests) };
@@ -981,7 +1115,7 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     };
     const zg0 = zeroGate((ctx.outputs().intake as { zero_baseline?: unknown } | undefined)?.zero_baseline);
     // RW-01 BASE-ON-DEMAND: the base record of one full-suite command, measured now on the base worktree (intake no longer measures a multi-package repository)
-    const suiteSpecs: SuiteSpec[] = (() => { try { return baseOnDemandOn() ? fullSuiteSpecs(ctx.repoDir, map.runners) : []; } catch { return []; } })(), baseUnmeasured = new Set<string>();
+    const suiteSpecs: SuiteSpec[] = (() => { try { return baseOnDemandOn() ? [...map.runners.flatMap((r) => narrowRootSuite(ctx.repoDir, r, changed, map.tests.map((t) => t.path))?.spec ?? []), ...fullSuiteSpecs(ctx.repoDir, map.runners)] : []; } catch { return []; } })(), baseUnmeasured = new Set<string>();
     const headRerun: { check: string; passed_on_rerun: string[]; count: number }[] = [];
     let baseMemberNote: string | null = null; // BASE-TREE-MEMBERS: disclosed on the receipt's baseline line
     const ensureBase = async (spec: { name: string; cmd: string; cwd: string; run: string }): Promise<void> => {
@@ -1037,7 +1171,7 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     if (qs) { const ran = new Set(checks.map((c) => c.name)), carry = Object.entries(prevMeasured).filter(([n, k]) => !ran.has(n) && typeof k === "number").flatMap(([n, k]) => { const t = tests.find((x) => testCheckName(x) === n); return t && !changed.includes(t.path) ? [{ name: n, path: t.path, pkgRoot: api?.packageRootOf(t.path) ?? ".", failed: k }] : []; }); for (const n of quickPreRedReuse(prevV, qs.since, carry, sinceCov, reuseCfg)) preMeasured[n] = prevMeasured[n]!; } // a measurement of a check not rerun now is carried under the same since-guards, so a later verify can still reuse it
     for (const n of quickReused) { preMeasured[n] = prevMeasured[n]!; if (!preRed.knownRed.includes(n)) preRed.knownRed.push(n); if (!preRed.sameError.includes(n)) preRed.sameError.push(n); }
     for (const e of preRed.envCrash) { const c = checks.find((x) => x.name === e.name && x.result === "fail"); if (c) { c.result = "not_run"; c.reason = `${BCE_REASON} (${e.sig})`; } } // BCE: environment, not the change
-    for (const e of preRed.unstarted ?? []) { const c = checks.find((x) => x.name === e.name && x.result === "fail"); if (c) { c.result = "not_run"; c.reason = `${UNSTARTED_REASON}: ${e.sig}`; delete c.ids; } } // UNSTARTED: environment, not the change; PARTIAL, never lifted
+    for (const e of preRed.unstarted ?? []) { const c = checks.find((x) => x.name === e.name && x.result === "fail"); if (c) { c.result = "not_run"; c.reason = `${UNSTARTED_REASON}: ${e.sig}`; delete c.ids; } } // UNSTARTED: environment, not the change; NOT PROVEN, never lifted
     const noIdNotes: string[] = [];
     const noIdCompared: string[] = []; // VERIFY-PLAN V2: a no-id failing test whose identical base command did not fail the same way (the change broke how it starts)
     const noIdGroups: { note: string; names: string[] }[] = []; // UNRUNNABLE-CHECK: which checks each NO-ID line stands for
@@ -1193,7 +1327,7 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     // round's "these failures pre-exist on base" stop is treated as pre-existing red instead of a spec conflict. It excuses nothing here.
     const baseRed = baseRedById(ctx.repoDir, ctx.baseSha, checks.filter((c) => c.result === "fail" && !preRed.names.includes(c.name) && !isHold(c) && (suites.has(c) || tests.some((t) => testCheckName(t) === c.name))).map((c) => ({ name: c.name, ...(c.ids ? { ids: c.ids } : {}), ...(suites.has(c) ? { cmd: c.cmd } : {}), ...((fullErr.get(c.name) ?? headErrors.get(c)) ? { errors: fullErr.get(c.name) ?? headErrors.get(c)! } : {}), ...(suiteOf(c.name) ? { suite: suiteOf(c.name)! } : {}), eligible: suites.has(c) || (!targetNames.has(c.name) && !changed.includes(c.name.slice(c.name.indexOf(":") + 1))) })), preRed.knownRed.filter((n) => !preRed.shapeDiffers.includes(n)), changed, symbols, preRed.shapeDiffers);
     vs?.lap("base red by id");
-    if (risk && risk.tier === "high" && !signal.aborted && complete) { // PR-FIRST-4: the high tier's security scan runs here, before seal, so a receipt never leaves it to the post-PR deep stage (spawned only after VERIFIED). A fail blocks VERIFIED, a not_run (scanner missing or broken) caps at PARTIAL; only a pass or fail is credited
+    if (risk && risk.tier === "high" && !signal.aborted && complete) { // PR-FIRST-4: the high tier's security scan runs here, before seal, so a receipt never leaves it to the post-PR deep stage (spawned only after VERIFIED). A fail blocks VERIFIED, a not_run (scanner missing or broken) caps at NOT PROVEN; only a pass or fail is credited
       const { runSecretScan } = await import("./deep.ts");
       const sec: Parameters<typeof runSecretScan>[3] = [];
       await runSecretScan(ctx, changed, { scanAddedSince: ctx.baseSha }, sec, fullNotProven); // added lines only: a match already on base (FireLater config/index.ts) never fails the run
@@ -1266,19 +1400,30 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     const independentFail = checks.some((c) => c.result === "fail" && indepNames.has(c.name) && !preRed.names.includes(c.name)), independentReds = checks.filter((c) => c.result === "fail" && indepNames.has(c.name) && !preRed.names.includes(c.name)).map((c) => c.name);
     const { groups: failuresGrouped, names: blockingNames } = briefGroups(checks.filter((c) => !uncaused.includes(c.name)).filter((c) => feedsFixRound(c, preRed) || (fixRounds === 0 && collateralSame.includes(c.name) && !collateralBase.includes(c.name))), (c) => excerpts.get(c) ?? "", (c) => suites.has(c), EXCERPT_TOTAL_CAP, qs && !complete ? { prev: ctx.outputs().verify, ran: new Set(checks.map((c) => c.name)) } : undefined); // known red failing the same way as on base (or a full suite repeating those and Wall ids) never feeds a fix round; a different error does; TEN-QUALITY-01: sample = rerun cmd + redacted excerpt, 6 KB across all groups
     const pub0 = checks.map((c) => (isHold(c) ? pubHold(c) : c)), carry = carriedChecks(complete ? undefined : prevV, pub0), pub = [...pub0.filter((c) => !carry.checks.some((k) => k.name === c.name)), ...carry.checks], holdoutFailed = checks.filter((c) => c.result === "fail" && isHold(c) && !preRed.names.includes(c.name)).length; // C-C4b-c: pub leaves this stage, holdoutFailed (C-C4b) is the only form in which a held-out failure reaches the fix stage
-    // E-98a/E-115: a check that ran (not_run has its own NOT PROVEN entry at seal) on a system interpreter/ruff. A-115: test configuration edits and relevant checks with more skips than base are listed, which makes the verdict PARTIAL at seal.
+    // E-98a/E-115: a check that ran (not_run has its own NOT PROVEN entry at seal) on a system interpreter/ruff. A-115: test configuration edits and relevant checks with more skips than base are listed, which makes the verdict NOT PROVEN at seal.
     const inBase = (f: string): boolean => { try { safeGit(ctx.repoDir, ["cat-file", "-e", `${ctx.baseSha}:${f}`], { stdio: "ignore" }); return true; } catch { return false; } };
     const testCounts: Record<string, unknown> = {}; const modifiedRel = relevant.filter((t) => changed.includes(t.path) && inBase(t.path)).flatMap((t) => { const k = preRed.cnt[testCheckName(t)]; if (k) testCounts[t.path] = k; return [...(testFileWeakened(ctx.repoDir, ctx.baseSha, null, t.path, "M", intake?.task ?? "") ? [`weakened test: ${t.path}`] : []), ...(assertDeltaNotes(ctx.repoDir, ctx.baseSha, null, t.path, intake?.task ?? "", k?.b, k?.h) ?? [])]; }); // a relevant test file edited: listed as weakened only when it loses an assertion or case or gains a skip (EXP-0001: an added case is kept); a changed assertion value is always listed
-    const weakened = [...modifiedRel, ...cfgChanged.map((f) => `test configuration changed: ${f}`), ...preRed.weak.map((n) => `skipped or fewer tests than base: ${n}`), ...collateralRed.map((n) => `${COLLATERAL_RED}: ${n}`), ...preRed.quiet.filter((n) => preRed.names.includes(n)).map((n) => `${QUIET_RED}: ${n}`)];
-    const fullChecks = checks.filter((c) => c.name.startsWith("full suite")), fullSuiteRan = fullChecks.length > 0 && fullChecks.every((c) => c.result === "pass" || c.result === "fail") && ![...fullNotProven].some((n) => n.includes(" not run: no changed file is in this package")); // the importers of a changed file that the 20-file cap left out still ran when the whole suite ran: its failures are compared with base per id, so the dropped-files note no longer caps the label (a Haiku run with every acceptance line met was PARTIAL on it alone)
+    // PROTECTED FILES (#888): what the change edits of the files that decide how the tests run, less Loki's own pointer line in a guide file.
+    const sides = { base: (f: string): string | null => { try { return safeGit(ctx.repoDir, ["show", `${ctx.baseSha}:${f}`], { maxBuffer: 64 << 20 }); } catch { return null; } }, head: (f: string): string | null => { try { return readFileSync(join(ctx.repoDir, f), "utf8"); } catch { return null; } } };
+    const nowTree = resultTree(ctx.repoDir);
+    const guarded = protectedChanges(changed.filter((f) => !wallPaths.has(f) && !(ctx.runDir && pointerEdit(ctx.repoDir, ctx.runDir, f))), sides, nowTree ? renamesBetween(ctx.repoDir, ctx.baseSha, nowTree) : undefined);
+    const guardedNotes = guarded.filter((p) => !cfgChanged.includes(p.path)).map(protectedNote);
+    const greenSoFar = complete && !signal.aborted && !checks.some((c) => c.result === "fail" && !preRed.names.includes(c.name));
+    const copyNotes = greenSoFar ? await baseTestsOnChange(ctx, signal, { changed, guarded, tests, task: intake?.task ?? "", accept: issueAcceptanceOf(ctx.outputs().intake) }) : [];
+    vs?.lap("base commit's tests on the change");
+    const planned = ((ctx.outputs().plan?.relevant_files ?? []) as unknown[]).map(String).concat(ctx.runDir ? readPlanScope(ctx.runDir) : []);
+    const unrelated = unrelatedEdits(ctx.repoDir, ctx.baseSha, changed.filter((f) => !wallPaths.has(f)), uncoveredChanged, intake?.task ?? "", planned).map((f) => `${UNRELATED_LEAD}${f} (the task does not name it, nothing connects it to the rest of the change, and no passing check runs it)`);
+    const weakened = [...unrelated, ...modifiedRel, ...cfgChanged.map((f) => `test configuration changed: ${f}`), ...guardedNotes, ...copyNotes.filter((n) => n.startsWith(INTENDED_CHANGE)), ...preRed.weak.map((n) => `skipped or fewer tests than base: ${n}`), ...collateralRed.map((n) => `${COLLATERAL_RED}: ${n}`), ...preRed.quiet.filter((n) => preRed.names.includes(n)).map((n) => `${QUIET_RED}: ${n}`)];
+    const fullChecks = checks.filter((c) => c.name.startsWith("full suite")), fullSuiteRan = fullChecks.length > 0 && fullChecks.every((c) => c.result === "pass" || c.result === "fail") && ![...fullNotProven].some((n) => n.includes(" not run: no changed file is in this package")); // the importers of a changed file that the 20-file cap left out still ran when the whole suite ran: its failures are compared with base per id, so the dropped-files note no longer caps the label (a Haiku run with every acceptance line met was NOT PROVEN on it alone)
     const depsNotes0 = withGuideNotes(unusedInstallNotes(intake?.deps_not_proven ?? [], api, changed, checks.map((c) => c.name), ctx.repoDir, checks), ctx.repoDir); // an install failure no check or changed file depends on is disclosed (n/a), never a cap
     const depsNotes = { ...depsNotes0, na: [...depsNotes0.na, ...lokiVenvNotes(intake), ...lokiEnvNotes(ctx.repoDir)] }; // G2: what Loki's own commands did to the environment, informational
     const notProven = [...(complete ? [] : [QUICK_ONLY_NOTE, ...unrunSuitesCarried(ctx.outputs().verify?.not_proven, checks)]), ...exoHeld, ...preRed.envCrash.map((e) => `${e.name}: ${BCE_REASON} (${e.sig})`), ...checks.filter((c) => c.result === "not_run" && (c.reason ?? "").startsWith(UNSTARTED_REASON)).map((c) => `${c.name}: ${c.reason}`), ...noIdNotes, ...venvSkipNotes(ctx.repoDir), ...weakened, ...hiddenEdits(ctx.repoDir), ...ignoreRuleChanges(ctx.repoDir, (intake as { ignore_snapshot?: unknown } | undefined)?.ignore_snapshot, ctx.baseSha), ...dependentNotes(dep).filter((n) => !(fullSuiteRan && n.startsWith("reverse-dependent tests dropped"))), ...depsNotes.cap, ...pub.filter((c) => c.name === "holdout" && c.result !== "pass").map((c) => (c.result === "not_run" ? "holdout not executed" : "holdout check failed")), ...[...fullNotProven].filter((n) => !naNote(n)), ...pub.filter((c) => c.owner === "harness" && c.name !== "holdout").map((c) => harnessNote(c.reason, c.name)), ...new Set(checks.filter((c) => c.interpreter === "system" && c.result !== "not_run").map((c) => (c.name.startsWith("lint:") ? "lint ran on the system ruff" : "tests ran on the system interpreter"))), ...carry.checks.filter((c) => c.result === "fail" && !carry.preRed.includes(c.name)).map((c) => `${c.name}: failed in an earlier verify and not rerun since (${c.carried})`)];
     const wallDropped = [...wallPaths].filter((p) => !wallTests.some((t) => t.path === p)); // FC-WALL-FILE-WITHOUT-RUNNER-SILENTLY-DROPPED: sealed, but no runner of this repo can run it
     notProven.push(...wallDropped.map((p) => `Wall test not executed: ${p}: ${NO_RUNNER_REASON}`));
     if (deferSuite) notProven.push(FULL_SUITE_DEFERRED_NOTE); // FULL-SUITE-FINAL-ONLY: caps this verify, so it can never back VERIFIED
-    if (ctx.runDir) writeCheckFailureTails(ctx.runDir, checks.filter((c) => c.result === "fail" && !isHold(c) && !preRed.names.includes(c.name) && failTails.has(c)).map((c) => ({ name: c.name, out: failTails.get(c)! }))); // CHECK-FAILURE-TAILS
-    const wallNames = new Set(wallTests.map(testCheckName)), wallRun = checks.filter((c) => wallNames.has(c.name) || isHold(c)), wallFailTail = writeWallFailureTail(ctx.runDir, checks.filter((c) => wallNames.has(c.name) && c.result === "fail" && !isHold(c) && !preRed.names.includes(c.name)).map((c) => ({ name: c.name, out: failTails.get(c) ?? "" }))), wallPassed = wallRun.some((c) => c.result === "fail") ? false : wallRun.length > 0 && wallDropped.length === 0 && wallRun.every((c) => c.result === "pass") ? true : undefined; // the receipt's wall.passed: false on any failure, true only when every Wall and holdout check ran and passed, unset otherwise
+    const wallNames = new Set(wallTests.map(testCheckName));
+    if (ctx.runDir) writeCheckFailureTails(ctx.runDir, checks.filter((c) => c.result === "fail" && !isHold(c) && !wallNames.has(c.name) && !preRed.names.includes(c.name) && failTails.has(c)).map((c) => ({ name: c.name, out: failTails.get(c)! }))); // CHECK-FAILURE-TAILS
+    const wallRun = checks.filter((c) => wallNames.has(c.name) || isHold(c)), wallFailed = checks.filter((c) => wallNames.has(c.name) && c.result === "fail" && !isHold(c) && !preRed.names.includes(c.name)), wallFailTail = writeWallFailureTail(ctx.runDir, wallFailed.map((c) => ({ name: c.name, out: failTails.get(c) ?? "" }))), wallPassed = wallRun.some((c) => c.result === "fail") ? false : wallRun.length > 0 && wallDropped.length === 0 && wallRun.every((c) => c.result === "pass") ? true : undefined; // the receipt's wall.passed: false on any failure, true only when every Wall and holdout check ran and passed, unset otherwise
     vs?.lap("records");
     await settleNrd(ctx); // SPEED-NRD-OVERLAP: the differential implement started has run beside these checks; its group joins this verify's
     vs?.lap("no-regression gate settle");
@@ -1287,13 +1432,15 @@ async function runVerify(ctx: RunContext, signal: AbortSignal, bt: BaseTree): Pr
     if (touchedExcused.length) attr.line = [attr.line, ...touchedExcused.map((n) => `${TOUCHED_RED}: ${n}`)].filter(Boolean).join("; ") || null; // TOUCHED-BASE-RED disclosure (the receipt's baseline line)
     { const cr = collateralRerun.filter((n) => !quickReused.includes(n)), qr = quickReused.filter((n) => preRed.names.includes(n) && !collateralRed.includes(n)); if (cr.length || qr.length) attr.line = [attr.line, ...cr.map((n) => `${COLLATERAL_RERUN_LINE}: ${n}`), ...qr.map((n) => `${QUICK_PRE_RED_LINE}: ${n}`)].filter(Boolean).join("; ") || null; } // COLLATERAL-RERUN and QUICK-PRE-RED-REUSE disclosure (the receipt's baseline line)
     if (vs) { vs.lap("final record"); ctx.emit("verify.steps", "verify", { seconds: vs.total(), steps: vs.steps }); }
-    return { status: "completed", data: { checks: pub, flaky, ...(vs ? { verify_steps: vs.steps } : {}), verify_scope: complete ? "complete" : "quick", ...(headRerun.length ? { head_rerun: headRerun } : {}), ...couldNotOut, ...(preRed.compared.length ? { base_compared: [...new Set(preRed.compared)] } : {}), ...(ntf ? { no_test_fallback: true } : {}), ...(uncaused.length ? { uncaused_reds: uncaused } : {}), ...(lintUntouchedNames.length ? { lint_untouched: lintUntouchedNames } : {}), ...(ownLintNames.length ? { own_lint: ownLintNames } : {}), independent_fail: independentFail || carry.indep.length > 0, ...(independentReds.length || carry.indep.length ? { independent_reds: [...independentReds, ...carry.indep] } : {}), fix_gate: fixGateOf({ independent_fail: independentFail || carry.indep.length > 0, independent_reds: [...independentReds, ...carry.indep] }, `${String(ctx.outputs().implement?.model ?? "")} ${ctx.model}`, failuresGrouped.length > 0), file_hashes: hashes, blocking_checks: blockingNames, ...(wallFailTail ? { wall_failure_tail: wallFailTail } : {}), ...(wallPassed === undefined ? {} : { wall_passed: wallPassed }), failures_grouped: [...failuresGrouped, ...nrdGroupsFor(ctx.outputs().implement, fixRounds)], holdout_failed: holdoutFailed, changed_files: changed, ...(depNames.size ? { dependent_checks: [...depNames] } : {}), not_proven: notProven, ...(fullNotProven.size || depsNotes.na.length ? { not_applicable: [...[...fullNotProven].filter(naNote).map(naText), ...depsNotes.na] } : {}), pre_red: [...preRed.ids, ...carry.preRedIds], pre_red_checks: [...preRed.names, ...carry.preRed], ...(notExcused.length ? { not_excused: notExcused } : {}), ...(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {}), ...(Object.keys(carry.exo).length ? { exogenous_attribution: { ...carry.exo, ...exoAttr } } : {}), ...(preRed.knownRed.length ? { known_red_checks: preRed.knownRed } : {}), ...(preRed.sameError.length ? { known_red_same_error: preRed.sameError } : {}), ...(baseRed.length ? { base_red_checks: baseRed } : {}), skipped_on_base: preRed.zero, ...(collateralSame.length && fixRounds === 0 ? { collateral_same_error: collateralSame } : {}), ...(attr.line ? { baseline_line: attr.line, introduced_checks: attr.introducedChecks } : {}), test_counts: testCounts, uncovered_changed: uncoveredChanged, target_checks: checks.filter((c) => c.result === "pass" && targetNames.has(c.name)).map((c) => (isHold(c) ? "holdout" : c.name)), risk,
+    return { status: "completed", data: { checks: pub, flaky, ...(vs ? { verify_steps: vs.steps } : {}), verify_scope: complete ? "complete" : "quick", ...(headRerun.length ? { head_rerun: headRerun } : {}), ...couldNotOut, ...(preRed.compared.length ? { base_compared: [...new Set(preRed.compared)] } : {}), ...(ntf ? { no_test_fallback: true } : {}), ...(uncaused.length ? { uncaused_reds: uncaused } : {}), ...(lintUntouchedNames.length ? { lint_untouched: lintUntouchedNames } : {}), ...(ownLintNames.length ? { own_lint: ownLintNames } : {}), independent_fail: independentFail || carry.indep.length > 0, ...(independentReds.length || carry.indep.length ? { independent_reds: [...independentReds, ...carry.indep] } : {}), fix_gate: fixGateOf({ independent_fail: independentFail || carry.indep.length > 0, independent_reds: [...independentReds, ...carry.indep] }, `${String(ctx.outputs().implement?.model ?? "")} ${ctx.model}`, failuresGrouped.length > 0), file_hashes: hashes, blocking_checks: blockingNames, ...(wallFailTail ? { wall_failure_tail: wallFailTail, wall_failed_checks: wallFailed.length } : {}), ...(wallPassed === undefined ? {} : { wall_passed: wallPassed }), failures_grouped: [...failuresGrouped, ...nrdGroupsFor(ctx.outputs().implement, fixRounds)], holdout_failed: holdoutFailed, changed_files: changed, ...(depNames.size ? { dependent_checks: [...depNames] } : {}), not_proven: notProven, ...(fullNotProven.size || depsNotes.na.length ? { not_applicable: [...[...fullNotProven].filter(naNote).map(naText), ...depsNotes.na] } : {}), pre_red: [...preRed.ids, ...carry.preRedIds], pre_red_checks: [...preRed.names, ...carry.preRed], ...(notExcused.length ? { not_excused: notExcused } : {}), ...(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {}), ...(Object.keys(carry.exo).length ? { exogenous_attribution: { ...carry.exo, ...exoAttr } } : {}), ...(preRed.knownRed.length ? { known_red_checks: preRed.knownRed } : {}), ...(preRed.sameError.length ? { known_red_same_error: preRed.sameError } : {}), ...(baseRed.length ? { base_red_checks: baseRed } : {}), skipped_on_base: preRed.zero, ...(collateralSame.length && fixRounds === 0 ? { collateral_same_error: collateralSame } : {}), ...(attr.line ? { baseline_line: attr.line, introduced_checks: attr.introducedChecks } : {}), test_counts: testCounts, uncovered_changed: uncoveredChanged, target_checks: checks.filter((c) => c.result === "pass" && targetNames.has(c.name)).map((c) => (isHold(c) ? "holdout" : c.name)), risk,
       ...(structuredResultsMode() !== "off" ? { structured_results: structuredSummary(checks) } : {}), // VERIFY-PLAN V5 observe: never read by the label
       own_checks: [...new Set([...targetNames].map((n) => (isHoldoutCheck(n) ? "holdout" : n)))], // VERIFY-PLAN V2: the Wall and task-named test checks, whatever their result
       ...(noIdCompared.length ? { no_id_compared: noIdCompared } : {}), // VERIFY-PLAN V2
       ...(Object.keys(preMeasured).length ? { pre_red_measured: preMeasured } : {}), // QUICK-PRE-RED-REUSE: read by the next verify of this run
       ...(quickReused.length ? { quick_pre_red_reused: quickReused } : {}), // QUICK-PRE-RED-REUSE fire marker
       ...(cl.length || clProblem ? { checklist: cl, ...(clProblem ? { checklist_problem: clProblem } : {}) } : {}), // VERIFY-PLAN V10
+      ...(guarded.length ? { protected_files: guarded } : {}), // #888: the statement lists them and seal copies them to the receipt
+      ...(copyNotes.length ? { base_copies: copyNotes } : {}),
       ...(deferSuite ? { full_suite_deferred: true } : {}), // FULL-SUITE-FINAL-ONLY
       ...(reuseOn ? { full_suite_runs: nextSuiteRuns(prevRuns, ranRuns) } : {}), // FULL-SUITE-REUSE: carried forward through a verify that ran no suite
     } };

@@ -100,7 +100,7 @@ same switch covers crash reports, and one opt-out stops everything.
   | `activation_install`, `activation_first_start`, `activation_first_run_finished`, `activation_first_verified`, `activation_second_run_within_7d` | once per machine per milestone, strict opt-in (section 4) | `since_install` (lt_1h, lt_1d, lt_7d, lt_30d, ge_30d; a bucket, never a date) |
   | `seal_hook_decision` | the loki-seal Stop hook decides, strict opt-in (section 4) | `decision` (allow, block), `reason` (none, tests_failed, tests_weakened, no_tests, contract_unverified, released, error) |
   | `run_started` | a default-route run starts, strict opt-in (section 4) | `engine` (engine10) |
-  | `run_finished` | a default-route run ends, strict opt-in (section 4) | `engine`, `verdict` (VERIFIED, PARTIAL, ALREADY_SATISFIED, SPEC_CONFLICT, FAILED, INTERRUPTED, BLOCKED), `duration_s`, `stage_s_<stage>` (seconds per engine stage), `fix_rounds` (count), `provider_failovers` (count), `exit_code` (0 to 255), and bucketed `provider`, `model_tier`, `lang_bucket`, `repo_size_bucket`, `test_runner`, `cost_bucket`, `token_bucket` (fixed enums in `autonomy/lib/telemetry-schema.json`) |
+  | `run_finished` | a default-route run ends, strict opt-in (section 4) | `engine`, `verdict` (VERIFIED, NOT_PROVEN, ALREADY_SATISFIED, SPEC_CONFLICT, FAILED, INTERRUPTED, BLOCKED), `duration_s`, `stage_s_<stage>` (seconds per engine stage), `fix_rounds` (count), `provider_failovers` (count), `exit_code` (0 to 255), and bucketed `provider`, `model_tier`, `lang_bucket`, `repo_size_bucket`, `test_runner`, `cost_bucket`, `token_bucket` (fixed enums in `autonomy/lib/telemetry-schema.json`) |
   | `build_verified` | a build finishes, strict opt-in (section 4) | see section 4 |
 
   The `install` event of older versions is now `installed`. The npm postinstall
@@ -273,10 +273,13 @@ sends nothing.
 
 ### OpenTelemetry (separate, self-hosted)
 
-`loki telemetry enable [endpoint]` and `LOKI_OTEL_ENDPOINT` configure optional
+`LOKI_TRACE_ENDPOINT` turns on optional
 OpenTelemetry tracing to an endpoint YOU run. There is no default endpoint, so
 this never egresses to us; it is opt-in by definition and points only where you
-tell it to.
+tell it to. A span carries names, times, cost and labels, and what became of a
+build after its run: that it was deployed, accepted, held or taken back, and in
+which environment. It never carries a person's name, a reason, an address, the
+name of a target, a task, a file path or a command's text.
 
 ## Where reports are stored locally
 

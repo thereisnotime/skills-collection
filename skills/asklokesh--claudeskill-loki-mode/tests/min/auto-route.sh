@@ -1,68 +1,57 @@
 #!/usr/bin/env bash
-# The router's auto preset (LOKI_ROUTER=auto; runner/router/flag.ts routerPreset, also set by --haiku and --cost lean): Haiku is
-# the executor for implement and fix, Opus plans only a hard task, the Opus advisor stays scoped to plan and fix, and every climb is
-# the router's own ladder (routeEscalate on a spec conflict, routedFix on a code-owned failure, stallClimb). New file: no min test
-# owned model selection per session (scope-and-fix owns read-only tests and fix-loop stopping on a fixed model).
+# Which model does what: the model policy (runner/router/policy.ts), LOKI_ROUTER=auto (runner/router/flag.ts, also set by --haiku and --cost lean), and the
+# models a person names per role. A cheap-first start builds on Haiku, Opus plans only a hard task, the Opus advisor stays scoped to plan and fix, and the
+# build moves to the next allowed model only by a decision (engine10/fix_in_run.ts; scope-and-fix.sh owns the decisions).
 # Asserts:
-#   unit:     routerMode auto; the preset executor (Haiku, LOKI_ALLOW_HAIKU=false -> Sonnet, LOKI_ROUTER_EXECUTOR wins); the route
-#             record source "preset"; hardReason from task evidence only (large, or a task naming more than 4 distinct
-#             non-test files; never repo size, a truncated map included; a basename shared by many files counts once); a fix round never starts below implement's
-#             model; a climb's evidence is redacted; providers.ts keeps the Haiku executor on a stage the advisor is not scoped to
-#             (the no-advisor floor still raises Haiku when the router is not the preset); --model (LOKI_SESSION_MODEL) and
-#             LOKI_MODEL_DEVELOPMENT are pins; an Opus executor gets no Opus advisor under the preset; the
-#             kept-LOKI_ROUTER note (TS start path).
-#   small:    implement on haiku, no plan session, no advisor on implement, VERIFIED; the start line names the preset and the
-#             downgrade; the receipt route block records executor haiku, source preset.
-#   fix:      a wrong first attempt: the fix round climbs to sonnet (routedFix) with the opus advisor attached; no opus executor.
-#   conflict: Haiku answers a spec conflict on implement: one redo on sonnet (routeEscalate) delivers it; the conflict text's
-#             secret never reaches events.jsonl or receipt.json; the fix round that follows a wrong sonnet redo is not on haiku.
+#   policy:   parsing (empty list, unknown model, unknown role, weakest first, unreadable), the default and that it is printed, a role with no allowed model,
+#             a run model the policy does not allow, the checker's models ignoring the builder's list, "not calibrated" on a gateway and for a named model.
+#   unit:     routerEnabled; the first model (Haiku, LOKI_ALLOW_HAIKU=false -> Sonnet, LOKI_ROUTER_EXECUTOR wins); hardReason from task evidence only (large,
+#             or a task naming more than 4 distinct non-test files; never repo size, a truncated map included; a basename shared by many files counts once);
+#             providers.ts never replaces the builder's model, whatever the advisor does; --model (LOKI_SESSION_MODEL) and LOKI_MODEL_DEVELOPMENT are pins;
+#             an Opus builder gets no Opus advisor; the kept-LOKI_ROUTER note (TS start path).
+#   small:    implement on haiku, no plan session, no advisor on implement, VERIFIED; the start lines name the policy, the run records the smaller first model; the receipt's
+#             model_policy names the build models and the checker's own.
+#   fix:      a wrong first attempt: the fix round goes back to haiku with the opus advisor attached; no opus builder.
+#   conflict: Haiku answers a spec conflict on implement: one redo on sonnet delivers it; the conflict text's secret never reaches events.jsonl or
+#             receipt.json; the fix round that follows a wrong sonnet redo is not on haiku.
 #   hard:     a repo with 12 more source files and a one-file task: no plan session, also with the repo map truncated
 #             (LOKI_E10_REPOMAP_MAX_FILES=3); index.ts named in a repo with 6 index.ts: no plan; three spelled-out
 #             paths in a two-package monorepo: no plan; a task naming 6 files: the plan session
-#             runs on opus, with no advisor, and the preset plan instruction.
+#             runs on opus, with no advisor, and hands off to the smaller model.
 #   already:  Haiku claims already-done with no diff: one sonnet redo (trigger already_done_claim).
 #   notice:   LOKI_IMPLEMENT_HAIKU_FIRST=1 prints the deprecation note once and maps to LOKI_ROUTER=auto; --haiku with
-#             LOKI_ROUTER=1 prints one line and keeps LOKI_ROUTER=1.
+#             LOKI_ROUTER=0 prints one line and keeps LOKI_ROUTER=0.
 #   auth:     an engine10 SDK session carries the user's credential helper and auth or proxy env from ~/.claude/settings.json (project-only sources).
-#   default:  without LOKI_ROUTER=auto (stray LOKI_ROUTER_EXECUTOR=haiku set) nothing is routed: no haiku, no advisor.
-#   pins:     LOKI_SESSION_MODEL=sonnet wins over the preset; LOKI_ALLOW_HAIKU=false makes the executor sonnet.
-#   wall:     the Wall author runs on the preset executor (sizing.ts wallModel): haiku under the preset (also for a large task and
-#             for the sequential Wall's re-author rung); the already-done confirmation stays on the judge tier (wallPinModel: sonnet
-#             under the preset, LOKI_E10_WALL_TIER wins) and the cascade model stays sonnet; sonnet without the preset, with LOKI_ALLOW_HAIKU=false, with an explicit
-#             LOKI_E10_WALL_TIER and with a model pin (LOKI_MODEL_OVERRIDE, LOKI_SESSION_MODEL); the start line names the reason;
-#             e2e: a forced Wall session runs on haiku, its Wall conflict is refereed on sonnet, and on sonnet under LOKI_E10_WALL_TIER=sonnet.
+#   default:  without LOKI_ROUTER=auto (stray LOKI_ROUTER_EXECUTOR=haiku set) nothing starts on haiku and no advisor is attached.
+#   pins:     LOKI_SESSION_MODEL=sonnet wins over the cheap-first start; LOKI_ALLOW_HAIKU=false makes the first model sonnet.
+#   wall:     the blind test writer runs on the checker's own model (sizing.ts wallModel), never on the builder's: sonnet whatever builds; an explicit
+#             LOKI_E10_WALL_TIER, a test role and a --model pin's ceiling still set it; the already-done confirmation stays on the judge tier (wallPinModel).
 #
-# Planted defects used to prove this test can fail (each reverted afterwards):
-#   1. flag.ts routerMode: drop the "auto" value (every preset leg fails).
-#   2. unit_model.ts routeRecord: drop the preset branch (small leg: implement runs on the floor, not haiku).
-#   3. providers.ts planRouterSession: drop the scope-off keep (small leg: haiku implement swapped to sonnet).
-#   4. unit_model.ts routedFix: carry the last fix model only (unit: a lint-only round after a sonnet implement descends to haiku).
-#   5. model_rank.ts climb: evidence not redacted (unit: the token stays in the climb evidence; the run record is also redacted downstream).
-#   6. decision.ts envOverride: drop LOKI_SESSION_MODEL (pins leg: implement on haiku under --model sonnet).
+# Planted defects used to prove this test can fail (each reverted afterwards; 1 to 6, 10 and 11 are written for the policy and not yet planted):
+#   1. policy.ts parseModelPolicy: accept an empty list (policy: empty). 2. policy.ts checkerModels: return the run's model (policy: checker, and the small
+#      leg's receipt). 3. policy.ts resolveModelPolicy: default to the whole ladder for a named model (policy: named). 4. policy.ts escalateBuild: emit no
+#      event (conflict leg). 5. providers.ts planRouterSession: change the model when the advisor is missing (unit: keep).
+#   6. policy.ts envOverride: drop LOKI_SESSION_MODEL or LOKI_MODEL_DEVELOPMENT (unit: pins).
 #   7. plan.ts: plan every task under the preset (small leg: a plan session runs).
 #   8. sizing.ts hardReason: count repo files instead of task-named files (unit, and hard leg: a one-file task gets an opus plan).
-#   9. decision.ts envOverride: drop LOKI_MODEL_DEVELOPMENT (unit: devpin).
 #  10. providers.ts planRouterSession: drop the opus-executor no-advisor line (unit, and hard leg: plan advisor opus).
-#  11. implement_route.ts routeEscalate: never treat a no-diff already-done claim as a climb (already leg).
+#  11. policy.ts redoOnNext: never treat a no-diff already-done claim as a reason to move (already leg).
 #  12. bin/loki: drop the LOKI_IMPLEMENT_HAIKU_FIRST mapping (notice legs).
 #  13. bin/loki: drop the kept-LOKI_ROUTER line for --haiku (notice leg).
 #  14. start.ts: drop the kept-LOKI_ROUTER line for --haiku (unit: tsnote).
 #  15. sizing.ts hardReason: a truncated repo map counts as hard (unit: trunc; hard leg: truncated map plans).
 #  16. sizing.ts namedDistinct: count matched repo paths, not names as written (unit: mono1; hard leg: monorepo index.ts plans).
-#  17. sizing.ts wallModel: drop the preset branch (unit: wall:*; wall leg: the Wall author runs on sonnet).
-#  18. sizing.ts wallModel: drop the envOverride check (unit: wall:sesspin, wall:override give haiku).
-#  19. conflict_resume.ts refereeModel: wallModel() instead of wallPinModel() (wall leg: the referee runs on haiku).
-#  20. already_done.ts: confirm on wallModel() instead of wallPinModel() (unit: ad:preset gives haiku).
+#  20. already_done.ts: confirm on the builder's model instead of wallPinModel() (unit: ad:preset gives haiku).
 #  21. sizing.ts namedDistinct: add every matched basename even when a spelled-out path has it (unit: spelled3; hard leg:
 #      three spelled-out paths in a two-package monorepo plan).
 #  22. sizing.ts namedDistinct: drop the optional leading "./" (unit: dot5 is null).
 #  23. sizing.ts sizeTask: size "large" on namedFiles again instead of namedDistinct (unit: mono9 is large).
-#  24. providers.ts claudeProvider: drop the compactWindowSettings merge (small leg: the haiku implement with no
+#  24. providers.ts claudeTurn: drop the compactWindowSettings merge (small leg: the haiku implement with no
 #      advisor carries no window). 25. buildSdkLoopOptions: drop it (unit: sdkwin). 26. compactWindowSettings:
 #      give Sonnet the window (unit: win, and the fix leg's sonnet round).
 #  26b. providers.ts: drop the `title` option from the SDK query (or engine10SessionTitle): unit sdktitle fails (last field false).
 #  27. implement.ts: drop `routerRedid ||` from challenge() (already leg: implement models read 'haiku sonnet sonnet').
-#  28. implement_route.ts routeEscalate: run the claim redo with `first` unchanged (already leg: the redo brief has no challenge).
+#  28. policy.ts redoOnNext: run the claim redo with `first` unchanged (already leg: the redo brief has no challenge).
 #  29. implement.ts: pass `false` for resumeAfterEmptyDone's challenge (already leg: the empty-done correction after the redo has no challenge).
 #  30. providers.ts buildSdkLoopOptions: drop the userAuthSettings block (user-settings auth leg: engine=project;none;noplugins;{}).
 # ROLE-MODELS (--plan-model ... --models, util/claude_model.ts): no role set keeps every per-call default and the start header (unit none= leg; the
@@ -70,13 +59,13 @@
 #   Mutations, each run and killed:
 #  31. session.ts withRoleModel: return opts unchanged (mixed, plan-only and dev-pin legs).
 #  32. providers.ts claudeModelFor: drop the LOKI_E10_ROLE_MODEL return (override leg: plan haiku under LOKI_MODEL_OVERRIDE + ANTHROPIC_BASE_URL).
-#  33. fix.ts: let routedFix run under a dev pin (dev pin leg: events.jsonl records a climb).
+#  33. policy.ts resolveModelPolicy: allow more than the dev role's model (dev pin leg: events.jsonl records a move).
 #  34. advisor_probe.ts routerAdvisorModel: always ROUTER_ADVISOR_MODEL (unit set= and the advisor leg).
 #  35. supervisor.ts: drop the role value from the engine10 argv (every role e2e leg).
-#  36. providers.ts buildSdkLoopOptions: drop disableAllHooks (#655 hooks leg: engine=undefined). 37. claudeProvider argv: drop the --setting-sources pair
+#  36. providers.ts buildSdkLoopOptions: drop disableAllHooks (#655 hooks leg: engine=undefined). 37. claudeTurn argv: drop the --setting-sources pair
 #      (cli=false). 38. opus_consult.ts or patch_protocol.ts: drop the --settings pair (calls=false).
 #  39. providers.ts buildSdkLoopOptions: settingSources back to ["project"] under engine10 (#665 leg: first field). 40. projectGuidance: read a symlink (fifth field true).
-#      41. sdkQueryProvider: drop the projectGuidance prefix (eighth field false). 42. doctor.ts defaultRoundTrip: drop the home-folder cwd (tenth field false).
+#      41. sdkTurn: drop the projectGuidance prefix (eighth field false). 42. doctor.ts defaultRoundTrip: drop the home-folder cwd (tenth field false).
 #  43. route.sh loki_route_dispatch: drop the `_route_role_preview || return 8` call (issue dry-run legs: rc 0, "nothing was started").
 #  44. route.sh (#759): put the task back in front of the flags with no `--` (DASH router legs: -h, --dangerously-skip-permissions, -x, PRD -h).
 #  45. route.sh (#759): drop the --brief type override (DASH brief-words legs: issue, issue, prd, PRD file not found).
@@ -84,15 +73,14 @@
 #  47. start.ts engineArgv (#759): drop the `--` separator (DASH twin leg). 48. start.ts: drop the brief marker (DASH twin leg: brief=undefined).
 #  49. route.sh (#759): decide the bare verb on the --brief type instead of the classified one (DASH brief words: the flag-first --brief acme/x#5 is no longer run).
 #  50. route.sh (#765): drop the --words mark before `--` (DASH router and DASH brief words legs). 51. start.ts engineArgv (#765): drop --words (DASH twin leg).
-#   Equivalent, not killable here: childEnv sending a role pin through routerSessionPin (it differs only with the router on and the advisor
-#   unavailable, which the stub does not produce); the run() cap guard (childEnv pins opts.roleModel either way).
+#   Equivalent, not killable here: the run() cap guard (childEnv pins opts.roleModel either way).
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
 need git
 need python3
 cd "$ROOT" || exit 2
 
-echo "TEST: router auto preset (Haiku executes, Opus plans hard tasks, the router ladder climbs)"
+echo "TEST: which model does what (the policy, a cheap-first start, models per role)"
 
 FIX="$ROOT/tests/min/fixtures/e2e"
 export LOKI_TS_ENTRY="$ROOT/loki-ts/dist/loki.js"
@@ -103,18 +91,16 @@ TOKEN="ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab"
 # --- unit: the pure decisions, through the source -------------------------------------------------------------------
 U="$(cd "$ROOT/loki-ts" && env -u LOKI_SESSION_MODEL -u LOKI_MODEL_OVERRIDE -u LOKI_CLAUDE_MODEL_DEVELOPMENT -u LOKI_MODEL_DEVELOPMENT -u LOKI_ROUTER_EXECUTOR -u LOKI_ALLOW_HAIKU -u LOKI_IMPLEMENT_HAIKU_FIRST -u LOKI_COST_PROFILE LOKI_ROUTER=auto \
   LOKI_DIR="$T/unit-loki" TOKEN="$TOKEN" bun -e '
-import { routerMode, presetExecutor } from "./src/runner/router/flag.ts";
-import { routeRecord, routedFix, routerActive } from "./src/runner/router/unit_model.ts";
+import { routerEnabled, presetExecutor } from "./src/runner/router/flag.ts";
+import { envOverride } from "./src/runner/router/policy.ts";
 import { hardReason, sizeTask } from "./src/engine10/sizing.ts";
 import { buildSdkLoopOptions, compactWindowSettings, engine10SessionTitle } from "./src/runner/providers.ts";
-import { climb } from "./src/runner/model_rank.ts";
 import { planRouterSession } from "./src/runner/providers.ts";
 import { routerKeptNote } from "./src/util/cost_profile.ts";
 import { parseStartArgs } from "./src/commands/start.ts";
 const files = (n) => ({ files: Array.from({ length: n }, (_, i) => `src/f${i}.ts`).concat(["tests/a.test.ts", "b_test.go"]), entries: [], truncated: false });
 const out = [];
-out.push(`mode=${routerMode({ LOKI_ROUTER: "auto" })}`, `exec=${presetExecutor({}).model}`, `nohaiku=${presetExecutor({ LOKI_ALLOW_HAIKU: "false" }).model}`, `fixed=${presetExecutor({ LOKI_ROUTER_EXECUTOR: "sonnet" }).model}`);
-const rr = routeRecord("claude (provider default)", undefined); out.push(`record=${rr.source}:${rr.model}:${rr.valid}`);
+out.push(`on=${["auto", "1", "on", "true", "0", "off", ""].map((v) => routerEnabled({ LOKI_ROUTER: v }) ? 1 : 0).join("")}`, `exec=${presetExecutor({}).model}`, `nohaiku=${presetExecutor({ LOKI_ALLOW_HAIKU: "false" }).model}`, `fixed=${presetExecutor({ LOKI_ROUTER_EXECUTOR: "sonnet" }).model}`);
 const named = (n) => "change " + Array.from({ length: n }, (_, i) => `f${i}.ts`).join(", ") + " and a.test.ts";
 out.push(`hard:bigrepo=${hardReason("normal", files(50), "fix the add function")}`, `hard:names4=${hardReason("normal", files(12), named(4))}`, `hard:names5=${hardReason("normal", files(12), named(5)) !== null}`, `hard:large=${hardReason("large", files(1), "x")}`, `hard:trunc=${hardReason("small", { ...files(1), truncated: true }, "fix the add function")}`);
 const mono = { files: Array.from({ length: 6 }, (_, i) => `pkg${i}/index.ts`), entries: [], truncated: false };
@@ -124,42 +110,96 @@ out.push(`hard:mono1=${hardReason("normal", mono, "fix the export in index.ts")}
 out.push(`hard:dot5=${hardReason("normal", mono, "fix ./pkg0/index.ts, ./pkg1/index.ts, ./pkg2/index.ts, ./pkg3/index.ts and ./pkg4/index.ts") !== null}`, `hard:updir5=${hardReason("normal", mono, "fix ../pkg0/index.ts, ../pkg1/index.ts, ../pkg2/index.ts, ../pkg3/index.ts and ../pkg4/index.ts")}`);
 const mono9 = { files: Array.from({ length: 9 }, (_, i) => `pkg${i}/index.ts`), entries: [], truncated: false }, bunTests = { runners: ["bun"], tests: [] };
 out.push(`size:mono9=${sizeTask("fix the export in index.ts", mono9, bunTests).size}`, `size:spelled9=${sizeTask("fix " + mono9.files.map((f) => "./" + f).join(", "), mono9, bunTests).size}`);
-const lint = [{ signature: "lint:eslint" }];
-const f = routedFix("claude (provider default)", { implement: { route_model: "claude-sonnet-5-5" }, fix: { model: "claude-haiku-5-5" } }, { repeated: false, stall: false, groups: lint, reason: "lint" });
-out.push(`nodescend=${f.pin}`);
-const g = routedFix("claude (provider default)", { implement: { route_model: "claude-haiku-5-5" } }, { repeated: false, stall: false, groups: [{ signature: "bun:calc.test.ts" }], reason: "x" });
-out.push(`climb1=${g.pin}`);
-out.push(`redact=${climb("run", "claude-haiku-5-5", "spec_conflict", `token ${process.env.TOKEN} here`).evidence.includes(process.env.TOKEN)}`);
 const keep = planRouterSession({ model: "claude-haiku-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "auto", LOKI_ADVISOR_SCOPE: "off" } });
 const fix = planRouterSession({ model: "claude-sonnet-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "auto" } });
-const r1 = planRouterSession({ model: "claude-haiku-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "1", LOKI_ADVISOR_SCOPE: "off" } });
-out.push(`scopeoff=${JSON.stringify(keep)}`, `fixadv=${fix?.settings?.advisorModel}`, `router1floor=${r1?.model}`);
-out.push(`pin=${routerActive({ LOKI_ROUTER: "auto", LOKI_SESSION_MODEL: "sonnet" })}`, `devpin=${routerActive({ LOKI_ROUTER: "auto", LOKI_MODEL_DEVELOPMENT: "sonnet" })}`);
-out.push(`opusadv=${JSON.stringify(planRouterSession({ model: "claude-opus-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "auto" } }))}`, `opusadv1=${planRouterSession({ model: "claude-opus-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "1" } })?.settings?.advisorModel}`);
-out.push(`adc=${climb("run", "claude-haiku-5-5", "already_done_claim", "x")?.to}`);
+const old = planRouterSession({ model: "claude-haiku-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.1", env: { LOKI_ROUTER: "auto" } });
+out.push(`scopeoff=${JSON.stringify(keep)}`, `fixadv=${fix?.settings?.advisorModel}`, `noadvisor=${old?.model ?? "unchanged"}`);
+out.push(`pin=${envOverride({ LOKI_SESSION_MODEL: "sonnet" })}`, `devpin=${envOverride({ LOKI_MODEL_DEVELOPMENT: "sonnet" })}`, `nopin=${envOverride({})}`);
+out.push(`opusadv=${JSON.stringify(planRouterSession({ model: "claude-opus-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "auto" } }))}`, `opusadv1=${JSON.stringify(planRouterSession({ model: "claude-opus-5-5", runDir: "/nonexistent", claudeCodeVersion: "2.1.316", env: { LOKI_ROUTER: "1" } }))}`);
 { const saved = process.env.LOKI_ROUTER; delete process.env.LOKI_ROUTER; // router off: the window does not depend on the router
   out.push(`sdkwin=${["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"].map((m) => buildSdkLoopOptions({ tier: "development", model: m, cwd: "/nonexistent" }).settings?.autoCompactWindow ?? "none").join(",")}`);
   { const fs = await import("node:fs"), src = fs.readFileSync("./src/runner/providers.ts", "utf8"); // EXP-0002b: a title in the SDK query options skips the uncached Haiku title call
     out.push(`sdktitle=${engine10SessionTitle({ LOKI_E10_STAGE: "plan" }, "x\n<<<TASK\nfix the off-by-one\nin paginate() please " + "y".repeat(80) + "\nTASK\nmore")}|${engine10SessionTitle({ LOKI_E10_STAGE: "intake" }, "no task block")}|${engine10SessionTitle({}, "<<<TASK\nz\nTASK")}|${/includePartialMessages: true,[^\n]*\n\s*\.\.\.\(engine10SessionTitle\(process\.env, call\.prompt\) \? \{ title: engine10SessionTitle\(process\.env, call\.prompt\) \}/.test(src)}`); }
   out.push(`win=${["haiku", "sonnet", "opus", "openrouter/x/y"].map((m) => (compactWindowSettings(m)?.autoCompactWindow ?? "none") + "/" + (compactWindowSettings(m, true)?.autoCompactWindow ?? "none")).join(",")}`);
   process.env.LOKI_ROUTER = saved; }
-out.push(`kept=${routerKeptNote("--haiku", { LOKI_ROUTER: "1" }) !== ""}:${routerKeptNote("--haiku", { LOKI_ROUTER: "auto" })}:${routerKeptNote("--haiku", {})}`);
-const errs = []; const pe = {}; const saved = process.env.LOKI_ROUTER; process.env.LOKI_ROUTER = "1";
+out.push(`kept=${routerKeptNote("--haiku", { LOKI_ROUTER: "0" }) !== ""}:${routerKeptNote("--haiku", { LOKI_ROUTER: "auto" })}:${routerKeptNote("--haiku", {})}`);
+const errs = []; const pe = {}; const saved = process.env.LOKI_ROUTER; process.env.LOKI_ROUTER = "0";
 parseStartArgs(["--haiku", "--cost", "lean", "task"], (x) => errs.push(x), () => {}, (k, v) => { pe[k] = v; }); process.env.LOKI_ROUTER = saved;
 out.push(`tsnote=${errs.filter((e) => e.includes("is already set and wins")).length}:${pe.LOKI_ROUTER ?? "unset"}`);
-const { wallModel, wallFirstModel } = await import("./src/engine10/sizing.ts"); const { modelDowngrades } = await import("./src/runner/model_downgrades.ts");
+const { wallModel } = await import("./src/engine10/sizing.ts"); const { modelDowngrades } = await import("./src/runner/model_downgrades.ts");
 const fam = (m) => (m.match(/haiku|sonnet|opus/) ?? [m])[0], A = { LOKI_ROUTER: "auto", LOKI_E10_WALL: "1" };
-out.push(`wall:preset=${fam(wallModel(A))}:${fam(wallFirstModel("large", A))}:${fam(wallFirstModel("small", { ...A, LOKI_E10_WALL_CONCURRENT: "0" }))}`, `wall:off=${fam(wallModel({}))}`, `wall:nohaiku=${fam(wallModel({ ...A, LOKI_ALLOW_HAIKU: "false" }))}`, `wall:tier=${fam(wallModel({ ...A, LOKI_E10_WALL_TIER: "sonnet" }))}`, `wall:override=${fam(wallModel({ ...A, LOKI_MODEL_OVERRIDE: "sonnet" }))}`, `wall:sesspin=${fam(wallModel({ ...A, LOKI_SESSION_MODEL: "sonnet" }))}`);
+out.push(`wall:preset=${fam(wallModel(A))}`, `wall:off=${fam(wallModel({}))}`, `wall:nohaiku=${fam(wallModel({ ...A, LOKI_ALLOW_HAIKU: "false" }))}`, `wall:tier=${fam(wallModel({ ...A, LOKI_E10_WALL_TIER: "haiku" }))}`, `wall:override=${fam(wallModel({ ...A, LOKI_MODEL_OVERRIDE: "sonnet" }))}`, `wall:sesspin=${fam(wallModel({ ...A, LOKI_SESSION_MODEL: "sonnet" }))}`);
 out.push(`wall:why=${modelDowngrades("claude", A).find((d) => d.stage === "wall")?.reason}`);
-const { checkAlreadyDone } = await import("./src/engine10/already_done.ts"); const { cascadeImplementModel } = await import("./src/engine10/sizing.ts");
+const { checkAlreadyDone } = await import("./src/engine10/already_done.ts");
 const adModel = async (env) => { const saved = { ...process.env }; Object.assign(process.env, env); const seen = []; const ctx = { model: "claude (provider default)", runId: "r", repoDir: "/nonexistent", emit: () => {}, sessions: { run: async (o) => { seen.push(o.model); return { markers: { alreadyDone: null } }; } } };
   await checkAlreadyDone(ctx, new AbortController().signal, "add frobnicate", { files: ["src/f.ts"], entries: [{ path: "src/f.ts", symbols: ["frobnicate"] }], truncated: false }, { runners: ["bun"], tests: [{ runner: "bun", path: "tests/frobnicate.test.ts" }] });
   for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); return seen.map(fam).join(",") || "none"; };
-out.push(`ad:preset=${await adModel({})}`, `ad:tier=${await adModel({ LOKI_E10_WALL_TIER: "haiku" })}`, `ad:why=${modelDowngrades("claude", A).find((d) => d.stage === "already_done")?.reason}`, `cascade=${fam(cascadeImplementModel(A))}`);
+out.push(`ad:preset=${await adModel({})}`, `ad:tier=${await adModel({ LOKI_E10_WALL_TIER: "haiku" })}`, `ad:why=${modelDowngrades("claude", A).find((d) => d.stage === "already_done")?.reason}`);
 console.log(out.join(" "));
 ' 2>&1)"
-want="mode=auto exec=haiku nohaiku=sonnet fixed=sonnet record=preset:claude-haiku-5-5:true hard:bigrepo=null hard:names4=null hard:names5=true hard:large=task sized large hard:trunc=null hard:spelled3=null hard:suffix=null hard:mono1=null hard:mono5=true hard:dot5=true hard:updir5=null size:mono9=normal size:spelled9=large nodescend=claude-sonnet-5-5 climb1=claude-sonnet-5-5 redact=false scopeoff=null fixadv=opus router1floor=sonnet pin=false devpin=false opusadv=null opusadv1=opus adc=claude-sonnet-5-5 sdkwin=100000,1000000,1000000 sdktitle=loki plan: fix the off-by-one in paginate() please yyyyyyyyyyyyyyyyyyyy|loki intake|undefined|true win=100000/100000,1000000/1000000,1000000/1000000,none/100000 kept=true:: tsnote=1:unset wall:preset=haiku:haiku:haiku wall:off=sonnet wall:nohaiku=sonnet wall:tier=sonnet wall:override=sonnet wall:sesspin=sonnet wall:why=Wall pin (LOKI_ROUTER=auto preset executor) ad:preset=sonnet ad:tier=haiku ad:why=already-done check pin cascade=sonnet"
-[ "$U" = "$want" ] && ok "unit: preset executor and record, hardReason on task evidence only, never descend, redacted climb evidence, scoped advisor keeps the executor, --model and LOKI_MODEL_DEVELOPMENT pin, no opus advisor on an opus executor, an already-done claim climbs, the kept-router note, the Wall on the preset executor unless pinned" || bad "unit gave: $U"
+want="on=1111000 exec=haiku nohaiku=sonnet fixed=sonnet hard:bigrepo=null hard:names4=null hard:names5=true hard:large=task sized large hard:trunc=null hard:spelled3=null hard:suffix=null hard:mono1=null hard:mono5=true hard:dot5=true hard:updir5=null size:mono9=normal size:spelled9=large scopeoff=null fixadv=opus noadvisor=claude-haiku-5-5 pin=sonnet devpin=sonnet nopin=null opusadv=null opusadv1=null sdkwin=100000,1000000,1000000 sdktitle=loki plan: fix the off-by-one in paginate() please yyyyyyyyyyyyyyyyyyyy|loki intake|undefined|true win=100000/100000,1000000/1000000,1000000/1000000,none/100000 kept=true:: tsnote=1:unset wall:preset=sonnet wall:off=sonnet wall:nohaiku=sonnet wall:tier=haiku wall:override=sonnet wall:sesspin=sonnet wall:why=the checker's own model ad:preset=sonnet ad:tier=haiku ad:why=already-done check pin"
+[ "$U" = "$want" ] && ok "unit: the cheap-first start and its first model, hardReason on task evidence only, a missing or scoped advisor never changes the builder, --model and LOKI_MODEL_DEVELOPMENT pin, no opus advisor on an opus builder, the kept-router note, the blind test writer on the checker's own model" || bad "unit gave: $U"
+
+# --- the model policy (#932, #934), through the source ---------------------------------------------------------------
+PO="$(cd "$ROOT/loki-ts" && T="$T" bun --no-env-file --config=/dev/null -e '
+import { parseModelPolicy, resolveModelPolicy, policyLines, nextAllowed, policyInForce, policyStatement, policyStatementLines, startSettings, MODEL_POLICY_ENV } from "./src/runner/router/policy.ts";
+import { lineCheckModel } from "./src/engine10/stages/xreview.ts";
+import { writeFileSync } from "node:fs";
+const say = (k, v) => console.log(k + " " + (typeof v === "string" ? v : JSON.stringify(v)));
+const block = (l) => "model_policy:\n  claude:\n    " + l + "\n", err = (t) => { const r = parseModelPolicy(t); return "error" in r ? r.error : "accepted"; };
+say("empty", err(block("build: []")));
+say("order", err(block("build: [opus, haiku]")));
+say("role", err(block("buidl: [haiku]")));
+say("model", err(block("build: [sonet]")));
+say("broken", err("model_policy:\n  claude: [\n") !== "accepted");
+say("none", parseModelPolicy("provider: claude\n"));
+const D = { LOKI_SESSION_MODEL: "sonnet", LOKI_SESSION_MODEL_SOURCE: "default" }, f = process.env.T + "/policy.yaml";
+const r = (env, runModel, file = null, adapter = "claude") => resolveModelPolicy({ env, adapter, runModel, repoDir: null, file });
+const who = (p) => ["proof-session", "blind-writer", "line-mapping"].map((k) => p.checker[k].model + ":" + p.checker[k].how).join(",");
+const d = r(D, "sonnet");
+say("default", d.build.join(">") + " " + d.source); console.log(policyLines(d).join("\n"));
+say("named", r({ LOKI_SESSION_MODEL: "haiku" }, "haiku").build.join(">"));
+say("tier", r({ ...D, LOKI_MAX_TIER: "sonnet" }, "sonnet").build.join(">"));
+writeFileSync(f, block("build: [haiku, sonnet]"));
+const p = r(D, "sonnet", f);
+say("file", p.build.join(">") + " " + p.source + " start=" + startSettings(p, D, "sonnet").LOKI_CLAUDE_MODEL_DEVELOPMENT + " next=" + nextAllowed(p, "haiku") + "," + nextAllowed(p, "sonnet"));
+say("refused", r({ LOKI_SESSION_MODEL: "opus" }, "opus", f).error);
+say("checker", [who(d), who(p), who(r({ LOKI_SESSION_MODEL: "haiku" }, "haiku"))].every((x, _, a) => x === a[0]) + " " + who(d));
+say("gateway", who(r({ ...D, ANTHROPIC_BASE_URL: "http://gateway.test" }, "sonnet")));
+say("sitemodel", who(r({ LOKI_MODEL_OVERRIDE: "qwen3-coder", ANTHROPIC_BASE_URL: "http://gateway.test" }, "qwen3-coder")));
+say("quoted", err("\"model_policy\":\n  claude:\n    build: []\n"));
+say("plaincall", err("model_policy:\n  opencode:\n    build: [openai/gpt-5]\n    line-mapping: [openai/gpt-5]\n"));
+console.log(policyLines(r({ ...D, LOKI_ROLE_TEST: "opus" }, "sonnet")).at(-1));
+writeFileSync(f, block("line-mapping: [opus]"));
+say("mapping", who(r(D, "sonnet", f)).split(",")[2]);
+const carried = { ...D, [MODEL_POLICY_ENV]: JSON.stringify(p) };
+writeFileSync(f, block("build: [opus]"));
+say("carried", policyInForce("claude", "sonnet", carried).build.join(">") + " " + lineCheckModel({ provider: "claude", model: "sonnet" }, carried));
+const at = (type, data, stage = "fix") => ({ type, stage, data });
+const st = policyStatement(p, "claude-opus-5-6", [at("cost", { usd: 0.1 }, "implement"), at("route.escalated", { from: "haiku", to: "sonnet", reason: "the same checks fail", by: "model" }), at("cost", { usd: 0.4 })]);
+console.log(policyStatementLines(st).join("\n"));
+' 2>&1)"
+has "policy: an empty list is refused by role and adapter" "$PO" "empty model_policy.claude.build allows no model"
+has "policy: the weakest model comes first" "$PO" "order model_policy.claude.build must list the weakest model first, and haiku is weaker than opus before it"
+has "policy: an unknown role is refused with the ones there are" "$PO" "role model_policy.claude.buidl: unknown key (allowed: blind-writer, build, line-mapping, proof-session, what-next)"
+has "policy: an unknown model is refused with the nearest one" "$PO" "model model_policy.claude.build: unknown model 'sonet' on the claude provider; use haiku, sonnet, opus or fable, or a model id from the catalog (nearest: sonnet)"
+has "policy: a block that cannot be read is an error, never no policy" "$PO" "broken true"
+has "policy: a file without the block is no policy" "$PO" 'none {"policy":{}}'
+has "policy: the default starts on the run's model and may move to opus" "$PO" "default sonnet>opus default"
+has "policy: the default is printed and says it is not measured" "$PO" "model policy: build on sonnet, then opus when the work stalls (Loki's default; solving with a move to a stronger model is not measured yet)"
+has "policy: a model the person named is the only one allowed" "$PO" "named haiku"
+has "policy: LOKI_MAX_TIER bounds where work may move" "$PO" "tier sonnet"
+has "policy: loki.yaml names the start and the next model, and there is none after the last" "$PO" "file haiku>sonnet file start=haiku next=sonnet,null"
+has "policy: a model the file does not allow is refused before the run" "$PO" "refused the model opus is not allowed for build on claude by policy.yaml (model_policy.claude.build: haiku, sonnet)"
+has "checker: the three roles run on the pinned model whatever builds" "$PO" "checker true claude-sonnet-5-5:pinned,claude-sonnet-5-5:pinned,claude-sonnet-5-5:pinned"
+has "checker: a gateway uses its own model" "$PO" "gateway sonnet:own,sonnet:own,"
+has "checker: a gateway run on a name only that gateway knows is checked on it, never on one it may not serve" "$PO" "sitemodel qwen3-coder:own,qwen3-coder:own,qwen3-coder:own"
+has "policy: a quoted key is the same block, never no policy" "$PO" "quoted model_policy.claude.build allows no model"
+has "policy: a call with no tools takes a Claude model on every adapter" "$PO" "plaincall model_policy.opencode.line-mapping: unknown model 'openai/gpt-5'"
+has "checker: a model a person names is printed as theirs and not calibrated" "$PO" "named by the test role; checker model not calibrated"
+has "checker: loki.yaml can name the model that reads the lines" "$PO" "mapping claude-opus-5-5:override"
+has "policy: a run reads the policy it started with, not the file as it is now" "$PO" "carried haiku>sonnet claude-sonnet-5-5"
+has "receipt: a move names both models, what each cost and the reason" "$PO" 'Escalations: haiku ($0.10) to sonnet ($0.40): the same checks fail'
 
 # --- user-settings auth on the SDK route: an engine10 session loads no settings source, so the user's credential helper and auth or proxy env ------
 # from ~/.claude/settings.json are carried by Loki (never other env, never over a value the process has); outside engine10 the user source is loaded.
@@ -181,7 +221,7 @@ console.log(`engine=${e} legacy=${l} merge=${src.includes("for (const [k, v] of 
 # user source only. The two tool-less calls that load the project source pass the key as a flag. This shows the option reaches the session; it does
 # not show a planted hook stays silent (that needs a real session).
 # Planted defects (number them after the last one in this file's header list): buildSdkLoopOptions: drop disableAllHooks (engine=undefined);
-# claudeProvider argv: drop the --setting-sources pair (cli=false); opus_consult.ts: drop the --settings pair (calls=false).
+# claudeTurn argv: drop the --setting-sources pair (cli=false); sdk_invoker.ts toolLessViaCli: drop the --settings pair (calls=false).
 HK="$(cd "$ROOT/loki-ts" && env -u LOKI_E10_STAGE -u LOKI_ROUTER bun -e '
 import { buildSdkLoopOptions } from "./src/runner/providers.ts";
 const fs = await import("node:fs"), src = (f) => fs.readFileSync(f, "utf8");
@@ -189,7 +229,7 @@ process.env.LOKI_E10_STAGE = "implement"; const e = buildSdkLoopOptions({ tier: 
 delete process.env.LOKI_E10_STAGE; const l = buildSdkLoopOptions({ tier: "development", model: "claude-sonnet-5-5", cwd: "/nonexistent" });
 const flag = `"--settings", ` + "\x27" + `{"disableAllHooks":true}` + "\x27";
 const cli = src("./src/runner/providers.ts").includes(`process.env["LOKI_E10_STAGE"] && claudeFlagSupported("--setting-sources") ? ["--setting-sources", "user"] : []`);
-console.log(`engine=${e.settings?.disableAllHooks} legacy=${l.settings?.disableAllHooks} cli=${cli} calls=${["./src/features/patch_protocol.ts", "./src/features/opus_consult.ts"].every((f) => src(f).includes(flag))}`);
+console.log(`engine=${e.settings?.disableAllHooks} legacy=${l.settings?.disableAllHooks} cli=${cli} calls=${src("./src/runner/sdk_invoker.ts").includes(flag) && ["./src/features/patch_protocol.ts", "./src/features/opus_consult.ts"].every((f) => src(f).includes("toolLessViaCli("))}`);
 ' 2>&1)"
 [ "$HK" = "engine=true legacy=undefined cli=true calls=true" ] \
     && ok "#655 hooks: an engine10 SDK session carries disableAllHooks, a session outside engine10 does not, the CLI invoker loads the user source only, both tool-less project-source calls pass the key" \
@@ -225,7 +265,7 @@ const at = [g.indexOf("file=\"CLAUDE.md\""), g.indexOf("file=\".claude/rules/a.m
 console.log([JSON.stringify(e.settingSources), e.settings?.apiKeyHelper ?? "none", g.startsWith(GUIDANCE_LEAD), at.every((n, i) => n > 0 && (i === 0 || n > at[i - 1])), g.includes("GD-SYMLINK-TARGET"),
   (g.match(/<\/repository-instructions>/g) ?? []).length, projectGuidance(process.env.GD_EMPTY) === "",
   src("./src/runner/providers.ts").includes("prompt: (process.env[\"LOKI_E10_STAGE\"] || process.env[\"LOKI_PROJECT_SETTINGS\"] !== \"1\") && !resumeId ? projectGuidance(call.cwd) + call.prompt : call.prompt"),
-  ["./src/features/patch_protocol.ts", "./src/features/opus_consult.ts"].every((f) => src(f).includes("\"--setting-sources\", \"\"") && !src(f).includes("\"--setting-sources\", \"project\"")),
+  src("./src/runner/sdk_invoker.ts").includes("\"--setting-sources\", \"\"") && !src("./src/runner/sdk_invoker.ts").includes("\"--setting-sources\", \"project\""),
   src("./src/commands/doctor.ts").includes("env: providerProbeEnv(), cwd: homedir() })")].join(","));
 ' 2>&1)"
 [ "$GD" = '[],none,true,true,false,3,true,true,true,true' ] \
@@ -238,7 +278,7 @@ console.log([JSON.stringify(e.settingSources), e.settings?.apiKeyHelper ?? "none
 RU="$(cd "$ROOT/loki-ts" && env -u LOKI_MODELS -u LOKI_ROLE_PLAN -u LOKI_ROLE_DEV -u LOKI_ROLE_TEST -u LOKI_ROLE_REVIEW -u LOKI_ROLE_ADVISOR -u LOKI_ROLE_HELPER -u LOKI_ROLE_ESCALATE \
   -u LOKI_ROUTER -u LOKI_SESSION_MODEL -u LOKI_MODEL_OVERRIDE -u LOKI_MODEL_ROUTE -u LOKI_PROVIDER -u LOKI_E10_PROVIDER -u LOKI_E10_RUN_PROVIDER -u LOKI_E10_CONSULT_MODEL -u LOKI_E10_WALL_TIER LOKI_DIR="$T/role-loki" bun -e '
 import { roleSettings, roleModel, roleStartLine, roleModelsReceiptBlock, stageRole, roleConflictError } from "./src/util/claude_model.ts";
-import { wallModel, wallFirstModel } from "./src/engine10/sizing.ts";
+import { wallModel } from "./src/engine10/sizing.ts";
 import { consultModel } from "./src/features/opus_consult.ts";
 import { attemptsReviewModel } from "./src/features/attempts.ts";
 import { execSpecModel } from "./src/features/exec_spec.ts";
@@ -246,9 +286,9 @@ import { lineCheckModel } from "./src/engine10/stages/xreview.ts";
 import { routerAdvisorModel } from "./src/runner/router/advisor_probe.ts";
 import { toolLessCall } from "./src/runner/sdk_invoker.ts";
 import { parseStartArgs } from "./src/commands/start.ts";
-import { fixRoundModel } from "./src/engine10/stages/fix.ts";
+import { nextAllowed, resolveModelPolicy } from "./src/runner/router/policy.ts";
 const out = [], fam = (m) => (String(m).match(/haiku|sonnet|opus/) ?? [m])[0];
-const helpers = (e) => [wallModel(e), wallFirstModel("small", e), consultModel(e), attemptsReviewModel(e), execSpecModel(e), lineCheckModel("sonnet", e), routerAdvisorModel(e)].join(",");
+const helpers = (e) => [wallModel(e), consultModel(e), attemptsReviewModel(e), execSpecModel(e), lineCheckModel({ provider: "claude", model: "sonnet" }, e), routerAdvisorModel(e)].join(",");
 out.push(`none=${helpers({})}|${JSON.stringify(roleSettings({}))}|${roleStartLine({}) === ""}|${JSON.stringify(roleModelsReceiptBlock({}))}`);
 const R = { LOKI_MODELS: "plan=opus,dev=haiku,test=sonnet,review=sonnet,advisor=sonnet,helper=haiku", LOKI_ROLE_DEV: "sonnet" };
 out.push(`set=${helpers(R).split(",").map(fam).join(",")}|dev=${fam(roleModel("dev", R))}|plan=${fam(roleModel("plan", R))}`);
@@ -264,12 +304,12 @@ out.push(`oc=${oc.outcome.kind}`, `skipped=${JSON.stringify(roleModelsReceiptBlo
 const pe = {}, errs = []; const rc = parseStartArgs(["task", "--plan-model", "opus", "--models=dev=haiku,escalate=opus", "--dry-run"], (x) => errs.push(x), () => {}, (k, v) => { pe[k] = v; });
 const bad = parseStartArgs(["task", "--test-model", "so net"], (x) => errs.push(x), () => {}, () => {});
 out.push(`start=${pe.LOKI_ROLE_PLAN}:${pe.LOKI_MODELS}:${typeof rc === "number" ? rc : "opts"}:${bad}`);
-const fx = (env, rep) => fam(fixRoundModel("claude (provider default)", rep, false, 1, env).pinnedModel ?? "run");
-out.push(`fix=${fx({}, true)},${fx({}, false)},${fx({ LOKI_ROLE_DEV: "haiku" }, true)},${fx({ LOKI_ROLE_DEV: "haiku", LOKI_ROLE_ESCALATE: "opus" }, true)},${fx({ LOKI_ROLE_DEV: "haiku", LOKI_ROLE_ESCALATE: "opus" }, false)},${fx({ LOKI_ROLE_ESCALATE: "sonnet" }, true)}`);
+const mv = (env, run) => { const p = resolveModelPolicy({ env, adapter: "claude", runModel: run, repoDir: null, file: null }); return "error" in p ? "refused" : `${p.build.map(fam).join(">")}`; };
+out.push(`moves=${mv({ LOKI_SESSION_MODEL: "sonnet", LOKI_SESSION_MODEL_SOURCE: "default" }, "sonnet")},${mv({ LOKI_ROLE_DEV: "haiku" }, "haiku")},${mv({ LOKI_ROLE_DEV: "haiku", LOKI_ROLE_ESCALATE: "opus" }, "haiku")}`);
 console.log(out.join(" "));
 ' 2>&1)"
-RWANT='none=claude-sonnet-5-5,claude-sonnet-5-5,claude-opus-5-5,claude-sonnet-5-5,haiku,claude-sonnet-5-5,opus|{}|true|{} set=sonnet,sonnet,sonnet,sonnet,sonnet,sonnet,sonnet|dev=sonnet|plan=opus narrow=claude-opus-5-5:haiku line=models: plan opus, dev haiku, test auto, review auto, advisor auto, helper auto, escalate none route=inert refuse=refused,refused,refused,accepted,accepted ceil=true:null:null:true:null routeconf=true:null stages=plan,test,test,helper,dev,dev oc=unsupported skipped=[{"call":"toolless","reason":"openai/gpt-5 is not a Claude model and this call runs on the Anthropic API only (opencode run)"}] start=opus:dev=haiku,escalate=opus:opts:2 fix=opus,run,haiku,opus,haiku,sonnet'
-[ "$RU" = "$RWANT" ] && ok "role unit: no role keeps every per-call default; a role moves its calls; older per-call vars win; LOKI_ROLE_<R> beats LOKI_MODELS; inert under a route; bad values refused; a role above LOKI_MAX_TIER or under LOKI_MODEL_ROUTE refused; opencode non-Claude tool-less call skipped and its reason recorded for the receipt; start flags export; fix escalates to opus only with no dev pin, to escalate= when set, never under a bare dev pin" \
+RWANT='none=claude-sonnet-5-5,claude-opus-5-6,claude-sonnet-5-5,haiku,claude-sonnet-5-5,opus|{}|true|{} set=sonnet,sonnet,sonnet,sonnet,sonnet,sonnet|dev=sonnet|plan=opus narrow=claude-opus-5-5:haiku line=models: plan opus, dev haiku, test auto, review auto, advisor auto, helper auto, escalate none route=inert refuse=refused,refused,refused,accepted,accepted ceil=true:null:null:true:null routeconf=true:null stages=plan,test,test,helper,dev,dev oc=unsupported skipped=[{"call":"toolless","reason":"openai/gpt-5 is not a Claude model and this call runs on the Anthropic API only (opencode run)"}] start=opus:dev=haiku,escalate=opus:opts:2 moves=sonnet>opus,haiku,haiku>opus'
+[ "$RU" = "$RWANT" ] && ok "role unit: no role keeps every per-call default; a role moves its calls; older per-call vars win; LOKI_ROLE_<R> beats LOKI_MODELS; inert under a route; bad values refused; a role above LOKI_MAX_TIER or under LOKI_MODEL_ROUTE refused; opencode non-Claude tool-less call skipped and its reason recorded for the receipt; start flags export; stalled work moves to opus only with no dev pin, to escalate= when set, never under a bare dev pin" \
     || { bad "role unit gave: $RU"; printf '    want: %s\n' "$RWANT"; }
 RW="$(cd "$ROOT/loki-ts" && env -u LOKI_MODELS -u LOKI_ROLE_PLAN -u LOKI_ROLE_DEV -u LOKI_ROLE_ESCALATE -u LOKI_ROUTER -u LOKI_SESSION_MODEL -u LOKI_MODEL_OVERRIDE -u LOKI_MODEL_DEVELOPMENT -u LOKI_ALLOW_HAIKU bun -e '
 import { withRoleModel, childEnv, startedModelOf } from "./src/engine10/session.ts";
@@ -365,7 +405,7 @@ const out = [];
 out.push("unset=" + row({}), "full=" + row({ LOKI_SESSION: "full" }), "bare=" + row({ LOKI_SESSION: "bare" }), "Bare=" + row({ LOKI_SESSION: " Bare " }), "bear=" + row({ LOKI_SESSION: "bear" }));
 out.push("auto-top=" + row({ LOKI_SESSION: "auto" }, { model: "claude-opus-5-5" }), "auto-dev=" + row({ LOKI_SESSION: "auto" }, { model: "claude-sonnet-5-5" }), "auto-new=" + row({ LOKI_SESSION: "auto" }, { model: "claude-new-9" }));
 out.push("opencode=" + row({ LOKI_SESSION: "bare" }, { provider: "opencode" }), "cli=" + row({ LOKI_SESSION: "bare", LOKI_E10_INVOKER: "cli" }), "legacybash=" + row({ LOKI_SESSION: "bare", LOKI_LEGACY_BASH: "1" }), "road=" + row({ LOKI_SESSION: "bare" }, { inScope: false }));
-const sw = [["LOKI_E10_PLAN", "always"], ["LOKI_ROUTER", "1"], ["LOKI_E10_FIX_RESUME", "1"], ["LOKI_E10_ATTEMPTS", "2"], ["LOKI_E10_CASCADE", "1"], ["LOKI_E10_REPRO", "1"], ["LOKI_E10_VERIFIED_FINISH", "1"], ["LOKI_E10_WALL", "1"], ["LOKI_PERMISSION_POLICY", "compiled"], ["LOKI_CONFIRM", "1"], ["LOKI_E10_CASCADE_V0", "1"]];
+const sw = [["LOKI_E10_PLAN", "always"], ["LOKI_ROUTER", "1"], ["LOKI_E10_FIX_RESUME", "1"], ["LOKI_E10_ATTEMPTS", "2"], ["LOKI_E10_REPRO", "1"], ["LOKI_E10_VERIFIED_FINISH", "1"], ["LOKI_E10_WALL", "1"], ["LOKI_PERMISSION_POLICY", "compiled"], ["LOKI_CONFIRM", "1"], ["LOKI_E10_CASCADE_V0", "1"]];
 out.push("conflicts=" + sw.map(([k, v]) => `${k}:${row({ LOKI_SESSION: "bare", [k]: v })}:${row({ LOKI_SESSION: "auto", [k]: v })}`).join(","));
 out.push("early-haiku=" + row({ LOKI_SESSION: "bare", LOKI_E10_ATTEMPTS_EARLY: "1" }, { model: "claude-haiku-5-5" }) + ":" + row({ LOKI_SESSION: "bare", LOKI_E10_ATTEMPTS_EARLY: "1" }, { model: "claude-opus-5-5" }));
 out.push("control=" + sv.sessionModeConflicts({}).length + ":" + sv.sessionModeConflicts({}, "claude-haiku-5-5").length);
@@ -390,7 +430,7 @@ opencode=full/set/-/-
 cli=full/set/-/-
 legacybash=full/set/-/-
 road=full/set/-/-
-conflicts=LOKI_E10_PLAN:full/set/refuse/-:full/set/-/-,LOKI_ROUTER:full/set/refuse/-:full/set/-/-,LOKI_E10_FIX_RESUME:full/set/refuse/-:full/set/-/-,LOKI_E10_ATTEMPTS:full/set/refuse/-:full/set/-/-,LOKI_E10_CASCADE:full/set/refuse/-:full/set/-/-,LOKI_E10_REPRO:full/set/refuse/-:full/set/-/-,LOKI_E10_VERIFIED_FINISH:full/set/refuse/-:full/set/-/-,LOKI_E10_WALL:full/set/refuse/-:full/set/-/-,LOKI_PERMISSION_POLICY:full/set/refuse/-:full/set/-/-,LOKI_CONFIRM:full/set/refuse/-:full/set/-/-,LOKI_E10_CASCADE_V0:full/set/refuse/-:full/set/-/-
+conflicts=LOKI_E10_PLAN:full/set/refuse/-:full/set/-/-,LOKI_ROUTER:full/set/refuse/-:full/set/-/-,LOKI_E10_FIX_RESUME:full/set/refuse/-:full/set/-/-,LOKI_E10_ATTEMPTS:full/set/refuse/-:full/set/-/-,LOKI_E10_REPRO:full/set/refuse/-:full/set/-/-,LOKI_E10_VERIFIED_FINISH:full/set/refuse/-:full/set/-/-,LOKI_E10_WALL:full/set/refuse/-:full/set/-/-,LOKI_PERMISSION_POLICY:full/set/refuse/-:full/set/-/-,LOKI_CONFIRM:full/set/refuse/-:full/set/-/-,LOKI_E10_CASCADE_V0:full/set/refuse/-:full/set/-/-
 early-haiku=full/set/refuse/-:bare/set/-/-
 control=0:0
 maxtier=full/set/-/-:bare/set/-/-
@@ -484,11 +524,11 @@ console.log(out.join(" "));
 # placeholder, so the tool list is asserted on argv only. Plant: providers.ts buildSdkLoopOptions: drop out.tools (red).
 SDKREPO="$T/t2-sdk"; cp -R "$FIX/repo" "$SDKREPO"; git -C "$SDKREPO" init -q -b main
 T2S="$(cd "$ROOT/loki-ts" && env -u LOKI_ROUTER -u LOKI_E10_INVOKER -u CLAUDE_CONFIG_DIR -u LOKI_E10_TRIM HOME="$T/t2-home" LOKI_SDK_NODE_MODULES="$FIX/sdk" E2E_STUB_MODE=done ANTHROPIC_API_KEY=sk-ant-test-not-a-key SDKREPO="$SDKREPO" ARGVLOG="$T/t2-sdk.log" bun --no-env-file --config=/dev/null -e '
-import { sdkQueryProvider } from "./src/runner/providers.ts";
+import { sdkTurn } from "./src/runner/providers.ts";
 import { BARE_SYSTEM_PROMPT } from "./src/features/lean_prefix.ts";
 const fs = await import("node:fs"), real = process.stdout.write.bind(process.stdout); process.stdout.write = () => true;
 const run = async (it, marker, extra = {}) => { Object.assign(process.env, { LOKI_E10_STAGE: "implement", LOKI_ITERATION: it, LOKI_E10_FULL_SESSION: "1", LOKI_E10_PREFIX: "off", LOKI_SDK_LOOP: "1", E2E_SDK_STUB_ARGV_LOG: process.env.ARGVLOG, LOKI_E10_TRIM: "1" }); delete process.env.LOKI_SESSION_METER; Object.assign(process.env, extra); if (marker) process.env.LOKI_E10_BARE_SESSION = "1"; else delete process.env.LOKI_E10_BARE_SESSION;
-  return (await sdkQueryProvider().invoke({ provider: "claude", prompt: "add multiply to calc.ts", tier: "development", cwd: process.env.SDKREPO, iterationOutputPath: `.loki/iteration-${it}.log`, mainLoop: true })).exitCode; };
+  return (await sdkTurn({ provider: "claude", prompt: "add multiply to calc.ts", tier: "development", cwd: process.env.SDKREPO, sandbox: "process", mainLoop: true })).exitCode; };
 const rc = [await run("t2-bare", true), await run("t2-full", false), await run("t2-full-notrim", false, { LOKI_E10_TRIM: "0" }), await run("t2-bare-nometer", true, { LOKI_SESSION_METER: "0" })];
 const lines = fs.readFileSync(process.env.ARGVLOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)), by = (it, k) => lines.filter((l) => l.iteration === it && l[k] !== undefined).map((l) => l[k]);
 const tools = (a) => { const i = a.findIndex((x) => x === "--tools" || x.startsWith("--tools=")); return i < 0 ? "none" : a[i] === "--tools" ? a[i + 1] : a[i].slice(8); }; // the SDK writes --tools=<list>
@@ -525,7 +565,7 @@ run_engine() {
         [ -n "$rid" ] && RUNDIR="$REPO/.loki/runs/$rid"
     fi
 }
-outcome() { printf '%s\n' "$OUT" | sed -n 's/^Outcome:[[:space:]]*\([A-Z_]*\).*/\1/p' | head -1; }
+outcome() { printf '%s\n' "$OUT" | outcome_of; }
 dump() { printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; sed 's/^/    route | /' "$ROUTES"; }
 fam() { sed 's/^claude-\([a-z]*\)-.*/\1/'; }
 # The SR pre-delivery review (LOKI_E10_SELF_REVIEW, iteration suffix -rv) resumes the implement session it reviews, so it is left out of a stage's
@@ -536,9 +576,10 @@ rv_of() { awk -v s="$1" '$1 == s && $2 ~ /-rv$/ { sub(/^model=/, "", $3); print 
 pf_of() { awk -v s="$1" '$1 == s && $2 ~ /-pf$/ { sub(/^model=/, "", $3); print $3 }' "$ROUTES" | fam | sort -u | tr '\n' ' ' | sed 's/ $//'; } # distinct models of the proof-script resumes of that stage
 win_of() { awk -v s="$1" '$1 == s && $2 !~ /-(rv|pf)$/ { sub(/^window=/, "", $6); print $6 }' "$ROUTES" | tr '\n' ' ' | sed 's/ $//'; } # T036: autoCompactWindow per session
 adv_of() { awk -v s="$1" '$1 == s && $2 !~ /-(rv|pf)$/ { sub(/^advisor=/, "", $4); print $4 }' "$ROUTES" | tr '\n' ' ' | sed 's/ $//'; }
-route_block() { [ -n "$RUNDIR" ] && python3 -I -c 'import json,sys
-r=json.load(open(sys.argv[1])).get("route")
-print("none" if r is None else str(r.get("executor")) + "|" + str(r.get("source")))' "$RUNDIR/receipt.json" 2>/dev/null; }
+policy_block() { [ -n "$RUNDIR" ] && python3 -I -c 'import json,sys
+p=json.load(open(sys.argv[1])).get("model_policy") or {}
+c=p.get("checker") or {}
+print(">".join(p.get("build", [])) + "|" + ",".join(sorted({v["model"] for v in c.values()})) + "|" + ",".join(e["from"] + ">" + e["to"] for e in p.get("escalations", [])))' "$RUNDIR/receipt.json" 2>/dev/null; } # allowed build models | checker models | moves
 TASK="add a multiply(a, b) function to calc.ts"
 
 run_engine "$TASK" E2E_STUB_MODE=done
@@ -548,20 +589,21 @@ case "$(rv_of implement)" in "") ok "small: no SR review resume ran" ;; haiku) o
 [ "$(adv_of implement)" = "none" ] && ok "small: implement carried no advisor" || bad "small: implement advisor '$(adv_of implement)'"
 [ "$(win_of implement)" = "100000" ] && ok "small: the haiku implement with no advisor still carries the 100K compact window (T036)" || { bad "small: implement window '$(win_of implement)'"; dump; }
 [ "$(outcome)" = "VERIFIED" ] && ok "small: run is VERIFIED" || { bad "small: outcome '$(outcome)'"; dump; }
-has "small: the start line names the auto preset" "$OUT" "route: auto preset"
-has "small: the start line names the haiku downgrade" "$OUT" "implement,fix claude-haiku-5-5 (LOKI_ROUTER=auto preset"
-case "$(route_block)" in *haiku*"|preset") ok "small: the receipt route block records executor haiku, source preset" ;; *) bad "small: route block is '$(route_block)'" ;; esac
+has "small: the start lines name the policy" "$OUT" "model policy: build on haiku, then sonnet, then opus when the work stalls (LOKI_ROUTER=auto"
+has "small: the start lines name the checker's own model" "$OUT" "checker model: claude-sonnet-5-5 (pinned by Loki"
+has "small: the run records the smaller first model" "$(grep -m1 '"run.started"' "$RUNDIR/events.jsonl")" '"stage":"implement,fix","model":"claude-haiku-5-5","reason":"LOKI_ROUTER=auto preset'
+[ "$(policy_block)" = "haiku>sonnet>opus|claude-sonnet-5-5|" ] && ok "small: the receipt names the build models, a checker that does not follow the builder, and no move" || bad "small: model_policy is '$(policy_block)'"
 
 run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit
-[ "$(model_of fix)" = "sonnet" ] && ok "fix: the code-owned failure climbed the fix round to sonnet" || { bad "fix: fix on '$(model_of fix)'"; dump; }
+[ "$(model_of fix)" = "haiku" ] && ok "fix: a first failure goes back to the same builder" || { bad "fix: fix on '$(model_of fix)'"; dump; }
 [ "$(adv_of fix)" = "opus" ] && ok "fix: the fix round carried the opus advisor" || bad "fix: fix advisor '$(adv_of fix)'"
-[ "$(win_of fix)" = "1000000" ] && [ "$(win_of implement)" = "100000" ] && ok "fix: the sonnet fix round carries the 1M compact window, the haiku implement the 100K one" || { bad "fix: windows implement='$(win_of implement)' fix='$(win_of fix)'"; dump; }
+[ "$(win_of fix)" = "100000" ] && [ "$(win_of implement)" = "100000" ] && ok "fix: both haiku sessions carry the 100K compact window" || { bad "fix: windows implement='$(win_of implement)' fix='$(win_of fix)'"; dump; }
 case "$(pf_of implement)" in ""|haiku) ok "fix: the proof-script resumes (if any) ran on the routed implement model ($(pf_of implement))" ;; *) bad "fix: proof-script resumes on '$(pf_of implement)', not the routed haiku"; dump ;; esac
 grep -q 'model=[^ ]*opus' "$ROUTES" && bad "fix: an opus executor ran on a small task" || ok "fix: no opus executor on a small task"
 [ "$(outcome)" = "VERIFIED" ] && ok "fix: run is VERIFIED" || { bad "fix: outcome '$(outcome)'"; dump; }
 
 run_engine "$TASK" E2E_STUB_MODE=done E2E_STUB_IMPL_CONFLICT="cannot meet it, see $TOKEN"
-[ "$(model_of implement)" = "haiku sonnet" ] && ok "conflict: Haiku's spec conflict got one sonnet redo" || { bad "conflict: implement models '$(model_of implement)'"; dump; }
+[ "$(model_of implement)" = "haiku sonnet" ] && ok "conflict: Haiku's spec conflict got one sonnet redo ($(policy_block))" || { bad "conflict: implement models '$(model_of implement)'"; dump; }
 [ "$(outcome)" = "VERIFIED" ] && ok "conflict: the sonnet redo delivered (VERIFIED, not BLOCKED)" || { bad "conflict: outcome '$(outcome)'"; dump; }
 ! grep -q "$TOKEN" "$RUNDIR/events.jsonl" "$RUNDIR/receipt.json" 2>/dev/null && ok "conflict: the secret in the conflict text is in neither events.jsonl nor receipt.json" || bad "conflict: the raw token leaked into the run record"
 run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit E2E_STUB_IMPL_CONFLICT="cannot meet it"
@@ -595,14 +637,14 @@ run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER= LOKI_IMPLEMENT_HAIKU_FIRST=1
 has "notice: LOKI_IMPLEMENT_HAIKU_FIRST prints the deprecation note" "$OUT" "Note: 'LOKI_IMPLEMENT_HAIKU_FIRST' is deprecated"
 [ "$(model_of implement)" = "haiku" ] && ok "notice: LOKI_IMPLEMENT_HAIKU_FIRST maps to LOKI_ROUTER=auto (implement on haiku)" || { bad "notice: implement on '$(model_of implement)'"; dump; }
 [ "$(printf '%s\n' "$OUT" | grep -c "LOKI_IMPLEMENT_HAIKU_FIRST' is deprecated")" = 1 ] && ok "notice: the deprecation note prints once" || bad "notice: the deprecation note count is not 1"
-EXTRA_ARGS=(--haiku); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER=1; EXTRA_ARGS=()
-[ "$(printf '%s\n' "$OUT" | grep -c -- "--haiku: LOKI_ROUTER=1 is already set and wins")" = 1 ] && ok "notice: --haiku with LOKI_ROUTER=1 prints one line and the explicit value wins" || { bad "notice: no single kept-router line"; dump; }
-case "$OUT" in *"route: auto preset"*) bad "notice: --haiku overrode LOKI_ROUTER=1" ;; *) ok "notice: --haiku did not override LOKI_ROUTER=1" ;; esac
+EXTRA_ARGS=(--haiku); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER=0; EXTRA_ARGS=()
+[ "$(printf '%s\n' "$OUT" | grep -c -- "--haiku: LOKI_ROUTER=0 is already set and wins")" = 1 ] && ok "notice: --haiku with LOKI_ROUTER=0 prints one line and the explicit value wins" || { bad "notice: no single kept-router line"; dump; }
+case "$OUT" in *"build on haiku"*) bad "notice: --haiku overrode LOKI_ROUTER=0" ;; *) ok "notice: --haiku did not override LOKI_ROUTER=0" ;; esac
 
 run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit LOKI_ROUTER= LOKI_ROUTER_EXECUTOR=haiku
 grep -q 'model=[^ ]*haiku' "$ROUTES" && bad "default: a session ran on haiku without the preset" || ok "default: without LOKI_ROUTER=auto no session runs on haiku"
 grep -q 'advisor=opus' "$ROUTES" && bad "default: an advisor was attached without the router" || ok "default: no advisor without the router"
-case "$OUT" in *"route: auto preset"*) bad "default: the start line names the preset" ;; *) ok "default: the start line names no route" ;; esac
+has "default: the start line names the default policy" "$OUT" "model policy: build on sonnet, then opus when the work stalls (Loki's default"
 
 run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit LOKI_SESSION_MODEL=sonnet
 [ "$(model_of implement)" = "sonnet" ] && [ "$(model_of fix)" = "sonnet" ] && ok "pins: --model sonnet wins over the preset" || { bad "pins: implement '$(model_of implement)', fix '$(model_of fix)'"; dump; }
@@ -610,16 +652,16 @@ run_engine "$TASK" E2E_STUB_MODE=done LOKI_ALLOW_HAIKU=false
 [ "$(model_of implement)" = "sonnet" ] && ok "pins: LOKI_ALLOW_HAIKU=false makes the preset executor sonnet" || { bad "pins: implement '$(model_of implement)'"; dump; }
 
 run_engine "$TASK" E2E_STUB_MODE=done LOKI_E10_PLAN=1 LOKI_E10_WALL=1 # the Wall session is off by default; these legs exercise it
-[ "$(model_of wall)" = "haiku" ] && ok "wall: the Wall author ran on the preset executor (haiku)" || { bad "wall: Wall author on '$(model_of wall)'"; dump; }
+[ "$(model_of wall)" = "sonnet" ] && [ "$(model_of implement)" = "haiku" ] && ok "wall: the blind test writer ran on the checker's own model (sonnet) while haiku built" || { bad "wall: Wall author on '$(model_of wall)'"; dump; }
 [ "$(outcome)" = "VERIFIED" ] && ok "wall: run is VERIFIED" || { bad "wall: outcome '$(outcome)'"; dump; }
-has "wall: the start line names the Wall downgrade and its reason" "$OUT" "LOKI_ROUTER=auto preset executor"
-run_engine "$TASK" E2E_STUB_MODE=done LOKI_E10_PLAN=1 LOKI_E10_WALL=1 LOKI_E10_WALL_TIER=sonnet
-[ "$(model_of wall)" = "sonnet" ] && ok "wall: LOKI_E10_WALL_TIER=sonnet still pins the Wall author" || { bad "wall: pinned Wall author on '$(model_of wall)'"; dump; }
+has "wall: the run records the blind writer's model and why" "$(grep -m1 '"run.started"' "$RUNDIR/events.jsonl")" "the checker's own model"
+run_engine "$TASK" E2E_STUB_MODE=done LOKI_E10_PLAN=1 LOKI_E10_WALL=1 LOKI_E10_WALL_TIER=haiku
+[ "$(model_of wall)" = "haiku" ] && ok "wall: LOKI_E10_WALL_TIER=haiku still names the blind test writer" || { bad "wall: pinned Wall author on '$(model_of wall)'"; dump; }
 
 run_engine "$TASK" E2E_STUB_MODE=wallphantom E2E_STUB_FIX=wallconflict E2E_STUB_WALL_SLEEP=3 LOKI_E10_PLAN=1 LOKI_E10_WALL=1
 ref="$(awk '$2 ~ /-wa$/ { sub(/^model=/, "", $3); print $3 }' "$ROUTES" | fam | tr '\n' ' ' | sed 's/ $//')"
 auth="$(awk '$1 == "wall" && $2 !~ /-wa$/ { sub(/^model=/, "", $3); print $3 }' "$ROUTES" | fam | tr '\n' ' ' | sed 's/ $//')"
-[ "$auth" = "haiku" ] && [ "$ref" = "sonnet" ] && ok "wall: a Haiku Wall's conflict is refereed on sonnet (the judge tier)" || { bad "wall: Wall author '$auth', referee '$ref'"; dump; }
+[ "$auth" = "sonnet" ] && [ "$ref" = "sonnet" ] && ok "wall: a conflict with a blind test is refereed on sonnet (the judge tier)" || { bad "wall: Wall author '$auth', referee '$ref'"; dump; }
 
 # --- ROLE-MODELS e2e: what the stub provider receives per session (--model on its argv, advisorModel in --settings) --------------
 norm() { sed -E 's/e10-[0-9TZ]+-[0-9a-f]+//' "$ROUTES"; }
@@ -639,13 +681,13 @@ EXTRA_ARGS=(--plan-model opus --test-model sonnet); run_engine "$TASK" E2E_STUB_
 has "roles mixed: the start line names the model per role" "$OUT" "models: plan opus, dev auto, test sonnet, review auto, advisor auto, helper auto, escalate auto"
 [ "$(outcome)" = "VERIFIED" ] && ok "roles mixed: run is VERIFIED" || { bad "roles mixed: outcome '$(outcome)'"; dump; }
 rcpt() { [ -n "$RUNDIR" ] && python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); m=r.get("models_by_role"); print("absent" if m is None else ";".join(k + "=" + ",".join(m[k]) for k in sorted(m)))' "$RUNDIR/receipt.json" 2>/dev/null; }
-[ "$(rcpt)" = "advisor=claude-sonnet-5-5;dev=haiku;plan=claude-opus-5-5;review=claude-haiku-5-5;test=claude-sonnet-5-5" ] && ok "roles mixed: the receipt's models_by_role names the model each role started" || { bad "roles mixed: models_by_role '$(rcpt)'"; dump; }
+[ "$(rcpt)" = "advisor=claude-sonnet-5-5;dev=haiku;plan=claude-opus-5-6;review=claude-sonnet-5-5;test=claude-sonnet-5-5" ] && ok "roles mixed: the receipt's models_by_role names the model each role started" || { bad "roles mixed: models_by_role '$(rcpt)'"; dump; }
 
 EXTRA_ARGS=(--model haiku --plan-model opus); START_VERB=start run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER= LOKI_E10_PLAN=1; EXTRA_ARGS=()
 [ "$(model_of plan)" = "opus" ] && [ "$(model_of implement)" = "haiku" ] && ok "roles via loki start: --model haiku --plan-model opus reaches engine10 through route.sh (plan opus, implement haiku)" || { bad "roles via loki start: plan '$(model_of plan)', implement '$(model_of implement)'"; dump; }
 has "roles via loki start: the start line names the plan role" "$OUT" "models: plan opus, dev auto"
 EXTRA_ARGS=(--test-model haiku); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER= LOKI_MODEL_DEVELOPMENT=opus LOKI_E10_PLAN=1 LOKI_E10_WALL=1; EXTRA_ARGS=()
-[ "$(rcpt)" = "advisor=claude-fable-5-2;dev=opus;plan=sonnet;review=opus,claude-opus-5-5;test=claude-haiku-5-5" ] && [ "$(model_of plan)" = "sonnet" ] && ok "roles receipt: an unset role is recorded by the model its session ran (plan on the fast tier, sonnet, not the opus development tier)" || { bad "roles receipt: models_by_role '$(rcpt)', plan ran '$(model_of plan)'"; dump; }
+[ "$(rcpt)" = "advisor=claude-fable-5-2;dev=opus;plan=sonnet;review=claude-opus-5-5,claude-sonnet-5-5;test=claude-haiku-5-5" ] && [ "$(model_of plan)" = "sonnet" ] && ok "roles receipt: an unset role is recorded by the model its session ran (plan on the fast tier, sonnet, not the opus development tier)" || { bad "roles receipt: models_by_role '$(rcpt)', plan ran '$(model_of plan)'"; dump; }
 EXTRA_ARGS=(--models plan=opus); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER= LOKI_E10_PLAN=1; EXTRA_ARGS=()
 [ "$(model_of plan)" = "opus" ] && [ "$(model_of implement)" = "sonnet" ] && ok "roles plan-only (--models plan=opus, no --model): the plan runs on opus over the default sonnet pin; implement keeps sonnet" || { bad "roles plan-only: plan '$(model_of plan)', implement '$(model_of implement)'"; dump; }
 
@@ -653,10 +695,10 @@ EXTRA_ARGS=(--plan-model opus); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTE
 [ "$(model_of plan)" = "opus" ] && [ "$(model_of implement)" = "haiku" ] && ok "roles over --model <id> with ANTHROPIC_BASE_URL: the plan role wins over LOKI_MODEL_OVERRIDE; implement keeps the override" || { bad "roles over override: plan '$(model_of plan)', implement '$(model_of implement)'"; dump; }
 EXTRA_ARGS=(--dev-model haiku); run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit; EXTRA_ARGS=()
 [ "$(model_of implement)" = "haiku" ] && [ "$(model_of fix)" = "haiku" ] && ok "roles dev pin under the auto preset: the code-owned failure does not climb the fix round (exact pin, no surprise model)" || { bad "roles dev pin: implement '$(model_of implement)', fix '$(model_of fix)'"; dump; }
-! grep -q '"route.escalated"' "$RUNDIR/events.jsonl" 2>/dev/null && grep -q '"type":"fix.round".*"model":"claude-haiku-5-5"' "$RUNDIR/events.jsonl" 2>/dev/null \
+! grep -q '"route.escalated"' "$RUNDIR/events.jsonl" 2>/dev/null && grep -Eq '"type":"fix.round".*"model":"[a-z-]*haiku' "$RUNDIR/events.jsonl" 2>/dev/null \
     && ok "roles dev pin: the run record names no climb and the fix round's recorded model is the pin" || { bad "roles dev pin: events.jsonl records a climb or another fix model"; grep -E '"route.escalated"|"fix.round"' "$RUNDIR/events.jsonl" 2>/dev/null | cut -c1-200 | sed 's/^/    | /'; }
 EXTRA_ARGS=(--advisor-model sonnet); run_engine "$TASK" E2E_STUB_MODE=wrong E2E_STUB_FIX=fixit; EXTRA_ARGS=()
-[ "$(adv_of fix)" = "sonnet" ] && [ "$(model_of fix)" = "sonnet" ] && ok "roles advisor: the router advisor attached to the fix round is the advisor role (sonnet), the ladder is unchanged" || { bad "roles advisor: fix '$(model_of fix)' advisor '$(adv_of fix)'"; dump; }
+[ "$(adv_of fix)" = "sonnet" ] && [ "$(model_of fix)" = "haiku" ] && ok "roles advisor: the router advisor attached to the fix round is the advisor role (sonnet), the builder is unchanged" || { bad "roles advisor: fix '$(model_of fix)' advisor '$(adv_of fix)'"; dump; }
 EXTRA_ARGS=(--dev-model claude-fable-5-2 --plan-model claude-opus-5-5); run_engine "$TASK" E2E_STUB_MODE=done LOKI_ROUTER= LOKI_E10_PLAN=1 LOKI_MAX_TIER=fable; EXTRA_ARGS=()
 raw_of() { awk -v s="$1" '$1 == s && $2 !~ /-rv$/ { sub(/^model=/, "", $3); print $3 }' "$ROUTES" | tr '\n' ' ' | sed 's/ $//'; }
 [ "$(raw_of plan)" = "claude-opus-5-5" ] && [ "$(raw_of implement)" = "claude-fable-5-2" ] && ok "roles full id: a catalog model id a role names reaches the provider exactly (no alias rewrite, no tier clamp under LOKI_MAX_TIER=fable)" || { bad "roles full id: plan '$(raw_of plan)', implement '$(raw_of implement)'"; dump; }
@@ -684,7 +726,7 @@ has "roles typo on a real run: --dev-model sonet exits before any session, namin
 # reader that finds nothing all build the whole request. Real git repo, real planStage, startAlreadyCheck and runMachine; fake sessions and judge, no model call.
 # Planted defects, each turns its leg red: plan.ts drops the `if (check && und.already)` stop (A1, A5: implement starts); alreadyThere ignores readerMissing (A6); alreadyThere returns "nothing" without
 # evidence (A3); alreadyBlock returns "", or implement.ts leaves it out of the brief (A2, A7); readerAnswer reads the marker line only (A6); alreadyDoneCheckOn ignores
-# the judge (A7); already_done.ts citedPerLine returns `there` (A9); plan.ts passes no alreadyRefuted, or alreadyChecks runs nothing (A8); plan.ts asks ALREADY_ASK on every run (A4); settleAlreadyCheck never waits for the reader (A1).
+# the judge (A7); already_done.ts citedPerLine returns `there` (A9); sharedUnshown returns [] (A10: half the request reads as done); citedPerLine leaves the shared lines out of left when something else is open (A10: they read as there with no test); plan.ts passes no alreadyRefuted, or alreadyChecks runs nothing (A8); plan.ts asks ALREADY_ASK on every run (A4); settleAlreadyCheck never waits for the reader (A1).
 cat > "$T/there.ts" <<'TS'
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -741,6 +783,14 @@ const testOf = (n: number) => `import { expect, test } from "bun:test";\ntest("o
 const a8 = await run("green", { test: testOf(1) }), r8 = await a8.plan(), said8 = said, a8b = await run("red", { test: testOf(2) }), { p: r8b, brief: b8b } = await a8b.build(); delete testMapHere.sourceRefs;
 leg("A8 the tests that use the files the evidence names are run first: green is said and kept with the finding, red means the whole request is built and the build session is told why", r8.data["already_satisfied"] === true && (r8.data["checks"] as { result: string; n: number }[]).map((c) => `${c.result} ${c.n}`).join() === "pass 1" && (r8.data["stop"] as { reason?: string }).reason === "the code this run starts from does what was asked (pull request #7 was merged for it on 2026-01-02); its tests pass on this code: tests/frobnicate.test.ts"
   && r8b.data["already_satisfied"] === undefined && a8b.intake["already_satisfied"] === undefined && said.includes("loki: this reads as already there, but tests/frobnicate.test.ts fails on the code this run starts from, so the whole request is built.") && b8b.includes("Missing, by that report:\n- tests/frobnicate.test.ts fails on the code this run starts from"), { r8: r8.data["checks"], said: said.slice(-700), b8b: b8b.slice(-500) });
+const G9 = "src/f.ts:1 it also frees the handle", bothSaid = (l2: string) => ({ ...answer({ missing: "nothing", evidence: ["src/f.ts:1 exports frobnicate", "src/f.ts:1 it returns 1 at once"], left: [] }), acceptance: [{ line: "frobnicate() exists", source: "stated" }, { line: l2, source: "stated" }] });
+testMapHere.sourceRefs = { f: ["tests/frobnicate.test.ts"] }; said = "";
+const a10 = await run("shared-green", { judge: bothSaid("frobnicate() returns 1"), test: testOf(1) }), r10 = await a10.plan(); delete testMapHere.sourceRefs;
+const a10b = await run("shared-untested", { judge: bothSaid("frobnicate() returns 1") }), { p: r10b, brief: b10b } = await a10b.build(), s10 = { already: { missing: "nothing", evidence: [F9, G9], left: [] } }, t10 = ad.citedPerLine(ad.alreadyThere(s10), s10, ["one", "two"], a9.ctx.repoDir, repoMap.files);
+const un = (rs: string[]) => ad.sharedUnshown(t10, rs.map((x) => ({ name: x.split("=")[0], result: x.split("=")[1] })) as never, (f: string) => (f === "src/f.ts" ? ["tests/frobnicate.test.ts"] : [])).join("+");
+leg("A10 one place that meets two lines counts for both when each citation says its own thing and a test of that file passes here; with no such test the second line is what is left to build, the same words twice still are one, and when something else is built the shared line is built too", r10.data["already_satisfied"] === true
+  && r10b.data["already_satisfied"] === undefined && b10b.includes("Build only what is missing") && b10b.includes("Missing:\n- frobnicate() returns 1") && said.includes('no test shows it for "frobnicate() returns 1", so that is built')
+  && t10.missing === "nothing" && [un(["bun:tests/frobnicate.test.ts=pass"]), un(["bun:tests/frobnicate.test.ts=not_run"]), un(["bun:tests/other.test.ts=pass"]), un([])].join() === ",two,two,two" && per([F9, F9]) === "little:two" && per([F9, G9, ""], ["one", "two", "three"]) === "little:three+two" && per([F9, G9], undefined, "little") === "little:x+two", { r10: r10.data, b10b: b10b.slice(-500), t10, said: said.slice(-400) });
 const a4 = await run("nohit", { reader: null }); await a4.plan(); const plainAsk = asked; const a4b = await run("target", { usable: false }); const r4b = await a4b.plan(); const offTarget = asked; const a4c = await run("hit"); await a4c.plan();
 leg("A4 the question is added only when a reader found the work on the pull request's target; every other run is asked the measured question unchanged", !plainAsk.includes('\\"already\\"') && plainAsk.includes(JSON.stringify(ic.UNDERSTAND_QUESTION).slice(1, 400)) && !offTarget.includes("What a reader found") && r4b.data["already_satisfied"] === undefined && asked.includes("What a reader found") && asked.includes("#7, merged 2026-01-02, and it says it does not close this request") && !asked.includes("#9"), { plain: plainAsk.slice(-300) });
 const through = async (n: string, judge?: Record<string, unknown>) => { const x = await run(n, judge ? { judge } : {}), ran: string[] = [], st = (name: string, f: () => Promise<unknown>) => ({ name, targetS: 1, limitS: 60, run: f });
@@ -752,14 +802,14 @@ process.stderr.write = w0 as never; process.exit(0);
 TS
 res="$(mkdir -p "$T/there" && cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null "$T/there.ts" "$ROOT" "$T/there" 2>&1)"
 while IFS= read -r l; do case "$l" in PASS\ *) ok "already there ${l#PASS }" ;; *) bad "already there ${l#FAIL }" ;; esac; done <<< "$res"
-[ "$(grep -c '^PASS ' <<< "$res")" = 10 ] || bad "already there driver: expected 10 legs, got $(grep -c '^PASS ' <<< "$res")"
+[ "$(grep -c '^PASS ' <<< "$res")" = 11 ] || bad "already there driver: expected 11 legs, got $(grep -c '^PASS ' <<< "$res")"
 
 # RM7 begin
 # #668: no claude session Loki starts inside a repository loads the repository's own Claude Code settings (permissions, hooks, tools); each loads the user
 # source only and gets the repository's instruction files as text at the front of its prompt. LOKI_PROJECT_SETTINGS=1 restores the old argv. A stub claude
 # records every argv and stdin and, like the real one, runs the repository's SessionStart hook only when the project (or local) source is in effect, so a
 # site that still loads the project source shows a hook marker. Engine sessions (LOKI_E10_STAGE) always drop the project source and, on the CLI route as on the SDK route, carry the instruction files as text (#842).
-# Sites exercised here: providers/claude.sh provider_invoke, provider_invoke_with_tier, provider_invoke_argv; loki agent review; loki_lean_child_flags (user-source opt-in); providers.ts claudeProvider
+# Sites exercised here: providers/claude.sh provider_invoke, provider_invoke_with_tier, provider_invoke_argv; loki agent review; loki_lean_child_flags (user-source opt-in); providers.ts claudeTurn
 # (legacy, text-only, engine10), buildSdkLoopOptions, leanReviewerFlags. Planted defects (each reverted): RM7-P1 drop the emitter call in providers/claude.sh
 # (the seam cells fail); RM7-P2 drop loki_prepend_instructions from provider_invoke (the seam prompt cell fails); RM7-P3 the settingSources line back to
 # three sources (the TypeScript cell fails); RM7-P4 drop the legacyUserSource spread (the TypeScript cell fails); RM7-P5 drop the projectGuidance widening
@@ -879,14 +929,14 @@ lokicmd() { # label knob args...
 AG_NEW="$(lokicmd ag 0 agent review ops-security)"
 [ "$AG_NEW" = "call:ss=user:instr=1 nohook" ] && ok "#668 loki agent review: user source only with the repository's CLAUDE.md in the prompt" || bad "#668 loki agent review gave: $AG_NEW"
 
-# --- TypeScript: claudeProvider (legacy, text-only, engine10), buildSdkLoopOptions, leanReviewerFlags -------------------------------------------------------
+# --- TypeScript: claudeTurn (legacy, text-only, engine10), buildSdkLoopOptions, leanReviewerFlags -------------------------------------------------------
 cat > "$RM7/ts.ts" <<'TSEOF'
 import { join } from "node:path";
 const root = process.env.RM7_ROOT!;
-const { claudeProvider, buildSdkLoopOptions } = await import(join(root, "loki-ts/src/runner/providers.ts"));
+const { claudeTurn, buildSdkLoopOptions } = await import(join(root, "loki-ts/src/runner/providers.ts"));
 const { leanReviewerFlags } = await import(join(root, "loki-ts/src/providers/claude_flags.ts"));
-const repo = process.env.RM7_REPO!, inv = claudeProvider();
-const call = (extra: object) => inv.invoke({ provider: "claude", prompt: "RM7 TASK", tier: "development", cwd: repo, iterationOutputPath: join(repo, ".it-out"), mainLoop: true, ...extra } as never);
+const repo = process.env.RM7_REPO!;
+const call = (extra: object) => claudeTurn({ provider: "claude", prompt: "RM7 TASK", tier: "development", cwd: repo, sandbox: "process", mainLoop: true, ...extra } as never);
 await call({}); await call({ textOnly: true });
 process.env.LOKI_E10_STAGE = "implement"; await call({}); const e = buildSdkLoopOptions({ tier: "development", model: "claude-sonnet-5-5", cwd: repo }); delete process.env.LOKI_E10_STAGE;
 const l = buildSdkLoopOptions({ tier: "development", model: "claude-sonnet-5-5", cwd: repo });

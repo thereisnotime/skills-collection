@@ -1,9 +1,9 @@
 // E-13: live stage lines, the 60s heartbeat line, and the end of a run (endOfRun). Pure formatting: callers feed in already-folded numbers (events.ts fold(), section 5), this module never reads events.jsonl itself. Null is never rendered as 0 (section 5, section 10): a missing cost reads "not measured", a partially-priced run reads "partial: $X for N of M sessions" (E-69), and a priced-but-zero-usage session is never shown as a real $0.00.
-import type { EventEnvelope, Verdict } from "./types.ts";
+import { currentLabel, type EventEnvelope, type Verdict } from "./types.ts";
 import { clipWords, collapseNotProven, formatClock, formatDuration, formatTokens, shortenNameList } from "../util/term_width.ts"; import { plainHold } from "./hold_labels.ts";
 export { formatClock, formatDuration, formatTokens }; // one owner: util/term_width.ts
 import { redactSecrets } from "../util/redact.ts"; import { fatalReason } from "../runner/retry_class.ts";
-import { conflictReasonOf, summaryCost } from "./events.ts"; import { fourLines, leftLine, type DisplayLabel, type RunResult } from "./hold_labels.ts"; import { flagsFirst, LOKI_OWN_LEAD, ownReason } from "./closure.ts"; import { isBlockingFail } from "../util/failure_memory.ts";
+import { conflictReasonOf, summaryCost } from "./events.ts"; import { fourLines, leftAsk, type DisplayLabel, type RunResult } from "./hold_labels.ts"; import { flagsFirst, LOKI_OWN_LEAD, ownReason } from "./closure.ts"; import { isBlockingFail } from "../util/failure_memory.ts";
 const NAME_WIDTH = 12; // fits "implement" + padding to align the next column
 const STATUS_WIDTH = 8; // E-44: "skipped" plus one separating space (7 ran it into the duration)
 const LABEL_WIDTH = 12; // fits "NOT PROVEN:" + one space
@@ -53,17 +53,18 @@ export function formatHeartbeatLine(h: HeartbeatLine): string {
   return `[${formatClock(h.clockS)}] ${h.stage.padEnd(NAME_WIDTH)}${bits.join("  ")}`;
 }
 // A-110: one outcome name and a fixed exit ladder, mapped at the edge (the receipt keeps its verdict strings). 2 is usage/preflight, returned by main().
-export type Outcome = "VERIFIED" | "ALREADY_SATISFIED" | "BUDGET_STOP" | "BLOCKED" | "STALLED" | "PARTIAL" | "FAILED" | "CANCELLED";
-export const EXIT: Record<Outcome, number> = { VERIFIED: 0, ALREADY_SATISFIED: 0, FAILED: 1, PARTIAL: 6, BUDGET_STOP: 3, BLOCKED: 4, STALLED: 5, CANCELLED: 130 }; // CANCELLED: SIGINT/SIGTERM during a run, distinct from FAILED (docs/cost-controls.md)
+export type Outcome = "VERIFIED" | "ALREADY_SATISFIED" | "BUDGET_STOP" | "BLOCKED" | "STALLED" | "NOT_PROVEN" | "FAILED" | "CANCELLED";
+export const EXIT: Record<Outcome, number> = { VERIFIED: 0, ALREADY_SATISFIED: 0, FAILED: 1, NOT_PROVEN: 6, BUDGET_STOP: 3, BLOCKED: 4, STALLED: 5, CANCELLED: 130 }; // CANCELLED: SIGINT/SIGTERM during a run, distinct from FAILED (docs/cost-controls.md)
 export const exitCodeOf = (o: Outcome, env: NodeJS.ProcessEnv = process.env): number => env.LOKI_DURABLE_STATE === "1" && o !== "CANCELLED" && EXIT[o] !== 0 ? 20 : EXIT[o]; // LOKI_DURABLE_STATE=1: deterministic failures exit 20 like the legacy runner (docs/exit-codes.md); a signal cancel stays retryable
-export function outcomeOf(verdict: Verdict, capHit: boolean, stop: string | null, tampered = false, sealed = false): Outcome {
+export function outcomeOf(recorded: Verdict, capHit: boolean, stop: string | null, tampered = false, sealed = false): Outcome {
+  const verdict = currentLabel(recorded);
   if (tampered) return "FAILED"; // a run whose event log was modified is never VERIFIED, whatever the receipt says
   if (verdict === "VERIFIED" || verdict === "ALREADY_SATISFIED") return verdict;
-  return capHit && !sealed ? "BUDGET_STOP" : verdict === "SPEC_CONFLICT" ? "BLOCKED" : stop === "stalled" ? "STALLED" : verdict === "PARTIAL" ? "PARTIAL" : "FAILED"; // FC-21 (d): the Outcome line names the receipt verdict; BUDGET_STOP/STALLED/BLOCKED stay the explicit stop reasons
+  return capHit && !sealed ? "BUDGET_STOP" : verdict === "SPEC_CONFLICT" ? "BLOCKED" : stop === "stalled" ? "STALLED" : verdict === "NOT_PROVEN" ? "NOT_PROVEN" : "FAILED"; // FC-21 (d): the Outcome line names the receipt verdict; BUDGET_STOP/STALLED/BLOCKED stay the explicit stop reasons
 }
 /** The outcome a result ends with. `raw` is what the receipt and the stop reason say; what the result itself found goes before it: work that was there already,
  *  and a label something after the receipt took down (a conflict, a scan that did not finish). */
-export const shownOutcome = (r: RunResult, raw: Outcome): Outcome => r.label === "ALREADY_SATISFIED" ? r.label : raw === "VERIFIED" && r.label !== "VERIFIED" ? "PARTIAL" : raw;
+export const shownOutcome = (r: RunResult, raw: Outcome): Outcome => r.label === "ALREADY_SATISFIED" ? r.label : raw === "VERIFIED" && r.label !== "VERIFIED" ? "NOT_PROVEN" : raw;
 /** The events of this attempt only: from the last run.started or run.resumed on, so a resumed run never reads a stop an earlier attempt recorded. */
 export const currentAttempt = (ev: readonly EventEnvelope[]): EventEnvelope[] => ev.slice(Math.max(0, ev.findLastIndex((e) => e.type === "run.started" || e.type === "run.resumed")));
 /** USAGE-LIMIT: the provider usage limit this attempt stopped on (the worker's escalated usage_limit stop, machine.ts USAGE_LIMIT_STOP), or null. */
@@ -91,10 +92,15 @@ export function usagePauseLine(u: { stage: string; line: string; resets: string 
 }
 /** USAGE-WAIT: the note a run that waited out a usage limit and went on by itself carries on its Reason line; "" when it never waited. */
 export const usageWaitNote = (w: { count: number; seconds: number }): string => w.count > 0 ? `waited ${formatDuration(w.seconds)} for a provider usage limit to reset${w.count > 1 ? ` (${w.count} waits)` : ""}, then went on by itself` : "";
+/** Why the work stalled, in the words of the decision that stopped it (fix_in_run.ts, the next.decided event). */
+function stalledWords(ev: readonly EventEnvelope[]): string {
+  const why = currentAttempt(ev).findLast((e) => e.type === "next.decided" && (e.data["next"] === "hold" || e.data["next"] === "change_model"))?.data["reason"];
+  return typeof why === "string" && why ? `stalled: a fix round left the same failures (${why})` : "stalled: a fix round left the same failures";
+}
 export function reasonOf(ev: EventEnvelope[], tampered: boolean, stop: string | null, outcome: Outcome): string | undefined { // A-130: one-line cause, first match wins
   const done = (s: string) => ev.findLast((e) => e.type === "stage.completed" && e.stage === s)?.data, v = done("verify"), checks = (v?.checks ?? []) as { name: string; result: string; first_error?: string; anchor?: string }[], pre = (v?.pre_red_checks ?? []) as string[], bad = checks.find((c) => isBlockingFail(c, pre) && (c as { owner?: string }).owner !== "harness"); const authCause = stop === "fatal:auth" ? String(ev.findLast((e) => e.type === "session.ended" && typeof e.data?.provider_error === "string" && e.data.provider_error !== "")?.data.provider_error ?? "") : ""; // FC-LINT-PRE-RED: a check excused as failing on base is never the reason
   const waits = usageWaitsOf(ev), paused = outcome === "CANCELLED" && usageLimitOfRun(ev) !== null;
-  const r0 = EXIT[outcome] === 0 ? "" : tampered ? "event log modified outside the engine" : paused ? usagePauseLine(usageLimitOfRun(ev)!, waits) : outcome === "CANCELLED" ? `cancelled by signal; usage recorded so far is kept; next loki start offers to ${ev.some((e) => e.type === "stage.completed" && e.stage === "intake") ? "resume it (settled stages are kept) or start fresh" : "start fresh"} (any work is on loki/${ev[0]?.run ?? "<id>"})` : stop?.startsWith("fatal:") ? fatalReason(ev, stop, authCause) : outcome === "BLOCKED" ? `spec conflict: ${conflictReasonOf(ev) ?? "see the receipt"}` : stop === "stalled" ? "stalled: a fix round left the same failures" : bad ? `${bad.name} failed${bad.first_error ? `: ${bad.first_error}` : ""}${bad.anchor ? ` (at ${bad.anchor})` : ""}` : (ev.some((e) => e.type === "cap.hit") ? "cost/time cap reached" : undefined) ?? ownReason(ev.find((e) => e.type === "stage.failed")?.stage, ev.find((e) => e.type === "stage.failed")?.data.reason) ?? (v && !checks.length ? "no tests to run" : stop ?? (ev.some((e) => e.type === "receipt.sealed") ? "" : `${LOKI_OWN_LEAD}engine ended before sealing a receipt`)); // RW-03: a cause of Loki's own (a checking or delivery stage failed, a stage's time limit, no receipt) says so, never reads as the change failing
+  const r0 = EXIT[outcome] === 0 ? "" : tampered ? "event log modified outside the engine" : paused ? usagePauseLine(usageLimitOfRun(ev)!, waits) : outcome === "CANCELLED" ? `cancelled by signal; usage recorded so far is kept; next loki start offers to ${ev.some((e) => e.type === "stage.completed" && e.stage === "intake") ? "resume it (settled stages are kept) or start fresh" : "start fresh"} (any work is on loki/${ev[0]?.run ?? "<id>"})` : stop?.startsWith("fatal:") ? fatalReason(ev, stop, authCause) : outcome === "BLOCKED" ? `spec conflict: ${conflictReasonOf(ev) ?? "see the receipt"}` : stop === "stalled" ? stalledWords(ev) : bad ? `${bad.name} failed${bad.first_error ? `: ${bad.first_error}` : ""}${bad.anchor ? ` (at ${bad.anchor})` : ""}` : (ev.some((e) => e.type === "cap.hit") ? "cost/time cap reached" : undefined) ?? ownReason(ev.find((e) => e.type === "stage.failed")?.stage, ev.find((e) => e.type === "stage.failed")?.data.reason) ?? (v && !checks.length ? "no tests to run" : stop ?? (ev.some((e) => e.type === "receipt.sealed") ? "" : `${LOKI_OWN_LEAD}engine ended before sealing a receipt`)); // RW-03: a cause of Loki's own (a checking or delivery stage failed, a stage's time limit, no receipt) says so, never reads as the change failing
   const note = paused || tampered ? "" : usageWaitNote(waits), r = note ? (r0 ? `${r0} (it ${note})` : note) : r0; // USAGE-WAIT: a run that waited and went on says so, VERIFIED included
   return plainLine(r, paused ? 360 : note ? 280 : 200) || undefined; // USAGE-LIMIT: room for the provider's line, why it stopped waiting and the resume hint
 }
@@ -124,7 +130,7 @@ export interface SummaryInput {
   flaky: string[];
   /** The kinds seal recorded as holding the label (receipt.sealed held_by, heldByKindsOf): those NOT PROVEN items print first, one per line. */
   heldByKinds?: string[];
-  /** #760 F2: the display label (hold_labels.ts displayLabel). Set only for a receipt verdict of PARTIAL: then the Outcome line shows it with its reason,
+  /** #760 F2: the display label (hold_labels.ts displayLabel). Set only for a receipt verdict of NOT PROVEN: then the Outcome line shows it with its reason,
    *  each holding item follows on its own line, and what holds nothing is one count line. Absent: the summary is as before. */
   display?: DisplayLabel | null;
   /** #765: "Merges into main: yes" (util/base_guard.ts mergeResultLine), printed on its own line right under the PR line. Absent prints nothing. */
@@ -168,8 +174,15 @@ function cacheText(c: SummaryInput["cost"]): string {
 }
 /** DELIVER-ENG B: a pull request that was due and not opened: the run's branch, why (the push script's own words, its wrapper prefixes cut), and
  *  the command that publishes the finished run without building it again (util/run_outputs.ts publishFinished, reached by loki start --resume). */
-export interface PrFailure { kind: "failed" | "moved" | "policy" | "policy check" | "secret"; branch: string; why: string; publish: string | null /* null: a second try would meet the same refusal (publishableNote) */ }
+export interface PrFailure { kind: "failed" | "moved" | "policy" | "policy check" | "secret"; /** Why a push or a pull request call failed, as one class. */ class?: PublishClass; branch: string; why: string; publish: string | null /* null: a second try would meet the same refusal (publishableNote) */ }
 export const PR_NOT_OPENED = "PR not opened: ";
+/** #229: what kept a publish from working. policy: a rule of the host or the repository. auth: no login, or one that may not. no-diff: nothing to open a
+ *  pull request for. rate-limit and network: another try may work. autonomy/lib/engine10-push.sh reads it from what the host answered. */
+export const PUBLISH_CLASSES = ["policy", "auth", "no-diff", "rate-limit", "network", "other"] as const;
+export type PublishClass = (typeof PUBLISH_CLASSES)[number];
+const CLASS_MARK = / \[class: ([a-z-]+)\]/;
+/** The note of a pull request that was due and not opened, with its class when the push step gave one. */
+export const notOpenedNote = (reason: unknown, cls: unknown): string => `${PR_NOT_OPENED}${String(reason)}${PUBLISH_CLASSES.some((c) => c === cls) ? ` [class: ${String(cls)}]` : ""}`;
 /** The command that puts a run's work where its pull request is: that pull request's own branch, else a new branch of the run's name. */
 export const pushByHand = (run: string, prBranch: string | null): string => (prBranch && prBranch !== run ? `git push origin ${run}:${prBranch}` : `git push -u origin ${run}`);
 /** True for a "PR not opened" note a publish can fix (the push or the pull request call failed): never a policy deny, a moved draft (continue:) or a
@@ -178,14 +191,16 @@ export const publishableNote = (n: unknown): n is string => typeof n === "string
 export function prFailureOf(notProven: readonly string[], runId: string): PrFailure | null {
   const no = notProven.find((n) => typeof n === "string" && n.startsWith("not pushed: ")); if (no) return { kind: "secret", branch: `loki/${runId}`, why: no.slice("not pushed: ".length), publish: null }; // a secret match (seal.ts secretPushLine): its own words name the place and the command
   const l = notProven.find((n) => typeof n === "string" && n.startsWith(PR_NOT_OPENED)); if (!l) return null;
-  const why = l.slice(PR_NOT_OPENED.length).replace(/^engine10-push(?:-gitlab)?\.sh push-(?:pr|mr) failed \(exit \d+\): /, "").replace(/^engine10-push(?:-gitlab)?: /, "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
-  return { kind: /^policy denied\b/.test(why) ? (/fail-closed/.test(why) ? "policy check" : "policy") : why.startsWith("continue: ") ? "moved" : "failed", branch: `loki/${runId}`, why: why || "the push script gave no reason", publish: publishableNote(l) ? `loki start --resume ${runId}` : null };
+  const cls = PUBLISH_CLASSES.find((c) => c === CLASS_MARK.exec(l)?.[1]), why = l.replace(CLASS_MARK, "").slice(PR_NOT_OPENED.length).replace(/^engine10-push(?:-gitlab)?\.sh push-(?:pr|mr) failed \(exit \d+\): /, "").replace(/^engine10-push(?:-gitlab)?: /, "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+  return { kind: /^policy denied\b/.test(why) ? (/fail-closed/.test(why) ? "policy check" : "policy") : why.startsWith("continue: ") ? "moved" : "failed", ...(cls ? { class: cls } : {}), branch: `loki/${runId}`, why: why || "the push script gave no reason", publish: publishableNote(l) ? `loki start --resume ${runId}` : null };
 }
+/** An outcome on the terminal: the names docs/exit-codes.md lists, with NOT_PROVEN in the words of the label. */
+export const labelWords = (o: string): string => o.replace(/^NOT_PROVEN\b/, "NOT PROVEN");
 /** THE end of a run on the terminal: the label, the four lines (each open item on a line of its own), the pull request, what it cost and where the rest is.
  *  The supervisor prints this and nothing else. cost: a caller's own cost words (a partly measured run). more: the file that holds the details. */
 export function endOfRun(r: RunResult, o: { draft?: boolean; cost?: string; more?: string | null; dashboard?: string | null } = {}): string[] {
   const row = (name: string, text: string): string => `${labelCol(name)}${plainLine(text, 600)}`, pad = " ".repeat(LABEL_WIDTH);
-  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : r.label), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, HOLD_LINES).map((i) => `${pad}${plainLine(leftLine(i), 300)}`), ...(r.left.length > HOLD_LINES ? [`${pad}and ${r.left.length - HOLD_LINES} more`] : [])] : [])]),
+  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : labelWords(r.label)), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, HOLD_LINES).map((i) => `${pad}${plainLine(leftAsk(i), 300)}`), ...(r.left.length > HOLD_LINES ? [`${pad}and ${r.left.length - HOLD_LINES} more`] : [])] : [])]),
     ...(r.pr_url ? [`${row("PR", r.pr_url)}${o.draft ? " (draft)" : ""}`] : []), row("Cost", o.cost ?? (r.cost_usd === null ? "not measured" : `$${r.cost_usd.toFixed(2)}`)), ...(o.dashboard ? [row("Dashboard", o.dashboard)] : []), ...(o.more ? [row("Details", o.more)] : [])];
 }
 export const NO_MODEL_COST = "$0.00 (no model was used)";

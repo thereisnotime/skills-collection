@@ -3,6 +3,7 @@
 // in the same thread, and a thread reply starts a follow-up run carrying the answer (engine10 has no in-place
 // resume: BLOCKED is terminal, --resume only resumes a publish-phase run, so the answer rides along as task context).
 // Tokens come only from env (SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET); they are never logged or stored.
+import { managedRunIds, runHome } from "../util/repo_record.ts";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
@@ -10,6 +11,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { redactSecrets } from "../util/redact.ts";
 import { conflictReasonOf, readEvents } from "../engine10/events.ts";
+import { actCtxOf, replyAct } from "../engine10/acts.ts";
 
 export const MAX_SKEW_S = 300;
 
@@ -61,6 +63,21 @@ function appendDedup(file: string, id: string): void {
     if (lines.length > 2000) { const tmp = `${file}.${process.pid}.tmp`; writeFileSync(tmp, lines.slice(-1000).join("\n") + "\n"); renameSync(tmp, file); }
   } catch { /* best effort */ }
 }
+/** False for an event id that came before (Slack sends an event again when the first answer was slow); an event with no id always counts. */
+export function firstSeen(state: Pick<InboundState, "seen" | "dedupFile">, eventId: string, persist = true): boolean {
+  if (!eventId) return true;
+  if (state.seen.has(eventId)) return false;
+  state.seen.add(eventId);
+  if (persist && state.dedupFile) appendDedup(state.dedupFile, eventId);
+  if (state.seen.size > 1000) state.seen.delete(state.seen.values().next().value as string);
+  return true;
+}
+/** The id of an event whose work is queued reaches the dedup file only now; until then it is held in memory alone (firstSeen with persist false). */
+export function confirmSeen(state: Pick<InboundState, "dedupFile">, eventId: string): void {
+  if (eventId && state.dedupFile) appendDedup(state.dedupFile, eventId);
+}
+/** An event whose work was not queued is forgotten, so Slack's resend counts as new. */
+export function forgetSeen(state: Pick<InboundState, "seen">, eventId: string): void { state.seen.delete(eventId); }
 export const newInboundState = (dedupFile?: string): InboundState => {
   const seen = new Set<string>();
   try { if (dedupFile) for (const l of readFileSync(dedupFile, "utf8").split("\n").slice(-1000)) if (l) seen.add(l); } catch { /* first run */ }
@@ -92,9 +109,15 @@ export async function launchInThread(state: InboundState, deps: InboundDeps, cha
   if (typeof started === "string") rec.statusTs = started;
   void h.done.then(async (r) => {
     if (r.code !== 4 && rec.statusTs && deps.update && await deps.update(channel, rec.statusTs, `Run ${slackSafe(h.runId)} finished (exit ${r.code}).`).catch(() => false)) { rec.state = "done"; return; }
-    if (r.code === 4) { rec.state = "blocked"; rec.question = r.question; await deps.post(channel, threadTs, `Run ${slackSafe(h.runId)} is BLOCKED: ${r.question === undefined ? "see the receipt" : slackSafe(r.question)}\nReply in this thread to answer.`); }
+    if (r.code === 4) { rec.state = "blocked"; rec.question = r.question; await deps.post(channel, threadTs, `Run ${slackSafe(h.runId)} is BLOCKED: ${r.question === undefined ? "see the receipt" : slackSafe(r.question)}\nReply in this thread to answer.${await waitingLine()}`); }
     else { rec.state = "done"; await deps.post(channel, threadTs, `Run ${slackSafe(h.runId)} finished (exit ${r.code}).`); }
   }).catch(() => { rec.state = "done"; });
+}
+/** The page where everything waiting for a person is answered, for a message that needs one; "" when no Hub runs. */
+async function waitingLine(): Promise<string> {
+  const { needsYouLink } = await import("../../../packages/control-plane/src/shipper/discover.ts");
+  const link = await needsYouLink(process.env).catch(() => null);
+  return link ? `\nEverything waiting for you: ${link}` : "";
 }
 /** Handles one verified Slack Events API payload. Returns the HTTP response; work continues in the background. */
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -103,13 +126,7 @@ export async function handleSlackEvent(state: InboundState, deps: InboundDeps, p
   if (!isRec(payload)) return { status: 200, body: "ignored" };
   if (payload.type === "url_verification") return { status: 200, body: str(payload.challenge) };
   if (payload.type !== "event_callback" || !isRec(payload.event)) return { status: 200, body: "ignored" };
-  const eventId = str(payload.event_id);
-  if (eventId) {
-    if (state.seen.has(eventId)) return { status: 200, body: "duplicate" };
-    state.seen.add(eventId);
-    if (state.dedupFile) appendDedup(state.dedupFile, eventId);
-    if (state.seen.size > 1000) state.seen.delete(state.seen.values().next().value as string);
-  }
+  if (!firstSeen(state, str(payload.event_id))) return { status: 200, body: "duplicate" };
   const ev = payload.event;
   if (ev.bot_id || ev.subtype || (botUserId && ev.user === botUserId)) return { status: 200, body: "ignored" };
   const channel = str(ev.channel), ts = str(ev.ts), threadTs = str(ev.thread_ts) || ts;
@@ -147,7 +164,7 @@ export async function handleSlackEvent(state: InboundState, deps: InboundDeps, p
 
 function blockedQuestion(repoDir: string, runId: string): string | undefined {
   try {
-    const why = conflictReasonOf(readEvents(join(repoDir, ".loki", "runs", runId, "events.jsonl")));
+    const why = conflictReasonOf(readEvents(join(runHome(repoDir, runId)?.loki ?? join(repoDir, ".loki"), "runs", runId, "events.jsonl")));
     return typeof why === "string" ? why.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 500) : undefined;
   } catch { return undefined; }
 }
@@ -185,7 +202,7 @@ type SpawnFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.Pr
 type ExecFn = (cmd: string, args: string[], opts: { cwd: string; env: NodeJS.ProcessEnv; timeout: number }, cb: (err: Error | null, stdout: string, stderr?: string) => void) => unknown;
 export function spawnRunDeps(repoDir: string, env: NodeJS.ProcessEnv, cliPath: string = join(REPO_ROOT, "bin", "loki"), spawnFn: SpawnFn = spawn as SpawnFn, execFn: ExecFn = execFile as unknown as ExecFn): Pick<InboundDeps, "startRun" | "steer"> {
   const runsDir = join(repoDir, ".loki", "runs");
-  const list = (): string[] => (existsSync(runsDir) ? readdirSync(runsDir) : []);
+  const list = (): string[] => [...(existsSync(runsDir) ? readdirSync(runsDir) : []), ...managedRunIds(repoDir)];
   return {
     async startRun(task) {
       const before = new Set(list());
@@ -218,13 +235,22 @@ export function spawnRunDeps(repoDir: string, env: NodeJS.ProcessEnv, cliPath: s
 
 export function slackPoster(token: string, fetchFn: typeof fetch = fetch, log: (line: string) => void = (l) => { process.stderr.write(l + "\n"); }): InboundDeps["post"] {
   const fail = (why: string): void => log(`slack: post failed (${why.split(token).join("[redacted]").replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, 120)})`);
+  // One send: the message ts, undefined when Slack did not confirm, and a throw when the post failed (so the ledger records what it could not tell).
+  const sendOnce = async (channel: string, threadTs: string | undefined, text: string): Promise<string | undefined> => {
+    const r = await fetchFn("https://slack.com/api/chat.postMessage", { method: "POST", headers: { "content-type": "application/json; charset=utf-8", authorization: `Bearer ${token}` }, body: JSON.stringify({ channel, thread_ts: threadTs, text }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json().catch(() => undefined) as { ok?: boolean; error?: string; ts?: string } | undefined;
+    if (j && j.ok === false) throw new Error(`slack error: ${j.error ?? "unknown"}`);
+    return typeof j?.ts === "string" ? j.ts : undefined;
+  };
   return async (channel, threadTs, text) => {
     try {
-      const r = await fetchFn("https://slack.com/api/chat.postMessage", { method: "POST", headers: { "content-type": "application/json; charset=utf-8", authorization: `Bearer ${token}` }, body: JSON.stringify({ channel, thread_ts: threadTs, text }) });
-      if (!r.ok) { fail(`HTTP ${r.status}`); return; }
-      const j = await r.json().catch(() => undefined) as { ok?: boolean; error?: string; ts?: string } | undefined;
-      if (j && j.ok === false) fail(`slack error: ${j.error ?? "unknown"}`);
-      else if (typeof j?.ts === "string") return j.ts;
+      const ctx = actCtxOf(process.cwd());
+      if (!ctx) return await sendOnce(channel, threadTs, text);
+      // No cheap read of a chat thread here, so a send that failed and cannot be looked at is recorded as unknown and not sent again by itself.
+      const r = await replyAct(ctx, { step: "chat", target: `${channel}${threadTs ? `/${threadTs}` : ""}`, text, send: () => sendOnce(channel, threadTs, text) });
+      if (r.outcome === "done") return typeof r.value === "string" ? r.value : undefined;
+      fail(r.why);
     } catch (e) { fail(String((e as Error)?.message ?? "network error")); }
     return undefined;
   };
@@ -263,6 +289,8 @@ export interface SlackCliOpts { serve?: (o: { hostname: string; port: number; fe
 export async function runSlackCli(args: string[], env: NodeJS.ProcessEnv = process.env, opts: SlackCliOpts = {}): Promise<number> {
   if (args[0] !== "serve") { process.stderr.write("usage: loki slack serve [--port N] [--host H]\n"); return 2; }
   if (!slackInboundEnabled(env)) { process.stderr.write("slack: inbound handler disabled by LOKI_SLACK_INBOUND=0\n"); return 2; }
+  // #956: with the Hub's queue on, work from chat goes to a runner and is followed there (features/runner_entry.ts), not into this folder
+  if ((env.LOKI_QUEUE ?? "").trim().toLowerCase() === "control" && !opts.deps) return (await import("../features/runner_entry.ts")).runListen(args.slice(1), env);
   const token = env.SLACK_BOT_TOKEN, secret = env.SLACK_SIGNING_SECRET;
   if (!token || !secret) { process.stderr.write("slack: set SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET in the environment (both are required)\n"); return 2; }
   let port = 3000, host = "127.0.0.1";

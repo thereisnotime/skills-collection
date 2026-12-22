@@ -3,14 +3,14 @@
 // records as one run record. Reads and advises only: nothing here writes to a run folder, a receipt, an event log or a label.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { reviewerFlags, ruleMode, type RuleMode } from "../engine10/closure.ts";
 import { readEvents, runCostUsd } from "../engine10/events.ts";
 import { currentAttempt, usageLimitOfRun } from "../engine10/output.ts";
 import type { EventEnvelope } from "../engine10/types.ts";
-import { listRunIds, runsRoot } from "../commands/run_status.ts";
+import { LEGACY_BRANCHES_DIR, runsRoot } from "../commands/run_status.ts";
 import { repoName } from "../e10ext/repomemory.ts";
-import { storeDir } from "../util/repo_record.ts";
+import { repoRuns, storeDir } from "../util/repo_record.ts";
 import { modelRank } from "../runner/model_rank.ts";
 import { receiptSealIntact } from "../runner/router/history_store.ts";
 import { homeLokiDir } from "../util/paths.ts";
@@ -156,14 +156,14 @@ export function recordOf(input: RunInput): ImproveRecord {
   };
 }
 
-/** Run folder names, oldest first (commands/run_status.ts listRunIds: ids embed a sortable UTC time). */
-const runIds = (runsDir: string): string[] => { try { return listRunIds(runsDir); } catch { return []; } };
+/** Every run of a repository, wherever it worked, oldest first. */
+export const runsHere = (repoDir: string): { id: string; dir: string }[] => repoRuns(repoDir, dirname(runsRoot(process.env, repoDir))).filter((r) => r.id !== LEGACY_BRANCHES_DIR);
 /** The records of the newest run folders of a repository, newest first. Never throws. `since` keeps runs whose `at` is at or after it (a run with no time is kept). */
 export function recordsFor(repoDir: string, o: { limit?: number; since?: string | null } = {}): ImproveRecord[] {
-  const dir = runsRoot(process.env, repoDir), limit = o.limit ?? improveWindow(), out: ImproveRecord[] = [];
-  for (const id of runIds(dir).slice(-limit).reverse()) {
+  const limit = o.limit ?? improveWindow(), out: ImproveRecord[] = [];
+  for (const { id, dir } of runsHere(repoDir).slice(-limit).reverse()) {
     let r: ImproveRecord;
-    try { r = recordOf(readRunDir(dir, id)); } catch { r = recordOf({ run_id: id, events: [], receipt: null, applied: [], alive: false, discarded: false, unreadable: true }); }
+    try { r = recordOf(readRunDir(dirname(dir), id)); } catch { r = recordOf({ run_id: id, events: [], receipt: null, applied: [], alive: false, discarded: false, unreadable: true }); }
     if (o.since && r.at !== null && r.at < o.since) continue;
     out.push(r);
   }
@@ -177,7 +177,7 @@ export const improveDir = (repoDir: string): string => storeDir(repoDir, "improv
 export type FixPlace = "brief_or_lesson" | "tool_or_setup" | "route" | "loki_bug" | "training_data" | "users_task" | "not_known";
 /** A model name that runner/model_rank.ts knows (a family it ranks), not a label such as "claude (provider default)". */
 const rankedModel = (m: string | null): m is string => m !== null && !/[\s()]/.test(m) && modelRank(m) < modelRank("not-a-known-model-id");
-/** Where a group of runs gets fixed (the plan's table in 2.4). Pure: `topRank` is the rank of escalationModel's target, computed by the caller. */
+/** Where a group of runs gets fixed (the plan's table in 2.4). Pure: `topRank` is the rank of the strongest model a run may move to, computed by the caller. */
 export function fixPlaceOf(g: { layer: BlameLayer; models: readonly (string | null)[]; hasRunLesson: boolean; topRank: number }): FixPlace {
   switch (g.layer) {
     case "task": return "users_task";

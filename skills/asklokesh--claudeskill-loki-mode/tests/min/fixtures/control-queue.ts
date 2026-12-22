@@ -70,7 +70,7 @@ const Q = await import(join(CP, "server/routes/queue.ts"));
 const { createApp } = await import(join(CP, "server/app.ts"));
 const auth = await import(join(CP, "server/auth.ts"));
 const ten = await import(join(CP, "db/tenancy.ts"));
-const { openDb } = await import(join(CP, "db/migrate.ts"));
+const { dbOf, openDb } = await import(join(CP, "db/migrate.ts"));
 
 const out: string[] = [];
 // A leg that never finishes (a planted defect can leave a worker polling forever) fails by name: after 240 s the legs so far are printed with one
@@ -255,14 +255,14 @@ await leg("Q9 bounds: enqueue past LOKI_QUEUE_MAX_OPEN is 429 queue_full; finish
   eq(Q.enqueue(db, { kind: "start", ref: "#4", repo: "checkout.local/t" }, { now: at(3), limits: lim }).status, 201, "room again");
   Q.enqueue(db, { kind: "start", ref: "#5", repo: "checkout.local/t" }, { now: at(2 * 86_400), limits: { ...lim, maxOpen: 10 } });
   ok(!db.query("select 1 from queue_items where id = ?").get(l.body.item.id), "the 2-day-old finished item was removed");
-  // review N1: a refused enqueue still runs the retention, and the queue's actions rows past it go too
+  // review N1: a refused enqueue still runs the retention; the queue's audit rows stay (#992: an admin sets how long those are kept)
   const db2 = store(), l2 = { ...lim, maxOpen: 1 };
   Q.enqueue(db2, { kind: "start", ref: "#1", repo: "checkout.local/t" }, { now: at(0), limits: l2 });
   const k = Q.lease(db2, { owner: "w" }, { now: at(1), limits: l2 }); Q.finish(db2, k.body.item.id, "complete", { lease_token: k.body.lease_token }, { now: at(2) });
   Q.enqueue(db2, { kind: "start", ref: "#2", repo: "checkout.local/t" }, { now: at(3), limits: l2 });
   eq(Q.enqueue(db2, { kind: "start", ref: "#3", repo: "checkout.local/t" }, { now: at(3 * 86_400), limits: l2 }).body.code, "queue_full", "refused");
   ok(!db2.query("select 1 from queue_items where id = ?").get(k.body.item.id), "the old finished item went with a refused enqueue");
-  eq((db2.query("select count(*) n from actions where kind like 'queue.%' and ts < ?").get(at(86_400).toISOString()) as { n: number }).n, 0, "old queue actions rows pruned");
+  eq((db2.query("select count(*) n from actions where kind like 'queue.%' and ts < ?").get(at(86_400).toISOString()) as { n: number }).n, 4, "the audit rows of the queue are all kept");
   eq(Q.queueLimits({ LOKI_QUEUE_MAX_ACTIVE: "0", LOKI_QUEUE_MAX_ACTIVE_PER_REPO: "x" }), { maxActive: 4, maxActivePerRepo: 1, maxOpen: 10000, retentionDays: 30, maxReleases: 20 }, "bad env keeps defaults (one run per repository: review S4)");
 });
 await leg("Q10 cost at 5000 queued and 5000 finished items: lease in a saturated repository with one eligible item at the end, list, enqueue, key lookup; each uses its index", () => {
@@ -322,13 +322,13 @@ await leg("R2 switch on: enqueue, lease, heartbeat, complete and cancel over HTT
   ok(au.includes("queue.enqueue") && au.includes("queue.lease") && au.includes("queue.complete"), `audit: ${au.slice(0, 300)}`);
   a.close();
 });
-await leg("R3 tenancy: queue routes are machine but the lease cycle (queue:work), stats (queue:stats) and enqueue (queue:enqueue) (#828), and a scoped token (admin role, all its scopes) gets 403 on each; the owner passes", async () => {
-  const WORKER_ROUTE = (m: string, p: string) => m === "POST" && (p === "/v1/queue/lease" || /\/(heartbeat|complete|fail|release)$/.test(p)) ? "queue:work" : m === "GET" && p === "/v1/queue/stats" ? "queue:stats" : m === "POST" && p === "/v1/queue/items" ? "queue:enqueue" : "machine";
+await leg("R3 tenancy: queue routes are machine but the lease cycle (queue:work), stats (queue:stats) and enqueue (queue:enqueue) (#828), and a scoped token (admin role, all its scopes) gets 403 on each but its own organisation's items; the owner passes", async () => {
+  const WORKER_ROUTE = (m: string, p: string) => m === "POST" && (p === "/v1/queue/lease" || /\/(heartbeat|complete|fail|release)$/.test(p)) ? "queue:work" : m === "GET" && p === "/v1/queue/stats" ? "queue:stats" : m === "POST" && p === "/v1/queue/items" ? "queue:enqueue" : m === "GET" && /^\/v1\/queue\/items(\/|$)/.test(p) ? "runs:read" : /\/cancel$/.test(p) ? "work:start" : "machine"; // #860: read and cancel, of its organisation
   for (const [m, p] of ROUTES) eq(auth.requiredScope(m, p), WORKER_ROUTE(m, p), `${m} ${p}`);
   const a = mk({ queue: true, tenancy: true, token: "own" });
   ten.createOrg(a.db, { id: "acme" }); ten.createUser(a.db, { id: "ada" }); ten.setMembership(a.db, { orgId: "acme", userId: "ada", role: "admin" });
   const tok = ten.createToken(a.db, { orgId: "acme", name: "ada", userId: "ada" }).token as string;
-  for (const [m, p] of ROUTES) { const r = await call(a, m, p, { tok, body: m === "POST" ? { kind: "start", ref: "x", owner: "w" } : undefined }); eq(r.status, 403, `${m} ${p}`); }
+  for (const [m, p] of ROUTES) { const r = await call(a, m, p, { tok, body: m === "POST" ? { kind: "start", ref: "x", owner: "w" } : undefined }); eq(r.status, WORKER_ROUTE(m, p) === "runs:read" && p === "/v1/queue/items" ? 200 : ["runs:read", "work:start"].includes(WORKER_ROUTE(m, p)) ? 404 : 403, `${m} ${p}`); }
   eq((a.db as unknown as { $client: { query: (s: string) => { get: () => { n: number } } } }).$client.query("select count(*) n from queue_items").get().n, 0, "nothing written by a scoped token");
   eq((await call(a, "GET", "/v1/queue/stats", { tok: "own" })).status, 200, "owner");
   a.close();
@@ -552,6 +552,13 @@ await leg("C17 review S4: the default runner starts a worker's run in its own pr
   if (alive) try { process.kill(gc, "SIGKILL"); } catch { /* gone */ }
   ok(gc > 1 && !alive, `the run's own child ${gc} is ${alive ? "still running" : "gone"}`);
 });
+await leg("C17b the secrets of a worker's run come over the pipe whole, however long they are, and are not in the environment it is started with", async () => {
+  // Planted defects: handTo without its EAGAIN branch (the pipe takes 8 KiB at a time on macOS: nothing can be read); splitForHandOver returns everything open.
+  const d = join(T, "c17b"), key = `k-${"x".repeat(40_000)}`; mkdirSync(d, { recursive: true });
+  const stub = join(d, "loki-stub"); writeFileSync(stub, `#!/usr/bin/env bash\n[ -z "\${LEG_API_KEY:-}" ] && echo clean\nexec bun --no-env-file --config=/dev/null -e 'const c = await import("${join(ROOT, "loki-ts/src/util/credential_env.ts")}"); await Bun.sleep(100); console.log(c.takeHandedOver(), (process.env.LEG_API_KEY ?? "").length)'\n`, { mode: 0o755 });
+  const r = await queueCmd.makeDefaultRunner(join(d, ".loki"), stub)("acme/api#1", { pr: false, signal: new AbortController().signal, env: { ...process.env, LEG_API_KEY: key } });
+  ok(r.output.includes("clean") && r.output.includes(`null ${key.length}`), r.output.slice(0, 300));
+});
 await leg("C18 review S5: a worker whose heartbeats go unanswered stops its run before its lease runs out (10 s lease: within 11 s) and records nothing for it", async () => {
   const a = mk({ queue: true }), d = checkout("c18"), c = cli(a, d);
   await c.run(["add", "#1"]);
@@ -737,21 +744,50 @@ await leg("C6 a stop signal mid-run aborts the stub's run and leaves the item le
   eq([(l.body.item as { id: string }).id, (l.body.item as { attempts: number }).attempts], [it.id, 1], "re-leased after expiry");
   a.close();
 });
-await leg("C7 a lease lost while running (the item was cancelled) aborts the run at the next heartbeat; the worker records nothing for it", async () => {
+await leg("C7 a lease lost while running (the item was cancelled) tells the run who stopped it at the next heartbeat and ends it once its step time is over (#958); the worker records nothing for it", async () => {
   const a = mk({ queue: true }), d = checkout("c7"), c = cli(a, d);
   await c.run(["add", "#1"]);
-  const stop = new AbortController(); let aborted = false;
-  const runner = (_r: string, o: { signal?: AbortSignal }) => new Promise((res) => {
-    o.signal?.addEventListener("abort", () => { aborted = true; res({ rc: 1, output: "" }); setTimeout(() => stop.abort(), 10); });
+  const stop = new AbortController(); let aborted = false, asked = "";
+  const runner = (_r: string, o: { signal?: AbortSignal; env?: NodeJS.ProcessEnv }) => new Promise((res) => {
+    o.signal?.addEventListener("abort", () => { aborted = true; asked = readFileSync(o.env!.LOKI_RUN_CONTROL_FILE!, "utf8"); res({ rc: 1, output: "" }); setTimeout(() => stop.abort(), 10); });
     setTimeout(() => { res({ rc: 0, output: "" }); stop.abort(); }, 9000); // a run that is never stopped still ends, so the leg fails instead of hanging
-    setTimeout(async () => { const it = ((await call(a, "GET", "/v1/queue/items")).body.items as { id: string }[])[0]!; await call(a, "POST", `/v1/queue/items/${it.id}/cancel`, { body: {} }); }, 50);
+    setTimeout(async () => { const it = ((await call(a, "GET", "/v1/queue/items")).body.items as { id: string }[])[0]!; await call(a, "POST", `/v1/queue/items/${it.id}/cancel`, { body: { by: "ada", from: "cli" } }); }, 50);
   });
   const t0 = Date.now();
   const rc = await queueCmd.runQueue(["work"], { lokiDir: join(d, ".loki"), governor: stubGovernor, out: () => {}, err: (s: string) => c.errs.push(s), runner: runner as never,
-    control: { env: { LOKI_QUEUE: "control", LOKI_CONTROL_URL: "http://127.0.0.1:9", LOKI_QUEUE_LEASE_SEC: "10" }, fetchImpl: ((u: string, i: RequestInit) => a.app.fetch(new Request(u, { ...i, headers: { ...(i?.headers as Record<string, string>), host: "127.0.0.1" } }), LOOP)) as unknown as typeof fetch, cwd: d, stop: stop.signal, owner: "w", sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) } });
+    control: { env: { LOKI_QUEUE: "control", LOKI_CONTROL_URL: "http://127.0.0.1:9", LOKI_QUEUE_LEASE_SEC: "10" }, fetchImpl: ((u: string, i: RequestInit) => a.app.fetch(new Request(u, { ...i, headers: { ...(i?.headers as Record<string, string>), host: "127.0.0.1" } }), LOOP)) as unknown as typeof fetch, cwd: d, stop: stop.signal, stopStepMs: 200, owner: "w", sleep: (ms: number) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) } });
   ok(aborted && Date.now() - t0 < 8000, `aborted ${aborted} after ${Date.now() - t0} ms`);
-  eq(rc, 0, "stopped while idle"); ok(c.errs.join("").includes("was lost"), c.errs.join(""));
+  eq(rc, 0, "stopped while idle"); ok(c.errs.join("").includes("run stopped by ada from the command line"), c.errs.join("")); const said = JSON.parse(asked) as Record<string, unknown>; eq([said.action, said.by, said.from], ["cancel", "ada", "cli"], "what the run was told");
   eq(((await call(a, "GET", "/v1/queue/items")).body.items as { state: string }[])[0]!.state, "cancelled", "stays cancelled");
+  a.close();
+});
+// Planted defects: util/runner_work.ts runEnvOf: read the switches from env again (auth unused) and the provider from LOKI_PROVIDER: C7a loses the AWS and Claude sign-ins.
+await leg("C7a what a worker's run is started with (#955): the model sign-in stays, also a cloud one switched on in the person's Claude settings and that of a provider the item names; a deploy credential does not", async () => {
+  const a = mk({ queue: true }), d = checkout("c7a"), home = join(T, "c7a-home"), seen: NodeJS.ProcessEnv[] = [];
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: { CLAUDE_CODE_USE_BEDROCK: "1" } }));
+  const names = ["AWS_SECRET_ACCESS_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "GITHUB_TOKEN", "NPM_TOKEN", "VERCEL_TOKEN", "KUBECONFIG"];
+  const c = cli(a, d, { HOME: home, LOKI_PROVIDER: "opencode", ...Object.fromEntries(names.map((x) => [x, "/stub"])) });
+  await c.run(["add", "#1"]);
+  await c.run(["work", "--once"], { runner: async (_r: string, o: { env: NodeJS.ProcessEnv }) => { seen.push(o.env); return { rc: 0, output: "" }; } });
+  eq(names.filter((x) => seen[0]?.[x]), names.slice(0, 5), "what reaches the run");
+  a.close();
+});
+// Planted defect: commands/queue.ts takeBack: drop the closeStopped line: C7b (the run never ends).
+await leg("C7b a run stopped while its runner was down (#958): the next start writes its end with who stopped it and from where, once, and sends it", async () => {
+  const a = mk({ queue: true }), d = checkout("c7b"), c = cli(a, d), work = await import(join(ROOT, "loki-ts/src/util/runner_work.ts")), id = "e10-20261221T000000Z-down", dir = join(d, ".loki", "runs", id);
+  await c.run(["add", "#1"]);
+  const l = await call(a, "POST", "/v1/queue/lease", { body: { owner: "cli-w", kinds: ["start"], repo: "acme/api" } }), item = l.body.item as { id: string };
+  mkdirSync(dir, { recursive: true });
+  const ev = (seq: number, type: string, data: unknown) => `${JSON.stringify({ v: 1, seq, ts: `2026-12-21T00:00:0${seq}.000Z`, run: id, type, stage: null, data })}\n`;
+  writeFileSync(join(dir, "events.jsonl"), ev(0, "run.started", { started_by: `queue:${item.id}`, provider: "claude", model: "haiku" }) + ev(1, "note", { text: "killed here" }));
+  work.writeHeld(join(d, ".loki"), { item, lease_token: l.body.lease_token });
+  const held = join(d, ".loki", "runner", `${item.id}.held.json`), rec = JSON.parse(readFileSync(held, "utf8")); writeFileSync(held, JSON.stringify({ ...rec, start: "another process" }));
+  await call(a, "POST", `/v1/queue/items/${item.id}/cancel`, { body: { by: "ada", from: "chat" } });
+  const ends = () => readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").filter(Boolean).map((x) => JSON.parse(x)).filter((e) => e.type === "run.completed");
+  await c.run(["work", "--once"]); await c.run(["work", "--once"]);
+  eq(ends().map((e) => [e.seq, e.data.outcome, e.data.stopped_by, e.data.stopped_from, e.data.not_proven]), [[2, "CANCELLED", "ada", "chat", ["run stopped by ada from team chat"]]], "one end, with who stopped it");
+  eq([existsSync(held), c.calls.includes("POST /v1/ingest")], [false, true], "the item is let go and the end is sent");
   a.close();
 });
 await leg("C8 run with the switch on drains this repository's items through the runner and writes the morning digest", async () => {
@@ -1362,12 +1398,11 @@ await leg("F4b caps: the global stored cap and, with tenancy on, an organisation
   eq(add(db, "acme/api#3").status, 201, "queued once the cap is removed");
   eq(Q.setQueueSettings(db, { org: "acme", max_open: 1 }).status, 404, "an unknown organisation is refused");
   db.query("insert into orgs (id, name, created_at) values ('acme', 'Acme', ?)").run(at(0).toISOString());
-  db.query("insert into projects (org_id, id, name, created_at) values ('acme', 'p', 'P', ?)").run(at(0).toISOString());
-  db.query("insert into project_repos (org_id, project_id, repo) values ('acme', 'p', 'acme/api')").run();
+  ten.addProjectRepos(dbOf(db), { orgId: "acme", projectId: "p", repos: ["acme/api"] });
   eq(Q.setQueueSettings(db, { org: "acme", max_open: 3 }).status, 200, "organisation cap set");
   const was = process.env.LOKI_TENANCY;
   try {
-    delete process.env.LOKI_TENANCY;
+    process.env.LOKI_TENANCY = "0";
     eq(add(db, "acme/api#4").status, 201, "tenancy off: the organisation cap is not read");
     process.env.LOKI_TENANCY = "1";
     const o = add(db, "acme/api#5");
@@ -1383,6 +1418,7 @@ await leg("F4c the settings routes are the owner's: declared machine, a halted H
   eq([s.status, (s.body.settings as { halted: boolean }).halted], [200, true], "set");
   eq((await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.halted, true, "stats shows the halt");
   eq((await call(a, "POST", "/v1/queue/items", { tok: "own", body: { kind: "start", ref: "acme/api#1", repo: "acme/api" } })).status, 201, "enqueue works");
+  eq((await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.workers_wanted, 0, "#793 a halted Hub wants no worker for a queued item");
   eq((await call(a, "POST", "/v1/queue/lease", { tok: "own", body: { owner: "w" } })).body.reason, "halted", "lease answers halted");
   eq(((await call(a, "GET", "/v1/queue/settings", { tok: "own" })).body.settings as { reason: string }).reason, "stop now", "read back");
   a.close();
@@ -1409,7 +1445,9 @@ await leg("F4d worker token (#828): role worker holds only queue:work and queue:
   eq((await call(a, "POST", `/v1/queue/items/${item.id}/heartbeat`, { tok: w.token, body: { lease_token: l.body.lease_token } })).status, 200, "heartbeat");
   eq(((await call(a, "POST", `/v1/queue/items/${item.id}/complete`, { tok: w.token, body: { lease_token: l.body.lease_token, result: { rc: 0 } } })).body.item as { state: string }).state, "done", "complete");
   const st = await call(a, "GET", "/v1/queue/stats", { tok: w.token });
-  eq([st.status, st.body], [200, { queued: 1, leased: 0, halted: false }], "depth only for a scoped token");
+  eq([st.status, st.body], [200, { queued: 1, leased: 0, workers_wanted: 1, halted: false }], "depth only for a scoped token");
+  await call(a, "POST", "/v1/queue/lease", { tok: "own", body: { owner: "pool-2" } });
+  eq([(await call(a, "GET", "/v1/queue/stats", { tok: w.token })).body.workers_wanted, (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body.workers_wanted], [1, 1], "#793 a leased item still wants its worker, and both tokens read the same figure");
   ok("runners" in (await call(a, "GET", "/v1/queue/stats", { tok: "own" })).body, "the owner gets the full body");
   for (const [m, p, body] of [["POST", "/v1/queue/items", { kind: "start", ref: "acme/api#2", repo: "acme/api" }], ["POST", "/v1/queue/settings", { halt: true }], ["GET", "/v1/queue/settings", undefined], ["POST", `/v1/queue/items/${item.id}/cancel`, {}], ["GET", "/v1/queue/items", undefined]] as [string, string, unknown][])
     eq((await call(a, m, p, { tok: w.token, body })).status, 403, `worker refused on ${m} ${p}`);
@@ -1437,6 +1475,80 @@ await leg("F4e intake token (#828): role intake holds only queue:enqueue; it enq
   const id = (put.body.item as { id: string }).id;
   for (const [m, p, body] of [["POST", "/v1/queue/lease", { owner: "x" }], ["GET", "/v1/queue/items", undefined], ["GET", `/v1/queue/items/${id}`, undefined], ["POST", `/v1/queue/items/${id}/cancel`, {}], ["GET", "/v1/queue/settings", undefined], ["POST", "/v1/queue/settings", { halt: true }], ["GET", "/v1/queue/stats", undefined], ["GET", "/v1/runs", undefined]] as const)
     eq((await call(a, m, p, { tok: t.token, body })).status, 403, `intake refused on ${m} ${p}`);
+  a.close();
+});
+
+// ---- one organisation's item, run or token never reaches another's (13.0 security reading; written with the fixes, not run yet). Plants, each expected to
+// turn its leg red: queue.ts scopedRefusal returning null: X1; itemOfRun or itemView without the org_id line: X2; app.ts without strayRun: X3; sso.ts
+// /v1/caps/check without outsideItem: X3; queue.ts deleting request.by whoever asks: X4; app.ts healthOwner without the peer check: X5. ----
+const twoOrgs = (o: { loopbackOnly?: boolean } = {}) => {
+  const a = mk({ queue: true, tenancy: true, token: "own", ...o });
+  for (const [org, repo] of [["acme", "acme/api"], ["beta", "beta/web"]] as const) { ten.createOrg(a.db, { id: org }); ten.addProjectRepos(a.db, { orgId: org, repos: [repo] }); }
+  return a;
+};
+const startedEvent = (run: string, repo: string, more: Record<string, unknown> = {}) => ({ v: 1, seq: 0, ts: new Date().toISOString(), run, type: "run.started", stage: null, data: { origin_repo: repo, ...more } });
+const SRC = "00112233445566aa", HEAD40 = "a".repeat(40);
+await leg("X1 a token of one organisation cannot put another's repository, run or issue inside an item of its own repository", async () => {
+  const a = twoOrgs(), t = ten.createToken(a.db, { orgId: "acme", name: "hook", role: "intake" }).token as string;
+  eq((await call(a, "POST", "/v1/ingest", { tok: "own", body: { source: SRC, run_id: "e10-beta1", events: [startedEvent("e10-beta1", "beta/web")] } })).status, 200, "beta's run");
+  const put = async (body: Record<string, unknown>, tok = t) => { const r = await call(a, "POST", "/v1/queue/items", { tok, body }); return [r.status, r.body.code ?? null]; };
+  const given = (run: string, origin: string) => ({ kind: "start", ref: `run:${run}`, repo: "acme/api", request: { resume: { run_id: run, origin, branch: `loki/${run}`, evidence: `refs/loki/evidence/${run}`, head: HEAD40, source: "ffeeddccbbaa0099" } } });
+  const part = (origin: string) => ({ kind: "part", ref: "part:0123456789abcdef:one:a1", dedupe_key: "part:0123456789abcdef:one:a1", repo: "acme/api", request: { program: "prog-0123456789abcdef", part: "one", attempt: 1, branch: "loki/p-0123456789abcdef/one/a1", origin, base_sha: HEAD40, run_id: "e10-part1", change_id: "program-0123456789abcdef", provider: "claude", slice: "do it", issue: { title: "One", body: "Do one" } } });
+  const brief = (text: string) => ({ kind: "start", ref: Q.briefRef("acme/api", text), repo: "acme/api", request: { brief: text } });
+  eq(await put(part("https://github.com/beta/web.git")), [403, "repo_not_in_org"], "a part fetched from beta's repository");
+  eq(await put(part("/srv/git/beta.git")), [403, "repo_not_in_org"], "a part fetched from a path of the runner");
+  eq(await put(given("e10-beta1", "https://github.com/acme/api")), [403, "repo_not_in_org"], "beta's run handed over, under another source id too: a runner finds its folder by the run id");
+  eq(await put({ kind: "answer", ref: "answer:e10-beta1", repo: "acme/api", request: { run: "e10-beta1", answer: "yes" } }), [403, "repo_not_in_org"], "an answer to beta's run");
+  eq(await put(brief("do what beta/web#5 says")), [403, "repo_not_in_org"], "a brief that names beta's issue");
+  eq(await put(brief("read https://github.com/Beta/Web/issues/5 and do it")), [403, "repo_not_in_org"], "or links it");
+  for (const one of ["/etc/hosts", "https://github.com/other/thing/issues/5", "other/thing#5", "PROJ-12"]) eq(await put(brief(one)), [400, "bad_brief"], `one word is no brief: ${one}`);
+  // the owner's organisation holds what no project lists, so a checkout with no GitHub origin is in it: its address is still not a token's to choose
+  const main = ten.createToken(a.db, { orgId: ten.ownerOrg(a.db), name: "hook", role: "intake" }).token as string;
+  eq(await put({ ...given("e10-new2", "https://github.com/beta/web"), repo: "checkout.local/0123456789abcdef" }, main), [403, "repo_not_in_org"], "beta's repository under a local name");
+  // what is its own still works, and the owner is not held to it
+  eq(await put(part("https://github.com/acme/api.git")), [201, null], "a part of its own repository");
+  eq(await put(given("e10-new1", "git@github.com:acme/api.git")), [201, null], "a run of its own repository");
+  eq(await put(brief("do what acme/api#5 says, as in facebook/react#1")), [201, null], "its own issue, and one of nobody here");
+  eq(await put({ ...part("/srv/git/bare.git"), ref: "part:0123456789abcdef:two:a1", dedupe_key: "part:0123456789abcdef:two:a1", request: { ...part("/srv/git/bare.git").request, part: "two", branch: "loki/p-0123456789abcdef/two/a1" } }, "own"), [201, null], "the owner's own address");
+  a.close();
+});
+await leg("X2 an item of one organisation that names another's run gets neither its answer nor its stop, and shows nothing of it", async () => {
+  const a = twoOrgs(), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
+  for (const [run, repo] of [["e10-beta1", "beta/web"], ["e10-acme1", "acme/api"]] as const) eq((await call(a, "POST", "/v1/ingest", { tok: "own", body: { source: SRC, run_id: run, events: [startedEvent(run, repo)] } })).status, 200, run);
+  const l = (add(db, "acme/api#1").body.item as { id: string }).id, held = Q.lease(db, { owner: "w" }, { limits: LIM });
+  eq(Q.finish(db, l, "complete", { lease_token: held.body.lease_token, result: { run_id: "e10-beta1" } }).status, 200, "acme's runner says its item was beta's run");
+  eq(Q.itemOfRun(db, SRC, "e10-beta1", null), null, "it is not");
+  const sent = Q.hubAnswerItem(db, true, { source: SRC, run: "e10-beta1", originRepo: "beta/web", answer: "the key is in the vault", decide: false }) as { item_id: string };
+  eq(db.query("select repo, org_id from queue_items where id = ?").get(sent.item_id), { repo: "beta/web", org_id: "beta" }, "beta's answer goes to beta's runner");
+  const own = (add(db, "acme/api#2").body.item as { id: string }).id;
+  db.query("update queue_items set result = ? where id = ?").run(JSON.stringify({ run_id: "e10-acme1" }), own);
+  eq(Q.itemOfRun(db, SRC, "e10-acme1", null)?.id, own, "its own run is found as before");
+  db.query("update queue_items set result = null, request = ? where id = ?").run(JSON.stringify({ resume: { run_id: "e10-beta1" } }), own);
+  const v = Q.itemView(db, db.query("select * from queue_items where id = ?").get(own)); eq([v.run_id, v.source_id], [null, null], "the page of the item shows no run of beta");
+  a.close();
+});
+await leg("X3 a run token writes and reads for its item's organisation only: another's run, a new run of its repository and its spend are refused", async () => {
+  const a = twoOrgs(), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client, item = (add(db, "acme/api#1").body.item as { id: string }).id, tok = ten.mintRunToken("own", item, new Date(Date.now() + 3600_000))!;
+  const send = async (t: string, run: string, events: unknown[]) => { const r = await call(a, "POST", "/v1/ingest", { tok: t, body: { source: SRC, run_id: run, events } }); return [r.status, r.body.code ?? null]; };
+  eq(await send("own", "e10-beta1", [startedEvent("e10-beta1", "beta/web")]), [200, null], "beta's run, by the owner");
+  eq(await send(tok, "e10-beta1", [{ ...startedEvent("e10-beta1", "acme/api"), seq: 1 }]), [403, "run_not_in_org"], "an event added to it");
+  eq(await send(tok, "e10-beta2", [startedEvent("e10-beta2", "beta/web")]), [403, "run_not_in_org"], "a new run said to be beta's");
+  eq((db.query("select count(*) n from events").get() as { n: number }).n, 1, "nothing was written");
+  eq(await send(tok, "e10-acme1", [startedEvent("e10-acme1", "Acme/API")]), [200, null], "its own run");
+  eq(await send(tok, "e10-acme2", [{ ...startedEvent("e10-acme2", "x"), data: {} }]), [200, null], "a run that recorded no repository"); eq(await send(tok, "e10-acme2", []), [200, null], "and what follows it");
+  const caps = async (repo: string) => (await call(a, "GET", `/v1/caps/check?repo=${repo}`, { tok })).status;
+  eq([await caps("acme/api"), await caps("beta/web"), await caps("")], [200, 403, 200], "what may still be spent");
+  a.close();
+});
+await leg("X4 the name of the person who asked in chat or the tracker is kept when the owner's token brings it, and only then", async () => {
+  const a = twoOrgs(), t = ten.createToken(a.db, { orgId: "acme", name: "hook", role: "intake" }).token as string, by = { by: "slack:UADA", from: "chat" };
+  const put = async (tok: string, n: number) => ((await call(a, "POST", "/v1/queue/items", { tok, body: { kind: "start", ref: `acme/api#${n}`, repo: "acme/api", request: by } })).body.item as { request: unknown }).request;
+  eq([await put("own", 1), await put(t, 2)], [by, { from: "chat" }], "start");
+  a.close();
+});
+await leg("X5 /health of a Hub other machines reach names its folder and its database to nobody without the owner's token, also before the first token exists", async () => {
+  const a = twoOrgs({ loopbackOnly: false }), seen = async (o: { tok?: string; peer?: string }) => { const b = (await call(a, "GET", "/health", o)).body; return ["install_path" in b, "db" in b]; };
+  eq([await seen({ peer: "10.0.0.9" }), await seen({ peer: "10.0.0.9", tok: "own" }), await seen({})], [[false, false], [true, true], [true, true]], "another machine, the owner there, this machine");
   a.close();
 });
 

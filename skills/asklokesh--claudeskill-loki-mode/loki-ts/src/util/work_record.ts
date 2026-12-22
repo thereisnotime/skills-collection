@@ -9,9 +9,10 @@ import { canonicalIssueRef, changeIdFor, fold, questionOf, readEvents } from "..
 import { FIX_RUN_HEAD } from "../engine10/sizing.ts"; import { ISSUE_CONTEXT_HEAD } from "../engine10/fetch_issue.ts";
 import { readReceiptJson, readRunResult, RESULT_FILE, runEndedOf, runResultOf, type LeftItem, type RunEnded } from "../engine10/hold_labels.ts";
 import type { EventEnvelope } from "../engine10/types.ts";
+import { readShip, standings, type Standing } from "../ship/ledger.ts";
 import { redactEventData } from "./redact.ts";
 import { PUBLISHED_FILE, readPublished } from "./run_outputs.ts";
-import { ensureSub, listRuns, readLease, readOutcomes, withGate, writeAtomic, type RunOutcome } from "./repo_record.ts";
+import { blindDirOf, ensureSub, listRuns, readLease, readOutcomes, withGate, writeAtomic, type RunOutcome } from "./repo_record.ts";
 
 /** id is the change id the run's log already carries (events.ts changeIdFor for an issue, program-<hash> for a goal), so the Hub's rows join on it. */
 export interface WorkRef { id: string; kind: "issue" | "goal"; key: string /* "owner/repo#12", "jira:ABC-1", or the sha256 of the goal's text */ }
@@ -19,7 +20,7 @@ export interface WorkRef { id: string; kind: "issue" | "goal"; key: string /* "o
 export function workRefOf(o: { issueRef?: string | null; originRepo?: string | null; goal?: string | null }): WorkRef | null {
   if (o.issueRef) { const key = canonicalIssueRef(o.issueRef, o.originRepo ?? null); return key ? { id: changeIdFor({ issueRef: key, runId: "" }), kind: "issue", key } : null; }
   const goal = (o.goal ?? "").trim(); if (!goal) return null;
-  const key = createHash("sha256").update(goal).digest("hex"); // run_group.ts programKey
+  const key = createHash("sha256").update(goal).digest("hex"); // plan/record.ts programKey
   return { id: `program-${key.slice(0, 16)}`, kind: "goal", key };
 }
 
@@ -49,8 +50,43 @@ export interface WorkRecord extends WorkRef {
   cost: { usd: number; unmeasured: number /* attempts whose cost is not known */ };
   outcome: RunOutcome | null; // what became of the pull request
   claim: WorkClaim | null; updated_at: string;
+  /** #966: a long goal's ledger, as its driver last wrote it (plan/ledger.ts goalLedger, built from the goal record): each line shown, open or dropped with
+   *  agreement, the orders, what was asked of a person, days and dollars. It is not in the run folders, so a rebuild keeps the stored one. */
+  ledger?: import("../plan/ledger.ts").GoalLedger;
+  environments?: (Standing & { of_this_work: boolean })[]; // what is in preview, staging and production of each target now, read live from the ship record and never stored
+  tests?: TestHistory[]; // #938: how steady each blind test was; absent when label version 2 never measured this work
 }
 export const emptyWork = (ref: WorkRef): WorkRecord => ({ v: 1, ...ref, title: "", attempts: [], branch: null, pr: null, items: [], question: null, asked_sha256: null, cost: { usd: 0, unmeasured: 0 }, outcome: null, claim: null, updated_at: "" });
+
+// ---------- label version 2: how steady each test was (#938) ----------
+/** What engine10/label_v2.ts writes for a run: <repo_record.ts blindDirOf>/<run id>/statement.json, beside the tests. */
+export const BLIND_REPORT = "statement.json";
+/** One blind test over the measurements of this work: the line it checks, the writer, and each measurement's runs before and after the change. */
+export interface TestHistory {
+  test: string;
+  line: string;
+  runs: { run_id: string; at: string; before: string; after: string; flaky: boolean }[];
+  flaky: number; // how many of the measurements it was flaky in
+}
+/** Read from the statements of the work's runs, so it is built again with the record. */
+export function testHistoryOf(blindDir: string, runIds: readonly string[]): TestHistory[] {
+  const out = new Map<string, TestHistory>();
+  for (const run_id of runIds) {
+    const s = readReceiptJson(join(blindDir, run_id, BLIND_REPORT));
+    const lines = new Map((Array.isArray(s?.["lines"]) ? (s["lines"] as { n?: unknown; line?: unknown }[]) : []).map((l) => [Number(l.n), String(l.line ?? "")]));
+    for (const t of Array.isArray(s?.["tests"]) ? (s["tests"] as { writer?: unknown; line?: unknown; test?: unknown; before?: unknown; after?: unknown; flaky?: unknown }[]) : []) {
+      const line = lines.get(Number(t.line)) ?? "";
+      const key = `${String(t.writer)}\n${line}`;
+      const h = out.get(key) ?? { test: "", line, runs: [], flaky: 0 };
+      const words = (x: unknown): string => (Array.isArray(x) ? x.map(String).join(", ") : "");
+      h.test = `writer ${String(t.writer)}, ${String(t.test ?? "")}`;
+      h.runs.push({ run_id, at: String(s?.["at"] ?? ""), before: words(t.before), after: words(t.after), flaky: t.flaky === true });
+      h.flaky = h.runs.filter((r) => r.flaky).length;
+      out.set(key, h);
+    }
+  }
+  return [...out.values()];
+}
 
 // ---------- the decision ----------
 export interface WorkRequest {
@@ -162,14 +198,17 @@ export function loadWorkRecord(dir: string, ref: WorkRef, now: Date = new Date()
   const issue = ref.kind === "issue" ? Number(/#(\d+)$/.exec(ref.key)?.[1]) : 0, runs = listRuns(dir).filter((r) => !issue || r.start.issue === null || r.start.issue === issue), kept = stored(dir, ref);
   const folderOf = (r: (typeof runs)[number]): string | undefined => [join(r.start.path, ".loki", "runs", r.start.run_id), join(dir, "runs", r.start.run_id)].find((d) => existsSync(join(d, "events.jsonl"))); // where it ran comes first: a stopped run that went on wrote there
   const wroteSince = (r: (typeof runs)[number]): boolean => ["events.jsonl", RESULT_FILE, PUBLISHED_FILE].some((f) => { try { return statSync(join(folderOf(r) ?? "", f)).mtime.toISOString() > kept!.updated_at; } catch { return false; } });
-  const w = kept && !runs.some(wroteSince) ? kept : workOf(ref, runs.flatMap((r) => {
+  const w: WorkRecord = kept && !runs.some(wroteSince) ? kept : { ...(kept?.ledger ? { ledger: kept.ledger } : {}), ...workOf(ref, runs.flatMap((r) => {
     const { start: s, end } = r, folder = folderOf(r);
     return folder ? [{ folder, run_id: s.run_id, checkout: s.path, branch: s.branch, started_at: s.started_at, ended_at: end?.ended_at ?? null }] : [];
-  }), readOutcomes(dir));
-  return { ...w, claim: issue ? leaseClaim(dir, issue, now) : null };
+  }), readOutcomes(dir)) };
+  const mine = new Set([w.pr?.head, w.outcome?.delivered_head, w.outcome?.merge_sha].filter(Boolean));
+  const environments = standings(readShip(dir)).map((s) => ({ ...s, of_this_work: mine.has(s.commit) }));
+  const tests = testHistoryOf(blindDirOf(dir), w.attempts.map((a) => a.run_id));
+  return { ...w, ...(tests.length > 0 ? { tests } : {}), claim: issue ? leaseClaim(dir, issue, now) : null, ...(environments.length ? { environments } : {}) };
 }
 /** Changes the record: reads it, applies f and writes it, one process at a time, so a start and a pull request watcher never overwrite each other. */
 export function saveWorkRecord(dir: string, ref: WorkRef, f: (w: WorkRecord) => WorkRecord, now: Date = new Date()): WorkRecord {
   ensureSub(dir, "work"); const path = workPath(dir, ref.id);
-  return withGate(`${path}.gate`, () => { const w: WorkRecord = { ...f(loadWorkRecord(dir, ref, now)), ...ref, v: 1, updated_at: now.toISOString() }; writeAtomic(path, `${JSON.stringify({ ...w, claim: null }, null, 2)}\n`); return w; });
+  return withGate(`${path}.gate`, () => { const w: WorkRecord = { ...f(loadWorkRecord(dir, ref, now)), ...ref, v: 1, updated_at: now.toISOString() }; writeAtomic(path, `${JSON.stringify({ ...w, claim: null, environments: undefined }, null, 2)}\n`); return w; });
 }

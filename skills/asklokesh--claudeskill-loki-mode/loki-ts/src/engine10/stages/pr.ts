@@ -1,21 +1,24 @@
 // E-11 (TS half): PR stage (ENGINE.md sections 4, 6, 7). Runs in the SUPERVISOR (P0), never the worker: the only stage touching GitHub credentials, only through the credentialed push child engine10-push.sh (P4); no LLM, no untrusted text read here. Supervisor calls
 // runPr after the worker exits, passing pinnedOrigin (section 6). push-pr prints a "reused" or "created" marker line before the PR URL; `existing` is true/false from it, and null when the script printed none (local origin, older script).
-import { pushByHand } from "../output.ts";
+import { PUBLISH_CLASSES, pushByHand, type PrFailure, type PublishClass } from "../output.ts";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { canonicalJson, signReceipt } from "../../util/receipt_signer.ts";
+import { maskOutbound } from "../../util/redact.ts";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os"; import { dirname, join } from "node:path";
 import { proveTable } from "./prove.ts";
-import { type PushArgs, type PushRefusal, type RunContext, type Stage, type StageResult, type Verdict, pushArgv } from "../types.ts";
-import { routerEnabled } from "../../runner/router/flag.ts"; import { aiMarkerLine, draftReason, noteLines, prBody, provenByTests, readPrTemplate, receiptProof, signedLine } from "../pr_body.ts"; import { SECTION } from "../../util/reviewer_brief.ts"; import { fragmentNoticeLine } from "../../project_model/conventions.ts"; import { evidenceSection } from "../../features/visual_evidence.ts"; import { beforeAfterBlock } from "../../integrations/before_after.ts";
+import { type EventType, type PushArgs, type PushRefusal, type RunContext, type Stage, type StageResult, type Verdict, pushArgv, RETIRED_LABELS } from "../types.ts";
+import { aiMarkerLine, draftReason, noteLines, prBody, provenByTests, readPrTemplate, receiptProof, signedLine } from "../pr_body.ts"; import { SECTION } from "../../util/reviewer_brief.ts"; import { fragmentNoticeLine } from "../../project_model/conventions.ts"; import { evidenceSection } from "../../features/visual_evidence.ts"; import { beforeAfterBlock } from "../../integrations/before_after.ts";
 import { displayFactsOf, displayLabel, fourLines, labelOf, leftLine, noLocalPaths, quoteSafe, readMergeState, RESULT_BEGIN, runResultOf, withResultBlock, type ItemAdvice, type LastCheck, type RunResult } from "../hold_labels.ts"; import { endOfRunAdvice } from "../../features/opus_consult.ts";
 import { specPrLine } from "../../util/spec_file.ts";
 import { REPO_ROOT } from "../../util/paths.ts";
 import { mergeHoldNote, mergeLine, mergeState, type PrScope, prScope, prScopeLine, prTargetRef, writeMergeFact } from "../../util/base_guard.ts";
 import { diffAgainstBase, safeGit } from "../../util/safe_git.ts"; import { collapseNotProven, pushErrLine, taskTitle } from "../../util/term_width.ts"; import { readJudgedSize } from "../sizing.ts";
-import { branchHeadProblem, parseSliceHead, stackBase, stackSection } from "../../util/run_outputs.ts"; import { publishFallback } from "../../util/engine_origin.ts";
-import { postReceiptComment, renderReceiptComment, unsignedReceiptNote } from "../../util/receipt_surface.ts";
+import { branchHeadProblem, parseSliceHead, stackBase, stackSection } from "../../util/run_outputs.ts"; import { publishFallback } from "../../util/engine_origin.ts"; import { ghHost, GITHUB, pageRe, tokenVars } from "../../util/code_host.ts";
+import { buildProofFolder, postReceiptCommentLedgered, proofFilesNote, renderReceiptComment, unsignedReceiptNote } from "../../util/receipt_surface.ts";
 import { buildPassport } from "../../util/receipt_bundle.ts"; import { closeRunDraft, receiptCommentOn, recordRunDraft, repoIsPublic } from "../../util/receipt_record.ts";
-import { lokiYamlTexts, yamlKey } from "../../util/yaml_key.ts"; import { idempotencyKey, runOnce } from "../../util/outbox.ts";
+import { lokiYamlTexts, yamlKey } from "../../util/yaml_key.ts"; import { publish, readLedger, type ActOutcome } from "../publisher.ts"; import { fullFlush } from "../../util/full_flush.ts";
 import { failedCheckNames } from "../../util/failure_memory.ts";
 import { conflictReasonOf, questionOf, readEvents, type QuestionCard } from "../events.ts"; import { assumedSection, rerunCommand } from "../../util/run_summary.ts"; import { eventsRelPath } from "../../util/engine_origin.ts"; import type { EventEnvelope } from "../types.ts";
 /** B7: who opens the PR. LOKI_PR_AUTHOR beats loki.yaml pr.author; anything but "bot" is "me". */
@@ -43,7 +46,8 @@ export interface PrOptions {
   secretScanShPath?: string; // PUSH-SCAN: secret-scan.sh override, tests only
 }
 export const DEFAULT_PUSH_SH = join(REPO_ROOT, "autonomy/lib/engine10-push.sh");
-export const PR_URL_RE = /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/pull\/\d+$/;
+/** The address of a pull request on github.com, or on the server GH_HOST names (#996). */
+export const isPrUrl = (url: string): boolean => pageRe("pull", true).test(url);
 export const DEFAULT_PUSH_GITLAB_SH = join(REPO_ROOT, "autonomy/lib/engine10-push-gitlab.sh"); export const MR_URL_RE = /^https:\/\/gitlab\.com\/[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\/-\/merge_requests\/\d+$/; export const isGitlabOrigin = (o: string): boolean => /^(?:https:\/\/gitlab\.com\/|git@gitlab\.com:|ssh:\/\/git@gitlab\.com\/)/i.test(o); // TEN-ADOPTION-09: a literal gitlab.com pinned origin routes to engine10-push-gitlab.sh push-mr (the script re-validates the URL), whose MR URL must match MR_URL_RE.
 export const SHA_RE = /^[0-9a-f]{40}$/;
 function lastNonEmptyLine(s: string): string {
@@ -62,26 +66,86 @@ function failReason(script: string, mode: string, r: ReturnType<typeof spawnBoun
 export function pushEnv(repoDir: string, pinnedOrigin: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, _LOKI_ORIGIN_PINNED: "1", _LOKI_PINNED_ORIGIN: pinnedOrigin };
   if (resolvePrAuthor(repoDir) === "bot") {
-    const botToken = process.env.LOKI_PR_BOT_TOKEN; if (botToken) env.GH_TOKEN = botToken; // child env only; never logged
+    const botToken = process.env.LOKI_PR_BOT_TOKEN; if (botToken) env[tokenVars(ghHost() ?? GITHUB, process.env)[0] ?? "GH_TOKEN"] = botToken; // child env only; never logged
     else process.stderr.write("loki: pr.author is bot but LOKI_PR_BOT_TOKEN is not set; opening the PR as me\n");
   }
   return env;
 }
-/** The one credentialed push-pr call (env, bot token, spawn, URL check incl. E-41 local://); stage and modernize ship share it. */
-export type PushPrResult = { ok: true; url: string; existing: boolean | null; localOk: boolean } | { ok: false; reason: string; lost?: boolean };
+/** #229: the receipt is sealed before the push, so a publish that failed goes beside it as its own signed record: the class, why, and the receipt it belongs
+ *  to. A later start that publishes the run removes it (the pull request is then in the log). */
+export const PUBLISH_FILE = "receipt-publish.json";
+export function writePublishRecord(runDir: string, runId: string, f: Pick<PrFailure, "class" | "kind" | "why">): void {
+  const receipt = ((): string | null => { try { return (JSON.parse(readFileSync(join(runDir, "receipt.json"), "utf8")) as { receipt_sha256?: string }).receipt_sha256 ?? null; } catch { return null; } })();
+  const body = { schema: "loki.v10.receipt-publish/1", run_id: runId, base_receipt_sha256: receipt, published: false, class: f.class ?? (f.kind === "failed" ? "other" : "policy"), why: maskOutbound(f.why).slice(0, 500) };
+  const sha = createHash("sha256").update(canonicalJson(body)).digest("hex"), sig = signReceipt(`${runId}-publish`, sha);
+  try { writeFileSync(join(runDir, PUBLISH_FILE), `${JSON.stringify({ ...body, publish_sha256: sha, verification: { jwt: sig.jwt, kid: sig.kid } }, null, 2)}\n`); } catch { /* the note in the signed log says the same */ }
+}
+/** The one credentialed push-pr call (env, bot token, spawn, URL check incl. E-41 local://); stage and runScannedPushPr share it. */
+export type PushPrResult = { ok: true; url: string; existing: boolean | null; localOk: boolean } | { ok: false; reason: string; lost?: boolean; class?: PublishClass };
+/** #229: the class the push child printed for a failed publish (engine10-push.sh, engine10-push-gitlab.sh), "network" for one that never answered. */
+export function publishClassOf(r: { stdout?: string | null; error?: Error | undefined }): PublishClass {
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return "network";
+  const said = /^publish-class: (\S+)$/m.exec(r.stdout ?? "")?.[1];
+  return PUBLISH_CLASSES.find((c) => c === said) ?? "other";
+}
 /** CLAIM-FENCE: lease (the run's last pushed tip of a claimed branch) and src (the local ref pushed as branch) ride as --lease/--src; exit 6 is a lost claim. */
 export function runPushPr(a: { repoDir: string; branch: string; title: string; bodyFile: string; draft: boolean; pinnedOrigin: string; base?: string | null; scriptPath?: string; gitlabScriptPath?: string; env?: NodeJS.ProcessEnv; lease?: string; src?: string }): PushPrResult {
   if (isGitlabOrigin(a.pinnedOrigin)) return runPushMr(a); const args = [...toPushShellArgs({ cmd: "push-pr", repoDir: a.repoDir, branch: a.branch, title: a.title, bodyFile: a.bodyFile, draft: a.draft }), ...(a.base ? ["--base", a.base] : []), ...(a.lease ? ["--lease", a.lease] : []), ...(a.src ? ["--src", a.src] : [])];
   const env = a.env ?? pushEnv(a.repoDir, a.pinnedOrigin);
   const r = spawnBounded([a.scriptPath ?? DEFAULT_PUSH_SH, ...args], env);
-  if (r.status !== 0) return { ok: false, reason: failReason("engine10-push.sh", "push-pr", r), ...(a.lease && r.status === 6 ? { lost: true } : {}) };
+  if (r.status !== 0) return { ok: false, reason: failReason("engine10-push.sh", "push-pr", r), class: publishClassOf(r), ...(a.lease && r.status === 6 ? { lost: true } : {}) };
   const url = lastNonEmptyLine(r.stdout ?? ""), markers = (r.stdout ?? "").split("\n").map((l) => l.trim());
   // E-41: for a local bare origin (the eval harness) push-pr prints exactly local://<pinned origin>#<branch>; accepted only for an absolute, colon-free pin.
   const localOk = a.pinnedOrigin.startsWith("/") && !a.pinnedOrigin.includes(":") && url === `local://${a.pinnedOrigin}#${a.branch}`;
-  if (!localOk && !PR_URL_RE.test(url)) return { ok: false, reason: `engine10-push.sh push-pr printed no valid PR URL (got: ${url || "(empty)"})` };
+  if (!localOk && !isPrUrl(url)) return { ok: false, reason: `engine10-push.sh push-pr printed no valid PR URL (got: ${url || "(empty)"})` };
   return { ok: true, url, localOk, existing: markers.includes("reused") ? true : markers.includes("created") ? false : null }; // null = unknown, never fabricated
 }
-function runPushMr(a: Parameters<typeof runPushPr>[0]): PushPrResult { if (a.base) return { ok: false, reason: "engine10-push-gitlab.sh push-mr has no --base: refusing a stacked push to a gitlab.com origin" }; const r = spawnBounded([a.gitlabScriptPath ?? DEFAULT_PUSH_GITLAB_SH, "push-mr", a.repoDir, a.branch, a.title, a.bodyFile, ...(a.draft ? ["--draft"] : [])], a.env ?? pushEnv(a.repoDir, a.pinnedOrigin)); if (r.status !== 0) return { ok: false, reason: failReason("engine10-push-gitlab.sh", "push-mr", r) }; const url = lastNonEmptyLine(r.stdout ?? ""); return MR_URL_RE.test(url) ? { ok: true, url, localOk: false, existing: null } : { ok: false, reason: `engine10-push-gitlab.sh push-mr printed no valid MR URL (got: ${url || "(empty)"})` }; } // TEN-ADOPTION-09: runPushPr's GitLab twin. push-mr has no --base (refused, never dropped) and prints only the MR URL, so existing stays null (never fabricated).
+function runPushMr(a: Parameters<typeof runPushPr>[0]): PushPrResult { if (a.base) return { ok: false, reason: "engine10-push-gitlab.sh push-mr has no --base: refusing a stacked push to a gitlab.com origin" }; const r = spawnBounded([a.gitlabScriptPath ?? DEFAULT_PUSH_GITLAB_SH, "push-mr", a.repoDir, a.branch, a.title, a.bodyFile, ...(a.draft ? ["--draft"] : [])], a.env ?? pushEnv(a.repoDir, a.pinnedOrigin)); if (r.status !== 0) return { ok: false, reason: failReason("engine10-push-gitlab.sh", "push-mr", r), class: publishClassOf(r) }; const url = lastNonEmptyLine(r.stdout ?? ""); return MR_URL_RE.test(url) ? { ok: true, url, localOk: false, existing: null } : { ok: false, reason: `engine10-push-gitlab.sh push-mr printed no valid MR URL (got: ${url || "(empty)"})` }; } // TEN-ADOPTION-09: runPushPr's GitLab twin. push-mr has no --base (refused, never dropped) and prints only the MR URL, so existing stays null (never fabricated).
+/** ACTION LEDGER (engine10/publisher.ts): the acts this file sends are recorded as intent before and result after, and a resumed run looks at the remote first.
+ *  A GitLab origin has no ledger here: push-mr is one child and has no look. check returns the reason this run no longer holds the work, or null. */
+export interface PushLedger { run: string; runDir: string; step?: string; check?: () => string | null; emit?: (type: "act.intent" | "act.result", data: Record<string, unknown>) => void }
+const ledgerBase = (l: PushLedger) => ({ run: l.run, runDir: l.runDir, step: l.step ?? "pr", flush: fullFlush, ...(l.emit ? { emit: l.emit } : {}) });
+function runPushOnly(a: Parameters<typeof runPushPr>[0], env: NodeJS.ProcessEnv): { ok: true } | Extract<PushPrResult, { ok: false }> {
+  const args = [...toPushShellArgs({ cmd: "push-pr", repoDir: a.repoDir, branch: a.branch, title: a.title, bodyFile: a.bodyFile, draft: a.draft }), "--push-only", ...(a.lease ? ["--lease", a.lease] : []), ...(a.src ? ["--src", a.src] : [])];
+  const r = spawnBounded([a.scriptPath ?? DEFAULT_PUSH_SH, ...args], env);
+  if (r.status !== 0) return { ok: false, reason: failReason("engine10-push.sh", "push-pr", r), class: publishClassOf(r), ...(a.lease && r.status === 6 ? { lost: true } : {}) };
+  return /^pushed$/m.test(r.stdout ?? "") ? { ok: true } : { ok: false, reason: "engine10-push.sh push-pr --push-only printed no pushed line" };
+}
+/** find-pr: the newest pull request of the head in every state. undefined: the lookup itself failed. */
+function findPr(script: string, env: NodeJS.ProcessEnv, branch: string): { state: string; url: string } | null | undefined {
+  const r = spawnBounded([script, "find-pr", branch], env);
+  if (r.status !== 0) return undefined;
+  const m = /^(OPEN|CLOSED|MERGED) (\S+)$/m.exec(r.stdout ?? "");
+  return m ? { state: m[1]!, url: m[2]! } : null;
+}
+/** runPushPr through the ledger: branch.push (look: ref-tip against the local commit), then pr.open (look: find-pr). A pull request a person closed, and one that
+ *  whose work was merged with nothing new since, is not opened again. A lost claim (exit 6) comes back as runPushPr gives it, with lost true. */
+export async function runPushPrLedgered(a: Parameters<typeof runPushPr>[0], led: PushLedger): Promise<PushPrResult> {
+  if (isGitlabOrigin(a.pinnedOrigin)) return runPushPr(a);
+  const env = a.env ?? pushEnv(a.repoDir, a.pinnedOrigin), script = a.scriptPath ?? DEFAULT_PUSH_SH, hold = led.check ?? ((): null => null);
+  const tip = ((): string => { try { return safeGit(a.repoDir, ["rev-parse", "-q", "--verify", `${a.src ?? `refs/heads/${a.branch}`}^{commit}`]).trim(); } catch { return ""; } })();
+  const box: { failed?: PushPrResult; made?: PushPrResult; seen?: { state: string; url: string } | null } = {}, at = `${a.branch}@${tip.slice(0, 12)}`;
+  if (tip && readLedger(led.runDir).some((r) => r.act === "branch.push" && r.outcome === "done" && r.target === at)) { // this commit was published before: when its pull request is merged there is nothing left to send
+    const f = findPr(script, env, a.branch);
+    if (f?.state === "MERGED") return { ok: true, url: f.url, existing: true, localOk: false };
+  }
+  const pushed = await publish<true>({ ...ledgerBase(led), act: "branch.push", intent: a.branch, target: at, check: hold,
+    send: () => { const r = runPushOnly(a, env); if (!r.ok) { box.failed = r; throw new Error(r.reason); } return true; },
+    look: (): ActOutcome => { const r = spawnBounded([script, "ref-tip", a.branch], env), m = /^tip (\S+)$/m.exec(r.stdout ?? ""); return r.status !== 0 ? "unknown" : m && m[1] === tip ? "done" : "not_done"; } });
+  if (pushed.outcome !== "done") return box.failed ?? { ok: false, reason: pushed.why };
+  const { lease, ...rest } = a, open = lease && tip ? { ...rest, lease: tip } : rest; // the branch is at the pushed commit now: the second push is leased on that, so a branch someone moved in between is still a lost claim
+  const opened = await publish<PushPrResult>({ ...ledgerBase(led), act: "pr.open", intent: a.branch, target: a.branch,
+    check: () => hold() ?? ((): string | null => { const f = findPr(script, env, a.branch); return f?.state === "CLOSED" ? `a person closed pull request ${f.url}` : null; })(), // a merged one does not stop new work on the branch
+    send: () => { const r = runPushPr(open); if (!r.ok) { box.failed = r; throw new Error(r.reason); } box.made = r; return r; },
+    look: (): ActOutcome => { const f = findPr(script, env, a.branch); if (f === undefined) return "unknown"; box.seen = f; return f?.state === "OPEN" ? "done" : "not_done"; } });
+  if (opened.outcome === "done") return opened.value ?? box.made ?? (box.seen?.state === "OPEN" ? { ok: true, url: box.seen.url, existing: true, localOk: false } : { ok: false, reason: "the pull request was opened but could not be read again" });
+  return box.failed ?? { ok: false, reason: opened.why, ...(opened.why.startsWith("a person closed pull request") ? { class: "policy" as const } : {}) };
+}
+/** status.set through the ledger: no cheap read of a commit status, so the look cannot tell and a failed send is reported as it is. */
+export async function runReceiptStatusLedgered(a: Parameters<typeof runReceiptStatus>[0], led: PushLedger): Promise<boolean> {
+  const r = await publish<true>({ ...ledgerBase(led), act: "status.set", intent: `${a.sha}`, target: a.sha.slice(0, 12), check: led.check ?? ((): null => null), send: () => { if (!runReceiptStatus(a)) throw new Error("commit status loki/receipt not set"); return true; }, look: (): ActOutcome => "unknown" });
+  return r.outcome === "done";
+}
 /** PUSH-SCAN: the secret check every push makes on what it sends, whatever the change's risk and whatever verify recorded: verify scans on the high tier only,
  *  and a commit can gain content after it (a restored stash, a commit hook, knowledge files). The one scanner (deep.ts runSecretScan, pushScan) reads a throwaway
  *  folder written from the commits themselves, never the checkout (a finished run has put the user's branch back) and through no filter driver (git-crypt, LFS):
@@ -187,17 +251,18 @@ export function issueLink(runDir: string, verdict: Verdict): string {
   } catch { return ""; }
 }
 /** FireLater#21: the PR title says what changed: the slice title with its epic reference "(#21 s2)", else the issue title "(#24)", else the task's
- *  first line; the outcome once, as a "[PARTIAL]" prefix, or "[FAILED: <first failing check> +N]" (a VERIFIED PR carries none); never the run id (it is in the body and the branch). Clipped
+ *  first line; the outcome once, as a "[NOT PROVEN]" prefix, or "[FAILED: <first failing check> +N]" (a VERIFIED PR carries none); never the run id (it is in the body and the branch). Clipped
  *  at a word boundary to TITLE_MAX characters. Task and issue text are untrusted: one line, control characters dropped. */
 const TITLE_MAX = 100;
 /** The bracket a title starts with; none when the result is done. */
+const TITLE_HEAD = new RegExp(`^\\[(?:${[...Object.keys(RETIRED_LABELS), "TESTED", "NOT PROVEN", "NEEDS ANSWER", "STOPPED"].join("|")}|FAILED[^\\]]*)\\] `); // a title an older Loki wrote holds a retired word
 const titleHead = (label: string): string => labelOf(label).state === "success" ? "" : `[${labelOf(label).words}] `;
 /** FAILED-PR: the "[FAILED: ...]" title label: the first failing blocking check (clipped to 40 characters) and how many more fail. */
 export function failedLabel(failing: readonly string[]): string {
   const first = (failing[0] ?? "").replace(/[\u0000-\u001f\u007f\[\]]+/g, " ").replace(/\s+/g, " ").trim(), cut = first.length > 40 ? `${first.slice(0, 37)}...` : first;
   return cut ? `[FAILED: ${cut}${failing.length > 1 ? ` +${failing.length - 1}` : ""}] ` : "[FAILED] ";
 }
-export function prTitle(verdict: Verdict, runDir: string, task: string, failing: readonly string[] = [], display: string | null = null): string { // #760 F2: display is the display label of a PARTIAL receipt
+export function prTitle(verdict: Verdict, runDir: string, task: string, failing: readonly string[] = [], display: string | null = null): string { // #760 F2: display is the display label of a NOT PROVEN receipt
   const one = (t: string): string => t.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim();
   const first = one(task.split("\n").find((l) => l.trim() !== "") ?? "").replace(/^#+\s*/, ""), slice = parseSliceHead(first);
   let what = slice?.title ?? "", ref = slice ? ` (#${slice.n} ${slice.id})` : "";
@@ -205,13 +270,15 @@ export function prTitle(verdict: Verdict, runDir: string, task: string, failing:
     try { const i = JSON.parse(readFileSync(join(runDir, "issue.json"), "utf8")) as { title?: unknown; number?: unknown }; if (typeof i.title === "string" && one(i.title)) { what = one(i.title); ref = Number.isInteger(i.number) && (i.number as number) > 0 ? ` (#${i.number as number})` : ""; } } catch { /* a text task has no issue.json */ }
     if (!what) what = taskTitle(task, readJudgedSize(runDir)?.title); // CLEAN-TITLE: a text task's PR gets the intake title (the model's, else the first clause), never a 90-word line
   }
-  const head = verdict === "FAILED" ? failedLabel(failing) : titleHead(verdict === "PARTIAL" ? display ?? "PARTIAL" : verdict === "SPEC_CONFLICT" ? "BLOCKED" : verdict), room = TITLE_MAX - head.length - ref.length;
+  const head = verdict === "FAILED" ? failedLabel(failing) : titleHead(verdict === "NOT_PROVEN" ? display ?? "NOT_PROVEN" : verdict === "SPEC_CONFLICT" ? "BLOCKED" : verdict), room = TITLE_MAX - head.length - ref.length;
   if (!what) return `${head}Loki change${ref}`;
   const cps = Array.from(what), cut = cps.length <= room ? what : ((short) => `${short.replace(/\s+\S*$/, "") || short}...`)(cps.slice(0, room - 3).join("")); // code points: a surrogate pair is never split
   return `${head}${cut}${ref}`;
 }
 /** The label a person can act on without reading the code, and its GitHub label name and color. */
-export const LOKI_LABELS = { safe: { name: "loki: safe to merge", color: "0E8A16", description: "Loki checked every acceptance line of the issue by running the change" }, needs: { name: "loki: needs you", color: "D93F0B", description: "Loki could not prove every acceptance line; the pull request says which" }, ready: { name: "loki: ready for review", color: "FBCA04", description: "Every acceptance line is met; a few items need a person to check them; the pull request lists them" } } as const;
+export const LOKI_LABELS = { safe: { name: "loki: safe to merge", color: "0E8A16", description: "Loki checked every acceptance line of the issue by running the change" }, needs: { name: "loki: needs you", color: "D93F0B", description: "Loki could not prove every acceptance line; the pull request says which" }, ready: { name: "loki: tested", color: "FBCA04", description: "Every acceptance line is met; a few items need a person to check them; the pull request lists them" } } as const;
+/** The name the "loki: tested" label had before 12.1: taken off wherever a result puts the current one. */
+const OLD_LABEL = "loki: ready for review";
 /** The GitHub label of a result, from the one label table (hold_labels.ts LABELS): only a VERIFIED result is ever green. */
 export const lokiLabelFor = (label: string): (typeof LOKI_LABELS)["safe" | "needs" | "ready"] => LOKI_LABELS[labelOf(label).github];
 /** What a blocked run asks, under its result: the question, its choices, every way to answer it, what is done and what is open. "" for every other run. */
@@ -233,7 +300,7 @@ export function stateHead(s: RunState): string {
   const c = s.card, raw = clip(s.question ?? "see the signed record", 600);
   if (s.verdict === "SPEC_CONFLICT" && c && s.held) return heldHead(s, c, s.held, raw);
   if (s.verdict === "SPEC_CONFLICT" && c) return ["## Loki needs one answer", c.summary, ...(c.choices.length ? ["", ...c.choices.map((x, i) => `${i + 1}. ${x}`)] : []), "", "Answer it with one of:", "",
-    ...(c.choices.length ? [`loki answer ${s.runId} --choice <number>`] : []), ...(c.decidable ? [`loki answer ${s.runId} --decide`, "(Loki picks the safest option from the issue and the project and says what it chose; the run is then labelled PARTIAL until you confirm it.)"] : []), `loki answer ${s.runId} --text "<your decision>"`, "",
+    ...(c.choices.length ? [`loki answer ${s.runId} --choice <number>`] : []), ...(c.decidable ? [`loki answer ${s.runId} --decide`, "(Loki picks the safest option from the issue and the project and says what it chose; the run is then labelled NOT PROVEN until you confirm it.)"] : []), `loki answer ${s.runId} --text "<your decision>"`, "",
     "<details><summary>Details</summary>", "", raw, "", "</details>", "",
     "The run then continues on this branch from where it stopped. Opened as a draft so the work that exists is visible; it is not ready to merge.", "",
     "## What is done", ...list(s.done, "nothing is recorded"), "", "## What is open", "- the question above", ...list(s.open, "nothing else is recorded").filter((l) => l !== "- nothing else is recorded"), ""].join("\n") + "\n";
@@ -243,7 +310,7 @@ export function stateHead(s: RunState): string {
   return "";
 }
 /** #746: a run the person asked Loki to decide: what it was asked, what it chose and why, and what it changed outside the plan or removed (measured
- *  from git). "" when the run decided nothing. The run is PARTIAL (seal's open-note rule): this pull request is where the person confirms the choice. */
+ *  from git). "" when the run decided nothing. The run is NOT PROVEN (seal's open-note rule): this pull request is where the person confirms the choice. */
 export function decidedSection(implement: Record<string, unknown> | undefined): string {
   const xs = (Array.isArray(implement?.["never_stop"]) ? (implement!["never_stop"] as Record<string, unknown>[]) : []).filter((x) => x && x["decided"] === true);
   if (!xs.length) return "";
@@ -281,8 +348,8 @@ export function driftSection(receipt: Record<string, unknown> | null): string {
 /** Puts Loki's one label on the pull request and on the issue it works: a single edit adds it and takes the earlier one away, so neither ever shows two. Labels
  *  that cannot be read are left alone. Best effort: a miss is returned as a note, never a failed stage. */
 export function applyLokiLabel(a: { label: string; url: string; runDir: string; env: NodeJS.ProcessEnv; timeoutMs: number }): string | null {
-  const m = /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(a.url); if (!m) return null; // GitHub pull requests only
-  const repo = m[1]!, want = lokiLabelFor(a.label), others: string[] = Object.values(LOKI_LABELS).filter((l) => l !== want).map((l) => l.name);
+  const m = pageRe("pull", false).exec(a.url); if (!m) return null; // GitHub pull requests only
+  const repo = m[1]!, want = lokiLabelFor(a.label), others: string[] = [...Object.values(LOKI_LABELS).filter((l) => l !== want).map((l) => l.name), OLD_LABEL];
   const gh = (args: string[]): string | null => { try { const r = spawnSync("gh", args, { env: a.env, encoding: "utf8", timeout: a.timeoutMs, killSignal: "SIGKILL" }); return r.status === 0 ? r.stdout ?? "" : null; } catch { return null; } };
   const put = (kind: "pr" | "issue", n: string): boolean => {
     const have = gh(["api", `repos/${repo}/issues/${n}/labels`, "--jq", ".[].name"])?.split("\n"); if (!have) return false;
@@ -301,7 +368,7 @@ export function resultBody(a: { runId: string; verdict: Verdict; result: RunResu
   const sections = [{ name: SECTION.proved, text: [acceptanceHead(a.verdict, a.receipt, true), ...proveTable(a.receipt?.["prove"]), provenByTests(a.receipt)].filter(Boolean).join("\n") }, { name: SECTION.chosen, text: decidedSection(a.outputs.implement) + a.assumed + driftSection(drift) + (typeof scaffold?.path === "string" ? `- ${fragmentNoticeLine(scaffold.path)}\n` : "") },
     { name: SECTION.reviewer, text: reviewFindingsSection(a.receipt).split("\n").slice(1).join("\n") }, { name: SECTION.evidence, text: a.evidence }, { name: SECTION.notes, text: [...recorded, ...((a.outputs.intake?.["issue_preflight"] as { unknown?: unknown[] } | undefined)?.unknown?.length ? ["- Loki could not read every earlier pull request for this issue, so one may already cover it."] : []), ...noteLines(a.rest).map((l) => `- ${quoteSafe(l)}`), ...a.notes].filter(Boolean).join("\n") }];
   return prBody({ result: a.result, lead: a.lead, links: a.links, sections, template: a.template, proof: receiptProof(a.verdict, a.outputs, a.sha), marker: a.marker,
-    footer: [signedLine(a.runId, a.sha, a.signed), ...(a.route && routerEnabled(process.env) ? [a.route] : []), ...(process.env["LOKI_PR_FOOTER"] === "0" ? [] : ["Built with Loki Mode: https://github.com/asklokesh/loki-mode"])] });
+    footer: [signedLine(a.runId, a.sha, a.signed), ...(a.route ? [quoteSafe(a.route)] : []), ...(process.env["LOKI_PR_FOOTER"] === "0" ? [] : ["Built with Loki Mode: https://github.com/asklokesh/loki-mode"])] });
 }
 /** True while the label could still get worse: the last check (stages/deep.ts) is running on a result that asks nothing more of Loki. */
 export const isWaiting = (r: RunResult): boolean => r.who === "loki" && labelOf(r.label).github !== "needs";
@@ -318,7 +385,7 @@ export function receiptStatusOf(r: RunResult, acceptedBy: string | null = null):
 export async function publishResult(a: { r: RunResult; notes?: readonly string[]; repoDir: string; runDir: string; headSha: string; pinnedOrigin: string; env: NodeJS.ProcessEnv; scriptPath?: string }): Promise<string[]> {
   let theirs = false; // a later run owns what the pull request shows
   const out: string[] = [], url = a.r.pr_url ?? "", sh = a.scriptPath ?? DEFAULT_PUSH_SH, push = (args: string[]): number | null => { const rc = spawnBounded([sh, ...args], a.env).status; if (rc === 6) theirs = true; return rc; }; // 6: the push script's claim fence
-  if (!PR_URL_RE.test(url)) return out;
+  if (!isPrUrl(url)) return out;
   const view = spawnSync("gh", ["pr", "view", url, "--json", "title,body,headRefName,state"], { env: a.env, encoding: "utf8", timeout: prChildTimeoutMs(), killSignal: "SIGKILL" });
   const pr = ((): { title?: string; body?: string; headRefName?: string; state?: string } | null => { try { return view.status === 0 ? JSON.parse(view.stdout) as object : null; } catch { return null; } })(), body = pr ? withResultBlock(String(pr.body ?? ""), a.r, a.notes) : null, shown = RESULT_BEGIN.exec(String(pr?.body ?? ""))?.[1];
   if (body === null && shown) { theirs = true; out.push(`the pull request shows the result of ${shown}, so it was left as it is`); }
@@ -326,14 +393,15 @@ export async function publishResult(a: { r: RunResult; notes?: readonly string[]
   else if (pr.state !== "OPEN") out.push(`the pull request is ${String(pr.state).toLowerCase()}, so its text was left as it is`);
   else if (body === null) out.push("the pull request no longer holds Loki's result, so its text was left as it is");
   else {
-    const file = join(a.runDir, "pr-body.md"), title = `${titleHead(a.r.label)}${String(pr.title ?? "").replace(/^\[(?:READY FOR REVIEW|PARTIAL|NEEDS ANSWER|STOPPED|FAILED[^\]]*)\] /, "")}`;
+    const file = join(a.runDir, "pr-body.md"), title = `${titleHead(a.r.label)}${String(pr.title ?? "").replace(TITLE_HEAD, "")}`;
     writeFileSync(file, body); if (push(["pr-ready", a.repoDir, String(pr.headRefName ?? ""), file, url, "--keep-draft", "--title", title]) !== 0) out.push("the pull request kept its earlier result");
   }
-  const st = receiptStatusOf(a.r); if (SHA_RE.test(a.headSha) && push(pushArgv({ cmd: "status", sha: a.headSha, ...st, context: "loki/receipt" })) !== 0) out.push("commit status loki/receipt not set");
+  const sent = async (act: "status.set" | "comment.post", intent: string, target: string, args: string[], look: () => ActOutcome): Promise<boolean> => (await publish<true>({ run: a.r.run_id, runDir: a.runDir, step: "result", act, intent, target, check: () => (theirs && act !== "status.set" ? "a later run owns what the pull request shows" : null) /* the status is on this run's own commit */, send: () => { if (push(args) !== 0) throw new Error(`${act} failed`); return true; }, look, flush: fullFlush })).outcome === "done"; // the ledger: intent before, result after
+  const st = receiptStatusOf(a.r); if (SHA_RE.test(a.headSha) && !(await sent("status.set", a.headSha, a.headSha.slice(0, 12), pushArgv({ cmd: "status", sha: a.headSha, ...st, context: "loki/receipt" }), () => "unknown"))) out.push("commit status loki/receipt not set");
   if (theirs) return out;
   if (process.env["LOKI_PR_LABEL"] !== "0") { const miss = applyLokiLabel({ label: a.r.label, url, runDir: a.runDir, env: a.env, timeoutMs: prChildTimeoutMs() }); if (miss) out.push(miss); }
   const note = join(a.runDir, "status-comment.md"), ref = ((): string | null => { try { const i = JSON.parse(readFileSync(join(a.runDir, "issue.json"), "utf8")) as { repo?: unknown; number?: unknown }; return typeof i.repo === "string" && Number.isInteger(i.number) ? `${i.repo}#${i.number as number}` : null; } catch { return null; } })();
-  if (ref && existsSync(note)) { writeFileSync(note, (await import("../../util/run_outputs.ts")).issueStatusBody(a.r)); if (push(["issue-comment", "--update", ref, note]) !== 0) out.push("the issue's comment kept its earlier result"); }
+  if (ref && existsSync(note)) { writeFileSync(note, (await import("../../util/run_outputs.ts")).issueStatusBody(a.r)); const seen = (): ActOutcome => { const r = spawnBounded([sh, "issue-comment", "--update", "--find", ref, note], a.env); return r.status !== 0 ? "unknown" : /^present$/m.test(r.stdout ?? "") ? "done" : "not_done"; }; if (!(await sent("comment.post", ref, ref, ["issue-comment", "--update", ref, note], seen))) out.push("the issue's comment kept its earlier result"); }
   return out;
 }
 /** PR-BASE rule 2, the check before a pull request is opened, never skipped: the files and commits it would hold against its target must be the
@@ -348,7 +416,7 @@ export function prScopeGate(ctx: PrContext, sealed: Verdict, sealedNotes: readon
   if (scope.ok) return { verdict: sealed, notProven: [], line, scope };
   const capped = sealed === "VERIFIED", after = capped && sealMeasured; // after: the receipt holds pr_base, so the seal measured a match and the difference appeared afterwards; without it the seal never measured
   const reason = after ? `${scope.reason!}; the receipt was sealed before the target or the branch changed, so the label is not carried and this is a draft` : scope.reason!;
-  return { verdict: capped ? "PARTIAL" : sealed, notProven: sealedNotes.includes(scope.reason!) ? [] : [reason], line: after ? `${line}The receipt was sealed before the pull request's target or branch changed: its label describes ${scope.measured_files ?? "an unknown number of"} files, not what this pull request would merge.\n` : line, scope };
+  return { verdict: capped ? "NOT_PROVEN" : sealed, notProven: sealedNotes.includes(scope.reason!) ? [] : [reason], line: after ? `${line}The receipt was sealed before the pull request's target or branch changed: its label describes ${scope.measured_files ?? "an unknown number of"} files, not what this pull request would merge.\n` : line, scope };
 }
 /** BASE-SYNC (#762) step 5, just before the pull request is opened or updated: does the branch still merge into its target? A conflict holds the label
  *  (never VERIFIED), leads the not-proven list and is the body's first line. Unknown (target unreadable) is recorded and said nowhere else. Never throws. */
@@ -369,7 +437,7 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
   const seal = (ctx.outputs().seal ?? {}) as { verdict?: Verdict; not_proven?: string[]; receipt_path?: string; receipt_sha256?: string; signed?: boolean; route_line?: string; mutation_line?: string };
   // PUSH-SCAN: before anything leaves the machine, on every route that ends here (the live run, a resumed run, a publish of a finished run). A secret match
   // verify recorded refuses again; anything else is scanned now, a pass verify recorded included: the commit can hold what verify never saw (a restored
-  // stash, the backstop commit). A scan that could not finish holds the label like a high-tier one: PARTIAL, a draft, the reason first. A file that only has
+  // stash, the backstop commit). A scan that could not finish holds the label like a high-tier one: NOT PROVEN, a draft, the reason first. A file that only has
   // a secret-like name opens a draft and is one thing left for the person; the signed verdict stays.
   const sl = await import("./seal.ts"), vdone = ctx.outputs().verify as Record<string, unknown> | undefined, scanBase = (ctx.outputs().intake as { base_sha?: unknown } | undefined)?.base_sha ?? ctx.baseSha;
   const intakeNow = ctx.outputs().intake as Record<string, unknown> | undefined; let refused = sl.secretPushRefusal(vdone, ctx.runId, intakeNow), scanNote: string | null = null, scanGap = false;
@@ -379,9 +447,9 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
   }
   if (refused) return { status: "failed", data: { push_refused: refused }, reason: sl.secretPushLine(refused) };
   if (scanNote) process.stderr.write(pushScanNoteLine(scanNote, ctx.branch));
-  const scopeGate = prScopeGate(ctx, seal.verdict ?? "PARTIAL", seal.not_proven ?? [], (() => { try { return !!seal.receipt_path && "pr_base" in (JSON.parse(readFileSync(seal.receipt_path, "utf8")) as object); } catch { return false; } })()); // PR-BASE: the one call of the pre-open check; an unknown verdict is never treated as VERIFIED (fail-safe)
+  const scopeGate = prScopeGate(ctx, seal.verdict ?? "NOT_PROVEN", seal.not_proven ?? [], (() => { try { return !!seal.receipt_path && "pr_base" in (JSON.parse(readFileSync(seal.receipt_path, "utf8")) as object); } catch { return false; } })()); // PR-BASE: the one call of the pre-open check; an unknown verdict is never treated as VERIFIED (fail-safe)
   const mg = prMergeGate(ctx.repoDir, ctx.runDir, `refs/heads/${ctx.branch}`, scopeGate.scope.target, seal.not_proven ?? []); // BASE-SYNC (#762): the target may have moved during the run; prScopeGate fetched it
-  const verdict: Verdict = (mg.hold || scanGap) && scopeGate.verdict === "VERIFIED" ? "PARTIAL" : scopeGate.verdict;
+  const verdict: Verdict = (mg.hold || scanGap) && scopeGate.verdict === "VERIFIED" ? "NOT_PROVEN" : scopeGate.verdict;
   const notProven = collapseNotProven([...(scanGap && !(seal.not_proven ?? []).includes(scanNote!) ? [scanNote!] : []), ...mg.notProven, ...scopeGate.notProven, ...(seal.not_proven ?? [])]); // FC-OUTCOME-FLOOD: display only; receipt.json keeps the full list
   const capHit = ctx.capHit?.() ?? false;
   const draft = verdict !== "VERIFIED" || scanNote !== null || capHit || process.env.LOKI_PR_DRAFT === "1" || (ctx as PrContext).draft === true; // MASS-1: `loki issues run --draft` asks for drafts only; it never un-drafts
@@ -430,8 +498,8 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
   const question = stateHead({ verdict, runId: ctx.runId, question: conflictReasonOf(runEvents) ?? null, card: questionOf(runEvents), held: heldRun,
     done: [stat ? `${stat}, committed on ${ctx.branch}` : `the change is committed on ${ctx.branch}`, vchecks.length ? `checks Loki ran: ${vpass} passed, ${vfail} failed` : "no check result is recorded"], open: notProven });
   // THE RESULT as it stands when the pull request opens. The last check (stages/deep.ts) runs after this on GitHub, and its end writes the final one (publishResult).
-  const last: LastCheck = !ctx.noDeep && (verdict === "VERIFIED" || verdict === "PARTIAL") && !isGitlabOrigin(pinnedOrigin) ? "running" : null, atPr = [...runEvents, { type: "pr.opened", stage: "pr", data: { draft } }, { type: "run.completed", stage: null, ts: new Date().toISOString(), data: { verdict, not_proven: scanNote && !notProven.includes(scanNote) ? [scanNote, ...notProven] : notProven, cost_usd: typeof usd === "number" ? usd : null } }], merge = readMergeState(ctx.runDir);
-  const known = { prExists: true, prScopeOk: scopeGate.scope.ok !== false, prScopeReason: scopeGate.scope.reason ?? null }, dl0 = verdict === "PARTIAL" ? displayLabel({ ...displayFactsOf(atPr, sealedReceipt, capHit ? "BUDGET_STOP" : verdict, merge), ...known }) : null;
+  const last: LastCheck = !ctx.noDeep && (verdict === "VERIFIED" || verdict === "NOT_PROVEN") && !isGitlabOrigin(pinnedOrigin) ? "running" : null, atPr = [...runEvents, { type: "pr.opened", stage: "pr", data: { draft } }, { type: "run.completed", stage: null, ts: new Date().toISOString(), data: { verdict, not_proven: scanNote && !notProven.includes(scanNote) ? [scanNote, ...notProven] : notProven, cost_usd: typeof usd === "number" ? usd : null } }], merge = readMergeState(ctx.runDir);
+  const known = { prExists: true, prScopeOk: scopeGate.scope.ok !== false, prScopeReason: scopeGate.scope.reason ?? null }, dl0 = verdict === "NOT_PROVEN" ? displayLabel({ ...displayFactsOf(atPr, sealedReceipt, capHit ? "BUDGET_STOP" : verdict, merge), ...known }) : null;
   const advice: Record<string, ItemAdvice> | null = dl0 ? await endOfRunAdvice({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "pr", emit: (t, st, d) => ctx.emit(t as "judge", st as "pr" | null, d) }, dl0, notProven) : null; // JUDGE: the end-of-run advice replaces the fixed next step per open item (display only, null keeps the fixed sentences)
   const result = runResultOf({ runId: ctx.runId, events: atPr, receipt: sealedReceipt, mergeState: merge, last, facts: { ...known, ...(advice ? { advice } : {}) }, repoDir: ctx.repoDir });
   const assumed = heldRun ? "" : assumedSection((ctx.outputs().intake as { assumptions?: unknown } | undefined)?.assumptions, planEv?.data["understand"] as { outcome?: unknown; failure?: unknown } | undefined, rerun, { notProven }); // RELEASE A: never again for a choice the open items name (the same function writes HANDOFF.md); a held run asks its question instead
@@ -439,19 +507,19 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
   const rest = displayLabel({ ...displayFactsOf(atPr, sealedReceipt, capHit ? "BUDGET_STOP" : verdict, merge), ...known }).rest;
   writeFileSync(bodyFile, noLocalPaths(resultBody({ runId: ctx.runId, verdict, result, receipt: sealedReceipt, outputs: ctx.outputs(), rest, assumed, lead: scanLead + mg.bodyLead, links: question + link + stackSection(process.env, base, link !== "", ctx.repoDir), evidence: evidenceSection(seal.receipt_path) + beforeAfter, notes: [goesOn, scopeGate.line.trim(), specPrLine(process.env).trim()],
     sha: seal.receipt_sha256 ?? null, signed: typeof seal.signed === "boolean" ? seal.signed : null, route: typeof seal.route_line === "string" ? seal.route_line : null, template: readPrTemplate(ctx.repoDir), marker: aiMarkerLine({ runId: ctx.runId, provider: ctx.provider, model: ctx.model }), repoDir: ctx.repoDir }), ctx.repoDir), "utf8");
-  const title = prTitle(verdict === "VERIFIED" && result.label !== verdict ? "PARTIAL" : verdict, ctx.runDir, String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? ""), failing, result.label); // PR-FIRST-1 prefix, FireLater#21 wording, FAILED-PR check label
+  const title = prTitle(verdict === "VERIFIED" && result.label !== verdict ? "NOT_PROVEN" : verdict, ctx.runDir, String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? ""), failing, result.label); // PR-FIRST-1 prefix, FireLater#21 wording, FAILED-PR check label
   const scriptPath = opts.pushScriptPath ?? DEFAULT_PUSH_SH;
   const env = pushEnv(ctx.repoDir, pinnedOrigin);
   const pushedSha = ((): string => { try { return safeGit(ctx.repoDir, ["rev-parse", "-q", "--verify", `refs/heads/${ctx.branch}^{commit}`]).trim(); } catch { return ""; } })();
-  const pr = runOnce({ dir: ctx.runDir, key: idempotencyKey("pr", ctx.runId, ctx.branch), keep: (r) => r.ok, post: () => runPushPr({ repoDir: ctx.repoDir, branch: pushBranch, title, bodyFile, draft, pinnedOrigin, base, scriptPath, gitlabScriptPath: opts.gitlabPushScriptPath, env, ...(lease ? { lease } : {}), ...(cont ? { src: `refs/heads/${ctx.branch}` } : {}) }) }); // P12-36: push-pr reuses an existing PR, so a pending replay is duplicate-safe
+  let fenceNote: string | null = null; // set by stillHeld below once the claimed branch moved off this run's tip; the ledger's check reads it
+  const pr = await runPushPrLedgered({ repoDir: ctx.repoDir, branch: pushBranch, title, bodyFile, draft, pinnedOrigin, base, scriptPath, gitlabScriptPath: opts.gitlabPushScriptPath, env, ...(lease ? { lease } : {}), ...(cont ? { src: `refs/heads/${ctx.branch}` } : {}) }, { run: ctx.runId, runDir: ctx.runDir, check: () => fenceNote, emit: (t, d) => ctx.emit(t as unknown as EventType, "pr", d) }); // the ledger records branch.push and pr.open; a resumed run looks at the remote first
   if (!pr.ok && pr.lost && claim) { im!.writeClaim(ctx.runDir, { ...claim, released: true }); } // lost: this run no longer holds it, so nothing releases or compares it later
   if (!pr.ok && pr.lost && cont) return { status: "failed", data: { claim_lost: true }, reason: `continue: ${cont.branch} changed on origin while this run worked (${/is at (\S+),/.exec(pr.reason)?.[1]?.slice(0, 12) ?? "another commit"}, this run started from ${cont.head_sha.slice(0, 12)}); nothing pushed, this run's work is on ${ctx.branch}` }; // the one deliberate stop (ADR-0007): what someone else pushed is never written over
-  if (!pr.ok) return { status: "failed", data: {}, reason: pr.reason + publishFallback(ctx.runDir, pushBranch, base) };
+  if (!pr.ok) return { status: "failed", data: { publish_class: pr.class ?? "other" }, reason: pr.reason + publishFallback(ctx.runDir, pushBranch, base) };
   const { url, localOk, existing } = pr;
   if (claim && lease && /^[0-9a-f]{40,64}$/.test(pushedSha)) im!.writeClaim(ctx.runDir, { ...claim, tip: pushedSha }); // the run's own last pushed tip: the lease of its next push
   // CLAIM-FENCE side effects (ADR-0007 item 2): before each pull request side effect the claimed branch is read again; once it moved off this run's
   // tip, the run was taken over and makes no further side effect. Read-then-act narrows the window, it does not close it; every side effect is idempotent.
-  let fenceNote: string | null = null;
   const stillHeld = (): boolean => {
     if (!claim || !lease || fenceNote) return fenceNote === null;
     const r = spawnBounded([scriptPath, "ref-tip", pushBranch], env), m = /^tip ([0-9a-f]{40,64})$/m.exec(r.stdout ?? ""), gone = r.status === 0 && /^absent$/m.test(r.stdout ?? "");
@@ -467,21 +535,22 @@ export async function runPr(ctx: PrContext, signal: AbortSignal, opts: PrOptions
   const headSha = ctx.headSha ?? safeGit(ctx.repoDir, ["rev-parse", "HEAD"]).trim();
   const notProvenOut: string[] = [];
   if (!localOk && !isGitlabOrigin(pinnedOrigin) && SHA_RE.test(headSha) && stillHeld()) { // the result as a commit status on this head, so a branch rule can require it; a later push by anyone has none
-    if (!runReceiptStatus({ repoDir: ctx.repoDir, sha: headSha, ...receiptStatusOf(result), pinnedOrigin, scriptPath, env })) notProvenOut.push("commit status loki/receipt not set"); // non-fatal: the pull request is open
+    if (!(await runReceiptStatusLedgered({ repoDir: ctx.repoDir, sha: headSha, ...receiptStatusOf(result), pinnedOrigin, scriptPath, env }, { run: ctx.runId, runDir: ctx.runDir, check: () => fenceNote }))) notProvenOut.push("commit status loki/receipt not set"); // non-fatal: the pull request is open
   }
   const commentOn = receiptCommentOn(ctx.repoDir, baseOf ?? ctx.baseSha);
   const passport = await buildPassport(ctx.runDir, process.env, { anyVerdict: true, inFlight: true }); // the run is still publishing: no run.completed yet
   const unsigned = commentOn && !localOk ? unsignedReceiptNote(passport) : null; // a local origin has no pull request to comment on
   if (unsigned) { notProvenOut.push(unsigned); ctx.emit("receipt.unsigned", "pr", { reason: unsigned }); } // an unsigned comment is never silent (LOKI_PR_PASSPORT=0 included)
+  const proofFiles = sealedReceipt ? proofFilesNote(buildProofFolder(ctx.runDir, sealedReceipt, passport, ctx.repoDir), ctx.runId) : null; // #849: files beside the record, never on the branch
   const receiptComment = renderReceiptComment({
-    verdict, draft, draftReason: draftReason(verdict, capHit), notProven: [...notProven, ...notProvenOut].map((l) => noLocalPaths(l, ctx.repoDir)), signed: typeof seal.signed === "boolean" ? seal.signed : null,
+    proofFiles, verdict, draft, draftReason: draftReason(verdict, capHit), notProven: [...notProven, ...notProvenOut].map((l) => noLocalPaths(l, ctx.repoDir)), signed: typeof seal.signed === "boolean" ? seal.signed : null,
     receiptSha256: seal.receipt_sha256 ?? null, runId: ctx.runId, mutationProof: seal.mutation_line ?? null, display: result.label === verdict ? null : labelOf(result.label).words,
     passport,
     costUsd: typeof (sealedReceipt?.["cost"] as { usd?: unknown } | undefined)?.usd === "number" ? (sealedReceipt!["cost"] as { usd: number }).usd : null,
     publicRepo: localOk || isGitlabOrigin(pinnedOrigin) ? null : repoIsPublic(pinnedOrigin, env, prChildTimeoutMs()),
   }); // the same items as the PR body (no new exposure), plus this stage's own commit-status misses
   if (!localOk && !isGitlabOrigin(pinnedOrigin) && process.env["LOKI_PR_LABEL"] !== "0" && !isWaiting(result) && stillHeld()) { const miss = applyLokiLabel({ label: result.label, url, runDir: ctx.runDir, env, timeoutMs: prChildTimeoutMs() }); if (miss) notProvenOut.push(miss); } // the label on the pull request and the issue, once the result is final (the last check's end sets it otherwise); LOKI_PR_LABEL=0 opts out
-  const commentMiss = !commentOn ? null : stillHeld() ? postReceiptComment({ scriptPath, env, runDir: ctx.runDir, url, timeoutMs: prChildTimeoutMs(), comment: receiptComment }) : "receipt comment not posted (the claim was taken over)";
+  const commentMiss = !commentOn ? null : stillHeld() ? await postReceiptCommentLedgered({ scriptPath, env, runDir: ctx.runDir, url, timeoutMs: prChildTimeoutMs(), comment: receiptComment }) : "receipt comment not posted (the claim was taken over)";
   if (commentMiss) notProvenOut.push(commentMiss);
   if (verdict !== "SPEC_CONFLICT" && stillHeld()) await (await import("../../integrations/writeback.ts")).writeBack({ phase: verdict === "FAILED" ? "failed" : "done", ...(verdict === "FAILED" ? { reason: `failing: ${failing.join(", ") || "see the receipt"}` } : {}), verdict, prUrl: url, receiptSha256: seal.receipt_sha256 ?? null, task: String((ctx.outputs().intake as { task?: unknown } | undefined)?.task ?? "") }); // B6: opt-in, never throws
   { const kl = await (await import("../../e10ext/knowledge_facts.ts")).deliverSeparateKnowledge({ repoDir: ctx.repoDir, runDir: ctx.runDir, runId: ctx.runId, workPrUrl: url, push: (branch, title, bodyFile, from) => runScannedPushPr({ repoDir: ctx.repoDir, branch, title, bodyFile, draft: false, pinnedOrigin, base, scriptPath, gitlabScriptPath: opts.gitlabPushScriptPath, env, scanBase: from }) }); if (kl) process.stderr.write(`${kl}\n`); } // knowledge.delivery: separate-pr, its own pull request after the work one; never fails the run

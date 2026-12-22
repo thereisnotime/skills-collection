@@ -8,8 +8,8 @@ import { REPO_ROOT, lokiDirFor } from "./paths.ts";
 import { listProjectFiles, tokenFreeEnv } from "./safe_git.ts";
 import { languageBytes } from "../project_model/linguist.ts";
 import { buildTestMap } from "../engine10/testmap.ts";
-import type { RunnerName } from "../engine10/types.ts";
-import { PROVIDERS, VALID_PROVIDERS } from "../runner/types.ts";
+import { currentLabel, type RunnerName } from "../engine10/types.ts";
+import { PROVIDERS } from "../runner/types.ts";
 
 export type FunnelKind = "first_run_blocked" | "build_verified" | "run_started" | "run_finished";
 
@@ -46,7 +46,7 @@ export function noteRefusalFromEvents(events: readonly { type: string; stage?: s
   noteRefusal(blockerOf(events.find((e) => e.type === "stage.failed" && e.stage === "intake")?.data["blocker"]));
 }
 
-const RUN_VERDICTS = ["VERIFIED", "PARTIAL", "ALREADY_SATISFIED", "SPEC_CONFLICT", "FAILED"] as const;
+const RUN_VERDICTS = ["VERIFIED", "NOT_PROVEN", "ALREADY_SATISFIED", "SPEC_CONFLICT", "FAILED"] as const;
 const RUN_STAGES = ["intake", "plan", "wall", "implement", "verify", "fix", "commit", "seal", "pr", "deep"] as const;
 const nonNeg = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1e9 ? Math.round(v) : null);
 
@@ -85,7 +85,7 @@ export const modelTier = (model: unknown, perModel?: unknown): (typeof MODEL_TIE
   const tiers = new Set((names.length ? names : typeof model === "string" ? [model] : []).map(tierOfModel));
   return tiers.size === 0 || tiers.has("unknown") ? "unknown" : tiers.size === 1 ? [...tiers][0]! : "mixed";
 };
-const providerBucket = (v: unknown): (typeof RUN_PROVIDERS)[number] => (typeof v !== "string" ? "unknown" : VALID_PROVIDERS.has(v) ? (v as (typeof RUN_PROVIDERS)[number]) : "other");
+const providerBucket = (v: unknown): (typeof RUN_PROVIDERS)[number] => (typeof v !== "string" ? "unknown" : (PROVIDERS as readonly string[]).includes(v) ? (v as (typeof RUN_PROVIDERS)[number]) : "other");
 /** Repo-derived buckets: tracked file count, top language by linguist bytes, first detected test runner. Names and paths are read but only the bucket leaves. */
 function repoBuckets(cwd: string): string[] {
   let size: (typeof SIZE_BUCKETS)[number] = "xs", lang: (typeof LANG_BUCKETS)[number] = "other", runner: RunnerKind = "unknown";
@@ -111,9 +111,10 @@ export function runFinishedArgs(code: number, cwd: string, startedMs?: number): 
     const file = id ? join(root, id, "receipt.json") : null;
     if (file && existsSync(file) && (startedMs === undefined || statSync(file).mtimeMs >= startedMs)) {
       const r = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-      if ((RUN_VERDICTS as readonly unknown[]).includes(r["verdict"])) {
+      const said = currentLabel(String(r["verdict"] ?? ""));
+      if ((RUN_VERDICTS as readonly string[]).includes(said)) {
         rec = r;
-        verdict = r["verdict"] as string;
+        verdict = said;
         const time = (r["time"] ?? {}) as Record<string, unknown>;
         const dur = nonNeg(time["total_s"]) ?? nonNeg(time["wall_s"]);
         if (dur !== null) pairs.push(`duration_s=${dur}`);

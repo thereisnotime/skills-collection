@@ -118,8 +118,8 @@ export function unenforceableNote(provider: string, capUsd: number): string | nu
 }
 
 // B3 BUDGETS AS POLICY. budgetStart is called once, at the one place engine10 starts a run and resolves the per-run cap (engine10/supervisor.ts
-// main, on the resolveCap line), before any build session exists. With no policies file that mentions budgets it returns null having read only
-// those files (no node process, no request, no output). Otherwise: src/policies/check.js --budget-plan lists the budgets that may apply, the
+// main, on the resolveCap line), before any build session exists. With no policies file that mentions budgets nothing is read but those files
+// (no node process, no output) and only the admin's cap is asked for (companyStart). Otherwise: src/policies/check.js --budget-plan lists the budgets that may apply, the
 // period usage of each is read from the Control Plane (GET /v1/cost/usage, owner token LOKI_CONTROL_TOKEN), and check.js decides the spend
 // action with that usage and records the decision (LOKI_POLICY_RECORD=1, .loki/policy/events.jsonl). A deny stops the start with the reason
 // (exit 3). An allow lowers the per-run cap to the smallest dollar headroom left (cents, floored, at least 0.01); running work is never killed.
@@ -175,12 +175,86 @@ export async function budgetGate(repoDir: string, runId: string, env: NodeJS.Pro
 }
 /** Runs the budget check at the start of one run. Returns an exit code to stop with (3, the reason on stderr) or null to go on, having lowered
  *  cap to min(cap, dollar headroom) when a dollar budget applies. Nothing declared: null, and cap and the environment are untouched. */
-export async function budgetStart(repoDir: string, runId: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv = process.env, o: Parameters<typeof budgetGate>[3] = {}): Promise<number | null> {
+type StartOpts = Parameters<typeof budgetGate>[3] & { /** what the run builds with, so its endpoint can be checked */ provider?: string };
+export async function budgetStart(repoDir: string, runId: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv = process.env, o: StartOpts = {}): Promise<number | null> {
   if (env.LOKI_E10_BUDGET_UNMETERED !== undefined) delete env.LOKI_E10_BUDGET_UNMETERED; // set only by this check, never inherited from a parent run
+  return await policyStart(repoDir, runId, cap, env, o) ?? await companyStart(repoDir, cap, env, o);
+}
+/** What an organisation's admin set in the Hub, asked once before anything is spent. #862: the cap for this person or this project and month (packages/
+ *  control-plane db/caps.ts): a reached one stops the start with the Hub's own sentence, a near one is said, and the run may spend at most what is left.
+ *  #997: the model endpoints code may be sent to (db/endpoints.ts): a run to any other does not start. With no Hub, or nothing set, nothing is said and
+ *  nothing changes. A named Hub (LOKI_CONTROL_URL) that does not answer never stops work over a cap; the endpoints are then the ones it last gave. */
+async function companyStart(repoDir: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv, o: StartOpts = {}): Promise<number | null> {
+  const { hub, refused } = await holdToEndpoints(repoDir, env, o);
+  if (refused !== null) { process.stderr.write(`loki: run not started: ${refused}\n`); return 3; }
+  if (hub.stop !== null) { process.stderr.write(`loki: run not started: ${hub.stop}\n`); return 3; }
+  for (const w of hub.warnings) process.stderr.write(`loki: ${w}\n`);
+  if (hub.left !== null) lowerCap(cap, hub.left);
+  return null;
+}
+/** Asks the Hub which model endpoints this repository's organisation sends code to, keeps the answer, and holds this process and all it starts to it. `refused`
+ *  is one line saying why the model of `o.provider` may not be used, or null. A run's start, `loki verify-pr` and `loki issues run` all ask here before
+ *  their first model call; Loki's own loop, like every session, is then held by engine10/session.ts launchSession. */
+export async function holdToEndpoints(repoDir: string, env: NodeJS.ProcessEnv = process.env, o: StartOpts = {}): Promise<{ hub: HubSaid; refused: string | null }> {
+  const ce = await import("../util/company_endpoints.ts");
+  const { githubRepoFromUrl, readOriginUrl } = await import("../util/engine_origin.ts");
+  const repo = githubRepoFromUrl(readOriginUrl(repoDir)) ?? "";
+  const hub = await askHub(repoDir, repo, env, o);
+  if (hub.policy !== null) { try { ce.keepPolicy(repo, hub.policy, env); } catch { /* this command is held to it; the next one asks again */ } }
+  const policy = hub.policy ?? (hub.answered ? null : ce.keptPolicy(repo, env));
+  ce.setPolicy(env, policy);
+  if (hub.policy === null && policy?.hosts) process.stderr.write(`loki: the Hub did not say which model endpoints ${policy.org} allows, so the list it gave last holds\n`);
+  else if (!hub.answered && hub.named && policy === null) {
+    if (/^(1|true|yes|on)$/i.test((env.LOKI_ENTERPRISE ?? "").trim())) return { hub, refused: "this is a company install (LOKI_ENTERPRISE) and the Hub did not say which model endpoints code may be sent to" };
+    if (env.LOKI_CONTROL !== "0") process.stderr.write("loki: the Hub did not answer, or refused this token, so an admin's spend cap and endpoint list were not checked\n");
+  }
+  if (!policy?.hosts) return { hub, refused: null };
+  const { modelEndpoint } = await import("../runner/providers.ts");
+  return { hub, refused: ce.endpointRefusal(modelEndpoint(o.provider ?? "claude", env), env) };
+}
+/** Whether a Hub said what it knows. 404: an older one has no such route, so there is no list. Any refusal (a token that ended, or one with no right to ask) says
+ *  nothing about the list, and must not open what an admin closed. */
+const told = (r: Response | null): boolean => r !== null && (r.ok || r.status === 404);
+interface HubSaid { /** a Hub was reached and said what it knows, an older one included */ answered: boolean; /** the person named it, or one that was found refused this run's token */ named: boolean; policy: import("../util/company_endpoints.ts").CompanyPolicy | null; stop: string | null; warnings: string[]; left: number | null }
+async function askHub(repoDir: string, repo: string, env: NodeJS.ProcessEnv, o: StartOpts): Promise<HubSaid> {
+  const said: HubSaid = { answered: false, named: !!env.LOKI_CONTROL_URL, policy: null, stop: null, warnings: [], left: null };
+  try {
+    const url = await (await import("../../../packages/control-plane/src/shipper/discover.ts")).discoverControlUrl(env);
+    if (!url) return said;
+    const { actorOf } = await import("../util/run_identity.ts"), { readPolicy } = await import("../util/company_endpoints.ts");
+    const get = (path: string): Promise<Response | null> => (o.fetchImpl ?? fetch)(`${url.replace(/\/+$/, "")}${path}`, { headers: hubHeaders(env, url), signal: AbortSignal.timeout(5000) }).catch(() => null);
+    const r = await get(`/v1/caps/check?${new URLSearchParams({ person: actorOf(repoDir, null, env).who ?? "", repo })}`);
+    if (r?.status === 403) { // a person's own token reads the list of their organisation, not what others spent
+      const e = await get("/v1/org/endpoints");
+      if (e?.ok) said.policy = readPolicy(((await e.json()) as { policy?: unknown }).policy);
+      said.answered = told(e);
+      said.named ||= e !== null;
+      return said;
+    }
+    if (!r?.ok) {
+      said.answered = told(r);
+      said.named ||= r !== null;
+      return said;
+    }
+    const c = (await r.json()) as { left_usd?: unknown; stop?: unknown; warnings?: unknown; policy?: unknown };
+    said.answered = true;
+    said.policy = readPolicy(c.policy);
+    said.stop = typeof c.stop === "string" ? c.stop : null;
+    said.warnings = Array.isArray(c.warnings) ? c.warnings.map(String) : [];
+    said.left = typeof c.left_usd === "number" ? c.left_usd : null;
+  } catch { /* what could not be read is not known, which companyStart says */ }
+  return said;
+}
+/** A run may spend at most `left` dollars: cents, rounded down, and never none (a cap of 0 means no cap). */
+function lowerCap(cap: { usd: number; source: CapSource }, left: number): void {
+  const usd = Math.max(Math.floor(left * 100) / 100, 0.01);
+  if (!(cap.usd > 0) || usd < cap.usd) { cap.usd = usd; cap.source = "budget"; }
+}
+async function policyStart(repoDir: string, runId: string, cap: { usd: number; source: CapSource }, env: NodeJS.ProcessEnv, o: Parameters<typeof budgetGate>[3]): Promise<number | null> {
   const g = await budgetGate(repoDir, runId, env, o);
   if (g === null) return null;
   if ("deny" in g) { process.stderr.write(`loki: run not started: ${g.deny}\n`); return 3; }
   if (g.offline) { env.LOKI_E10_BUDGET_UNMETERED = "1"; process.stderr.write(`loki: started without reading what was spent, as you set it (${g.unchecked.join(", ") || "no budget"} not checked); the per-run cap is the only limit\n`); return null; }
-  if (g.remainingUsd !== null) { const left = Math.max(Math.floor(g.remainingUsd * 100) / 100, 0.01); if (!(cap.usd > 0) || left < cap.usd) { cap.usd = left; cap.source = "budget"; } }
+  if (g.remainingUsd !== null) lowerCap(cap, g.remainingUsd);
   return null;
 }

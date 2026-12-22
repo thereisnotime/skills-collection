@@ -160,6 +160,66 @@ while IFS= read -r l; do
     esac
 done <<< "$out"
 
+# THE GATES (#741): fixtures/model-gates.ts reads every call that hands a text to a provider from the syntax tree. Planted faults (each seen red, then restored):
+# providers.ts reviewArgv without its mask; a new `query({ prompt })` in a function the list does not have.
+echo "TEST: every text that reaches a model endpoint passes a masking gate"
+if [ -f "$ROOT/loki-ts/node_modules/typescript/lib/typescript.js" ]; then
+    res="$(bun "$ROOT/tests/min/fixtures/model-gates.ts" "$ROOT" 2>&1)"
+    while IFS= read -r l; do case "$l" in PASS\ *) ok "gates: ${l#PASS }" ;; *) [ -n "$l" ] && bad "gates: ${l#FAIL }" ;; esac; done <<< "$res"
+else echo "SKIP: gates (typescript is not installed under loki-ts/node_modules)"; fi
+res="$(cd "$ROOT/loki-ts" && LOKI_DIR="$T/mg" bun -e '
+const r = await import("./src/util/redact.ts"), s = await import("./src/runner/sdk_invoker.ts"), x = await import("./src/runner/providers.ts"), o = await import("./src/runner/provider_opencode.ts"), pl = await import("./src/util/pr_lessons.ts"), sh = await import("./src/transform/run.ts");
+const gh = "gh" + "p_" + "Zq8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7", cut = "ey" + "JhbGciOiJIUzI1NiIs", bodies = [];
+process.env.ANTHROPIC_API_KEY = "test-key"; s.__setSdkClientForTests({ messages: { create: async (b) => { bodies.push(JSON.stringify(b)); return { content: [{ type: "text", text: "ok" }], usage: {}, stop_reason: "end_turn" }; } } });
+await s.toolLessCall({ model: "claude-haiku-5-5", prompt: `the step printed ${gh}`, system: `rules ${gh}`, maxTokens: 50, thinking: "off" }); await s.judgeText({ model: "claude-haiku-5-5", prompt: `tail ${cut}`, maxTokens: 50 });
+const code = "const token = nextToken();\nif (password === undefined) return { secret: value, apiKey: load() };\nnpm_config\n", hold = "e".repeat(40);
+const reply = pl.renderAddressReply({ kind: "thread", id: 1, url: "", read: 7 }, { ok: false, reason: "the fix run ended FAILED", result: { left: [{ what: `a check failed: login used ${gh}` }], ended: "finished", done: null }, at: hold });
+const wave = sh.pullRequestText({ to: "python3", old_commit: "a".repeat(40), slices: [{ slice: "u", step: "held", held: { at_step: "proof", reasons: [`the capture printed ${gh}`] }, captured: null }] }, "mod-1");
+console.log([bodies.length === 2 && bodies.every((b) => b.includes("[REDACTED")) && !bodies.join().includes(gh) && !bodies.join().includes(cut), !x.reviewArgv(`diff ${gh}`, {}).join(" ").includes(gh), !o.buildOpencodeArgv(`brief ${gh}`, {}).join(" ").includes(gh), r.maskForModel(code) === code,
+  !reply.includes(gh) && reply.includes("[REDACTED") && reply.includes(pl.heldMark(hold)) && reply.includes(pl.readMark(7)), !wave.includes(gh) && wave.includes("[REDACTED") && wave.includes("a".repeat(40))].join(","));' 2>&1 | tail -1)"
+[ "$res" = "true,true,true,true,true,true" ] && ok "gates: recorded request bodies, the reviewer and opencode command lines, a review reply and a wave body hold no token; code in a prompt stays byte for byte, and so do a reply's marks" || bad "gates (bodies, reviewer, opencode, code kept, reply, wave): $res"
+
+# The shell and Python commands (#741): a stand-in for the model program writes down what it was given. Planted defect (not yet seen red): modelCall without outbound.
+DM="$T/door"; mkdir -p "$DM/bin" "$DM/repo/.loki"; DTOK="gh""p_Zq8Wv7Ut6Sr5Qp4On3Ml2Kj1Ih0Gf9Ed8Cb7"
+cat > "$DM/bin/claude" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in --help) echo "Usage: claude [options]"; exit 0 ;; --version) echo "2.1.336 (stub)"; exit 0 ;; esac
+{ printf 'ARG<%s>\n' "$@"; [ -t 0 ] || printf 'STDIN<%s>\n' "$(cat)"; echo END; } >> "$DOOR_LOG"
+echo "answer"; exit "${DOOR_RC:-0}"
+STUB
+chmod +x "$DM/bin/claude"
+(cd "$DM/repo" && git init -q . && printf 'aws note %s\n' "$DTOK" > README.md && printf '# spec %s\n' "$DTOK" > prd.md && git add README.md prd.md && git -c user.name=t -c user.email=t@example.invalid commit -qm i)
+dmr() { : > "$DM/$1.log"; local l="$1"; shift; (cd "$DM/repo" && DOOR_LOG="$DM/$l.log" PATH="$DM/bin:$PATH" "$@" >"$DM/$l.out" 2>&1 </dev/null); }
+dm_ok() { # name label: the program was started, its text holds the mask and never the token
+    grep -q '^ARG<' "$DM/$1.log" && grep -q 'REDACTED:GITHUB_TOKEN' "$DM/$1.log" && ! grep -q "$DTOK" "$DM/$1.log" && ok "door: $2 sends no token" || bad "door: $2: $(head -c 300 "$DM/$1.log") $(tail -2 "$DM/$1.out")"
+}
+dmr agent bash "$ROOT/autonomy/loki" agent run ops-security "look at $DTOK"; dm_ok agent "loki agent run"
+dmr grill bash "$ROOT/autonomy/grill.sh" prd.md; dm_ok grill "loki grill (its text goes in on standard input)"
+dmr docs bash "$ROOT/autonomy/loki" docs generate .; dm_ok docs "loki docs generate"
+dmr edit bash "$ROOT/autonomy/loki" edit "remove $DTOK"; dm_ok edit "loki edit"
+dmr classify bash -c '. "$1/autonomy/quickstart.sh"; _qs_classify_invoke "a page with $2"' _ "$ROOT" "$DTOK"; dm_ok classify "the quickstart question"
+dmr seam bash -c '. "$1/providers/claude.sh"; provider_invoke "one $2"; provider_invoke_argv fast "two $2"; "${_LOKI_INVOKE_ARGV[@]}"' _ "$ROOT" "$DTOK"; dm_ok seam "the provider functions (heal, plan, chat)"
+dmr wiki python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1] + "/autonomy/lib"); import wiki_llm; print(wiki_llm.invoke_llm("ask " + sys.argv[2]))' "$ROOT" "$DTOK"; dm_ok wiki "the wiki"
+dmr magic python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); from magic.core.debate import DebateRunner as R; r = R.__new__(R); r.provider, r.timeout, r.project_dir = "claude", 60, "."; print(r._invoke_provider("ask " + sys.argv[2]))' "$ROOT" "$DTOK"; dm_ok magic "loki magic debate"
+dmr rc env DOOR_RC=7 bash "$ROOT/autonomy/lib/bun-entry.sh" internal model-call claude --mcp-config "{\"t\":\"$DTOK\"}" -p hi; dm_rc=$?
+[ "$dm_rc" = 7 ] && grep -q "ARG<{\"t\":\"$DTOK\"}>" "$DM/rc.log" && grep -q '^answer$' "$DM/rc.out" && ok "door: the program's exit code and answer come back, and a server definition it keeps for itself is passed on as written" || bad "door: rc $dm_rc: $(cat "$DM/rc.log")"
+# A Python caller whose time is up stops the model program too (planted defect, not yet seen red: run_model with p.kill() alone leaves it running).
+mkdir -p "$DM/slow"; printf '#!/usr/bin/env bash\necho $$ > "$DOOR_PID"\nexec sleep 60\n' > "$DM/slow/claude"; chmod +x "$DM/slow/claude"
+res="$(cd "$DM/repo" && DOOR_PID="$DM/slow.pid" PATH="$DM/slow:$PATH" python3 -I -c 'import subprocess, sys; sys.path.insert(0, sys.argv[1] + "/autonomy/lib"); from claude_permissions import model_call, run_model
+try: run_model(model_call(["claude", "-p", "hi"]), 5)
+except subprocess.TimeoutExpired: print("timed out")' "$ROOT" 2>&1)"; dm_pid="$(cat "$DM/slow.pid" 2>/dev/null)"
+[ "$res" = "timed out" ] && [ -n "$dm_pid" ] && ! kill -0 "$dm_pid" 2>/dev/null && ok "door: when a Python caller's time is up, the model program ends with it" || { bad "door: timeout gave $res, program ${dm_pid:-never started}"; [ -z "$dm_pid" ] || kill "$dm_pid" 2>/dev/null; }
+dmr closed env _LOKI_COMPANY_ENDPOINTS='{"org":"acme","hosts":["models.example.com"],"checkers":[]}' bash "$ROOT/autonomy/lib/bun-entry.sh" internal model-call claude -p hi; dm_rc=$?
+[ "$dm_rc" = 2 ] && [ ! -s "$DM/closed.log" ] && grep -q 'nothing was sent to the model' "$DM/closed.out" && ok "door: an endpoint the organisation did not list gets nothing" || bad "door: closed endpoint rc $dm_rc"
+
+echo "TEST: the secrets broker's stores (stand-in programs) and the masking of what a proof run writes"
+mkdir -p "$T/secret-stores/home"
+res="$(HOME="$T/secret-stores/home" bun "$ROOT/tests/min/fixtures/secret-stores.ts" "$ROOT" "$T/secret-stores" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "secret stores ${l#PASS }" ;; SKIP\ *) printf '%s\n' "$l" ;; FAIL\ *) bad "secret stores ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "secret stores driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
 echo "TEST: loki improve marks, agreement and training export (no secret reaches an export file)"
 res="$(bun "$ROOT/tests/min/fixtures/improve/data.ts" "$T/improve-data" 2>&1)"
 while IFS= read -r l; do

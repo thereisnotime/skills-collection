@@ -20,8 +20,8 @@ _loki_completion() {
         start|quick)
             # If the previous word was --provider, show provider names
             if [[ "$prev" == "--provider" ]]; then
-                # Keep in sync with providers/loader.sh SUPPORTED_PROVIDERS.
-                COMPREPLY=( $(compgen -W "claude opencode" -- "$cur") )
+                # Keep in sync with providers/loader.sh SUPPORTED_PROVIDERS and PROTOCOL_PROVIDERS.
+                COMPREPLY=( $(compgen -W "claude opencode codex gemini loki" -- "$cur") )
                 return 0
             fi
 
@@ -131,13 +131,6 @@ _loki_completion() {
         cost)
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "--json --last --month --csv --detail --help" -- "$cur") )
-                return 0
-            fi
-            ;;
-
-        next)
-            if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--yes --dry-run --suggest --json --help" -- "$cur") )
                 return 0
             fi
             ;;
@@ -370,7 +363,7 @@ _loki_completion() {
 
         metrics)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--json --last --save --share --public --help" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--days --from --to --repo --json --csv --help" -- "$cur") )
                 return 0
             fi
             local metrics_cmds="prometheus"
@@ -403,7 +396,7 @@ _loki_completion() {
                 return 0
             fi
             if [[ $cword -eq 2 ]]; then
-                COMPREPLY=( $(compgen -W "list show open share badge md bundle" -- "$cur") )
+                COMPREPLY=( $(compgen -W "list show open share badge md bundle files" -- "$cur") )
                 return 0
             fi
             ;;

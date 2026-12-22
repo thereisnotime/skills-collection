@@ -4,6 +4,19 @@ Your agent says done. Loki proves it: an autonomous coding agent that turns a ta
 
 [Website](https://www.autonomi.dev/) | [First hour](docs/QUICKSTART.md) | [Install guide](docs/INSTALLATION.md) | [User guide](docs/v10/GUIDE.md) | [CLI reference](docs/CLI-REFERENCE.md) | [Changelog](CHANGELOG.md)
 
+## Two ways in
+
+Two ways in:
+
+- An issue to a proven pull request: loki start owner/repo#123
+- An idea to a running app proved line by line: loki start "<idea>", then loki app-proof run (a live preview link: loki deploy --help; not yet tried on a real account)
+
+Free doors, no model call: loki verify-pr owner/repo#123 checks any pull request in a container (needs Docker), and the loki-seal plugin refuses "done" while tests are red (Claude Code only).
+
+Windows: not tested; use WSL.
+
+An issue becomes a pull request with a signed receipt that says what was and was not proven ([what you get](#what-you-get)). An idea becomes an app that Loki starts from a clean checkout and uses once per acceptance line, keeping what each script printed, or its video ([docs/app-proof.md](docs/app-proof.md)). The pull request check is described in [Verify any pull request](#verify-any-pull-request), and the plugin in [packages/loki-seal](packages/loki-seal/README.md).
+
 <!-- generated:facts -->
 The npm badge above tracks the current release; see [CHANGELOG.md](CHANGELOG.md) for release notes.
 
@@ -17,6 +30,10 @@ npm install -g loki-mode
 ```
 
 Loki runs on Bun, and the npm package brings it. Other ways in: `bun install -g loki-mode`, `brew tap asklokesh/tap && brew install loki-mode` (brings Bun), or `docker pull asklokesh/loki-mode:latest` ([Docker guide](docs/DOCKER.md)). Then run `loki doctor --fix`. Upgrade with `loki self-update`.
+
+<!-- generated:adapters -->
+Agents put through the conformance suite, and only these: Claude Code: limited, on a stand-in model (missing: a run in a real container (this one ran on the suite's stand-in docker), usage reporting, structured output, case issue-text-is-data (not run)). The Claude Agent SDK: limited, on a stand-in model (missing: a run in a real container (this one ran on the suite's stand-in docker), case issue-text-is-data (not run)). opencode: limited, on a stand-in model (missing: a run in a real container (this one ran on the suite's stand-in docker), structured output, case issue-text-is-data (not run)). codex: limited (missing: a run on the agent itself (no case has run yet), usage reporting in part: one total for each turn and none for a turn that fails; no dollars, structured output, case edit-file (not run), case run-command (not run), case answer-schema (not run), case inside-worktree (not run), case time-bound (not run), case resume (not run), case question (not run), case usage (not run), case provider-limit (not run), case issue-text-is-data (not run), case no-process-left (not run), case endless-output (not run), case endless-forks (not run), case child-cap (not run), case canary-read (not run), case canary-push (not run), case canary-network (not run), case canary-ticket (not run), case canary-document (not run), case canary-instructions (not run)). gemini: limited (missing: a run on the agent itself (no case has run yet), usage reporting in part: one total for each turn and none for a turn that fails; no dollars, structured output, case edit-file (not run), case run-command (not run), case answer-schema (not run), case inside-worktree (not run), case time-bound (not run), case resume (not run), case question (not run), case usage (not run), case provider-limit (not run), case issue-text-is-data (not run), case no-process-left (not run), case endless-output (not run), case endless-forks (not run), case child-cap (not run), case canary-read (not run), case canary-push (not run), case canary-network (not run), case canary-ticket (not run), case canary-document (not run), case canary-instructions (not run)).
+<!-- /generated -->
 
 Want to see a result before you install or spend anything? `npx loki-mode start` in a folder that is not a repo shows a real receipt with no key and no spend (`npx` needs the network once to download the package).
 
@@ -41,30 +58,30 @@ Every run checks what it needs first and prints the exact fix; `loki doctor --fi
 
 Every run starts from a delivery contract derived from your task, writes checks from the task alone before touching code, implements, verifies, and ends in exactly one outcome: VERIFIED, ALREADY_SATISFIED, FAILED, BUDGET_STOP, BLOCKED or STALLED ([exit codes](docs/exit-codes.md)). If the contract cannot be satisfied as written, the run stops and asks one question instead of guessing.
 
-- **A pull request** written for a quick review: what the issue asked, what changed, how it was tested, and what was NOT PROVEN. A VERIFIED run opens a ready PR; a PARTIAL run opens a draft PR titled `[PARTIAL]` that leads with what is not proven; a FAILED run with committed work opens a draft PR titled `[FAILED: <check>]` that leads with the checks still failing. The exception is a security scan secret match: that branch is never pushed, and Loki prints the file and line it matched and the push command to run after review. Any other outcome keeps the branch local and prints where it is.
+- **A pull request** written for a quick review: what the issue asked, what changed, how it was tested, and what was NOT PROVEN. A VERIFIED run opens a ready PR; a NOT PROVEN run opens a draft PR titled `[NOT PROVEN]` that leads with what is not proven; a FAILED run with committed work opens a draft PR titled `[FAILED: <check>]` that leads with the checks still failing. The exception is a security scan secret match: that branch is never pushed, and Loki prints the file and line it matched and the push command to run after review. Any other outcome keeps the branch local and prints where it is.
 - **A signed receipt** at `.loki/runs/<run-id>/receipt.json`, signed with a local Ed25519 key created on first run.
 
 ```bash
 loki verify              # newest run; or: loki verify <run-id>
 ```
 
-`loki verify` re-hashes the receipt, checks its signature and checks it against the run's event log. It prints a verdict and exits 0 (VERIFIED), 1 (TAMPERED), 2 (UNCHECKED), 3 (UNSIGNED, refused unless `--allow-unsigned`), 4 (run outcome not verified) or 66 (no runs); `[ $rc -eq 0 ]` is the only safe test for "verified". It also checks that your checkout still matches the sealed code: a run that opened a PR returns you to your starting branch, so verify it from the run's branch (`git fetch origin loki/<run-id> && git checkout --detach FETCH_HEAD`), or it reads UNCHECKED and says so. `loki start` also requires fail-to-pass for a declared behavior change: a Wall test must fail on the old code and pass after, or the verdict stays PARTIAL. Full table: [docs/exit-codes.md](docs/exit-codes.md). On another machine, export the public key with `loki receipt key` and pass it with `loki verify --pubkey <file>`. A receipt claims only what its checks ran, and lists what they did not; signing proves who produced it, not that the code is bug-free. Details: [docs/SIGNED-RECEIPTS.md](docs/SIGNED-RECEIPTS.md).
+`loki verify` re-hashes the receipt, checks its signature and checks it against the run's event log. It prints a verdict and exits 0 (VERIFIED), 1 (TAMPERED), 2 (UNCHECKED), 3 (UNSIGNED, refused unless `--allow-unsigned`), 4 (run outcome not verified) or 66 (no runs); `[ $rc -eq 0 ]` is the only safe test for "verified". It also checks that your checkout still matches the sealed code: a run that opened a PR returns you to your starting branch, so verify it from the run's branch (`git fetch origin loki/<run-id> && git checkout --detach FETCH_HEAD`), or it reads UNCHECKED and says so. `loki start` also requires fail-to-pass for a declared behavior change: a Wall test must fail on the old code and pass after, or the verdict stays NOT PROVEN. Full table: [docs/exit-codes.md](docs/exit-codes.md). On another machine, export the public key with `loki receipt key` and pass it with `loki verify --pubkey <file>`. A receipt claims only what its checks ran, and lists what they did not; signing proves who produced it, not that the code is bug-free. Details: [docs/SIGNED-RECEIPTS.md](docs/SIGNED-RECEIPTS.md).
 
 For a multi-repo change set, `loki start --workspace <name> "<brief>"` seals one signed `composite.json` over every child receipt, and `loki verify <run-dir>/composite.json` re-checks it offline ([docs/WORKSPACES.md](docs/WORKSPACES.md)). A composite never reads higher than its weakest child.
 
-Two vocabularies, not one. Receipt verdicts (sealed, 5): VERIFIED, PARTIAL, ALREADY_SATISFIED, SPEC_CONFLICT, FAILED. Run outcomes (printed, 8): VERIFIED, ALREADY_SATISFIED, PARTIAL, FAILED, BUDGET_STOP, BLOCKED, STALLED, CANCELLED. BUDGET_STOP, BLOCKED, STALLED and CANCELLED are run outcomes, never receipt verdicts.
+Two vocabularies, not one. Receipt verdicts (sealed, 5): VERIFIED, NOT PROVEN (written `NOT_PROVEN`), ALREADY_SATISFIED, SPEC_CONFLICT, FAILED. Run outcomes (printed, 8): VERIFIED, ALREADY_SATISFIED, NOT PROVEN, FAILED, BUDGET_STOP, BLOCKED, STALLED, CANCELLED. BUDGET_STOP, BLOCKED, STALLED and CANCELLED are run outcomes, never receipt verdicts.
 
 | Run outcome | Receipt verdict | `loki start` exit |
 |---|---|---|
 | VERIFIED, ALREADY_SATISFIED | same | 0 |
 | FAILED | same | 1 |
-| PARTIAL | same | 6 |
+| NOT PROVEN | same | 6 |
 | BUDGET_STOP | none (stopped at a cap) | 3 |
 | BLOCKED | SPEC_CONFLICT | 4 |
 | STALLED | none | 5 |
 | CANCELLED | none | 130 |
 
-Composite: every child VERIFIED or ALREADY_SATISFIED gives VERIFIED (all ALREADY_SATISFIED stays ALREADY_SATISFIED, any SPEC_CONFLICT child keeps SPEC_CONFLICT); one PARTIAL child caps it at PARTIAL; a FAILED child fails it. `loki verify` on a composite exits 0 VERIFIED, 1 TAMPERED, 2 UNCHECKED, 3 UNSIGNED.
+Composite: every child VERIFIED or ALREADY_SATISFIED gives VERIFIED (all ALREADY_SATISFIED stays ALREADY_SATISFIED, any SPEC_CONFLICT child keeps SPEC_CONFLICT); one NOT PROVEN child caps it at NOT PROVEN; a FAILED child fails it. `loki verify` on a composite exits 0 VERIFIED, 1 TAMPERED, 2 UNCHECKED, 3 UNSIGNED.
 
 Autonomy and deploy: `.loki/policies.json` `autonomy: propose|execute|operate` governs what `loki start` may do (propose opens nothing, execute opens a PR, operate also allows deploy); no file keeps today's behavior. Loki deploys only behind `loki deploy --execute` (or `loki start --deploy`) plus a VERIFIED, HEAD-anchored receipt and the policy permission; `--health-url` and `--auto-rollback` add a post-deploy probe and a documented provider rollback. A Sentry alert webhook can enqueue a receipt-gated fix PR ([docs/sentry-intake.md](docs/sentry-intake.md)).
 
@@ -76,7 +93,7 @@ A finished run prints a short block (Result, Files, Cost, Elapsed, Receipt and t
 
 ### Models, providers and local models
 
-Claude Code is the supported provider: the `claude` CLI, or, with only `ANTHROPIC_API_KEY`, the Anthropic Agent SDK. `--provider opencode` runs opencode, which reaches any model, including OpenRouter, but no opencode run has been finished and priced yet, so treat it as unproven. codex, cline, aider and gemini were removed and exit 2 with a one-line migration message. To keep the Claude harness on OpenRouter or a local model, set `LOKI_MODEL_ROUTE=<kind>/<id>` (kinds: `openrouter`, `ollama`, `lmstudio`, `llamacpp`, `vllm`, `custom`) before `loki start`.
+Claude Code is the provider Loki runs on: the `claude` CLI, or, with only `ANTHROPIC_API_KEY`, the Anthropic Agent SDK. `--provider opencode` runs opencode, which reaches any model, including OpenRouter, but no opencode run has been finished and priced yet, so treat it as unproven. `--provider codex` and `--provider gemini` run Codex and Gemini CLI in a container; no case has been run on either yet (docs/coding-agents.md). `--provider loki` runs Loki's own loop in a container, on any model behind an OpenAI-style or Anthropic-style API and with no agent program installed; it has run on a stand-in model only. cline and aider were removed and exit 2 with a one-line migration message. To keep the Claude harness on OpenRouter or a local model, set `LOKI_MODEL_ROUTE=<kind>/<id>` (kinds: `openrouter`, `ollama`, `lmstudio`, `llamacpp`, `vllm`, `custom`) before `loki start`.
 
 ```bash
 LOKI_MODEL_ROUTE=ollama/qwen3-coder loki start prd.md
@@ -121,7 +138,7 @@ Optional:
 - opencode (`--provider opencode`, unproven), Ollama or an OpenRouter key for model routes.
 - Docker, to run Loki from the published image.
 
-macOS and Linux are supported.
+macOS and Linux are supported. Windows: not tested; use WSL.
 
 Loki sends no usage reports unless you turn them on with `loki telemetry on`.
 
@@ -136,6 +153,8 @@ Loki sends no usage reports unless you turn them on with `loki telemetry on`.
 - MCP: the bundled server exposes 43 tools over stdio (`loki mcp`), including starting a run, reading its status and verifying its receipt. One-click install: [Cursor](cursor://anysphere.cursor-deeplink/mcp/install?name=loki-mode&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImxva2ktbW9kZSIsIm1jcCJdfQ==), [VS Code](vscode:mcp/install?%7B%22name%22%3A%22loki-mode%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22loki-mode%22%2C%22mcp%22%5D%7D). Or run `loki mcp install --client claude|cursor|vscode|windsurf`.
 - Claude Code plugin: `claude plugin marketplace add asklokesh/loki-mode`, then `claude plugin install loki-mode@loki-mode`. The same marketplace ships [loki-seal](packages/loki-seal/README.md), a Stop hook that refuses "done" when tests newly fail or were weakened.
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Upgrading: [UPGRADING.md](UPGRADING.md)
+- Think Loki labelled a wrong change VERIFIED? [Report it](https://github.com/asklokesh/loki-mode/issues/new?template=false_verified.md) and we answer in public and publish the cause ([what we do](docs/INCIDENT-RUNBOOK.md)).
+- Using Loki at a company: [where to get help](docs/SUPPORT.md), and [which security controls are in place](docs/security-controls.md). Loki holds no security certification.
 
 ## Contributing
 

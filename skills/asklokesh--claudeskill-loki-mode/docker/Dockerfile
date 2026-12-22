@@ -19,17 +19,23 @@ COPY loki-ts/src/ /src/loki-ts/src/
 COPY loki-ts/data/ /src/loki-ts/data/
 # routes/config.ts imports ../../../../../schemas/loki-yaml.schema.json (10.8.0 docker build failed without it)
 COPY schemas/ /src/schemas/
+# loki-ts/src imports ../../../autonomy/lib/secret-paths.json (the one list of where secrets live)
+COPY autonomy/lib/secret-paths.json /src/autonomy/lib/secret-paths.json
+# The Hub bundles loki-ts modules that import packages of their own (the agent protocol, the signer), so loki-ts gets its packages too.
+# --ignore-scripts: its postinstall installs the Hub's packages, which are here already.
+COPY loki-ts/package.json loki-ts/bun.lock /src/loki-ts/
+RUN bun install --frozen-lockfile --ignore-scripts --cwd /src/loki-ts
 RUN bun run build:all
 
 FROM ubuntu:24.04
 
 LABEL maintainer="Lokesh Mure"
-LABEL version="12.0.0"
+LABEL version="13.12.1"
 # v7.4.5 fix (BUG-3): override the OCI-standard image.version label that
 # BuildKit auto-injects from the FROM ubuntu:24.04 base. Registries and
 # scanners read this; without the override they reported the Ubuntu version
 # (24.04) instead of the Loki Mode version.
-LABEL org.opencontainers.image.version="12.0.0"
+LABEL org.opencontainers.image.version="13.12.1"
 LABEL description="Loki Mode by Autonomi - Autonomous spec-to-product system (RARV-C closure loop). Providers: Claude Code (CLI or Agent SDK) and opencode"
 LABEL url="https://www.autonomi.dev/"
 
@@ -44,10 +50,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     gnupg \
     jq \
+    procps \
     python3 \
     python3-pip \
     python3-venv \
-    redis-tools \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 24 LTS from NodeSource (v20 reached EOL 2026-03) with GPG verification
@@ -131,13 +137,10 @@ COPY --chown=loki:loki references/ ./references/
 COPY --chown=loki:loki docs/ ./docs/
 COPY --chown=loki:loki providers/ ./providers/
 COPY --chown=loki:loki agents/ ./agents/
-COPY --chown=loki:loki memory/ ./memory/
 COPY --chown=loki:loki assets/ ./assets/
 COPY --chown=loki:loki tools/ ./tools/
 COPY --chown=loki:loki events/ ./events/
 COPY --chown=loki:loki dashboard/ ./dashboard/
-COPY --chown=loki:loki mcp/ ./mcp/
-COPY --chown=loki:loki learning/ ./learning/
 COPY --chown=loki:loki magic/ ./magic/
 COPY --chown=loki:loki templates/ ./templates/
 COPY --chown=loki:loki integrations/ ./integrations/
@@ -164,6 +167,7 @@ RUN node -e "require('/opt/loki-mode/src/policies/claude_permissions.js')"
 # cache. `loki control serve` runs dist/server.js, which resolves ../drizzle and
 # ../ui/dist relative to dist/.
 COPY --from=cp-build --chown=loki:loki /src/packages/control-plane/dist/server.js ./packages/control-plane/dist/server.js
+COPY --from=cp-build --chown=loki:loki /src/packages/control-plane/dist/pg-worker.js ./packages/control-plane/dist/pg-worker.js
 COPY --from=cp-build --chown=loki:loki /src/packages/control-plane/drizzle ./packages/control-plane/drizzle
 COPY --from=cp-build --chown=loki:loki /src/packages/control-plane/ui/dist ./packages/control-plane/ui/dist
 
@@ -183,16 +187,8 @@ RUN cd loki-ts && npm install --no-save --no-package-lock @anthropic-ai/claude-a
     @anthropic-ai/sdk@1.6.0 \
     && chown -R loki:loki node_modules
 
-# Install the MCP server Python dependencies (the dashboard is the Control
-# Plane, a bun server; dashboard/ holds only stdlib library modules).
-# mcp/requirements.txt is installed here so the MCP SDK is present in the image:
-# Glama's clean-room introspection builds this image and launches the server, and
-# a baked-in SDK lets `loki mcp` serve tools without a first-run bootstrap.
-RUN pip3 install --no-cache-dir --break-system-packages \
-    -r mcp/requirements.txt
-
 # Make scripts executable
-RUN chmod +x autonomy/loki autonomy/app-runner.sh autonomy/queue-consumer.sh bin/loki
+RUN chmod +x autonomy/loki autonomy/app-runner.sh bin/loki
 
 # Set up symlinks for loki user. /usr/local/bin/loki points at the bin/loki
 # shim so ported commands route through Bun while unported commands fall
@@ -202,7 +198,10 @@ RUN mkdir -p /home/loki/.claude/skills && \
     ln -sf /opt/loki-mode/bin/loki /usr/local/bin/loki
 
 # Security: Set ownership and switch to non-root user
-RUN mkdir -p /workspace && \
+# /workspace and the .loki folders exist and are the loki user's own. A named volume mounted on /home/loki/.loki or /workspace then starts writable
+# (docs/runner.md keeps both, which is what lets a restarted runner go on with its work), and so do the Helm chart's volume mounts below .loki: a
+# folder that is missing here is made by the container runtime, owned by root, and the loki user can then write nothing beside it.
+RUN mkdir -p /workspace /home/loki/.loki/control /home/loki/.loki/dashboard/audit && \
     chown -R loki:loki /opt/loki-mode /workspace /home/loki
 
 # Set workspace as working directory

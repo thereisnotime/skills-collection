@@ -6,14 +6,20 @@ Network egress control and isolation for Loki Mode deployments.
 
 This guide covers network-level security controls for restricting outbound network access from Loki Mode containers and pods to only the AI API endpoints required for operation.
 
-Loki Mode has no application-level egress setting: no runtime code restricts
-outbound hosts. Network security is enforced entirely at the infrastructure
-level, using the Docker network and Kubernetes NetworkPolicy recipes below.
+With `--isolation container` (or `LOKI_ISOLATION=worktree,container`) a run's
+sessions are in containers whose one way out is a filtering proxy: the model's
+endpoint and the package registries, and any host you list in
+`LOKI_SANDBOX_ALLOW_HOSTS`. Loki's own checks are then in containers with no
+network. The model's login stays with the proxy where it is a header (an API key
+or a setup token), so the session never holds it. An agent other than Claude
+Code always runs this way. By default Claude Code runs on the machine itself:
+nothing of Loki's restricts outbound hosts, and the recipes below do it at the
+infrastructure level.
 
 A run's record says what its sessions could reach and do, in plain words: the
-isolation they ran in, the network (by default open: a session can reach every
-host the machine can), whether a GitHub login was given, and the names of the
-variables passed. It never says "unknown", and it never holds a value.
+isolation they ran in, the network, where the model's login was, whether a
+GitHub login was given, and the names of the variables passed. It never says
+"unknown", and it never holds a value.
 
 ## Docker Network Isolation
 
@@ -238,9 +244,54 @@ openssl x509 -in cert.pem -text -noout
 curl -k https://<proxy-host>/health
 ```
 
+## Which model endpoints code may go to
+
+An organisation's admin can list the hosts its code may be sent to. From the first host on, a run to any other endpoint does not start and says so in one line. With no list, a run goes to whatever endpoint it names.
+
+```bash
+loki enterprise endpoint acme --add llm.example.com:8443      # only this port; without a port, every port
+loki enterprise endpoint acme --add api.anthropic.com
+loki enterprise endpoint acme --add '*.models.example.com'    # every host under this name
+loki enterprise endpoint acme                                 # what is listed
+```
+
+Or on the Hub: Organisation, Allowed endpoints, or `GET` and `PUT /v1/org/endpoints` (`{"host": "...", "allowed": true}`). Every change is in the audit log.
+
+- A run asks the Hub for the list when it starts. The build sessions, the checking sessions and Loki's own judge calls of that run are all held to it. When you list only your own model, the judge calls that go to Claude are not made, and what they would have settled is read by rules instead.
+- It covers runs on every provider, Loki's own loop included, Ask in the Hub, `loki verify-pr respond` (`loki address`) and `loki issues run`, with or without `--triage`. Those two ask for the list before their first model call and stop with one line when the model's endpoint is not on it. A plain `loki verify-pr` calls no model.
+- The last list the Hub gave is kept on the machine for each repository. When the Hub is away, or refuses the token, that list holds. With `LOKI_ENTERPRISE=true` and a Hub named in `LOKI_CONTROL_URL`, a run also does not start when no list was ever read.
+- Every receipt names the endpoint its code went to.
+- This holds people who use Loki as it is installed. It is not a firewall: close the network as well where it matters.
+
+### A model of your own
+
+Loki's own loop reaches any endpoint that speaks the common chat API, in a container that can reach that endpoint and the package registries, with no agent program installed ([coding-agents.md](coding-agents.md)):
+
+```bash
+OPENAI_BASE_URL=https://llm.example.com:8443/v1 OPENAI_API_KEY="$OWN_LLM_KEY" loki start --provider loki --model coder owner/repo#123
+```
+
+opencode does it too. Name the endpoint in your own `~/.config/opencode/opencode.json` and start with it:
+
+```json
+{ "provider": { "own": { "npm": "@ai-sdk/openai-compatible", "options": { "baseURL": "https://llm.example.com:8443/v1", "apiKey": "{env:OWN_LLM_KEY}" }, "models": { "coder": {} } } } }
+```
+
+```bash
+LOKI_OPENCODE_MODEL=own/coder loki start --provider opencode owner/repo#123
+```
+
+The separate session that proves a change runs with Claude Code only. When a session on your own model checks a change, such as the test writer `LOKI_E10_WALL=1` turns on, the receipt says "checker model not calibrated" until that model has a held-out count. Try it on at least 60 wrong changes it has not seen, count how many read VERIFIED, and record it:
+
+```bash
+loki enterprise endpoint acme --checker own/coder --wrong 60 --verified 0 --source https://example.com/our-count
+```
+
+The count is your own statement. It is kept with who recorded it and where it can be read, and it holds for one version of the label definitions.
+
 ## See Also
 
-- [Authentication Guide](authentication.md) - owner token and scoped API tokens (OIDC/SSO is not implemented)
-- [Authorization Guide](authorization.md) - roles and scopes (`LOKI_TENANCY=1`)
+- [Authentication Guide](authentication.md) - owner token, sign-in through an identity provider, and scoped API tokens
+- [Authorization Guide](authorization.md) - roles and scopes
 - [Audit Logging](audit-logging.md) - Security event tracking
 - [Enterprise Features](../wiki/Enterprise-Features.md) - Complete enterprise guide

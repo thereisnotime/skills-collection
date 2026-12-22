@@ -1,6 +1,6 @@
 // Single definition of the default receipt signer file name. Kept apart from any
 // key-ish word so the secret scanner never reads the name as a secret (E-156).
-import { createHash, randomBytes, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
+import { createHash, createHmac, randomBytes, createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
 import { chmodSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { spawnSync } from "node:child_process";
@@ -26,7 +26,7 @@ export function jsonTooDeep(v: unknown): boolean {
 }
 /** The shape and depth gate every verify entry shares: null, non-object (array, number, string) or over-nested input is damaged, not a tamper finding. */
 export function receiptShapeProblem(v: unknown): string | null {
-  if (v === null || typeof v !== "object" || Array.isArray(v)) return "receipt.json is not a JSON object"; // same contract as proof-verify.py
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return "receipt.json is not a JSON object";
   return jsonTooDeep(v) ? "receipt.json cannot be hashed (nested too deeply)" : null;
 }
 /** Python json.dumps(obj, sort_keys=True, separators=(",", ":")), ensure_ascii=True
@@ -87,6 +87,13 @@ export function loadSigningKey(generate = true): KeyObject | null {
 let lastProblem: string | null = null;
 /** Why the last loadSigningKey returned null, or null when it was only absent. Never holds key bytes. */
 export const signingKeyProblem = (): string | null => lastProblem;
+/** A digest only this machine's signing key can make: it tells whether texts are still what they were, and whoever reads it learns nothing about them. Null with no key. */
+export function keyedDigest(texts: readonly string[]): string | null {
+  const key = loadSigningKey();
+  if (!key) return null;
+  const secret = createHash("sha256").update("loki digest\n").update(key.export({ type: "pkcs8", format: "der" })).digest();
+  return createHmac("sha256", secret).update(JSON.stringify(texts)).digest("hex");
+}
 
 /** Signs a compact EdDSA JWT with node:crypto, the token `loki verify` checks. Null jwt means UNSIGNED. */
 export function signReceipt(runId: string, hash: string): { jwt: string | null; kid: string | null } {
@@ -174,6 +181,8 @@ export function takeMaxAge(args: readonly string[]): { args: readonly string[]; 
 
 // ---- loki.deploy/1: a deploy record signed with the receipt signer and bound to the receipt that authorized it ----
 export const DEPLOY_SCHEMA = "loki.deploy/1";
+/** The statement of one proven slice of a transformation (transform/prove.ts): signed and checked exactly like a deploy record, receipt included. */
+export const TRANSFORM_SCHEMA = "loki.transform/1";
 export interface DeployDeps {
   pubFor(kid: unknown): KeyObject | undefined; // the key for a kid, or undefined (never creates a key)
   verifyReceipt(path: string): Promise<{ verdict: string; reasons: string[] }>; // engine10 receipt.json check, injected
@@ -234,9 +243,15 @@ function checkBodySignature(doc: Obj, deps: DeployDeps, noun: string, edited: st
   if (!verify(null, Buffer.from(canonicalJson(deployBody(doc))), pub, Buffer.from(sig.sig, "base64url"))) return { verdict: "TAMPERED", reasons: [`${w} signature does not verify (${edited} was edited)`] };
   return null;
 }
+/** Why a record signed by signDeployRecord cannot be relied on (edited, unsigned, or signed with a key this machine does not know), or null when its signature holds. */
+export function signedRecordProblem(rec: Obj, noun: string): string | null {
+  return checkBodySignature(rec, { pubFor } as DeployDeps, noun, "record")?.reasons.join("; ") ?? null;
+}
 /** Offline re-check of a signed deploy record. Fails closed: unsigned, unknown key, missing or non-VERIFIED cited receipt is UNCHECKED, never VERIFIED. */
 export async function verifyDeployRecord(recPath: string, rec: Obj, deps: DeployDeps, receiptFile: string | null = null): Promise<DeployResult> {
   const bad = checkBodySignature(rec, deps, "deploy record", "record"); if (bad) return bad;
+  const preview = rec["preview"] as { label?: unknown; proven?: unknown; why?: unknown } | undefined;
+  if (preview && preview.proven !== true) return { verdict: "UNCHECKED", reasons: [`${String(preview.label)}. ${String(preview.why)}`, "the record's own signature holds; a preview of an unproven build is never VERIFIED"] };
   const hash = rec["receipt_sha256"];
   if (typeof hash !== "string" || !hash) return { verdict: "UNCHECKED", reasons: ["deploy record cites no receipt_sha256"] };
   const path = citedReceipt(recPath, hash, receiptFile);
@@ -331,6 +346,15 @@ async function provenanceCmd(args: readonly string[], env: Parameters<typeof dep
   process.stdout.write(`provenance: ${url}\nverdict: ${res.verdict}\n${res.reasons.map((x) => `  ${x}\n`).join("")}`);
   return res.verdict === "VERIFIED" ? 0 : res.verdict === "TAMPERED" ? 1 : 2;
 }
+/** What a live preview's record states: the label, the host, the address and what the health probe saw. Empty for any other deploy. */
+function previewFacts(rec: Obj): string[] {
+  const p = rec["preview"] as { label?: unknown; host?: unknown; removed?: unknown; database?: { name?: unknown } | null; safety?: unknown; live_lines?: unknown } | undefined;
+  if (!p) return [];
+  const clean = (v: unknown): string => String(v ?? "").replace(/[\x00-\x1f\x7f-\x9f]/g, "?");
+  if (p.removed === true) return [`preview: removed from ${clean(p.host)}${p.database ? ", with its database" : ""}`];
+  return [`preview: ${clean(p.label)}`, `host: ${clean(p.host)}`, `address: ${clean(rec["deployed_url"])}`, `health: ${clean(rec["health_status"])} (HTTP ${clean(rec["health_http_code"] ?? "not known")})`,
+    ...(p.safety === undefined ? [] : [`safety list: ${clean(p.safety)}`]), ...(p.live_lines ? [`app proof lines on the live link: ${clean(p.live_lines)}`] : [])];
+}
 /** loki verify dispatch: `--sign-deploy FILE` signs a record in place; a loki.deploy/1 file is verified. Null means the args are not a deploy record. */
 export async function deployAttestCmd(args: readonly string[], env: { takePubkey(a: readonly string[]): { args: string[]; pubkey?: KeyObject; error?: string }; make(pk?: KeyObject): DeployDeps; maxAge?: string | null; now?: () => number }): Promise<number | null> {
   const prov = await provenanceCmd(args, env); if (prov !== null) return prov;
@@ -341,9 +365,10 @@ export async function deployAttestCmd(args: readonly string[], env: { takePubkey
   if (!file || file.startsWith("-")) return null;
   let rec: Obj;
   try { if (statSync(file).size > 1_000_000) return null; rec = JSON.parse(readFileSync(file, "utf8")) as Obj; } catch { return si >= 0 ? (process.stderr.write(`loki verify: cannot read deploy record ${file}\n`), 2) : null; }
-  if (rec === null || typeof rec !== "object" || rec["schema"] !== DEPLOY_SCHEMA) return si >= 0 ? (process.stderr.write(`loki verify: ${file} is not a ${DEPLOY_SCHEMA} record\n`), 2) : null;
+  const slice = si < 0 && rec?.["schema"] === TRANSFORM_SCHEMA;
+  if (rec === null || typeof rec !== "object" || (rec["schema"] !== DEPLOY_SCHEMA && !slice)) return si >= 0 ? (process.stderr.write(`loki verify: ${file} is not a ${DEPLOY_SCHEMA} record\n`), 2) : null;
   if (si < 0 && pk.error) return (process.stderr.write(`loki verify: ${pk.error}\n`), 2);
-  if (si < 0 && env.maxAge) return (process.stdout.write(`deploy: ${file}\nverdict: UNCHECKED\n  --max-age is not supported on a ${DEPLOY_SCHEMA} record (no signed iat); freshness was not checked\n`), 2);
+  if (si < 0 && env.maxAge) return (process.stdout.write(`deploy: ${file}\nverdict: UNCHECKED\n  --max-age is not supported on a ${String(rec["schema"])} record (no signed iat); freshness was not checked\n`), 2);
   if (si < 0 && pk.args.length > 1) return (process.stderr.write(`loki verify: unexpected arguments after the deploy record: ${pk.args.slice(1).join(" ")}\n`), 2);
   if (si >= 0) {
     if (jsonTooDeep(rec)) return (process.stderr.write(`loki verify: deploy record ${file} cannot be signed (nested too deeply)\n`), 2);
@@ -355,7 +380,8 @@ export async function deployAttestCmd(args: readonly string[], env: { takePubkey
     return 0;
   }
   const r = await verifyDeployRecord(file, rec, deps, receiptFile);
-  process.stdout.write(`deploy: ${file}\nverdict: ${r.verdict}\n${r.reasons.map((x) => `  ${x}\n`).join("")}`);
+  process.stdout.write(`${slice ? `slice ${String(rec["slice"])}` : "deploy"}: ${file}\nverdict: ${r.verdict}\n${r.reasons.map((x) => `  ${x}\n`).join("")}`);
+  if (r.verdict !== "TAMPERED") for (const l of previewFacts(rec)) process.stdout.write(`${l}\n`);
   if (r.verdict === "VERIFIED") process.stdout.write(`receipt_sha256: ${String(rec["receipt_sha256"])}\n`);
   return r.verdict === "VERIFIED" ? 0 : r.verdict === "TAMPERED" ? 1 : 2;
 }

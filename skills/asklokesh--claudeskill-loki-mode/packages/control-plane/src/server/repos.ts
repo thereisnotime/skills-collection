@@ -1,13 +1,13 @@
 // local_repos: the server-side map from source_id to a real repo path. Filled only by local discovery (never by /v1/ingest);
 // the path never leaves the server. The API exposes display names only.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { coveredIssues, draftHolds } from "../../../../loki-ts/src/commands/issues_run.ts";
 import { findRun, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
 import { sourceId as shipSourceId } from "../shipper/ship.ts";
-import { registryRepos } from "./spawn.ts";
+import { appsDir, registryRepos } from "./spawn.ts";
 import { and, asc, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { Db } from "../db/migrate.ts";
@@ -40,6 +40,32 @@ export function repoPathsByName(db: Db, name: string): string[] {
   const byOrigin = new Set(db.selectDistinct({ s: runs.sourceId, r: runs.originRepo }).from(runs).all().filter((x) => x.r !== null && x.r.split("/").pop() === name).map((x) => x.s));
   return [...new Set(rows.filter((r) => r.name === name || byOrigin.has(r.sourceId)).map((r) => r.realpath))].filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; } });
 }
+/** Records a folder as a repository of this Hub (local_repos), so GET /v1/repos, GET /v1/workspace and a start know it at once. addRepo uses it too. */
+export function rememberRepo(db: Db, dir: string): { source_id: string; name: string; folder: string } | null {
+  const real = realDir(dir);
+  if (!real) return null;
+  const sourceId = shipSourceId(real), name = basename(real);
+  db.insert(localRepos).values({ sourceId, realpath: real, name, discoveredAt: new Date().toISOString() })
+    .onConflictDoUpdate({ target: localRepos.sourceId, set: { realpath: real, name } }).run();
+  return { source_id: sourceId, name, folder: real };
+}
+/** POST /v1/repos/add: gh repo clone owner/name into <apps folder>/<name>, then record the folder so GET /v1/repos lists it and a start can use it. */
+export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; repo: string; folder: string } | { ok: false; status: 400 | 409; error: string }> {
+  const r = repo.trim(), parts = r.split("/"), name = parts[1] ?? "";
+  if (!OWNER_NAME.test(r) || parts.length !== 2 || !/^[A-Za-z0-9]/.test(name)) return { ok: false, status: 400, error: "Name the repository as owner/name, such as acme/storefront, then press Add again." };
+  const dest = join(appsDir(env), name);
+  // a folder of that name is this repository only when its own origin says so: another owner's repository may have the same name
+  const here = (dir: string): boolean => { try { return repoId(dir).key.toLowerCase().endsWith(`/${r.toLowerCase()}`); } catch { return false; } };
+  if ([dest, ...repoPathsByName(db, name)].some((d) => existsSync(d) && here(d))) return { ok: false, status: 409, error: "This repository is already on this machine." };
+  if (existsSync(dest)) return { ok: false, status: 409, error: `Another folder called ${name} is already in Loki's apps folder. Rename or remove it, then press Add again.` };
+  try { mkdirSync(appsDir(env), { recursive: true }); } catch { return { ok: false, status: 409, error: "Loki could not make its apps folder. Check that it can be written, then press Add again." }; }
+  const out = await gh(["repo", "clone", r, dest]);
+  if (out.code !== 0) return { ok: false, status: 409, error: ghTrouble(out.stderr, out.code, "this repository") };
+  const real = realDir(dest);
+  if (!real) return { ok: false, status: 409, error: "gh finished, but the folder is not there. Press Add again." };
+  rememberRepo(db, real);
+  return { ok: true, repo: r, folder: real };
+}
 /** Display names only, sorted and de-duplicated. */
 export function repoNames(db: Db): string[] {
   return [...new Set(db.select({ name: localRepos.name }).from(localRepos).all().map((r) => r.name))].sort();
@@ -65,6 +91,8 @@ export const ghRunner = (bin = "gh", timeoutMs = 15000): GhRunner => (argv) => n
   const backstop = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } finish({ code: 124, stdout: "", stderr: "gh did not exit" }); }, timeoutMs + 2000);
 });
 export const defaultGh: GhRunner = ghRunner();
+/** gh for a clone: it may take longer than the 15 seconds a listing is given. */
+export const cloneGh: GhRunner = ghRunner("gh", 180_000);
 const OWNER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}$/;
 
 /** owner/name of a registered repo (by display name), from the origin_repo its runs recorded. Null when the name is not registered or has no known origin. */
@@ -517,7 +545,7 @@ export function mountVerifyPr(act: Hono, db: Db, peerIsLoopback: (c: Context) =>
     });
     return c.json(res.body, res.status);
   });
-  // { repo, default_branch, installed: { version, no_action, runs_on, require_verified } | null, file, file_no_action, link, fit: string[] | null }. installed is read from the default branch;
+  // { repo, default_branch, installed: { version, no_action, runs_on, require_verified, attest } | null, file, file_no_action, link, fit: string[] | null }. installed is read from the default branch;
   // a 404 there is "not set up". fit is what `loki verify-pr init` prints, from the checkout this machine has for the repository (null without one).
   act.get("/v1/verify-pr/setup", async (c) => {
     const no = refuse(c); if (no) return no;
@@ -530,13 +558,13 @@ export function mountVerifyPr(act: Hono, db: Db, peerIsLoopback: (c: Context) =>
       if (!branch) return { status: 502 as const, body: { error: "GitHub gave no default branch for this repository. It may be empty." } };
       if (!isBranchName(branch)) return { status: 502 as const, body: { error: "This repository's default branch has a name Loki cannot put in a link. Run loki verify-pr init in a checkout instead." } };
       const f = await gh(["api", "--hostname", "github.com", `repos/${repo}/contents/${CALLER_PATH}?ref=${encodeURIComponent(branch)}`, "--jq", ".content"]);
-      let installed: { version: string | null; no_action: boolean; runs_on: string | null; require_verified: boolean } | null = null;
+      let installed: { version: string | null; no_action: boolean; runs_on: string | null; require_verified: boolean; attest: boolean } | null = null;
       if (f.code === 0 && f.stdout.trim()) {
         const old = Buffer.from(f.stdout.replace(/\s/g, ""), "base64").toString("utf8"), kept = keptSettings(old);
-        installed = { version: pinnedVersion(old), no_action: !/loki-verify-pr\.yml@/.test(old), runs_on: kept.runsOn ?? null, require_verified: kept.requireVerified };
+        installed = { version: pinnedVersion(old), no_action: !/loki-verify-pr\.yml@/.test(old), runs_on: kept.runsOn ?? null, require_verified: kept.requireVerified, attest: kept.attest };
       }
       else if (f.code !== 0 && !/HTTP 404|Not Found/i.test(f.stderr)) return { status: 502 as const, body: { error: ghTrouble(f.stderr, f.code, "the workflow file") } };
-      const version = hubVersion(), requireVerified = installed?.require_verified ?? false, file = initWorkflow(version, { requireVerified }), noAction = initWorkflow(version, { runsOn: installed?.runs_on ?? "ubuntu-latest", requireVerified });
+      const version = hubVersion(), requireVerified = installed?.require_verified ?? false, file = initWorkflow(version, { requireVerified, attest: installed?.attest === true }), noAction = initWorkflow(version, { runsOn: installed?.runs_on ?? "ubuntu-latest", requireVerified });
       let fit: string[] | null = null;
       const dir = await checkoutOf(db, repo);
       if (dir) {
@@ -606,7 +634,7 @@ export function mountRepos(act: Hono, db: Db, peerIsLoopback: (c: Context) => bo
 // the pass prints one stderr line. The refresh state (clocks, backlog, backoff) lives in the server process: two server processes on one store
 // each run their own pass, so the GitHub calls double; the values stay consistent, because every revert write is guarded in SQL. Text from GitHub is only matched by fixed regexes: no title, body,
 // branch or author is stored, printed or passed to a shell (gh runs with a fixed argv and no shell).
-// Revert rules, ported from autonomy/lib/outcome_ledger.py detect_revert: (1) trailer: a commit on the default branch whose message carries
+// Revert rules: (1) trailer: a commit on the default branch whose message carries
 // git's own trailer line "This reverts commit <sha>." for the pull request's merge commit (stricter than detect_revert's --fixed-strings grep,
 // which also matched the phrase inside a changelog or a quoted line);
 // (2) revert_pr: a MERGED pull request of the same repo whose body says "Reverts owner/name#N" (GitHub's Revert button text; detect_revert has no

@@ -13,12 +13,16 @@ export type ShellResult = {
 };
 
 export type ShellOpts = {
+  /** The command runs the repository's own code (a suite, a proof script, a build): it goes in a container when the run's sessions do. */
+  check?: boolean;
   timeoutMs?: number;
   env?: Record<string, string>;
   cwd?: string;
   group?: boolean; // own process group: a timeout/abort kills the whole tree (wrapper scripts that do not exec), and strays are reaped on exit
   signal?: AbortSignal; // abort: SIGTERM, then SIGKILL after 2s (same as a timeout)
   onFirstStdout?: () => void; // fires once when the first stdout byte arrives (a throwing callback is ignored)
+  onStdout?: (text: string) => void; // each decoded stdout chunk as it arrives (a throwing callback is ignored)
+  onStderr?: (text: string) => void; // the same for stderr
   silenceMs?: number; // NO-DEFAULT-BUDGET: stop the process after this long with no stdout or stderr byte; a non-finite timeoutMs implies cmdSilenceS()
   input?: string; // #827: written to the child's stdin, then closed (no input: stdin is not connected, as before)
 };
@@ -38,7 +42,7 @@ export async function readStreamCapped(
   stream: ReadableStream<Uint8Array>,
   maxBytes = MAX_STDOUT_BYTES,
   onFirstChunk?: () => void,
-  onChunk?: () => void,
+  onChunk?: (text: string) => void,
 ): Promise<string> {
   const reader = stream.getReader();
   let first = onFirstChunk;
@@ -50,7 +54,6 @@ export async function readStreamCapped(
       const { done, value } = await reader.read();
       if (done) break;
       if (!value) continue;
-      if (onChunk && value.byteLength > 0) { try { onChunk(); } catch { /* observer only */ } }
       if (first && value.byteLength > 0) {
         const cb = first;
         first = undefined;
@@ -63,7 +66,9 @@ export async function readStreamCapped(
         out += decoder.decode(value.subarray(0, keep), { stream: true });
         break;
       }
-      out += decoder.decode(value, { stream: true });
+      const text = decoder.decode(value, { stream: true });
+      if (onChunk && value.byteLength > 0) { try { onChunk(text); } catch { /* observer only */ } }
+      out += text;
     }
     out += decoder.decode();
   } finally {
@@ -102,14 +107,17 @@ export class ShellError extends Error {
 //     and the timer kept firing on a long-since-exited process. Wrapped
 //     in try/finally so timers are always released.
 export async function run(
-  argv: readonly string[],
+  given: readonly string[],
   opts: ShellOpts = {},
 ): Promise<ShellResult> {
+  const env = opts.env ? { ...process.env, ...opts.env } : process.env;
+  const placed = opts.check ? (await import("../runner/container_check.ts")).checkArgv(given, { env, ...(opts.cwd !== undefined ? { cwd: opts.cwd } : {}), ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.input !== undefined ? { stdin: true } : {}) }) : { argv: given, env };
+  const argv = placed.argv;
   const proc = Bun.spawn({
     cmd: [...argv],
     stdout: "pipe",
     stderr: "pipe",
-    env: envWithPwd(opts.env ? { ...process.env, ...opts.env } : process.env, opts.cwd),
+    env: envWithPwd(placed.env ?? env, opts.cwd),
     cwd: opts.cwd,
     ...(opts.input !== undefined ? { stdin: new Blob([opts.input]) } : {}),
     ...(opts.group ? { detached: true } : {}),
@@ -145,8 +153,8 @@ export async function run(
     const [stdout, stderr, exitCode] = await Promise.all([
       // v7.77.0 (W77-D LOW): bounded read so a runaway child cannot OOM the
       // parent. Timeout behavior above is preserved -- the cap is independent.
-      readStreamCapped(proc.stdout as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, opts.onFirstStdout, quiet ? touch : undefined),
-      quiet ? readStreamCapped(proc.stderr as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, touch) : new Response(proc.stderr).text(),
+      readStreamCapped(proc.stdout as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, opts.onFirstStdout, quiet || opts.onStdout ? (text) => { touch(); opts.onStdout?.(text); } : undefined),
+      quiet || opts.onStderr ? readStreamCapped(proc.stderr as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, (text) => { touch(); opts.onStderr?.(text); }) : new Response(proc.stderr).text(),
       proc.exited,
     ]);
     return { stdout, stderr, exitCode, ...(timedOut ? { timedOut: true } : {}), ...(silent ? { silent: true } : {}) };

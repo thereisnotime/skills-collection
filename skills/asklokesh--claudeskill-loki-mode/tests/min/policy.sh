@@ -18,6 +18,8 @@
 #      is refused again; a broken file merges with one note.
 #   7. _deploy_policy_refusal (with check.js) prints the same refusal as 67eaf6a71 for 13 file shapes, records
 #      a named decision, and a matching scoped allow rule permits deploy.
+#  7b. deploy targets (#915): a target with no recorded yes is refused; `loki policy approve deploy:<target>` records it once in .loki/policies.json; a file that
+#      holds only that yes sets no policy and does not replace the global one; a preview of an unproven build is allowed and labelled; production is not.
 #   8. the engine10 PR gate (run_outputs.ts policyGate/prGate): no file is unchanged and carries no record;
 #      require_approval is a draft with a record; a recorded approval for this run id is a ready PR.
 #   9. src/policies/index.js, approval.js and cost.js are gone and nothing requires them.
@@ -709,33 +711,73 @@ has "S2: the wiki says run, spend and incident are evaluated on request only" "$
 grep -q 'token-budget' "$ROOT/wiki/Enterprise-Setup.md" && bad "nit: wiki/Enterprise-Setup.md still shows a token-budget entry no caller evaluates" || ok "nit: no token-budget example that nothing evaluates"
 
 # ---- 7. deploy refusal ----
+# The refusal is now the TypeScript gate (loki-ts/src/ship/gate.ts policyRefusal, `loki internal deploy-policy`); the base's bash function is the reference.
 fnx() { awk '/^_policy_root\(\) \{/,/^}/; /^_policy_files_present\(\) \{/,/^}/; /^_policy_checkjs\(\) \{/,/^}/; /^_policy_out_field\(\) \{/,/^}/; /^_policy_ctx\(\) \{/,/^}/; /^_deploy_policy_refusal\(\) \{/,/^}/' "$1"; }
-fnx "$ROOT/autonomy/loki" > "$T/deploy-new.sh"; fnx "$OLD/autonomy/loki" > "$T/deploy-old.sh"
-dep() { bash -c '. "$1"; SKILL_DIR="$2"; _deploy_policy_refusal "$3"' _ "$1" "${3:-$ROOT}" "$2" 2>/dev/null; } # dep <functions> <repo> [skill dir]
+fnx "$OLD/autonomy/loki" > "$T/deploy-old.sh"
+depts() { bun "$ROOT/loki-ts/src/cli.ts" internal deploy-policy "$1" 2>/dev/null; }
+dep() { if [ "$1" = ts ]; then depts "$2"; else bash -c '. "$1"; SKILL_DIR="$2"; _deploy_policy_refusal "$3"' _ "$1" "${3:-$ROOT}" "$2" 2>/dev/null; fi; } # dep <ts | old functions file> <repo> [skill dir]
 same=0; total=0
 for name in none propose execute operate prdeny prappr depallow badval badlevel broken yaml preexec mergename; do
     d="$T/fx/$name"; git -C "$d" init -q 2>/dev/null
-    n="$(dep "$T/deploy-new.sh" "$d")"; o="$(dep "$T/deploy-old.sh" "$d" "$OLD")"; total=$((total + 1))
+    n="$(dep ts "$d")"; o="$(dep "$T/deploy-old.sh" "$d" "$OLD")"; total=$((total + 1))
     # review S5: an approval refusal now ends with the decision id and the approve command; everything before it is unchanged
     case "$o" in "policy requires approval for deploy:"*) n="$(printf '%s' "$n" | sed -E 's/; decision [0-9a-f]{12}; record it with: loki policy approve [0-9a-f]{64}( \(a local approval .*\))?$//')" ;; esac
     if [ "$n" = "$o" ]; then same=$((same + 1)); else bad "deploy refusal for $name differs: new '$n' old '$o'"; fi
 done
 [ "$same" = "$total" ] && ok "deploy refusal text equals $BASE_SHA for all $total policy file shapes (an approval refusal adds only the decision id and approve command)"
-has "S5: a deploy that needs approval prints the decision id and the approve command" "$(dep "$T/deploy-new.sh" "$T/fx/yaml")" "; record it with: loki policy approve "
-has "G4: the deploy refusal says it too" "$(dep "$T/deploy-new.sh" "$T/fx/yaml")" "same-machine evidence"
+has "S5: a deploy that needs approval prints the decision id and the approve command" "$(dep ts "$T/fx/yaml")" "; record it with: loki policy approve "
+has "G4: the deploy refusal says it too" "$(dep ts "$T/fx/yaml")" "same-machine evidence"
 grep -q '"action":"deploy"' "$T/fx/depallow/.loki/policy/events.jsonl" 2>/dev/null && ! [ -e "$T/fx/none/.loki/policy" ] \
     && ok "deploy records its named decision; with no file nothing is recorded" || bad "deploy decision recording"
 DR="$(mkfx deployrule policies.json '{"rules":[{"name":"pay-deploys","action":"deploy","repo":"acme/*","result":"allow"}]}')"
 git -C "$DR" init -q; git -C "$DR" remote add origin https://github.com/acme/pay.git
-[ -z "$(dep "$T/deploy-new.sh" "$DR")" ] && ok "a matching scoped allow rule is explicit deploy permission" || bad "deploy rule: '$(dep "$T/deploy-new.sh" "$DR")'"
+[ -z "$(dep ts "$DR")" ] && ok "a matching scoped allow rule is explicit deploy permission" || bad "deploy rule: '$(dep ts "$DR")'"
 git -C "$DR" remote set-url origin https://github.com/other/pay.git
-has "a scoped deploy rule that does not match still needs explicit permission" "$(dep "$T/deploy-new.sh" "$DR")" "policy file sets no autonomy/actions.deploy for deploy"
+has "a scoped deploy rule that does not match still needs explicit permission" "$(dep ts "$DR")" "policy file sets no autonomy/actions.deploy for deploy"
+
+# ---- 7b. deploy targets: a person's yes for each, asked once (#915) ----
+TB="$T/tbin"; mkdir -p "$TB"; printf '#!/usr/bin/env bash\necho "$*" >> "%s"\necho http://127.0.0.1:9\n' "$T/tvercel.log" > "$TB/vercel"; chmod +x "$TB/vercel"
+TG="$T/target"; mkdir -p "$TG/public"; printf '{"name":"t","version":"1.0.0","scripts":{"start":"node server.js"}}\n' > "$TG/package.json"; printf 'x\n' > "$TG/public/a.txt"; : > "$TG/next.config.js"
+printf '%s\n' 'const h=require("http");h.createServer((q,r)=>{const path=q.url.split("?")[0];if(path==="/")return r.end("the app");r.statusCode=404;r.end("none")}).listen(process.env.PORT||3000)' > "$TG/server.js" # it starts here, so the safety list can be read before a preview (#912)
+git -C "$TG" init -q; git -C "$TG" config user.email t@example.com; git -C "$TG" config user.name t; git -C "$TG" add -A; git -C "$TG" commit -qm init
+tdep() { : > "$T/tvercel.log"; OUT="$(cd "$TG" && PATH="$TB:$PATH" LOKI_DEPLOY_HEALTH_ATTEMPTS=1 bun "$ROOT/loki-ts/src/cli.ts" deploy --execute --no-clip "$@" 2>&1 </dev/null)"; RC=$?; }
+pol() { (cd "$TG" && SKILL_DIR="$ROOT" LOKI_ACTOR=dana bash "$ROOT/autonomy/loki" policy "$@" 2>&1); }
+for dest in preview staging production; do
+    tdep --destination "$dest"
+    [ "$RC" = 1 ] && [ ! -s "$T/tvercel.log" ] && grep -q "nobody has said yes to the deploy target vercel-$dest yet: run .loki policy approve deploy:vercel-$dest. once" <<< "$OUT" && ok "7b a $dest deploy with no recorded yes is refused, names the target and how to say yes, and runs nothing" || bad "7b no yes for $dest: rc $RC $OUT"
+done
+o="$(cd "$TG" && LOKI_E10_STAGE=implement SKILL_DIR="$ROOT" bash "$ROOT/autonomy/loki" policy approve deploy:vercel-preview --by x 2>&1)"; r1=$?
+o2="$(cd "$TG" && LOKI_E10_STAGE=implement LOKI_PROJECT_DIR="$TG" node "$CHECK" --approve deploy:vercel-preview --by x 2>&1)"; r2=$?
+[ "$r1$r2" = 11 ] && [ ! -e "$TG/.loki/policies.json" ] && ok "7b a build session cannot say yes for the person" || bad "7b session yes: $r1 $o / $r2 $o2"
+pol approve deploy:vercel-preview >/dev/null; at1="$(cat "$TG/.loki/policies.json")"; pol approve deploy:vercel-preview >/dev/null
+[ "$(field "$at1" deploy_targets.vercel-preview.by)" = dana ] && [ "$(cat "$TG/.loki/policies.json")" = "$at1" ] && ok "7b the yes is kept in .loki/policies.json with who and when, and a second yes changes nothing" || bad "7b record: $at1"
+tdep --destination preview
+[ "$RC" = 4 ] && [ "$(cat "$T/tvercel.log")" = "--yes" ] && grep -q "Label: preview of an unproven build" <<< "$OUT" && ok "7b with its yes, a preview of a build with no receipt is made and labelled a preview of an unproven build" || bad "7b unproven preview: rc $RC $OUT"
+pol approve deploy:vercel-production >/dev/null; tdep
+[ "$RC" = 1 ] && [ ! -s "$T/tvercel.log" ] && grep -q "no receipt for this commit" <<< "$OUT" && ! grep -q "nobody has said yes" <<< "$OUT" && ok "7b production with its yes and no VERIFIED receipt is still refused" || bad "7b production unproven: rc $RC $OUT"
+chk "$TG" pre_deployment '{"action":"pr","subject":"r1"}'
+[ "$OUT" = '{"allowed":true,"decision":"ALLOW","reason":"No policies configured","requiresApproval":false,"violations":[]}' ] && [ -z "$(dep ts "$TG")" ] && ok "7b a file that holds only the yes sets no policy" || bad "7b yes-only file: $OUT / $(dep ts "$TG")"
+mkdir -p "$T/gdata"; printf '{"autonomy":"propose"}' > "$T/gdata/policies.json"
+chk "$TG" pre_deployment '{"action":"pr"}' LOKI_DATA_DIR="$T/gdata"
+[ "$RC" = 1 ] && has "7b the global policy still decides under a yes-only file" "$OUT" "autonomy propose does not permit pr" || bad "7b global: rc $RC $OUT"
+o="$(bash -c '. "$1"; SKILL_DIR="$2"; _policy_files_present "$3" && echo a policy || echo none' _ <(awk '/^_policy_root\(\) \{/,/^}/; /^_policy_files_present\(\) \{/,/^}/' "$ROOT/autonomy/loki") "$ROOT" "$TG" 2>&1)"
+o2="$(bash -c '. "$1"; SKILL_DIR="$2"; _policy_files_present "$3" && echo a policy || echo none' _ <(awk '/^_policy_root\(\) \{/,/^}/; /^_policy_files_present\(\) \{/,/^}/' "$ROOT/autonomy/loki") "$ROOT" "$T/fx/operate" 2>&1)"
+[ "$o|$o2" = "none|a policy" ] && ok "7b loki merge, too, reads a yes-only file as no policy, and any other as one" || bad "7b merge reads the yes-only file as: $o / $o2"
+YB="$(mkfx target-both policies.yaml $'actions:\n  deploy: deny\n')"; printf '%s' "$at1" > "$YB/.loki/policies.json"; chk "$YB" pre_deployment '{"action":"deploy","subject":"h"}'
+[ "$RC" = 1 ] && LOKI_PROJECT_DIR="$YB" node "$CHECK" --target-yes vercel-preview >/dev/null 2>&1 && ok "7b a yes-only policies.json beside a policies.yaml hides nothing: the YAML deny still decides, and the yes is read" || bad "7b both files: rc $RC $OUT"
+YT="$(mkfx target-yaml policies.yaml $'autonomy: operate\n')"; o="$(LOKI_PROJECT_DIR="$YT" node "$CHECK" --approve deploy:vercel-preview --by dana 2>&1)"; rc=$?
+[ "$rc" = 1 ] && [ ! -e "$YT/.loki/policies.json" ] && grep -q "Add these lines to it" <<< "$o" && ok "7b a YAML policy file is not rewritten: the lines to add are printed" || bad "7b yaml: rc $rc $o"
+printf '\n%s\n' "$(sed -n '/^deploy_targets:/,$p' <<< "$o")" >> "$YT/.loki/policies.yaml"
+LOKI_PROJECT_DIR="$YT" node "$CHECK" --target-yes vercel-preview >/dev/null 2>&1 && ok "7b those lines, added by hand, are the yes" || bad "7b yaml lines are not read: $(cat "$YT/.loki/policies.yaml")"
+chk "$(mkfx target-bad policies.json '{"autonomy":"operate","deploy_targets":{"vercel-preview":true}}')" pre_deployment '{"action":"deploy"}'
+[ "$RC" = 1 ] && has "7b a yes with no name and time is an error, not a yes" "$OUT" "deploy_targets.vercel-preview must hold by" || bad "7b malformed: rc $RC $OUT"
+grep -q "preview of an unproven build" "$ROOT/docs/DEPLOY-PLAN.md" && grep -q "deploy_targets" "$ROOT/docs/DEPLOY-PLAN.md" && ok "7b docs/DEPLOY-PLAN.md states the preview rule and the yes" || bad "7b docs/DEPLOY-PLAN.md does not state the rule"
 
 # ---- 8. engine10 PR gate ----
 cat > "$T/gate.ts" <<'EOF'
 const { prGate, policyGate } = await import(process.argv[2] + "/loki-ts/src/util/run_outputs.ts");
 const [dir, runId] = [process.argv[3], process.argv[4]];
-const g = prGate(dir, runId);
+const g = await prGate(dir, runId);
 console.log(JSON.stringify({ g: { ...g, policy: g.policy ? { decision: g.policy.decision, rule: g.policy.rule, subject: g.policy.inputs.subject, id: g.policy.id, approval: g.policy.approval ?? null } : undefined }, raw: policyGate(dir, "pr") }));
 EOF
 gate() { (cd "$1" && bun "$T/gate.ts" "$ROOT" "$1" "$2" 2>/dev/null); }
@@ -786,8 +828,8 @@ const ingest = async (id: string, repo: string, usd: number | null, tokens: numb
 };
 await ingest("api-1", "acme/api", 0.3, 100); await ingest("api-2", "acme/api", 0.2, 50); await ingest("web-1", "acme/web", null, 40);
 await ingest("api-old", "acme/api", 9, 9000, 40 * 86400e3); // 40 days ago: outside every day, week and month window
-let requests = 0;
-const fetchImpl = (async (u: string, init?: RequestInit) => { requests++; const x = new URL(u); return app.request(x.pathname + x.search, init); }) as unknown as typeof fetch;
+let requests = 0, capAsked = 0;
+const fetchImpl = (async (u: string, init?: RequestInit) => { const x = new URL(u); if (x.pathname === "/v1/caps/check") capAsked++; else requests++; /* #862: an admin's cap is asked at every start; the policy budgets of these legs are not it */ return app.request(x.pathname + x.search, init); }) as unknown as typeof fetch;
 const down = (async () => { requests++; throw new Error("connect ECONNREFUSED"); }) as unknown as typeof fetch;
 const repo = (name: string, policy: string | null, origin: string | null) => {
   const d = join(base, name); mkdirSync(join(d, ".loki"), { recursive: true });
@@ -799,10 +841,10 @@ const B = (b: Record<string, unknown>[]) => JSON.stringify({ budgets: b });
 const decisions = (d: string) => { const f = join(d, ".loki", "policy", "events.jsonl"); return existsSync(f) ? readFileSync(f, "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((e) => e.type === "policy.decided" && e.data.action === "spend").map((e) => e.data) : []; };
 const run = async (d: string, o: { cap?: number; env?: Record<string, string>; f?: typeof fetch; checkJs?: string } = {}) => {
   const cap = { usd: o.cap ?? 0, source: "default" as string }, env: NodeJS.ProcessEnv = { PATH: process.env.PATH, HOME: process.env.HOME, ...(o.f === undefined ? { LOKI_CONTROL_URL: "http://cp.invalid" } : {}), ...o.env };
-  let err = ""; const w = process.stderr.write.bind(process.stderr); requests = 0;
+  let err = ""; const w = process.stderr.write.bind(process.stderr); requests = 0; capAsked = 0;
   (process.stderr as unknown as { write: (s: string) => boolean }).write = (s: string) => { err += s; return true; };
   let code: number | null; try { code = await budgetStart(d, "run-b3", cap as never, env, { fetchImpl: o.f ?? fetchImpl, ...(o.checkJs ? { checkJs: o.checkJs } : {}) }); } finally { (process.stderr as unknown as { write: typeof w }).write = w; }
-  return { code, cap, err, env, requests, rec: decisions(d) };
+  return { code, cap, err, env, requests, capAsked, rec: decisions(d) };
 };
 const leg = (name: string, cond: boolean, detail: unknown) => console.log(`${cond ? "PASS" : "FAIL"} ${name}${cond ? "" : `: ${JSON.stringify(detail).slice(0, 600)}`}`);
 const API = "https://github.com/acme/api.git", WEB = "git@github.com:acme/web.git";
@@ -810,7 +852,7 @@ const API = "https://github.com/acme/api.git", WEB = "git@github.com:acme/web.gi
 // nothing declared: no file, and a file without budgets; a missing check.js proves no node process ran
 for (const [n, pol] of [["none", null], ["nobudget", JSON.stringify({ autonomy: "execute", actions: { pr: "require_approval" } })]] as const) {
   const r = await run(repo(`b-${n}`, pol, API), { cap: 2, checkJs: "/nonexistent/check.js" });
-  leg(`nothing declared (${n}): no request, no output, no record, cap and env untouched`, r.code === null && r.requests === 0 && r.err === "" && r.rec.length === 0 && r.cap.usd === 2 && r.cap.source === "default" && r.env.LOKI_E10_BUDGET_UNMETERED === undefined, r);
+  leg(`nothing declared (${n}): no budget read, only the one question whether an admin set a cap, no output, no record, cap and env untouched`, r.code === null && r.requests === 0 && r.capAsked === 1 && r.err === "" && r.rec.length === 0 && r.cap.usd === 2 && r.cap.source === "default" && r.env.LOKI_E10_BUDGET_UNMETERED === undefined, r);
 }
 let r = await run(repo("b-room", B([{ name: "api-day", repo: "acme/api", period: "day", max_usd: 1 }]), API));
 leg("repo budget with room: allowed, one request, the per-run cap becomes the $0.50 headroom, decision recorded allow", r.code === null && r.requests === 1 && r.cap.usd === 0.5 && r.cap.source === "budget" && r.rec.length === 1 && r.rec[0].decision === "allow" && r.rec[0].rule === "budgets", r);
@@ -867,7 +909,7 @@ for where in "$WT" "$WT/sub/deeper"; do
     [ "$MRC" = 1 ] && [ "$(merges "$M")" = 0 ] && has "item 3: loki merge pr from $lab is refused by the main checkout's actions.merge deny" "$MOUT" "gate: policy (denied by actions.merge" || bad "item 3 merge from $lab: rc $MRC '$MOUT'"
     o="$(cd "$where" && SKILL_DIR="$ROOT" bash "$ROOT/autonomy/loki" policy check merge 2>&1)"; rc=$?
     [ "$rc" = 1 ] && has "item 3: loki policy check merge from $lab reads the main checkout's policy" "$o" "rule: actions.merge" || bad "item 3 policy check from $lab: rc $rc $o"
-    o="$(cd "$where" && dep "$T/deploy-new.sh" "$WT")" # deploy and the PR gate take the worktree top as their directory, as they do in a main checkout
+    o="$(cd "$where" && dep ts "$WT")" # deploy and the PR gate take the worktree top as their directory, as they do in a main checkout
     has "item 3: the deploy refusal run from $lab reads the main checkout's policy" "$o" "policy denied deploy: actions.deploy is deny"
     o="$(cd "$where" && bun "$T/gate.ts" "$ROOT" "$WT" run-wt 2>/dev/null)"
     has "item 3: the pull request gate from $lab is denied by the main checkout's actions.pr deny" "$o" '"deny":"PR not opened: policy denied (actions.pr is deny)"'
@@ -885,8 +927,33 @@ MOUT="$(cd "$WT" && PATH="$GHB:$PATH" GH_HEAD="$HEADA" GH_LOG="$M/gh.log" LOKI_M
 rm -f "$WT/.loki/policies.json"
 SP="$T/merge/subproj"; mkdir -p "$SP/app/.loki"; git -C "$SP" init -q; printf '%s' '{"actions":{"deploy":"deny","merge":"deny"}}' > "$SP/app/.loki/policies.json"
 chk "$SP/app" pre_deployment '{"action":"deploy"}'
-[ "$RC" = 1 ] && has "item 3: a subproject's own policies file (main worktree, not linked) is still read as before" "$(dep "$T/deploy-new.sh" "$SP/app")" "policy denied deploy: actions.deploy is deny" || bad "item 3 subproject: rc $RC $(field "$OUT" reason)"
+[ "$RC" = 1 ] && has "item 3: a subproject's own policies file (main worktree, not linked) is still read as before" "$(dep ts "$SP/app")" "policy denied deploy: actions.deploy is deny" || bad "item 3 subproject: rc $RC $(field "$OUT" reason)"
 
+
+# ---- 8b. the allow list of deploy targets (#1013): production.targets decides which target may be deployed to, in which environment ----
+# Planted defect: engine.js _unlistedTarget returns null at once: the four refusal legs fail.
+PT='{"actions":{"deploy":"allow"},"production":{"targets":[{"name":"web","environments":["preview","production"],"provider":"rehearsal"}]}}'
+AL="$(mkfx allowlist policies.json "$PT")"
+tgt() { chk "$AL" pre_deployment "$1"; }
+tgt '{"action":"deploy","subject":"c","target":"web","environment":"production"}'
+[ "$RC" = 0 ] && [ "$(field "$OUT" decision)" = ALLOW ] && ok "allow list: a listed target in a listed environment is allowed" || bad "allow list: listed target rc $RC $(field "$OUT" reason)"
+tgt '{"action":"deploy","subject":"c","target":"shop","environment":"production"}'
+[ "$RC" = 1 ] && has "allow list: a target that is not listed is refused and the allowed ones are named" "$(field "$OUT" reason)" "target shop is not on the allow list in .loki/policies.json (allowed: web)" || bad "allow list: unlisted target rc $RC"
+tgt '{"action":"deploy","subject":"c","target":"web","environment":"staging"}'
+[ "$RC" = 1 ] && has "allow list: a listed target in another environment is refused" "$(field "$OUT" reason)" "target web is not allowed in staging" || bad "allow list: other environment rc $RC"
+tgt '{"action":"deploy","subject":"c"}'
+[ "$RC" = 1 ] && [ "$(field "$OUT" record.rule)" = production.targets ] && has "allow list: a deploy that names no target is refused, actions.deploy allow or not" "$(field "$OUT" reason)" "names no target" || bad "allow list: no target rc $RC"
+has "allow list: loki deploy --execute is refused by the same list, so it is no way around it" "$(dep ts "$AL")" "names no target"
+tgt '{"action":"merge","subject":"c"}'
+[ "$RC" = 0 ] && ok "allow list: it judges deploys only, a merge is decided as before" || bad "allow list: merge rc $RC"
+badt=0
+for t in '{"targets":{}}' '{"targets":[{"name":"web","environments":["live"],"provider":"rehearsal"}]}' '{"targets":[{"name":"web","environments":["preview"],"provider":"pipeline"}]}' '{"targets":[{"name":"web","environments":["preview"],"provider":"rehearsal","token":"x"}]}' '{"targets":[{"name":"web","environments":["preview"],"provider":"rehearsal","database":{"provider":"neon"}}]}' '{"approvers":[{"name":"Lee","classes":["everything"]}]}' '{"target":[]}'; do
+    b="$(mkfx "allowbad$badt" policies.json "{\"actions\":{\"deploy\":\"allow\"},\"production\":$t}")"
+    chk "$b" pre_deployment '{"action":"deploy","subject":"c","target":"web","environment":"preview"}'
+    [ "$RC" = 1 ] && [ "$(field "$OUT" record.rule)" = policy-file ] || { bad "allow list: a block that cannot be read allowed a deploy: $t (rc $RC)"; badt=99; break; }
+    badt=$((badt + 1))
+done
+[ "$badt" = 7 ] && ok "allow list: a production block with an unknown key, environment, provider setting or class denies everything (7 shapes)"
 
 # ---- 9. dead modules gone ----
 gone=0; for f in index approval cost; do [ -e "$ROOT/src/policies/$f.js" ] || gone=$((gone + 1)); done

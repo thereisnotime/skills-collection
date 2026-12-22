@@ -26,6 +26,9 @@ PROVIDER_NAME="claude"
 PROVIDER_DISPLAY_NAME="Claude Code"
 PROVIDER_CLI="claude"
 
+# The one way a text leaves this machine for a model: autonomy/lib/bun-entry.sh `internal model-call` masks it (#741).
+_LOKI_MODEL_DOOR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../autonomy/lib" 2>/dev/null && pwd)/bun-entry.sh"
+
 # CLI Invocation
 # Legacy flag only: compiled (C-C2) applies by default only when an operator policy exists; LOKI_PERMISSION_POLICY=legacy forces this flag.
 PROVIDER_AUTONOMOUS_FLAG="--dangerously-skip-permissions"
@@ -48,9 +51,9 @@ PROVIDER_MAX_PARALLEL=10
 # The Claude Code CLI resolves aliases (opus/sonnet/haiku) to the latest available
 # model at invocation time, so we pass aliases rather than dated IDs. The canonical
 # mapping lives in providers/model_catalog.json (single source of truth):
-#   opus   -> latest Opus   (e.g. claude-opus-5-5 -- 1M context, adaptive thinking)
-#   sonnet -> latest Sonnet (e.g. claude-sonnet-4-6)
-#   haiku  -> latest Haiku  (e.g. claude-haiku-4-5)
+#   opus   -> latest Opus   (e.g. claude-opus-5-6 -- 1M context, adaptive thinking)
+#   sonnet -> latest Sonnet (e.g. claude-sonnet-5-6)
+#   haiku  -> latest Haiku  (e.g. claude-haiku-5-5)
 # Override per tier with LOKI_CLAUDE_MODEL_PLANNING, _DEVELOPMENT, _FAST.
 # v7.104.0: Sonnet 5 is the default execution model (was opus for planning+dev).
 # Cheaper + faster near-frontier builder; the trust gate is unchanged by default.
@@ -393,7 +396,7 @@ provider_invoke() {
     loki_model_route_prefix
     _loki_claude_permission_argv
     loki_prepend_instructions prompt "$PWD"
-    SHELL="$(_loki_claude_shell_value)" "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}" claude "${_LOKI_PERM_ARGV[@]}" "${_LOKI_CLAUDE_AUTO_FLAGS[@]+"${_LOKI_CLAUDE_AUTO_FLAGS[@]}"}" -p "$prompt" "$@" < /dev/null
+    SHELL="$(_loki_claude_shell_value)" "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}" bash "$_LOKI_MODEL_DOOR" internal model-call claude "${_LOKI_PERM_ARGV[@]}" "${_LOKI_CLAUDE_AUTO_FLAGS[@]+"${_LOKI_CLAUDE_AUTO_FLAGS[@]}"}" -p "$prompt" "$@" < /dev/null
 }
 
 # provider_invoke_argv <tier> <prompt> -- populate _LOKI_INVOKE_ARGV with the
@@ -440,7 +443,7 @@ provider_invoke_argv() {
     _LOKI_INVOKE_ARGV=(
         "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}"
         env "SHELL=$(_loki_claude_shell_value)"
-        claude "${_LOKI_PERM_ARGV[@]}"
+        bash "$_LOKI_MODEL_DOOR" internal model-call claude "${_LOKI_PERM_ARGV[@]}"
         "${_LOKI_CLAUDE_AUTO_FLAGS[@]+"${_LOKI_CLAUDE_AUTO_FLAGS[@]}"}"
     )
     [ -n "$model" ] && _LOKI_INVOKE_ARGV+=(--model "$model")
@@ -677,5 +680,5 @@ provider_invoke_with_tier() {
     loki_model_route_prefix
     _loki_claude_permission_argv
     loki_prepend_instructions prompt "$PWD"
-    SHELL="$(_loki_claude_shell_value)" "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}" claude "${_LOKI_PERM_ARGV[@]}" --model "$model" "${_LOKI_CLAUDE_AUTO_FLAGS[@]+"${_LOKI_CLAUDE_AUTO_FLAGS[@]}"}" -p "$prompt" "$@" < /dev/null
+    SHELL="$(_loki_claude_shell_value)" "${_LOKI_ROUTE_EXEC[@]+"${_LOKI_ROUTE_EXEC[@]}"}" bash "$_LOKI_MODEL_DOOR" internal model-call claude "${_LOKI_PERM_ARGV[@]}" --model "$model" "${_LOKI_CLAUDE_AUTO_FLAGS[@]+"${_LOKI_CLAUDE_AUTO_FLAGS[@]}"}" -p "$prompt" "$@" < /dev/null
 }

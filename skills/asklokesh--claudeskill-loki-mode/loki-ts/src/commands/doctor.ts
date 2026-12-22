@@ -17,6 +17,7 @@ import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:ch
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { REPO_ROOT } from "../util/paths.ts";
+import { agentSdkHome, fetchAgentSdk, fetchedNodeModules, installedClaudeCode, npmOnPath } from "../runner/agent_fetch.ts";
 import { commandExists, run } from "../util/shell.ts";
 import { findPython3, runInline } from "../util/python.ts";
 import { BOLD, CYAN, DIM, GREEN, NC, RED, YELLOW } from "../util/colors.ts";
@@ -33,7 +34,8 @@ import { tokenFreeEnv } from "../util/safe_git.ts";
 import { doctorLines } from "../util/repo_record.ts";
 import { GATEWAY_LANE_LOSS, gatewayLaneLabel } from "../providers/model_routes.ts";
 import { stripJsonc } from "../util/js_resolve.ts";
-import { PROVIDERS } from "../runner/types.ts";
+import { loopModel } from "../runner/agent_loop.ts";
+import { isProtocolProvider, LOOP_PROVIDER, loopTarget, PROTOCOL_KEYS, protocolKeyName, PROVIDERS } from "../runner/types.ts";
 
 // ---------- Setup requirements per execution path -----------------------------
 // The table lives in autonomy/lib/setup-requirements.json (one source for doctor, loki setup,
@@ -126,7 +128,7 @@ async function defaultVersion(cmd: string): Promise<string | null> {
 export function sdkSearchRoots(env: Record<string, string | undefined>, root: string = REPO_ROOT): string[] {
   const seam = env["LOKI_SDK_NODE_MODULES"];
   if (seam) return [seam];
-  return [resolve(root, "node_modules"), resolve(root, "loki-ts/node_modules"), resolve(root, ".."), resolve(root, "../..")];
+  return [resolve(root, "node_modules"), resolve(root, "loki-ts/node_modules"), resolve(root, ".."), resolve(root, "../.."), fetchedNodeModules(env, root)]; // the last: the copy fetched on first use (#901)
 }
 
 /** The first executable Agent SDK platform binary under the search roots, or null. */
@@ -149,7 +151,7 @@ const sessionBinVersions = new Map<string, string | null>();
 /** RETRY-WATCHDOG: the version the claude binary that will run a session answers to `--version`, read once per process (synchronous, 5 s, same pattern as defaultVersion).
  *  The SDK route asks the binary sdkBinaryPath names, the CLI route (LOKI_E10_INVOKER=cli) the claude CLI it spawns; null when there is no binary or no version token. Never inferred from a package number. */
 export function sessionBinaryVersion(env: Record<string, string | undefined> = process.env): string | null {
-  const cmd = env["LOKI_E10_INVOKER"] === "cli" ? (env["LOKI_CLAUDE_CLI"] || "claude") : sdkBinaryPath(env);
+  const cmd = env["LOKI_E10_INVOKER"] === "cli" ? (env["LOKI_CLAUDE_CLI"] || "claude") : sdkBinaryPath(env) ?? (env["LOKI_SDK_NODE_MODULES"] ? null : installedClaudeCode(env)?.bin ?? null); // the same order as agent_fetch.ts agentBinary
   if (!cmd) return null;
   if (sessionBinVersions.has(cmd)) return sessionBinVersions.get(cmd)!;
   let v: string | null = null;
@@ -164,13 +166,18 @@ export function sessionBinaryVersion(env: Record<string, string | undefined> = p
 export function sdkBinaryPresent(env: Record<string, string | undefined>, root: string = REPO_ROOT): boolean {
   return sdkBinaryPath(env, root) !== null;
 }
+/** The API-key path can run: its binary is installed, or it is fetched on first use and npm is there to fetch it (#901). A test seam that names the node_modules folder is
+ *  authoritative, so a fixture that holds no binary reads as not ready whatever the machine has. */
+export function sdkPathUsable(env: Record<string, string | undefined>, root: string = REPO_ROOT): boolean {
+  return sdkBinaryPresent(env, root) || (!env["LOKI_SDK_NODE_MODULES"] && (installedClaudeCode(env) !== null || npmOnPath(env)));
+}
 
 /**
  * L034: `loki "<goal>"` can run claude on the bundled Agent SDK with no claude CLI: the engine10 invoker
  * is the SDK unless LOKI_E10_INVOKER=cli (engine10/session.ts), so this needs only the credentials and the
  * platform binary of the api-key-sdk path in the requirements table. Preflight and doctor share it.
  */
-export function claudeSdkReady(env: Record<string, string | undefined>, sdkBinary: () => boolean = () => sdkBinaryPresent(env)): boolean {
+export function claudeSdkReady(env: Record<string, string | undefined>, sdkBinary: () => boolean = () => sdkPathUsable(env)): boolean {
   if (env["LOKI_E10_INVOKER"] === "cli") return false;
   const creds = requirementById("sdk-credentials")?.target ?? [];
   return (Array.isArray(creds) ? creds : [creds]).some((k) => (env[k] ?? "").trim() !== "") && sdkBinary();
@@ -206,7 +213,7 @@ export async function evaluateRequirement(r: Requirement, d: EvalDeps = {}): Pro
     case "env_value":
       return targets.some((n) => (r.values ?? []).includes((env[n] ?? "").trim().toLowerCase())) ? ok : missing(`${targets.join(", ")} is not set to ${(r.values ?? []).join(" or ")}`);
     case "sdk_binary":
-      return (d.sdkBinary ? d.sdkBinary() : sdkBinaryPresent(env)) ? ok : missing("no runnable SDK platform binary found");
+      return (d.sdkBinary ? d.sdkBinary() : sdkPathUsable(env)) ? ok : missing("no SDK platform binary is installed and npm is not there to fetch it");
   }
 }
 
@@ -545,7 +552,6 @@ const integrationImpl: IntegrationProbeFns = {
 };
 
 export interface IntegrationProbes {
-  mcpOk: boolean;
   numpyOk: boolean;
   stOk: boolean;
   chromaOk: boolean;
@@ -558,8 +564,7 @@ export interface IntegrationProbes {
 // section takes the slowest probe, not the sum. Callers render in their own
 // fixed order, so output is byte-identical to the sequential version.
 export async function probeIntegrations(mfUrl: string | undefined): Promise<IntegrationProbes> {
-  const [mcpOk, numpyOk, stOk, chromaOk, lspHits, mirofishOk, sentruxVersion] = await Promise.all([
-    pyImpl.fn("mcp"),
+  const [numpyOk, stOk, chromaOk, lspHits, mirofishOk, sentruxVersion] = await Promise.all([
     pyImpl.fn("numpy", true),
     pyImpl.fn("sentence_transformers", true),
     integrationImpl.http("http://localhost:8100/api/v2/heartbeat"),
@@ -569,7 +574,6 @@ export async function probeIntegrations(mfUrl: string | undefined): Promise<Inte
       (await integrationImpl.command("sentrux")) ? integrationImpl.sentruxVersion() : null)(),
   ]);
   return {
-    mcpOk,
     numpyOk,
     stOk,
     chromaOk,
@@ -613,7 +617,7 @@ const claudeVersionImpl: { fn: ClaudeVersionProbe | null } = { fn: null };
 // manifest records it; there is no other source in the tree.
 export function bundledClaudeCodeVersion(): string | null {
   const rel = "node_modules/@anthropic-ai/claude-agent-sdk/manifest.json";
-  for (const base of [resolve(REPO_ROOT, "loki-ts"), REPO_ROOT]) {
+  for (const base of [resolve(REPO_ROOT, "loki-ts"), REPO_ROOT, agentSdkHome(process.env)]) {
     try {
       const v = JSON.parse(readFileSync(resolve(base, rel), "utf8"))?.version;
       if (typeof v === "string" && v !== "") return v;
@@ -1146,10 +1150,39 @@ const jsonProbeImpl: {
   requirements: () => Promise<RequirementsReport & { first_task_ready: boolean }>;
 } = { sentrux: checkSentrux, memory: checkMemoryHealth, requirements: requirementsSection };
 
+/** What a run on the agent LOKI_PROVIDER names needs on this machine, when that agent is in the sandbox image and not on PATH: its API key, or
+ *  for Loki's own loop a model it can reach. null for any other provider. The container itself is checked when a run starts. */
+export function imageAgentCheck(env: NodeJS.ProcessEnv = process.env): { ok: boolean; detail: string } | null {
+  const provider = env["LOKI_PROVIDER"] ?? "";
+  if (provider === LOOP_PROVIDER) {
+    const id = loopModel(env), to = loopTarget(id, env);
+    if ("why" in to) return { ok: false, detail: `Loki's own loop has no model to run on: ${to.why}` };
+    return { ok: true, detail: `Loki's own loop runs in Loki's sandbox image on ${id}, at ${URL.canParse(to.url) ? new URL(to.url).host : to.url}, ${to.keyName ? `with the key in ${to.keyName}` : "with no key"}` };
+  }
+  if (!isProtocolProvider(provider)) return null;
+  const key = protocolKeyName(provider, env);
+  return key ? { ok: true, detail: `${provider} runs in Loki's sandbox image, with the key in ${key}` } : { ok: false, detail: `No API key for ${provider}. Fix: export ${PROTOCOL_KEYS[provider][0]}` };
+}
+
+/** The one check "Numbers agree": this machine's runs against the Hub's (loki-ts/src/drift/check.ts). Null when no Hub is set or reachable, so a person with no Hub sees no row. A difference is a warning, never a failure. */
+export const NUMBERS_CAP_MS = 8000;
+export async function numbersCheck(env: NodeJS.ProcessEnv = process.env, repoDir: string = process.cwd()): Promise<{ status: Status; say: string; report: import("../drift/check.ts").DriftReport } | null> {
+  try {
+    const d = await import("../drift/check.ts");
+    const hub = await d.hubOf(env);
+    if (!hub) return null;
+    const report = await Promise.race([d.checkLocal(repoDir, hub, { env, kit: await d.loadKit() }), new Promise<null>((r) => setTimeout(() => r(null), NUMBERS_CAP_MS).unref())]);
+    if (!report) return { status: "warn", say: "Not checked in time", report: { checked_at: new Date().toISOString(), compared: 0, not_compared: 1, differences: [], say: "Not checked in time" } };
+    return { status: report.differences.length === 0 ? "pass" : "warn", say: report.say, report };
+  } catch { return null; }
+}
+
 export async function buildDoctorJson(): Promise<DoctorJson> {
   const rows = await runAllToolChecks();
   // Strip the displayName field for JSON output -- bash JSON has bare names.
   const checks: ToolCheck[] = rows.map(({ displayName: _displayName, ...rest }) => rest);
+  const numbers = await numbersCheck();
+  if (numbers) checks.push({ name: "Numbers agree", command: "numbers", found: true, version: numbers.say, required: "optional", min_version: null, status: numbers.status, path: null });
   const disk = checkDisk();
   const [sentrux, memory, requirements] = await Promise.all([
     jsonProbeImpl.sentrux(),
@@ -1171,7 +1204,8 @@ export async function buildDoctorJson(): Promise<DoctorJson> {
     (p) => checks.find((c) => c.command === p)?.found === true,
   );
   const sdkReady = !anyProviderFound && claudeSdkReady(process.env); // L034: same pass the text path prints for the bundled SDK
-  const aiProvider: AiProviderCheck = {
+  const inImage = imageAgentCheck();
+  const aiProvider: AiProviderCheck = inImage ? { found: inImage.ok, status: inImage.ok ? "pass" : "fail", required: "required", detail: inImage.detail } : {
     found: anyProviderFound,
     status: anyProviderFound || sdkReady ? "pass" : "fail",
     required: "required",
@@ -1275,8 +1309,12 @@ export function opencodeProviderSource(env: Record<string, string | undefined>, 
 export type ProviderAuthRow = { provider: string; auth_path: string };
 export const AUTH_PROVIDERS = PROVIDERS;
 export function providerAuthPath(provider: string, env: Record<string, string | undefined>): string {
+  if (provider === LOOP_PROVIDER) { // its one key is the one of the server its model is on; another key that happens to be set is never used
+    const to = loopTarget(loopModel(env), env);
+    return "why" in to || !to.keyName ? "none" : `api_key:${to.keyName}`;
+  }
   const home = env.HOME || homedir(); const set = (k: string) => !!env[k]?.trim();
-  const own = provider === "claude" ? ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] : PROVIDER_API_KEY_VARS;
+  const own = provider === "claude" ? ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] : isProtocolProvider(provider) ? PROTOCOL_KEYS[provider] : PROVIDER_API_KEY_VARS;
   const v = own.find(set); if (v) return `${v === "CLAUDE_CODE_OAUTH_TOKEN" ? "oauth_token" : "api_key"}:${v}`;
   if (provider === "opencode" && existsSync(join(env.XDG_DATA_HOME || join(home, ".local", "share"), "opencode", "auth.json"))) return "cli_login:opencode";
   return provider === "claude" ? "cli_login:claude" : "none";
@@ -1373,7 +1411,7 @@ export function claudeLoginProbeDetailed(cli: string, env: NodeJS.ProcessEnv = p
 // resolved gh path; a missing or corrupt file means probe.
 export async function ghAuthProbeCached(env: NodeJS.ProcessEnv, probe: () => Promise<boolean>, now = Date.now()): Promise<boolean> {
   const bin = "gh"; const gh = Bun.which(bin, { PATH: env.PATH ?? process.env.PATH ?? "" }) ?? bin; // lookup only, never a spawn
-  const file = join(env.HOME || homedir(), ".loki", "gh-auth-ok.json");
+  const host = (env.GH_HOST ?? "").trim().toLowerCase().replace(/[^a-z0-9.-]/g, "_"), file = join(env.HOME || homedir(), ".loki", host === "" || host === "github.com" ? "gh-auth-ok.json" : `gh-auth-ok-${host}.json`); // #996: one answer per server
   try {
     const c = JSON.parse(readFileSync(file, "utf8"));
     if (c?.gh === gh && typeof c.at === "number" && now - c.at >= 0 && now - c.at < CLAUDE_LOGIN_TTL_MS) return true;
@@ -1527,11 +1565,13 @@ export function bump(t: Tally, s: Status): void {
 
 function printHelp(): void {
   process.stdout.write(`${BOLD}loki doctor${NC} - Check system prerequisites\n\n`);
-  process.stdout.write(`Usage: loki doctor [--json] [--quiet] [--fix [--yes]] [--requirements] [--airgap] [--repo [--round-trip]]\n\n`);
+  process.stdout.write(`Usage: loki doctor [--json] [--quiet] [--fix [--yes]] [--requirements] [--numbers] [--fetch-agent] [--airgap] [--cluster] [--repo [--round-trip]] [--parts [<id> [--test | --off | --on]]] [--model <name or address>]\n\n`);
   process.stdout.write(`Options:\n`);
   process.stdout.write(`  --json    Output machine-readable JSON (includes requirements grouped by execution path)\n`);
   process.stdout.write(`  --quiet   Text mode: print only FAIL and WARN rows plus the Summary footer (also -q); exit code and --json unchanged\n`);
+  process.stdout.write(`  --numbers Compare this machine's runs with the Hub's and list every difference (both values, both places, how to mend it)\n`);
   process.stdout.write(`  --requirements  Print requirements per execution path (required or optional, present or missing, one-line fix)\n`);
+  process.stdout.write(`  --fetch-agent  Download the Claude Agent SDK and its platform binary now (about 400 MB, once; the API-key path otherwise does it on first use)\n`);
   process.stdout.write(`  --fix     Apply safe fixes (dirs, config defaults); on a TTY offer the claude install and login (y/N); print commands for the rest\n`);
   process.stdout.write(`  --yes     With --fix: run the claude install and login without asking (also -y)\n`);
   // --airgap never reaches this handler: bin/loki routes it to the bash audit.
@@ -1540,6 +1580,9 @@ function printHelp(): void {
   process.stdout.write(`            readiness score. Builds the profile if absent; with --fix, refreshes it\n`);
   process.stdout.write(`  --round-trip  With --repo: make one tiny provider call (opt-in, may cost a few tokens) and\n`);
   process.stdout.write(`            record the result in .loki/state/readiness.jsonl. Off by default\n`);
+  process.stdout.write(`  --parts   List every replaceable part with what it may do, what it cannot, where its key lives and its mark.\n`);
+  process.stdout.write(`            With an id: --test runs its checks, --off removes it, --on puts it back (add --json for JSON)\n`);
+  process.stdout.write(`  --model <name or address>  Say what a model endpoint can do: what it serves, whether it makes a tool call, whether it reports use numbers\n`);
   process.stdout.write(`  --airgap  Audit network egress: model inference, telemetry and the\n`);
   process.stdout.write(`            update check, REQUIRED or optional, and how to disable\n`);
   process.stdout.write(`            each. Exits non-zero while a required egress remains.\n\n`);
@@ -1623,7 +1666,13 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
       }
     }
   }
-  if (!anyProvider) {
+  const inImage = imageAgentCheck();
+  if (inImage) {
+    process.stdout.write(`  ${badge(inImage.ok ? "pass" : "fail")}  ${inImage.detail}\n`);
+    bump(tally, inImage.ok ? "pass" : "fail");
+    if (!inImage.ok) tally.blockers.push(inImage.detail);
+  }
+  if (!anyProvider && !inImage) {
     // The bundled Claude Agent SDK runs the main loop with no separate CLI, but
     // only when genuinely usable (binary extracted + credentials + SDK loop
     // active). Parity by construction: rather than reimplement that predicate in
@@ -1674,6 +1723,7 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   const explicitProvider = process.env["LOKI_PROVIDER"] ?? "";
   if (
     explicitProvider !== "" &&
+    !inImage &&
     tally.fail === 0 &&
     (await commandExists(explicitProvider)) === null &&
     !(explicitProvider === "claude" && sdkOnly)
@@ -1804,14 +1854,13 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   // is rendered below in the original fixed order.
   const mfUrl = process.env["LOKI_MIROFISH_URL"];
   const integ = await probeIntegrations(mfUrl);
-  const { mcpOk, numpyOk, stOk } = integ;
+  const { numpyOk, stOk } = integ;
   // Only what is on is shown: an integration that is absent is not a warning on a setup that never asked for it.
   const on = (ok: boolean, line: string): void => {
     if (!ok) return;
     process.stdout.write(`  ${badge("pass")}  ${line}\n`);
     bump(tally, "pass");
   };
-  on(mcpOk, "MCP SDK (Python)");
   on(numpyOk, "numpy (vector search)");
   on(stOk, "sentence-transformers (embeddings)");
   on(integ.chromaOk, "ChromaDB server (port 8100)");
@@ -1829,7 +1878,8 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
       bump(tally, "warn");
     }
   }
-  on(!!process.env["LOKI_OTEL_ENDPOINT"], `OTEL endpoint: ${process.env["LOKI_OTEL_ENDPOINT"]}`);
+  const traces = await (await import("../trace/send.ts")).doctorTraceLine(join(process.cwd(), ".loki")); // sends what earlier runs kept, then says so
+  on(traces.on, traces.text);
   // Receipt signing: Ed25519, auto-generated on first run. Byte-mirrors the
   // bash-route lines in cmd_doctor. WARN only, and only when something needs
   // the user's attention.
@@ -1889,6 +1939,11 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
       `  ${badge("pass")}  Disk space: ${diskTextGb}GB available\n`,
     );
     bump(tally, "pass");
+  }
+  const numbers = await numbersCheck();
+  if (numbers) {
+    process.stdout.write(`  ${badge(numbers.status)}  Numbers agree: ${numbers.say}${numbers.status === "warn" ? " (loki doctor --numbers lists them)" : ""}\n`);
+    bump(tally, numbers.status);
   }
   for (const id of findOrphanRuns(process.cwd()).slice(0, 5)) {
     process.stdout.write(`  ${badge("warn")}  Orphan run ${id}: owner process died before run.completed (resume: loki start --resume ${id}, or undo: loki undo ${id})\n`);
@@ -2166,9 +2221,9 @@ export interface DoctorDeps { roundTrip?: RoundTripRunner; diskVolumes?: DiskVol
 const defaultRoundTrip: RoundTripRunner = async () => {
   const provider = process.env["LOKI_PROVIDER"] || "claude";
   const prompt = "Reply with the single word OK";
-  const args = provider === "claude" ? ["-p", prompt] : provider === "opencode" ? ["run", prompt] : null;
-  if (!args) return { ok: false, detail: `round-trip unsupported for provider ${provider}` };
-  const r = spawnSync(provider, args, { encoding: "utf8", timeout: 60000, env: providerProbeEnv(), cwd: homedir() }); // #665: the probe checks the user's own sign-in, so it never runs inside a repository whose Claude Code settings would load
+  const argv = (await import("../runner/providers.ts")).roundTripArgv(provider, prompt);
+  if (!argv) return { ok: false, detail: `round-trip unsupported for provider ${provider}` };
+  const r = spawnSync(argv[0]!, argv.slice(1), { encoding: "utf8", timeout: 60000, env: providerProbeEnv(), cwd: homedir() }); // #665: the probe checks the user's own sign-in, so it never runs inside a repository whose Claude Code settings would load
   if (r.error) return { ok: false, detail: String(r.error.message).slice(0, 200) };
   return { ok: r.status === 0, detail: (r.status === 0 ? r.stdout : r.stderr || `exit ${r.status}`).trim().slice(0, 200) };
 };
@@ -2216,7 +2271,55 @@ async function runTextQuiet(deps: DoctorDeps = {}): Promise<number> {
   return code;
 }
 
+async function runPartsOrModel(argv: readonly string[]): Promise<number | null> {
+  const json = argv.includes("--json");
+  const odd = argv.find((a) => a.startsWith("-") && !["--json", "--model", "--parts", "--test", "--off", "--on"].includes(a));
+  if (odd) { process.stderr.write(`loki doctor --parts and --model do not know the option ${odd}. Use: loki doctor --parts [<id> --test | --off | --on] [--json], or loki doctor --model <name or address> [--json]\n`); return 1; }
+  const out = (v: unknown, text: string): void => { process.stdout.write(json ? JSON.stringify(v, null, 2) + "\n" : text.endsWith("\n") ? text : text + "\n"); };
+  const mi = argv.indexOf("--model");
+  if (mi >= 0) {
+    const spec = argv[mi + 1];
+    if (!spec || spec.startsWith("--")) { process.stderr.write("Usage: loki doctor --model <name or address> [--json]\n"); return 1; }
+    const { modelTarget, probeModel } = await import("../providers/model_probe.ts");
+    const to = modelTarget(spec);
+    if (!json && to.base) process.stderr.write(`Asking ${to.host} what it serves, then for one tool call${to.key ? `, with the key in ${to.keyFrom}` : ""}. A model that is not loaded yet can take a minute.\n`);
+    const p = await probeModel(spec);
+    out(p, `${p.endpoint}: ${p.verdict}\n  ${p.note}\n  Tool call: ${p.tool_call}. Use numbers: ${p.usage}.${p.model ? ` Model: ${p.model}.` : ""}`);
+    return p.verdict === "can build" || p.verdict === "tests and small edits only" ? 0 : 1;
+  }
+  const pi = argv.indexOf("--parts");
+  if (pi < 0) return null;
+  const parts = await import("../util/parts.ts");
+  const next = argv[pi + 1];
+  const id = next && !next.startsWith("--") ? next : null;
+  const wantTest = argv.includes("--test");
+  const wantOff = argv.includes("--off");
+  const wantOn = argv.includes("--on");
+  if (wantOn && wantOff) { process.stderr.write("Say one of --off and --on\n"); return 1; }
+  if (!id) {
+    if (wantTest || wantOff || wantOn) { process.stderr.write("Say which part: loki doctor --parts <id> --test | --off | --on. The ids are listed by loki doctor --parts\n"); return 1; }
+    const list = parts.listParts();
+    out({ version: getVersion(), parts: list }, `${parts.renderParts(list)}Test one: loki doctor --parts <id> --test. Remove it or put it back: --off, --on.\n`);
+    return 0;
+  }
+  if (wantOff || wantOn) {
+    const r = parts.setPartOff(id, wantOff);
+    out({ id, off: r.ok ? wantOff : parts.listParts().find((x) => x.id === id)?.off ?? false, ok: r.ok, note: r.note }, r.note);
+    return r.ok ? 0 : 1;
+  }
+  if (wantTest) {
+    const r = await parts.testPart(id, process.cwd());
+    out(r, `${r.id}: ${r.ok ? "passed" : "did not pass"}. ${r.note}`);
+    return r.ok ? 0 : 1;
+  }
+  const one = parts.listParts().find((x) => x.id === id);
+  if (!one) { process.stderr.write(`No part is called ${id}; run: loki doctor --parts\n`); return 1; }
+  out(one, parts.renderParts([one]));
+  return 0;
+}
+
 export async function runDoctor(argv: readonly string[], deps: DoctorDeps = {}): Promise<number> {
+  if (argv.includes("--parts") || argv.includes("--model")) { const c = await runPartsOrModel(argv); if (c !== null) return c; }
   let roundTrip = false;
   let json = false;
   let fix = false;
@@ -2224,8 +2327,11 @@ export async function runDoctor(argv: readonly string[], deps: DoctorDeps = {}):
   let repo = false;
   let reqs = false;
   let quiet = false;
+  let numbersFlag = false;
   for (const arg of argv) {
-    if (arg === "--repo") {
+    if (arg === "--numbers") {
+      numbersFlag = true;
+    } else if (arg === "--repo") {
       repo = true;
     } else if (arg === "--round-trip") {
       roundTrip = true;
@@ -2239,16 +2345,29 @@ export async function runDoctor(argv: readonly string[], deps: DoctorDeps = {}):
       quiet = true;
     } else if (arg === "--requirements") {
       reqs = true;
+    } else if (arg === "--cluster") {
+      const { clusterView, renderClusterView } = await import("../runner/box/cluster_view.ts");
+      const v = await clusterView();
+      process.stdout.write(argv.includes("--json") ? JSON.stringify(v, null, 2) + "\n" : renderClusterView(v));
+      return 0;
+    } else if (arg === "--fetch-agent") {
+      try { await fetchAgentSdk(process.env); return 0; } catch (e) { process.stderr.write(`${(e as Error).message}\n`); return 1; }
     } else if (arg === "--help" || arg === "-h") {
       printHelp();
       return 0;
     } else {
       process.stderr.write(`${RED}Unknown option: ${arg}${NC}\n`);
-      process.stderr.write(`Usage: loki doctor [--json] [--quiet] [--fix [--yes]] [--requirements] [--airgap] [--repo [--round-trip]]\n`);
+      process.stderr.write(`Usage: loki doctor [--json] [--quiet] [--fix [--yes]] [--requirements] [--numbers] [--fetch-agent] [--airgap] [--cluster] [--repo [--round-trip]] [--parts [<id> [--test | --off | --on]]] [--model <name or address>]\n`);
       return 1;
     }
   }
 
+  if (numbersFlag) {
+    const n = await numbersCheck();
+    if (!n) { process.stdout.write("No Hub is set or reachable, so there is nothing to compare this machine's runs with.\n"); return 0; }
+    process.stdout.write(json ? JSON.stringify(n.report, null, 2) + "\n" : (await import("../drift/check.ts")).renderReport(n.report) + "\n");
+    return 0;
+  }
   if (repo) { // REPOMEM: print .loki/state/repo-profile.json; an absent profile (or --fix) builds/refreshes it via ensureProfile, which reuses a fresh one and never throws
     const { loadProfile, ensureProfile, renderProfile, repoReadiness } = await import("../runner/repo_profile.ts");
     let p = loadProfile(process.cwd());

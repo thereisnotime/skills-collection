@@ -39,8 +39,8 @@
 #   E7. registry.ts renderHelp: add "Not yet proven" text to the front page: the no-maturity-commentary check fails.
 #   E8. registry.ts: drop the evidence from `verify-pr`: the front-page rows, the evidence line and help-all real-run checks fail (written, not yet run).
 #   E6. autonomy/loki start help: list --fresh (real run) under Experimental: the Experimental-is-code-only check fails (written, not yet run).
-#   17. #747: autonomy/loki and mcp/magic_tools.py from ae83a6dfb (placement='${placement}' in the python -c source, no
-#       placement check in the MCP tool): the three magic generate legs fail (marker files written, placement "x3").
+#   17. #747: autonomy/loki from ae83a6dfb (placement='${placement}' in the python -c source): the two magic generate legs fail (marker files written, placement "x3").
+#       The MCP tool's placement check is planted in tests/min/mcp-server.sh (plant 9).
 #   #743 (loki-ts/src/commands/control.ts unless named; legs in fixtures/control-open.js unless named; dist rebuilt where the leg runs bin/loki):
 #   P1. superviseChild: never give up (`if (false)` for the cap): backoff-doubles-and-the-6th-crash-gives-up fails.
 #   P2. superviseChild: drop the halted() check after the backoff sleep: a-stop-during-the-backoff-prevents-the-respawn fails.
@@ -132,16 +132,7 @@ p, s = os.environ["MG_PLACE"], os.environ["MG_SHOT"]
 g, r, k = (json.load(open(f + "-kwargs.json")) for f in ("gen", "reg", "spec"))
 print(g["placement"] == p and r["placement"] == p and k["from_screenshot"] == s)' 2>&1)"
 [ "$mg_seen" = "True" ] && ok "magic generate passes placement and the screenshot path byte-identical to the generator, registry and spec steps" || bad "magic generate kwargs differ: $mg_seen"
-# MCP boundary: loki_magic_generate refuses a placement outside the allowed path shape before any loki call.
-mkdir -p "$T/magic-bin"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/magic-bin/called"\necho "{}"\n' "$T" > "$T/magic-bin/loki"; chmod +x "$T/magic-bin/loki"
-mg_mcp="$(PATH="$T/magic-bin:$PATH" MG_PLACE="$mg_place" python3 -I -c 'import importlib.util,os,sys
-spec = importlib.util.spec_from_file_location("magic_tools_747", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-bad = [os.environ["MG_PLACE"], "/etc/x", "-x", "a/../b", "..", "ok\n", "a b", 7]
-refused = all(m.loki_magic_generate("Foo", placement=v).get("ok") is False for v in bad)
-good = m.loki_magic_generate("Foo", placement="src/components/Foo.tsx").get("ok")
-print(refused, good)' "$ROOT/mcp/magic_tools.py" 2>&1)"
-mg_called="$(cat "$T/magic-bin/called" 2>/dev/null)"
-[ "$mg_mcp" = "True True" ] && [ "$mg_called" = "magic generate Foo --target react --placement src/components/Foo.tsx" ] && ok "MCP loki_magic_generate refuses 8 bad placements without calling loki and passes a good one through" || bad "MCP placement check: '$mg_mcp', loki called with: '$mg_called'"
+# MCP boundary: loki_magic_generate refuses a bad placement before any loki call: tests/min/mcp-server.sh (the magic leg), on the TypeScript tool.
 
 # ---- CLI surface: registry is the source ----
 CORE="start chat status verify receipt stop undo deploy doctor config control"
@@ -202,11 +193,11 @@ for n in $(rb 'import { SETTINGS } from "./src/cli/registry.ts"; console.log(SET
 done
 [ -z "$set_unread" ] && ok "every supported setting is read by code" || bad "settings listed but read by no code:$set_unread"
 set_count="$(cd "$ROOT/loki-ts" && bun scripts/gen-command-lists.ts settings-count 2>&1 | sed -n 's/^LOKI_ names read by the code: \([0-9]*\);.*/\1/p')"
-SET_CEILING=1241 # scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
+SET_CEILING=1248 # 1241, the name of a followed run (LOKI_FOLLOWED_FROM) and the names of the plan wait (LOKI_PLAN_WAIT) and of the secret stores (LOKI_SECRET_ and its five endings); scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
 [ -n "$set_count" ] && [ "$set_count" -le "$SET_CEILING" ] && ok "the code reads $set_count LOKI_ names (ceiling $SET_CEILING)" || bad "the code reads ${set_count:-?} LOKI_ names, above the ceiling $SET_CEILING: register the new one in SETTINGS or lower the others"
 # The first-hour pages name no renamed or removed command, say Bun is required, and show the result block the terminal prints (endOfRun).
 gone_names="$(rb 'import { REGISTRY } from "./src/cli/registry.ts"; console.log(REGISTRY.filter((c) => (c.cls === "FOLD" || c.cls === "REMOVED") && c.name !== "verify-pr").flatMap((c) => [c.name, ...(c.aliases ?? []).filter((a) => !a.startsWith("-"))]).join("|"))')"
-doc_gone="$(cd "$ROOT" && grep -noE "loki ($gone_names)([ \`.,)]|$)" README.md docs/QUICKSTART.md docs/INSTALLATION.md | head -5 | tr '\n' ' ')"
+doc_gone="$(cd "$ROOT" && for f in README.md docs/QUICKSTART.md docs/INSTALLATION.md; do grep -noE "loki ($gone_names)([ \`.,)]|$)" "$f" | sed "s|^|$f:|"; done | head -5 | tr '\n' ' ')"
 [ -z "$doc_gone" ] && ok "README, QUICKSTART and INSTALLATION name no renamed or removed command" || bad "docs name a command that is renamed or removed: $doc_gone"
 sed -n '/^Required:/,/^Needed for/p' "$ROOT/README.md" | grep -q 'Bun 1.3+' && ! sed -n '/^Optional:/,/^macOS/p' "$ROOT/README.md" | grep -q 'Bun' && ok "README lists Bun under Required, not Optional" || bad "README does not list Bun as required"
 qs_want="$(rb 'import { endOfRun } from "./src/engine10/output.ts"; import { runResultOf } from "./src/engine10/hold_labels.ts"; const ev = (type: string, data: object) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "r", type, stage: null, data }), url = "https://github.com/you/repo/pull/12"; process.stdout.write(endOfRun(runResultOf({ runId: "<run-id>", events: [ev("run.started", {}), ev("pr.opened", { url, draft: false }), ev("run.completed", { verdict: "VERIFIED", pr_url: url })], receipt: { verdict: "VERIFIED", run_id: "<run-id>", issue_acceptance: [1, 2, 3].map((n) => ({ line: "line " + n, status: "met", evidence: "ran" })) } }), { cost: "$0.42", more: ".loki/review/HANDOFF.md" }).join("\n"))')"
@@ -241,7 +232,7 @@ for c in $CORE; do
     run bin/loki "$c" --help >/dev/null; rc=$?
     [ "$rc" -eq 0 ] && ok "loki $c --help exits 0" || bad "loki $c --help exited $rc"
 done
-for c in quick plan proof resume steer review trigger merge workspace magic test cost provider backlog; do
+for c in quick plan proof resume steer review trigger merge workspace magic cost provider backlog; do
     run bin/loki "$c" --help >/dev/null; rc=$?
     [ "$rc" -eq 0 ] && ok "hidden loki $c --help still runs" || bad "hidden loki $c --help exited $rc"
 done
@@ -272,7 +263,7 @@ for args in "--ultra" "--ultra --yes 42" "--staged --ultra"; do
 done
 run bin/loki review --help | grep -q -- '--ultra' && ultra_bad="$ultra_bad [help names --ultra]"
 [ -z "$ultra_bad" ] && [ ! -e "$T/ultra-called" ] && ok "loki review --ultra is gone: exit 2, one line pointing to claude ultrareview, no claude call, and the help no longer names it" || bad "loki review --ultra:$ultra_bad"
-# Every on/off flag the registry lists for loki verify is one the verifier accepts (the registry once listed --pr, which verify.sh refuses as unknown)
+# Every on/off flag the registry lists for loki verify is one the verifier accepts (the registry once listed --pr, which the verifier refuses as unknown)
 mkdir -p "$T/vfy" && git -C "$T/vfy" init -q -b main && printf 'a\n' > "$T/vfy/a.txt" && git -C "$T/vfy" add a.txt && git -C "$T/vfy" -c user.name=t -c user.email=t@example.invalid commit -qm base
 vf_bad=""
 for f in $(rb 'import { findCommand } from "./src/cli/registry.ts"; console.log(findCommand("verify").flags.filter((f) => f.type === "bool").map((f) => f.name).join(" "))'); do
@@ -280,6 +271,81 @@ for f in $(rb 'import { findCommand } from "./src/cli/registry.ts"; console.log(
     grep -qi 'unknown option' "$T/vfy.err" && vf_bad="$vf_bad $f"
 done
 [ -z "$vf_bad" ] && ok "every on/off flag the registry lists for loki verify is accepted by the verifier" || bad "registered loki verify flags the verifier refuses:$vf_bad"
+# #946: loki verify on a change runs in TypeScript (loki-ts/src/verify) with the exit codes, files and fields the shell verifier had. Planted defects (not yet
+# seen red; the suite has not been run since they were written): verdictOf returning VERIFIED for an inconclusive gate (VC5); stopApp without the
+# environment mark (VC7); secretGate reading null as "none found" (VC3); change.ts passing top "." (VC9); gates.ts at() without the folder in front (VC10); npmCounts
+# reading a missing count as 0 (VC11); bootGate asking a port that was already in use (VC12).
+VC="$T/vchange"; mkdir -p "$VC/src" "$VC/test" "$T/vc-bin"
+vcv() { (cd "$VC" && LOKI_RUNTIME_GATE="${VC_BOOT:-0}" bash "$ROOT/bin/loki" verify "$@" </dev/null 2>"$T/vc.err"); }
+vcf() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d, "g": {r["gate"]: r for r in d["deterministic_gates"]}}))' "$VC/.loki/verify/evidence.json" "$1" 2>&1; }
+vcc() { git -C "$VC" add -- . && git -C "$VC" -c user.name=t -c user.email=t@example.invalid commit -qm "$1"; }
+git -C "$VC" init -q -b main && printf '.loki/\n' > "$VC/.gitignore"
+printf '{"scripts":{"test":"node --test"}}\n' > "$VC/package.json"
+printf 'const { test } = require("node:test");\nconst assert = require("node:assert");\ntest("adds", () => { assert.equal(1 + 1, 2); });\n' > "$VC/test/a.test.js"
+vcc base; git -C "$VC" checkout -qb feat
+vcv main >/dev/null; [ $? = 3 ] && ok "VC1 an empty change exits 3, never VERIFIED" || bad "VC1 an empty change: $(tail -2 "$T/vc.err")"
+printf 'module.exports = 1;\n' > "$VC/src/one.js"; vcc one
+vc_out="$(vcv main --no-llm)"; vc_rc=$?
+[ "$vc_rc" = 0 ] && grep -q '^VERDICT: VERIFIED (scoped: ' <<< "$vc_out" && [ "$(vcf 'd["verdict"], d["exit_code"], g["tests"]["status"], g["tests"]["runner"], d["llm_review"]["status"], d["verification"]["execution"]["status"]')" = "('VERIFIED', 0, 'pass', 'node-test', 'skipped', 'fresh')" ] && [ -f "$VC/.loki/verify/report.md" ] \
+    && ok "VC2 a sound change is VERIFIED (0), its label names what did not run, and both documents are written" || bad "VC2 rc $vc_rc: $(tail -4 <<< "$vc_out")"
+vc_json="$(vcv main --no-llm --json --explain | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' 2>&1)"
+[ "$vc_json" = VERIFIED ] && grep -q '^VERDICT: ' "$T/vc.err" && ok "VC2b --json prints the document alone on stdout, --explain and the verdict line on stderr" || bad "VC2b --json gave: $vc_json"
+vcv --check-fresh > "$T/vc.fresh"; vc_a=$?; printf 'x\n' > "$VC/src/new.txt"; vcv --check-fresh >> "$T/vc.fresh"; vc_b=$?; rm "$VC/src/new.txt"; vcv --check-fresh --out "$T/none" >> "$T/vc.fresh"; vc_c=$?
+[ "$vc_a $vc_b $vc_c" = "0 2 3" ] && ok "VC4 --check-fresh: 0 while HEAD and the tree are the graded ones, 2 after an edit, 3 with no evidence" || bad "VC4 --check-fresh gave $vc_a $vc_b $vc_c: $(tr '\n' '|' < "$T/vc.fresh")"
+vc_key="sk-$(printf 'A1b2C3d4')E5f6G7h8I9j0K1l2"
+printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/src/key.js"; printf 'def f(:\n' > "$VC/src/bad.py"
+printf 'const orders = [{ id: 1, total: 5, customer: "a" }];\nexport const P = () => <ul>{orders.map((o) => <li key={o.id}>{o.total}</li>)}</ul>;\n' > "$VC/src/p.tsx"; vcc bad
+vcv main --no-llm >/dev/null; vc_rc=$?
+[ "$vc_rc" = 2 ] && [ "$(vcf 'sorted((f["severity"], f["file"], f["blocking"]) for f in d["findings"])')" = "[('Critical', 'src/key.js', True), ('High', 'src/p.tsx', True), ('Medium', 'src/bad.py', False)]" ] && ! grep -rq "$vc_key" "$VC/.loki/verify" \
+    && ok "VC3 a key, a made-up order list and a syntax error are found with their severity, BLOCKED (2), and the key is not in the evidence" || bad "VC3 rc $vc_rc: $(vcf 'd["findings"]')"
+vcv main --no-llm --block-on none >/dev/null; [ $? = 1 ] && ok "VC3b the same findings under --block-on none are CONCERNS (1)" || bad "VC3b --block-on none"
+git -C "$VC" checkout -q -B feat main; printf 'const { test } = require("node:test");\n' > "$VC/test/a.test.js"; vcc notests
+vcv main --no-llm >/dev/null; vc_rc=$?
+[ "$vc_rc" = 1 ] && [ "$(vcf 'g["tests"]["status"], d["verification"]["modified_tests"]["files"]')" = "('inconclusive', [{'path': 'test/a.test.js', 'change': 'modified'}])" ] \
+    && ok "VC5 a suite that ran no test is inconclusive: CONCERNS (1), and the record names the test the change took apart" || bad "VC5 rc $vc_rc: $(vcf 'g["tests"]')"
+vcv main other >/dev/null; vc_a=$?; vcv --no-such >/dev/null; vc_b=$?; vcv --base >/dev/null; vc_c=$?; mkdir -p "$T/vc-plain"; (cd "$T/vc-plain" && bash "$ROOT/bin/loki" verify --no-llm >/dev/null 2>&1 </dev/null); vc_d=$?
+[ "$vc_a $vc_b $vc_c $vc_d" = "64 64 64 2" ] && ok "VC6 usage errors exit 64 (an option with no value too), a folder that is no repository exits 2" || bad "VC6 gave $vc_a $vc_b $vc_c $vc_d"
+if command -v lsof >/dev/null 2>&1; then
+    vc_port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    git -C "$VC" checkout -q -B feat main; printf '{"scripts":{"start":"node d.js","test":"node --test"}}\n' > "$VC/package.json"; printf 'S_KEY=abc\n' > "$VC/.env.example"
+    printf 'const http = require("http");\nhttp.createServer((q, r) => r.end("ok")).listen(process.env.PORT);\n' > "$VC/s.js"
+    printf 'require("child_process").spawn("node", ["s.js"], { detached: true, stdio: "ignore" }).unref();\n' > "$VC/d.js"; vcc app
+    LOKI_APP_PORT="$vc_port" VC_BOOT=1 vcv main --no-llm >/dev/null
+    [ "$(vcf 'g["runtime"]["status"]')" = pass ] && [ -z "$(lsof -ti "tcp:$vc_port" -sTCP:LISTEN)" ] && grep -q '"S_KEY"' "$VC/.loki/setup-recipe.json" && ! grep -q abc "$VC/.loki/setup-recipe.json" \
+        && ok "VC7 an app that hides behind a daemon is booted, answered and stopped; the recipe holds the names of its settings and no value" || bad "VC7 runtime: $(vcf 'g.get("runtime")') port holder: $(lsof -ti "tcp:$vc_port" -sTCP:LISTEN)"
+fi
+# Ways a check could pass without having looked.
+vc_find() { vcf 'sorted((f["severity"], f["file"]) for f in d["findings"])'; }
+git -C "$VC" checkout -q -B feat main; mkdir -p "$VC/sub"; printf 'x\n' > "$VC/sub/note.txt"; printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/src/key.js"; vcc sub
+(cd "$VC/sub" && LOKI_RUNTIME_GATE=0 bash "$ROOT/bin/loki" verify main --no-llm --out "$VC/.loki/verify" </dev/null >/dev/null 2>&1); vc_rc=$?
+[ "$vc_rc" = 2 ] && [ "$(vc_find)" = "[('Critical', 'src/key.js')]" ] && ok "VC9 typed in a folder further down, the key elsewhere in the change is still found" || bad "VC9 rc $vc_rc: $(vc_find)"
+printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/-x.js"
+vc_dash="$(cd "$VC" && bun -e 'process.env.PATH = "/usr/bin:/bin"; const { Findings, secretGate } = await import(process.argv[1] + "/loki-ts/src/verify/gates.ts"); const f = new Findings(); secretGate({ tree: ".", top: ".", mergeBase: "", names: ["-x.js"] }, f); console.log(f.rows[0].scanner, f.rows[0].status, f.found[0]?.file)' "$ROOT" 2>&1)"; rm -f -- "$VC/-x.js"
+[ "$vc_dash" = "regex-fallback fail -x.js" ] && ok "VC10 a key in a file whose name starts with a dash is found by the built-in patterns" || bad "VC10 gave: $vc_dash"
+git -C "$VC" checkout -q -B feat main; printf '{"name":"a","lockfileVersion":3,"packages":{}}\n' > "$VC/package-lock.json"; vcc lock
+printf '#!/bin/sh\n[ "$1" = audit ] && { echo "{\\"message\\":\\"request failed\\",\\"error\\":{}}"; exit 1; }\nexit 0\n' > "$T/vc-bin/npm"; chmod +x "$T/vc-bin/npm"
+PATH="$T/vc-bin:$PATH" vcv main --no-llm >/dev/null; vc_rc=$?
+[ "$vc_rc" = 1 ] && [ "$(vcf 'g["dependency_audit"]["status"]')" = inconclusive ] && ok "VC11 an audit that could not reach the registry is inconclusive: CONCERNS (1), never a pass" || bad "VC11 rc $vc_rc: $(vcf 'g["dependency_audit"]')"
+git -C "$VC" checkout -q -B feat main; printf '{"scripts":{"start":"node s.js","test":"node --test"}}\n' > "$VC/package.json"
+printf 'const http = require("http");\nhttp.createServer((q, r) => r.end("ok")).listen(process.env.PORT);\n' > "$VC/s.js"; vcc held
+python3 -I -c 'import http.server, sys; s = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler); open(sys.argv[1], "w").write(str(s.server_port)); s.serve_forever()' "$T/vc-held" >/dev/null 2>&1 & vc_pid=$!
+for _ in $(seq 50); do [ -s "$T/vc-held" ] && break; sleep 0.1; done
+LOKI_APP_PORT="$(cat "$T/vc-held")" VC_BOOT=1 vcv main --no-llm >/dev/null; vc_rc=$?; kill "$vc_pid" 2>/dev/null; wait "$vc_pid" 2>/dev/null
+[ "$vc_rc" = 1 ] && [ "$(vcf 'g["runtime"]["status"]')" = inconclusive ] && ok "VC12 another program on the app's port does not answer for it: inconclusive, CONCERNS (1)" || bad "VC12 rc $vc_rc: $(vcf 'g.get("runtime")')"
+# --fast: the same command, no model and no network. An entry of its cache that was not written with this user's secret hides nothing.
+printf 'test("nothing", () => { run(); });\n' > "$VC/test/b.test.js"; git -C "$VC" add test/b.test.js
+export LOKI_FAST_VERIFY_CACHE_DIR="$T/vc-cache"
+vcv --fast --json > "$T/vf1"; vc_a=$?; vcv --fast --json > "$T/vf2"; python3 -I - "$T/vc-cache" <<'PY'
+import glob, json, sys
+for p in glob.glob(sys.argv[1] + "/*.json"):
+    d = json.load(open(p))
+    for e in d["entries"].values():
+        e["findings"] = []
+    json.dump(d, open(p, "w"))
+PY
+vcv --fast --json > "$T/vf3"; vc_c=$?; vcv --fast --bogus >/dev/null; vc_d=$?; vcv --fast --path "$T/none" >/dev/null; vc_e=$?; unset LOKI_FAST_VERIFY_CACHE_DIR
+[ "$vc_a $vc_c $vc_d $vc_e" = "1 1 64 2" ] && [ "$(python3 -I -c 'import json,sys; a,b,c=[json.load(open(p)) for p in sys.argv[1:]]; print(a["findings"] == b["findings"] == c["findings"], a["findings"][0]["rule"], b["files_from_cache"] == b["files_scanned"] > 0, c["files_from_cache"])' "$T/vf1" "$T/vf2" "$T/vf3")" = "True assertionless_test True 0" ] \
+    && ok "VC8 --fast finds a test that cannot fail (1), reads nothing twice, and an altered cache entry is read again; unknown option 64, no such folder 2" || bad "VC8 --fast gave $vc_a $vc_c $vc_d $vc_e: $(cat "$T/vf3")"
 [ ! -e "$T/rm-empty/.loki" ] && ok "removed commands create no .loki state" || bad "a removed command created .loki"
 
 # outcomes is a live HIDE command (lib/outcome_ledger.py, canary workflow), not a removed one.
@@ -308,7 +374,7 @@ db_hint="$(grep -cE 'Start it with: loki dashboard|Unset it and run: loki dashbo
 py_launch="$(grep -nF -e '-m dashboard.server' -e 'dashboard.server:app' -e 'ensure_dashboard_venv' "$ROOT/autonomy/loki" "$ROOT/bin/loki" 2>/dev/null | head -3)"
 py_left="$(cd "$ROOT" && ls dashboard/server.py dashboard/requirements.txt dashboard/Dockerfile collab 2>/dev/null | head -3)"
 [ -z "$py_launch" ] && [ -z "$py_left" ] && ok "no CLI path launches dashboard.server, and server.py, requirements.txt, the dashboard Dockerfile and collab/ are deleted" || bad "classic server still launched or shipped: $py_launch $py_left"
-(cd "$ROOT" && python3 -I -c 'import sys; sys.path.insert(0, "."); [sys.modules.__setitem__(m, None) for m in ("fastapi", "uvicorn", "sqlalchemy", "pydantic")]; import dashboard.registry, dashboard.api_releases, dashboard.migration_engine, dashboard.prompt_optimizer, dashboard.rigour_integration, dashboard.audit' 2>"$T/pylib.err") && ok "the dashboard/ library modules the CLI imports load with no web framework installed" || bad "dashboard library import: $(head -c 300 "$T/pylib.err")"
+(cd "$ROOT" && python3 -I -c 'import sys; sys.path.insert(0, "."); [sys.modules.__setitem__(m, None) for m in ("fastapi", "uvicorn", "sqlalchemy", "pydantic")]; import dashboard.registry, dashboard.api_releases, dashboard.migration_engine, dashboard.rigour_integration, dashboard.audit' 2>"$T/pylib.err") && ok "the dashboard/ library modules the CLI imports load with no web framework installed" || bad "dashboard library import: $(head -c 300 "$T/pylib.err")"
 for refusal in "dashboard start --tls-cert c.pem" "dashboard start --host 0.0.0.0" "api start --tls-key k.pem" "serve --host 10.0.0.1"; do
     # shellcheck disable=SC2086
     r_out="$(cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" $refusal </dev/null)"; r_rc=$?
@@ -368,15 +434,17 @@ du_out="$(dash dashboard url)"; dj_out="$(dash dashboard url --format json)"
 # The server's cwd has no .loki/, so /v1/metrics answers its fixed "# loki_up 0" line (routes/metrics.ts:14).
 mp_out="$(dash metrics prometheus)"; mp_rc=$?
 [ "$mp_rc" = 0 ] && grep -qxF '# loki_up 0' <<< "$mp_out" && ok "loki metrics prometheus reads the Control Plane's /v1/metrics" || bad "metrics prometheus: rc $mp_rc: $(head -c 300 <<< "$mp_out")"
-# #835: a server database URL in LOKI_CONTROL_DB (or --db) is refused by every opener, exit 2, with one line that never echoes the
-# value (it can hold a password); no file named after the URL is created.
+# #835: a database URL in LOKI_CONTROL_DB (or --db) that does not answer is refused by every opener, exit 2, with one line that never echoes the
+# value (it can hold a password); no file named after the URL is created. The store on a real Postgres is control-ui.sh's.
 for c in "control serve" "control prune --repo a/b" "control tenancy org list"; do
     # shellcheck disable=SC2086
-    pg_out="$(cd "$T/dash-cwd" && LOKI_CONTROL=1 LOKI_TENANCY=1 LOKI_CONTROL_DB='postgres://u:pgsecret@db.invalid/loki' run bash "$ROOT/bin/loki" $c </dev/null)"; pg_rc=$?
-    [ "$pg_rc" = 2 ] && grep -qF "a server database is not supported yet" <<< "$pg_out" && ! grep -qF pgsecret <<< "$pg_out" \
+    pg_out="$(cd "$T/dash-cwd" && LOKI_CONTROL=1 LOKI_CONTROL_DB='postgres://u:pgsecret@db.invalid/loki' run bash "$ROOT/bin/loki" $c </dev/null)"; pg_rc=$?
+    [ "$pg_rc" = 2 ] && grep -qF "the database at postgres://db.invalid/loki did not open" <<< "$pg_out" && ! grep -qF pgsecret <<< "$pg_out" \
         && [ -z "$(find "$T/dash-cwd" "$HOME/.loki" -name 'postgres*' 2>/dev/null)" ] \
-        && ok "loki $c refuses a server database URL in LOKI_CONTROL_DB (exit 2, no password echoed, no file)" || bad "loki $c with a postgres URL: rc $pg_rc: $(head -c 300 <<< "$pg_out")"
+        && ok "loki $c refuses a database URL that does not answer (exit 2, no password echoed, no file)" || bad "loki $c with a postgres URL: rc $pg_rc: $(head -c 300 <<< "$pg_out")"
 done
+cu_out="$(dash control stop --nope 2>&1)"; cu_rc=$?
+[ "$cu_rc" = 2 ] && grep -qF -- 'Usage: loki control stop [--all | --goal ID [--reason TEXT]]' <<< "$cu_out" && ok "loki control stop names --goal ID in its usage" || bad "loki control stop --nope: rc $cu_rc: $(head -c 300 <<< "$cu_out")"
 dash control stop >/dev/null; cs_rc=$?
 for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$co_pid" 2>/dev/null || break; sleep 0.3; done
 [ "$cs_rc" = 0 ] && [ -n "$co_pid" ] && ! kill -0 "$co_pid" 2>/dev/null && ok "loki control stop stops it" || { bad "loki control stop: rc $cs_rc, pid $co_pid still running"; [ -n "$co_pid" ] && kill "$co_pid" 2>/dev/null; }
@@ -584,6 +652,7 @@ while IFS= read -r t; do
         "loki control open") ht_probe "$t" '"$L" control open --help' ;;
         "loki deploy") ht_probe "$t" '"$L" deploy --help' ;;
         "loki help") ht_probe "$t" '"$L" help' ;;
+        "loki report scorecard") ht_probe "$t" '"$L" report scorecard --help' "report scorecard" ;;
         "loki receipt key") ht_probe "$t" '"$L" receipt key --help' "loki receipt key" ;;
         "loki receipt share") ht_probe "$t" '"$L" receipt share --help' "receipt share" ;;
         "loki stop --graceful") ht_probe "$t" '"$L" stop --graceful --help' "--graceful" ;;
@@ -622,6 +691,8 @@ ht_flag() { # FLAG PLACEHOLDER
         --deploy) ht_probe "$1" "\"\$L\" start --deploy $G --explain-route" "engine10" ;;
         --provider|--model|--no-pr|--budget|--cost|--haiku|--max-duration|--max-time|--detach|--fresh|--explain-route|--yes|--quiet|--no-dashboard)
             ht_probe "$1" "\"\$L\" start $1 $(ht_val "$2") $G --explain-route" "engine10" ;;
+        --allow-unpinned-agent) ht_probe "$1" "\"\$L\" start --allow-unpinned-agent $G --explain-route" "engine10" ;; # #945
+        --host) ht_probe "$1" "\"\$L\" start --host ghe.example.com $G --explain-route" "engine10" ;; # #996
         --split|--program) ht_probe "$1" "\"\$L\" start $1 $G --explain-route" "engine10" ;;
         --workspace) ht_probe "$1" "\"\$L\" start --workspace ws $G --explain-route" "engine10" ;;
         --repo) ht_probe "$1" "\"\$L\" start --program --repo . $G --explain-route" "engine10" ;;
@@ -653,11 +724,11 @@ done < <(printf '%s\n' "$ht_start" | sed -n '/^Examples:/,/^$/p' | grep 'loki st
 ht_o="$(ht "$HT/repo" '"$L" start --answer "use Postgres"')"
 [[ "$ht_o" == *"nothing is BLOCKED"* ]] && ok "start --answer runs loki answer (no runs: nothing is BLOCKED)" || bad "start --answer did not reach loki answer: $ht_o"
 ht_o="$(ht "$HT/repo" '"$L" start 5 --no-pr')"
-[[ "$ht_o" == *"no github.com origin"*$'\nrc=2' ]] && ok "start 5 is issue #5 of this checkout, refused with the fix when there is no GitHub origin" || bad "start 5 with no origin: $ht_o"
+[[ "$ht_o" == *"has no origin on github.com; give the issue as owner/repo#N or its URL"*$'\nrc=2' ]] && ok "start 5 is issue #5 of this checkout, refused with the fix when there is no GitHub origin" || bad "start 5 with no origin: $ht_o"
 ht_o="$(ht "$HT/repo" "\"\$L\" start $G --no-pr --parallel 2")"
 [[ "$ht_o" == *"run several issues at once"*$'\nrc=2' ]] && ok "--parallel K without --label or several refs is refused with the right form" || bad "--parallel on one goal: $ht_o"
 ht_o="$(ht "$HT/repo" "\"\$L\" start --isolation sandbox $G --no-pr")"; ht_o2="$(ht "$HT/repo" "\"\$L\" start --attempts 2 -w $G --no-pr")" # ISOLATION (#232, #828): none, worktree, container and worktree,container run; any other value is refused
-[[ "$ht_o" == *"--isolation must be none, worktree, container or worktree,container, got 'sandbox'"*$'\nrc=2' ]] && [[ "$ht_o2" == *"--attempts already runs each attempt in its own git worktree"*$'\nrc=2' ]] \
+[[ "$ht_o" == *"--isolation must be none, or one or two of worktree or checkout with container or host, got 'sandbox'"*$'\nrc=2' ]] && [[ "$ht_o2" == *"--attempts already runs each attempt in its own git worktree"*$'\nrc=2' ]] \
     && ok "an unknown --isolation value and --attempts with -w are refused (exit 2) with what to use instead" || bad "isolation refusals: $ht_o / $ht_o2"
 mkdir -p "$HT/repo/.loki/runs/e10-20260101T000000Z-help"; printf '{"type":"run.started","data":{}}\n' > "$HT/repo/.loki/runs/e10-20260101T000000Z-help/events.jsonl"
 ht_o="$(ht "$HT/repo" '"$L" stop --graceful')"
@@ -952,5 +1023,29 @@ grep -q "no usage reports unless you turn them on" <<< "$tel_st" && ! grep -qi '
 ob="$(run bin/loki onboard 2>&1 </dev/null)"; ob_h="$(run bin/loki onboard --help 2>&1 </dev/null)"
 case "$ob$ob_h" in *"needs the Bun runtime"*) bad "loki onboard tells a person who has Bun to install Bun" ;; *"loki onboard pr"*) ok "loki onboard and loki onboard --help print the one true sentence (the tour was removed; use loki onboard pr)" ;; *) bad "loki onboard printed: $ob" ;; esac
 # ---- LANE 9 legs end ----
+
+# ---- LAUNCH lane legs (#856) ----
+# #856: loki receipt show with no run id prints the newest sealed receipt in this folder, the first row of loki receipt list.
+# Plant: in loki-ts/src/commands/proof.ts showProof, drop the `?? receiptRows()[0]?.id` fallback; the no-id call says Missing run id again.
+mkdir -p "$T/rs856/.loki/runs/e10-old" "$T/rs856/.loki/runs/e10-new"
+printf '{"run_id":"e10-old","verdict":"NOT_PROVEN"}\n' > "$T/rs856/.loki/runs/e10-old/receipt.json"; touch -t 202601010000 "$T/rs856/.loki/runs/e10-old/receipt.json"
+printf '{"run_id":"e10-new","verdict":"VERIFIED"}\n' > "$T/rs856/.loki/runs/e10-new/receipt.json"; touch -t 202602010000 "$T/rs856/.loki/runs/e10-new/receipt.json"
+rs_o="$(ht "$T/rs856" '"$L" receipt show --json')"; rs_l="$(ht "$T/rs856" '"$L" receipt list --json')"
+[[ "$rs_o" == *'"run_id":"e10-new"'*$'\nrc=0' ]] && [[ "$rs_l" == *'"id": "e10-new"'* ]] && ok "receipt show with no run id prints the newest sealed receipt (the first row of receipt list)" || bad "receipt show with no id: $rs_o"
+rs_e="$(ht "$T/rs856-empty" '"$L" receipt show')"; mkdir -p "$T/rs856-empty"; rs_e="$(ht "$T/rs856-empty" '"$L" receipt show')"
+[[ "$rs_e" == *"Missing run id"*$'\nrc=2' ]] && ok "receipt show with no run id and no receipts still says Missing run id (exit 2)" || bad "receipt show with no receipts: $rs_e"
+# ---- LAUNCH lane legs end ----
+
+# ---- parts legs (13.11.0) ----
+# loki doctor --parts lists the parts from result files; the fixture covers a broken file, off and on, a default part and stand-in endpoints.
+# Plant: in loki-ts/src/util/parts.ts drop the `!isDefault` guard on removable; the default-part leg of the fixture fails.
+mkdir -p "$T/parts/home"
+parts_fx="$(env HOME="$T/parts/home" bun "$ROOT/tests/min/fixtures/parts.ts" "$ROOT" "$T/parts/work" 2>&1)"
+[[ "$parts_fx" != *"bad:"* && "$parts_fx" == *"can build"* ]] && ok "parts fixture: list, broken file, off and on, default refused, endpoint verdicts" || bad "parts fixture: $parts_fx"
+parts_j="$(ht "$T/parts" 'HOME="'"$T"'/parts/home" LOKI_PARTS_ROOT="'"$T"'/parts/work/install" "$L" doctor --parts --json')"
+[[ "$parts_j" == *'"parts"'* && "$parts_j" == *'"version"'* && "$parts_j" == *$'\nrc=0' ]] && ok "loki doctor --parts --json prints the version and the parts" || bad "doctor --parts --json: $parts_j"
+parts_d="$(ht "$T/parts" 'HOME="'"$T"'/parts/home" LOKI_PARTS_ROOT="'"$T"'/parts/work/install" "$L" doctor --parts deploy/basic --off')"
+[[ "$parts_d" == *"cannot be removed"*$'\nrc=1' ]] && ok "loki doctor --parts <default part> --off is refused" || bad "doctor --parts default --off: $parts_d"
+# ---- parts legs end ----
 
 finish

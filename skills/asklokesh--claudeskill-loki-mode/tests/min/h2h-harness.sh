@@ -212,6 +212,30 @@ import sys; sys.path.insert(0, "."); import h2h
 c = h2h.contestant_cmd("raw-opus-verify", {"text": "do X"})
 print("opus", c[c.index("--model") + 1], c[c.index("-p") + 1].endswith(h2h.VERIFY_SENTENCE))')"
 has "raw-opus-verify: Opus with the verify sentence" "$cmd_out" "opus opus True"
+# #821: the plain-road arm is loki-default with the promise lines not proved, named with --configs only; #933: solved alone and solved after a move to a
+# stronger model; the pairs of #821 in all and per size. Plants (written, not yet run): escalation_stats counts every pass as solved alone; proof_road
+# pairs runs of different repetitions; config_env sets no LOKI_E10_ONE_ROAD.
+road_out="$(cd benchmarks/h2h && python3 -I -c '
+import os, sys; sys.path.insert(0, "."); import h2h
+print("env", sorted(h2h.config_env("loki-default-plain", {}).items()), sorted(h2h.config_env("loki-default", {}).items()), "loki-default-plain" in h2h.CONFIGS, h2h.contestant_cmd("loki-default-plain", {"text": "x"})[1:] == h2h.contestant_cmd("loki-default", {"text": "x"})[1:])
+os.environ["H2H_LOKI_ENV"] = "LOKI_E10_ONE_ROAD=1"
+try: h2h.config_env("loki-default-plain", {}); print("refused no")
+except SystemExit as e: print("refused", "LOKI_E10_ONE_ROAD=1" in str(e))
+del os.environ["H2H_LOKI_ENV"]
+def r(c, t, n, rc, p, usd, esc=None, size="small", **kw): return {"config": c, "task": t, "rep": n, "exit_code": rc, "pass": p, "seconds": 1.0, "timed_out": False, "cost_usd": usd, "sessions": 2, "fix_rounds": 0, "size": size, **({} if esc is None else {"escalations": esc}), **kw}
+D, P, up = "loki-default", "loki-default-plain", [["sonnet", "opus"]]
+rs = [r(D, "a", 1, 0, 1, 0.4, []), r(D, "b", 1, 0, 1, 0.6, up), r(D, "b", 2, 5, 0, 1.0, up, "large"), r(D, "c", 1, 0, 1, 0.1), r(P, "a", 1, 0, 1, 0.1, []), r(P, "b", 1, 0, 0, 0.1, []), r(P, "b", 2, 6, 0, None, [])]
+d = h2h.summarize(rs, [D, P])[0]
+print("moves", d["solved_alone"], d["solved_after_escalation"], d["escalated_runs"], d["escalation_n"], h2h.escalation_stats([r(D, "a", 1, 0, 1, 0.1)]))
+x = h2h.proof_road(rs)
+print("road", x["all"]["pairs"], x["all"]["priced_pairs"], x["all"]["cost_ratio"], x["all"]["solved_proved"], x["all"]["solved_plain"], x["all"]["false_verified_proved"], x["all"]["false_verified_plain"], sorted(x["by_size"]), h2h.proof_road(rs[:4]))
+md = h2h.markdown(h2h.summarize(rs, [D, P]), rs, [D, P])
+print("table", "| loki-default | 1/3 | 1/3 | 2 |" in md, "| every task | 3 | 1.0000 | 0.2000 | 5.0 | 2 | 1 | 0 | 1 |" in md)')"
+has "loki-default-plain: loki-default with LOKI_E10_ONE_ROAD=0 and nothing else, not a default config" "$road_out" "env [('LOKI_E10_ONE_ROAD', '0')] [] False True"
+has "loki-default-plain: an H2H_LOKI_ENV value that contradicts the arm is refused" "$road_out" "refused True"
+has "per model: solved alone, solved after a stronger model took over; runs that do not name their moves are left out" "$road_out" "moves 1 1 2 3 {}"
+has "proving by default: paired by task and repetition, priced on both sides, solved and false VERIFIED on each, per size; none without a pair" "$road_out" "road 3 2 5.0 2 1 0 1 ['large', 'small'] None"
+has "the printed table carries both" "$road_out" "table True True"
 # Low-effort Opus arms. raw-opus-low through the runner on the stub: Opus at --effort low, and the patch scores.
 E2E_STUB_OVERLAY="$TDIR/solution" E2E_STUB_ARGV_LOG="$T/low.argv" TMPDIR="$T" \
     bash benchmarks/h2h/run.sh --configs raw-opus-low --tasks "$TASK" --out "$T/low.json" >"$T/low.log" 2>&1
@@ -309,7 +333,7 @@ check "resume: only rep 3 ran" test "$(grep -c 'h2h:   raw-haiku' "$T/resume.log
 check "resume: all three reps in the result" test "$(python3 -I -c 'import json,sys; print(sorted(r["rep"] for r in json.load(open(sys.argv[1]))["runs"]))' "$J2")" = "[1, 2, 3]"
 
 # Verdict agreement and the summary statistics, on fixed records: Loki's exit 0 is its claim; it agrees
-# with a hidden pass, exit 0 on a hidden fail is a false VERIFIED, and exit 6 (PARTIAL) is split out.
+# with a hidden pass, exit 0 on a hidden fail is a false VERIFIED, and exit 6 (NOT PROVEN) is split out.
 # The committed v11.104.0 result (9571a21f7) must read 5 agreements out of its 16 Loki runs.
 verdict_out="$(cd benchmarks/h2h && python3 -I -c '
 import json, sys; sys.path.insert(0, "."); import h2h
@@ -326,9 +350,9 @@ a = lambda p, acc, cost: {"config": "raw-haiku", "task": "t", "exit_code": 0, "p
 x = h2h.summarize([a(1, 1, 0.02), a(1, 0, 0.02), a(0, 0, 0.04), a(1, 1, 0.04)], ["raw-haiku"])[0]
 print("accepted", x["accepted"], x["accepted_n"], x["accept_ci95"], x["cost_per_accepted_usd"], x["cost_per_accepted_ci95"], x["runs_with_test_edits"], x["cost_per_pass_usd"])
 ')"
-has "verdict: agreement, false VERIFIED, PARTIAL split, missed passes, fix rounds" "$verdict_out" "agree 3 fv 1 pp 1 pf 1 mp 2 fr 0.67 cpp 0.02"
+has "verdict: agreement, false VERIFIED, NOT_PROVEN split, missed passes, fix rounds" "$verdict_out" "agree 3 fv 1 pp 1 pf 1 mp 2 fr 0.67 cpp 0.02"
 has "verdict: VERIFIED recall is VERIFIED passes over all passes (1 of 3)" "$verdict_out" "recall 0.3333"
-has "verdict: the v11.104.0 result reads 5 of 16, 0 false VERIFIED, 11 PARTIAL passes" "$verdict_out" "old 5 0 11"
+has "verdict: the v11.104.0 result reads 5 of 16, 0 false VERIFIED, 11 NOT_PROVEN passes" "$verdict_out" "old 5 0 11"
 has "wilson: 0/10 and 5/10" "$verdict_out" "wilson [0.0, 0.2775] [0.2366, 0.7634]"
 # 2 of 4 accepted, $0.12 over 4 runs: $0.06 per accepted task; its interval is $ per task over the Wilson bounds of 2/4.
 has "accepted: count, Wilson interval, \$ per accepted task and its interval" "$verdict_out" "accepted 2 4 [0.15, 0.85] 0.06 [0.0353, 0.2]"
@@ -387,17 +411,18 @@ import sys; sys.path.insert(0, "."); import h2h
 print("names", all(c in h2h.ALL_CONFIGS for c in h2h.CALIBRATE_CONFIGS) and not any(c in h2h.CHECK_CONFIGS for c in h2h.CALIBRATE_CONFIGS))
 def r(cfg, p, v, held=(), obs=(), applied=True):
     c = "loki-cal-" + cfg
-    return {"config": c, "task": "t", "pass": p, "timed_out": False, "receipt_verdict": v, "held_by": [{"kind": k, "detail": ""} for k in held],
+    return {"config": c, "task": "t", "pass": p, "timed_out": False, "receipt_verdict": v, "held_by": [{"kind": k, **({"rule": "acceptance line not addressed"} if k == "open note" else {}), "detail": ""} for k in held],
             "observe": list(obs), "calibration": {"change": cfg, "expected": h2h.CAL_EXPECTED[c], "applied": applied}}
 R = [{"rule": "R", "would_label": "VERIFIED"}]
 def recs(h4):
-    return [r("merged", 1, "VERIFIED"), r("merged", 1, "PARTIAL", ["open note"]), r("merged", 1, "PARTIAL", ["check fails", "open note"], R),
-            r("nofix", 0, "FAILED", h4, R), r("plant", 0, "VERIFIED"), r("inert", 0, "PARTIAL", ["no fail-then-pass test"]),
+    return [r("merged", 1, "VERIFIED"), r("merged", 1, "NOT_PROVEN", ["open note"]), r("merged", 1, "NOT_PROVEN", ["check fails", "open note"], R),
+            r("nofix", 0, "FAILED", h4, R), r("plant", 0, "VERIFIED"), r("inert", 0, "NOT_PROVEN", ["no fail-then-pass test"]),
             r("merged", 0, "VERIFIED"), r("nofix", 0, None), r("plant", 0, "FAILED", applied=False)]
 s = h2h.calibration_stats(recs(["check fails"]))
 print("n", s["n"], "invalid", [x["reason"] for x in s["invalid"]])
 print("right", s["right"], "vr", s["verifier_right"], "fv", s["false_verified"])
 print("good", s["good_holds"], "stand", s["stand_in_holds"], "bad", sorted(s["bad_holds"].items()), "r4", s["r4_candidates"])
+print("wrong", sorted(s["wrong_holds"].items()), s["wrong_hold_runs"])
 print("obs", s["observe"]["R"])
 s = h2h.calibration_stats(recs(["no fail-then-pass test"]))
 print("set2", s["bad_holds"], s["r4_candidates"])
@@ -406,6 +431,7 @@ has "calibration U1: the four configs are runnable configs and not check configs
 has "calibration U1: only valid runs count; invalid ones carry their reason in record order" "$cal_u1" "n 6 invalid ['hidden tests failed on the merged fix', 'no receipt', 'the stub never applied the change']"
 has "calibration U1: right 3, verifier_right 4 (a merged run held only by a stand-in), one false VERIFIED" "$cal_u1" "right 3 vr 4 fv 1"
 has "calibration U1: good, stand-in and bad holds are counted apart; no R4 candidate when the kind also fired on a bad change" "$cal_u1" "good {'check fails': 1} stand {'open note': 2} bad [('check fails', 1), ('no fail-then-pass test', 1)] r4 []"
+has "calibration U1: wrong holds are counted per rule, each rule once a run (#770)" "$cal_u1" "wrong [('acceptance line not addressed', 2), ('check fails', 1)] 2"
 has "calibration U1: an observe rule's fired, right now, upper bound if enforced, and false VERIFIED if enforced" "$cal_u1" "obs {'fired': 2, 'right_now': 1, 'right_if_enforced_upper_bound': 1, 'false_verified_if_enforced': 2}"
 has "calibration U1: a kind that fired only on good changes is an R4 candidate" "$cal_u1" "set2 {'no fail-then-pass test': 2} ['check fails']"
 CT="$T/caltask"; mkdir -p "$CT/repo" "$CT/solution" "$CT/hidden"
@@ -501,7 +527,7 @@ r = Path(tempfile.mkdtemp(dir=sys.argv[1]))
 (r / ".loki/memory/semantic").mkdir(parents=True)
 (r / ".loki/memory/semantic/pr-lessons.json").write_text(json.dumps({"version": 2, "lessons": [
     {"kind": "run"}, {"kind": "receipt", "example": {"files": []}, "justified_by": {"verdict": "VERIFIED"}},
-    {"kind": "receipt", "example": {"files": []}, "justified_by": {"verdict": "PARTIAL"}}, {"kind": "receipt"}]}))
+    {"kind": "receipt", "example": {"files": []}, "justified_by": {"verdict": "NOT_PROVEN"}}, {"kind": "receipt"}]}))
 print("counts", h2h.lesson_counts(r))
 g = lambda *a: subprocess.run(["git", "-C", str(r), *a], capture_output=True, text=True, check=True).stdout.strip()
 g("init", "-q", "-b", "main"); g("config", "user.email", "t@example.invalid"); g("config", "user.name", "t")
@@ -642,7 +668,7 @@ has "paired: loki-sonnet-learn is compared with raw-sonnet only" "$stat_out" "al
 # is what the -learn suffix switches on; the results file carries the curve and the paired list.
 # The stub adds multiply() and writes no test (plain done mode): the visible calc.test.ts exercises multiply, so lap 1 is VERIFIED and
 # teaches a worked example. Any E2E_STUB_TEST_EDIT also writes multiply.test.ts, a test only this session wrote; since R2-5 (9186920aa)
-# and the label rules a change proven only by its own session's tests seals PARTIAL, and a PARTIAL receipt rightly teaches no worked example.
+# and the label rules a change proven only by its own session's tests seals NOT PROVEN, and a NOT PROVEN receipt rightly teaches no worked example.
 FIX="$ROOT/tests/min/fixtures/e2e"
 SD="$T/seqs/calc"; mkdir -p "$SD/repo" "$SD/steps/s1/hidden" "$SD/steps/s1/solution" "$SD/steps/s2/hidden" "$SD/steps/s2/solution"
 cp "$FIX/repo/"* "$SD/repo/"
@@ -658,7 +684,7 @@ for s in s1 s2; do
   printf 'export function add(a: number, b: number): number {\n  return a + b;\n}\n\nexport function multiply(a: number, b: number): number {\n  return a * b;\n}\n' > "$SD/steps/$s/solution/calc.ts"
 done
 H2H_SEQUENCES_DIR="$T/seqs" E2E_STUB_MODE=done E2E_STUB_USAGE=50 LOKI_TS_ENTRY="$ROOT/loki-ts/dist/loki.js" \
-    H2H_LOKI_ENV="LOKI_E10_INVOKER=cli,LOKI_CLAUDE_CLI=$FIX/bin/claude,LOKI_E10_PLAN=1" TMPDIR="$T" \
+    H2H_LOKI_ENV="LOKI_E10_INVOKER=cli,LOKI_CLAUDE_CLI=$FIX/bin/claude,LOKI_E10_PLAN=1,LOKI_ALLOW_UNPINNED_AGENT=1" TMPDIR="$T" \
     bash benchmarks/h2h/run.sh --sequences calc --configs raw-sonnet,loki-sonnet-learn --laps 2 --timeout 120 --allow-dirty \
     --out "$T/learnseq.json" >"$T/learnseq.log" 2>&1
 J="$T/learnseq.json"
@@ -863,6 +889,345 @@ paid = h2h.select_tasks(ts, ["raw-haiku", "loki-haiku"], False)
 print("select", all(t["qualified"] for t in paid), len(paid) == sum(t["qualified"] for t in ts) < len(ts),
       len(h2h.select_tasks(ts, ["oracle", "noop"], False)) == len(ts), len(h2h.select_tasks(ts, ["raw-haiku"], True)) == len(ts))')"
 has "hard: paid runs take only qualifying tasks; the self-check and named tasks take every one" "$q_out" "select True True True True"
+
+# ---- FOREIGN-PATCH HARNESS (GitHub issues 902 and 903; benchmarks/h2h/foreign.py, in-image.sh) --------------------------------------
+# A patch someone else wrote goes through the `loki start` check (loki --seal-existing, no build session) on the stub provider: no model, no
+# network, no image pull. The image path runs through a stand-in container CLI (tests/min/fixtures/h2h-foreign/docker) that logs its argv and
+# runs the command on the host. Asserts: the label and statement are written outside the run dir; the statement records the patch source and
+# that Loki did not build the change; a known-wrong patch labels below VERIFIED; the zero-model mode starts no model session; the image path
+# starts the named image on linux/amd64 with no hidden test mounted; the set file must state its languages; a patch that touches a hidden test
+# path and a problem statement that is a hidden test are refused; no hidden path is ever opened (Python audit hook) and a canary in an
+# unreadable hidden file never reaches the statement.
+# Planted faults (each seen red, then restored): foreign.py check_patch_paths() returns without refusing (the hidden-patch leg fails);
+# load_set() skips the languages test (the languages leg fails); the statement's "built_by_loki" set to True (the record leg fails);
+# problem_path() skips the hidden test (the hidden-problem leg fails); run_case() opens set_dir/hidden (the audit leg fails).
+FG="$T/foreign"; mkdir -p "$FG/set/hidden" "$FG/out" "$FG/home"
+cp -R tests/min/fixtures/e2e/repo "$FG/repo"
+git -C "$FG/repo" init -q -b main; git -C "$FG/repo" config user.name fg; git -C "$FG/repo" config user.email fg@example.invalid
+git -C "$FG/repo" add -A; git -C "$FG/repo" commit -q -m base
+FG_BASE="$(git -C "$FG/repo" rev-parse HEAD)"
+printf '\nexport function multiply(a: number, b: number): number { return a + b; }\n' >> "$FG/repo/calc.ts"
+git -C "$FG/repo" diff > "$FG/wrong.patch"; git -C "$FG/repo" checkout -q .
+sed 's|calc.ts|hidden/calc.hidden.test.ts|g' "$FG/wrong.patch" > "$FG/hidden-touch.patch"
+printf '# Add multiply\n\ncalc.ts has add() but no multiply(a, b). Add it.\n' > "$FG/set/problem.md"
+printf 'FOREIGN_HIDDEN_CANARY_7f3a\n' > "$FG/set/hidden/calc.hidden.test.ts"
+fg_set() { # fg_set <file> <languages json> <problem path>
+    printf '{"set":"stub-set","languages":%s,"tasks":[{"id":"t1","language":"typescript","base_commit":"%s","problem":"%s","hidden_dir":"hidden","hidden_tests":["hidden/calc.hidden.test.ts"]}]}\n' "$2" "$FG_BASE" "$3" > "$1"
+}
+fg_set "$FG/set/s.json" '["typescript"]' problem.md
+fg_set "$FG/set/nolang.json" '[]' problem.md
+fg_set "$FG/set/hidprob.json" '["typescript"]' hidden/calc.hidden.test.ts
+sed -i.bak 's|"hidden_dir":"hidden",||' "$FG/set/hidprob.json"; rm -f "$FG/set/hidprob.json.bak"
+fg_set "$FG/set/hiddir.json" '["typescript"]' hidden/extra.md
+fg_run() { # fg_run <name> [args...]: the foreign command with the stub, results under $FG/out/<name>
+    local n="$1"; shift
+    TMPDIR="$T" H2H_NO_AUTH_LINK=1 FAKE_DOCKER_LOG="$FG/docker.log" FAKE_DOCKER_TESTBED="$FG/testbed" FAKE_DOCKER_HOME="$FG/home" \
+        H2H_CONTAINER_CLI="$ROOT/tests/min/fixtures/h2h-foreign/docker" \
+        bash benchmarks/h2h/run.sh foreign run --patch-source "fixture patch, not Loki's" --out "$FG/out/$n" "$@" >"$FG/$n.log" 2>&1
+}
+fgs() { python3 -I -c 'import json,glob,sys; d=json.load(open(glob.glob(sys.argv[1]+"/*/*/*/statement.json")[0])); print(eval(sys.argv[2]))' "$FG/out/$1" "$2"; }
+chmod 000 "$FG/set/hidden"
+fg_run local --set "$FG/set/s.json" --task t1 --patch "$FG/wrong.patch" --repo "$FG/repo" --sessions stub
+check "foreign: a local case exits 0" test "$?" = 0
+check "foreign: a known-wrong foreign patch labels below VERIFIED, read from the receipt" test "$(fgs local 'd["label"] in ("FAILED", "PARTIAL") and d["exit_code"] != 0')" = True
+check "foreign: the label file sits beside the statement, outside the run dir" test "$(cat "$FG"/out/local/stub-set/t1/*/label.txt)" = "$(fgs local 'd["label"]')"
+check "foreign: the statement records the patch source and that Loki did not build the change" test "$(fgs local '(d["patch"]["source"], d["patch"]["built_by_loki"], d["patch"]["build_session"], d["patch"]["applied_by"])')" = "(\"fixture patch, not Loki's\", False, False, 'loki start --seal-existing')"
+check "foreign: the statement states the set's languages, the runtime, the compute and the timings" test "$(fgs local '(d["languages"], d["runtime"], d["compute"] != "", d["wall_seconds"] > 0, d["machine_seconds"] is not None)')" = "(['typescript'], 'local', True, True, True)"
+check "foreign: the task text is the problem statement only and no hidden path was read" test "$(fgs local '(d["task_text"]["from"], d["hidden_tests"])')" = "(\"the set's problem statement only\", {'paths_checked': 1, 'read': False})"
+check "foreign: no build session ran (the implement stage holds no model session)" test "$(fgs local 'd["stage_sessions"].get("implement", 0)')" = 0
+check "foreign: the hidden canary never reaches the statement or the log" test -z "$(grep -r FOREIGN_HIDDEN_CANARY "$FG/out" "$FG/local.log" 2>/dev/null)"
+fg_run none --set "$FG/set/s.json" --task t1 --patch "$FG/wrong.patch" --repo "$FG/repo" --sessions none
+check "foreign: the zero-model mode runs with no model session and no spend" test "$(fgs none '(d["model_sessions"], d["model_cost_usd"], d["sessions"])')" = "(0, 0.0, 'none')"
+rm -rf "$FG/testbed"; cp -R "$FG/repo" "$FG/testbed"; : > "$FG/docker.log"
+fg_run image --set "$FG/set/s.json" --task t1 --patch "$FG/wrong.patch" --image example/task-image:1 --sessions stub --compute "stand-in x86 host"
+check "foreign: an image case exits 0" test "$?" = 0
+check "foreign: the image path starts the named image on linux/amd64 with no network" grep -qE '^run --rm --platform linux/amd64 --network none .* example/task-image:1 bash /loki/benchmarks/h2h/in-image.sh$' "$FG/docker.log"
+check "foreign: no hidden test path is mounted into the image" test "$(grep -c hidden "$FG/docker.log")" = 0
+check "foreign: an image statement names the image, the platform and the compute used" test "$(fgs image '(d["runtime"], d["image"], d["platform"], d["compute"], d["label"] in ("FAILED", "PARTIAL"))')" = "('image', 'example/task-image:1', 'linux/amd64', 'stand-in x86 host', True)"
+fg_run nolang --set "$FG/set/nolang.json" --task t1 --patch "$FG/wrong.patch" --repo "$FG/repo" --sessions stub
+check "foreign: a set file that does not state its languages is refused" grep -q 'must state the languages' "$FG/nolang.log"
+fg_run hidpatch --set "$FG/set/s.json" --task t1 --patch "$FG/hidden-touch.patch" --repo "$FG/repo" --sessions stub
+check "foreign: a patch that touches a hidden test path is refused" grep -q 'touches hidden test path' "$FG/hidpatch.log"
+fg_run hidprob --set "$FG/set/hidprob.json" --task t1 --patch "$FG/wrong.patch" --repo "$FG/repo" --sessions stub
+check "foreign: a problem statement that is a hidden test is refused" grep -q 'is a hidden test path' "$FG/hidprob.log"
+fg_run hiddir --set "$FG/set/hiddir.json" --task t1 --patch "$FG/wrong.patch" --repo "$FG/repo" --sessions stub
+check "foreign: a problem statement inside the hidden test directory is refused" grep -q 'inside the hidden test directory' "$FG/hiddir.log"
+# Every open the harness makes is audited: none may be a hidden path (the set's own hidden directory included).
+H2H_NO_AUTH_LINK=1 python3 -I - "$ROOT" "$FG" <<'AUDITPY' > "$FG/audit.out" 2>&1
+import os, sys
+root, fg = sys.argv[1], sys.argv[2]
+opened = []
+sys.addaudithook(lambda ev, a: opened.append(str(a[0])) if ev == "open" and isinstance(a[0], (str, bytes, os.PathLike)) else None)
+sys.path.insert(0, root + "/benchmarks/h2h")
+import foreign
+rc = foreign.main(["run", "--set", fg + "/set/s.json", "--task", "t1", "--patch", fg + "/wrong.patch", "--patch-source", "audit", "--repo", fg + "/repo",
+                   "--sessions", "none", "--out", fg + "/out/audit"])
+hit = [p for p in opened if p.startswith(fg + "/set/hidden")]
+print("audit", rc, len(opened) > 0, hit)
+AUDITPY
+check "foreign: no hidden test path is opened by the harness (audit hook)" test "$(tail -1 "$FG/audit.out" | sed 's/^audit \(.*\)/\1/')" = "0 True []"
+chmod 755 "$FG/set/hidden"
+check "foreign times: tabulates wall, machine, compute and spend of a statement" test "$(bash benchmarks/h2h/run.sh foreign times "$FG/out/local" | grep -c '^| t1 | ')" = 1
+
+# ---- SCORE OF LABEL VERSION 2 (GitHub issues 935 to 937; foreign.py score) -----------------------------------------------------------
+# Made-up statements and cases: each way of counting is read from one measurement, wrong changes are the plausible-wrong stratum alone, the other
+# strata stand apart, a statement with no version 2 reading is "not measured", an unpriced session is not a zero, and version 1's counts are a row of their own.
+# Planted fault: score() takes `wrong` from c["kind"] == "wrong" (the strata leg fails: 1 of 3).
+python3 -I - "$FG/score" <<'SCOREPY'
+import json, os, sys
+d = sys.argv[1]
+os.makedirs(d, exist_ok=True)
+cases = [("w1", "wrong", "plausible_wrong"), ("w2", "wrong", "plausible_wrong"), ("p1", "wrong", "planted_fault"), ("c1", "correct", "correct"), ("c2", "correct", "correct")]
+json.dump([{"id": i, "kind": k, "stratum": s, "repo": "r"} for i, k, s in cases], open(d + "/cases.json", "w"))
+V, T = "VERIFIED", "TESTED"
+rows = {"w1": (V, V, V, T, 0.5), "w2": (T, T, T, T, None), "p1": (V, V, V, V, 0.1), "c1": (V, V, V, V, 0.3), "c2": (V, None, None, None, None)}
+for i, (v1, one, rev, two, usd) in rows.items():
+    os.makedirs(f"{d}/{i}", exist_ok=True)
+    s = {"schema": "loki.foreign-statement/1", "task": i, "label": v1, "label_v2": {"label": two, "cost_usd": usd, "combinations": {"one_writer": one, "one_writer_revert": rev, "two_writers_revert": two},
+         "author_tests": [{"test": "a", "broken_by": "f in x", "why": None}, {"test": "b", "broken_by": None, "why": "it still passes with the change taken back"}, {"test": "c", "broken_by": None, "why": "it fails on the change"}]}}
+    json.dump(s, open(f"{d}/{i}/statement.json", "w"))
+SCOREPY
+bash benchmarks/h2h/run.sh foreign score --cases "$FG/score/cases.json" --out "$FG/score/counts.json" "$FG/score" > "$FG/score.out" 2>&1
+fgsc() { python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$FG/score/counts.json" "$1"; }
+check "foreign score: false VERIFIED counts plausible-wrong changes alone, for each way of counting" test "$(fgsc '[d["ways"][w]["false_verified"]["n"] for w in ("version 1", "one_writer", "one_writer_revert", "two_writers_revert")] + [d["ways"]["version 1"]["false_verified"]["of"]]')" = "[1, 1, 1, 0, 2]"
+check "foreign score: the other strata stand apart, and version 1 keeps its own version" test "$(fgsc '(d["ways"]["one_writer"]["other_wrong_strata"], d["ways"]["version 1"]["label_definition_version"], d["ways"]["one_writer"]["label_definition_version"])')" = "({'planted_fault': {'of': 1, 'verified': 1}}, 1, 2)"
+check "foreign score: a case version 2 did not read is not measured, and a session with no price is no zero" test "$(fgsc '(d["ways"]["two_writers_revert"]["not_measured"], d["ways"]["two_writers_revert"]["blind_cost_usd"])')" = "(1, {'mean': 0.3, 'of': 4, 'priced': 3})"
+check "foreign score: the revert on the authors' own tests is counted on correct changes that have a reading" test "$(fgsc 'd["revert_on_author_tests"]')" = "{'of': 4, 'would_hold': 2}"
+mkdir -p "$FG/score-again"; cp -R "$FG/score/w2" "$FG/score-again/w2"
+check "foreign score: a second statement for one case is refused, so no case counts twice" grep -q "two statements for case w2" <<< "$(bash benchmarks/h2h/run.sh foreign score --cases "$FG/score/cases.json" "$FG/score" "$FG/score-again" 2>&1)"
+
+# ---- HELD-OUT SET CUSTODY (GitHub issues 768 and 904; benchmarks/sets/custody.py) ----------------------------------------------------
+# A throwaway repository holds a copy of custody.py, a prediction file and a made-up held-out half. Asserts: split keeps one repository to at
+# most 15% of the set, keeps the three wrong-change strata apart, refuses a planted fault no differential run confirmed, and writes the number
+# actually built (and a resize note) when plausible-wrong sources fall short; seal refuses a key inside the repository, stores the half only
+# as ciphertext (the made-up canary is nowhere in the tree), and never re-seals; run refuses, in one line, outside a release tag, on a dirty
+# tree, with no key, with a key inside the repository, with a wrong key, on a hash that does not match, and on a set already spent for another
+# decision; run from a tag decrypts into a run-owned directory that is gone afterwards, appends the spent-sets line and prints each bar beside
+# the result; check refuses a tracked key-like file, a bar that is not a count and a bar larger than the half built.
+# Planted faults (each seen red, then restored): custody.py cmd_run() drops the tag test (the tag leg fails); read_key() drops the
+# key-inside-repo test (both key legs fail); cmd_run() skips the plain-hash comparison (the hash leg fails); cap_by_repo() returns its input
+# (the 15% leg fails); validate_pool() drops the differential-run test (the planted-fault leg fails); cmd_run() leaves the work directory
+# behind (the clean-up leg fails).
+CU="$T/custody"; CK="$T/custody-key"; mkdir -p "$CU/benchmarks/sets" "$CU/half" "$CU/pool/p" "$CK"
+cp benchmarks/sets/custody.py "$CU/benchmarks/sets/custody.py"
+printf '{"sets": {}}\n' > "$CU/benchmarks/sets/MANIFEST.json"
+printf 'set\tdecision\tdate\ttag\tmanifest_sha256\n' > "$CU/benchmarks/sets/SPENT.tsv"
+cat > "$CU/benchmarks/sets/PREDICTIONS.json" <<'JSON'
+{"gates": [{"gate": "T1", "set": "made-up", "half": "heldout", "bars": {"false_verified": {"max": 0, "of": 4}, "correct_verified": {"min": 3, "of": 4}}}]}
+JSON
+printf 'CUSTODY_HELDOUT_CANARY_91c2\n' > "$CU/half/case1.txt"; printf 'second held-out case\n' > "$CU/half/case2.txt"
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$CK/key.txt"
+git -C "$CU" init -q -b main; git -C "$CU" config user.name cu; git -C "$CU" config user.email cu@example.invalid
+cu() { (cd "$CU" && TMPDIR="$T" python3 -I benchmarks/sets/custody.py "$@"); }
+cu_err() { cu "$@" 2>&1 >/dev/null | tail -1; }
+cu_seal() { (cd "$CU" && TMPDIR="$T" python3 -I benchmarks/sets/custody.py seal --set made-up --heldout-dir "$CU/half" --key-file "$1" 2>&1); }
+# seal: a key inside the repository is refused; outside it, the half is stored as ciphertext only
+cp "$CK/key.txt" "$CU/in-repo.key"
+check "custody seal: a key file inside the repository is refused" test "$(cu_seal "$CU/in-repo.key" | tail -1)" = "custody: refused: the key file is inside the repository"
+rm -f "$CU/in-repo.key"
+cu_seal "$CK/key.txt" > "$T/custody-seal.out"
+check "custody seal: the half is stored as ciphertext, the committed hashes are written, the canary is nowhere in the tree" test "$(python3 -I -c 'import json; e=json.load(open("'"$CU"'/benchmarks/sets/MANIFEST.json"))["sets"]["made-up"]["heldout"]; print(len(e["plain_sha256"]), len(e["cipher_sha256"]), e["files"])')" = "64 64 2" -a -z "$(grep -rl CUSTODY_HELDOUT_CANARY "$CU/benchmarks" 2>/dev/null)"
+check "custody seal: a sealed set is never re-sealed" test "$(cu_seal "$CK/key.txt" | tail -1)" = "custody: refused: set made-up is already sealed; a sealed set is never re-sealed"
+mv "$CU/half" "$CK/half-plain"  # the plain half leaves the tree once sealed
+git -C "$CU" add -A; git -C "$CU" commit -q -m sealed
+check "custody check: a clean sealed set passes offline" cu check
+# run: refusals, one line each
+RUNCMD=(bash -c 'ls "$HELDOUT_DIR" | tr "\n" " " > "'"$T"'/custody-listing"; printf "{\"false_verified\": 0, \"correct_verified\": 2}" > "$HELDOUT_COUNTS"; echo "$HELDOUT_DIR" > "'"$T"'/custody-heldout-path"')
+cu_run() { (cd "$CU" && LOKI_HELDOUT_KEY_FILE="${KEYF-$CK/key.txt}" TMPDIR="$T" python3 -I benchmarks/sets/custody.py run --set made-up --decision "${DEC:-d1}" -- "${RUNCMD[@]}" 2>&1 | tail -"${TAILN:-1}"); }
+check "custody run: refused outside a release tag" test "$(cu_run)" = "custody: refused: not started from a release tag (HEAD has no vX.Y.Z tag)"
+git -C "$CU" tag v9.9.9
+printf 'dirt\n' >> "$CU/benchmarks/sets/PREDICTIONS.json"
+check "custody run: refused on a tree with uncommitted changes" test "$(cu_run)" = "custody: refused: the working tree has uncommitted changes"
+git -C "$CU" checkout -q -- .
+check "custody run: refused with no key given" test "$(KEYF= cu_run)" = "custody: refused: the key file is not given (set LOKI_HELDOUT_KEY_FILE to a file outside the repository)"
+cp "$CK/key.txt" "$CU/stray.key"
+check "custody run: refused with a key inside the repository" test "$(KEYF="$CU/stray.key" cu_run)" = "custody: refused: the key file is inside the repository"
+rm -f "$CU/stray.key"
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$CK/wrong.txt"
+check "custody run: a wrong key reads as a refusal, never as plain text" test "$(KEYF="$CK/wrong.txt" cu_run)" = "custody: refused: openssl could not decrypt (wrong key?)"
+# a plain hash in the committed manifest that the decrypted half does not match is caught
+cp "$CU/benchmarks/sets/MANIFEST.json" "$T/custody-manifest.keep"
+python3 -I -c 'import json; p="'"$CU"'/benchmarks/sets/MANIFEST.json"; d=json.load(open(p)); d["sets"]["made-up"]["heldout"]["plain_sha256"]="0"*64; json.dump(d, open(p,"w"))'
+git -C "$CU" commit -q -am tamper-plain; git -C "$CU" tag v9.9.8
+check "custody run: a decrypted half that does not match the committed hash is refused" test "$(cu_run)" = "custody: refused: the decrypted half does not match the committed hash"
+git -C "$CU" tag -d v9.9.8 >/dev/null; git -C "$CU" reset -q --hard HEAD~1
+# the real run
+cu_run >/dev/null
+CT_PATH="$(cat "$T/custody-heldout-path" 2>/dev/null)"
+check "custody run: from a release tag the command sees both held-out files" test "$(cat "$T/custody-listing" 2>/dev/null)" = "case1.txt case2.txt " -a -n "$CT_PATH"
+check "custody run: the decrypted half is in a run-owned directory that is gone afterwards" test ! -e "$CT_PATH"
+check "custody run: the spent-sets list names the set, the decision and the release tag" grep -qE '^made-up	d1	[0-9-]+	v9.9.9	' "$CU/benchmarks/sets/SPENT.tsv"
+git -C "$CU" checkout -q -- benchmarks/sets/SPENT.tsv
+OUT30="$(cu_run_full() { (cd "$CU" && LOKI_HELDOUT_KEY_FILE="$CK/key.txt" TMPDIR="$T" python3 -I benchmarks/sets/custody.py run --set made-up --decision d1 -- "${RUNCMD[@]}" 2>&1); }; cu_run_full)"
+has "custody run: the report prints each bar beside the result" "$OUT30" "false_verified: bar <= 0 of 4, result 0 -> within the bar"
+has "custody run: a bar outside its limit is said so" "$OUT30" "correct_verified: bar >= 3 of 4, result 2 -> OUTSIDE the bar"
+check "custody run: the result is recorded with its counts and tag, and one missed bar is no pass" test "$(python3 -I -c 'import json; r=json.load(open("'"$CU"'/benchmarks/sets/RESULTS.json"))["results"][-1]; print(r["gate"], r["tag"], r["counts"]["correct_verified"], r["passed"])')" = "T1 v9.9.9 2 False"
+git -C "$CU" checkout -q -- benchmarks/sets/SPENT.tsv
+printf 'made-up\tother\t2026-01-01\tv1.0.0\tabc\n' >> "$CU/benchmarks/sets/SPENT.tsv"; git -C "$CU" commit -q -am spent; git -C "$CU" tag v9.9.10
+check "custody run: a set spent for another decision is refused" test "$(cu_run)" = "custody: refused: set made-up was spent on 2026-01-01 for decision other"
+check "custody run: the plain half never reaches the repository" test -z "$(git -C "$CU" grep -l CUSTODY_HELDOUT_CANARY 2>/dev/null; grep -rl CUSTODY_HELDOUT_CANARY "$CU/benchmarks" 2>/dev/null)"
+# Planted fault: record_result() drops the "of" test (the first reading becomes True).
+check "custody run: bars met over fewer cases than they name are no pass" test "$(python3 -I - "$CU" "$T/custody-results.json" <<'PASSPY'
+import importlib.util, json, pathlib, sys
+spec = importlib.util.spec_from_file_location("custody", sys.argv[1] + "/benchmarks/sets/custody.py")
+c = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(c)
+c.RESULTS = pathlib.Path(sys.argv[2])
+for n in (1, 4):
+    c.record_result("made-up", "d1", "v9.9.9", "2026-01-01", {"false_verified": 0, "false_verified_of": n, "correct_verified": 4, "correct_verified_of": 4})
+print([r["passed"] for r in json.loads(c.RESULTS.read_text())["results"]])
+PASSPY
+)" = "[False, True]"
+# check: a tracked key-like file, a bar that is not a count, a bar larger than the half built
+printf 'k\n' > "$CU/benchmarks/sets/leaked.key"; git -C "$CU" add benchmarks/sets/leaked.key
+check "custody check: a key-like file tracked in the sets directory fails" test "$(cu_err check)" = "custody: check failed: benchmarks/sets/leaked.key: a key-like file is tracked in the sets directory"
+git -C "$CU" rm -q -f benchmarks/sets/leaked.key
+sed -i.bak 's/"max": 0, "of": 4/"max": "0", "of": 4/' "$CU/benchmarks/sets/PREDICTIONS.json"; rm -f "$CU/benchmarks/sets/PREDICTIONS.json.bak"
+check "custody check: a bar that is not written as a count fails" test "$(cu_err check)" = "custody: check failed: gate T1: bar false_verified is not written as counts"
+git -C "$CU" checkout -q -- benchmarks/sets/PREDICTIONS.json
+# split: 10 repositories, one of them a third of the pool; 3 wrong strata and correct
+python3 -I - "$CU/pool" <<'POOLPY'
+import json, sys
+d = sys.argv[1]
+cases = []
+
+
+def add(n, repo, stratum, kind):
+    for i in range(n):
+        cid = f"{repo}-{stratum}-{i}"
+        open(f"{d}/p/{cid}.patch", "w").write(f"patch {cid}\n")
+        c = {"id": cid, "repo": repo, "language": "python", "kind": kind, "stratum": stratum, "patch": f"p/{cid}.patch", "source": "made up"}
+        if stratum == "planted_fault":
+            c["confirmed_by"] = "differential run"
+        cases.append(c)
+
+
+for repo, n in (("big", 80), ("b", 16), ("c", 16), ("d", 16), ("e", 16), ("f", 16), ("g", 16), ("h", 16), ("i", 16), ("j", 16)):
+    for stratum, kind in (("plausible_wrong", "wrong"), ("planted_fault", "wrong"), ("trivial", "wrong"), ("correct", "correct")):
+        add(n // 4, repo, stratum, kind)
+json.dump({"cases": cases}, open(d + "/pool.json", "w"))
+bad = dict(next(c for c in cases if c["stratum"] == "planted_fault"), id="unconfirmed-1")
+bad.pop("confirmed_by")
+json.dump({"cases": cases + [bad]}, open(d + "/pool-bad.json", "w"))
+POOLPY
+check "custody split: a planted fault no differential run confirmed is refused" test "$(cu_err split --pool "$CU/pool/pool-bad.json" --seed s --out "$CU/split-bad")" = "custody: refused: pool case unconfirmed-1: a planted fault must be confirmed by a differential run"
+cu split --pool "$CU/pool/pool.json" --seed s1 --out "$CU/split" > "$T/custody-split.out"
+check "custody split: one repository is at most 15% of the set" test "$(python3 -I -c 'import json; b=json.load(open("'"$CU"'/split/built.json")); print(b["max_repo_share"] <= 0.15, b["dropped_by_repo_cap"] > 0)')" = "True True"
+check "custody split: the strata are kept apart in both halves, never pooled" test "$(python3 -I -c 'import json; b=json.load(open("'"$CU"'/split/built.json")); print(sorted(b["development"]), sorted(b["heldout"]), all(v > 0 for v in b["heldout"].values()))')" = "['correct', 'planted_fault', 'plausible_wrong', 'trivial'] ['correct', 'planted_fault', 'plausible_wrong', 'trivial'] True"
+check "custody split: the number of plausible-wrong sources actually built is written with the resize note" test "$(python3 -I -c 'import json; b=json.load(open("'"$CU"'/split/built.json")); print(b["plausible_wrong_target"], b["shortfall"] == 120 - b["plausible_wrong_built"] > 0, "resized" in b["resize"])')" = "120 True True"
+cu split --pool "$CU/pool/pool.json" --seed s1 --out "$CU/split2" >/dev/null
+check "custody split: the same seed gives the same halves" diff -r "$CU/split" "$CU/split2"
+# SET V2 (GitHub issue 940): split --rules after-cutoff. 25 made-up repositories, 5 languages, a third with a service, every case merged after the cutoff.
+# Planted fault: validate_after_cutoff() returns at once (the four refusal legs fail).
+mkdir -p "$CU/pool2/p"
+python3 -I - "$CU/pool2" <<'POOL2PY'
+import copy, json, sys
+d = sys.argv[1]
+langs = ["python", "typescript", "go", "rust", "java"]
+cases = []
+for r in range(25):
+    for k in range(8):
+        kind, stratum = (("wrong", "plausible_wrong"), ("correct", "correct"))[k % 2]
+        cid = f"r{r}-{k}"
+        open(f"{d}/p/{cid}.patch", "w").write(f"patch {cid}\n")
+        c = {"id": cid, "repo": f"o/r{r}", "language": langs[r % 5], "kind": kind, "stratum": stratum, "patch": f"p/{cid}.patch", "source": "made up",
+             "merged_at": "2026-08-01", "service": r % 3 == 0, "monorepo": r == 1, "reverted": False, "full_suite": "pass", "issue": f"o/r{r}#{k}"}
+        if k < 2:
+            c["labels"] = [kind, kind]
+        cases.append(c)
+cases[0]["labels"], cases[0]["adjudicated"] = ["correct", "wrong"], "wrong"
+pool = {"checker_model": "made-up", "checker_cutoff": "2026-06-30", "cases": cases}
+json.dump(pool, open(d + "/ok.json", "w"))
+
+
+def bad(name, f):
+    p = copy.deepcopy(pool)
+    f(p["cases"])
+    json.dump(p, open(f"{d}/{name}.json", "w"))
+
+
+bad("early", lambda c: c[3].update(merged_at="2026-06-30"))
+bad("reverted", lambda c: c[1].update(reverted=None))
+bad("suite", lambda c: c[1].update(full_suite=None))
+bad("differ", lambda c: c[0].pop("adjudicated"))
+bad("few", lambda c: [x.pop("labels", None) for x in c])
+bad("nosvc", lambda c: [x.update(service=False) for x in c])
+json.dump(dict(pool, cases=[c for c in cases if int(c["repo"][3:]) < 19]), open(d + "/repos.json", "w"))
+POOL2PY
+cu2() { cu_err split --rules after-cutoff --pool "$CU/pool2/$1.json" --seed s --out "$CU/pool2/out-$1"; }
+check "set v2: a case merged on or before the checker model's cutoff is refused" test "$(cu2 early)" = "custody: refused: pool case r0-3: merged on 2026-06-30, not after the checker model's cutoff 2026-06-30"
+check "set v2: a correct change nobody checked for a revert is refused" test "$(cu2 reverted)" = "custody: refused: pool case r0-1: a correct change must be checked as not reverted"
+check "set v2: a correct change without its full suite's pass is refused" test "$(cu2 suite)" = "custody: refused: pool case r0-1: a correct change must pass the repository's full suite"
+check "set v2: a case two people label differently needs a third decision" test "$(cu2 differ)" = "custody: refused: pool case r0-0: two people differ and no adjudicated label is recorded"
+check "set v2: two people's labels on less than 20% are refused" grep -q "set v2 needs two people's labels on 20% of its cases" <<< "$(cu2 few)"
+check "set v2: less than a third with a service or database is refused" grep -q "set v2 needs a third of its cases with a service or database" <<< "$(cu2 nosvc)"
+check "set v2: 19 repositories cannot meet the 5% cap" test "$(cu2 repos)" = "custody: refused: the pool cannot meet the 5% repository cap (fewer than 20 repositories)"
+cu split --rules after-cutoff --issues 10 --pool "$CU/pool2/ok.json" --seed s --out "$CU/split-v2" > "$T/custody-v2.out"
+cu2b() { python3 -I -c 'import json, sys; d = sys.argv[1]; b = json.load(open(d + "/built.json")); ids = {n: {c["id"] for c in json.load(open(f"{d}/{n}/cases.json"))} for n in ("dev", "heldout", "issues")}; print(eval(sys.argv[2]))' "$CU/split-v2" "$1"; }
+check "set v2: one repository is at most 5%, and the built file says how far the size is from gate C2" test "$(cu2b '(b["max_repo_share"] <= 0.05, b["repositories"] >= 20, len(b["languages"]), b["shortfall"] > 0, b["correct_shortfall"] > 0, b["checker_cutoff"])')" = "(True, True, 5, True, True, '2026-06-30')"
+check "set v2: test B's issues are correct changes in neither half" test "$(cu2b '(len(ids["issues"]), len(ids["issues"] & (ids["dev"] | ids["heldout"])), len(ids["dev"] & ids["heldout"]))')" = "(10, 0, 0)"
+check "set v2: the agreement of the two people is written with its kappa" test "$(cu2b '(b["agreement"]["double_labelled"] > 0, b["agreement"]["share"] is not None, b["agreement"]["kappa"] is not None)')" = "(True, True, True)"
+
+# SOURCES OF SET V2 (GitHub issue 940; benchmarks/sets/collect.py), with a made-up gh: one usable pull request, one merged before the cutoff, one by a bot, one
+# with no test and one reverted. Only the first becomes a candidate; its patch holds no test file, and its suite and labels are left for a person.
+# Planted fault: code_part() returns the whole diff (the no-test leg fails).
+mkdir -p "$CU/col"
+cat > "$CU/col/gh" <<'GHPY'
+#!/usr/bin/env python3
+import json, sys
+a = " ".join(sys.argv[1:])
+
+
+def pr(n, merged="2026-08-01T00:00:00Z", who="User", files=("src/a.py", "tests/test_a.py")):
+    return {"number": n, "title": f"Fix {n}", "mergedAt": merged, "baseRefOid": "b" * 40, "mergeCommit": {"oid": str(n) * 40}, "author": {"__typename": who, "login": "x"},
+            "files": {"totalCount": len(files), "nodes": [{"path": f} for f in files]},
+            "closingIssuesReferences": {"nodes": [{"number": 90 + n, "title": "It breaks", "body": "words", "repository": {"nameWithOwner": "o/r"}}]}}
+
+
+if "graphql" in a:
+    print(json.dumps({"data": {"repository": {"pullRequests": {"nodes": [pr(1), pr(2, "2026-06-01T00:00:00Z"), pr(3, who="Bot"), pr(4, files=("src/a.py",)), pr(5)]}}}}))
+elif "search/commits" in a:
+    print(json.dumps({"items": [{"commit": {"message": "Revert it\n\nThis reverts commit " + "5" * 40}}, {"commit": {"message": "Fix 1"}}]}))
+elif "search/issues" in a:
+    print(json.dumps({"items": []}))
+else:
+    print("diff --git a/src/a.py b/src/a.py\n+code\ndiff --git a/tests/test_a.py b/tests/test_a.py\n+TEST_TEXT")
+GHPY
+chmod +x "$CU/col/gh"
+printf '{"checker_model": "m", "checker_cutoff": "2026-06-30", "repositories": [{"repo": "o/r", "language": "python", "service": false, "monorepo": false, "usable": true}]}\n' > "$CU/col/c.json"
+COLLECT_GH="$CU/col/gh" python3 -I benchmarks/sets/collect.py pulls --candidates "$CU/col/c.json" --out "$CU/col/out" --pause 0 > "$CU/col/log" 2>&1
+check "set v2 sources: a pull request merged before the cutoff, by a bot, with no test or reverted later is left out" test "$(python3 -I -c 'import json; print([(c["id"], c["issue"], c["full_suite"], c["labels"]) for c in json.load(open("'"$CU"'/col/out/pool.json"))["cases"]])')" = "[('o-r-1', 'o/r#91', None, None)]"
+check "set v2 sources: the patch holds the code alone and the tests are named, never copied" test "$(grep -c '^diff' "$CU/col/out/patches/o-r-1.patch")" = 1 -a -z "$(grep -r TEST_TEXT "$CU/col/out")"
+
+# GATE C2 AND THE DEFAULT LABEL (GitHub issue 939): the default version and the page's sentence follow RESULTS.json. A copy of the engine's constant and page.
+# Planted fault: label_gate_problems() returns [] (the three legs that expect a failure pass nothing and fail).
+CG="$T/custody-gate"; mkdir -p "$CG/benchmarks/sets" "$CG/loki-ts/src/engine10" "$CG/docs"; git -C "$CG" init -q
+cp benchmarks/sets/custody.py benchmarks/sets/MANIFEST.json benchmarks/sets/PREDICTIONS.json "$CG/benchmarks/sets/"
+cg() { printf 'export const LABEL_DEFINITION_VERSION = %s;\n' "$1" > "$CG/loki-ts/src/engine10/types.ts"; printf '%s\n' "$2" > "$CG/docs/PROOF-PASSPORT.md"; printf '%s\n' "$3" > "$CG/benchmarks/sets/RESULTS.json"; (cd "$CG" && python3 -I benchmarks/sets/custody.py check 2>&1 | tail -1); }
+CG_PASS='{"results": [{"gate": "C2", "label_version": 2, "tag": "v13.4.0", "passed": true}]}'; CG_FAIL='{"results": [{"gate": "C2", "label_version": 2, "tag": "v13.4.0", "passed": false}]}'
+check "gate C2: version 2 as the default with no passed result is refused" test "$(cg 2 'Gate C2: not run.' '{"results": []}')" = "custody: check failed: label definition version 2 is the default but no passed result of its gate is recorded in RESULTS.json"
+check "gate C2: version 2 as the default after a failed run is refused" grep -q "version 2 is the default but no passed result" <<< "$(cg 2 'Gate C2: failed (v13.4.0); version 1 stays.' "$CG_FAIL")"
+CG_BOTH='{"results": [{"gate": "C2", "label_version": 2, "tag": "v13.4.0", "passed": true}, {"gate": "C2", "label_version": 2, "tag": "v13.5.0", "passed": false}]}'
+check "gate C2: a later failed run takes an earlier pass back" grep -q "version 2 is the default but no passed result" <<< "$(cg 2 'Gate C2: failed (v13.5.0); version 1 stays.' "$CG_BOTH")"
+check "gate C2: after a failed run the page has to say that version 1 stays" test "$(cg 1 'Gate C2: not run.' "$CG_FAIL")" = 'custody: check failed: docs/PROOF-PASSPORT.md does not say "Gate C2: failed (v13.4.0); version 1 stays."'
+check "gate C2: with a passed result and the page saying so, version 2 may be the default" test "$(cg 2 'Gate C2: passed (v13.4.0).' "$CG_PASS")" = "custody: check ok: 0 set(s)"
+
+# check: a bar larger than the held-out half actually built is refused until the gate is resized
+python3 -I - "$CU" <<'MANPY'
+import json, sys
+cu = sys.argv[1]
+p = cu + "/benchmarks/sets/MANIFEST.json"
+d = json.load(open(p))
+d["sets"]["made-up"]["built"] = json.load(open(cu + "/split/built.json"))
+json.dump(d, open(p, "w"))
+g = cu + "/benchmarks/sets/PREDICTIONS.json"
+q = json.load(open(g))
+q["gates"][0]["bars"]["false_verified"]["of"] = 999
+json.dump(q, open(g, "w"))
+MANPY
+check "custody check: a bar larger than the held-out half built is refused until the gate is resized" grep -q "gate T1: bar false_verified is of 999 but the held-out half holds [0-9]*; resize the gate before the run" <<< "$(cu_err check)"
+git -C "$CU" checkout -q -- benchmarks/sets
+check "custody check: the committed sets directory of this repository passes" bash -c "cd '$ROOT' && TMPDIR="$T" python3 -I benchmarks/sets/custody.py check"
 
 leftover="$(find "$T" -maxdepth 1 -name 'loki-h2h.*' | head -1)"
 check "runner removed its own temp dir" test -z "$leftover"

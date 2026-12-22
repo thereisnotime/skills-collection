@@ -2,14 +2,65 @@
 
 Release steps and local CI details for maintainers.
 
-## Local CI Before Every Push
+## Timing a first run with testers (#923)
 
-`bash scripts/local-ci.sh` runs the hermetic tests under `tests/min/` (see `docs/TESTING.md`); it
-is the pre-push gate and the only test gate (GitHub runs distribution workflows only). `.githooks/pre-push`
-enforces the repo-identity check, `bash -n` on `autonomy/loki`, the secret scan,
-and the red-main warning; a push is not "done" until `git ls-remote origin refs/heads/main` matches
-the local HEAD. `scripts/release.sh` runs no test gate: run `bash scripts/local-ci.sh` before
-cutting a release.
+The bar is 5 of 7 people reaching a label within 15 minutes, on machines that have never had Loki, following `docs/QUICKSTART.md` with nobody helping. No tester has been timed yet.
+
+1. Give each person the link to `docs/QUICKSTART.md` and nothing else. Do not answer questions until they stop.
+2. Afterwards take `~/.loki/first-label.json` from their machine: `seconds`, `label`, and the time of each step.
+3. Write one row per person on issue #923: machine and system, step 3 or step 4, total time, label, where they got stuck, and the issue or fix for it.
+4. Every step that stopped someone gets a fix or an issue before launch. A person who gave up counts as not reached; nobody is dropped from the count.
+
+## Before a ship, and beside it
+
+Before a ship, on the merged tree, in minutes and with no model cost except the last one:
+
+1. `bash tests/min/false-verified.sh`: known-wrong changes must not read VERIFIED. This one is never skipped.
+2. The short checks: the typecheck of `loki-ts`, `packages/control-plane` and its `ui`, the builds, `bun tests/min/fixtures/model-gates.ts "$PWD"`,
+   `LOCAL_CI_ONLY=syntax,hygiene,version-consistency,release-notes,docker-and-zip-sources,pack-contents bash scripts/local-ci.sh`, and the secret
+   scan (gitleaks) over the commits that go out.
+3. One real run of the packed build: `npm pack`, install the archive under a throwaway `HOME`, and take one small task to its label with it.
+
+After the ship, beside the next release, `bash scripts/local-ci.sh` runs in full on the released commit: every hermetic test under `tests/min/`
+(see `docs/TESTING.md`). It is the only full suite (GitHub runs distribution workflows only) and it does not hold a ship back; what it finds is
+fixed in the next release. `scripts/release.sh --ship` itself runs only the syntax, typecheck, version-consistency and release-notes checks and
+gitleaks; the false VERIFIED set runs there only when `false-verified` is a required evidence kind, so run it first yourself.
+
+`.githooks/pre-push` enforces the repo-identity check, `bash -n` on `autonomy/loki`, the secret scan, and the red-main warning; a push is not
+"done" until `git ls-remote origin refs/heads/main` matches the local HEAD.
+
+The adapters are held to the conformance suite. `tests/min/providers-supported.sh` runs its cases on a
+stand-in model for every pinned agent version (`agent_pins` in `providers/model_catalog.json`) and fails
+when a pin has no result file in `providers/conformance/`, or when that file was made with another program than
+`agent_checksums` names. Bumping an agent means its version in `agent_pins`, its sha256 for each platform in
+`agent_checksums` (Claude Code: `manifest.json` in the pinned Agent SDK), and its version and package checksums in
+`docker/Dockerfile.sandbox` (`npm view <package>@<version> dist.integrity`). `.github/workflows/agent-pins.yml` then
+runs the suite on the new program in real containers on the pull request; make that check required on main. After a
+bump, and once per release for the cases only a real model can show, run it and commit the result files:
+
+```
+bun loki-ts/scripts/conformance.ts --adapter all --write          # stand-in model, no spend
+bun loki-ts/scripts/conformance.ts --adapter all --real --write   # release only: spends a few dollars a model
+```
+
+Loki's own loop is part of Loki, so it always runs. Its version is `LOOP_VERSION` in `loki-ts/src/runner/agent_loop.ts` and
+`agent_pins.loki`: raise both when its prompt, its tools or its loop change. Its result file says no case has run; the first run
+replaces it, and only then do the README and the formula name it.
+
+Codex and Gemini CLI are skipped unless their programs are on PATH. Put the pinned ones there for the run, without
+installing anything for the machine; the first run replaces the result files that say no case has run:
+
+```bash
+(cd docker/agents && npm ci --ignore-scripts)    # the versions and checksums the image gets
+PATH="$PWD/docker/agents/node_modules/.bin:$PATH" bun loki-ts/scripts/conformance.ts --adapter codex,gemini --write
+```
+
+When a new model ships, add its row to `providers/model_catalog.json` and its price to `loki-ts/data/model-pricing.json`, then move
+`cli_aliases` to it. Helpers follow. `label_models` in the same catalog names the models the label calls run on (line check, judge,
+reviewer, test writer, proof writer). It does not move with the aliases: change it only after a calibration run on the new model.
+
+An adapter reads "full" only when every case passed, the real-model ones included; otherwise "limited",
+with the missing capabilities and cases named.
 
 After a release ships, run post-release distribution validation:
 - npm: `npm pack loki-mode@<VERSION>`, untar, run `bash package/bin/loki version`
@@ -35,10 +86,10 @@ SKILL.md                                 # Header (line ~6) AND footer (last lin
 Dockerfile                               # LABEL version= AND org.opencontainers.image.version (both, or it drifts)
 docker/Dockerfile.sandbox                # Same two labels
 plugins/loki-mode/.claude-plugin/plugin.json  # "version": "X.Y.Z" (marketplace.json carries no version)
+packages/loki-seal/.claude-plugin/plugin.json   # "version": "X.Y.Z" (the publish-plugin job fails the release when it is not the release version)
 server.json                              # "version" AND packages[loki-mode].version (MCP registry manifest; enforced by tests/test-server-json-current.sh and tests/min/version-consistency.sh)
 CLAUDE.md                                # Version pointer, if present
 dashboard/__init__.py                    # __version__ = "X.Y.Z"
-mcp/__init__.py                          # __version__ = "X.Y.Z"
 CHANGELOG.md                             # Add new version entry at top
 docs/INSTALLATION.md                     # Version header
 wiki/Home.md, wiki/_Sidebar.md, wiki/API-Reference.md
@@ -104,21 +155,21 @@ Hub pages: when the release changes `packages/control-plane/ui` or adds a result
 
 Calibration gate (VERIFY-PLAN V1): when the release changes loki-ts/src/engine10/stages/verify.ts, loki-ts/src/engine10/stages/seal.ts, loki-ts/src/runner/repo_profile.ts, loki-ts/src/engine10/failures.ts, loki-ts/src/util/check_result.ts, loki-ts/src/engine10/closure.ts, loki-ts/src/engine10/proof_rerun.ts or loki-ts/src/util/mutation_proof.ts, run `cd benchmarks/h2h && bash run.sh --suite replay --configs loki-cal-merged,loki-cal-nofix,loki-cal-plant,loki-cal-inert --jobs 1 --timeout 1800 --out results/calibration-<version>.json` (no model, one case at a time, each started at a 1-minute load of 12 or below) and commit it. `scripts/release.sh --ship` refuses the release (SHIP_NO_CALIBRATION) when no calibration file was added or changed since the last tag, (SHIP_CALIBRATION_FEWER_RUNS) when it has fewer valid runs than the previous committed calibration file, and (SHIP_CALIBRATION_WORSE) when its `calibration.false_verified` is higher, or its `calibration.verifier_right` lower, than the previous file's. The first calibration file has no previous one, so only its presence is checked. `bash scripts/release.sh --check-calibration` runs the same check alone.
 
-False VERIFIED set (GitHub issue 771): `tests/min/false-verified.sh` runs 10 known-wrong changes and 2 correct controls delivered by the stub provider through the real verify and seal path (no model call, no network, about 10 seconds a row). `bash scripts/release.sh --check-false-verified --notes <notes file>` runs it, records the result (commit, time, sentence, gaps) under `~/.loki-dev/release-evidence/false-verified/`, and refuses (exit 4) as below. `--ship` runs it only when `false-verified` is a required evidence kind (see Evidence below); otherwise it never runs the set and the notes get a computed `### Evidence` line from the last recorded result whose commit has runtime files identical to the candidate, or "not run on this candidate". When it runs, paste its `FALSE-VERIFIED-SET:` sentence into the notes as a `- ` bullet. It refuses with SHIP_FALSE_VERIFIED when a wrong change that is not a named gap reads VERIFIED or ALREADY_SATISFIED, when one is held by a different rule than the one it targets, when a control is not VERIFIED, when any row is INVALID (a timeout, no receipt, no stub session, a patch that did not apply), or when a named gap starts being caught ("gap closed"); and with SHIP_FALSE_VERIFIED_NOTES, printing the exact bullet, when the notes lack the sentence. A "gap closed" refusal after a label fix is good news: move that row from `GAPS` to its held kind in the same change, so a later regression of that kind refuses. The known gaps (`FALSE-VERIFIED-GAPS:`) are printed on every path. The set measures the label rules with lenient stand-ins for the model roles (line check MET, review PASS), so it does not measure how often real sessions catch the gap rows.
+False VERIFIED set (GitHub issue 771): `tests/min/false-verified.sh` runs 10 known-wrong changes, one planted change per checker rule (the R rows, with their own `FALSE-VERIFIED-RULES` line) and the correct controls, delivered by the stub provider through the real verify and seal path (no model call, no network, about 10 seconds a row). `bash scripts/release.sh --check-false-verified --notes <notes file>` runs it, records the result (commit, time, sentence, gaps) under `~/.loki-dev/release-evidence/false-verified/`, and refuses (exit 4) as below. `--ship` runs it only when `false-verified` is a required evidence kind (see Evidence below); otherwise it never runs the set. The result never goes in the notes. It refuses with SHIP_FALSE_VERIFIED when a wrong change that is not a named gap reads VERIFIED or ALREADY_SATISFIED, when one is held by a different rule than the one it targets, when a control is not VERIFIED, when any row is INVALID (a timeout, no receipt, no stub session, a patch that did not apply), or when a named gap starts being caught ("gap closed"). A "gap closed" refusal after a label fix is good news: move that row from `GAPS` to its held kind in the same change, so a later regression of that kind refuses. The known gaps (`FALSE-VERIFIED-GAPS:`) are printed on every path. The set measures the label rules with lenient stand-ins for the model roles (line check MET, review PASS), so it does not measure how often real sessions catch the gap rows.
 
-Evidence (GitHub issue 776): `--ship` appends a computed `### Evidence` section to the notes, after the Truth meter section. For the candidate (HEAD) it has one bullet per kind, each "yes, on <commit> at <time>" or "not run on this candidate" (release notes are public, so a bullet never carries a machine path or an internal directory name; `--check-evidence --verbose` prints where each kind was read to stderr): `suite`, a full `bash scripts/local-ci.sh` run (LOCAL_CI_ONLY unset) that passed, recorded by local-ci under `~/.loki-dev/release-evidence/suite/`; `false-verified`, the newest `--check-false-verified` record under `~/.loki-dev/release-evidence/false-verified/`; `score`, a blind score in `~/.loki-dev/truth/scores/` (the truth meter's files); `real-run`, rows in the `lever.py userrun` ledger (`~/.loki-dev/db/user-runs.csv`) whose version is the version being shipped. A suite, false VERIFIED or score result counts only when it was recorded on a clean tree at a commit whose runtime files are identical to the candidate (the truth meter's comparison), so a later commit that changes no runtime file keeps it. The ledger records a version, not a commit: to count a real run of the candidate build, record it with `lever.py userrun --version <the version being shipped>`. `bash scripts/release.sh --check-evidence --notes <notes file>` prints the section. Refusing is opt-in: `--require-evidence suite,false-verified,score,real-run` (any subset) makes `--ship` exit 4 with SHIP_EVIDENCE_MISSING when a named kind is not "yes" (real-run needs at least 5 rows, `LOKI_RELEASE_REAL_RUNS_MIN`), and false-verified runs the set at ship. Without the flag the list comes from `~/.loki-dev/release-require-evidence` (kinds separated by commas, spaces or lines, `#` comments); the file is absent today, so the section only reports, because suites run once at the end by founder order. An unknown kind refuses with SHIP_EVIDENCE_UNKNOWN.
+Evidence (GitHub issue 776): Release notes and the changelog never say how a release was checked: no test status, no evidence tag, no Evidence or Truth meter section (`scripts/release-notes.sh` refuses them). `--ship` keeps that record on this machine, in `~/.loki-dev/release-evidence/shipped/v<version>.txt`. For the candidate (HEAD) it has one line per kind, each "yes, on <commit> at <time>" or "not run on this candidate" (`--check-evidence --verbose` prints where each kind was read to stderr): `suite`, a full `bash scripts/local-ci.sh` run (LOCAL_CI_ONLY unset) that passed, recorded by local-ci under `~/.loki-dev/release-evidence/suite/`; `false-verified`, the newest `--check-false-verified` record under `~/.loki-dev/release-evidence/false-verified/`; `score`, a blind score in `~/.loki-dev/truth/scores/` (the truth meter's files); `real-run`, rows in the `lever.py userrun` ledger (`~/.loki-dev/db/user-runs.csv`) whose version is the version being shipped. A suite, false VERIFIED or score result counts only when it was recorded on a clean tree at a commit whose runtime files are identical to the candidate (the truth meter's comparison), so a later commit that changes no runtime file keeps it. The ledger records a version, not a commit: to count a real run of the candidate build, record it with `lever.py userrun --version <the version being shipped>`. `bash scripts/release.sh --check-evidence --notes <notes file>` prints the section. Refusing is opt-in: `--require-evidence suite,false-verified,score,real-run` (any subset) makes `--ship` exit 4 with SHIP_EVIDENCE_MISSING when a named kind is not "yes" (real-run needs at least 5 rows, `LOKI_RELEASE_REAL_RUNS_MIN`), and false-verified runs the set at ship. Without the flag the list comes from `~/.loki-dev/release-require-evidence` (kinds separated by commas, spaces or lines, `#` comments); the file is absent today, so the section only reports, because suites run once at the end by founder order. An unknown kind refuses with SHIP_EVIDENCE_UNKNOWN.
 
 ### 4. Commit and land
 
 Stage files by name (never `git add -A` or `git add .`). A VERSION push to main publishes to npm under `latest` and `next` at once; the
 `publish-npm` job needs only `pack-npm` and never waits on Tests, Security Audit, nightly or the backstop.
-For a manual push (`git push origin main`), run `bash scripts/local-ci.sh` first. GitHub Actions publishes
+For a manual push (`git push origin main`), run the checks of "Before a ship, and beside it" first. GitHub Actions publishes
 npm, then creates the tag and GitHub Release, builds/pushes Docker (including `:latest`), and updates the Homebrew tap. Do not manually
 create tags.
 
 Run the engine end-to-end check alone with `cd loki-ts && bun run test:engine10` (it runs `tests/min/engine10-e2e-stub.sh` through `scripts/local-ci.sh`).
 
-`release.sh --ship` requires no GitHub CI run by default: the gate is one full `bash scripts/local-ci.sh` on the release SHA. To require one again, set LOKI_RELEASE_CI_WORKFLOWS to a comma list of workflow names; `--ship` then refuses with exit 6 (SHIP_CI_NOT_GREEN) unless the latest completed run of each on HEAD, or on its parent when HEAD has none, succeeded, and a gh error or a timeout (LOKI_RELEASE_CI_TIMEOUT_S, default 30) also refuses. `bash scripts/release.sh --check-ci` runs the same check alone.
+`release.sh --ship` requires no GitHub CI run by default: the gate is the false VERIFIED set, the short checks and one real run of the packed build ("Before a ship, and beside it"), and the full `bash scripts/local-ci.sh` runs on the released commit after the ship. To require one again, set LOKI_RELEASE_CI_WORKFLOWS to a comma list of workflow names; `--ship` then refuses with exit 6 (SHIP_CI_NOT_GREEN) unless the latest completed run of each on HEAD, or on its parent when HEAD has none, succeeded, and a gh error or a timeout (LOKI_RELEASE_CI_TIMEOUT_S, default 30) also refuses. `bash scripts/release.sh --check-ci` runs the same check alone.
 
 Before pushing the release commit, run `bash scripts/release.sh --check-clean`: it exits 1 naming any tracked file (for example a stamped `loki-ts/dist/loki.js.map`) the commit left modified; `--bump-only` prints the "stage these files:" list.
 
@@ -126,25 +177,26 @@ Before pushing the release commit, run `bash scripts/release.sh --check-clean`: 
 
 ```bash
 gh run list --limit 1 && gh run watch <run-id>
-npm view loki-mode version
+bash scripts/smoke-channels.sh X.Y.Z   # npm, the npm SDK, PyPI, the container image, Homebrew, the MCP registry
 npm pack loki-mode --dry-run 2>&1 | grep packages/control-plane
-docker pull asklokesh/loki-mode:X.Y.Z && docker run --rm asklokesh/loki-mode:X.Y.Z loki version
-brew update && brew info loki-mode
 gh release view vX.Y.Z
 ```
+
+The Release workflow runs `scripts/smoke-channels.sh` itself as its last job (`smoke-channels`), after every publish job: each channel must serve the
+version and what it serves must start. A red one names the channel. Nothing waits on it.
 
 ### Publish check
 Wait for the Release workflow publish-npm job to land (seconds after the push). `latest` and `next` are set together by that job; do not move them by hand, and never unpublish (npm deprecate is allowed).
 
 ### Distribution Channel Checklist
 
-| Channel | Dashboard API | Control Plane | Memory System | Skills/References |
-|---------|--------------------------|------------------------------|---------------|-------------------|
-| npm     | `dashboard/*.py`         | `packages/control-plane/ui/dist/index.html` | `memory/`     | `skills/`, `references/` |
-| Docker  | `COPY dashboard/`        | `deploy/hub/Dockerfile` (Hub image; not published by release.yml) | `memory/` | `skills/`, `references/` |
-| Homebrew| Full tarball             | Full tarball                 | Full tarball  | Full tarball |
-| VSCode  | DEPRECATED v7.2.0 -- no longer published | -- | -- | -- |
-| Release | Skill-only zip           | N/A                          | N/A           | `references/` |
+| Channel | Dashboard API | Control Plane | Skills/References |
+|---------|--------------------------|------------------------------|-------------------|
+| npm     | `dashboard/*.py`         | `packages/control-plane/ui/dist/index.html` | `skills/`, `references/` |
+| Docker  | `COPY dashboard/`        | `deploy/hub/Dockerfile` (Hub image; not published by release.yml) | `skills/`, `references/` |
+| Homebrew| Full tarball             | Full tarball                 | Full tarball |
+| VSCode  | DEPRECATED v7.2.0 -- no longer published | -- | -- |
+| Release | Skill-only zip           | N/A                          | `references/` |
 
 ### Credentials (GitHub Secrets)
 `NPM_TOKEN`, `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`, `HOMEBREW_TAP_TOKEN`.
@@ -154,3 +206,89 @@ Wait for the Release workflow publish-npm job to land (seconds after the push). 
 ```bash
 npm test
 ```
+
+## Diet ledger: a fate for every shipped folder
+
+`python3 scripts/diet-ledger.py` prints the lines Loki ships (the files git tracks that `package.json` "files" lists), per language and per top-level
+folder, and the net change since the previous release tag; `--line` prints the one line `scripts/release-notes.sh` puts under `### Diet` in every
+release's notes (`tests/min/release-notes.sh` checks it is there). At 12.0.0 it counts 66,575 lines of Python and 24,494 lines of bash in
+`autonomy/loki`.
+
+Every row below names a fate (ported to TypeScript or deleted) and the release that does it. Release names are the rows of the plan's section 8.2
+table. "Basis" says where the fate comes from: "plan 6" and "plan 8.2" are the plan's own words; "proposed" is the ledger's reading of the file, to be
+confirmed when the capability list for that code is written, which happens before the deletion merges (`docs/dev/diet-capability-lists.md` holds the
+lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot be ported: it runs inside the repository's own Python interpreter.
+`tests/min/release-notes.sh` fails when a shipped Python folder, an `autonomy/**/*.sh` file or either named row is missing from these tables.
+
+### `autonomy/loki` and `autonomy/**/*.sh`
+
+| File | Lines | Fate | Target release | Basis |
+| --- | ---: | --- | --- | --- |
+| `autonomy/loki` (bash, no extension) | 24,494 | ported, then deleted with the bash CLI | Scale | plan 6 |
+| `autonomy/app-runner.sh` | 1,944 | ported | 12.1 Base | proposed: plan 6 names deploy and workspace paths in bash for 12.1; this file is read as a deploy path |
+| `autonomy/crash.sh` | 106 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/docker-run.sh` | 464 | ported | 12.1 Base | proposed: plan 6 names deploy and workspace paths in bash for 12.1; this file is read as a deploy path |
+| `autonomy/edit.sh` | 262 | ported | Runner and entry | proposed: loki edit is one provider pass; the plain runner replaces the bash command |
+| `autonomy/grill.sh` | 451 | ported | Plan and goals | proposed: the spec grill belongs to plan/ |
+| `autonomy/hooks/child-cap.sh` | 9 | kept | none | a CLI hook has to be a command; it holds the cap a person set on child sessions |
+| `autonomy/hooks/migration-hooks.sh` | 473 | deleted | Transform | plan 8.2: old modernize code deleted when transform/ ships |
+| `autonomy/hooks/quality-gate.sh` | 51 | ported | Scale | proposed: rest of the bash CLI |
+| `store-episode.sh` (in autonomy/hooks) | 54 | deleted (done, slimming release) | Knowledge | plan 6: memory is replaced by knowledge/ |
+| `autonomy/hooks/track-metrics.sh` | 18 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/hooks/validate-bash.sh` | 1,641 | ported | 13.0 Core | proposed: the command guard is containment |
+| `autonomy/intent.sh` | 414 | ported | Plan and goals | proposed: the intent ledger belongs to plan/ |
+| `autonomy/issue-parser.sh` | 772 | ported | Runner and entry | proposed: tracker entry |
+| `autonomy/issue-providers.sh` | 674 | ported | Runner and entry | proposed: tracker entry |
+| `autonomy/lib/browser-open.sh` | 51 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/lib/chat.sh` | 571 | ported | Runner and entry | proposed: chat entry moves with the runner |
+| `autonomy/lib/bun-entry.sh` | 69 | ported | Scale | the resolver of the TypeScript entry; goes with the last shell command |
+| `autonomy/lib/claude-flags.sh` | 983 | ported | 13.0 Core | plan 8.2: adapter contract |
+| `autonomy/lib/config-map.sh` | 1,160 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/lib/engine10-push-gitlab.sh` | 120 | ported | 12.1 Base | proposed: with engine10-push.sh |
+| `autonomy/lib/engine10-push.sh` | 1,074 | ported | 12.1 Base | proposed: the push child belongs with deploy and integrate |
+| `autonomy/lib/json-output.sh` | 38 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/lib/mcp-config.sh` | 220 | ported | 13.0 Core | proposed: adapter contract |
+| `autonomy/lib/proof-pr.sh` | 380 | ported | 12.2 Launch | proposed: the proof text of a pull request is part of the launch surface |
+| `autonomy/lib/run-summary.sh` | 105 | ported | Scale | proposed: rest of the bash CLI (a TypeScript twin exists) |
+| `autonomy/lib/secret-scan.sh` | 186 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/lib/skill-link-heal.sh` | 189 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/migration-agents.sh` | 500 | deleted | Transform | plan 8.2: old modernize code deleted when transform/ ships |
+| `autonomy/mobile-verify.sh` | 66 | ported | 13.0 Core | proposed: with the bash verify path |
+| `autonomy/notify.sh` | 283 | ported | Runner and entry | plan 8.2: Slack and one tracker as entry and for asks |
+| `autonomy/provider-offer.sh` | 594 | ported | 13.0 Core | proposed: adapter contract |
+| `autonomy/quickstart.sh` | 1,772 | deleted | 12.2 Launch | proposed: loki quickstart is folded in the registry; 12.2 deletes folded commands with no stored run |
+| `autonomy/route.sh` | 646 | ported | 13.0 Core | proposed: what-next and model policy move into the core |
+| `autonomy/sandbox.sh` | 2,287 | ported | 13.0 Core | plan 8.2: containment in the core for every adapter |
+| `autonomy/setup-wizard.sh` | 175 | deleted | 12.2 Launch | proposed: loki setup is folded in the registry; 12.2 deletes folded commands with no stored run |
+| `autonomy/spec.sh` | 859 | ported | Plan and goals | proposed: the living spec belongs to plan/ |
+| `autonomy/telemetry.sh` | 510 | ported | Scale | proposed: rest of the bash CLI |
+| `autonomy/tui.sh` | 382 | deleted | 12.2 Launch | proposed: the terminal UI is a folded path |
+| `autonomy/voice.sh` | 501 | deleted | 12.2 Launch | proposed: voice dictation is a hidden or folded path with no stored run |
+
+### Shipped Python
+
+| Folder or file | Python lines | Fate | Target release | Basis |
+| --- | ---: | --- | --- | --- |
+| `autonomy/trigger-server.py` (named) | 3,660 | ported; kept this release | Runner and entry | proposed: the webhook receiver, remote-submit API and Sentry intake are entry paths; plan 6 names this row. Kept in the slimming release because `loki trigger` in `autonomy/loki` still starts it (line 9647) and TypeScript names it as the shared steering rule |
+| `autonomy/lib/workspace.py` (named) | 1,029 | ported | Plan and goals | plan 4 step 4: work orders are built from it, not beside it; plan 6 names this row |
+| `autonomy/` Python, every other file | 14,475 | ported or deleted with the bash CLI | Scale | plan 6; each file's capability list is written before it is deleted |
+| `memory/` | 15,667 | deleted (done, slimming release) | Knowledge | plan 6: replaced by knowledge/ after the MCP port |
+| `learning/` | 3,254 | deleted (done, slimming release) | Knowledge | plan 6: replaced by knowledge/ after the MCP port |
+| `tools/` | 6,413 | index and search ported; the rest deleted if uncalled | Knowledge | plan 6 and 8.2: the old index tools go in Knowledge |
+| `dashboard/` | 3,735 | deleted | Company | plan 6; proposed target: the Company release's admin and audit pages replace it |
+| `magic/` | 3,316 | kept until the bash CLI goes | Scale | `loki magic` and three MCP tools run on it (`docs/dev/diet-ledger.md`) |
+| `state/` | 191 | kept until the bash CLI goes | Scale | `loki state query` imports `state/sqlite_backend.py` (`docs/dev/diet-ledger.md`) |
+| `agents/custom_agents.py` | 280 | ported | Plan and goals | proposed: with the MCP and managed-agent tools |
+| `agents/hub_install.py` | 665 | ported | Plan and goals | proposed: with the MCP and managed-agent tools |
+| `managed_registry.py` (in agents) | 247 | deleted (done, slimming release) | Plan and goals | nothing called it; row in diet-ledger.md |
+| `events/__init__.py` | 25 | deleted | Company | proposed: the audit rewrite in the Company release replaces the Python event bus |
+| `events/bus.py` | 621 | deleted | Company | proposed: the audit rewrite in the Company release replaces the Python event bus |
+| `integrations/openclaw/bridge/__init__.py` | 1 | ported | Scale | proposed: rest of the Python |
+| `integrations/openclaw/bridge/__main__.py` | 88 | ported | Scale | proposed: rest of the Python |
+| `integrations/openclaw/bridge/schema_map.py` | 181 | ported | Scale | proposed: rest of the Python |
+| `integrations/openclaw/bridge/watcher.py` | 100 | ported | Scale | proposed: rest of the Python |
+| `managed.py` (in providers) | 940 | deleted (done, slimming release) | 13.0 Core | nothing called it; row in diet-ledger.md |
+| `scripts/usage-governor.py` | 1,383 | ported | Runner and entry | proposed: the usage governor belongs to the plain runner |
+| `scripts/vpr-pytest-boot/loki_vpr_boot.py` | 162 | kept | - | proposed: runs inside the verify-pr sandbox for Python repositories, not Loki's own code path |
+| `scripts/vpr-pytest-boot/loki_vpr_plugin.py` | 34 | kept | - | proposed: same |
+| `scripts/vpr-pytest-boot/loki_vpr_site.py` | 18 | kept | - | proposed: same |

@@ -31,6 +31,28 @@ tests are text from the pull request's own run, so they are cleaned, cut at 200 
 the result. When the error says that a package or a command is missing, the result adds that it was not installed in the
 container, or that the pull request removes a file or folder of that name.
 
+## Before you rely on it: replay your own history
+
+```bash
+loki verify-pr --history 20          # the last 20 merged pull requests of this folder's repository
+loki verify-pr --history 20 owner/repo
+loki verify-pr --history status      # how far it is, and the summary so far
+```
+
+It judges each merged pull request as it stood when it was merged, in a background process on this machine, and prints the expected
+time before it starts. With no number it takes as many as fit in an hour, by the median time of earlier replays of the repository, or
+by 175 seconds each when there is none (the one pull request timed so far; the measurement on 40 public pull requests has not run).
+Each pull request gets its own result in `.loki/verify-pr/history/<owner>__<repo>/pr-<N>.json`; `summary.json` holds the counts. Running
+the command again keeps what is done and retries what could not run.
+
+The summary shows the two things history can show:
+
+- **Wrong holds**: pull requests people merged and nobody reverted that the check would have failed.
+- **NOT PROVEN**: pull requests the check could not prove, and how many of those had no test to run.
+
+It gives no number for the opposite error, a wrong change that gets VERIFIED. Merged history holds no planted faults, so it cannot show
+that. The replay needs Docker and `gh`, makes no model call, and posts nothing.
+
 ## Make a pull request VERIFIED
 
 Give the test in the issue the pull request fixes (link it with `Fixes #N` in the pull request description). Either name
@@ -60,12 +82,18 @@ file wins over a file at the same path in the pull request.
 - A test that contains ``` lines needs a longer fence (four backticks).
 - A fence in an issue that is not trusted is ignored.
 - `Check:` lines and fences are also read from comments on that issue by owners, members and collaborators (the newest 16 KB
-  of them), but never from a comment by the pull request's author. The result names the author of each comment it used or
-  left out for that reason.
+  of them).
+- A line or a fence counts only when a person other than the change's author and every committer wrote it, that person is not
+  a bot, and it was there before the change's first commit. Loki reads this from the issue's edit history, so a line added to
+  an older issue later does not count. Every line is named in the result with who wrote it, and an ignored one with the
+  reason. When the history or the commits cannot be read, the line does not count.
+- So a test you paste into the issue after the work started cannot make that pull request VERIFIED. It counts for a change
+  that starts after it.
 
 The command must run vitest, jest, pytest or bun test, because Loki reads the runner's own report file, never only an exit
 code. When a pull request comes out TESTED, the result shows its own test as a fence plus the `Check:` line, ready to paste
-(unless the test is over 32 KiB). Read it first: from the issue it counts as the owner's test, with exactly those lines.
+(unless the test is over 32 KiB), for the next change. Read it first: from the issue it counts as the test of the person who
+puts it there, with exactly those lines.
 
 ### How the test stays out of the pull request's hands
 
@@ -76,26 +104,47 @@ code. When a pull request comes out TESTED, the result shows its own test as a f
 - It runs with the base commit's dependencies, `package.json` files and lockfiles: they decide which program `npx`, `yarn`
   or `pnpm` starts (a `bin` entry or a script can stand in for the test runner).
 - If the check then fails but passes with the pull request's own files or dependencies, the result says so and falls to
-  the pull request's own tests: TESTED at best. The same happens when the pull request adds or changes a symlink, the
-  package's test script or an existing `imports` entry, or when the runner's report shows the check ran tests in a file
+  the pull request's own tests: TESTED at best. The same happens when the pull request adds or changes a symlink, or when the runner's report shows the check ran tests in a file
   the pull request changed. A check that fails either way is NOT PROVEN.
-- A pull request that changes test runner configuration cannot be VERIFIED: it falls to the pull request's own tests, TESTED
-  at best. That includes `.npmrc`, `.env.test`, compiled
-  Python files, anything under `node_modules/` or `__mocks__/`, and keys of `package.json` such as `babel` or `mocha`.
+- A pull request that edits a file that decides how the tests run cannot be VERIFIED: the result lists the files with their
+  kind, says that a person must accept them, and falls to the pull request's own tests, TESTED at best. The list is the
+  same one `loki start` uses: runner configuration (also `.npmrc`, `.env.test`, compiled Python files, anything under
+  `node_modules/` or `__mocks__/`, and keys of `package.json` such as `babel`, `mocha` or an existing script), CI files,
+  agent instructions (`AGENTS.md`, `CLAUDE.md` and the like), `conftest.py`, test setup files and helpers, `Makefile`,
+  `build.rs`, `setup.py`, snapshots and fixtures. A renamed file counts under its old name. A helper, fixture or snapshot
+  the pull request only adds does not count.
+- When the pull request edits a test the base commit has, Loki also runs the base commit's copy of it on the pull request. A
+  test that passes on the base commit and fails there reads "intended change: needs an acceptance line or a person", and the
+  result is TESTED at best. It is never called a failed check.
 - When the branch is behind its base, the check takes the base commit's version of the files above that only the base branch
   changed, and the result says so.
 
+### The merge with the target
+
+What lands is the pull request merged with its target, so a label never holds for the pull request alone:
+
+- Loki merges the head commit with the tip of the target branch as it is now. When the target gained something, the same
+  checks and package suites run on that merge too. A test that fails only there makes the result NOT PROVEN, with the test
+  named.
+- A pull request that does not merge into its target is NOT PROVEN, with the conflicting files named, and nothing runs.
+- The result names both commits. When the head or the target moved while the checks ran, the label is withdrawn and the result
+  says which one moved. A later commit or a moved target voids a result too: run it again.
+- A merge queue's own commit is not checked again.
+
 A check proves the change only with a test that fails on the base commit and passes on the pull request, read from the
-runner's report. A run on the base commit that crashed before any test is not a failure of a test. With `bun test`, a test
-file that imports something the base commit does not have yet is such a crash, so give an existing name in that test.
+runner's report. A run on the base commit that crashed before any test is not a failure of a test.
+
+Loki says why each test failed on the base commit: assertion, missing name, crash or timeout. A test that calls something the
+pull request adds fails there only because the name is missing. So Loki runs it once more on the base commit with a stand-in
+for each added name (TypeScript, JavaScript and Python): it exists, can be called, and returns a value equal to nothing. The
+test counts when it then fails on an assertion. A test that passes with the stand-in only shows that a name is new.
 
 A dependency Loki does not read (named only in `setup.py` or under `[tool.poetry.dependencies]`) is missing on both commits, so a
 pull request that adds a module of that name can turn such a check green: read what it adds.
 
 Limits: a test helper outside any test-named folder or file counts as source, and the code under test runs in the same
-process as the test, so a VERIFIED result does not replace reading the diff of an author you do not trust. When one
-account opened both the issue and the pull request, the result says so. GitHub lets anyone with write access edit another
-person's issue or comment, and Loki does not look at who edited it.
+process as the test, so a VERIFIED result does not replace reading the diff of an author you do not trust. One person with two
+accounts counts as two people.
 
 ## What runs where
 
@@ -146,7 +195,9 @@ Limits per container, each with one override: memory 2g, or 4g for an install (`
 - If you run the Loki Hub, it reads the checks from GitHub with the login of the machine it runs on, and stores none of them.
 
 The check's text can hold the first error of a run and a test the pull request adds. GitHub also keeps the result with the
-workflow run (the short file stores it as an artifact for 7 days).
+workflow run (the short file stores it as an artifact for 7 days). The readable result page and that same result are also in the
+run's `loki-proof` artifact for 30 days, and the check links the run. Anyone who can read the repository's workflow runs can
+open them.
 
 ## The pull request's own tests (TESTED)
 
@@ -185,7 +236,7 @@ on:
 jobs:
   loki:
     permissions: { contents: read, pull-requests: read, issues: read, checks: write }
-    uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v12.0.0
+    uses: asklokesh/loki-mode/.github/workflows/loki-verify-pr.yml@v13.12.1
 ```
 
 1. Add it as `.github/workflows/loki-verify.yml` on the default branch.
@@ -235,7 +286,7 @@ loki verify-pr init --runs-on ubuntu-latest
 
 writes one longer file that calls no action and no reusable workflow: the same two jobs and the merge queue job, with the labels you give.
 
-Both files run on `pull_request` and `merge_group`, never `pull_request_target`, and also when a pull request is edited, because that is how its
+Both files run on `pull_request` and `merge_group`, never `pull_request_target` (only the signed form below does), and also when a pull request is edited, because that is how its
 target branch changes. A check belongs to a commit, not to a target branch, so a result against another branch than the
 default one is never a success: the pull request could be pointed at the default branch afterwards. A file written by an
 older version has no `types:` line: run `loki verify-pr init --force` to get it. That replaces the file and keeps two things
@@ -257,10 +308,67 @@ one that counts. A pull request still has to pass the required check to enter th
 weakened. A file written by an earlier version does not have this: run `loki verify-pr init --force` to get it. This is
 built and tested offline; it has not yet been run on a real merge queue.
 
-**A required check is only as safe as the workflow file.** GitHub runs a `pull_request` workflow from the pull request's own
-version of the file, so someone who can push a branch to the repository can edit `loki-verify.yml`, or add a workflow, and
-post a green "Loki verify" without running anything. If you rely on the check, require a code owner's review for
-`.github/workflows/`, or use a required workflow set by the organization.
+**A required check must be paired with a review rule on workflow files.** GitHub runs a `pull_request` workflow from the pull
+request's own version of the file, so someone who can push a branch to the repository can edit `loki-verify.yml`, or add a
+workflow, and post a green "Loki verify" without running anything. So a required "Loki verify" proves nothing on its own:
+require a code owner's review for `.github/workflows/**`, or use a required workflow set by the organization. This stays true
+with a signed statement (below): a check is a mark anyone with a write token can post, and only the statement can be checked.
+
+## A signed statement of the result
+
+**Built and tested with a stand-in GitHub and a stand-in Sigstore. No pull request on GitHub has been signed with it yet.**
+Try it on one repository first.
+
+```bash
+loki verify-pr init --attest
+```
+
+writes the same check in a form the pull request cannot touch, plus a job that signs each result:
+
+- The file runs on `pull_request_target`, so GitHub takes it from the default branch and not from the pull request. It does
+  nothing until it is merged there.
+- The `loki` job is the check described above. It never checks the pull request's code out into the job: it fetches the
+  commits as data with a read-only token and runs the code only in the containers with no network and no token.
+- The `sign` job runs after it. It holds `id-token: write`, the job's own identity, and nothing else. It checks out nothing,
+  runs no pull request code and reads the result as data. It signs only when the result is for this pull request and this
+  commit, and a check that could not run is not signed because it has no label.
+- Pull requests from forks work too: the job belongs to your repository, not to the fork. GitHub does not hold these runs for
+  approval the way it can hold a `pull_request` run by a new contributor, so anyone who can open a pull request uses your
+  Actions minutes.
+
+The statement is a file, `loki-statement.sigstore.json`, in the run's `loki-statement` artifact: an in-toto statement with
+SLSA provenance inside, in a Sigstore bundle. No key is kept anywhere. Anyone can check it, on a machine that has never seen
+the repository:
+
+```bash
+gh run download RUN_ID --repo owner/repo --name loki-statement
+loki verify loki-statement.sigstore.json --repo owner/repo --branch main --commit COMMIT_SHA
+```
+
+You say what you are about to trust: the repository, its default branch and the commit. The statement cannot vouch for those
+itself. `loki verify` accepts it only when it was signed by `.github/workflows/loki-verify.yml` on that branch of that
+repository, on `pull_request_target`, on a GitHub-hosted runner, and is about that commit. A copy of the workflow on another
+branch, in a pull request or in another repository signs under another name and is refused.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | The statement holds, and its label is VERIFIED against the default branch. |
+| 1 | It does not hold (`NOT ATTESTED`): changed, signed by something else, or about another commit. |
+| 2 | It was not checked: something is missing, or Sigstore's public keys could not be read. |
+| 4 | It holds, and the label is TESTED, NOT PROVEN or limited to another branch. |
+
+What it does not show: that the change is right beyond what the label says, or that the default branch's own workflow file is
+the one Loki wrote. Someone who can merge to the default branch can change that file; the statement names the commit it had.
+
+**Logs and private repositories.** For a public repository Sigstore's public service signs, and records the signature, the
+repository's name and the workflow's commit in a public log for good. A private or internal repository is never sent there:
+the `sign` job stops and says so. To sign there, run your own Sigstore and put its signing config (the standard JSON) in the
+repository variable `LOKI_SIGSTORE_CONFIG`. It may name a log of your own, or no log and only a time stamp authority. The
+statement says which: `log` is `public`, `private` or `none`. Whoever checks it passes your Sigstore's keys with
+`--trusted-root FILE`, which also works offline.
+
+The format, every field and the checking steps are in [the statement specification](STATEMENT-SPEC.md), with a set of good and
+forged statements for other tools.
 
 ## Private repositories
 
@@ -283,7 +391,8 @@ Private packages are a separate matter and are not supported: see the install ru
 github.com. `owner/repo#N` then means that server, and `https://HOST/owner/repo/pull/N` is accepted for github.com and for
 exactly that host. The token for it is `GH_ENTERPRISE_TOKEN`, else `GITHUB_ENTERPRISE_TOKEN`, else the login `gh` has
 for it; `GH_TOKEN` is for github.com (and `*.ghe.com`), as in `gh`, and is never sent to your server. `loki start <PR url>`
-and `loki verify <PR url>` know github.com URLs only, so use `loki verify-pr` for such a server.
+and `loki verify <PR url>` know github.com URLs only, so use `loki verify-pr` for such a server. To run an issue of it, see
+[server-hosted-github.md](server-hosted-github.md).
 
 ```bash
 GH_HOST=ghe.example.com loki verify-pr owner/repo#123
@@ -307,6 +416,15 @@ The runner needs:
 
 The pull request's code runs only in containers, but a pull request can also change workflow files, and those run on your
 runner. Keep approval on for runs from forks, and prefer a runner that is thrown away after each job.
+
+## Label definition version 2, beside the result
+
+`loki verify-pr owner/repo#123 --label-version 2` also asks whether a test the base commit already has, and the pull request
+leaves alone, fails there and passes on the pull request. Loki runs the base tests that read the changed code (at most 20
+files) with the base commit's test files and dependencies, three times on each side; a test counts when it fails each time on
+the same assertion and passes each time here, the package suites pass, and so does the merge with the target. The reading is in
+`label_v2` of the result file and on the last lines. It is a report: the verdict, the exit code and the "Loki verify" check stay
+those of version 1 until version 2 has passed its own measurement (`docs/PROOF-PASSPORT.md`).
 
 ## Commands
 

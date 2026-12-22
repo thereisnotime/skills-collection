@@ -1,6 +1,6 @@
 # Constitution Template
 
-Copy this template to `.specify/memory/constitution.md`. This must be created and approved **before** any feature specs are written. All technical decisions throughout the project must reference and align with it.
+Copy this template to `.specify/memory/constitution.md`. Create it at project setup, **before** the first feature specs are written; do not block later spec work on an approval step. All technical decisions throughout the project must reference and align with it.
 
 ---
 
@@ -73,7 +73,7 @@ Be explicit. Vague rules get ignored.
 This constitution can be amended when requirements evolve. To amend:
 1. Propose the change with rationale
 2. Document the impact on existing features
-3. Get explicit approval before updating
+3. Update it in place — if the amendment itself is a material product decision the owner has not settled, ask the owner; routine amendments need no approval step
 4. Note the amendment in a changelog at the bottom of this file
 
 ## Amendment Log

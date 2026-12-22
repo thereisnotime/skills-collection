@@ -61,10 +61,22 @@ and any cited receipt found locally or via `--receipt` is VERIFIED. An edited
 doc or a wrong `--expect-sha` is TAMPERED (1). A fetch failure, a non-200, a
 non-JSON or oversize body, or an unknown kid is UNCHECKED (2), never VERIFIED.
 
+## A pull request check signed by a workflow
+
+A receipt is signed with a key the machine that ran Loki holds. A pull request check can instead be signed by a workflow the
+pull request cannot change, with no key at all: `loki verify-pr init --attest`, described in [verify-pr.md](verify-pr.md).
+Both formats, and how to check each, are in [STATEMENT-SPEC.md](STATEMENT-SPEC.md).
+
+## The statement schema
+
+The receipt is the statement of a run. Its format is published as a JSON schema, [schemas/statement.schema.json](../schemas/statement.schema.json), with a version field (`version`, today 2), so you can read and check a statement with your own tools: both commits, the label (`verdict`) and the version of the label definitions that decided it (`label_definition_version`), the adapter with its version and checksum (`adapter`), the model the building sessions were started with, by the name they were given, and the host the requests went to (`model_used`), the isolation tier the sessions ran in (`isolation`), the models of the checker's own roles with any override listed (`checker_roles`), each check with its source and its before and after results, and each acceptance line. A block that could not be filled says `{"unknown": "<reason>"}`; it is never left out. Receipts sealed before these blocks existed carry none of them and still verify.
+
+A change to the schema needs a version bump and a new line in `schemas/statement.schema.sha256`; a test compares the file's hash with the version. A receipt is signed with the local key named in `verification.kid`; what an outside identity signs is the pull request check above.
+
 ## Honest limits
 
 - A signature proves **provenance and integrity**, not correctness. The
-  receipt's own verdict (VERIFIED, PARTIAL, FAILED and the rest) is computed
+  receipt's own verdict (VERIFIED, NOT PROVEN, FAILED and the rest) is computed
   from the checks it records and remains the correctness statement; `loki
   verify` exits 4 for an intact receipt of a run that did not verify.
 - Signing does not retroactively protect receipts generated unsigned.

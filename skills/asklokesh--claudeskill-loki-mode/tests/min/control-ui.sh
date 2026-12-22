@@ -6,7 +6,7 @@
 # Planted defects used to prove this test can fail (each reverted afterwards):
 #   1. ui/src/lib/model.ts bucket(): drop the `blocked.has` line, the "holding a question" leg must fail.
 #   2. ui/src/lib/model.ts money(): return "$0.00" for a null cost, the unpriced leg must fail.
-#   3. ui/src/components/Spend.tsx: add the text "Sample data", the no-sample-data leg must fail.
+#   3. ui/src/components/Montrics.tsx: add the text "Sample data", the no-sample-data leg must fail.
 #   4. server/spawn.ts planStart(): drop `...roleArgs` from the flags, the roles and check legs must fail.
 #   5. server/app.ts detail(): drop `code: "run_not_found"`, the run-not-found leg must fail (#744).
 #   6. ui/src/api.ts explainHttp(): return the out-of-date sentence when versions match, the uncoded-404 leg must fail (#744).
@@ -16,13 +16,11 @@
 #   returns the success line (C6).
 #   5. server/routes/service.ts: drop the not-supervised (409) check, the "each guard refuses in order" leg must fail.
 #   6. server/routes/service.ts: drop originOk and the same-host rule, the same leg must fail.
-#   loki improve B7 (run 2026-12-07): components/Causes.tsx renders Details open by default, the "causes view (B7): the plain sentence comes
-#   first, Details are closed" leg fails.
 #   Tenancy (lane A4, fixtures/control-tenancy.ts and the loki enterprise legs below; each committed first, then reverted by file): P1 to P24,
 #   listed in fixtures/control-tenancy.ts.
 #   F2 #760 (display label; each turned its leg red on the final F2 commit): model.ts labelOf returns the verdict (chip leg); tone gives
-#   "bad" for READY FOR REVIEW (chip leg); runs.ts displayFor ignores pre_red_checks in hold_labels.ts displayFactsOf (the FireLater#101 leg
-#   reads PARTIAL, 2 checks fail).
+#   "bad" for TESTED (chip leg); runs.ts displayFor ignores pre_red_checks in hold_labels.ts displayFactsOf (the FireLater#101 leg
+#   reads NOT PROVEN, 2 checks fail).
 #   Work queue (lane B1, fixtures/control-queue.ts and the two-process proof below; plants listed in fixtures/control-queue.ts).
 #   Hub wiring (fixtures/control-ui.ts "hub wiring" legs, run 2026-12-09 on rel-hub-final after commit 87d7cdf43, each turned only its own leg red):
 #   api.ts postDecision drops the note (H1); CheckItems.tsx canReady ignores all_fair (H2); api.ts postSteer sends { message } (H3); api.ts
@@ -32,8 +30,11 @@
 #   requested repository with no checkout (R2). Each turned the "New work's default repository" leg red.
 #   Release B promise list and stage reasons (legs written, not run; the founder deferred suites to the final pass): runs.ts promiseView: read only
 #   stage.completed for the plan (the skipped row reads null) (B-P1); drop the intake-promise judge-event fallback (the cut row reads null) (B-P2);
-#   detail.ts timelineOf: drop the why (the strip row reads "skipped") (B-P3); skippedWhy: take the first member's reason instead of the plan's (the
+#   detail.ts skippedSay: drop the why (the line names the stage alone) (B-P3); skippedWhy: take the first member's reason instead of the plan's (the
 #   strip row reads the Wall's default reason) (B-P4).
+#   Hub fix release, Needs you cards (leg written, not run; the founder deferred suites to the final pass): NeedsYou.tsx stops drawing need.steps (C1);
+#   NeedsYou.tsx draws the Odd.record chip through the label chip, so the label changes (C2); NeedsYou.tsx drops need.app (C3); Shell.tsx draws the Start
+#   pill when canStart is false (C4); lib/data.ts useAct no longer calls pulse() (C5); styles.css puts the phone badge back at right:calc(50% - 22px) (C6).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 need bun
@@ -57,7 +58,7 @@ case "$res" in *PASS*) ;; *) bad "driver printed no legs: $(head -3 <<< "$res" |
 if grep -rqiE "sample data|loki-factory-v7" "$CP/ui/src" "$T/dist" 2>/dev/null; then bad "sample data text found in the UI source or build"; else ok "no sample data text in the UI"; fi
 if grep -rqE "fonts.googleapis|cdn\." "$T/dist" 2>/dev/null; then bad "the build loads a remote font or script"; else ok "the build loads nothing remote"; fi
 
-# ---- Control Plane tenancy (lane A4, LOKI_TENANCY=1): driver tests/min/fixtures/control-tenancy.ts, in-process, nothing bound or spawned ----
+# ---- Control Plane tenancy (lane A4; on by default since #991): driver tests/min/fixtures/control-tenancy.ts, in-process, nothing bound or spawned ----
 echo "TEST: control plane tenancy (organisations, roles, scoped tokens)"
 mkdir -p "$T/tenancy"
 res="$(bun "$ROOT/tests/min/fixtures/control-tenancy.ts" "$ROOT" "$T/tenancy" 2>&1)"
@@ -66,24 +67,23 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "tenancy driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
-# `loki enterprise`: with the switch off the old default (tokens.json) is kept; with LOKI_TENANCY=1 it writes the store through `loki control tenancy`.
+# `loki enterprise` writes the store through `loki control tenancy`; LOKI_TENANCY=0 turns organisations off and both refuse.
 ent() { (cd "$T" && env HOME="$T/home" LOKI_CONTROL=0 LOKI_CONTROL_DB="$T/tenancy/cli.db" "$@" </dev/null 2>&1); }
-eo="$(ent bash "$ROOT/autonomy/loki" enterprise token generate old-style)"; e_rc=$?
-[ "$e_rc" = 0 ] && grep -q '"old-style"' "$T/home/.loki/dashboard/tokens.json" 2>/dev/null && grep -qE '^  loki_' <<< "$eo" && [ ! -e "$T/tenancy/cli.db" ] \
-    && ok "switch off: loki enterprise token generate keeps writing ~/.loki/dashboard/tokens.json and touches no store" || bad "switch off: rc $e_rc, $(head -c 300 <<< "$eo")"
-ct="$(ent env -u LOKI_TENANCY bun "$ROOT/loki-ts/src/cli.ts" control tenancy org create sneaky)"; ct_rc=$?
-[ "$ct_rc" = 2 ] && grep -q 'LOKI_TENANCY=1' <<< "$ct" && [ ! -e "$T/tenancy/cli.db" ] \
-    && ok "switch off: loki control tenancy refuses (exit 2, names LOKI_TENANCY) and writes no store" || bad "switch off: loki control tenancy rc $ct_rc: $(head -c 300 <<< "$ct")"
-ent env -u LOKI_TENANCY bun "$ROOT/loki-ts/src/cli.ts" control tenancy >/dev/null; na_rc=$?
-ent env -u LOKI_TENANCY bun "$ROOT/loki-ts/src/cli.ts" control tenancy help >/dev/null; nh_rc=$?
+for how in "bash $ROOT/autonomy/loki enterprise" "bun $ROOT/loki-ts/src/cli.ts control tenancy"; do
+    # shellcheck disable=SC2086
+    ct="$(ent env LOKI_TENANCY=0 $how org create sneaky)"; ct_rc=$?
+    [ "$ct_rc" = 2 ] && grep -q 'LOKI_TENANCY=0' <<< "$ct" && [ ! -e "$T/tenancy/cli.db" ] \
+        && ok "organisations off: ${how##*/} refuses (exit 2, names LOKI_TENANCY) and writes no store" || bad "organisations off: $how rc $ct_rc: $(head -c 300 <<< "$ct")"
+done
+ent bun "$ROOT/loki-ts/src/cli.ts" control tenancy >/dev/null; na_rc=$?
+ent bun "$ROOT/loki-ts/src/cli.ts" control tenancy help >/dev/null; nh_rc=$?
 [ "$na_rc" = 2 ] && [ "$nh_rc" = 0 ] && ok "loki control tenancy with no command exits 2; help exits 0" || bad "control tenancy no-command rc $na_rc, help rc $nh_rc"
-rm -f "$T/home/.loki/dashboard/tokens.json"
-L() { ent env LOKI_TENANCY=1 bash "$ROOT/autonomy/loki" enterprise "$@"; }
+L() { ent bash "$ROOT/autonomy/loki" enterprise "$@"; }
 s1="$(L org create acme --name Acme)"; s2="$(L org repos acme --add acme/api)"; s3="$(L user create alice)"; s4="$(L member add acme alice --role member)"
 to="$(L token generate laptop --org acme --user alice -e 30)"; t_rc=$?
 tok="$(grep -oE 'lkt_[0-9a-f]{12}_[A-Za-z0-9_-]{43}' <<< "$to" | head -1)"
 [ "$t_rc" = 0 ] && [ -n "$tok" ] && grep -q 'shown only once' <<< "$to" && grep -q 'Expires:' <<< "$to" && [ ! -e "$T/home/.loki/dashboard/tokens.json" ] \
-    && ok "LOKI_TENANCY=1: org, user, member and token create go to the store; the token is printed once; no tokens.json" || bad "tenancy CLI: rc $t_rc, $s1 / $s2 / $s3 / $s4 / $(head -c 300 <<< "$to")"
+    && ok "by default: org, user, member and token create go to the store; the token is printed once; no tokens.json" || bad "tenancy CLI: rc $t_rc, $s1 / $s2 / $s3 / $s4 / $(head -c 300 <<< "$to")"
 if [ -n "$tok" ]; then
     stored="$(python3 -I -c 'import sqlite3,sys,hashlib; c=sqlite3.connect(sys.argv[1]); h=c.execute("select secret_sha256 from api_tokens where name=?",("laptop",)).fetchone()[0]; print("hash-only" if h==hashlib.sha256(sys.argv[2][17:].encode()).hexdigest() else "other")' "$T/tenancy/cli.db" "$tok" 2>&1)"
     sec="${tok:17}"  # after lkt_<12 hex id>_ (the base64url secret may itself hold an underscore)
@@ -92,33 +92,68 @@ if [ -n "$tok" ]; then
     if grep -q 'laptop' <<< "$tl" && ! grep -qF "$sec" <<< "$tl$ta" && ! grep -q 'secret_sha256' <<< "$ta"; then ok "token list shows the token without its secret or hash"; else bad "token list: $(head -c 300 <<< "$tl")"; fi
     rv="$(L token revoke laptop)"; tl2="$(L token list)"; ta2="$(L token list --include-revoked)"; dl="$(L token delete laptop)"; d_rc=$?
     grep -q '^Revoked' <<< "$rv" && ! grep -q 'laptop' <<< "$tl2" && grep -q 'REVOKED. laptop' <<< "$ta2" && [ "$d_rc" = 2 ] \
-        && ok "token revoke keeps the record (listed with --include-revoked), and delete is refused under LOKI_TENANCY=1" || bad "revoke: $rv / $tl2 / $ta2 / delete rc $d_rc"
+        && ok "token revoke keeps the record (listed with --include-revoked), and delete is refused" || bad "revoke: $rv / $tl2 / $ta2 / delete rc $d_rc"
 fi
-cr="$(ent env LOKI_TENANCY=1 bash "$ROOT/autonomy/loki" control tenancy token revoke no-such-token)"; cr_rc=$?
-cl="$(ent env LOKI_TENANCY=1 bash "$ROOT/autonomy/loki" control tenancy org list)"; cl_rc=$?
+cr="$(ent bash "$ROOT/autonomy/loki" control tenancy token revoke no-such-token)"; cr_rc=$?
+cl="$(ent bash "$ROOT/autonomy/loki" control tenancy org list)"; cl_rc=$?
 [ "$cr_rc" = 1 ] && grep -q 'no token no-such-token' <<< "$cr" && [ "$cl_rc" = 0 ] && grep -q '^acme' <<< "$cl" \
     && ok "LOKI_CONTROL=0: loki control tenancy still runs; a revoke of an unknown token exits 1" || bad "control tenancy under LOKI_CONTROL=0: revoke rc $cr_rc ($cr), list rc $cl_rc ($cl)"
-st="$(ent env LOKI_TENANCY=1 bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
-s0="$(ent env -u LOKI_TENANCY bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
-grep -q 'Tenancy: *Enabled' <<< "$st" && grep -q 'Owner Token:' <<< "$st" && grep -q 'Token Auth: *Disabled' <<< "$s0" && ! grep -qE 'Tenancy|Owner Token|LOKI_TENANCY' <<< "$s0" \
-    && ok "loki enterprise status shows the tenancy lines only with LOKI_TENANCY on; off it keeps the Token Auth line" || bad "status on: $(head -c 200 <<< "$st") / off: $(head -c 300 <<< "$s0")"
-th0="$(ent env -u LOKI_TENANCY bash "$ROOT/autonomy/loki" enterprise --help | sed 's/\x1b\[[0-9;]*m//g')"
-th1="$(ent env LOKI_TENANCY=1 bash "$ROOT/autonomy/loki" enterprise --help | sed 's/\x1b\[[0-9;]*m//g')"
-tr0="$s0$th0" tr1="$st$th1"
-! grep -q 'LOKI_ENTERPRISE_AUTH=true' <<< "$tr0$tr1" && ! grep -q 'requires LOKI_ENTERPRISE_AUTH' <<< "$tr0$tr1" && ! grep -q 'LOKI_OIDC_ISSUER=https' <<< "$tr0$tr1" \
-    && grep -q 'export LOKI_CONTROL_TOKEN' <<< "$s0" && grep -q 'export LOKI_CONTROL_TOKEN' <<< "$st" && grep -q 'not read them' <<< "$th0" && ! grep -q 'LOKI_TENANCY' <<< "$tr0" \
-    && grep -q 'export LOKI_TENANCY=1' <<< "$th1" && grep -q 'org|user|member|team <cmd>' <<< "$th1" \
-    && ok "truth fix: enterprise status and --help never say LOKI_ENTERPRISE_AUTH gives token auth or that OIDC works (switch off and on); tenancy text only when on" \
-    || bad "enterprise status/help: off $(head -c 300 <<< "$tr0") / on $(head -c 300 <<< "$tr1")"
-agree=1; for v in 1 true TRUE True tRuE yes 0 on; do
+st="$(ent bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
+s0="$(ent env LOKI_TENANCY=0 bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
+grep -q 'Tenancy: *Enabled' <<< "$st" && grep -q 'Owner Token:' <<< "$st" && grep -q 'Tenancy: *Off' <<< "$s0" \
+    && ok "loki enterprise status says organisations are on by default, and off with LOKI_TENANCY=0" || bad "status on: $(head -c 200 <<< "$st") / off: $(head -c 300 <<< "$s0")"
+th1="$(ent bash "$ROOT/autonomy/loki" enterprise --help | sed 's/\x1b\[[0-9;]*m//g')"
+! grep -qE 'LOKI_ENTERPRISE_AUTH=true|requires LOKI_ENTERPRISE_AUTH|LOKI_OIDC_ISSUER=https|tokens\.json' <<< "$st$th1" && grep -q 'org|user|member|team <cmd>' <<< "$th1" \
+    && ok "truth fix: enterprise status and --help never say LOKI_ENTERPRISE_AUTH gives token auth, and name no token file nothing reads" || bad "enterprise status/help: $(head -c 300 <<< "$st$th1")"
+agree=1; for v in 1 true yes 0 false FALSE False off oFf; do
     ts="$(env LOKI_TENANCY="$v" bun -e 'const m = await import(process.argv[1]); console.log(m.tenancyOn(process.env) ? "on" : "off")' "$ROOT/packages/control-plane/src/db/tenancy.ts" 2>&1)"
     bs="$(ent env LOKI_TENANCY="$v" bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g' | grep -q 'Tenancy: *Enabled' && echo on || echo off)"
     [ "$ts" = "$bs" ] || { agree=0; bad "LOKI_TENANCY=$v: TypeScript $ts, bash $bs"; }
 done
-[ "$agree" = 1 ] && ok "LOKI_TENANCY means the same in TypeScript and bash for 1 true TRUE True tRuE yes 0 on"
+[ "$agree" = 1 ] && ok "LOKI_TENANCY means the same in TypeScript and bash for 1 true yes 0 false FALSE False off oFf"
 so="$(ent env LOKI_OIDC_ISSUER=https://idp.example LOKI_OIDC_CLIENT_ID=x bash "$ROOT/autonomy/loki" enterprise status | sed 's/\x1b\[[0-9;]*m//g')"
-grep -q 'OIDC/SSO: *Not implemented' <<< "$so" && ! grep -q 'idp.example' <<< "$so" && ! grep -q 'LOKI_OIDC_ISSUER=https' <<< "$so" \
-    && ok "truth fix: loki enterprise status no longer reports OIDC as enabled or tells you to configure it" || bad "status with OIDC set: $(head -c 400 <<< "$so")"
+grep -q 'LOKI_OIDC_\* / LOKI_ENTERPRISE_AUTH enable no login' <<< "$so" && grep -q 'sign-in show <org>' <<< "$so" && ! grep -q 'idp.example' <<< "$so" \
+    && ok "truth fix: loki enterprise status says the old LOKI_OIDC_ names enable nothing, and names the command that does" || bad "status with OIDC set: $(head -c 400 <<< "$so")"
+# ---- Signing in through an identity provider, roles and SCIM (#860): driver tests/min/fixtures/control-people.ts, two made-up providers in-process ----
+echo "TEST: sign-in through an identity provider, roles and provisioning"
+mkdir -p "$T/people"
+res="$(bun "$ROOT/tests/min/fixtures/control-people.ts" "$ROOT" "$T/people" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "people: ${l#PASS }" ;; FAIL\ *) bad "people: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "people driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ---- The audit export, its stream to a security team's system and spend caps (#850, #861, #862): driver tests/min/fixtures/control-audit.ts, in-process ----
+echo "TEST: audit export, audit streams and spend caps"
+mkdir -p "$T/audit"
+res="$(bun "$ROOT/tests/min/fixtures/control-audit.ts" "$ROOT" "$T/audit" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "audit: ${l#PASS }" ;; FAIL\ *) bad "audit: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "audit driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# The way a person meets a cap and what their run records (#862, #850): a real Hub on a free port and the real command with the stub provider.
+echo "TEST: a start held to an admin's cap, and what the run then records about its start"
+CR="$T/capped"; FIX="$ROOT/tests/min/fixtures/e2e"; CTOK="cap-suite-$$-$RANDOM"
+cp -R "$FIX/repo" "$CR"; git -C "$CR" init -q -b main; git -C "$CR" config user.name cap; git -C "$CR" config user.email cap@example.invalid
+git -C "$CR" add calc.ts calc.test.ts bunfig.toml; git -C "$CR" commit -q -m base; git -C "$CR" remote add origin https://github.com/acme/capped.git
+(cd "$T/audit" && exec env LOKI_CONTROL_TOKEN="$CTOK" LOKI_CONTROL_DB="$T/audit/hub.db" PORT=0 bun "$CP/src/server/serve.ts" >"$T/audit/hub.log" 2>&1) & cap_pid=$!
+trap 'kill "$cap_pid" 2>/dev/null; _min_cleanup' EXIT
+i=0; while [ $i -lt 100 ] && ! grep -q 'listening on' "$T/audit/hub.log" 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
+CURL="$(sed -n 's/^loki-control listening on \(http:[^ ]*\)/\1/p' "$T/audit/hub.log" | head -1 | sed 's:/*$::')"
+cap_run() { (cd "$CR" && env LOKI_CONTROL=1 LOKI_CONTROL_AUTOSTART=0 LOKI_CONTROL_URL="$CURL" LOKI_CONTROL_TOKEN="$CTOK" LOKI_ACTOR=mia LOKI_CLAUDE_CLI="$FIX/bin/claude" LOKI_E10_INVOKER=cli \
+    PATH="$FIX/bin:$PATH" E2E_STUB_MODE=good bash "$ROOT/bin/loki" "add a multiply(a, b) function to calc.ts" --no-pr </dev/null 2>&1); }
+hub_cap() { curl -s -o /dev/null -w '%{http_code}' -X PUT -H "authorization: Bearer $CTOK" -H 'content-type: application/json' --data "{\"scope\":\"person\",\"subject\":\"mia\",\"usd\":$1}" "$CURL/v1/org/caps"; }
+c0="$(hub_cap 0)"; co="$(cap_run)"; c_rc=$?
+[ "$c0" = 200 ] && [ "$c_rc" = 3 ] && grep -q 'run not started: mia has spent \$0.00 of the \$0.00 a month an admin of main allows' <<< "$co" && [ -z "$(ls "$CR/.loki/runs" 2>/dev/null | grep '^e10-')" ] \
+    && ok "a start over the cap exits 3 with one line and starts nothing" || bad "over the cap: put $c0, rc $c_rc: $(tail -c 400 <<< "$co")"
+c1="$(hub_cap 500)"; co="$(cap_run)"
+i=0; while [ $i -lt 50 ] && ! curl -s -H "authorization: Bearer $CTOK" "$CURL/v1/audit/export" | grep -q '"action":"run.end"'; do sleep 0.2; i=$((i + 1)); done
+ce="$(env LOKI_CONTROL=0 LOKI_CONTROL_URL="$CURL" LOKI_CONTROL_TOKEN="$CTOK" bash "$ROOT/autonomy/loki" audit export 2>&1 | grep '"action":"run.start"')"
+[ "$c1" = 200 ] && grep -q '"actor":"mia"' <<< "$ce" && grep -q '"session":"ci"' <<< "$ce" && grep -q '"trigger":"ci"' <<< "$ce" && grep -q '"login_kind":"subscription"' <<< "$ce" \
+    && ok "raised, the run goes, and loki audit export names who started it, how, and the kind of login" || bad "raised: put $c1: $ce / $(tail -c 300 <<< "$co")"
+kill "$cap_pid" 2>/dev/null; wait "$cap_pid" 2>/dev/null; trap _min_cleanup EXIT
+
 # ---- Loki Hub server routes (/v1/work, /v1/runners, checks, merge): driver tests/min/fixtures/control-hub.ts, in-process, scratch git repos ----
 echo "TEST: control plane Hub routes (work grouping, hidden rule, checks and diff, merge, runners, tenancy)"
 mkdir -p "$T/hub"
@@ -244,6 +279,36 @@ PY
 echo "  store race: $hv"
 case "$hv" in OK\ *) ok "four processes on one store, cap 1: 400 items leased once each, never two at once" ;; *) bad "store race: $hv" ;; esac
 
+# ---- The store on Postgres (#1000): control-store.ts, then the drivers above again with every store a Postgres database (fixtures/on-postgres.ts). A server
+# of this suite's own under $T on a free port, stopped by its PID. Skipped by name when this machine has no initdb.
+echo "TEST: the Hub's store on Postgres (two servers on one database, and the route drivers again)"
+PGBIN=""; for d in /opt/homebrew/opt/postgresql@*/bin /usr/local/opt/postgresql@*/bin /usr/lib/postgresql/*/bin; do [ -x "$d/pg_ctl" ] && [ -x "$d/initdb" ] && PGBIN="$d"; done
+if [ -z "$PGBIN" ]; then
+    echo "  SKIP: postgres (no pg_ctl and initdb on this machine)"
+else
+    PGPORT_="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+    "$PGBIN/initdb" -D "$T/pgdata" -A trust -U loki --locale=C -E UTF8 >"$T/pg-init.log" 2>&1
+    "$PGBIN/pg_ctl" -D "$T/pgdata" -l "$T/pg.log" -o "-p $PGPORT_ -c listen_addresses=127.0.0.1 -c unix_socket_directories='' -c fsync=off -c max_connections=200" -w start >/dev/null 2>&1 </dev/null
+    trap '"$PGBIN/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1; _min_cleanup' EXIT
+    PGU="postgres://loki@127.0.0.1:$PGPORT_"; mkdir -p "$T/pg"
+    # Legs about the SQLite file itself: its catalogue, its query plan, its older schemas, its tables dropped by hand, a second process that opens the file.
+    PG_FILE_ONLY='review 3 decision: no scoped token may ingest|#991 upgrade|fail open \(review 2, item 2\)|migration order with lane A1|Q10 cost|K10 cost|R4 rule 2|tenancy_status|loki control status says tenancy'
+    bun "$ROOT/tests/min/fixtures/control-store.ts" "$ROOT" "$T/pg/store" "$PGU" >"$T/pg/store.log" 2>&1 & pgpids=("$!")
+    for fx in tenancy people audit decisions runners queue; do
+        mkdir -p "$T/pg/$fx/home"
+        HOME="$T/pg/$fx/home" LOKI_CONTROL=0 LOKI_TEST_PG="$PGU" bun --preload "$ROOT/tests/min/fixtures/on-postgres.ts" "$ROOT/tests/min/fixtures/control-$fx.ts" "$ROOT" "$T/pg/$fx" >"$T/pg/$fx.log" 2>&1 & pgpids+=("$!")
+    done
+    for p in "${pgpids[@]}"; do wait "$p"; done
+    for fx in store tenancy people audit decisions runners queue; do
+        while IFS= read -r l; do
+            case "$l" in PASS\ *) ok "postgres, $fx: ${l#PASS }" ;; FAIL\ *) grep -qE "$PG_FILE_ONLY" <<< "$l" || bad "postgres, $fx: ${l#FAIL }" ;; esac
+        done < "$T/pg/$fx.log"
+        grep -q '^PASS' "$T/pg/$fx.log" || bad "postgres, $fx: the driver printed no legs: $(head -c 400 "$T/pg/$fx.log" | tr '\n' ' ')"
+    done
+    "$PGBIN/pg_ctl" -D "$T/pgdata" -m immediate stop >/dev/null 2>&1
+    trap _min_cleanup EXIT
+fi
+
 # ---- B2 campaigns across processes: one real server, the real `loki queue campaign` CLI and real worker processes (stub runner) ----
 # 1. kill -9 of the client half way through a create (its batches go through a proxy that holds each items POST 0.3 s, so the kill lands after
 #    two or more of 15 batches); 2. two clients then run the same create, and then the same start, at once; 3. a campaign run by three workers is
@@ -335,10 +400,6 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "contract driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
-eg="$(ent env LOKI_ENTERPRISE_AUTH=true bash "$ROOT/autonomy/loki" enterprise token generate truth-check | sed 's/\x1b\[[0-9;]*m//g')"
-grep -q 'tokens.json are not read by the Control Plane' <<< "$eg" && ! grep -q 'LOKI_TENANCY' <<< "$eg" \
-    && ok "truth fix: token generate says the token file is not read (even with LOKI_ENTERPRISE_AUTH=true) and names no tenancy switch" || bad "token generate warning: $(head -c 300 <<< "$eg")"
-
 # ---- Hub steering (lane STEER, routes/steer.ts registerSteer): driver tests/min/fixtures/control-steer.ts, in-process, nothing bound ----
 # The live stub-run leg (a direction reaches a real engine run and is acknowledged) is in tests/min/engine10-e2e-stub.sh, block HUB-STEER.
 # Planted defects (run 2026-12-09, each applied to routes/steer.ts alone through this suite, then the file restored byte for byte; red legs):
@@ -365,29 +426,50 @@ while IFS= read -r l; do
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "runners driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
+# ---- The always-on runner (#955, #828, #958, #956): driver tests/min/fixtures/control-runner.ts ----
+# Real processes: the Hub server, bin/loki runner start, give, listen and stop, and the engine with its worker; the model is the e2e stub, chat and the
+# tracker are stubs on 127.0.0.1, and the repository is a local bare one that github.com/acme/calc resolves to in a throwaway HOME. RUNNER_LEGS="restart
+# give" runs a subset. Planted defects: listed in the fixture header, each turned its leg red.
+echo "TEST: the always-on runner (restart, hand-over, stop, chat and tracker)"
+mkdir -p "$T/runner" "$T/home-runner"
+res="$(LOKI_CONTROL=0 HOME="$T/home-runner" bun "$ROOT/tests/min/fixtures/control-runner.ts" "$ROOT" "$T/runner" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "runner: ${l#PASS }" ;; FAIL\ *) bad "runner: ${l#FAIL }" ;; "    "*) printf '%s\n' "$l" ;; esac
+done <<< "$res"
+[ "$(grep -c '^PASS ' <<< "$res")" -eq "$(wc -w <<< "${RUNNER_LEGS:-restart survivor answered away give stop chat}" | tr -d ' ')" ] || bad "runner: not every leg passed or ran: $(grep -v '^PASS\|^    ' <<< "$res" | tail -3 | tr '\n' ' ')"
+
+
+# ---- What a person says from chat or the terminal (approve a deploy, stop one goal): driver tests/min/fixtures/say.ts, a stand-in Hub and chat ----
+mkdir -p "$T/say" "$T/say-home"
+res="$(HOME="$T/say-home" bun "$ROOT/tests/min/fixtures/say.ts" "$ROOT" "$T/say" 2>&1)"
+while IFS= read -r l; do
+    case "$l" in PASS\ *) ok "say: ${l#PASS }" ;; FAIL\ *) bad "say: ${l#FAIL }" ;; esac
+done <<< "$res"
+case "$res" in *PASS*) ;; *) bad "say driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 
 # RELEASE B: the Hub shows what a run without its own acceptance list promised before the build (runs.ts promiseView, from the plan stage event, else the
-# judge event of a cut plan stage: intake-promise before Release A, understand after it), apart from acceptance; and a skipped stage on the strip says why (detail.ts timelineOf, the plan's reason
+# judge event of a cut plan stage: intake-promise before Release A, understand after it), apart from acceptance; and a skipped stage on the strip says why (detail.ts skippedSay, the plan's reason
 # before the Wall's default one). Plants B-P1 to B-P4 are listed in the header.
 PRV="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
 const R = process.env.ROOT, r = await import(R + "/packages/control-plane/src/server/runs.ts"), d = await import(R + "/packages/control-plane/ui/src/lib/detail.ts"), j = JSON.stringify;
 const lines = [{ line: "The settings page lists every provider", check: "test" }, { line: "y", check: "weird" }];
 const st = [{ stage: "intake", started_at: "2026-12-10T00:00:00Z", ended_at: "2026-12-10T00:00:05Z", status: "completed", reason: null }, { stage: "wall", started_at: null, ended_at: null, status: "skipped", reason: "Wall session off (default; LOKI_E10_WALL=1 turns it on)" }, { stage: "plan", started_at: null, ended_at: null, status: "skipped", reason: "small task: implementer plans; 2 promised lines written before the build" }];
-const strip = d.timelineOf(d.foldStages(st, false, null, null), false, null)[1];
+const strip = d.skippedSay(d.foldStages(st, false, null, null));
 console.log([j(r.promiseView([{ type: "stage.skipped", stage: "plan", data: { promise: { source: "judge", lines } } }])),
   j(r.promiseView([{ type: "stage.started", stage: "plan", data: {} }, { type: "judge", stage: "plan", data: { key: "intake-promise", promise: [lines[0]] } }])),
   j(r.promiseView([{ type: "stage.skipped", stage: "plan", data: { promise_none: "LOKI_JUDGE is off, so no model wrote the list" } }])),
-  j(r.promiseView([{ type: "stage.completed", stage: "plan", data: {} }])), strip.why, strip.duration,
+  j(r.promiseView([{ type: "stage.completed", stage: "plan", data: {} }])), strip,
   j(r.promiseView([{ type: "stage.started", stage: "plan", data: {} }, { type: "judge", stage: "plan", data: { key: "understand", size: "normal", promise: [{ line: "Expired sessions are deleted", check: "unclassified" }] } }])),
   j(r.promiseView([{ type: "stage.started", stage: "plan", data: {} }, { type: "judge", stage: "plan", data: { key: "understand", size: "normal" } }]))].join("|"));
 ' 2>&1)"
-[ "$PRV" = '{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"},{"line":"y","check":"unclassified"}]}|{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"}]}|{"none":"LOKI_JUDGE is off, so no model wrote the list"}|null|small task: implementer plans; 2 promised lines written before the build|skipped: small task: implementer plans; 2 promised...|{"source":"judge","lines":[{"line":"Expired sessions are deleted","check":"unclassified"}]}|null' ] \
+[ "$PRV" = '{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"},{"line":"y","check":"unclassified"}]}|{"source":"judge","lines":[{"line":"The settings page lists every provider","check":"test"}]}|{"none":"LOKI_JUDGE is off, so no model wrote the list"}|null|Skipped: Contract (small task: implementer plans; 2 promised lines written before the build).|{"source":"judge","lines":[{"line":"Expired sessions are deleted","check":"unclassified"}]}|null' ] \
     && ok "Release B Hub: a run without its own list shows the promise the plan stage recorded (an unknown check reads unclassified), the judge event of a cut plan stage (intake-promise for a run recorded before Release A, understand after it; an understand event with no promise, as for an issue with its own list, is null), or why no list was written; nothing recorded is null; a skipped Contract stage shows the plan's own reason" \
     || bad "Release B Hub gave: $PRV"
 
 # ---- Release 11.250.0 Hub fixtures (verify in the Hub): each driver prints PASS/FAIL lines; a driver that does not exist yet is skipped with a line ----
-# control-verify-routes.ts: GET /v1/verify-pr/checks and /setup (stubbed gh). control-checks.ts: the Pull request checks page. control-setup.ts: the Loki verify setup card and the network card.
-for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:control-checks:" "setup:control-setup:" "programs-routes:control-programs-routes:$T/programs-routes" "goals:control-goals:"; do
+# control-scale.ts: endpoint lists, the remote knowledge service, companies, push events, company figures and two people on one run.
+# control-verify-routes.ts: GET /v1/verify-pr/checks and /setup (stubbed gh). control-checks.ts: the Pull request checks page. control-setup.ts: the Loki verify setup card and the network card. control-pages.ts: the pages of 13.x, from the public proof page to moves. control-montrics.ts: the Montrics numbers, their rows, the drift check and the trace.
+for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:control-checks:" "setup:control-setup:" "programs-routes:control-programs-routes:$T/programs-routes" "goals:control-goals:" "pages:control-pages:$T/pages" "scale:control-scale:$T/scale" "montrics:control-montrics:$T/montrics"; do
     tag="${spec%%:*}"; rest="${spec#*:}"; fx="${rest%%:*}"; dir="${rest#*:}"
     echo "TEST: Hub $tag fixture ($fx.ts)"
     if [ ! -f "$ROOT/tests/min/fixtures/$fx.ts" ]; then echo "SKIP: tests/min/fixtures/$fx.ts does not exist yet (its lane has not landed)"; continue; fi
@@ -398,5 +480,57 @@ for spec in "verify-routes:control-verify-routes:$T/verify-routes" "checks:contr
     done <<< "$res"
     case "$res" in *PASS*) ;; *) bad "$tag driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 done
+
+# Release 13.11.0: the Connections routes (list, test, remove, put back, test notice) against a throwaway home; its page is drawn by frame leg D9b of control-ui.ts and the axe leg D8.
+TEST_NAME="Hub connections routes (control-connections.ts)"; echo "TEST: $TEST_NAME"
+if [ ! -f "$ROOT/tests/min/fixtures/control-connections.ts" ]; then echo "SKIP: tests/min/fixtures/control-connections.ts does not exist yet (its lane has not landed)"; else
+    mkdir -p "$T/connections/home"
+    res="$(env HOME="$T/connections/home" bun "$ROOT/tests/min/fixtures/control-connections.ts" "$ROOT" "$T/connections" 2>&1)"
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "connections: ${l#PASS }" ;; FAIL\ *) bad "connections: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    case "$res" in *PASS*) ;; *) bad "connections driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+fi
+
+# Release 13.12.0: one line per new fixture, each against a throwaway home (changes to look at and open your app, recurring jobs in the Hub, the engine under them, answer once).
+for spec in "look-and-app:look-and-app" "lines-hub:lines-hub" "lines:lines" "answer-once:answer-once"; do
+    tag="${spec%%:*}"; fx="${spec#*:}"
+    echo "TEST: Hub $tag fixture ($fx.ts)"
+    if [ ! -f "$ROOT/tests/min/fixtures/$fx.ts" ]; then echo "SKIP: tests/min/fixtures/$fx.ts does not exist yet (its lane has not landed)"; continue; fi
+    mkdir -p "$T/$tag/home"
+    res="$(env HOME="$T/$tag/home" bun "$ROOT/tests/min/fixtures/$fx.ts" "$ROOT" "$T/$tag" 2>&1)"
+    while IFS= read -r l; do
+        case "$l" in PASS\ *) ok "$tag: ${l#PASS }" ;; FAIL\ *) bad "$tag: ${l#FAIL }" ;; esac
+    done <<< "$res"
+    case "$res" in *PASS*) ;; *) bad "$tag driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+done
+
+# Hub fix release, the cards of Needs you and the frame: a card draws the steps the server sent as a numbered list above its buttons, the seen action like any
+# other, the app's name and folder, a second chip for an edited or unsigned record beside the unchanged label; the frame draws no Start pill when the viewer may
+# not start; every act calls pulse() so the badge, the title and the list are read again at once; the phone badge sits at the icon's top right corner. Plants C1 to C6 are listed in the header.
+NYC="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
+const R = process.env.ROOT, ui = R + "/packages/control-plane/ui", { renderToStaticMarkup } = await import(ui + "/node_modules/react-dom/server.js"), { createElement: h } = await import(ui + "/node_modules/react/index.js");
+const { NeedsView } = await import(ui + "/src/components/NeedsYou.tsx"), { Shell } = await import(ui + "/src/components/Shell.tsx");
+const act = (id: string, label: string, method: string, path: string) => ({ id, label, primary: id !== "seen", method, path, body: null, ask: [], confirm: null, instead: null });
+const need = (o: object) => ({ id: "w1", kind: "hold", title: "Fix login", repo: "acme/api", why: "Waiting.", at: null, link: "#work/w1", run: { source_id: "s", run_id: "r" }, question: null, items: [], pr_url: null, goal: null, steps: [], app: null, ...o });
+const a = (items: object[]) => ({ items, total: items.length, next_cursor: null, can: { answer: true }, others: 0 });
+const view = (items: object[]) => renderToStaticMarkup(h(NeedsView, { a: a(items), error: null, loading: false, onRetry() {}, onDone() {} }));
+const steps = view([need({ steps: ["Open a terminal.", "Run claude auth login."], actions: [act("start_again", "Start it again", "POST", "/v1/runs/s/r/retry"), act("seen", "Mark as seen", "POST", "/v1/work/w1/ack")] })]);
+const app = view([need({ app: { name: "todo-app", folder: "/apps/todo-app" }, actions: [act("open", "Open its page", "LINK", "#work/w1")] })]);
+const rec = view([need({ lines: null, odd: { kind: "edited", say: "x", record: "edited" } })]);
+const none = (can: boolean) => renderToStaticMarkup(h(Shell, { menu: "needs", title: "Needs you", open: false, onStart() {}, onToggleTheme() {}, theme: null, canStart: can }, null));
+const css = await Bun.file(ui + "/src/styles.css").text(), data = await Bun.file(ui + "/src/lib/data.ts").text();
+console.log([
+  /<ol class="steps"><li>Open a terminal.<\/li><li>Run claude auth login.<\/li><\/ol>[\s\S]*Start it again[\s\S]*Mark as seen/.test(steps),
+  />todo-app<\/strong>[\s\S]*\/apps\/todo-app[\s\S]*Open its page/.test(app),
+  /Edited record/.test(rec) && /ON HOLD/.test(rec),
+  /aria-label="Start"/.test(none(true)) && !/aria-label="Start"/.test(none(false)),
+  /setSaid\(\{ t: await f\(\), bad: false \}\);\s*pulse\(\);/.test(data),
+  /\.nav a \.n\{[^}]*left:calc\(50% \+ 6px\)/.test(css) && !/right:calc\(50% - 22px\)/.test(css),
+].join(","));
+' 2>&1 | tail -1)"
+[ "$NYC" = "true,true,true,true,true,true" ] \
+    && ok "Hub cards: steps as a numbered list above the buttons with the seen action, the app's name and folder, the record chip beside the unchanged label, no Start pill without leave to start, pulse after every act, the phone badge off the icon" \
+    || bad "Hub cards gave: $NYC"
 
 finish

@@ -1,7 +1,7 @@
 // Driver for tests/min/control-ui.sh: the Hub's goal routes (packages/control-plane/src/server/routes/programs.ts) and program: true on POST /v1/start.
 // Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: control-steer.ts owns a direction to one run and control-hub.ts the run starts; none owns a goal.
 // In-process (P11 alone binds a free loopback port), no model, no network. `loki status` is a stand-in script, except in P8, P12 and P13, which ask the real one. Goal records are made by
-// the program's own functions (features/speed/run_group.ts). Its HOME is <temp dir>/home. Usage: bun control-programs-routes.ts <repo root> <temp dir>
+// the program's own functions (plan/record.ts). Its HOME is <temp dir>/home. Usage: bun control-programs-routes.ts <repo root> <temp dir>
 //
 // Planted defects (each applied to one file after this driver was written, seen red, then restored; run 2026-12-19):
 //   G1 programs.ts partRuns: the runs joined by the part's title instead of its run id: P3 red.
@@ -30,7 +30,7 @@ const { createApp } = await import(join(CP, "server/app.ts"));
 const auth = await import(join(CP, "server/auth.ts"));
 const spawnLib = await import(join(CP, "server/spawn.ts"));
 const ten = await import(join(CP, "db/tenancy.ts"));
-const rg = await import(join(LK, "features/speed/run_group.ts"));
+const rg = await import(join(LK, "plan/record.ts"));
 const steerLib = await import(join(LK, "util/steer.ts"));
 const runPid = await import(join(LK, "util/run_pid.ts"));
 for (const k of ["log", "warn", "error", "info", "debug"] as const) (console as unknown as Record<string, () => void>)[k] = () => {};
@@ -127,7 +127,7 @@ await leg("P2 a folder with no goal is left out and not asked; one that fails is
 await leg("P3 one goal: a part's run is the Hub's own row, found by the run's id, and null when the Hub has none", async () => {
   const d = folder("join"), p = goalIn(d); says(d, p); register([d]);
   const t = mk(), ev = (run: string, seq: number, type: string, data: Record<string, unknown>) => ({ v: 1, seq, ts: "2026-12-19T10:00:00.000Z", run, type, stage: null, data });
-  const ingest = async (source: string, run: string, title: string, change: string, usd: number | null) => { const r = await call(t, "POST", "/v1/ingest", { body: { source, run_id: run, events: [ev(run, 0, "run.started", { title, task: title, change_id: change, provider: "claude" }), ...(usd === null ? [] : [ev(run, 1, "cost", { usd, session: "s1", stage: "implement" })]), ev(run, 2, "run.completed", { verdict: "PARTIAL" })] } }); ok(r.status === 200, `ingest ${r.text}`); };
+  const ingest = async (source: string, run: string, title: string, change: string, usd: number | null) => { const r = await call(t, "POST", "/v1/ingest", { body: { source, run_id: run, events: [ev(run, 0, "run.started", { title, task: title, change_id: change, provider: "claude" }), ...(usd === null ? [] : [ev(run, 1, "cost", { usd, session: "s1", stage: "implement" })]), ev(run, 2, "run.completed", { verdict: "NOT_PROVEN" })] } }); ok(r.status === 200, `ingest ${r.text}`); };
   await ingest("srcZ", "e10-a1", "Something else entirely", "other", null); await ingest("srcA", "e10-a1", "Something else entirely", `program-${p.id}`, null);
   await ingest("srcA", "e10-zz", "Saved choice", "other", null); // the second part's title on a run that is not its own
   const r = await call(t, "GET", `/v1/programs/${p.id}`); eq(r.status, 200, r.text.slice(0, 200));
@@ -193,7 +193,7 @@ await leg("P6 stop marks the goal stopped and changes nothing else: every other 
 await leg("P7 only this machine's owner: every goal route refuses another machine, another site and an API token, and a Hub open to the network has none", async () => {
   const d = folder("far"), p = goalIn(d); says(d, p); register([d]);
   const t = mk(), routes = (auth.ROUTE_SCOPES as [string, string, string][]).filter(([, x]) => x.startsWith("/v1/programs")), mounted = (t.app.routes as { method: string; path: string }[]).filter((x) => x.path.startsWith("/v1/programs")).map((x) => `${x.method} ${x.path}`).sort();
-  eq(mounted, routes.map(([m, x]) => `${m} ${x}`).sort(), "every mounted goal route is declared"); ok(mounted.length === 5 && routes.every((x) => x[2] === "machine"), "and each is the owner's");
+  eq(mounted, routes.map(([m, x]) => `${m} ${x}`).sort(), "every mounted goal route is declared"); ok(mounted.length === 7 && routes.every((x) => x[2] === "machine"), "and each is the owner's");
   const before = onDisk(p), far = asked().length;
   for (const [m, x] of routes) {
     const at = x.replace(":id", p.id), body = { text: "hello", run_id: "e10-a3" };

@@ -1,0 +1,276 @@
+// The ship record (#1006): one line for every deploy, rollback, yes, approval, acceptance, database and incident of a repository, in the order they happened.
+// New file: the repository record (util/repo_record.ts) owns runs and outcomes, and no module owned what was put where.
+//   ~/.loki/repos/<repo>/ship.jsonl        one signed line per event
+//   ~/.loki/repos/<repo>/deploys/<id>.json the signed statement of one deploy, rollback or acceptance of a held deploy (loki.deploy/1, checked by `loki verify <file>`)
+// A line opens a gate only when its signature holds against a key this machine has: a line somebody typed into the file reads as untrusted.
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { signatureHolds } from "../integrations/delivery.ts";
+import { readEvents } from "../engine10/events.ts";
+import type { Obj } from "../engine10/types.ts";
+import { withAccepted, type Acceptance, type SafetyFinding, type SafetyResult } from "../features/app_safety.ts";
+import { traceIdFor, traceIdOfLog } from "../trace/ids.ts";
+import { DEPLOY_SCHEMA, pubFor, signDeployRecord, signingKeyProblem } from "../util/receipt_signer.ts";
+import { appendLine, ensureSub, recordDir as recordDirOf, repoId, repoRecord, writeAtomic } from "../util/repo_record.ts";
+import { safeGitSpawn } from "../util/safe_git.ts";
+
+export const ENVIRONMENTS = ["preview", "staging", "production"] as const;
+export type Environment = (typeof ENVIRONMENTS)[number];
+export const isEnvironment = (v: unknown): v is Environment => (ENVIRONMENTS as readonly unknown[]).includes(v);
+
+/** accept: a named person took something Loki held. With a target it is the build held there; with none it is one finding of an app's safety list.
+ *  program: one change across several repositories moved in its order, or taken back in reverse (ship/program_deploy.ts); it holds no commit of its own. */
+export type ShipKind = "deploy" | "rollback" | "accept" | "yes" | "approval" | "database" | "incident" | "program";
+const KINDS: readonly string[] = ["deploy", "rollback", "accept", "yes", "approval", "database", "incident", "program"];
+
+/** The ids an act belongs to; carried in data.ids of every new ship line, with data.trace_id beside them. A missing id is null, never made up. */
+export interface ActIds { goal: string | null; work: string | null; run: string | null; session: string | null }
+export function actIds(env: NodeJS.ProcessEnv = process.env, more: Partial<ActIds> = {}): ActIds {
+  return { goal: more.goal ?? env["LOKI_GOAL_ID"] ?? null, work: more.work ?? env["LOKI_CHANGE_ID"] ?? null, run: more.run ?? null, session: more.session ?? null };
+}
+
+const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ? v : null);
+/** What a line about this build carries: the ids of the run that made it and that run's trace, so a deploy, a yes and a take-back stand in the one trace of the
+ *  work. An id given in `over` wins (a change across repositories names its goal), then the environment, then the run's own first line. The run is the newest one
+ *  under `roots` whose receipt names this commit, else these files; it only says where the act belongs, so nothing is opened by it. Never throws. */
+export function actOf(roots: readonly string[], build: { commit: string; tree: string } | null, env: NodeJS.ProcessEnv, over: Partial<ActIds> & { trace_id?: string | null } = {}): { ids: ActIds; trace_id: string | null } {
+  let run: string | null = null, started: Obj = {}, trace: string | null = null, at: string | null = null, like: string | null = null;
+  try {
+    look: for (const root of build ? new Set(roots) : []) {
+      let ids: string[] = [];
+      try { ids = readdirSync(root).sort().reverse(); } catch { continue; }
+      for (const id of ids) {
+        let r: Obj;
+        try { r = JSON.parse(readFileSync(join(root, id, "receipt.json"), "utf8")) as Obj; } catch { continue; }
+        if (r["head_sha"] === build!.commit) { at = join(root, id); break look; }
+        if (build!.tree !== "" && r["tree"] === build!.tree) like ??= join(root, id);
+      }
+    }
+    if ((at ??= like) !== null) {
+      const evs = readEvents(join(at, "events.jsonl"));
+      run = basename(at);
+      started = evs.find((e) => e.type === "run.started")?.data ?? {};
+      trace = traceIdOfLog(evs);
+    }
+  } catch { /* the act is recorded without them */ }
+  const ids = actIds(env, { goal: over.goal ?? env["LOKI_GOAL_ID"] ?? text(started["goal_id"]), work: over.work ?? env["LOKI_CHANGE_ID"] ?? text(started["change_id"]), run: over.run ?? run, session: over.session ?? null });
+  return { ids, trace_id: over.trace_id ?? trace ?? (ids.goal !== null || env["LOKI_TRACE_ID"] ? traceIdFor({ LOKI_TRACE_ID: env["LOKI_TRACE_ID"], LOKI_GOAL_ID: ids.goal ?? "" }, "") : null) };
+}
+
+export interface ShipLine {
+  v: 1;
+  id: string;
+  kind: ShipKind;
+  at: string;
+  target: string | null;
+  environment: Environment | null;
+  commit: string | null;
+  by: string | null; // the person who said it; null for what Loki did itself
+  data: Obj;
+}
+export interface ReadLine extends ShipLine {
+  trusted: boolean; // the signature holds against a key of this machine
+}
+
+export const newShipId = (now: Date): string => `ship-${now.toISOString().replace(/[-:]/g, "").slice(0, 15)}Z-${randomBytes(3).toString("hex")}`;
+export const shipFile = (recordDir: string): string => join(recordDir, "ship.jsonl");
+
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+
+function signed(body: Obj): Obj {
+  const out = signDeployRecord(body);
+  if (!out) throw new Error(`nothing was recorded: this machine has no usable signing key (${signingKeyProblem() ?? "none found"})`);
+  return out;
+}
+
+/** Signs one line and appends it. Throws when it cannot be signed or written: an event nobody can check is not recorded as if it could be. */
+export function appendShip(recordDir: string, line: Omit<ShipLine, "v">): ShipLine {
+  const body: ShipLine = { v: 1, ...line };
+  appendLine(shipFile(recordDir), signed(body as unknown as Obj));
+  return body;
+}
+
+function parsed(text: string): ReadLine | null {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObj(j) || j["v"] !== 1 || typeof j["id"] !== "string" || !KINDS.includes(String(j["kind"])) || typeof j["at"] !== "string" || !isObj(j["data"])) return null;
+  if (j["environment"] !== null && !isEnvironment(j["environment"])) return null;
+  const { signature: _signature, ...body } = j;
+  return { ...(body as unknown as ShipLine), trusted: signatureHolds(j, (kid) => pubFor(kid)) };
+}
+
+/** Every readable line in file order. A torn line is skipped; an unsigned or edited one is returned with trusted false. Never throws. */
+export function readShip(recordDir: string): ReadLine[] {
+  let text = "";
+  try {
+    text = readFileSync(shipFile(recordDir), "utf8");
+  } catch {
+    return [];
+  }
+  return text.split("\n").filter((l) => l.trim() !== "").flatMap((l) => {
+    const line = parsed(l);
+    return line ? [line] : [];
+  });
+}
+
+// ---------- what is where ----------
+
+/** live: it answers and was accepted; held: it is there and waits for a person; unknown: a move started or ended without anyone knowing what is there;
+ *  empty: there is a database and no build yet. */
+export interface Now { commit: string | null; state: "live" | "held" | "unknown" | "empty"; healthy: boolean; url: string | null }
+export interface Standing extends Now { target: string; environment: Environment; deploy: string; at: string; verified: boolean; rehearsal: boolean; database: string | null }
+
+/** Whether a commit was shipped with a VERIFIED receipt, from the newest deploy line that names it. */
+const shippedVerified = (lines: readonly ReadLine[], commit: string | null): boolean => lines.findLast((l) => l.trusted && l.kind === "deploy" && l.commit === commit)?.data["verified"] === true;
+export const nowOf = (l: ReadLine): Now | null => {
+  const n = l.data["now"] as Now | undefined;
+  return n && typeof n === "object" && ["live", "held", "unknown"].includes(n.state) ? n : null;
+};
+/** A line that says what is in an environment. An acceptance is one: the same build is there, and it is not held any more. */
+export const isMove = (l: ReadLine): boolean => l.trusted && (l.kind === "deploy" || l.kind === "rollback" || l.kind === "accept") && l.target !== null && l.environment !== null;
+
+/** What is in each environment of each target now: the newest signed move of each. */
+export function standings(lines: readonly ReadLine[]): Standing[] {
+  const out = new Map<string, Standing>();
+  const databases = new Map<string, string>();
+  for (const l of lines.filter((x) => x.trusted && x.kind === "database")) {
+    const key = `${l.target} ${l.environment}`;
+    databases.set(key, String(l.data["id"]));
+    out.set(key, { commit: null, state: "empty", healthy: false, url: null, target: l.target!, environment: l.environment!, deploy: l.id, at: l.at, verified: false, rehearsal: l.data["rehearsal"] === true, database: String(l.data["id"]) });
+  }
+  for (const l of lines.filter(isMove)) {
+    const n = nowOf(l);
+    const taken = l.kind === "accept" ? out.get(`${l.target} ${l.environment}`) : undefined; // the deploy that put it there stays the one it is known by
+    if (n) out.set(`${l.target} ${l.environment}`, { ...n, target: l.target!, environment: l.environment!, deploy: taken?.deploy ?? l.id, at: taken?.at ?? l.at, verified: shippedVerified(lines, n.commit), rehearsal: l.data["rehearsal"] === true, database: databases.get(`${l.target} ${l.environment}`) ?? null });
+  }
+  return [...out.values()].sort((a, b) => a.target.localeCompare(b.target) || ENVIRONMENTS.indexOf(a.environment) - ENVIRONMENTS.indexOf(b.environment));
+}
+
+/** The lines a person reads: a move is written when it starts, again as it goes on and when it ends; only its newest line counts. A start with no end is a
+ *  move that was interrupted, or is still running. An unsigned line ends nothing: it would hide a move that is running. */
+export const settled = <L extends ShipLine & { trusted?: boolean }>(lines: readonly L[]): L[] => {
+  const newest = new Map<string, L>();
+  for (const l of lines) {
+    const over = newest.get(l.id);
+    if (l.trusted !== false && (l.data["end"] !== "started" || !over || over.data["end"] === "started")) newest.set(l.id, l);
+  }
+  return lines.filter((l) => l.data["end"] !== "started" || (newest.get(l.id) ?? l) === l);
+};
+/** The process that wrote the start of a move is still there. */
+export const alive = (pid: unknown): boolean => {
+  if (typeof pid !== "number") return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+/** What the places hold now of the builds a change across repositories put there: the state of a build that is still there, or "gone" when another one is there or
+ *  it was taken back by itself. `records`: the lines of every ship record of this machine. A step whose record is not here has no entry. */
+export function stepsNow(move: ReadLine, records: readonly (readonly ReadLine[])[]): Record<string, Now["state"] | "gone"> {
+  const rows = (Array.isArray(move.data["moved"]) ? move.data["moved"] : []) as { step: string; ship: string | null }[];
+  const put = rows.flatMap((r) => {
+    const of = r.ship ? records.find((ls) => ls.some((l) => l.trusted && l.id === r.ship)) : undefined;
+    return of ? [{ step: r.step, of, line: of.findLast((l) => l.trusted && l.id === r.ship)! }] : [];
+  });
+  return Object.fromEntries(put.map((x) => {
+    const there = standings(x.of).find((s) => s.target === x.line.target && s.environment === x.line.environment);
+    // a repository that changes in two steps holds its last one, and that one holds the first; a take-back names the build it took off, and what came back is in its `now`
+    const holds = put.slice(put.indexOf(x)).some((y) => y.of === x.of && (y.line.kind === "rollback" ? nowOf(y.line)?.commit : y.line.commit) === there?.commit);
+    return [x.step, there && holds ? there.state : "gone"];
+  }));
+}
+
+/** What became of one build that was put somewhere: live, taken back afterwards, held for a person now, failed, or replaced before anybody accepted it. */
+export interface DeployEnd { id: string; at: string; environment: Environment; status: "live" | "taken_back" | "held" | "failed" | "replaced"; run: string | null; work: string | null; trace_id: string | null; /** when its deploy, acceptance and take-back ended: the same acts told to the Hub another way carry one of these times */ acts: string[] }
+/** Every deploy of a repository, oldest first, with what became of it: the one reading that the counts of deploys, take-backs and held ones are made from. A
+ *  rehearsal happened to nobody, a line nobody can check says nothing, and a move that has not ended is not one yet: none of them is here. The line of a change
+ *  across repositories is not one either: each build it moved has its own line in the record of its own repository. */
+export function deployEnds(lines: readonly ReadLine[]): DeployEnd[] {
+  const real = lines.filter((l) => l.data["rehearsal"] !== true), out: DeployEnd[] = [], here = new Map<string, { d: DeployEnd; commit: string | null }[]>();
+  for (const l of settled(real)) {
+    if (!isMove(l) || l.data["end"] === "started") continue;
+    const key = `${l.target} ${l.environment}`, all = here.get(key) ?? [], now = nowOf(l), there = now?.commit === l.commit;
+    here.set(key, all);
+    if (l.kind === "deploy") {
+      const ids = (l.data["ids"] ?? {}) as Partial<ActIds>, status = l.data["end"] === "accepted" ? "live" : l.data["rolled_back"] && !there ? "taken_back" : there && now?.state === "held" ? "held" : "failed";
+      const d: DeployEnd = { id: l.id, at: l.at, environment: l.environment!, status, run: ids.run ?? null, work: ids.work ?? null, trace_id: text(l.data["trace_id"]), acts: [l.at] };
+      out.push(d);
+      all.push({ d, commit: l.commit });
+      continue;
+    }
+    const of = all.findLast((x) => x.commit === l.commit && (x.d.status === "live" || x.d.status === "held"))?.d;
+    if (!of) continue;
+    of.status = l.kind === "accept" ? (l.data["end"] === "held" ? "held" : "live") : there ? "held" : "taken_back";
+    of.acts.push(l.at);
+  }
+  // held is what is there now and waits, as Needs you reads it (standings); a build that was held and is not there any more was replaced
+  const held = new Set(standings(real).filter((s) => s.state === "held").flatMap((s) => here.get(`${s.target} ${s.environment}`)?.findLast((x) => x.commit === s.commit)?.d ?? []));
+  for (const d of out) if (held.has(d)) d.status = "held"; else if (d.status === "held") d.status = "replaced";
+  return out;
+}
+
+// ---------- safety findings a person accepted (#912) ----------
+
+/** Which app of its repository a folder is: its path from the top, "" for the repository itself. A yes for one app says nothing about another. */
+const appOf = (dir: string): string => {
+  const r = safeGitSpawn(dir, ["rev-parse", "--show-prefix"], { encoding: "utf8" });
+  return r.status === 0 ? r.stdout.trim().replace(/\/$/, "") : "";
+};
+/** Every yes to a safety finding of this app that was not taken back, each with the finding it was said to. Reads only, and never throws. */
+export function acceptancesOf(dir: string, env: NodeJS.ProcessEnv = process.env): (Acceptance & { finding: SafetyFinding })[] {
+  let list: (Acceptance & { finding: SafetyFinding })[] = [];
+  try {
+    const app = appOf(dir);
+    for (const l of readShip(recordDirOf(repoId(dir), env))) {
+      const d = l.data as { app?: unknown; finding?: SafetyFinding; reason?: unknown; withdrawn?: unknown };
+      if (l.kind !== "accept" || !l.trusted || l.by === null || !d.finding || d.app !== app) continue;
+      const id = String(d.finding.id);
+      const of = String(d.finding.of);
+      list = list.filter((x) => x.id !== id || (d.withdrawn !== true && x.of !== of)); // the last word counts, and one that takes it back ends every yes to it
+      if (d.withdrawn !== true) list.push({ id, of, by: l.by, at: l.at, reason: String(d.reason), finding: d.finding });
+    }
+  } catch {
+    // no record of this repository: nobody accepted anything
+  }
+  return list;
+}
+/** The safety result as the people of this machine left it: each finding of this app that a named person accepted says so. */
+export const asAccepted = (dir: string, r: SafetyResult, env: NodeJS.ProcessEnv = process.env): SafetyResult => withAccepted(r, acceptancesOf(dir, env));
+/** Signs a named person's yes to one finding of the app in `dir`, or takes it back. The caller checked that a person asks (sessionProblem) and who it is (personOf). */
+export function acceptFinding(dir: string, f: SafetyFinding, a: { by: string; reason: string; withdraw: boolean }, env: NodeJS.ProcessEnv = process.env): void {
+  const now = new Date();
+  const finding = { id: f.id, check: f.check, where: f.where, plain: f.plain, of: f.of };
+  appendShip(shipRecordDir(dir, env), { id: newShipId(now), kind: "accept", at: now.toISOString(), target: null, environment: null, commit: null, by: a.by, data: { app: appOf(dir), finding, reason: a.reason, ...(a.withdraw ? { withdrawn: true } : {}) } });
+}
+
+/** Writes the signed statement of one deploy, rollback or acceptance and returns its path. `loki verify <path>` checks it offline. */
+export function writeStatement(recordDir: string, id: string, fields: Obj): string {
+  const path = join(ensureSub(recordDir, "deploys"), `${id}.json`);
+  writeAtomic(path, `${JSON.stringify(signed({ schema: DEPLOY_SCHEMA, ...fields }), null, 2)}\n`);
+  return path;
+}
+
+/** The record folder of the repository a folder belongs to, made when it is missing. */
+export function shipRecordDir(repoDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  return repoRecord(repoDir, { env }).dir;
+}
+
+/** An agent session of a run may not say yes, approve or read a secret: those belong to a person. */
+export function sessionProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  return env["LOKI_E10_STAGE"] ? "this is an agent session of a Loki run; only a person can do this, from their own terminal" : null;
+}
+
+const PERSON = /^[A-Za-z0-9][A-Za-z0-9 ._@+-]{0,79}$/;
+/** The person an action is recorded under: --by, else LOKI_ACTOR. A string that starts with "error:" is why there is none. */
+export function personOf(by: string | null, env: NodeJS.ProcessEnv = process.env): string {
+  const name = (by ?? env["LOKI_ACTOR"] ?? "").trim();
+  if (!name) return "error: name the person: --by <name> (or set LOKI_ACTOR)";
+  return PERSON.test(name) ? name : "error: --by takes one name or address of up to 80 letters, digits, spaces and . _ @ + -";
+}

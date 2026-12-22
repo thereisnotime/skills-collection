@@ -64,6 +64,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     case "runs": {
+      if (rest.includes("--network")) return (await import("./util/outside_log.ts")).runNetworkReport(rest);
       const { runRunsList } = await import("./commands/run_status.ts");
       return runRunsList(rest);
     }
@@ -85,9 +86,19 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runStats(rest);
     }
 
+    case "metrics": {
+      const { runMetrics } = await import("./commands/metrics.ts");
+      return runMetrics(rest);
+    }
+
     case "doctor": {
       const { runDoctor } = await import("./commands/doctor.ts");
-      return runDoctor(rest);
+      const first = await import("./util/first_label.ts");
+      first.startFirstRunClock();
+      const rc = await runDoctor(rest);
+      const line = rest.some((a) => ["--json", "--parts", "--model"].includes(a)) ? null : first.firstRunStep("doctor", rc === 0 ? "Next: loki tour --live for a tiny sample (it asks before it spends), or loki start owner/repo#N for an issue of yours." : "Do the fixes above, then run loki doctor --fix again.");
+      if (line) process.stdout.write(`${line}\n`);
+      return rc;
     }
 
     case "estimate": {
@@ -95,51 +106,13 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runEstimate(rest, { repoDir: process.cwd(), env: process.env });
     }
 
-    case "kpis": {
-      // Phase K MVP (v7.5.28): read-only KPI snapshot derived from
-      // existing .loki/ state. No new instrumentation.
-      //
-      // CLI consolidation (Phase B): `kpis` is now a deprecated alias of the
-      // canonical `report kpis`. Pass aliasOf so the one-line pointer fires on
-      // the Bun route (kpis is Bun-native; bin/loki routes both `kpis` and
-      // `report kpis` here). Suppressed under --json/-q/--quiet by the helper.
-      const { runKpis } = await import("./commands/kpis.ts");
-      return runKpis(rest, { aliasOf: "kpis" });
-    }
-
-    case "report": {
-      // CLI consolidation (Phase B): `report kpis` is the canonical reporting
-      // entry for the KPI snapshot. `report` is bash-routed for every other
-      // subcommand (session/metrics/cost/export/share/dogfood); bin/loki
-      // two-token-routes ONLY `report kpis` to Bun (with a flag-anywhere scan),
-      // because kpis is Bun-only. So this Bun
-      // `report` arm is reached solely when `kpis` is the report subcommand; it
-      // emits NO deprecation pointer (it is the canonical form). `kpis` is
-      // matched as the FIRST non-flag token after `report` (so `report kpis
-      // --json` and `report --json kpis` both route here), NOT anywhere in the
-      // argv. A bare `kpis` token appearing as a POSITIONAL VALUE of a different
-      // report subcommand -- e.g. `report export json kpis`, where `kpis` is the
-      // export output filename -- must NOT be hijacked; it is delegated to bash,
-      // the owner of the report noun, exactly as on main (v7.31.0). Only the
-      // subcommand token is stripped before forwarding to runKpis; the flags are
-      // preserved.
-      const firstSub = rest.find((a) => !a.startsWith("-"));
-      if (firstSub === "kpis") {
-        const { runKpis } = await import("./commands/kpis.ts");
-        let dropped = false;
-        const kpisArgs = rest.filter((a) => {
-          if (!dropped && a === "kpis") {
-            dropped = true;
-            return false;
-          }
-          return true;
-        });
-        return runKpis(kpisArgs);
+    case "report": { // bin/loki sends exactly `report scorecard` here; every other report is the bash command
+      if (rest[0] !== "scorecard") {
+        process.stderr.write("loki report: only `loki report scorecard` runs in the Bun CLI\n");
+        return 2;
       }
-      process.stderr.write(
-        `Unknown report subcommand: ${firstSub ?? "(none)"}. Available: kpis\n`,
-      );
-      return 2;
+      const { runScorecard } = await import("./metrics/scorecard.ts");
+      return runScorecard(rest.slice(1));
     }
 
     case "review": {
@@ -157,10 +130,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     case "trust": {
-      // Trust trajectory, read-only from the receipts Loki 10 seals at
-      // .loki/runs/<run id>/receipt.json (labels over time, VERIFIED rate,
-      // check pass rate, cost). The only implementation: bash cmd_trust hands
-      // off here and refuses without Bun.
+      // The per-path Seal record behind an earned merge, and the merge gate's own decision (--check). bash cmd_trust hands off here.
       // D3: LOKI_OUTCOMES_SOURCE=control adds the Control Plane accuracy ledger; unset, the call below is the only one made
       const { runTrust, runTrustControl, outcomesFromControl } = await import("./commands/trust.ts");
       if (outcomesFromControl()) return runTrustControl(rest);
@@ -174,6 +144,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     case "undo": {
+      if (rest.includes("--distrust")) return (await import("./util/provenance.ts")).runDistrust(rest);
       // UNDO-1/2: --plan is read-only; apply is behind LOKI_UNDO=1.
       const { runUndo } = await import("./commands/undo.ts");
       return runUndo(rest);
@@ -223,6 +194,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     case "control": {
+      if (rest[0] === "grants") return (await import("./commands/grants.ts")).runGrants(rest.slice(1));
       // D56 control plane (on by default; LOKI_CONTROL=0 disables, handled inside runControl).
       // bash cmd_control (autonomy/loki) is the no-bun fallback.
       if (rest[0] === "serve") await runNotice(); // E3: the newer-release line, never waiting on the network
@@ -261,20 +233,35 @@ async function dispatch(argv: readonly string[]): Promise<number> {
           "  sdk-text        (v8) The free-form (no-schema) sibling of sdk-judge for",
           "                  prose sites (grill). Prints raw text; same",
           "                  fail-closed contract.",
+          "  model-call      Start claude or opencode with the arguments given, every text it",
+          "                  sends to the model masked. Every shell and Python command of Loki",
+          "                  that asks a model goes through it (autonomy/lib/bun-entry.sh).",
           "  triage          Classify work items (JSON on stdin) as implement, spec",
           "                  or human with a one-line reason. Driven by loki backlog.",
           "  tracker-list    List the open items of a Jira project or Linear team",
           "                  (jira:PROJ, linear:TEAM) as JSON. Driven by loki backlog.",
           "  suggest-command The closest command to a mistyped one, or nothing. Driven by",
           "                  the unknown-command line of the bash dispatcher.",
+          "  run-home        Print the .loki folder of the newest run when it works",
+          "                  outside this checkout",
+          "  run-dirs        Print the folder of every run of this repository, oldest",
+          "                  first, wherever it worked. Driven by loki cost.",
           "  stop-run        Stop this folder's live Loki 10 run now (SIGTERM after the",
           "                  run.pid checks). Driven by loki stop.",
           "  role-preview    Check the per-role models and print one line per role",
           "                  (exit 2 on a bad value). Driven by the issue dry-run.",
           "  delivery-record Put an executed deploy on its Change (deploy.recorded).",
           "                  Driven by loki deploy --execute when delivery.json is set.",
+          "  deploy-receipt  The receipt that authorizes deploying HEAD of a folder (exit 0),",
+          "                  the refusal reason (1) or nothing (2). Driven by loki github publish.",
+          "  deploy-tree-clean  Empty when the folder's working tree is clean, else why not.",
+          "                  Driven by loki github publish.",
+          "  deploy-policy   Empty when the policy file permits a deploy from the folder, else",
+          "                  the refusal. Driven by the policy test.",
           "  delivery-status The deploys of a Change or pull request. Driven by",
           "                  loki deploy status when delivery.json is set.",
+          "  merge-policy    Which VERIFIED changes may merge without a reviewer. Driven by",
+          "                  loki merge policy.",
           "",
           "These commands are wired into Loki's own commands and may change",
           "without notice. Do not script against them.",
@@ -289,10 +276,21 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         if (hint) process.stdout.write(`${hint}\n`);
         return hint ? 0 : 1;
       }
+      if (subcmd === "run-home") { // the bash commands that read the newest run's folder (steer, why, next) are sent where that run works
+        const { runHome } = await import("./util/repo_record.ts"), at = runHome(process.cwd(), rest[1]);
+        if (at) process.stdout.write(`${at.loki}\n`);
+        return at ? 0 : 1;
+      }
+      if (subcmd === "run-dirs") {
+        const { repoRuns } = await import("./util/repo_record.ts");
+        const { lokiDir } = await import("./util/paths.ts");
+        process.stdout.write(repoRuns(process.cwd(), lokiDir()).map((r) => `${r.dir}\n`).join(""));
+        return 0;
+      }
       if (subcmd === "stop-run") {
         // `loki stop` (autonomy/loki cmd_stop) on a Loki 10 run: SIGTERM to this folder's live run after the run.pid checks.
         const { runStopVerb } = await import("./commands/run_status.ts");
-        return runStopVerb(process.env);
+        return runStopVerb(process.env, undefined, rest[1]);
       }
       if (subcmd === "sdk-judge") {
         // v8: bash->raw-SDK judge bridge. Reads a prompt + JSON schema, runs the
@@ -307,15 +305,23 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         const { runInternalSdkText } = await import("./commands/internal_sdk_judge.ts");
         return runInternalSdkText(rest.slice(1));
       }
+      if (subcmd === "model-call") {
+        // The one way a shell or Python command of Loki starts a model program (#741): what it sends is masked, the rest is the program's own.
+        const { modelCall } = await import("./runner/sdk_invoker.ts");
+        return modelCall(rest.slice(1));
+      }
       if (subcmd === "role-preview") {
         // ROLE-MODELS: the role part of `loki start <owner/repo#N> --dry-run`. autonomy/route.sh calls it before it prints the route, with the
         // run's provider (--provider P, as route.sh resolved it) and the role settings in env. Exit 0 with the lines on stdout, or 2 with the
         // refusal on stderr and nothing on stdout (the same refusal the real start makes).
-        const { rolePreview } = await import("./util/claude_model.ts");
+        const { providerOf, rolePreview } = await import("./util/claude_model.ts");
         const pi = rest.indexOf("--provider"), provider = (pi >= 0 ? rest[pi + 1] ?? "" : "").trim().toLowerCase() || undefined;
         const r = rolePreview(process.env, provider);
         if ("error" in r) { process.stderr.write(`start: ${r.error}\n`); return 2; }
-        process.stdout.write(r.lines.map((l) => `${l}\n`).join(""));
+        const { policyPreview } = await import("./runner/router/policy.ts");
+        const pp = policyPreview(process.env, provider ?? providerOf(process.env), process.cwd());
+        if ("error" in pp) { process.stderr.write(`start: ${pp.error}\n`); return 2; }
+        process.stdout.write([...r.lines, ...pp.lines].map((l) => `${l}\n`).join(""));
         return 0;
       }
       if (subcmd === "spec-text") {
@@ -336,9 +342,23 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         if (rest[1]) await recordPerformedDeploy(process.env.LOKI_E10_REPO_DIR ?? process.cwd(), rest[1]);
         return 0;
       }
+      if (subcmd === "deploy-receipt" || subcmd === "deploy-tree-clean" || subcmd === "deploy-policy") {
+        const g = await import("./ship/gate.ts");
+        const dir = rest[1] ?? ".";
+        if (subcmd === "deploy-tree-clean") { process.stdout.write(g.treeDirty(dir)); return 0; }
+        if (subcmd === "deploy-policy") { process.stdout.write(g.policyRefusal(dir)); return 0; }
+        const a = g.authorizingReceipt(dir);
+        if (a.kind === "ok") { process.stdout.write(a.path); return 0; }
+        if (a.kind === "refused") { process.stdout.write(a.reason); return 1; }
+        return 2;
+      }
       if (subcmd === "delivery-status") {
         const { runDeliveryStatus } = await import("./integrations/delivery.ts");
         return runDeliveryStatus(rest.slice(1));
+      }
+      if (subcmd === "merge-policy") {
+        const { runMergePolicyCli } = await import("./ship/cli.ts");
+        return runMergePolicyCli(rest.slice(1));
       }
       process.stderr.write(`Unknown internal subcommand: ${subcmd}\n`);
       process.stderr.write(`Run 'loki internal --help' for the supported list.\n`);
@@ -352,6 +372,12 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runStart(rest);
     }
 
+    case "mcp": {
+      // The MCP server (src/mcp): `loki mcp`, `loki mcp lsp`, `loki mcp install`. stdout is the protocol, so no notice is printed here.
+      const { runMcp } = await import("./commands/mcp.ts");
+      return runMcp(rest);
+    }
+
     case "slack": {
       const { runSlackCli } = await import("./contrib/slack_inbound.ts");
       return runSlackCli(rest);
@@ -360,6 +386,11 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     case "queue": {
       const { runQueue } = await import("./commands/queue.ts");
       return runQueue(rest);
+    }
+
+    case "runner": {
+      const { runRunner } = await import("./commands/runner.ts");
+      return runRunner(rest);
     }
 
     case "outbox": { // A3: inspect and drain the outbound spool
@@ -379,6 +410,29 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runClaim(rest);
     }
 
+    case "acp": {
+      const { runAcp } = await import("./commands/acp.ts");
+      return runAcp(rest);
+    }
+
+    case "deploy": {
+      const { runDeploy } = await import("./ship/deploy.ts");
+      return runDeploy(rest);
+    }
+
+    case "workspace": {
+      const { runWorkspaceCli } = await import("./workspace/index.ts");
+      return runWorkspaceCli(rest);
+    }
+
+    case "verify": {
+      const { isReceiptForm, runVerify } = await import("./verify/command.ts");
+      if (!isReceiptForm(rest)) return runVerify(rest);
+      const asked = ["engine10", "verify", ...rest];
+      await followRun(asked);
+      return dispatch(asked);
+    }
+
     case "verify-pr": {
       // VPR-2: PR code runs only through the VPR-1 container sandbox.
       const { runVerifyPr } = await import("./commands/verify_pr.ts");
@@ -388,6 +442,10 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     case "address": {
       const { runAddress } = await import("./commands/verify_pr.ts");
       return runAddress(rest);
+    }
+    case "app-proof": { // #910: the per-line proof of an app, the safety list before a publish, the rerun on a live link
+      const { runAppProof } = await import("./commands/app_proof.ts");
+      return runAppProof(rest);
     }
     case "answer": {
       const { runAnswerCli } = await import("./features/blocked_answer.ts");
@@ -450,6 +508,28 @@ async function runNotice(): Promise<void> {
     noticeOnRun(getVersion());
   } catch { /* a notice never breaks the command it is attached to */ }
 }
+/** A run works in a worktree of its own by default (#229), so a command about "the run" typed in the checkout is taken to where that run is. A folder the
+ *  person named (LOKI_DIR) or one that holds the run itself is left as it is. */
+const RUN_VERBS: ReadonlySet<string> = new Set(["status", "intent", "pause", "resume", "cancel", "proof", "receipt", "answer", "verify", "export-sarif", "stop-run", "app-proof"]);
+/** These read a run's record and nothing else of its worktree, and take file and folder names typed in this folder: they stay in it. */
+const FILE_VERBS: ReadonlySet<string> = new Set(["proof", "receipt", "verify", "export-sarif", "app-proof"]);
+async function followRun(argv: readonly string[]): Promise<void> {
+  if (argv[0] === "verify") return; // the change in this folder; a run's receipt is asked for as `engine10 verify`
+  const [first, ...rest] = argv, args = first === "engine10" || first === "internal" ? rest : argv, verb = args[0] ?? "";
+  const asks = RUN_VERBS.has(verb) || (verb === "runner" && args[1] === "give"); // the run to hand over is where it worked
+  if (verb === "app-proof" && ["safety", "accept"].includes(args[1] ?? "")) return; // about this folder's app, not about a run
+  if (!asks || args.includes("--help") || args.includes("-h") || args.includes("--audit")) return; // --audit takes a commit range of this checkout, not a run
+  const here = process.cwd(), named = process.env["LOKI_DIR"], { resolve } = await import("node:path");
+  if (process.env["LOKI_E10_REPO_DIR"] || process.env["LOKI_ISOLATED_WORKTREE"] || (named && resolve(named) !== resolve(here, ".loki"))) return;
+  const { runHome } = await import("./util/repo_record.ts"), at = runHome(here, args.slice(1).find((a) => /^e10-[A-Za-z0-9-]+$/.test(a)));
+  if (!at) return;
+  process.env["LOKI_DIR"] = at.loki;
+  if (!at.dir || FILE_VERBS.has(verb)) return;
+  process.env["LOKI_FOLLOWED_FROM"] = here; // the folder the person typed in: `loki stop` marks that folder's open program, not the run's worktree
+  process.chdir(at.dir);
+  process.env["PWD"] = at.dir;
+  if (verb === "answer" || verb === "resume") Object.assign(process.env, { LOKI_ISOLATED_WORKTREE: at.dir, LOKI_KEEP_RUN_BRANCH: "1" }); // the run goes on in its own worktree, never in one more
+}
 const ownsStop = (): boolean => (globalThis as Record<symbol, unknown>)[Symbol.for("loki.ownsStopSignals")] === true;
 process.on("SIGINT", () => { if (!ownsStop()) process.exit(130); });
 process.on("SIGTERM", () => { if (!ownsStop()) process.exit(143); });
@@ -460,5 +540,10 @@ process.on("SIGTERM", () => { if (!ownsStop()) process.exit(143); });
 // crashes are caught by the uncaughtException / unhandledRejection handlers
 // installed above, which capture + exit 1 themselves. So the terminal exit is
 // left unwrapped on purpose.
+if (!["completion", "version", "internal"].includes(Bun.argv[2] ?? "")) { // bin/loki asks these on its way to the command: the pipe is read once and is the command's
+  const { takeHandedOver } = await import("./util/credential_env.ts"), lost = takeHandedOver(); // #955: what this process may not show in its environment comes over a pipe
+  if (lost !== null) process.stderr.write(`loki: ${lost}\n`);
+}
+await followRun(Bun.argv.slice(2));
 const code = await dispatch(Bun.argv.slice(2));
 process.exit(code);

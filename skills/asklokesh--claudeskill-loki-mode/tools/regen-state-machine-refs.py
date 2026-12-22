@@ -39,16 +39,11 @@ FILE_ALIASES = {
     "server.py": "dashboard/server.py",
     "autonomy/openspec-adapter.py": "autonomy/openspec-adapter.py",
     "openspec-adapter.py": "autonomy/openspec-adapter.py",
-    "memory/engine.py": "memory/engine.py",
-    "memory/storage.py": "memory/storage.py",
-    "memory/retrieval.py": "memory/retrieval.py",
-    "memory/consolidation.py": "memory/consolidation.py",
     "providers/loader.sh": "providers/loader.sh",
     "providers/claude.sh": "providers/claude.sh",
     "providers/opencode.sh": "providers/opencode.sh",
     "events/bus.py": "events/bus.py",
     "events/emit.sh": "events/emit.sh",
-    "mcp/server.py": "mcp/server.py",
 }
 
 # Pattern matches `<file>:<num>(-<num>)? (func_name)` where the parenthesised

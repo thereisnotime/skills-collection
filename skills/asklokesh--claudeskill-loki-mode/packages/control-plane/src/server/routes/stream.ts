@@ -5,7 +5,8 @@ import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { events, runs } from "../../db/schema.ts";
 import type { RouteCtx } from "./index.ts";
 import { currentActor } from "../actor.ts";
-import { tokenScopesNow } from "../../db/tenancy.ts";
+import { within } from "../../db/company.ts";
+import { standingNow, viewNow, type ScopedActor } from "../../db/tenancy.ts";
 import { runInOrg } from "../auth.ts";
 
 const num = (v: string | undefined, d: number) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
@@ -67,6 +68,8 @@ export function mount(ctx: RouteCtx): void {
   const { db } = ctx;
   const sse = createSse({ pollMs, heartbeatMs, maxStreams });
 
+  /** The caller as they stand on this tick: held to fewer repositories, or out of the company, since the stream opened. */
+  const resolved = (a: ScopedActor): ScopedActor => ({ ...a, ...standingNow(db, a.orgId, a.userId) });
   const maxSeq = (source: string, run: string): number =>
     db.select({ m: sql<number | null>`max(${events.seq})` }).from(events).where(and(eq(events.sourceId, source), eq(events.runId, run))).get()?.m ?? -1;
 
@@ -82,7 +85,7 @@ export function mount(ctx: RouteCtx): void {
     const actor = currentActor(), scoped = actor && actor.kind !== "owner" ? actor : null;
     const end = { frames: ["event: end\ndata: {\"reason\":\"access ended\"}\n\n"], end: true as const };
     const tick = (): string[] | typeof end => {
-      if (scoped && (!tokenScopesNow(db, scoped.tokenId)?.includes("runs:read") || !runInOrg(db, source, run, scoped.orgId))) return end;
+      if (scoped && (viewNow(db, scoped.tokenId) === null || !runInOrg(db, source, run, resolved(scoped)))) return end;
       const rows = db.select().from(events).where(and(eq(events.sourceId, source), eq(events.runId, run), gt(events.seq, cursor))).orderBy(asc(events.seq)).limit(200).all();
       if (rows.length) cursor = rows[rows.length - 1]!.seq;
       return rows.map((e) => `id: ${e.seq}\nevent: event\ndata: ${JSON.stringify({ run: e.runId, seq: e.seq, ts: e.ts, type: e.type, stage: e.stage, data: e.data })}\n\n`);
@@ -93,17 +96,21 @@ export function mount(ctx: RouteCtx): void {
   });
 
   ctx.app.get("/v1/stream", (c) => {
+    // tenancy: a scoped token hears of its organisation's runs only, and stops hearing when its access ends (as the stream of one run does)
+    const actor = currentActor(), scoped = actor && actor.kind !== "owner" ? actor : null;
     const snapshot = (): Map<string, string> => {
-      const m = new Map<string, string>();
-      for (const e of db.select({ s: events.sourceId, r: events.runId, m: sql<number>`max(${events.seq})` }).from(events).groupBy(events.sourceId, events.runId).all()) m.set(`${e.s}:${e.r}`, String(e.m));
-      for (const r of db.select({ s: runs.sourceId, r: runs.runId, v: runs.verdict, e: runs.endedAt }).from(runs).all()) {
+      const m = new Map<string, string>(), seqs = new Map<string, string>();
+      for (const e of db.select({ s: events.sourceId, r: events.runId, m: sql<number>`max(${events.seq})` }).from(events).groupBy(events.sourceId, events.runId).all()) seqs.set(`${e.s}:${e.r}`, String(e.m));
+      if (!scoped) for (const [k, v] of seqs) m.set(k, v); // the owner also hears of change streams, which have no runs row
+      for (const r of db.select({ s: runs.sourceId, r: runs.runId, v: runs.verdict, e: runs.endedAt }).from(runs).where(scoped ? within(viewNow(db, scoped.tokenId) ?? { orgs: [], repos: [] }, runs.orgId, runs.originRepo) : undefined).all()) {
         const k = `${r.s}:${r.r}`;
-        m.set(k, `${m.get(k) ?? ""}|${r.v ?? ""}|${r.e ?? ""}`);
+        m.set(k, `${seqs.get(k) ?? ""}|${r.v ?? ""}|${r.e ?? ""}`);
       }
       return m;
     };
     let seen = snapshot();
-    const tick = (): string[] => {
+    const tick = (): string[] | { frames: string[]; end: true } => {
+      if (scoped && viewNow(db, scoped.tokenId) === null) return { frames: ["event: end\ndata: {\"reason\":\"access ended\"}\n\n"], end: true };
       const now = snapshot();
       const out: string[] = [];
       for (const [k, sig] of now) {
@@ -114,6 +121,6 @@ export function mount(ctx: RouteCtx): void {
       seen = now;
       return out;
     };
-    return sse(c.req.raw.signal, "retry: 3000\n: connected\n\n", tick);
+    return sse(c.req.raw.signal, "retry: 3000\n: connected\n\n", tick, scoped ? { org: scoped.orgId, token: scoped.tokenId } : undefined);
   });
 }

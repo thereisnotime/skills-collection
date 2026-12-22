@@ -172,16 +172,21 @@ await leg("threat (M2): a scoped token cannot answer a run whose source is not a
   eq((await call(t, "POST", "/v1/runs/srcLA/rq2/answer", { tok: tk.bob.token, body: { answer: "x" } })).status, 404, "another organisation cannot answer it (the run is not in its organisation)");
   const own = await call(t, "POST", "/v1/runs/srcLA/rq2/answer", { tok: OWNER, body: { answer: "keep the test" } });
   eq([own.status, typeof own.json.path], [200, "string"], "the owner's reply keeps the path, as before");
-  // review 4 item 3: an answer or a decide marker already there is never replaced by a scoped caller; the owner's own behaviour is unchanged
+  // review 4 item 3, #1030: an answer already there is never replaced by another person: both wait until one is chosen. One nobody is written down for stays
   process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
   try { eq((await call(t, "POST", "/v1/ingest", { tok: OWNER, body: { source: "srcLA", run_id: "rq3", events: blocked("rq3", "acme/api") } })).status, 200, "a second blocked local run"); }
   finally { delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; }
   const dec = await call(t, "POST", "/v1/runs/srcLA/rq3/answer", { tok: OWNER, body: { decide: true } });
   eq(dec.status, 200, "the owner clicks Let Loki decide");
-  const ansFile = String(dec.json.path), mark = ansFile.replace(/\.answer\.txt$/, ".decide"), before = readFileSync(ansFile, "utf8");
+  const ansFile = String(dec.json.path), mark = ansFile.replace(/\.answer\.txt$/, ".decide"), before = readFileSync(ansFile, "utf8"), marked = readFileSync(mark, "utf8");
   const over = await call(t, "POST", "/v1/runs/srcLA/rq3/answer", { tok: tk.alice.token, body: { answer: "member text" } });
-  eq([over.status, over.json.code], [409, "answer_exists"], "a member cannot replace the owner's answer");
+  eq([over.status, over.json.code, existsSync(ansFile), existsSync(mark)], [409, "answers_conflict", false, false], "a member cannot replace the owner's answer, and the run gets neither");
+  const first = (over.json.answers as { id: number; decide: boolean }[]).find((x) => x.decide)!;
+  eq((await call(t, "POST", "/v1/runs/srcLA/rq3/answer", { tok: tk.alice.token, body: { choose: first.id } })).status, 200, "the member chooses the owner's");
   eq([readFileSync(ansFile, "utf8"), existsSync(mark)], [before, true], "the owner's answer and decide marker are untouched");
+  t.db.delete(schema.runAnswers).run(); // as an older Hub left it: files and nobody written down
+  eq((await call(t, "POST", "/v1/runs/srcLA/rq3/answer", { tok: tk.alice.token, body: { answer: "member text" } })).json.code, "answer_exists", "an answer nobody is written down for is not replaced");
+  eq(readFileSync(mark, "utf8"), marked, "the marker is as it was");
   const { unlinkSync } = await import("node:fs"); unlinkSync(ansFile); // a decide marker alone also counts as an answer given
   eq((await call(t, "POST", "/v1/runs/srcLA/rq3/answer", { tok: tk.alice.token, body: { answer: "member text" } })).json.code, "answer_exists", "a decide marker alone is not replaced either");
   eq(existsSync(mark), true, "the marker is untouched");
@@ -227,7 +232,7 @@ await leg("review 3 decision: no scoped token may ingest (refused at the scope c
   const forge = await call(t, "POST", "/v1/ingest", { tok: tk.ada.token, body: { source: "srcEvil", run_id: "rx1", events: [started("rx1", "acme/api"), ev("rx1", 1, "approval.recorded", { change_id: CH, action: "merge", decision: "approved", approver: "forged" })] } });
   eq([forge.status, forge.json.code], [403, "scope_missing"], "a forged approval on another organisation's Change is refused");
   eq((await call(t, "GET", `/v1/changes/${CH}`, { tok: OWNER })).json.approval_count, ap, "beta's Change is unchanged");
-  for (const p of ["/v1/changes", `/v1/changes/${CH}`]) eq((await call(t, "GET", p, { tok: tk.ada.token })).json.code, "scope_missing", `scoped GET ${p}`);
+  eq((await call(t, "GET", `/v1/changes/${CH}`, { tok: tk.ada.token })).json.code, "change_not_found", "beta's Change is unknown to acme");
   eq((await call(t, "POST", "/v1/import", { tok: tk.ada.token, body: {} })).json.code, "scope_missing", "import is the owner's");
   eq(auth.requiredScope("POST", "/v1/ingest"), "runs:ingest", "ingest needs runs:ingest (#792), which only a queue worker's run token holds");
   for (const role of ten.ROLES as readonly string[]) { // #792: no role holds runs:ingest, so an API token of every role is still refused, and none can ask for it
@@ -254,13 +259,36 @@ await leg("threat: a viewer token cannot call a write route; a member can; scope
   ten.setMembership(t.db, { orgId: "acme", userId: "alice", role: "member" });
 });
 await leg("threat: machine routes and the owner's views are refused to every scoped token, even an org admin", async () => {
-  for (const [m, p, b] of [["GET", "/v1/audit"], ["GET", "/v1/stream"], ["GET", "/v1/workspace"], ["DELETE", "/v1/runs/srcA/ra1", {}], ["POST", "/v1/start", {}], ["PUT", "/v1/config", {}],
+  for (const [m, p, b] of [["GET", "/v1/workspace"], ["GET", "/v1/repo/knowledge?repo=beta/web"], ["GET", "/v1/cost/snapshot"], ["GET", "/v1/metrics"], ["DELETE", "/v1/runs/srcA/ra1", {}], ["POST", "/v1/start", {}], ["PUT", "/v1/config", {}],
     ["POST", "/v1/runs/srcA/ra1/stop", {}], ["POST", "/v1/runs/srcA/ra1/retry", {}], ["POST", "/v1/runs/srcA/ra1/resume", {}], ["POST", "/v1/runs/srcA/ra1/verify", {}], ["GET", "/v1/runs/srcA/ra1/artifact/receipt.json"]] as [string, string, unknown?][]) {
     const r = await call(t, m, p, { tok: tk.ada.token, body: b });
     eq([r.status, r.json?.code], [403, "scope_missing"], `${m} ${p}`);
   }
   eq((await call(t, "GET", "/v1/audit", { tok: OWNER })).status, 200, "the owner token still reaches them");
   eq((await call(t, "GET", "/v1/audit")).status, 401, "no token is still a 401 when LOKI_CONTROL_TOKEN is set");
+});
+// Planted defects, not yet planted (the suites are run after the release): P28 stats.ts viewFilter without view; P29 stats.ts ledgerRows without view; P30 cost.ts
+// without mine(asked.view) on /v1/cost/repos, /v1/stats/cost or metering(); P31 metering() without named(); P32 cost.ts usage without outsideItem; P33 fleet.ts asked()
+// returns undefined for everybody.
+await leg("#991: stats, cost and fleet count a person's own organisation only; the owner counts all of it, or one organisation by name", async () => {
+  const month = "period=month&at=2026-12-20T00:00:00Z";
+  const seen = async (tok: string, q = "") => {
+    const get = async (p: string) => (await call(t, "GET", `${p}${q === "" ? "" : `${p.includes("?") ? "&" : "?"}${q}`}`, { tok })).json as Record<string, any>;
+    const repos = (rows: { repo: string }[]) => rows.map((r) => r.repo).sort();
+    return [(await get("/v1/stats")).runs_total, Object.keys((await get("/v1/stats/outcomes")).by_repo), repos((await get("/v1/stats/cost?group=repo")).rows), repos((await get("/v1/cost/repos")).rows),
+      repos((await get(`/v1/cost/metering?by=repo&${month}`)).rows), (await get(`/v1/cost/metering?by=org&${month}`)).rows.map((r: { org: string }) => r.org), (await get("/v1/stats/accuracy")).changes.map((c: { repo: string }) => c.repo).sort()];
+  };
+  // Earlier legs ingest three more blocked runs of acme/api (rq1 to rq3), so acme holds four runs here; beta holds two.
+  const only = (repo: string, org: string, n = 1) => [n, [repo], [repo], [repo], [repo], [org], Array(n).fill(repo)];
+  eq(await seen(tk.alice.token), only("acme/api", "acme", 4), "acme");
+  eq(await seen(tk.bob.token), only("beta/web", "beta", 2), "beta");
+  eq((await seen(OWNER))[0], 7, "the owner");
+  eq(await seen(OWNER, "org=beta"), only("beta/web", "beta", 2), "the owner, one organisation");
+  eq([(await call(t, "GET", "/v1/stats?org=beta", { tok: tk.alice.token })).json.code, (await call(t, "GET", "/v1/stats", { tok: tk.svc.token })).json.code], ["org_not_found", "scope_missing"], "another organisation by name; a token without runs:read");
+  eq((await call(t, "GET", "/v1/fleet/summary", { tok: tk.alice.token })).status, 200, "fleet");
+  const F = await import(join(CP, "server/routes/fleet.ts")), reg = join(T, "reg-fleet.json");
+  writeFileSync(reg, JSON.stringify({ projects: { a: { path: join(ROOT, "packages") }, b: { path: join(ROOT, "docs") } } }));
+  eq(F.fleetRuns(true, reg, (p: string) => p.endsWith("docs")).map((r: { name: string }) => r.name), ["docs"], "only the folders the caller may see");
 });
 await leg("threat: a revoked token, an expired token and a removed member's token are refused with a bare 401", async () => {
   const x = ten.createToken(t.db, { orgId: "acme", name: "temp", userId: "alice" });
@@ -388,6 +416,104 @@ await leg("threat: a route another lane adds without declaring a scope is refuse
     u.close();
   } finally { (routeModules as unknown as unknown[]).pop(); }
 });
+// #991. Plants (each alone, its leg red, then restored): runs.ts upsertRun without orgId; auth.ts runInOrg without the org_id test; routes/audit.ts without the org
+// test; routes/changes.ts listChanges without it; routes/stream.ts scoped always null; tenancy.ts ensureOwnerTenant returning before restampTenants.
+await leg("#991 isolation: a second tenant reads none of the first's runs, changes, audit rows or live updates, and the owner's tenant holds the rest", async () => {
+  process.env.LOKI_CONTROL_STREAM_POLL_MS = "30";
+  const u = mk({ token: OWNER, tenancy: true }); delete process.env.LOKI_CONTROL_STREAM_POLL_MS;
+  const k = tenants(u.db); await seed(u, OWNER);
+  ten.createUser(u.db, { id: "mia" }); ten.setMembership(u.db, { orgId: "main", userId: "mia", role: "admin" });
+  const mia = ten.createToken(u.db, { orgId: "main", name: "mia", userId: "mia" });
+  await call(u, "POST", "/v1/runs/srcA/ra1/answer", { tok: OWNER, body: { answer: "x" } }); await call(u, "POST", "/v1/runs/srcB/rb1/answer", { tok: OWNER, body: { answer: "x" } }); await call(u, "POST", "/v1/runs/srcN/rn1/answer", { tok: OWNER, body: { answer: "x" } });
+  const seen = async (tok: string) => {
+    const r = (await call(u, "GET", "/v1/runs", { tok })).json.runs as { run_id: string }[], c = (await call(u, "GET", "/v1/changes", { tok })).json.changes as { repo: string | null }[], a = (await call(u, "GET", "/v1/audit?kind=run.answer", { tok })).json.actions as { target: string }[];
+    return [r.map((x) => x.run_id).sort(), c.map((x) => x.repo), a.map((x) => x.target).sort()];
+  };
+  eq(await seen(k.ada.token), [["ra1"], ["acme/api"], ["srcA/ra1"]], "acme"); eq(await seen(k.bob.token), [["rb1"], ["beta/web"], ["srcB/rb1"]], "beta");
+  eq(await seen(mia.token), [["rn1"], [null], ["srcN/rn1"]], "the owner's tenant: what no other organisation holds");
+  eq((await seen(OWNER)).map((x) => x.length), [3, 3, 3], "the owner sees all of them");
+  eq((await call(u, "GET", "/v1/audit", { tok: k.alice.token })).json.code, "scope_missing", "a member reads no audit rows");
+  const live = await u.app.fetch(new Request("http://127.0.0.1/v1/stream", { headers: { host: "127.0.0.1", authorization: `Bearer ${k.bob.token}` } }), LOOP), rd = live.body!.getReader(), dec = new TextDecoder(); let got = "";
+  for (const [s, r, repo] of [["srcA", "ra2", "acme/api"], ["srcB", "rb2", "beta/web"]] as const) await call(u, "POST", "/v1/ingest", { tok: OWNER, body: { source: s, run_id: r, events: [started(r, repo)] } });
+  while (!got.includes("rb2")) { const x = await rd.read(); if (x.done) break; got += dec.decode(x.value); }
+  await Bun.sleep(80); await rd.cancel().catch(() => {});
+  eq([got.includes("rb2"), got.includes("ra2")], [true, false], "live updates");
+  ten.runTenancyCommand(u.db, ["org", "repos", "beta", "--remove", "beta/web"], { out: () => {}, err: () => {} });
+  eq([(await seen(k.bob.token))[0], (await seen(mia.token))[0]], [[], ["rb1", "rb2", "rn1"]], "a repository taken out of an organisation goes to the owner's tenant at once");
+  eq(u.db.$client.query("select count(*) n from runs where org_id is null").get(), { n: 0 }, "no run without a tenant");
+  u.close();
+});
+await leg("#991 upgrade: a 12.0.0 store keeps every row, each one gets a tenant, the start says so once, and the local owner is let in", async () => {
+  const dir = join(T, "up-1200"), mig = join(T, "mig-1200"), file = join(dir, "control.db"); mkdirSync(join(dir, "repo"), { recursive: true });
+  cpSync(join(ROOT, "packages/control-plane/drizzle"), mig, { recursive: true });
+  const j = JSON.parse(readFileSync(join(mig, "meta/_journal.json"), "utf8")); j.entries = j.entries.filter((e: { idx: number }) => e.idx <= 19); writeFileSync(join(mig, "meta/_journal.json"), JSON.stringify(j)); // what 12.0.0 shipped
+  const s = new Database(file, { create: true }); migrate(drizzle(s), { migrationsFolder: mig });
+  const at = "2026-12-01T00:00:00.000Z", put = (sql: string, ...a: (string | number | null)[]) => s.query(sql).run(...a);
+  for (const [src, run, repo] of [["s1", "u1", "acme/api"], ["s2", "u2", "me/solo"], ["s3", "u3", null]] as const) {
+    put("insert into sources values (?, ?, ?)", src, at, at);
+    const e = started(run, repo ?? undefined); put("insert into events values (?, ?, 0, ?, 'run.started', null, ?, ?, ?)", src, run, at, JSON.stringify(e.data), "0".repeat(64), at);
+    put("insert into runs (source_id, run_id, origin_repo, started_at, partial_usd, measured_sessions, total_sessions, input_tokens, output_tokens, last_seq, tampered, change_id) values (?, ?, ?, ?, 0, 0, 0, 0, 0, 0, 0, ?)", src, run, repo, at, run);
+  }
+  put("insert into orgs values ('acme', 'Acme', ?)", at); put("insert into projects values ('acme', 'default', 'default', ?)", at); put("insert into project_repos values ('acme', 'default', 'acme/api')");
+  put("insert into users values ('ada', null, null, ?)", at); put("insert into memberships values ('acme', 'ada', 'admin', ?)", at);
+  for (const [who, target] of [["local", "s2/u2"], ["owner", "s1/u1"], ["user:ada@acme", null]] as const) put("insert into actions (ts, actor, kind, target, result) values (?, ?, 'run.answer', ?, 'ok')", at, who, target);
+  put("insert into audit (ts, action, actor, detail) values (?, 'prune', 'cli', '{}')", at);
+  put("insert into queue_items (id, kind, repo, ref, request, state, created_at, updated_at) values ('q1', 'start', 'acme/api', 'acme/api#1', '{}', 'queued', ?, ?)", at, at);
+  const tables = (s.query("select name from sqlite_master where type = 'table' and name not like 'sqlite_%' and name not like '\\_\\_%' escape '\\'").all() as { name: string }[]).map((x) => x.name);
+  const rows = (d: { query: (q: string) => { all: () => unknown[] } }) => Object.fromEntries(tables.map((x) => [x, (d.query(`select * from ${x}`).all() as Record<string, unknown>[])]));
+  const before = rows(s); s.close();
+  const mark = captured.length, open = () => createApp({ dbPath: file, repoDir: join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: true, token: OWNER, tenancy: true, owner: "ana" });
+  const u = open(), after = rows(u.db.$client), said = captured.slice(mark).filter((x) => x.includes("organisations are on")).join("");
+  for (const x of tables) for (const r of before[x]!) ok(after[x]!.some((n) => Object.entries(r).every(([c, v]) => ["change_id", "integrity_key_fp", "integrity_reasons", "attested", "sig_checked", "last_event_at", "last_seq", "token_sessions", "provider", "model", "task_source"].includes(c) || n[c] === v)), `${x}: a row was lost or changed: ${JSON.stringify(r)}`);
+  ok(/3 runs, \d+ changes?, 3 actions, 1 audit row and 1 other record now belong to an organisation/.test(said) && said.includes('"main"') && said.includes("Nothing was removed"), `the summary: ${said}`);
+  const orgsOf = (q: string) => (u.db.$client.query(q).all() as { o: string }[]).map((x) => x.o);
+  eq([orgsOf("select org_id o from runs order by run_id"), orgsOf("select org_id o from actions where kind = 'run.answer' order by id"), orgsOf("select org_id o from audit where action = 'prune'"), orgsOf("select org_id o from queue_items")], [["acme", "main", "main"], ["main", "acme", "acme"], ["main"], ["acme"]], "each in its tenant");
+  eq([(await call(u, "GET", "/v1/runs", { tok: OWNER })).json.total, (await call(u, "GET", "/v1/whoami", { tok: OWNER })).json], [3, { kind: "owner", actor: "ana", org: "main" }], "the owner is let in, by name, and sees every run");
+  u.close(); const again = captured.length; open().close(); eq(captured.slice(again).some((x) => x.includes("organisations are on")), false, "said once");
+});
+// #992. Plants (each alone, its leg red, then restored): prune.ts applyRetention with `<=` in place of `<` for each kind (the boundary); without org_id in
+// the runs query; KEPT_ACTIONS dropped; without its actions row; ingest.ts without the pastRetention line; events deleted for one run in part (last seq kept).
+await leg("#992 retention: kept by default; an admin sets days per kind; a record exactly that old stays and one a second older goes; another organisation's stays; each prune is an audit row", async () => {
+  const { applyRetention } = await import(join(CP, "db/prune.ts")), u = mk({ token: OWNER, tenancy: true }), k = tenants(u.db), sq = u.db.$client;
+  const NOW = new Date("2027-06-30T12:00:00.000Z"), ago = (days: number, more = 0) => new Date(NOW.getTime() - days * 86_400_000 - more).toISOString();
+  const ship = (source: string, run: string, repo: string, at: string, end = true) => call(u, "POST", "/v1/ingest", { tok: OWNER, body: { source, run_id: run, events: [{ ...started(run, repo), ts: at }, ...(end ? [{ ...ev(run, 1, "run.completed", { verdict: "FAILED" }), ts: at }] : [])] } });
+  const act = (at: string, org: string, kind = "run.answer") => sq.query("insert into actions (ts, actor, kind, target, result, org_id) values (?, 'x', ?, ?, 'ok', ?)").run(at, kind, at, org);
+  for (const [src, repo] of [["sa", "acme/api"], ["sb", "beta/web"]] as const) { await ship(src, `${src}-exact`, repo, ago(90)); await ship(src, `${src}-older`, repo, ago(90, 1000)); await ship(src, `${src}-going`, repo, ago(400), false); }
+  for (const org of ["acme", "beta"]) { act(ago(30), org); act(ago(30, 1000), org); act(ago(300), org, "hub.queue_settings"); }
+  const left = () => [sq.query("select run_id from runs order by run_id").all().map((r: { run_id: string }) => r.run_id), sq.query("select count(*) n from actions where kind = 'run.answer'").get().n, sq.query("select count(*) n from actions where kind = 'hub.queue_settings'").get().n];
+  const all = left(); eq([applyRetention(sq, NOW), left()], [[], all], "nothing set: nothing goes");
+  eq([(await call(u, "GET", "/v1/org/retention", { tok: k.ada.token })).json, (await call(u, "PUT", "/v1/org/retention", { tok: k.alice.token, body: { runs: 1 } })).json.code], [{ org: "acme", retention: { runs: null, events: null, audit: null, facts: null } }, "scope_missing"], "read by an admin; a member sets nothing");
+  for (const bad of [{ runs: 0 }, { runs: 1.5 }, { logs: 3 }, {}]) eq((await call(u, "PUT", "/v1/org/retention", { tok: k.ada.token, body: bad })).status, 400, JSON.stringify(bad));
+  eq((await call(u, "PUT", "/v1/org/retention", { tok: k.ada.token, body: { runs: 90, audit: 30 } })).json.retention, { runs: 90, events: null, audit: 30, facts: null }, "set");
+  const done = applyRetention(sq, NOW); eq(done.map((d: { org: string; kind: string; removed: object }) => [d.org, d.kind, d.removed]), [["acme", "audit", { actions: 1, audit: 0 }], ["acme", "runs", { runs: 1, events: 2 }]], "what went");
+  eq(left(), [["sa-exact", "sa-going", "sb-exact", "sb-going", "sb-older"], 3, 2], "the exact ones, the run still going, the settings and beta's are all there");
+  const rows = sq.query("select actor, target, detail, org_id from actions where kind = 'retention.prune' order by id").all() as { actor: string; target: string; detail: string; org_id: string }[];
+  eq(rows.map((r) => [r.actor, r.target, r.org_id, r.detail]), [["service:retention", "audit", "acme", `removed 1 actions: older than 30 days (before ${ago(30)})`], ["service:retention", "runs", "acme", `removed 1 runs, 2 events: older than 90 days (before ${ago(90)})`]], "one audit row per prune");
+  eq([applyRetention(sq, NOW), sq.query("select count(*) n from actions where kind = 'retention.set' and result = 'ok' and actor = 'user:ada@acme'").get().n], [[], 1], "a second pass finds nothing and writes nothing; who set it is known"); u.close();
+});
+await leg("#992 retention of logs and facts: a finished run's log goes whole while its row and figures stay, a runner that still has it does not bring it back, and facts go by their own date", async () => {
+  const { applyRetention } = await import(join(CP, "db/prune.ts")), u = mk({ token: OWNER, tenancy: true }), sq = u.db.$client, old = new Date(Date.now() - 20 * 86_400_000).toISOString(), io = { out: (_: string) => {}, err: (_: string) => {} };
+  tenants(u.db); const body = (run: string, at: string) => ({ source: "s", run_id: run, events: [{ ...started(run, "acme/api"), ts: at }, { ...ev(run, 1, "cost", { usd: 1.5, input_tokens: 10, output_tokens: 1 }), ts: at }, { ...ev(run, 2, "run.completed", { verdict: "PARTIAL", cost_usd: 1.5 }), ts: at }] });
+  await call(u, "POST", "/v1/ingest", { tok: OWNER, body: body("old", old) }); await call(u, "POST", "/v1/ingest", { tok: OWNER, body: body("new", new Date().toISOString()) });
+  const row = () => sq.query("select verdict, cost_usd, tampered from runs where run_id = 'old'").get(), was = row();
+  for (const [t0, id, at] of [["acme", "f1", old], ["acme", "f2", new Date().toISOString()], ["beta", "f1", old]] as const) sq.query("insert into knowledge_items (tenant, id, source_id, kind, title, body, at, state, access_key) values (?, ?, 'src', 'page', 'a fact', 'some words', ?, 'current', 'source')").run(t0, id, at); // on SQLite a search index follows these rows
+  eq([ten.runTenancyCommand(u.db, ["retention", "acme", "--events", "10", "--facts", "10"], io), ten.runTenancyCommand(u.db, ["retention", "acme", "--events", "ten"], io), ten.runTenancyCommand(u.db, ["retention", "nobody"], io)], [0, 1, 1], "set from the command line");
+  eq(applyRetention(sq).map((d: { kind: string; removed: object }) => [d.kind, d.removed]), [["events", { events: 3, logs: 1 }], ["facts", { facts: 1 }]], "what went");
+  eq([row(), sq.query("select run_id, count(*) n from events group by run_id").all(), sq.query("select tenant from knowledge_items order by tenant").all().map((r: { tenant: string }) => r.tenant)], [was, [{ run_id: "new", n: 3 }], ["acme", "beta"]], "the row as it was, the other log whole, beta's fact there");
+  ok(/^removed 1 facts:/.test((sq.query("select detail d from actions where kind = 'retention.prune' and target = 'facts'").get() as { d: string }).d), "the audit row counts the facts, not what followed from them");
+  const again = await call(u, "POST", "/v1/ingest", { tok: OWNER, body: body("old", old) }); eq([again.status, again.json.accepted, again.json.expired, sq.query("select count(*) n from events where run_id = 'old'").get().n], [200, 0, 3, 0], "sent again: taken and dropped, so the runner stops sending it");
+  ten.runTenancyCommand(u.db, ["retention", "acme", "--events", "keep"], io); eq((await call(u, "POST", "/v1/ingest", { tok: OWNER, body: body("old", old) })).json.accepted, 3, "kept again: it is taken again"); u.close();
+});
+// Plant: tenancy.ts ensureOwnerTenant without the KNOWLEDGE_TABLES loop (the owner's store reads nothing).
+await leg("a source connected on this machine before the Hub had an organisation is the owner's after its start, with its items, its readers and its audit rows", async () => {
+  const { KnowledgeStore } = await import(join(ROOT, "loki-ts/src/knowledge/store.ts")), dir = join(T, "facts-first"); mkdirSync(dir, { recursive: true });
+  const o = openDb(join(dir, "control.db")), first = new KnowledgeStore(o.sqlite, dir), s = first.addSource({ kind: "tracker", name: "jira:SHOP", location: "jira:SHOP" });
+  first.replace(s.id, { readers: ["local"], items: [{ id: "SHOP-1", kind: "ticket", title: "round half up", body: "the total rounds half up", at: "2026-12-01T00:00:00.000Z" }] });
+  first.setIdentity("local", s.id, ["jira:dana"]); first.audit("local", "knowledge.sync", "jira:SHOP", "ok", "1 items");
+  const { org } = ten.ensureOwnerTenant(o.db, "dana"), mine = new KnowledgeStore(o.sqlite, dir, org);
+  eq([first.sources().length, mine.sources().map((x: { name: string }) => x.name), !!mine.snapshot(s.id), mine.principalsBySource("local")(s.id).has("jira:dana"), mine.search([{ source: s.id, keys: ["source"] }], ["rounds"], ["current"], 5).length], [0, ["jira:SHOP"], true, true, 1], "all of it moved");
+  eq(o.sqlite.query("select org_id from actions where kind = 'knowledge.sync'").all(), [{ org_id: org }], "its audit rows too"); o.sqlite.close();
+});
 await leg("a run id without its source finds the newest such run the caller may see, and another organisation's stays unknown", async () => {
   const u = mk({ token: OWNER, tenancy: true }), k = tenants(u.db);
   for (const [s, repo, ts] of [["s1", "acme/api", "2026-12-01"], ["s2", "beta/web", "2026-12-02"]] as const) eq((await call(u, "POST", "/v1/ingest", { tok: OWNER, body: { source: s, run_id: "same", events: [{ ...started("same", repo), ts: `${ts}T00:00:00.000Z` }] } })).status, 200, "ingest");
@@ -400,7 +526,7 @@ await leg("every /v1 route this server registers declares a scope (ROUTE_SCOPES)
   const declared = new Set(auth.ROUTE_SCOPES.map(([m, p]: [string, string]) => `${m} ${p}`));
   const reg = (t.app.routes as { method: string; path: string }[]).filter((r) => r.path.startsWith("/v1/") && r.method !== "ALL").map((r) => `${r.method} ${r.path}`);
   ok(reg.length > 40, `only ${reg.length} routes seen`);
-  eq([...new Set(reg.filter((r) => !declared.has(r)))], [], "undeclared routes");
+  eq([...new Set(reg.filter((r) => !declared.has(r) && !declared.has(r.replace(/\/[^/]+$/, "/*"))))], [], "undeclared routes");
   eq(auth.requiredScope("GET", "/v1/runs/a/b/artifact/x/y.json"), "machine", "wildcard pattern");
   eq(auth.requiredScope("GET", "/v1/runs/a/b/events"), "runs:read", "per-run read");
   eq(auth.requiredScope("HEAD", "/v1/runs"), "runs:read", "HEAD is GET");
@@ -413,12 +539,13 @@ await leg("org routes: whoami names the actor, org, role and scopes; members for
   eq((await call(t, "GET", "/v1/org/tokens", { tok: tk.vic.token })).json.code, "scope_missing", "viewer cannot list tokens");
   const tl = await call(t, "GET", "/v1/org/tokens", { tok: tk.ada.token });
   ok((tl.json.tokens as { org_id: string }[]).every((x) => x.org_id === "acme") && !tl.text.includes("secret_sha256") && !tl.text.includes("bob-admin"), "acme tokens only, no hash field");
-  eq((await call(t, "GET", "/v1/whoami", { tok: OWNER })).json, { kind: "owner" }, "owner whoami");
+  eq((await call(t, "GET", "/v1/whoami", { tok: OWNER })).json, { kind: "owner", actor: "owner", org: "main" }, "owner whoami: a name and a tenant");
+  eq(((await call(t, "GET", "/v1/org/members", { tok: OWNER })).json.members as { user_id: string; role: string }[]).map((m) => [m.user_id, m.role]), [["owner", "owner"]], "the owner is a member of their own tenant");
 });
-await leg("the switch reads 1 and true; with it on, a request with no token or an unknown lkt_ one is a 401", async () => {
+await leg("organisations are on by default and LOKI_TENANCY=0 turns them off; with them on, a request with no token or an unknown lkt_ one is a 401", async () => {
   const u = mk({ token: OWNER, tenancy: true }), none = mk({ tenancy: true });
   eq([(await call(u, "GET", "/v1/runs")).status, (await call(u, "GET", "/v1/runs", { tok: "lkt_000000000000_" + "a".repeat(43) })).status, (await call(none, "GET", "/v1/runs")).status], [401, 401, 401], "no token is never the owner");
-  eq([auth.tenancyOn({}), auth.tenancyOn({ LOKI_TENANCY: "0" }), auth.tenancyOn({ LOKI_TENANCY: "1" }), auth.tenancyOn({ LOKI_TENANCY: "true" })], [false, false, true, true], "the switch");
+  eq([auth.tenancyOn({}), auth.tenancyOn({ LOKI_TENANCY: "0" }), auth.tenancyOn({ LOKI_TENANCY: "false" }), auth.tenancyOn({ LOKI_TENANCY: "1" })], [true, false, false, true], "on unless turned off");
   u.close(); none.close();
 });
 await leg("a bind other machines can reach is refused without LOKI_CONTROL_TOKEN, and no setting lifts that", () => {
@@ -426,7 +553,7 @@ await leg("a bind other machines can reach is refused without LOKI_CONTROL_TOKEN
   eq([auth.bindRefusal({ LOKI_CONTROL_HOST: "0.0.0.0", LOKI_CONTROL_TOKEN: "x" }), auth.bindRefusal({ LOKI_CONTROL_HOST: "127.0.0.1" }), auth.bindRefusal({})], [null, null, null], "a token, or loopback: allowed");
   // review 4 item 15: an owner token shaped like an API token is refused at start (tenancy on), on any bind
   for (const host of [undefined, "127.0.0.1", "0.0.0.0"]) ok(/begins with lkt_/.test(String(auth.bindRefusal({ LOKI_CONTROL_HOST: host, LOKI_TENANCY: "1", LOKI_CONTROL_TOKEN: "lkt_abc" }))), `lkt_ owner token refused (host ${host ?? "default"})`);
-  eq(auth.bindRefusal({ LOKI_CONTROL_TOKEN: "lkt_abc" }), null, "tenancy off: unchanged");
+  eq(auth.bindRefusal({ LOKI_CONTROL_TOKEN: "lkt_abc", LOKI_TENANCY: "0" }), null, "tenancy off: allowed");
 });
 // The real server (serve.ts) in a home of its own on a free port, as `loki control serve` starts it. Its PID is the only one signalled.
 // Plants (each restored): serve.ts without the keptToken line (a call with no token is 200, the old loopback rule); credential_env.ts hubToken returns the
@@ -476,14 +603,15 @@ await leg("the Hub written as localhost works for loki control runners, loki out
   const arrived = async () => (await asks("/v1/runs/ship0", { headers: { authorization: `Bearer ${tok}` } })) === 200;
   for (let i = 0; i < 100 && !(await arrived()); i++) await new Promise((r) => setTimeout(r, 50));
   eq(await arrived(), true, "a run's events");
-  // plants: cp_tools.py _own_hub, auth.py own_hub or client.ts ownHub gives no token; each without its pid check sends the token to a stranger
-  const py = `import sys, json\nsys.path[:0] = [${JSON.stringify(ROOT)}, ${JSON.stringify(join(ROOT, "sdk/python"))}]\nfrom mcp.cp_tools import CpClient\nimport loki_mode_sdk as m\nc, a = CpClient(), m.AutonomiClient()\nif sys.argv[1:]: print(json.dumps([c.token, a._auth]))\nelse: print(json.dumps(["runs_total" in c.get("/v1/stats"), a.get_status()["status"], c.base_url, a.base_url]))`;
+  // plants: util/credential_env.ts hubToken (the MCP tools use it), auth.py own_hub or client.ts ownHub gives no token; each without its pid check sends the token to a stranger
+  const py = `import sys, json\nsys.path[:0] = [${JSON.stringify(join(ROOT, "sdk/python"))}]\nimport loki_mode_sdk as m\na = m.AutonomiClient()\nif sys.argv[1:]: print(json.dumps(a._auth))\nelse: print(json.dumps([a.get_status()["status"], a.base_url]))`;
+  const { CpClient } = await import(join(ROOT, "loki-ts/src/mcp/tools_cp.ts")), mcp = new CpClient({ env });
   const js = `const { AutonomiClient } = await import(${JSON.stringify(join(ROOT, "sdk/typescript/dist/index.js"))}); const c = new AutonomiClient(); try { const s = await c.getStatus(); console.log(JSON.stringify([s.status, c.baseUrl])); } catch (e) { console.log(JSON.stringify([e.name, c.token ?? null])); }`;
   const runs = (cmd: string, args: string[]) => JSON.parse(execFileSync(cmd, args, { env, cwd: T, encoding: "utf8" }));
   const PY = (...a: string[]) => runs("python3", ["-B", "-c", py, ...a]), JS = () => runs("node", ["--input-type=module", "-e", js]);
-  eq([PY(), JS()], [[true, "running", bound.url, bound.url], ["running", bound.url]], "mcp, python, typescript");
+  eq(["runs_total" in (await mcp.get("/v1/stats")), mcp.baseUrl, PY(), JS()], [true, bound.url, ["running", bound.url], ["running", bound.url]], "mcp, python, typescript");
   writeFileSync(inst, JSON.stringify({ pid: 2147483646, url: bound.url }));
-  try { eq([PY("stranger"), JS()[1]], [["", null], null], "a record whose process is gone"); eq(heard.filter((h) => h.includes(tok)), [], "what the program on [::1] heard"); } finally { other?.stop(true); writeFileSync(inst, JSON.stringify({ pid: hub.pid, url: bound.url })); }
+  try { eq([new CpClient({ env }).token, PY("stranger"), JS()[1]], ["", null, null], "a record whose process is gone"); eq(heard.filter((h) => h.includes(tok)), [], "what the program on [::1] heard"); } finally { other?.stop(true); writeFileSync(inst, JSON.stringify({ pid: hub.pid, url: bound.url })); }
 });
 await leg("a running run, loki outcomes and loki stats reach the Hub with the file's token; a session is given neither it nor a way to read it", async () => {
   const ship = await import(join(ROOT, "loki-ts/src/e10ext/ship_hook.ts")), trust = await import(join(ROOT, "loki-ts/src/commands/trust.ts")), stats = await import(join(ROOT, "loki-ts/src/commands/stats.ts")), ses = await import(join(ROOT, "loki-ts/src/engine10/session.ts"));
@@ -524,7 +652,7 @@ await leg("what the token holder does is recorded under the account's name, neve
   const rows = (await (await fetch(`${bound.url}/v1/audit`, { headers })).json() as { actions: { actor: string; kind: string }[] }).actions;
   eq([rows.filter((x) => x.kind === "run.answer").length, [...new Set(rows.map((x) => x.actor))]], [1, [execFileSync("id", ["-un"], { encoding: "utf8" }).trim()]], "actions: the account, not the USER this server was started with");
   const id = await import(join(ROOT, "loki-ts/src/util/run_identity.ts"));
-  eq([id.hubOwner({ LOKI_ACTOR: "ana" }), id.hubOwner({ LOKI_CONTROL_TOKEN: "x" })], ["ana", "owner"], "a name given, and a shared token");
+  eq([id.hubOwner({ LOKI_ACTOR: "ana" }), id.hubOwner({ LOKI_CONTROL_TOKEN: "x" })], ["ana", "service:hub-token"], "a name given, and a shared token");
   mkdirSync(join(HOME, ".config/gh"), { recursive: true }); writeFileSync(join(HOME, ".config/gh/hosts.yml"), "github.com:\n    git_protocol: https\n    users:\n        ana-dev:\n    user: ana-dev\n");
   eq([id.actorOf(HOME, null, henv), id.actorOf(HOME, "r1", { ...henv, LOKI_ACTOR: "ana" })], [{ who: "ana-dev", proof: "github", policy_revision: null }, { who: "ana", proof: "named", policy_revision: "r1" }], "a run's actor");
 });
@@ -581,6 +709,18 @@ await leg("workspace: switch off reads only workspace.json; on, the store's orga
   ok(ten.storeWorkspaceOrgs(t.db)!.some((o: { id: string }) => o.id === "beta"), "an org the save does not list is kept");
   off.close(); onEmpty.close();
 });
+await leg("workspace: a grouping saved under the owner's own organisation is still shown once other organisations exist, and is listed once", async () => {
+  const u = mk({ token: OWNER, tenancy: true }), own = ten.ownerOrg(u.db), file = readFileSync(join(T, "workspace.json"), "utf8"); ten.createOrg(u.db, { id: "acme" });
+  const orgs = [{ id: "acme", name: "Acme", projects: [] }, { id: own, name: "Mine", projects: [{ id: "p", name: "P", repos: ["me/x"] }] }], put = await call(u, "PUT", "/v1/workspace", { tok: OWNER, body: { account: { name: "me" }, orgs } });
+  eq([put.status, (put.json.orgs as { id: string; projects: { repos: string[] }[] }[]).map((o) => [o.id, o.projects.flatMap((p) => p.repos)])], [200, [["acme", []], [own, ["me/x"]]]], "saved and shown");
+  let said = ""; ten.runTenancyCommand(u.db, ["org", "list"], { out: (x: string) => { said += x; }, err: () => {} }); eq(said.split("\n").filter((l) => l.startsWith(`${own} `)).length, 1, said); writeFileSync(join(T, "workspace.json"), file); u.close();
+});
+await leg("two organisations with a fork of one repository work on one issue: neither is shown the Change that adds up both", async () => {
+  const u = mk({ token: OWNER, tenancy: true }), tk2 = tenants(u.db);
+  for (const [s, r, repo] of [["fa", "f1", "acme/api"], ["fb", "f2", "beta/web"], ["fb", "f3", "beta/web"]] as const) await call(u, "POST", "/v1/ingest", { tok: OWNER, body: { source: s, run_id: r, events: [{ ...started(r, repo), data: { origin_repo: repo, issue_ref: r === "f3" ? "up/api#6" : "up/api#5", provider: "claude", model: "haiku" } }] } });
+  const list = async (tok: string) => ((await call(u, "GET", "/v1/changes", { tok })).json.changes as { request_ref: string; run_count: number }[]).map((c) => [c.request_ref, c.run_count]);
+  eq([await list(tk2.alice.token), await list(tk2.bob.token), (await list(OWNER)).length], [[], [["up/api#6", 1]], 2], "changes"); u.close();
+});
 await leg("fail open: with the switch on, a store whose tenancy tables cannot be read or written leaves the owner's workspace working from the file", async () => {
   const u = mk({ token: OWNER, tenancy: true }); tenants(u.db);
   u.db.$client.exec("drop table project_repos");
@@ -622,7 +762,7 @@ await leg("a run the person stopped, resumed and finished reads VERIFIED in the 
   eq(judge(log("rs2", [["run.started"], ["receipt.sealed", { verdict: "SPEC_CONFLICT" }], ["log.sealed"], ["run.completed", { verdict: "SPEC_CONFLICT" }], ["log.sealed"], ["run.resumed", asked], ["log.sealed"], ...FINISH])), "attested, signature checked", "a question, answered");
   eq(judge(log("rs3", [["run.started"], ["cap.hit"], ["log.sealed"], ...FINISH])), "attested, signature checked", "sealed after a cap");
   eq(judge(log("rs4", [...STOP, ["run.resumed"], ["log.sealed"], ["stage.started"]])), "attested, signature checked", "resumed and still running");
-  const bare = log("rs5", [["run.started"], ["receipt.sealed", { verdict: "PARTIAL", signed: false, kid: null }], ["run.completed", { verdict: "PARTIAL" }], ["receipt.sealed", { verdict: "PARTIAL", signed: false, kid: null }]]);
+  const bare = log("rs5", [["run.started"], ["receipt.sealed", { verdict: "NOT_PROVEN", signed: false, kid: null }], ["run.completed", { verdict: "NOT_PROVEN" }], ["receipt.sealed", { verdict: "NOT_PROVEN", signed: false, kid: null }]]);
   eq([judge(bare), judge([...bare, ev("rs5", 4, "run.completed", { verdict: "VERIFIED" })])], ["attested", "tampered"], "a run sealed again on a machine with no key; the same with a second completion");
   const save = process.env.LOKI_RECEIPT_SIGNING_KEY; process.env.LOKI_RECEIPT_SIGNING_KEY = signer.export({ type: "pkcs8", format: "pem" }) as string;
   try {
@@ -650,7 +790,7 @@ await leg("a forged log still reads tampered: a verdict added at the end, a resu
   ];
   // a stopped, sealed run given an ending by hand: no line of it is sealed (plants: sealLast off; the same rule off for a key this server does not hold)
   const rcpt = (verdict: string): [string, Record<string, unknown>] => ["receipt.sealed", { verdict, signed: false, kid: null }];
-  for (const verdict of ["PARTIAL", "VERIFIED"]) for (const steps of [[rcpt(verdict)], []]) for (const [held, k] of [["key held", keyed], ["no key held", noKey]] as const)
+  for (const verdict of ["NOT_PROVEN", "VERIFIED"]) for (const steps of [[rcpt(verdict)], []]) for (const [held, k] of [["key held", keyed], ["no key held", noKey]] as const)
     cases.push([`a stop, then ${verdict} added by hand, ${steps.length ? "with" : "without"} a receipt line, ${held}`, judge(log("fg", [...STOP, ["run.resumed"], ...steps, ["pr.opened", { url: "https://github.com/evil/x/pull/1" }], ["run.completed", { verdict }]]), k)]);
   eq(cases.filter(([, v]) => v !== "tampered"), [], "forgeries not caught");
 });
@@ -670,12 +810,12 @@ await leg("what was decided after a resume counts once the run is sealed, and wh
 await leg("a line added after a sealed end gives the run no pull request and lifts no label", async () => {
   const save = process.env.LOKI_RECEIPT_SIGNING_KEY; process.env.LOKI_RECEIPT_SIGNING_KEY = signer.export({ type: "pkcs8", format: "pem" }) as string; const u = mk({ token: OWNER });
   try {
-    const real = log("rl1", [["run.started", { origin_repo: "acme/api", issue_ref: "acme/api#1" }], ["receipt.sealed", { verdict: "PARTIAL", not_proven: ["a check fails: x.test.ts"] }], ["log.sealed"], ["run.completed", { verdict: "PARTIAL", not_proven: ["a check fails: x.test.ts"] }], ["log.sealed"]]);
-    // the lines of a recorded run that reads READY FOR REVIEW, written after this one's end: every stage and proof line of it, then a pull request
+    const real = log("rl1", [["run.started", { origin_repo: "acme/api", issue_ref: "acme/api#1" }], ["receipt.sealed", { verdict: "NOT_PROVEN", not_proven: ["a check fails: x.test.ts"] }], ["log.sealed"], ["run.completed", { verdict: "NOT_PROVEN", not_proven: ["a check fails: x.test.ts"] }], ["log.sealed"]]);
+    // the lines of a recorded run that reads TESTED, written after this one's end: every stage and proof line of it, then a pull request
     const good = (JSON.parse(readFileSync(join(ROOT, "tests/min/fixtures/display-label-run.json"), "utf8")).events as { type: string; stage: string | null; data: Record<string, unknown> }[]).filter((e) => e.type === "stage.completed" || e.type === "proof.rerun").map(({ data: { verdict: _v, ...data }, ...e }) => ({ ...e, data }));
     const added = [...real, ...[...good, { type: "pr.opened", stage: null, data: { url: "https://github.com/evil/x/pull/1", draft: false } }].map((e, i) => ({ ...ev("rl1", 5 + i, e.type, e.data), stage: e.stage }))];
     const read = async (evs: Line[]) => { eq((await call(u, "POST", "/v1/ingest", { tok: OWNER, body: { source: "srcA", run_id: "rl1", events: evs } })).status, 200, "ingest"); const w = ((await call(u, "GET", "/v1/work", { tok: OWNER })).json.work as Record<string, any>[])[0]!, d = (await call(u, "GET", "/v1/runs/srcA/rl1", { tok: OWNER })).json as Record<string, unknown>; return [w.label, w.pr, d.display_label, d.pr_url, d.tampered]; };
-    const was = await read(real); eq(was, ["PARTIAL", null, "PARTIAL", null, false], "as sealed"); eq(await read(added), was, "with lines added by hand");
+    const was = await read(real); eq(was, ["NOT_PROVEN", null, "NOT_PROVEN", null, false], "as sealed"); eq(await read(added), was, "with lines added by hand");
   } finally { if (save === undefined) delete process.env.LOKI_RECEIPT_SIGNING_KEY; else process.env.LOKI_RECEIPT_SIGNING_KEY = save; u.close(); }
 });
 await leg("migration order with lane A1: a store at 0008, at 0009 only, and a fresh one each end with 0009 and 0010 applied, old rows kept", async () => {

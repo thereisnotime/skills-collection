@@ -84,7 +84,7 @@ controlplane:
   automountServiceAccountToken: true
 
   # Organisations, roles and scoped API tokens in the Control Plane store
-  # (LOKI_TENANCY=1, docs/authentication.md). Off unless set.
+  # (docs/authentication.md) are on by default; true sets LOKI_TENANCY=1 as well.
   tenancy: false
 
   # Control-plane-only container securityContext. Empty = use
@@ -152,11 +152,11 @@ worker:
   # false = a Control Plane only install: no worker Job, Deployment, ScaledJob,
   # HPA, Service, PDB, NetworkPolicy or /workspace claim is rendered.
   enabled: true
-  # Seconds Kubernetes waits after SIGTERM before SIGKILL. The queue
-  # consumer finishes the CURRENT build before exiting, so this must be
-  # longer than a typical build or the pod is killed mid-work on every
-  # rolling upgrade and node drain. k8s defaults to 30, which is far too
-  # short. 1800 = 30 minutes; raise it if your builds run longer.
+  # Seconds Kubernetes waits after SIGTERM before SIGKILL. On SIGTERM
+  # `loki queue work` stops the running item's run and the item is leased
+  # again by another worker; it does not finish the build first. The time
+  # only has to cover that stop. k8s defaults to 30; 1800 is kept for
+  # existing installs and may be lowered.
   terminationGracePeriodSeconds: 1800
   # WORKER SIZING IS NOT MEASURED. The values below are plausible defaults, not
   # observations, and they are the single most likely cause of a mysterious
@@ -173,15 +173,11 @@ worker:
   # Worker execution model. Pick ONE. Tradeoffs are stated honestly: none of the
   # scale modes are turnkey -- they require infrastructure you must run yourself.
   #
-  #   job        -- run-to-completion batch Job (DEFAULT; simplest).
-  #                 Runs ONE `loki start` build to completion on the
-  #                 /workspace volume, then exits. No queue, no autoscaler, no
-  #                 always-on cost. This is the only mode that works with zero
-  #                 extra infrastructure. Best for: one build per release.
-  #
-  #   deployment -- long-running worker Deployment for STEADY throughput. Each
-  #                 pod runs `loki queue work`: it leases items from the Hub's
-  #                 queue (worker.hubQueue) and runs a build per item. Scales via
+  #   deployment -- long-running worker Deployment (DEFAULT). Each pod runs
+  #                 `loki queue work`: it leases items from the Hub's queue
+  #                 (worker.hubQueue) and runs a build per item, so work started
+  #                 in the Hub is taken with nothing more to set. Needs no
+  #                 extra infrastructure at a fixed worker.replicas. Scales via
   #                 a plain HPA (CPU/memory) OR a KEDA ScaledObject on the Hub's
   #                 queued count (keda.enabled=true; KEDA must be installed).
   #
@@ -190,6 +186,12 @@ worker:
   #                 installed. The work folder is an emptyDir: each item is cloned
   #                 fresh by `loki queue work`, so no volume is needed.
   #
+  #   job        -- run-to-completion batch Job: ONE `loki start` build on the
+  #                 /workspace volume (worker.spec), then exit. It takes nothing
+  #                 from the Hub's queue. A `helm upgrade` that changes any value
+  #                 or the image starts a new Job, because Kubernetes does not
+  #                 let a Job's pod be changed. Best for: one build per release.
+  #
   # Resource gating by mode:
   #   job        -> renders the worker Job (job-worker.yaml). No HPA/Service/PDB.
   #   deployment -> renders the worker Deployment (+ Service, optional PDB, and
@@ -197,7 +199,7 @@ worker:
   #   serverless -> renders ONLY a KEDA ScaledJob (no Job, Deployment, HPA, or PDB).
   # The HPA is never pointed at a Job; ScaledObject and HPA are mutually exclusive
   # (KEDA owns the HPA it creates from a ScaledObject, so do not enable both).
-  mode: "job"
+  mode: "deployment"
 
   # Engine selector. "" (default) runs `loki start`. "v10" runs the engine10
   # modernize unit instead (`loki modernize unit`), the worker side of
@@ -287,10 +289,10 @@ worker:
   #     credential can read: an issue runs in Loki's own copy of the repository,
   #     a brief in a fresh clone, each in its own folder under /workspace/.loki;
   #   - with scaleOnQueued=true (default) KEDA gets a metrics-api trigger on the
-  #     Hub's GET /v1/queue/stats (states.queued), authenticated through a
+  #     Hub's GET /v1/queue/stats (workers_wanted), authenticated through a
   #     TriggerAuthentication with statsTokenSecret below. In deployment mode it
   #     applies when keda.enabled=true; the serverless ScaledJob always renders.
-  # No effect in the default job mode. Put the git credential (GITHUB_TOKEN) and
+  # No effect in job mode. Put the git credential (GITHUB_TOKEN) and
   # the model credential (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN) in the
   # worker secret.
   hubQueue:
@@ -312,7 +314,7 @@ worker:
       name: ""
       key: ""
     scaleOnQueued: true
-    # Queued items per worker before KEDA adds one (metrics-api targetValue).
+    # Items queued or being built per worker (metrics-api targetValue).
     queuedPerWorker: "1"
 
   nodeSelector: {}
@@ -382,9 +384,7 @@ workspace:
 # ---------------------------------------------------------------------------
 # Deployment and serverless workers run `loki queue work` against the Hub's own
 # queue (worker.hubQueue): items are leased, a lost worker's lease expires and
-# the item is leased again. The old reference consumer that read a Redis list or
-# a folder (autonomy/queue-consumer.sh, at-most-once on Redis) is no longer the
-# chart default and is no longer wired here; to feed work from another system,
+# the item is leased again. To feed work from another system,
 # add it to the Hub queue (`loki queue add`, POST /v1/queue) or set
 # queue.command below to your own consumer.
 queue:
@@ -417,7 +417,11 @@ keda:
   cooldownPeriod: 300
   # Polling interval (seconds) for the trigger metric.
   pollingInterval: 30
-  # Deployment-mode (ScaledObject) replica bounds.
+  # Deployment-mode (ScaledObject) replica bounds. With minReplicaCount 0 the
+  # workers go away together, once nothing is queued or being built. With 1 or
+  # more they are also removed one by one while others build, and Kubernetes may
+  # pick a busy one: its item is then started again by another worker. Use
+  # worker.mode=serverless (one Job per item) to scale in without that.
   minReplicaCount: 0
   maxReplicaCount: 10
   # Serverless-mode (ScaledJob) bounds.
@@ -530,7 +534,9 @@ ingress:
 #     folder (.loki) there, so a retried pod sees the same checkout and run
 #     folder. The claim name keeps the "checkpoints" suffix so existingClaim
 #     references do not break. Deployment and serverless workers do not use it:
-#     they get an emptyDir and the Hub queue holds the work.
+#     they get an emptyDir and the Hub queue holds the work. A lost pod starts the build
+#     again; the work folder moves into the box with boxes.enabled once sessions run
+#     through the driver (not in 13.4.0).
 #
 #   controlplaneAudit -- mounted at /home/loki/.loki/dashboard/audit on the
 #     control-plane Deployment ONLY. The dashboard hash-chain audit
@@ -542,13 +548,16 @@ ingress:
 # Concurrent independent builds require separate releases (or a future
 # generateName / per-Job dynamic claim); that is not implemented here.
 persistence:
-  # Control Plane SQLite (runs, events, verdicts). Off by default: the database
-  # then lives in the pod filesystem and is LOST on restart or reschedule, so
-  # the UI starts empty until workers re-ship. Enable for durability. A
-  # ReadWriteOnce claim needs controlplane replicas=1 and a Recreate-safe
-  # rollout; SQLite must not be shared by two pods.
+  # Control Plane SQLite (runs, events, verdicts, the queue). On by default from
+  # chart 0.2.0. Set false only for a throwaway install: the database then lives
+  # in the pod filesystem and is LOST on every restart, reschedule and upgrade.
+  # The claim is ReadWriteOnce, so the Deployment uses the Recreate strategy;
+  # SQLite must not be shared by two pods.
   controlDb:
-    enabled: false
+    enabled: true
+    # Keep the claim when the release is uninstalled, so the record outlives a
+    # mistake. Delete it by hand when you want it gone (deploy/helm/README.md).
+    retainOnUninstall: true
     storageClass: ""
     accessMode: ReadWriteOnce
     size: 1Gi
@@ -726,3 +735,27 @@ pdb:
   enabled: false
   # minAvailable: 1
   maxUnavailable: 1
+
+# Boxes: where a run's sessions live. Off by default; nothing below renders unless enabled is true.
+# In 13.4.0 a worker's sessions still run in the worker pod. Enabling boxes prepares the namespace, the rights, the
+# network and admission policies and the settings (LOKI_BOX_*), and is what the Control Plane stop and `loki doctor --cluster`
+# use. Nothing here was applied to a cluster by the chart's tests; see docs/runtime.md.
+boxes:
+  enabled: false
+  # Empty: <release namespace>-boxes.
+  namespace: ""
+  createNamespace: true
+  # A sandboxed runtime class (gvisor, kata). Required unless allowContainerLevel is true.
+  runtimeClassName: ""
+  allowContainerLevel: false
+  # Minutes a box lives before it ends on its own.
+  endMinutes: 15
+  sandboxApiVersion: agents.x-k8s.io/v1beta1
+  # Empty: 12 hex of sha256 of the release namespace and name.
+  installId: ""
+  nodeSelector: {}
+  tolerations: []
+  networkPolicy:
+    enabled: true
+  admission:
+    enabled: true

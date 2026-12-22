@@ -15,6 +15,7 @@ set up at least one of them deliberately.
 - [Kubernetes (Helm)](#kubernetes-helm)
 - [Single node (Docker Compose)](#single-node-docker-compose)
 - [Things that will bite you](#things-that-will-bite-you)
+- [Moving a proven build to production](#moving-a-proven-build-to-production)
 
 ---
 
@@ -71,7 +72,7 @@ the webhook secret as a value:
 ```bash
 kubectl create secret generic gh-hook --from-literal=github-webhook-secret='<that value>'
 # the receiver's own token: role intake (queue:enqueue only), in an organisation
-# that lists the repositories (LOKI_TENANCY=1 on the Hub; docs/authentication.md)
+# that lists the repositories (docs/authentication.md)
 loki enterprise token create hook-intake --org acme --role intake
 kubectl create secret generic loki-intake --from-literal=token='<the lkt_ token>'
 helm upgrade --install loki deploy/helm/autonomi \
@@ -170,7 +171,7 @@ Then watch the workers:
 
 ```bash
 kubectl logs -l app.kubernetes.io/component=worker -f     # Kubernetes (loki queue work)
-docker compose -f docker/docker-compose.yml --profile service logs -f worker           # Compose
+docker compose -f deploy/hub/compose.yaml --profile runner logs -f runner       # Compose
 ```
 
 ---
@@ -181,9 +182,10 @@ Putting an item on the queue starts a build, with no GitHub involved. This is
 the fastest way to prove a deployment works end to end, and it is how you
 re-drive a build that failed.
 
-Kubernetes: add a `start` item to the Hub's queue with the owner token or an
-intake-role token of the repository's organisation (from a
-pod in the namespace, or through a port-forward to the Control Plane):
+Add a `start` item to the Hub's queue with the owner token or an
+intake-role token of the repository's organisation (on
+Kubernetes from a pod in the namespace, or through a port-forward to the Control
+Plane):
 
 ```bash
 curl -X POST "$HUB/v1/queue/items" -H "authorization: Bearer $LOKI_CONTROL_TOKEN" \
@@ -193,24 +195,6 @@ curl -X POST "$HUB/v1/queue/items" -H "authorization: Bearer $LOKI_CONTROL_TOKEN
 
 A start item is a GitHub issue (`owner/repo#N`); free text and paths are
 refused. The Hub's queue view, or `GET /v1/queue/stats`, shows the depth.
-
-Compose: the queue is a plain Redis list.
-
-```bash
-docker compose -f docker/docker-compose.yml --profile service exec redis \
-  redis-cli RPUSH loki-builds 'owner/repo#123'
-```
-
-A work item is anything `loki start` accepts: a GitHub issue ref
-(`owner/repo#123`), a path to a PRD, a one-line brief, or a JSON object
-`{"spec": "..."}`. An item beginning with `-` is rejected rather than being
-parsed as a flag.
-
-Check queue depth, which is also your "are the workers keeping up" metric:
-
-```bash
-redis-cli LLEN loki-builds
-```
 
 ---
 
@@ -261,7 +245,7 @@ Every trigger source counts its own runs: `issues`, `pull_request`, `ci`
 (workflow_run), `review`, `sentry`, `slack`, `linear`, `jira`, `teams` and `jobs`.
 A run counts as failed when it exits non-zero or cannot be launched. Exit 130 and
 143 (cancelled) are ignored. For `loki start` runs, exit 0 means VERIFIED or
-ALREADY_SATISFIED; a BLOCKED, PARTIAL, STALLED or budget stop counts as a failure.
+ALREADY_SATISFIED; a BLOCKED, NOT PROVEN, STALLED or budget stop counts as a failure.
 Detached runs are counted too, when they exit.
 
 After `LOKI_TRIGGER_PAUSE_AFTER` consecutive failed runs from one source (default
@@ -288,6 +272,61 @@ and follow-up replies inside a thread Loki already answered (`loki address` take
 thread roots and review summaries; a new inline comment starts a new item). The CI repair starts from the checkout the trigger server runs in and does not
 fetch first, so keep that checkout on the default branch and up to date.
 
+## Recurring jobs: work that starts by itself
+
+A recurring job is a file in `loki/jobs/` of a repository, named after itself. It says when work starts, what it is and what it may do. The Hub reads
+the files of the repositories it knows and starts the work while it runs; there is no other scheduler to keep going.
+
+Make one in the folder of the repository. This writes `loki/jobs/nightly-tidy.json` and turns the job on:
+
+```bash
+loki control jobs add nightly-tidy --when "every day at 02:00" --what "Remove code nothing uses"
+```
+
+```json
+{
+  "version": 1,
+  "name": "nightly-tidy",
+  "when": { "kind": "schedule", "cron": "0 2 * * *" },
+  "what": "Remove code nothing uses",
+  "where": ".",
+  "leave": { "actions": [], "until": "2027-01-31", "limit": 20, "limit_usd": 5 },
+  "owner": "ana",
+  "stand_in": "ben"
+}
+```
+
+- `when` is a schedule with five cron fields, on this machine's clock or with `"zone": "utc"` in UTC, or `{ "kind": "webhook", "senders": ["jobs/build.key"] }` for a signed web call.
+- `what` is a sentence, or an issue as `owner/name#12`. `where` is `.` for the repository the file is in, or `owner/name`.
+- `leave.actions` with `pr.open` lets it open pull requests that are ready to merge. Without it every one is a draft. No job merges or deploys.
+- `leave.until`, `leave.limit` (starts) and `leave.limit_usd` (per run) are held when you write them. Without them there is no limit.
+- A time that passed while the Hub was down starts once when it is back, and the job says it was late.
+- On the night the clocks move ahead, a time that does not exist (02:30) starts an hour later. On the night they move back, a time that comes twice starts once.
+
+**Nothing starts without your yes.** A new file, or one that changed, waits on Needs you until a person turns it on. The yes is for that version of the
+file: when it changes, the job waits again. `loki control jobs add` says the yes for the file it writes. While Loki is stopped (`loki stop --all`) no job starts.
+
+The Hub shows them under Work, Recurring jobs: each with its next start, how it is doing, its last starts and cost, and Turn off, Turn on and Run once
+now. A job that was refused is a card on Needs you. The same from a terminal: `loki control jobs list`, `off NAME`, `on NAME`, `run NAME`.
+
+**Old schedules.** Schedules kept by the old `loki trigger add schedule` become recurring jobs when the Hub first reads the repository, or with
+`loki control jobs move` in its folder. They arrive turned off, and one card on Needs you names them, so you can turn on the ones you want. The card also
+lists the ones that were left out, with the reason. The old file is kept as `.loki/triggers/schedules.json.moved`.
+
+**Start a job from a web call.** Name the sender's secret in the file, and keep its value where the Hub keeps secrets. With the file store that is:
+
+```bash
+mkdir -p ~/.loki/secrets/jobs
+(umask 077; cat > ~/.loki/secrets/jobs/build.key.json)   # paste the secret, press Return, then Ctrl-D
+```
+
+The card of the job shows the address to call, under Details: `/v1/jobs/<id>/fire` on your Hub. The sender posts there with the `webhook-id`,
+`webhook-timestamp` and `webhook-signature` headers (Standard Webhooks), and with a Hub token that may start work when the Hub needs one. The body only
+counts for the signature: nothing in it changes what the job does. A call that was refused may be sent again with the same id.
+
+**More than one organisation on a Hub.** Jobs of the organisation the Hub belongs to run on its machine. Jobs of any other organisation go through the
+work queue (`LOKI_QUEUE=control`) to that organisation's runner, and only while the job's owner or stand-in may start work there.
+
 ## Triggers that do not exist yet
 
 Documented so you do not go looking for them:
@@ -312,13 +351,8 @@ helm template loki deploy/helm/autonomi --set worker.mode=deployment | less
 ```
 
 The chart has been rendered with `helm template` in every mode; it has never
-been installed on a real cluster.
-
-The older `helm/loki-mode` chart (receiver, Redis and a `queue-consumer.sh`
-worker) was removed: its receiver never put anything on Redis and ran webhook
-builds in its own pod without credentials, and its autoscaler watched the
-receiver's queue instead of the workers'. Its one working path, pushing an
-issue onto Redis for a worker, is Path 2 above against the Hub queue.
+been installed on a real cluster. `deploy/helm/exercise.sh --context NAME` does
+that on a cluster of yours and says what it saw.
 
 ---
 
@@ -349,13 +383,13 @@ loki queue work --any-repo     # takes items of every repository, not only this 
 
 Without `--any-repo` a worker takes only the items of its own checkout's GitHub repository, so you run it in a clone, one worker per repository. With `--any-repo` (or `LOKI_QUEUE_ANY_REPO=1`) it serves any repository its git credential can read, from any folder, even an empty one. An item of another repository runs from a new empty folder under `.loki/queue-items/<item>`: an issue runs in Loki's own copy of that repository (as any `loki start owner/repo#N` outside a checkout does), and a brief runs in a fresh clone of the repository named on the item.
 
-A worker runs `loki start owner/repo#N` (or `loki start "<brief>"`) with the options the user set (provider, model, cost cap, role models; never a cap the user did not set), and `loki answer <run>` for an answer saved on the Hub. Stop on the Hub cancels the item; the worker stops that run at its next heartbeat and keeps its branch. An answer reaches only a worker whose checkout holds that run's folder; another worker hands it back.
+A worker runs `loki start owner/repo#N` (or `loki start "<brief>"`) with the options the user set (provider, model, cost cap, role models; never a cap the user did not set), and `loki answer <run>` for an answer saved on the Hub. Stop on the Hub cancels the item; the worker stops that run within 45 seconds and keeps its branch. An answer reaches only the worker that holds that run's folder (its own checkout, or the folder it gave the item); another worker hands it back.
 
 A brief (text) start from the Hub is queued too, when the start names a GitHub repository (`owner/name`, or a folder the Hub knows by its GitHub name). A brief with no GitHub repository still runs on a loopback Hub's own machine and is refused by any other Hub.
 
-The run keeps the owner token, because its event shipper posts to the Hub's ingest route, which takes only the owner token. No model session gets it: Loki removes `LOKI_CONTROL_TOKEN` from the environment of every session it starts, so the agent's shell cannot print it. On Linux an agent running as the same user could still read the run process's environment from `/proc`; run workers in pods that hold nothing else.
+The run never gets the worker's own Hub token. It gets a run token that can only send this run's events and expires, and Loki removes that from the environment of every session it starts. A worker also keeps deploy credentials and every other secret-shaped name out of the runs it starts, except the model sign-in, the GitHub token and what `session.keep_env` lists.
 
-With the Helm chart (`deploy/helm/autonomi`), pick the deployment or serverless worker mode; the Hub queue is on by default in those modes (`worker.hubQueue.enabled: true`). The chart has never been installed on a real cluster; this is what `helm template` renders.
+With the Helm chart (`deploy/helm/autonomi`), the workers are pods that take work from the Hub queue by default (`worker.mode: deployment`); `serverless` makes one Job per queued item and needs KEDA. The chart has never been installed on a real cluster; this is what `helm template` renders.
 
 ```yaml
 worker:
@@ -369,7 +403,7 @@ worker:
     statsTokenSecret:        # the token KEDA reads /v1/queue/stats with
       name: ""               # empty: tokenSecret
       key: ""
-    scaleOnQueued: true      # KEDA scales on the Hub's queued count
+    scaleOnQueued: true      # KEDA scales on items queued or being built
     queuedPerWorker: "1"
 ```
 
@@ -378,61 +412,36 @@ In those modes:
 - The Hub gets `LOKI_QUEUE=control`.
 - The worker Deployment and the KEDA ScaledJob get `LOKI_QUEUE=control`, `LOKI_QUEUE_ANY_REPO=1` (with `anyRepo`), `LOKI_CONTROL_URL` (the in-cluster Hub service) and `LOKI_CONTROL_TOKEN` from `tokenSecret`, and run `loki queue work` (`--once` in a ScaledJob). `queue.command` replaces that command with your own consumer; with neither the Hub queue nor `queue.command` the render fails.
 - `/workspace` is an `emptyDir`: each item is cloned by `loki queue work`, and nothing needs a volume. When a worker pod is lost, its lease on the Hub expires, another worker leases the item again, and the run starts again from what the Hub recorded. A saved answer reaches only a worker whose folder holds that run, so after the pod that ran it is gone, an answer item is handed back rather than applied. `workspace.initClone` and `persistence.checkpoints.existingClaim` apply to job mode only; set in these modes, the render fails.
-- With `scaleOnQueued`, KEDA gets a `metrics-api` trigger on the Hub's `GET /v1/queue/stats` (the `states.queued` count, `queuedPerWorker` items per worker) and a TriggerAuthentication with `statsTokenSecret`, or the worker token when that is empty. At v11.236.0 the Hub serves that route to the owner token only; once it has the `queue:stats` scope (being added by another lane), give KEDA a token with only that scope so the autoscaler never holds a token that can lease or change work. The ScaledJob always has the trigger; a Deployment has it when `keda.enabled=true`. Your own `keda.triggers` are kept and come first.
+- With `scaleOnQueued`, KEDA gets a `metrics-api` trigger on the Hub's `GET /v1/queue/stats` (`workers_wanted`: items queued or being built, `queuedPerWorker` of them per worker) and a TriggerAuthentication with `statsTokenSecret`, or the worker token when that is empty. At v11.236.0 the Hub serves that route to the owner token only; once it has the `queue:stats` scope (being added by another lane), give KEDA a token with only that scope so the autoscaler never holds a token that can lease or change work. The ScaledJob always has the trigger; a Deployment has it when `keda.enabled=true`. Your own `keda.triggers` are kept and come first.
 - Put the git and model credentials in the worker secret (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`).
 
-The default `job` mode ignores `worker.hubQueue`.
+`job` mode (one build per release, no longer the default from chart 0.2.0) ignores `worker.hubQueue`.
 
 ## Single node (Docker Compose)
 
 ```bash
-cp docker/.env.example .env
-# set ANTHROPIC_API_KEY (and GITHUB_TOKEN for pull requests)
-
-docker compose -f docker/docker-compose.yml --profile service up -d
-docker compose -f docker/docker-compose.yml --profile service ps
+export LOKI_CONTROL_TOKEN="$(openssl rand -hex 32)"   # keep it in a secret store
+export ANTHROPIC_API_KEY=... GITHUB_TOKEN=...
+LOKI_QUEUE=control docker compose -f deploy/hub/compose.yaml --profile runner up -d --build
 ```
 
-The `service` profile runs a worker and Redis: push an issue ref onto the
-`loki-builds` list (Path 2) and the worker runs `loki start` for it. There is
-no webhook receiver in Compose: the one it used to run never put anything on
-Redis and ran each webhook build in its own container without a model key.
-For webhooks use the chart's receiver, or `loki trigger` on a machine with the
-credentials.
+This starts a Hub and one runner that takes work from its queue: start a goal
+from the Hub, team chat, the tracker or Path 2. The runner goes on with its work
+after a restart. See [runner.md](runner.md).
 
-The `service` profile is what separates the build service from the one-shot
-path. Without it, `docker compose -f docker/docker-compose.yml run loki start prd.md` still does exactly
-what it always did -- one build, right now, in the current directory.
-
-Scale workers:
-
-```bash
-docker compose -f docker/docker-compose.yml --profile service up -d --scale worker=4
-```
-
-Same tenancy caveat as Kubernetes: each worker gets its own named volume, and
-any worker can claim any item. Scale within one trust boundary.
+One build in the current folder needs none of this:
+`docker compose -f docker/docker-compose.yml run loki start prd.md`.
 
 ---
 
 ## Things that will bite you
 
-**The grace period is a whole build, not a cleanup window (Compose).** On
-SIGTERM the Compose worker (`queue-consumer.sh`) lets the current build **run to
-completion** before exiting. At Docker's default of 10s every restart kills a
-build mid-flight; Compose sets `2h`. Set yours above your p99 build time. On
-Kubernetes, `loki queue work` stops the running item on SIGTERM and its Hub
-lease hands the item to another worker when it expires.
-
-**The Redis queue is at-most-once.** The shipped consumer pops an item and then
-runs it. There is no visibility timeout and no dead-letter requeue, so if a
-worker dies mid-build, that build is gone from the queue and **nothing retries
-it** -- no error, no alert, just a build that never finishes. This is why the
-grace period is measured in hours. If you need real at-least-once delivery, use
-`queue.backend=file` (a crashed build leaves its item in `processing/` for a
-human to re-drive) or bring a broker that has it and override `queue.command`
-with your own consumer. SQS, Pub/Sub, RabbitMQ and Kafka are documented as
-bring-your-own; they are not implemented here.
+**Stopping a worker stops its build.** On SIGTERM `loki queue work` and
+`loki runner start` stop the running item in order: its work so far is on its
+branch. Give a container at least a minute to stop (`--stop-timeout 60`). A
+runner whose folder and `~/.loki` are on volumes goes on with that item when it
+starts again; otherwise its Hub lease hands the item to another worker when it
+expires.
 
 **No credentials in the image.** Every credential is injected at pod start from
 a Secret or `.env`. A credential baked into a shared image is readable by every
@@ -447,8 +456,8 @@ queued` means a build is coming. Check worker logs, not just the delivery
 response.
 
 **Nothing here rate-limits spend.** The receiver's bounded queue caps
-*in-flight dispatches*, not builds per day. Watch queue depth (`LLEN
-loki-builds`) and worker logs, and turn `triggers.pullRequest` on only
+*in-flight dispatches*, not builds per day. Watch queue depth
+(`GET /v1/queue/stats`) and worker logs, and turn `triggers.pullRequest` on only
 deliberately.
 
 ---
@@ -464,14 +473,204 @@ loki start "a todo app with login" --deploy \
 loki verify --url https://todo.example.com
 ```
 
-- `loki start` runs first. Only a start that exits 0 reaches the deploy; a non-zero start prints `not deploying` and returns its own code.
+- `loki start` runs first. Only a start that exits 0 reaches the deploy; a non-zero start prints `not deploying` and returns its own code. The exception is
+  `--destination preview`: a build that ended FAILED, at a cap, stalled or NOT PROVEN gets a preview that says it is unproven, and the start still returns its own code.
+- Each deploy target needs your yes once (`loki policy approve deploy:vercel-preview`); Loki asks for it on a terminal. The rule for previews is in `docs/DEPLOY-PLAN.md`.
 - `--deploy` runs `loki deploy --execute` with `--destination`, `--canary`, `--env-file`, `--domain`, `--health-url`, `--health-match` and `--auto-rollback` passed through. The deploy still refuses without a VERIFIED receipt for this exact HEAD.
+- The deploy is its own step in TypeScript (`loki-ts/src/ship`). It starts after the build and every check session has ended. Provider logins in the environment (`VERCEL_TOKEN`, `FLY_API_TOKEN`, `NETLIFY_AUTH_TOKEN`, `CLOUDFLARE_API_TOKEN`, `WRANGLER_*` tokens and the like) are taken out of the environment before the build starts, so no model session and no check command of the run can read them, and they come back only in the environment of the provider command the deploy step starts. They are not written to any record. Loki does not mint a short-lived token for the provider; if you want one, set it for the one command (`FLY_API_TOKEN=$(fly tokens create deploy -x 1h) loki start ... --deploy`).
+- `--workspace` and `--deploy` can be combined: see `docs/WORKSPACES.md`.
 - With `--deploy`, `--env-file` is the deploy env file (key names are recorded, values are not), not a config file.
 - `--github` runs `loki github publish` after a deploy that exited 0. A failed deploy skips it.
 - A flag value that starts with `-` exits 2. The deploy-only flags without `--deploy` exit 2.
 - `loki verify --url` fetches `/.well-known/loki-provenance.json` from the live host and is VERIFIED only when its signature and cited receipt both check out.
 
 In `loki chat`, `/deploy` takes the same deploy flags, prints the full argv and waits for a y before running.
+
+---
+
+## Moving a proven build to production
+
+No engineering team needed, with these exceptions: changes to production data, sign-in, payments, personal data, infrastructure, who may do what. A
+change that touches one of them waits for a person you name.
+
+A build moves through three environments, one at a time. Loki keeps what is in each of them, who said yes, and every check and rollback, signed.
+
+| Environment | What it needs |
+|---|---|
+| preview | A target on your allow list. Any build may go there; one with no VERIFIED receipt is labelled "preview of an unproven build". |
+| staging | The same build, live and answering on preview. |
+| production | A VERIFIED build, live and answering on staging; a yes for that target and that build from a named person; an answer from the named approver for every exception it touches. |
+
+A build that changes the database schema also needs the change proven first, in every environment: see [Schema changes](#schema-changes).
+
+### Set it up
+
+Everything is in `.loki/policies.json`, under `production`. A target or an environment that is not listed is refused, also for `loki deploy --execute`.
+
+```json
+{
+  "scope": { "team": "shop" },
+  "production": {
+    "targets": [
+      {
+        "name": "web",
+        "environments": ["preview", "staging", "production"],
+        "provider": "pipeline",
+        "pipeline": { "workflow": "deploy.yml" },
+        "url": { "preview": "https://preview.example.com", "staging": "https://staging.example.com", "production": "https://www.example.com" },
+        "health_path": "/health",
+        "database": { "provider": "postgres" },
+        "read_only_checks": ["checks/orders.sh"],
+        "errors": { "url": "https://monitor.example.com/api/errors", "field": "data.count", "window_s": 300, "max_new": 0 }
+      }
+    ],
+    "approvers": [
+      { "name": "Dana" },
+      { "name": "Lee", "team": "shop", "classes": ["payments", "personal-data"] }
+    ],
+    "merge_without_review": ["docs", "tests"]
+  }
+}
+```
+
+`provider` names how a target is deployed; [the table below](#where-it-deploys-and-which-database) lists them all. `pipeline` starts and watches a workflow of your own. `cli` runs your host's own command line tool on this machine, the way
+`loki deploy --execute` does ([below](#your-hosts-own-tool)). `rehearsal` writes files on this machine only, so you can try every step first. Every rehearsal says so in its record, and once a target has a real provider its rehearsals count for nothing.
+
+```bash
+loki deploy environments                                   # what is where
+loki deploy plan preview --target web                      # what a deploy would change; it changes nothing
+loki deploy to preview --target web                        # then staging
+loki deploy holds                                          # what a named person must answer for
+loki deploy approve payments --by Lee
+loki deploy yes --target web --environment production --commit HEAD --by Dana
+loki deploy to production --target web
+loki deploy history
+```
+
+A build that was taken back needs a new yes to go to production again, and a yes said to a rehearsal does not count once the target has a real
+provider. A database needs a yes to the target itself, said without `--commit`.
+
+A yes and an answer are signed by this machine's key and bound to one build and to the target as it was written then: when the target's commands or settings change, production asks again. They show who said it on this machine; they do not show that a second
+person looked. An agent session is refused both commands. That holds for a session that keeps to its rules; a program that runs as you, outside a
+container, could still use your key.
+
+### Your own pipeline
+
+With `pipeline` Loki never runs the deploy itself. It starts the workflow you name with four inputs, `environment`, `commit`, `action` (`deploy` or
+`rollback`) and `loki_id`, and waits for that run to end. The workflow must show the id, so Loki can tell its run from others:
+
+```yaml
+name: deploy
+run-name: deploy ${{ inputs.commit }} ${{ inputs.loki_id }}
+on:
+  workflow_dispatch:
+    inputs:
+      environment: { required: true }
+      commit: { required: true }
+      action: { required: true }
+      loki_id: { required: true }
+```
+
+A run that fails, or that cannot be found, is never read as deployed.
+
+### Where it deploys and which database
+
+The default deploy target is Kubernetes and the default database is Postgres, both of which run anywhere. Everything else is an adapter beside them, chosen by `provider` on the target and on its database. No price or plan is part of Loki.
+
+| `provider` of a target | What it does |
+|---|---|
+| `kubernetes` | Sets the image of one deployment to the commit's image and waits for the rollout with `kubectl`; a rollback sets the image of the earlier commit. Needs a `kubernetes` block: `namespace`, `deployment`, `image` (with `{commit}` in it) and optionally `container`, `context`, `rollout_s`. A target with more than one environment must hold `{environment}` in its namespace, deployment or context, so a preview never replaces production. A kubeconfig is a secret of step `deploy`. |
+| `gitops` | Commits plain Kubernetes files to a repository, and the Argo CD or Flux you run applies them; Loki changes nothing in the cluster. Needs a `gitops` block: `repo`, `path`, `image` (with `{commit}` in it), `port`, and optionally `branch`, `namespace`, `host`, `gateway`, `replicas`. A target with more than one environment holds `{environment}` in its path and namespace, and in its host when it has one. Loki cannot see when the new build runs, so every such deploy waits for a person: look, then `loki deploy accept`. A rollback puts the earlier files back and waits the same way; data the deploy changed goes back when a person accepts that rollback, not before, because the new build may still be running on it. Each environment has its own copy to work in, so two may be deployed at once. A file of that name that does not carry the Loki label, a link, or a file git ignores is never replaced: the deploy stops and names it. |
+| `command` | Runs commands of your own, each a list of the program and its arguments, with no shell. Needs a `command` block with `deploy` and `rollback`, and optionally `plan`, `health` and `remove`; `{commit}`, `{environment}` and `{target}` are filled in. `health` runs after each deploy and each rollback, as often as `LOKI_DEPLOY_HEALTH_ATTEMPTS` allows; when it keeps failing, the build is held or taken back like any build that does not answer. No command of Loki calls `remove` yet. |
+| `local` | Runs the build on this machine. Needs a `local` block with `start` (the program and its arguments) and `port`, and holds one environment. The link works on this machine only. |
+| `pipeline` | Starts a workflow of your own pipeline and watches it. |
+| `cli` | Runs your host's own command line tool in this folder (below). |
+| `rehearsal` | The stand-in: nothing leaves this machine. `rehearsal/faults.json` in the repository record (`fail`, `slow_ms`, `forget`) makes it fail, wait and lose what it kept. |
+
+A target that names a database and no database provider gets `postgres`. Postgres is reached through the secret `POSTGRES_ADMIN_URL` of step `migrations`; the database of an environment, its snapshots and its copies are made with `CREATE DATABASE ... TEMPLATE`. Each database belongs to a login of its own with a new password, and the `DATABASE_URL` the app gets is that login, never the admin address, so one environment cannot read another and row level security holds. Postgres copies a database only while nobody is connected to it: when the app is, the snapshot is refused, the schema change does not start and Loki says so. The other database providers are `neon` (hosted) and `rehearsal`. A new provider joins by implementing the two contracts in `loki-ts/src/ship/providers.ts`, is listed in `loki-ts/src/ship/adapters/index.ts`, and is judged by `deployConformance` and `databaseConformance`.
+
+`loki deploy plan` says what a deploy would put where and changes nothing: no record, no push, no process. It is refused to an agent session, because a plan of the `command` provider runs a command of yours with the keys of the deploy step.
+
+`secrets_from` on a target reads the keys of its steps from a Kubernetes Secret that is already there: `{ "kubernetes_secret": "web-deploy", "namespace": "shop", "steps": ["deploy"] }`, with `context` when it is not the current one. The values are read when the step runs and are never written to a file, a record or an agent session. A value stored with `loki deploy secrets` wins over one of the same name. A value shorter than 4 characters cannot be hidden in the output, so the step stops and names the key.
+
+Every part Loki uses outside itself can be seen, tested, removed and put back: on the Hub's page Settings, Connections, or with `loki doctor --parts`, then `loki doctor --parts <id> --test`, `--off` or `--on`. A provider that was removed is refused in one sentence, for a move, a rollback and `loki deploy --execute` alike, until it is put back.
+
+### Your host's own tool
+
+With `"provider": "cli"`, `loki deploy to staging --target web` runs the tool of your host (Vercel, Fly.io, Netlify or Cloudflare) in this folder, and
+`loki deploy --execute --target web --destination staging` is the same move with that command's flags (`--env-file`, `--canary`, `--domain`,
+`--health-url`). `loki start --deploy --target web` passes the name on. The checks of `loki deploy --execute` stay in front of it as well: a VERIFIED
+receipt for exactly this commit in every environment, a clean folder, no unfilled placeholder. The folder has to be at the build you name. Only Vercel
+documents a command for something that is not production, so with the other hosts use your pipeline.
+
+Loki cannot tell a host's tool to go back to one named build. When a deploy has to be taken back, the build is held and you are told so; use the host's
+own rollback, or check the earlier build out and deploy it again.
+
+When no targets are listed, `loki deploy --execute` works as before: it asks for no yes and no approver.
+
+### Secrets
+
+A value is typed into a form on this machine, encrypted, and given only to the steps you name, in the environment of the one program that step starts.
+Output of that program is masked before Loki prints or keeps it. Every agent session is refused the folder the values are in.
+
+```bash
+loki deploy secrets form --target web --environment production --name PIPELINE_TOKEN --step deploy --expires 1h --by Dana
+loki deploy secrets list --target web --environment production
+loki deploy secrets run --target web --environment preview -- npm test     # tests that need a service
+```
+
+A production secret must have an end, at most 24 hours away, and is never given to tests. `PIPELINE_TOKEN` starts your pipeline, `POSTGRES_ADMIN_URL` (step `migrations`) or, with the hosted provider, `NEON_API_KEY` manages
+the database, `MONITOR_TOKEN` (step `checks`) reads your error count. Your own `gh` sign-in is not used.
+
+The values are safe from a session that keeps to its rules and from the records. A program that runs as you, outside a container, could still read what
+you can read.
+
+### Schema changes
+
+Write each change as SQL with its reversal: `name.up.sql` and `name.down.sql`, or one file with `-- migrate:up` and `-- migrate:down`. Before it touches
+an environment's database, Loki takes a snapshot, runs the change, its reversal and the change again on a copy, and compares every table. It is refused
+when the reversal does not bring back every table, column and row. In production it also waits for the named approver.
+
+```bash
+loki deploy yes --target web --environment staging --by Dana
+loki deploy database create --target web --environment staging --by Dana
+```
+
+Changes that are not SQL are refused, because Loki cannot prove them. The address of a production database leaves the store after 24 hours, as every
+production secret does, so give your pipeline its own copy.
+
+### After a deploy
+
+Loki asks the health address, runs the lines of the build's own [app proof](app-proof.md) and your read-only scripts against the live address, and reads your
+error count before and after a watch window. The lines are the scripts `loki app-proof run` kept: only those that held before the deploy and only read are run,
+and the record names each line that was left out and why. A build with no app proof is recorded as that. A script of yours
+gets the address in `LOKI_LIVE_URL`; only reads pass through it, so a script that writes is refused and does not pass. A model then says accept, hold or
+roll back from those findings, and may not accept when the app does not answer, a line or a script failed or errors passed your limit. With no model, a fixed rule
+decides. What was not connected is recorded as not known, never as good.
+
+A build that is held waits for a person. When you looked at it and it is good enough, accept it with a reason, and the next environment opens:
+
+```bash
+loki deploy accept --target web --environment staging --by Dana --reason "the total is right, the script reads an old label"
+```
+
+The app is asked once more, and one that does not answer is not accepted. The deploy's own statement stays as it was; the acceptance is signed by itself and
+names what it was held for. An agent session is refused it. A line on a page that sends its writes to another address is not covered by the read-only door.
+
+`loki deploy --execute` with no targets runs the lines too. It has nothing to hold, so a line that fails is printed, kept in the deploy record, and ends the
+command with exit 4; the deploy stays.
+
+A rollback puts the earlier build back, then takes back every schema change made since that build with its proven reversal. When somebody wrote to the
+database since, a copy of it is kept first, and the record names the copy and says how many rows went with the reversal. When a reversal fails, the
+snapshot is put back only if nothing was written since; else the data stays as it is, the environment is held, and you decide. `loki deploy rollback --target web --environment production --by Dana --reason "slow"` does the same when you ask.
+`loki deploy incident --commit C --link URL --by Dana` links an incident to a build, and the [scorecard](metrics.md#scorecard) counts it for the changes that build was the first to carry. For a build Loki did
+not deploy, it counts only for the change that is that commit.
+
+### Merging without a reviewer
+
+`loki merge policy allow docs tests` names the kinds of change that may merge without a reviewer when they are VERIFIED and touch none of the exceptions.
+Loki does not merge. `loki merge policy check --pr 12 --post` puts the answer on the commit, and the branch rule that `loki merge policy rule` prints
+makes your code host require it.
 
 ---
 
@@ -483,13 +682,9 @@ In `loki chat`, `/deploy` takes the same deploy flags, prints the full argv and 
 | `LOKI_API_TOKEN` | receiver | Bearer token for `POST /jobs` (not yet live). |
 | `ANTHROPIC_API_KEY` | worker | Provider credential. Worker only. |
 | `GITHUB_TOKEN` | worker | Used by builds for push / PR creation. |
-| `LOKI_QUEUE_BACKEND` | both | `redis` or `file`. |
-| `LOKI_QUEUE_KEY` | both | Redis list key. Default `loki-builds`. |
-| `LOKI_QUEUE_URL` | both | Redis connection URL. |
-| `LOKI_QUEUE_DIR` | worker | File-backend root. `file` backend only. |
-| `LOKI_QUEUE_ONESHOT` | worker | `1` processes one item and exits (KEDA). |
-| `LOKI_QUEUE_POLL_SEC` | worker | File-backend empty-poll sleep. |
-| `LOKI_QUEUE_BLOCK_SEC` | worker | Redis `BLPOP` block timeout. |
+| `LOKI_CONTROL_URL` | receiver, worker | The Hub whose queue is used. |
+| `LOKI_CONTROL_TOKEN` | receiver, worker | The Hub's token (an intake-role token on the receiver). |
+| `LOKI_QUEUE_POLL_SEC` | worker | Seconds between looks at an empty queue. Default 5. |
 
 | Receiver route | Purpose |
 |---|---|
@@ -497,5 +692,5 @@ In `loki chat`, `/deploy` takes the same deploy flags, prints the full argv and 
 | `GET /status` | Port, dry-run state, whether a secret is configured. |
 | `POST /webhook` | The GitHub webhook endpoint. |
 
-Source: `autonomy/trigger-server.py`, `autonomy/queue-consumer.sh`,
+Source: `autonomy/trigger-server.py`, `loki-ts/src/commands/queue.ts`,
 `deploy/helm/autonomi/values.yaml`.

@@ -15,7 +15,7 @@ import { join } from "node:path";
 const ROOT = process.env.ROOT!, D = process.env.PS_T!, HOME = process.env.HOME ?? "";
 if (!D || !HOME.startsWith(D)) { process.stdout.write("  FAIL: program status fixture: HOME must be inside PS_T (it makes a signing key)\n"); process.exit(1); }
 const src = `${ROOT}/loki-ts/src`;
-const rg = await import(`${src}/features/speed/run_group.ts`), st = await import(`${src}/commands/status.ts`), rs = await import(`${src}/commands/run_status.ts`);
+const rg = await import(`${src}/plan/record.ts`), st = await import(`${src}/commands/status.ts`), rs = await import(`${src}/commands/run_status.ts`);
 const seal = await import(`${src}/engine10/stages/seal.ts`), ev = await import(`${src}/engine10/events.ts`), signer = await import(`${src}/util/receipt_signer.ts`);
 const check = (c: boolean, d: string, why = ""): void => { process.stdout.write(c ? `  PASS: ${d}\n` : `  FAIL: ${d}${why ? ` (${why})` : ""}\n`); };
 const j = (x: unknown): string => JSON.stringify(x);
@@ -45,19 +45,19 @@ rg.addProgramWave(p, ids.map((id) => ({ id, title: `part ${id}`, slice: "s" })))
 const run = (id: string): string => `e10-20261219T010000Z-${id}`;
 const end = (id: string, verdict: string, receipt: string | null): void => rg.finishPart(R, p, id, { run_id: run(id), verdict, rc: verdict === "VERIFIED" ? 0 : 1, head_sha: head, receipt }, "HEAD");
 end("ok", "VERIFIED", await sealed(R, run("ok"), "VERIFIED"));
-// held although its receipt says VERIFIED (it did not merge); the record says VERIFIED where the receipt says PARTIAL; done and then lost
+// held although its receipt says VERIFIED (it did not merge); the record says VERIFIED where the receipt says NOT PROVEN; done and then lost
 end("held", "VERIFIED", await sealed(R, run("held"), "VERIFIED")); rg.findPart(p.rec, "held").state = "held";
 end("lost", "VERIFIED", await sealed(R, run("lost"), "VERIFIED")); rg.findPart(p.rec, "lost").state = "lost";
-end("partial", "VERIFIED", await sealed(R, run("partial"), "PARTIAL"));
+end("partial", "VERIFIED", await sealed(R, run("partial"), "NOT_PROVEN"));
 // never signed; signed, then its verdict changed, its hash worked out again and its signature removed; signed by a key this machine does not know
 end("unsigned", "VERIFIED", await sealed(R, run("unsigned"), "VERIFIED", false));
-end("stripped", "VERIFIED", await sealed(R, run("stripped"), "PARTIAL")); edit(R, rg.findPart(p.rec, "stripped").result.receipt, (x) => { x.verdict = "VERIFIED"; x.receipt_sha256 = seal.receiptSha256(x); x.verification = { jwt: null, kid: null }; });
+end("stripped", "VERIFIED", await sealed(R, run("stripped"), "NOT_PROVEN")); edit(R, rg.findPart(p.rec, "stripped").result.receipt, (x) => { x.verdict = "VERIFIED"; x.receipt_sha256 = seal.receiptSha256(x); x.verification = { jwt: null, kid: null }; });
 const other = generateKeyPairSync("ed25519"); writeFileSync(join(D, "other.pem"), other.privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
 process.env.LOKI_RECEIPT_SIGNING_KEY_FILE = join(D, "other.pem"); end("stranger", "VERIFIED", await sealed(R, run("stranger"), "VERIFIED")); delete process.env.LOKI_RECEIPT_SIGNING_KEY_FILE;
 rg.startPart(p, "running", { run_id: run("running"), worktree: null });
 // done in the record, but no receipt that can stand for it: edited after the seal, signed for another receipt, missing, not JSON, or another run's
-end("edited", "VERIFIED", await sealed(R, run("edited"), "PARTIAL")); edit(R, rg.findPart(p.rec, "edited").result.receipt, (x) => { x.verdict = "VERIFIED"; });
-end("resigned", "VERIFIED", await sealed(R, run("resigned"), "PARTIAL")); edit(R, rg.findPart(p.rec, "resigned").result.receipt, (x) => { x.verdict = "VERIFIED"; x.receipt_sha256 = seal.receiptSha256(x); });
+end("edited", "VERIFIED", await sealed(R, run("edited"), "NOT_PROVEN")); edit(R, rg.findPart(p.rec, "edited").result.receipt, (x) => { x.verdict = "VERIFIED"; });
+end("resigned", "VERIFIED", await sealed(R, run("resigned"), "NOT_PROVEN")); edit(R, rg.findPart(p.rec, "resigned").result.receipt, (x) => { x.verdict = "VERIFIED"; x.receipt_sha256 = seal.receiptSha256(x); });
 end("gone", "VERIFIED", ".loki/runs/gone/receipt.json");
 end("broken", "VERIFIED", await sealed(R, run("broken"), "VERIFIED")); writeFileSync(join(R, rg.findPart(p.rec, "broken").result.receipt), "{");
 end("again", "VERIFIED", await sealed(R, run("again"), "VERIFIED")); rg.startPart(p, "again", { run_id: `${run("again")}2`, worktree: null }); // a second attempt is running; the record still names the first one's receipt
@@ -68,7 +68,7 @@ rg.writeProgram(p.path, p.rec);
 
 const before = await print(R, []), s1 = JSON.parse(await print(R, ["--json"])).program;
 const at = (s: any, id: string): any => s.parts.find((x: any) => x.id === id), lab = (...xs: string[]): string => xs.map((id) => `${id}:${at(s1, id).state}:${at(s1, id).label}`).join(" ");
-check(lab("ok", "held", "lost", "partial") === "ok:done:VERIFIED held:held:VERIFIED lost:lost:VERIFIED partial:done:PARTIAL", "program status S2: a part's label is the verdict its signed receipt holds, not its state and not the record's own note of it (a held or lost part keeps VERIFIED, a PARTIAL receipt the record calls VERIFIED reads PARTIAL)", lab("ok", "held", "lost", "partial"));
+check(lab("ok", "held", "lost", "partial") === "ok:done:VERIFIED held:held:VERIFIED lost:lost:VERIFIED partial:done:NOT_PROVEN", "program status S2: a part's label is the verdict its signed receipt holds, not its state and not the record's own note of it (a held or lost part keeps VERIFIED, a NOT PROVEN receipt the record calls VERIFIED reads NOT PROVEN)", lab("ok", "held", "lost", "partial"));
 check(lab("running", "none", "gone", "broken", "close") === "running:running:null none:done:null gone:done:null broken:done:null close:done:null", "program status S2a: no receipt, a missing one, one that is not JSON and the closing check's plain file give no label, even for a part that is done", lab("running", "none", "gone", "broken", "close"));
 check(lab("edited", "resigned") === "edited:done:null resigned:done:null", "program status S2b: a receipt edited after its seal gives no label, also when its hash was worked out again but its signature was not", lab("edited", "resigned"));
 check(lab("again", "copied") === "again:running:null copied:done:null", "program status S2c: a receipt of another run gives no label (a second attempt does not show the first one's verdict)", lab("again", "copied"));
@@ -93,7 +93,7 @@ check(s3.pull_request?.url === URL8 && j(s3.repos.map((x: any) => x.pull_request
 const keys = (x: object): string => Object.keys(x).sort().join(",");
 const was = ["program_id", "goal", "record", "wave", "state", "waiting_for", "counts", "parts", "acceptance", "questions", "answers", "usd_so_far", "cost_measured", "cost_runs", "elapsed_s", "opened_by", "next"], wasPart = ["id", "wave", "title", "state", "run_id", "receipt", "note"];
 const more = (want: string[], got: object): string => { const k = Object.keys(got); return `missing ${want.filter((x) => !k.includes(x)).join("+") || "none"}, new ${k.filter((x) => !want.includes(x)).join("+") || "none"}`; };
-check(more(was, s1) === "missing none, new wanted+stop_reason+pull_request" && more(["proven", "total", "open", "dropped"], s1.acceptance) === "missing none, new lines" && more(wasPart, at(s1, "ok")) === "missing none, new label" && s1.parts.every((x: object) => keys(x) === keys(s1.parts[0])), "program status S3: loki status --json keeps every field of the program and of a part that 11.250.0 printed, and adds only pull_request, wanted, stop_reason, the goal lines and label", `${more(was, s1)}; part ${more(wasPart, at(s1, "ok"))}`);
+check(more(was, s1) === "missing none, new ledger+wanted+stop_reason+pull_request" && more(["proven", "total", "open", "dropped"], s1.acceptance) === "missing none, new lines" && more(wasPart, at(s1, "ok")) === "missing none, new label" && s1.parts.every((x: object) => keys(x) === keys(s1.parts[0])), "program status S3: loki status --json keeps every field of the program and of a part that 11.250.0 printed, and adds only the ledger, pull_request, wanted, stop_reason, the goal lines and label", `${more(was, s1)}; part ${more(wasPart, at(s1, "ok"))}`);
 
 // S4: a goal that was stopped is still shown, with its reason and its pull request, and never gives way to an older finished one; an open goal comes first
 const Q = repo("stopped"), then = (path: string, s: number): void => utimesSync(path, s, s), T0 = Math.floor(Date.now() / 1000) - 5000, gone = spawnSync("true").pid!;
@@ -110,7 +110,7 @@ mk("an open goal", () => {}, T0 + 50); then(ended.path, T0 + 200); const s4a = (
 check(far === "stopped" && s4a.goal === "an open goal" && s4a.state === "running" && s4a.wanted === null && s4a.stop_reason === null, "program status S4a: a goal stopped on another machine reads stopped too, and an open goal is shown before a stopped one, whichever was written last", j([far, s4a.goal, s4a.state]));
 
 // S5: every goal line by name, with the part that proved it
-const [A, , C] = rg.addAcceptance(p, 1, [{ text: "invoices match" }, { text: "taxes match" }, { text: "fax export works" }]); rg.proveLine(p, A, { part: "ok", receipt: rg.findPart(p.rec, "ok").result.receipt }); rg.dropLine(p, C, "no customer uses fax");
+const [A, , C] = rg.addAcceptance(p, 1, [{ text: "invoices match" }, { text: "taxes match" }, { text: "fax export works" }]); rg.proveLine(p, A, { part: "ok", receipt: rg.findPart(p.rec, "ok").result.receipt }); rg.acceptDrop(p, C, "a person", "no customer uses fax");
 const s5 = (await st.programStatus(R)).status.acceptance, t5 = await print(R, []), rOk = rg.findPart(p.rec, "ok").result.receipt;
 check(j([s5.proven, s5.open, s5.lines]) === j([1, 1, [{ id: "L1", text: "invoices match", state: "proven", proven_by: { part: "ok", receipt: rOk }, reason: null }, { id: "L2", text: "taxes match", state: "open", proven_by: null, reason: null }, { id: "L3", text: "fax export works", state: "dropped", proven_by: null, reason: "no customer uses fax" }]])
     && t5.includes(`\n    proven L1: invoices match (by part ok, receipt ${rOk})\n    open L2: taxes match\n    dropped L3: fax export works (reason: no customer uses fax)\n`), "program status S5: every goal line is listed with its words: proven with the part and receipt that proved it, open, or dropped with its reason", j(s5.lines));

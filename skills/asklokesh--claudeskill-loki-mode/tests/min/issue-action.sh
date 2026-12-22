@@ -270,12 +270,13 @@ world() {
 # agent_job: the key, run and collect steps in the agent clone (a read-only token: the stub gh serves reads only there by use).
 agent_job() {
     # RW-02 TITLE STAND-IN: issue #7 is prose, so its title now stands in as the one acceptance line and the seal asks the acceptance check about it; the stub
-    # answers MET from this file (without it the stub's check call fails and every run here reads PARTIAL "acceptance not reviewed").
+    # answers MET from this file (without it the stub's check call fails and every run here reads NOT PROVEN "acceptance not reviewed").
     printf 'MET 1: the diff makes the change the issue asks for\n' > "$T/rw02-met.txt"
     step key "$W/agent" ANTHROPIC_API_KEY=stub GITHUB_OUTPUT="$W/key.out"; KEY_STATE="$(sed -n 's/^state=//p' "$W/key.out")"
     step run "$W/agent" ANTHROPIC_API_KEY=stub GH_TOKEN=canary-read ISSUE=7 GITHUB_REPOSITORY=acme/calc GITHUB_ACTOR=tester RUNNER_TEMP="$W/runner-a" E2E_STUB_LINECHECK_FILE="$T/rw02-met.txt" "$@"; RUN_RC=$RC
     cp "$T/run.out" "$W/run.out"
-    step collect "$W/agent" ISSUE=7 GITHUB_SHA="$SHA" RUNNER_TEMP="$W/runner-a"; COLLECT_RC=$RC
+    mkdir -p "$W/runner-a/loki-proof"; echo planted > "$W/runner-a/loki-proof/planted.txt" # a file an agent session could leave there
+    step collect "$W/agent" ISSUE=7 GITHUB_SHA="$SHA" RUNNER_TEMP="$W/runner-a" GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=acme/calc GITHUB_RUN_ID=555; COLLECT_RC=$RC
     cp "$T/collect.out" "$W/collect.out"
 }
 # publish_job <run id> VAR=value...: a second runner: a fresh clone at the starting commit, the artifact, the publish step.
@@ -303,6 +304,8 @@ agent_job
     && ok "small: the checkout is still on main at the starting commit, and the patch (cut from the receipt's head_sha) holds the change" || bad "small: patch is $(wc -c < "$W/runner-a/loki-out/loki.patch" 2>/dev/null | tr -d ' ') bytes, HEAD $(git -C "$W/agent" rev-parse --abbrev-ref HEAD)"
 head -n 1 "$W/runner-a/loki-out/pr-body.md" 2>/dev/null | grep -qx 'Resolves #7\.' && grep -Eq '^Receipt digest \(sha256\): [0-9a-f]{64}$' "$W/runner-a/loki-out/pr-body.md" \
     && ok "small: the PR body resolves the issue (VERIFIED) and carries the receipt digest" || bad "small: PR body wrong: $(head -n 1 "$W/runner-a/loki-out/pr-body.md" 2>/dev/null)"
+[ -f "$W/runner-a/loki-proof/loki-proof.md" ] && [ ! -e "$W/runner-a/loki-proof/planted.txt" ] && grep -q '^Files in the loki-proof artifact of \[this workflow run\](https://github.com/acme/calc/actions/runs/555): the readable proof page' "$W/runner-a/loki-out/pr-body.md" \
+    && ok "small: the proof page is written for the loki-proof artifact, without a file left there before, and the PR body links the run" || { bad "small: proof files wrong: $(ls -A "$W/runner-a/loki-proof" 2>/dev/null | tr '\n' ' ')"; grep -i 'proof' "$W/runner-a/loki-out/pr-body.md" | sed 's/^/    | /'; }
 publish_job 555
 [ "$PUB_RC" = 0 ] && [ "$(branches)" = "loki/issue-7-555-1 main " ] && [ "$(grep -c '^pr create ' "$GH_STATE/calls.log")" = 1 ] && [ "$(nopen .)" = 1 ] \
     && git --git-dir="$W/origin.git" show loki/issue-7-555-1:calc.ts | grep -q 'export function multiply' && [ "$(git --git-dir="$W/origin.git" rev-list --count main..loki/issue-7-555-1)" = 1 ] \
@@ -405,17 +408,17 @@ publish_job 580
 [ "$PUB_RC" = 0 ] && [ "$(nstat)" = "$n0" ] && ! grep -q '^api repos/acme/calc/statuses/' <(tail -n 8 "$GH_STATE/calls.log") \
     && comment | grep -qx "Commit status: loki/receipt not set, because the pushed commit's tree differs from the tree the receipt measured." && comment | grep -q '^Pull request: ' \
     && ok "status: a receipt that measured another tree gets no status call; the pull request still opens and the comment says why" || { bad "status: tree mismatch (exit $PUB_RC, statuses $(nstat) was $n0)"; comment | sed 's/^/    | /'; }
-rcpt 'r["verdict"] = "PARTIAL"' PARTIAL
+rcpt 'r["verdict"] = "NOT_PROVEN"' NOT_PROVEN
 publish_job 581
 PH="$(git --git-dir="$W/origin.git" rev-parse loki/issue-7-581-1 2>/dev/null)"
 [ "$PUB_RC" = 0 ] && [ "$(nstat)" = "$((n0 + 1))" ] && [ "$(tail -n 1 "$GH_STATE/statuses.log" | cut -f1,2,3)" = "$(printf '%s\tstate=failure\tcontext=loki/receipt' "$PH")" ] \
     && comment | grep -qx 'Commit status: loki/receipt is failure on the pushed commit (the result is not VERIFIED).' \
-    && ok "status: a matching tree with a PARTIAL receipt sets loki/receipt failure on the pushed commit" || { bad "status: PARTIAL (exit $PUB_RC)"; tail -n 1 "$GH_STATE/statuses.log" 2>/dev/null | sed 's/^/    status: /'; }
+    && ok "status: a matching tree with a NOT PROVEN receipt sets loki/receipt failure on the pushed commit" || { bad "status: NOT_PROVEN (exit $PUB_RC)"; tail -n 1 "$GH_STATE/statuses.log" 2>/dev/null | sed 's/^/    status: /'; }
 n1="$(nstat)"
-rcpt 'r["verdict"] = "PARTIAL"'
+rcpt 'r["verdict"] = "NOT_PROVEN"'
 publish_job 582
 [ "$PUB_RC" = 0 ] && [ "$(nstat)" = "$n1" ] && comment | grep -qx 'Commit status: loki/receipt not set, because the run handed over no receipt with a tree and the same verdict.' \
-    && ok "status: a receipt whose verdict is not the result's (PARTIAL against VERIFIED) gets no status call" || { bad "status: verdict mismatch (exit $PUB_RC)"; comment | sed 's/^/    | /'; }
+    && ok "status: a receipt whose verdict is not the result's (NOT_PROVEN against VERIFIED) gets no status call" || { bad "status: verdict mismatch (exit $PUB_RC)"; comment | sed 's/^/    | /'; }
 rcpt 'r["tree"] = "$(touch pwned)"'
 publish_job 583
 [ "$PUB_RC" = 0 ] && [ "$(nstat)" = "$n1" ] && [ ! -e "$W/publish/pwned" ] && ! comment | grep -q 'touch' \
@@ -438,7 +441,7 @@ CRE='^Cost: \$[0-9]+\.[0-9]{2}\.$'
 
 # --- data: a hostile artifact puts none of its text on the issue -------------------------------------------------------
 : > "$W/runner-a/loki-out/loki.patch"
-printf '%s' '{"verdict": "<img src=x> @everyone VERIFIED", "cost_usd": "$(touch pwned)", "checks_passed": "9; rm -rf", "checks_total": -3, "not_proven": 1e99, "receipt_sha256": "`id`", "split": true, "slices_total": [1], "slices": [["<img src=x>", "VERIFIED"], ["s1", "@everyone"], ["s2; rm -rf", "PARTIAL"]]}' > "$W/runner-a/loki-out/result.json"
+printf '%s' '{"verdict": "<img src=x> @everyone VERIFIED", "cost_usd": "$(touch pwned)", "checks_passed": "9; rm -rf", "checks_total": -3, "not_proven": 1e99, "receipt_sha256": "`id`", "split": true, "slices_total": [1], "slices": [["<img src=x>", "VERIFIED"], ["s1", "@everyone"], ["s2; rm -rf", "NOT_PROVEN"]]}' > "$W/runner-a/loki-out/result.json"
 publish_job 558
 C="$(comment)"
 case "$C" in *'<img'*|*'@everyone'*|*'touch'*|*'rm -rf'*|*'`id`'*) bad "data: text from the artifact reached the comment"; printf '%s\n' "$C" | sed 's/^/    | /' ;;

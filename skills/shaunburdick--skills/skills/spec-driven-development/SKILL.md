@@ -2,18 +2,18 @@
 name: spec-driven-development
 description: >-
   Structured spec-driven development workflow. Load this skill whenever starting a new feature, building a system from scratch, requirements are unclear, or a user asks to "plan", "spec out", "design", or "architect" something — even if they don't use the word "spec".
-  Two independent questions route the work: a spec exists only when a contract changes — new, amended, or consolidated — and a plan exists only when a decision is open, so effort size scales the plan and never the spec. Always review existing specs before creating new ones, and amend by editing the requirement in place rather than appending.
+  Two independent questions route the work: a spec exists only when a contract changes — new, amended, or consolidated — and a plan exists only when a decision is open, so effort size scales the plan and never the spec. Always review existing specs before creating new ones, and amend by editing the requirement in place rather than appending. Clear requests proceed straight to implementation without phase approvals; ask the user only for a material product decision or a blocker.
 license: MIT
 metadata:
   author: shaunburdick
-  version: "2.11.3"
+  version: "3.0.0"
 ---
 
 # Spec-Driven Development
 
-A disciplined, phase-gated approach to software development based on the [SDD philosophy](https://github.com/github/spec-kit/blob/main/spec-driven.md): **specifications are the source of truth — code serves specifications, not the other way around**.
+A disciplined approach to software development based on the [SDD philosophy](https://github.com/github/spec-kit/blob/main/spec-driven.md): **specifications are the source of truth — code serves specifications, not the other way around**.
 
-The most common failure mode of AI-assisted coding is jumping straight to implementation before the problem is understood. This workflow prevents that. A spec describes what the system must do; the change that gets it there is a plan.
+Use the lightest path that fits the work: a spec only when a consumer contract changes, a plan only when a decision is open, and neither for clear routine work. A spec describes what the system must do; the change that gets it there is a plan.
 
 ## Tooling: spec-kit
 
@@ -65,9 +65,11 @@ people, other repos and other agents; maintainers of this repo are not.
 - **Yes, one spec owns it** — amend it in place (Phase 2, Triage).
 - **Yes, several specs own it** — consolidate into one owner, then amend.
 
-**Plan — is a decision open?** A decision is open when someone else must agree
-to it before code: an interface, a parity strategy, a migration, a target to
-adopt.
+**Plan — is a decision open?** A decision is open when the request does not
+settle it and a wrong pick would be costly to reverse or surprise a consumer:
+an interface others build against, a parity strategy, a migration, a target to
+adopt. Routine implementation choices inside a clear request are the
+implementer's to make — decide, note why in the commit or PR body, and proceed.
 
 - **No** — no plan. The commit or PR body carries what changed, what was
   removed, and why.
@@ -81,15 +83,21 @@ explanation — gets an answer, not an artifact.
 
 ### Work type to process
 
-| Work | Process | Gate |
-| --- | --- | --- |
-| A question or review | Answer | None |
-| No contract change, no decision | The change + commit/PR body | None |
-| No contract change, a decision open | Plan (design note in the issue or PR body; no new `specs/NNN` directory), then change | User approves the plan |
-| Contract change, one owner | Amend in place + `changelog.md`; plan if a decision is open | User approves the amendment, and the plan if there is one |
-| Contract change, no owner | Phases 2–3, then plan/tasks if decisions are open | User approves the spec, and the plan |
+| Work | Process |
+| --- | --- |
+| A question or review | Answer |
+| No contract change, no decision | The change + commit/PR body |
+| No contract change, a decision open | Plan (design note in the issue or PR body; no new `specs/NNN` directory), then change |
+| Contract change, one owner | Amend in place + `changelog.md`; plan if a decision is open |
+| Contract change, no owner | Phases 2–3, then plan/tasks if decisions are open |
 
-The six phases below apply in full only to a new spec. An amendment edits the
+No row waits for user approval at a phase transition. Ask the user only for a
+material product decision the request does not settle, or a blocker that needs
+owner action; everything else proceeds in the same turn. Automated verification
+and the git/security boundaries still run automatically — they are not approval
+steps.
+
+The phases below apply in full only to a new spec. An amendment edits the
 owning spec; a plan exists only when a decision is open, and its weight follows
 the decision, not the size of the spec or the diff.
 
@@ -97,8 +105,10 @@ These rules apply to every change:
 
 - **Premise check** — verify claims about third-party behaviour before building
   on them (see [Premise check](#premise-check-mandatory-for-any-external-api)).
-- **Escalate mid-flight** — a decision that surfaces during implementation is
-  still a decision: stop and ask rather than quietly picking a default.
+- **Escalate mid-flight** — a material product decision that surfaces during
+  implementation is still the owner's: stop and ask rather than quietly picking
+  a default for it. Technical choices inside the request's scope are yours to
+  make; note the call and proceed.
 - **Triage** — if the change belongs to an existing spec, amend it; do not
   create a parallel one (see [Phase 2](#triage-existing-specs-first)).
 - **Executable criteria** — write each acceptance criterion as a command and
@@ -124,7 +134,7 @@ A constitution clause that demands artifacts (examples, tests, docs, schemas)
 for every change is itself an anti-pattern: it multiplies every downstream
 spec. Clauses demand evidence of behaviour, not inventory.
 
-The constitution must be approved before writing any feature specs. All subsequent decisions must reference it. If a requirement conflicts with the constitution, resolve the conflict explicitly — don't silently ignore either.
+Create the constitution at project setup, before the first feature specs; on an existing project, use the one that is there. Do not block spec work on approving it — amend it in place when a decision changes it, with the rationale in its changelog. All subsequent decisions must reference it. If a requirement conflicts with the constitution, resolve the conflict explicitly — don't silently ignore either.
 
 ---
 
@@ -149,7 +159,8 @@ by" note. If the spec has drifted from the code and nothing it requires
 changes, repair it instead — no changelog entry. Each new FR names what it
 replaces, and a change that would net-add more than ~3 FRs, or lands on a spec
 past ~15, goes through the Amendment Gate in the triage guide. If no spec owns
-it, create one only after the approval step below. If ambiguous, ask. "Improve
+it, create one (below). If which spec owns the contract is genuinely ambiguous,
+ask — that is a material decision, not a routing step to guess at. "Improve
 combat" is an amendment; "add inventory system" is new. A spec that has accreted
 a hundred lines of amendments is rewritten, not split.
 
@@ -161,14 +172,15 @@ anchored edits.
 
 ### Create the Spec
 
-Before creating one, say in your reply what capability the spec would name and
-who would read it later — in your own sentence, not a filled-in template — and
-wait for the user's approval. Create no file or directory until the answer
-comes back.
+Before creating one, name — in one sentence of your own, in your reply or the
+work-tracking note — what capability the spec would name and who would read it
+later. If you cannot, there is nothing to write: do the work as a plan or a
+plain change instead. If you can, create it now; a clear request to build the
+named capability is the go-ahead, and no separate approval step intervenes.
 
-Create `specs/###-feature-name/spec.md` for each feature only after the yes
-(the `/speckit.specify` command scaffolds this via the helper scripts and runs
-only after the same approval). See [references/feature-spec-template.md](references/feature-spec-template.md) for the full template.
+Create `specs/###-feature-name/spec.md` for each such feature (the
+`/speckit.specify` command scaffolds this via the helper scripts). See
+[references/feature-spec-template.md](references/feature-spec-template.md) for the full template.
 
 Key sections:
 
@@ -181,8 +193,9 @@ Key sections:
 
 **If the request does not say it, do not specify it.** No documentation,
 comment, logging, coverage, performance, or observability requirements unless
-the user asked for them by name. A missing section is a question for the user
-(Phase 3), not a slot to fill with a reasonable default. A spec that says more
+the user asked for them by name. A missing section stays missing — omit it
+rather than filling it with a reasonable default, and ask the user (Phase 3)
+only when the answer is a material product decision. A spec that says more
 than the request is the most expensive bug in this workflow: every later agent
 treats it as settled.
 
@@ -216,15 +229,20 @@ requirement it is read for is usually in the part that gets skipped.
 
 ## Phase 3: Clarification
 
-Before handing off to planning, eliminate every ambiguity.
+Clarify only material ambiguity: a product decision the request does not settle
+whose wrong guess changes what a consumer gets or is costly to reverse. Routine
+ambiguity is not a reason to stop — make the reasonable choice inside the
+request's scope, state the assumption where the work is tracked, and proceed in
+the same turn.
 
-**Process:**
+**Process, when a material question exists:**
 
 1. Write the questions into your message text **first**, then call the
    `question` tool with the same content. A `question` call that times out ends
-   the turn as an error and leaves nothing on screen — a gate the user cannot
-   see is a gate that silently stalls until they happen to notice.
-2. Ask 3–5 targeted questions at a time (not a wall of 20)
+   the turn as an error and leaves nothing on screen — a question the user
+   cannot see silently stalls until they happen to notice.
+2. Ask only questions that meet the threshold above, batched together (not a
+   wall of 20)
 3. For each question, explain _why_ the answer matters
 4. Give an example of what a complete answer looks like
 5. Record each answer where it belongs: an answer that changes what a consumer
@@ -234,7 +252,10 @@ Before handing off to planning, eliminate every ambiguity.
 6. Bump the spec version and record the question, answer, and any requirement
    change in `changelog.md` — not in `spec.md`
 
-**Exit criteria:** Zero `[NEEDS CLARIFICATION]` markers remain. Every question is answered and recorded — as a requirement only where behaviour changed. A developer could implement from this spec without asking further questions.
+**Exit criteria:** Zero `[NEEDS CLARIFICATION]` markers remain — each is either
+answered and recorded (as a requirement only where behaviour changed) or
+resolved as a stated assumption. A developer could implement from this spec
+without asking further *material* questions.
 
 ---
 
@@ -289,14 +310,15 @@ Say which you skipped.
 
 After planning, agent context files are managed by the integrations system — if you changed agents or upgraded spec-kit, refresh with `specify integration upgrade`.
 
-Phases 4 and 5 are **one handoff** when a plan exists: the architect returns
-`plan.md` and `tasks.md` together, and one gate covers both. Splitting them
-doubled the hops for no extra decision; the task list is the plan made concrete,
-and a reader can only judge one against the other.
+Phases 4 and 5 are **one pass** when a plan exists: write `plan.md` and
+`tasks.md` together, then implement them in the same flow — no approval step
+between plan, tasks, and code. Splitting them doubled the hops for no extra
+decision; the task list is the plan made concrete, and a reader can only judge
+one against the other.
 
 ## Phase 5: Tasks
 
-Create the tasks in the same handoff — `tasks.md` beside the spec, or in the
+Create the tasks in the same pass — `tasks.md` beside the spec, or in the
 issue or PR body when there is no spec:
 
 ```markdown
@@ -316,13 +338,15 @@ Rules:
 - A test task exists only when the spec names a behaviour this project's own logic would otherwise leave unprotected, and names the regression it catches
 - No documentation, logging, validation, hardening, cleanup, or optimization tasks unless an FR asks for them
 
-**Gate:** Present the plan and tasks together. Do not proceed until approved.
+**Proceed:** Write the plan and tasks together, then start implementing. If
+writing them surfaces a material product decision only the owner can make, ask
+that one question and continue with everything that does not depend on it.
 
 ---
 
 ## Phase 6: Implement
 
-Execute the plan's tasks, or the change itself when there is no plan, following the approved plan and referencing the constitution for quality standards.
+Execute the plan's tasks, or the change itself when there is no plan, following the plan (or the request itself when there is none) and referencing the constitution for quality standards.
 
 For all code quality rules, lint suppression policy, type safety requirements, and the pre-commit verification protocol, load and follow the **`code-quality` skill**.
 

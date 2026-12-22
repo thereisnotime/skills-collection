@@ -3,7 +3,6 @@
 // events, run stream, verify or artifact routes; these use its exported authToken and failIfNotOk so every call is authorised and worded the same way.
 import { authToken, failIfNotOk, type RunDetail, type RunRow, type TimelineStage } from "../api";
 import { STAGES, STAGE_MAP, duration, stageIndex } from "./model";
-import type { TimelineStageView } from "../components/Timeline";
 
 const base = (): string => (globalThis as { LOKI_CONTROL_BASE?: string }).LOKI_CONTROL_BASE ?? "";
 const headers = (extra: Record<string, string> = {}): Record<string, string> => { const t = authToken(); return t ? { ...extra, authorization: `Bearer ${t}` } : extra; };
@@ -13,9 +12,15 @@ const runPath = (source: string, run: string): string => `/v1/runs/${encodeURICo
 export interface RunEvent { seq: number; ts: string; type: string; stage: string | null; data: Record<string, unknown> }
 
 /** Only the event types the detail reads are kept, so a long run's heartbeats and check results do not fill memory. */
-const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "receipt.sealed", "pr.opened", "issue.preflight", "heartbeat", "cost", "spend.now", "blocked"]);
+const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "receipt.sealed", "pr.opened", "issue.preflight", "heartbeat", "cost", "spend.now", "blocked", "fix.round", "next.decided", "route.escalated", "wall.sealed"]);
 export const keepEvent = (e: RunEvent): boolean => KEEP.has(e.type);
 const MAX_KEPT = 2000;
+/** The newest MAX_KEPT events, the oldest heartbeats dropped first: a run of many hours sends thousands, and its rounds and dollars are counted from the rest. */
+function capped(es: RunEvent[]): RunEvent[] {
+  let over = es.length - MAX_KEPT;
+  if (over <= 0) return es;
+  return es.filter((e) => e.type !== "heartbeat" || over-- <= 0).slice(-MAX_KEPT);
+}
 export const PAGE = 1000, MAX_PAGES = 5;
 
 /** Every kept event of a run, page by page (at most MAX_PAGES pages). last is the highest seq read, the resume point for the stream. */
@@ -31,7 +36,7 @@ export async function getRunEvents(source: string, run: string, signal?: AbortSi
     if (typeof j.next_after === "number") after = j.next_after;
     if (!j.has_more) { complete = true; break; }
   }
-  return { events: out.slice(-MAX_KEPT), last: after, complete };
+  return { events: capped(out), last: after, complete };
 }
 
 /** Follow a run's new events (GET .../stream?after=). Reconnects from the last seq until stop() is called; "event: end" from the server stops it. */
@@ -80,7 +85,7 @@ export function mergeEvents(have: readonly RunEvent[], add: readonly RunEvent[])
   const out = [...have];
   for (const e of add) if (!seen.has(e.seq)) { seen.add(e.seq); out.push(e); }
   out.sort((a, b) => a.seq - b.seq);
-  return out.slice(-MAX_KEPT);
+  return capped(out);
 }
 
 /** POST .../verify (loopback only): the engine's own receipt check. */
@@ -90,7 +95,7 @@ export async function verifyReceipt(source: string, run: string): Promise<Verify
   await failIfNotOk(res);
   return (await res.json()) as VerifyResult;
 }
-/** The verify answer in plain words, from integrity and outcome (verdict folds the two together: an intact PARTIAL receipt reads NOT_VERIFIED there). */
+/** The verify answer in plain words, from integrity and outcome (verdict folds the two together: an intact NOT PROVEN receipt reads NOT_VERIFIED there). */
 export function verifySentence(v: Pick<VerifyResult, "integrity" | "outcome" | "reasons">): { t: string; bad: boolean } {
   const outcome = v.outcome && v.outcome !== "UNREADABLE" ? ` It records the run as ${v.outcome.replace(/_/g, " ")}.` : "";
   if (v.integrity === "VERIFIED") return { t: `The signature checks out: the receipt is exactly what Loki signed.${outcome}`, bad: false };
@@ -139,7 +144,7 @@ const secsOf = (s: TimelineStage, now: number): number | null => {
   return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, (b - a) / 1000) : null;
 };
 
-export interface ShownStage { name: string; status: TimelineStageView["status"]; seconds: number | null; members: TimelineStage[] }
+export interface ShownStage { name: string; status: "done" | "running" | "waiting" | "skipped" | "failed"; seconds: number | null; members: TimelineStage[] }
 /** The recorded engine stages folded onto the five shown ones. A shown stage is skipped only when every member was, failed when any member failed. */
 export function foldStages(stages: readonly TimelineStage[], running: boolean, current: string | null | undefined, prUrl: string | null, now = Date.now()): ShownStage[] {
   const at = running ? runningStage(current, stages).index : -1;
@@ -161,17 +166,14 @@ export function foldStages(stages: readonly TimelineStage[], running: boolean, c
   });
   return out;
 }
-/** The timeline's segments: what each shown stage took, or a word for it. */
 /** RELEASE B: why a shown stage was skipped, from the engine's own reason (stage.skipped data.reason); the plan's reason first, since the Contract column
  *  also holds the Wall, whose skip reason is the same default on every run. Null when no member recorded one. */
 export const skippedWhy = (g: ShownStage): string | null => { const m = g.members.find((x) => x.stage === "plan" && x.reason) ?? g.members.find((x) => x.reason); return m?.reason ? String(m.reason) : null; };
-export function timelineOf(folded: readonly ShownStage[], running: boolean, prUrl: string | null): TimelineStageView[] {
-  return folded.map((g, i) => ({
-    name: g.name, status: g.status, seconds: g.seconds, ...(g.status === "skipped" && skippedWhy(g) ? { why: skippedWhy(g)! } : {}),
-    duration: g.status === "skipped" ? (skippedWhy(g) ? `skipped: ${clip(skippedWhy(g)!, 48)}` : "skipped") : g.status === "running" ? (g.seconds !== null ? `${duration(g.seconds)}, working` : "working")
-      : g.status === "waiting" ? (running ? "next" : "not reached") : i === STAGES.length - 1 && prUrl ? "pull request opened" : g.seconds !== null ? duration(g.seconds) : null,
-  }));
-}
+/** The skipped stages and why, in one line under the run's timeline; null when none was skipped. */
+export const skippedSay = (folded: readonly ShownStage[]): string | null => {
+  const s = folded.filter((g) => g.status === "skipped");
+  return s.length ? `Skipped: ${s.map((g) => (skippedWhy(g) ? `${g.name} (${skippedWhy(g)})` : g.name)).join("; ")}.` : null;
+};
 
 /** What a running run has spent so far, from the newest spend.now event (written with each heartbeat), in plain words; null when none arrived, so a
  *  run that records no live spend shows what it always showed. usd null is "not measured yet", never $0. A line about the quote is only said, never acted on:
@@ -204,8 +206,108 @@ export function stageCosts(events: readonly RunEvent[], total: number | null): S
   return { byStage: by, proof, other, carried, sessions };
 }
 
+// ---- the rounds of a run (#949), read from its events only ----
+/** A move of the work to another model, with why. */
+export interface RoundMove { from: string | null; to: string; reason: string | null; /** a person's rule or a model decided it, when the run recorded who */ by: string | null }
+/** What the run did after a check of this round did not pass. */
+export interface RoundNext { step: string; reason: string | null; by: string | null }
+export interface Round {
+  /** 1 is the build itself; each time work went back to the builder is one more. */
+  n: number;
+  model: string | null;
+  /** Checks and items handed back at the start of this round, by name only. */
+  sent_back: { name: string; count: number }[];
+  /** Independent checks that did not pass and whose content the builder never got, so it is not shown here either. */
+  withheld: number;
+  moves: RoundMove[];
+  next: RoundNext | null;
+  usd: number | null;
+  /** Sessions of this round with no dollar price. */
+  unpriced: number;
+  sessions: number;
+}
+const SENT_KIND_HIDDEN = /^(?:holdout|wall|proof)\b|loki_wall_|proof re-run|sentence without a test/i;
+/** True for a check whose test the builder must not see: Loki's own blind tests, by the names it gives them or because the test is one it sealed. */
+const isBlindCheck = (name: string, sealed: readonly string[]): boolean => {
+  const file = name.slice(name.indexOf(":") + 1).split(" ")[0]!;
+  return SENT_KIND_HIDDEN.test(name) || sealed.some((f) => f === file || f.endsWith(`/${file}`) || name.includes(f));
+};
+/** What went back, by name: a signature also holds the first lines a test printed, which are not a name ("vitest:tests/a.test.ts Error: ...", "full suite: api FAIL ..."). */
+const sentName = (signature: string): string => {
+  const suite = /^full suite: (\S+)/.exec(signature);
+  if (suite) return `The whole test suite of ${suite[1]}`;
+  return (/^[a-z][\w.-]*:\S+/i.exec(signature)?.[0] ?? signature).slice(0, 160);
+};
+const rows = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter((x): x is Record<string, unknown> => !!x && typeof x === "object") : []);
+/** The rounds of a run in order. A round begins when work goes back to the builder (stage fix starts), so what is spent on checking a round is in it. The
+ *  output of a failing test is never read here: a round names what went back, and counts what was withheld. Fields an older or newer Loki does not write are left empty. */
+export function roundsOf(events: readonly RunEvent[]): Round[] {
+  const fresh = (n: number): Round => ({ n, model: null, sent_back: [], withheld: 0, moves: [], next: null, usd: null, unpriced: 0, sessions: 0 });
+  const sealed = events.filter((e) => e.type === "wall.sealed").flatMap((e) => rows(e.data.files).map((f) => str(f.path))).filter((f): f is string => f !== null);
+  const out = [fresh(1)];
+  let held: RoundMove[] = [];
+  let began = false;
+  for (const e of events) {
+    const now = out[out.length - 1]!;
+    const d = e.data ?? {};
+    if (e.stage === "implement" || e.stage === "fix") began = true;
+    if (e.type === "stage.started" && e.stage === "fix") {
+      out.push({ ...fresh(now.n + 1), moves: held });
+      held = [];
+    } else if (e.type === "stage.skipped" && e.stage === "fix" && now.n > 1 && now.sessions === 0) {
+      held = now.moves; // nothing went back after all
+      out.pop();
+    } else if (e.type === "session.started" && (e.stage === "implement" || e.stage === "fix")) {
+      now.model = str(d.model) ?? now.model;
+    } else if (e.type === "cost") {
+      const usd = n(d.usd);
+      now.sessions++;
+      if (usd === null) now.unpriced++;
+      else now.usd = (now.usd ?? 0) + usd;
+    } else if (e.type === "next.decided") {
+      now.next = { step: str(d.next) ?? "", reason: str(d.reason), by: d.fallback === true ? "rule" : str(d.by) };
+    } else if (e.type === "route.escalated") {
+      const to = str(d.to);
+      if (to === null) continue;
+      const move = { from: str(d.from), to, reason: str(d.reason), by: str(d.by) };
+      if (e.stage === "fix") held.push(move);
+      else now.moves.push(move);
+    } else if (e.type === "fix.round") {
+      const groups = rows(d.groups);
+      const hidden = groups.filter((g) => g.blind === true || isBlindCheck(str(g.signature) ?? "", sealed));
+      const back = new Map<string, number>();
+      for (const g of groups) {
+        const signature = str(g.signature);
+        if (!signature || hidden.includes(g)) continue;
+        back.set(sentName(signature), (back.get(sentName(signature)) ?? 0) + (n(g.count) ?? 1));
+      }
+      now.sent_back = [...back].map(([name, count]) => ({ name, count }));
+      now.withheld = hidden.length + (n(d.withheld) ?? 0);
+      const before = now.model ?? out[out.length - 2]?.model ?? null;
+      now.model = str(d.model) ?? now.model;
+      const to = str(d.escalation_model) ?? now.model;
+      if (d.escalated === true && to && now.moves.length === 0) now.moves.push({ from: out[out.length - 2]?.model ?? before, to, reason: str(d.escalation_reason), by: null });
+    }
+  }
+  out[out.length - 1]!.moves.push(...held);
+  return began ? out : [];
+}
+/** Dollars of a round or of all of them, never a guess: what has no price is named. */
+export function roundMoney(r: Pick<Round, "usd" | "unpriced" | "sessions">): string {
+  if (r.sessions === 0) return "no session yet";
+  if (r.usd === null) return "not measured";
+  return r.unpriced ? `${usd(r.usd)} and ${r.unpriced} session${r.unpriced === 1 ? "" : "s"} not measured` : usd(r.usd);
+}
+export const roundTotal = (rs: readonly Round[]): Pick<Round, "usd" | "unpriced" | "sessions"> => ({
+  usd: rs.some((r) => r.usd !== null) ? rs.reduce((t, r) => t + (r.usd ?? 0), 0) : null,
+  unpriced: rs.reduce((t, r) => t + r.unpriced, 0),
+  sessions: rs.reduce((t, r) => t + r.sessions, 0),
+});
+/** What the run did next, in words; an answer this page does not know is not guessed at. */
+export const NEXT_STEP: Record<string, string> = { send_back: "Sent back to the builder", another_approach: "Started again with a different approach", change_model: "Moved to a stronger model", ask_person: "Asked you", hold: "Stopped working on it" };
+
 const ENGINE_WORD: Record<string, string> = { intake: "Preflight", plan: "Planning", wall: "Writing the tests first", implement: "Building", verify: "Checking", commit: "Committing", seal: "Signing the receipt", pr: "Opening the pull request", prove: "The proof session", review: "Review", fix: "A fix round" };
-const stageWord = (s: string | null): string => (s ? ENGINE_WORD[s] ?? `The ${s.replace(/_/g, " ")} step` : "A step");
+export const stageWord = (s: string | null): string => (s ? ENGINE_WORD[s] ?? `The ${s.replace(/_/g, " ")} step` : "A step");
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 /** A reason for the feed: parentheses (settings, switches) dropped, then cut at 160 characters. */
@@ -217,6 +319,8 @@ const clip = (raw: string, max = 160): string => {
   return `${(sp > max / 2 ? cut.slice(0, sp) : cut).replace(/[\s,;:]+$/, "")}...`;
 };
 
+/** What the run did after a check that did not pass. */
+const NEXT_WORD: Record<string, string> = { send_back: "Sent it back to the builder", another_approach: "Trying another approach", change_model: "Moving it to a stronger model", ask_person: "Asking you", hold: "Stopped working on it" };
 /** One event in a plain sentence for the "what it is doing now" feed, or null when the type is not one the feed knows (unknown types are not shown). */
 export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string | null {
   const d = e.data ?? {};
@@ -232,6 +336,11 @@ export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string |
     case "session.started": return `${e.stage === "prove" ? "Proof" : e.stage === "intake" ? "Preflight" : stageWord(e.stage)} session started${str(d.model) ? ` on ${str(d.model)}` : ""}.`;
     case "session.stalled": return "The session has gone quiet. Loki is watching it.";
     case "proof.rerun": { const p = n(d.proved), f = n(d.failed); return p !== null ? `Proof ran: ${p} passed, ${f ?? 0} failed.` : "Proof ran."; }
+    case "next.decided": { // the same words as loki status (loki-ts/src/engine10/fix_in_run.ts decisionLine)
+      const step = NEXT_WORD[String(d.next)], r = str(d.reason);
+      return step ? `${step}${r ? `: ${clip(r)}` : ""}${d.fallback === true ? ". The rule decided this" : ""}.` : null;
+    }
+    case "route.escalated": { const r = str(d.reason); return `Moved the work from ${str(d.from) ?? "its model"} to ${str(d.to) ?? "a stronger one"}${r ? `: ${clip(r)}` : ""}.`; }
     case "receipt.sealed": return d.signed === true ? "Receipt sealed and signed." : "Receipt sealed.";
     case "pr.opened": return d.draft === true ? "Draft pull request opened." : "Pull request opened.";
     case "blocked": return "Stopped to ask you a question.";
@@ -269,12 +378,12 @@ export function diffReading(d: { added: number; removed: number; truncated: bool
   const a = `${d.added} line${d.added === 1 ? "" : "s"} added`, r = d.removed === 0 ? "none removed" : `${d.removed} removed`;
   return `${a}, ${r}${d.truncated ? " (the edit is long; the first part is shown)" : ""}.`;
 }
-/** The tone of a display label from the work list (READY FOR REVIEW and PARTIAL need a person, FAILED and TAMPERED are bad). */
+/** The tone of a display label from the work list (TESTED and NOT PROVEN need a person, FAILED and TAMPERED are bad). */
 export function labelTone(label: string): "ok" | "warn" | "bad" | "run" | "idle" {
   const v = label.toUpperCase();
   if (v === "RUNNING") return "run";
   if (v === "VERIFIED" || v === "ALREADY_SATISFIED" || v === "ALREADY SATISFIED") return "ok";
   if (/^(FAILED|TAMPERED)/.test(v)) return "bad";
-  if (/^(PARTIAL|READY FOR REVIEW|SPEC_CONFLICT|UNVERIFIED|BLOCKED)/.test(v) || v.includes("NOT CHECKED")) return "warn";
+  if (/^(NOT[ _]PROVEN|TESTED|SPEC_CONFLICT|UNVERIFIED|BLOCKED)/.test(v) || v.includes("NOT CHECKED")) return "warn";
   return "idle";
 }

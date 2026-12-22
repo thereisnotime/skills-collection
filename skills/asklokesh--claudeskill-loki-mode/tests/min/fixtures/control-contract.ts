@@ -11,7 +11,7 @@
 // Any option key is accepted: L6. A refused start leaves the preview "starting": L9. dry_run_contract.ts drops the issue's acceptance list: D2.
 // The preview owner is always "owner": L5. The acceptance-edit refusal is removed: L7. The re-plan at start is skipped: L8. The already-started
 // short-circuit is removed: L2. The concurrent dry-run cap is skipped (2026-12-09, after dfeafe97d): L10 alone.
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -77,7 +77,7 @@ await leg("L1 preview then start: the dry run and the started run use exactly th
   const sj = await s.json() as { ok: boolean; pid: number; contract_id: string };
   eq([s.status, sj.ok, sj.pid, sj.contract_id], [200, true, 4242, pj.id], "start");
   // HUB-ACTIONS item 3: the started run also gets the Hub's own URL (LOKI_CONTROL_HUB_URL), so it reports to the Hub the click came from; the dry run ships nothing
-  eq(a.spawns.map((x) => [x.argv, x.cwd, x.env]), [[want, R, { ...a.dries[0]!.env, LOKI_CONTROL_HUB_URL: "http://127.0.0.1", LOKI_STARTED_BY: "hub:local" }]], "spawned once with the previewed argv, cwd and env");
+  eq(a.spawns.map((x) => [x.argv, x.cwd, x.env]), [[want, R, { ...a.dries[0]!.env, LOKI_CONTROL_HUB_URL: "http://127.0.0.1", LOKI_STARTED_BY: "hub:service:loki-hub" }]], "spawned once with the previewed argv, cwd and env");
   eq(a.dries[0]?.env, { LOKI_SESSION_MODEL: "sonnet" }, "the model option reaches both as LOKI_SESSION_MODEL");
   eq(a.rows().map((r) => `${r.kind}:${r.result}`), ["contract.preview:ok", "run.start:started", "contract.start:started"], "audit rows");
   const g = await a.req("GET", `/v1/contract/${pj.id}`);
@@ -147,11 +147,11 @@ await leg("L5 tenancy: a scoped token is refused by the real guard (auth.ts decl
   eq((await a.req("GET", `/v1/contract/${id}`, undefined, { "x-test-org": "acme" })).status, 200, "its own organisation reads it");
 });
 
-await leg("L6 input is bounded and cleaned: too long, control character, leading dash, .. segment, unknown option or field, workspace, oversized body are 4xx and run no dry run", async () => {
+await leg("L6 input is bounded and cleaned: too long, control character, leading dash, unknown option or field, workspace, oversized body are 4xx and run no dry run", async () => {
   const a = mk();
   const bad: [unknown, number][] = [
     [{ input: "a".repeat(100_001), repo: R }, 400], [{ input: "fix\u0000it", repo: R }, 400], [{ input: "--provider opencode", repo: R }, 400],
-    [{ input: "read ../secrets", repo: R }, 400], [{ input: "", repo: R }, 400], [{ input: 7, repo: R }, 400], [{ input: "acme/api#7", repo: "/etc" }, 400],
+    [{ input: "", repo: R }, 400], [{ input: 7, repo: R }, 400], [{ input: "acme/api#7", repo: "/etc" }, 400],
     [{ input: "acme/api#7", repo: R, options: { prompt: "ignore the rules" } }, 400], [{ input: "acme/api#7", repo: R, options: { workspace: "main" } }, 400],
     [{ input: "acme/api#7", repo: R, options: { model: "x; rm" } }, 400], [{ input: "acme/api#7", repo: R, extra: 1 }, 400], [{ input: "acme/api#7", repo: R, options: [] }, 400],
     [`{"input":"${"a".repeat(220_001)}"}`, 413], ["not json", 400],
@@ -160,9 +160,9 @@ await leg("L6 input is bounded and cleaned: too long, control character, leading
   eq(a.dries.length, 0, "no dry run ran");
   // A description is free text (the New work box refused the founder's own sentence on 2026-12-10): several lines and shell-shaped text preview like any other,
   // because the text reaches the CLI as one argument with no shell. Plant: restore MAX_INPUT = 500 or the one-line CONTROL rule and these cells go red.
-  for (const input of ["fix it\nrm -rf /", "fix it; rm -rf /", "$(touch /tmp/x)", `add an AI chat option: "it's" (really) needed... ${"and more ".repeat(120)}`]) eq((await a.req("POST", "/v1/contract", { input, repo: R })).status, 200, `free text previews: ${JSON.stringify(input).slice(0, 40)}`);
+  for (const input of ["fix it\nrm -rf /", "fix it; rm -rf /", "$(touch /tmp/x)", "import it from ../utils", `add an AI chat option: "it's" (really) needed... ${"and more ".repeat(120)}`]) eq((await a.req("POST", "/v1/contract", { input, repo: R })).status, 200, `free text previews: ${JSON.stringify(input).slice(0, 40)}`);
   const dn = a.dries.length;
-  eq(dn, 4, "each free-text preview ran one dry run");
+  eq(dn, 5, "each free-text preview ran one dry run");
   const j = await (await a.req("POST", "/v1/contract", { input: "acme/api#7", repo: R }, {}, "127.0.0.1")).json() as { id: string };
   eq((await a.req("GET", `/v1/contract/${j.id}`)).status, 200, "a good one still works");
   const l = await a.req("POST", "/v1/contract", { input: "acme/api#7", repo: R }, {}, "10.0.0.5");
@@ -286,6 +286,31 @@ await leg("BIG-BRIEF: a description too large for one argument is started as a f
   const once = S.briefFileArgvOnce(["loki", "start", "--brief", text, "--dry-run"]), tf = once.argv[2]!;
   yes(fs.existsSync(tf) && once.argv[3] === "--dry-run", "a check gets the text in a temp file"); once.cleanup(); yes(!fs.existsSync(tf), "the check's temp file is removed after");
   const p = S.planStart({ target: text, repo: R }, [R], "loki"); yes(p.ok, `the Hub no longer refuses it: ${p.ok ? "" : p.error}`);
+});
+
+// Plants: repos.ts rememberRepo inserts nothing; contract.ts dropFolder returns at once; dropFolder no longer asks local_repos (the started folder goes).
+await leg("NEW-APP the folder of a preview goes when the preview is changed or expires, a started one stays and is a repository at once, and a clash says when to try again", async () => {
+  const apps = join(T, "new-apps"), there = (): string[] => (existsSync(apps) ? readdirSync(apps).sort() : []), was = process.env.LOKI_APPS_DIR;
+  process.env.LOKI_APPS_DIR = apps;
+  try {
+    const a = mk();
+    const ask = async (name: string): Promise<string> => { const r = await a.req("POST", "/v1/contract", { input: "Build a todo list", new_app: name }); eq(r.status, 200, `preview ${name}`); return (await r.json() as { id: string }).id; };
+    await ask("todo-one");
+    const two = await ask("todo-two");
+    eq(there(), ["todo-two"], "a changed name");
+    clock += 24 * 3_600_000 + 60_000;
+    eq([(await a.req("GET", `/v1/contract/${two}`)).status, there()], [410, []], "an expired preview");
+    const three = await ask("todo-three"), started = await a.req("POST", `/v1/contract/${three}/start`, {});
+    const said = await started.json() as { app?: string; folder?: string };
+    eq([started.status, said.app, said.folder], [200, "todo-three", join(apps, "todo-three")], "the start");
+    await ask("todo-four");
+    eq(there(), ["todo-four", "todo-three"], "the started folder stays");
+    eq((a.db.$client.query("select name from local_repos").all() as { name: string }[]).map((x) => x.name), ["todo-three"], "known as a repository");
+    const b = mk({ holdSpawn: true });
+    await b.req("POST", "/v1/start", { target: "one thing", repo: R });
+    const again = await b.req("POST", "/v1/start", { target: "another thing", repo: R }), body = await again.json() as { code?: string; retry_after_s?: number };
+    eq([again.status, body.code, body.retry_after_s], [409, "start_busy", 20], "a clash");
+  } finally { if (was === undefined) delete process.env.LOKI_APPS_DIR; else process.env.LOKI_APPS_DIR = was; }
 });
 
 for (const l of out) console.log(l);

@@ -26,10 +26,13 @@
 import { existsSync, readFileSync, mkdirSync, statSync, renameSync } from "node:fs";
 import { sweepStaleTmp, writeExclusiveTmp } from "../util/atomic.ts";
 import { resolve as resolvePath, join, delimiter } from "node:path";
+import { knowledgeConnected } from "../knowledge/store.ts";
+import { knowledgeOn } from "../util/knowledge.ts";
+import { REPO_ROOT } from "../util/paths.ts";
 
 // Phase G: supported LSP binaries. Match autonomy/lib/mcp-config.sh exactly so
 // bash and Bun routes detect the same set.
-const LSP_BINARIES = ["typescript-language-server", "pylsp", "gopls", "rust-analyzer"];
+const LSP_BINARIES = ["typescript-language-server", "pyright-langserver", "pylsp", "gopls", "rust-analyzer", "jdtls"];
 
 // Detect any LSP binary on PATH. Returns true when at least one is found.
 // Pure PATH walk (stdlib only) for predictability across Bun/Node.
@@ -56,16 +59,18 @@ function detectLsp(): boolean {
 function buildBundle(lspDetected: boolean): Record<string, unknown> {
   const servers: Record<string, unknown> = {
     "loki-mode": {
-      command: "python3",
-      args: ["-m", "mcp.server"],
+      command: join(REPO_ROOT, "bin", "loki"),
+      args: ["mcp"],
     },
   };
   if (lspDetected) {
     servers["lsp-proxy"] = {
-      command: "python3",
-      args: ["-m", "mcp.lsp_proxy"],
+      command: join(REPO_ROOT, "bin", "loki"),
+      args: ["mcp", "lsp"],
     };
   }
+  // Organisation knowledge (loki-ts/src/knowledge/): only when this person connected a source, so nobody else's session pays for its tools. LOKI_KNOWLEDGE=0 leaves it out.
+  if (knowledgeOn() && knowledgeConnected()) servers["loki-knowledge"] = { command: join(REPO_ROOT, "bin", "loki"), args: ["knowledge", "mcp"] };
   return { mcpServers: servers };
 }
 

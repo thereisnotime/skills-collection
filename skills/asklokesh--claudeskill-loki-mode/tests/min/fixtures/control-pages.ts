@@ -1,0 +1,949 @@
+// Driver for tests/min/control-ui.sh: the Hub pages of 13.x, each with the route that feeds it: the public proof page (#925), the rounds of a run (#949),
+// what waits on a person (#959), the goal page (#974), knowledge (#987), administration and audit (#1003), deploys and the scorecard (#1016), and moves
+// (#1024). Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: control-ui.ts owns the frame and control-hub.ts the work routes; none owns these pages.
+// In-process on SQLite files under the temp directory, its HOME inside it; no model, no network, nothing spawned but git. Views are drawn from fixed data.
+// Usage: bun control-pages.ts <repo root> <temp dir> [only legs whose name holds this text]
+//
+// Plants for these legs (written with them, to be run with the suites after the release; expected red leg in brackets):
+//   X1 proof_page.ts publicText: drop MACHINE_PATH (925 redaction). X2 labelOf: return VERIFIED when only the lines hold (925 label).
+//   R1 lib/detail.ts roundsOf: read a group's sample into sent_back (949 rounds). R2 isBlindCheck returns false (949 rounds). R3 a cost with no price counted as 0 (949 rounds).
+//   N1 needs.ts: the viewer check dropped (959 role). N2 the open items not filtered by decision (959 queue). N3 runner_entry.ts: waiting() left out of one message (959 messages).
+//   L1 Goals.tsx LedgerRow: a proposed drop drawn as left out (974 lines). L2 the statement link dropped (974 lines).
+//   K1 store.ts page: the tenant left out of the query (987 route). K2 Knowledge.tsx: why_stale not drawn (987 states). K3 a missing measurement drawn as 0 (987 states).
+//   D1 Deploys.tsx wordOf: a rolled back deploy drawn as accepted (1016 history). D2 an unsigned line drawn as any other (1016 history). D3 a rate of nothing drawn as 0% (1016 scorecard).
+//   M1 moves.ts: a damaged log left out without a word (1024 route). M2 Moves.tsx: a held slice's reason dropped (1024 states).
+//   A1 company_endpoints.ts endpointRefusal: always null (1003 endpoints). A2 auth.ts: /v1/audit/records given runs:read (1003 role). A3 audit_export.ts
+//   matches: the filter not applied to the export (1003 audit). A4 recordPage: the cursor's marks not kept (1003 audit pages). A5 Org.tsx: mayAdminister always true (1003 viewer).
+//   T1 spawn.ts: ".." refused in a description again (814 server). T2 hub-pages.ts FIELDS without one field (814 every field). T3 NewWork.tsx normalizeTarget keeps the first dash
+//   (814 server, and the browser leg of control-ui.ts).
+//   X5 proof_page.ts pageOf: match by the app's name (925 two apps). X6 pageOf: the source and run no longer tried (925 two apps). A6 endpoints.ts keeps the port (1003 endpoints).
+//   A7 recordFacets without the policy records (1003 audit). R4 lib/detail.ts capped: slice(-MAX_KEPT) alone (949 long run).
+//   Hub fix release (written with them): F1 work.ts listWork counts a goal or a piece once and drops `distrusted` from the waitingOf call (hub fix needs). F2 answers.ts
+//   answerStands: the ten minutes dropped (hub fix needs). F3 work.ts appOf: the folder sent to everybody (hub fix needs). F4 issues.ts: ISSUE_ONLY or PULL_URL falls through to the
+//   idea (hub fix start). F5 WorkDetail.tsx: the delivery card drawn for an app (hub fix pages).
+//   F1b montrics_facts.ts: the waiting of a piece made without standReader, or `goes_on` or `app` not set (hub fix needs).
+//   F6 work.ts waitingOf: the sign-in line after the one of Loki's turn (hub fix needs). F7 FourLines.tsx: left_raw always drawn (hub fix pages).
+//   Hub review fixes: G1 work.ts groupOf: `change:` for every retry (hub fix again). G2 waitingOf without the DISTRUSTED_SAY line (hub fix untrusted). G3 mayStart: any caller on
+//   this machine (hub fix leave to start). G4 routes/montrics.ts: `held` left out of the note (hub fix held deploy).
+//   X3 the video regex accepts any name (925 files). X4 the problem check dropped from the POST (925 edited proof).
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const ROOT = process.argv[2]!;
+mkdirSync(process.argv[3]!, { recursive: true });
+const T = realpathSync(process.argv[3]!);
+const ONLY = process.argv[4] ?? "";
+const HOME = join(T, "home");
+mkdirSync(join(HOME, ".loki", "control"), { recursive: true });
+process.env.HOME = HOME;
+process.env.LOKI_CONTROL = "0";
+process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
+process.env.LOKI_WORKSPACE_FILE = join(T, "workspace.json");
+for (const k of ["LOKI_DIR", "LOKI_E10_REPO_DIR", "LOKI_QUEUE", "LOKI_DATA_DIR"]) delete process.env[k];
+const CP = join(ROOT, "packages/control-plane/src");
+const LK = join(ROOT, "loki-ts/src");
+const UI = join(ROOT, "packages/control-plane/ui");
+const { createApp } = await import(join(CP, "server/app.ts"));
+const schema = await import(join(CP, "db/schema.ts"));
+const tenancy = await import(join(CP, "db/tenancy.ts"));
+const { renderToStaticMarkup } = await import(join(UI, "node_modules/react-dom/server.js"));
+const { createElement } = await import(join(UI, "node_modules/react/index.js"));
+
+const out: string[] = [];
+const leg = async (name: string, f: () => void | Promise<void>): Promise<void> => {
+  if (!name.includes(ONLY)) return;
+  try {
+    await f();
+    out.push(`PASS ${name}`);
+  } catch (e) {
+    out.push(`FAIL ${name}: ${(e as Error).message.replace(/\s+/g, " ").slice(0, 700)}`);
+  }
+};
+const eq = (a: unknown, b: unknown, w: string): void => {
+  if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`);
+};
+const ok = (c: unknown, w: string): void => {
+  if (!c) throw new Error(w);
+};
+const draw = (component: unknown, props: Record<string, unknown>): string => renderToStaticMarkup(createElement(component, props));
+/** What a reader sees: no tags, one space between words. */
+const text = (html: string): string => html.replace(/<style[\s\S]*?<\/style>/g, " ").replace(/<[^>]+>/g, " ").replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const view = (file: string): Promise<Record<string, unknown>> => import(join(UI, "src/components", file));
+
+// ---- a Hub with an owner token and organisations on ----
+const OWNER = "pages-suite-owner";
+let hubs = 0;
+const hub = (o: { loopback?: boolean; repoDir?: string; more?: Record<string, unknown> } = {}) => {
+  const dir = join(T, `hub-${++hubs}`);
+  mkdirSync(join(dir, "repo"), { recursive: true });
+  const made = createApp({ dbPath: join(dir, "control.db"), repoDir: o.repoDir ?? join(dir, "repo"), answerDir: join(dir, "answers"), loopbackOnly: o.loopback ?? true, token: OWNER, tenancy: true, owner: "ana", ...o.more });
+  const peer = { requestIP: () => ({ address: "127.0.0.1" }) };
+  const ask = async (method: string, path: string, body?: unknown, token: string | null = OWNER) => {
+    const headers: Record<string, string> = { host: "127.0.0.1", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) };
+    const r: Response = await made.app.fetch(new Request(`http://127.0.0.1${path}`, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), peer);
+    const said = await r.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(said);
+    } catch { /* a page, not JSON */ }
+    return { status: r.status, json, text: said, headers: r.headers };
+  };
+  /** A finished run, as its runner ships it. */
+  const ship = async (source: string, run: string, events: { type: string; stage?: string | null; ts?: string; data?: Record<string, unknown> }[]) => {
+    const at = Date.parse("2026-12-20T10:00:00Z");
+    const r = await ask("POST", "/v1/ingest", { source, run_id: run, events: events.map((e, i) => ({ v: 1, seq: i, ts: e.ts ?? new Date(at + i * 60_000).toISOString(), run, type: e.type, stage: e.stage ?? null, data: e.data ?? {} })) });
+    if (r.status !== 200) throw new Error(`ingest: ${r.status} ${r.text.slice(0, 200)}`);
+  };
+  /** A person of the owner's organisation with this role, signed in: their token. */
+  const person = (id: string, role: string, orgId: string = tenancy.ownerOrg(made.db)): string => {
+    tenancy.createUser(made.db, { id });
+    tenancy.setMembership(made.db, { orgId, userId: id, role });
+    return tenancy.createToken(made.db, { orgId, name: `${id}-token`, userId: id }).token;
+  };
+  return { ...made, dir, ask, ship, person };
+};
+
+// ---- #925: the public proof page ----
+{
+  const { publicProof, publicText, publicLink, proofHtml } = await import(join(CP, "server/routes/proof_page.ts"));
+  const { APP_PROOF_SCHEMA, writeRecord } = await import(join(LK, "features/app_proof.ts"));
+  // made of parts, so no scanner reads this file as holding a key; none was ever valid
+  const KEY = ["sk", "ant", "api03", "Zq7".repeat(12)].join("-");
+  const GH = `ghp_${"A1b2C3d4".repeat(5)}`;
+  const seen = (state: string, reason: string, recording: string | null) => ({ state, reason, recording });
+  const line = (n: number, o: Record<string, unknown> = {}) => ({ n, line: `Line ${n} holds`, kind: "http", routes: ["GET /api"], script_file: null, script_sha256: null, local: seen("shown", "saw 3 rows", `app-proof/line-${n}.local.log`), stub_out: { result: "fails", reason: "404" }, live: seen("shown", "saw 3 rows", `app-proof/line-${n}.live.log`), state: "shown", reason: "saw 3 rows (also on the live link)", ...o });
+  const proof = (lines: unknown[], o: Record<string, unknown> = {}): any => ({ schema: APP_PROOF_SCHEMA, run_id: "e10-p1", receipt_sha256: null, head_sha: "a".repeat(40), proof_kind: "used the running app", start: { command: `cd ${HOME}/app && npm start`, result: "started", database: `fresh in ${HOME}` }, url_local: "http://127.0.0.1:4100", url_live: `https://preview.example.com/?token=${GH}`, lines_from: "the run's receipt", lines, safety: null, label: "VERIFIED", label_reason: "all shown", made_at: "2026-12-20T12:00:00Z", ...o });
+  const plain = { app: "acme/shop", folders: [join(T, "app")], videos: false, transcript: () => "opened the page\nsaw 3 rows" };
+
+  await leg("925: each line is on the page with its recording, its result here and on the live link, and the label with its definition version", () => {
+    const lines = [line(1), line(2, { line: "A guest can pay", live: seen("not_shown", "the button is missing", "app-proof/line-2.live.log"), state: "not_shown", reason: "not shown on the live link: the button is missing" })];
+    const html = proofHtml(publicProof(proof(lines, { label: "NOT_PROVEN" }), { label: "NOT_PROVEN", label_version: "1" }, plain), () => null);
+    const t = text(html);
+    ok(t.startsWith("What was proven: acme/shop This build is not proven. 1 line was not shown to work. The live link is a preview of an unproven build."), `the page does not begin with it: ${t.slice(0, 200)}`);
+    for (const w of ["NOT PROVEN", "Label definition version 1.", "1 of 2 lines shown", "Line 1 holds Shown", "A guest can pay Not shown", "On a copy started for the check", "On the live link Not shown the button is missing", "What the check saw opened the page saw 3 rows"]) ok(t.includes(w), `missing: ${w} in ${t}`);
+    ok(html.includes('href="https://preview.example.com"'), "the live link");
+  });
+  await leg("925: the page of a proven build says VERIFIED and nothing about an unproven one; lines that hold do not better a run whose label is lower", () => {
+    const good = text(proofHtml(publicProof(proof([line(1)]), { label: "VERIFIED", label_version: "1" }, plain), () => null));
+    ok(good.includes("VERIFIED Every promise is proven") && !good.includes("not proven"), good.slice(0, 200));
+    const low = publicProof(proof([line(1)]), { label: "TESTED", label_version: "1" }, plain);
+    eq([low.label, low.unproven], ["TESTED", "Every line was shown, and other checks of the build did not pass, so its label is TESTED."], "a lower label");
+    eq(publicProof(proof([line(1)]), { label: null, label_version: null }, plain).label, "NOT PROVEN", "a run with no label");
+  });
+  await leg("912: the page says what a named person accepted and why, never who, and of open findings only how many", () => {
+    const finding = (plain: string, more: Record<string, unknown> = {}) => ({ check: "open_route", where: "GET /x", id: "0a1b2c3d", of: "d", plain, ...more });
+    const safety = { schema: "loki.app_safety/1", ok: false, checked: [], findings: [finding("GET /api/prices returns data to a visitor who has not signed in", { accepted: { by: "dana@example.com", at: "2026-12-20T10:00:00Z", reason: "the price list is public" } }), finding("table public.staff has row level security off")] };
+    const p = publicProof(proof([line(1)], { safety }), { label: "VERIFIED", label_version: "1" }, plain);
+    const t = text(proofHtml(p, () => null));
+    for (const w of ["The safety list 1 finding is open.", "GET /api/prices returns data to a visitor who has not signed in Accepted on purpose by a named person on 2026-12-20. The reason: the price list is public"]) ok(t.includes(w), `missing: ${w} in ${t}`);
+    ok(!t.includes("dana") && !t.includes("public.staff"), "who accepted it, or which finding is open, reached the page");
+    ok(!text(proofHtml({ ...p, safety: undefined }, () => null)).includes("The safety list"), "a page made earlier says nothing about it");
+  });
+  await leg("925 redaction: no secret, token, private path or local address reaches the page, from any field", () => {
+    const dirty = `key ${KEY} and ${GH} in ${HOME}/app/.env, /Users/sam/secret/notes.txt, C:\\Users\\sam\\x.txt, http://sam:pw123456@internal.example.com/x and http://localhost:4100/api`;
+    const l = line(1, { line: dirty, local: seen("shown", dirty, "app-proof/line-1.local.log"), live: seen("shown", dirty, "app-proof/line-1.live.log"), reason: dirty });
+    const html = proofHtml(publicProof(proof([l], { url_live: `https://sam:pw123456@preview.example.com/a?token=${GH}#${KEY}` }), { label: "VERIFIED", label_version: "1" }, { ...plain, app: "acme/shop", transcript: () => dirty }), () => null);
+    for (const bad of [KEY, GH, HOME, "/Users/", "C:\\Users", "sam", "pw123456", "localhost", "127.0.0.1", "npm start"]) ok(!html.includes(bad), `the page holds ${bad.slice(0, 12)}`);
+    ok(text(html).includes("[path removed]") && text(html).includes("[local address]/api"), "what was taken out is not said");
+    for (const [said, want] of [
+      ["cwd:/Users/sam/app failed", "cwd:[path removed] failed"], ["at C:/Users/sam/app", "at C:[path removed]"], ["connect ECONNREFUSED 127.0.0.1:5432", "connect ECONNREFUSED [local address]"],
+      ["open localhost:4100/pay", "open [local address]/pay"], ["ws://10.0.0.8:9000/x", "[local address]/x"], ["version 10.1.2.3 on localhost", "version 10.1.2.3 on localhost"],
+    ]) eq(publicText(said!), want, "what a failed check prints");
+    eq(publicText("Open /settings/profile and GET /api/home"), "Open /settings/profile and GET /api/home", "the app's own addresses stay");
+    eq([publicLink("http://preview.example.com"), publicLink("javascript:alert(1)"), publicLink(null)], [null, null, null], "links that are not https");
+  });
+  await leg("925: a person makes the page, anyone with the address reads it, one app keeps one address, and Take it down ends it; an edited proof and a viewer make none", async () => {
+    const h = hub();
+    const app = join(T, "shop");
+    const runDir = join(app, ".loki", "runs", "e10-p1");
+    mkdirSync(join(runDir, "app-proof"), { recursive: true });
+    writeFileSync(join(runDir, "app-proof", "line-1.local.log"), `opened the page in ${app}\nsaw 3 rows\n`);
+    writeFileSync(join(runDir, "app-proof", "line-1.live.webm"), "not a real video");
+    writeRecord(runDir, proof([line(1, { live: seen("shown", "saw it", "app-proof/line-1.live.webm") })]));
+    h.db.insert(schema.localRepos).values({ sourceId: "src-shop", realpath: app, name: "shop", discoveredAt: "2026-12-20T00:00:00Z" } as never).run();
+    await h.ship("src-shop", "e10-p1", [{ type: "run.started", data: { origin_repo: "acme/shop", model: "a-model" } }, { type: "run.completed", data: { verdict: "NOT_PROVEN", not_proven: ["a line"] } }]);
+    const at = "/v1/runs/src-shop/e10-p1/app-proof";
+    const before = (await h.ask("GET", at)).json;
+    eq([before.page, before.videos, before.problem, before.reach], [null, 1, null, "this_computer"], "nothing is public before the person says so");
+    const made = await h.ask("POST", `${at}/page`, { videos: false });
+    eq([made.status, made.json.page.videos], [201, false], "made");
+    const page = await h.ask("GET", made.json.page.path, undefined, null);
+    eq([page.status, page.headers.get("content-type")?.split(";")[0]], [200, "text/html"], "read with no sign-in");
+    ok(page.text.includes("A video was recorded and is not shared here.") && page.text.includes("[path removed]") && !page.text.includes(app), "what is kept back");
+    eq((await h.ask("GET", `${made.json.page.path}/line-1-live.webm`, undefined, null)).status, 404, "the video is not there");
+    const again = await h.ask("POST", `${at}/page`, { videos: true });
+    eq([again.status, again.json.page.path], [200, made.json.page.path], "the same address");
+    eq((await h.ask("GET", `${made.json.page.path}/line-1-live.webm`, undefined, null)).text, "not a real video", "the video, once shared");
+    ok((await h.ask("GET", `${made.json.page.path}?save=1`, undefined, null)).text.includes("data:video/webm;base64,"), "one file to send holds the video");
+    for (const x of ["page.json", "..%2f..%2fcontrol.db", "line-1-here.webm"]) eq((await h.ask("GET", `${made.json.page.path}/${x}`, undefined, null)).status, 404, `not a file of the page: ${x}`);
+    eq([(await h.ask("POST", `${at}/page`, {}, null)).status, (await h.ask("POST", `${at}/page`, {}, h.person("vic", "viewer"))).status], [401, 403], "no sign-in, and a viewer, make no page");
+    eq(again.json.page.current, true, "the page says what the proof says");
+    writeRecord(runDir, proof([line(1, { live: seen("not_shown", "the button is missing", null), state: "not_shown" })]));
+    eq((await h.ask("GET", at)).json.page.current, false, "the lines ran again on the live link, so the page is old");
+    eq((await h.ask("DELETE", `${at}/page`, {})).status, 200, "taken down");
+    eq((await h.ask("GET", made.json.page.path, undefined, null)).status, 404, "gone");
+    writeFileSync(join(runDir, "app-proof.json"), JSON.stringify(proof([line(1)], { made_at: "2026-12-21T00:00:00Z" })));
+    eq((await h.ask("POST", `${at}/page`, {})).json.code, "proof_not_trusted", "an unsigned proof");
+    h.close();
+  });
+  await leg("925 two apps: two folders of one name and no repository are two pages, and a page can be taken down once the run's folder is gone", async () => {
+    const h = hub();
+    const made: string[] = [];
+    for (const who of ["one", "two"]) {
+      const app = join(T, who, "app");
+      const runDir = join(app, ".loki", "runs", `e10-${who}`);
+      mkdirSync(join(runDir, "app-proof"), { recursive: true });
+      writeRecord(runDir, proof([line(1)], { run_id: `e10-${who}` }));
+      h.db.insert(schema.localRepos).values({ sourceId: `src-${who}`, realpath: app, name: "app", discoveredAt: "2026-12-20T00:00:00Z" } as never).run();
+      await h.ship(`src-${who}`, `e10-${who}`, [{ type: "run.started", data: { model: "a-model" } }, { type: "run.completed", data: { verdict: "NOT_PROVEN", not_proven: ["a line"] } }]);
+      made.push((await h.ask("POST", `/v1/runs/src-${who}/e10-${who}/app-proof/page`, {})).json.page.path);
+    }
+    ok(made[0] !== made[1], "the second app took the first one's page");
+    eq((await h.ask("GET", made[0]!, undefined, null)).status, 200, "the first is still there");
+    rmSync(join(T, "one", "app"), { recursive: true });
+    const at = "/v1/runs/src-one/e10-one/app-proof";
+    const left = (await h.ask("GET", at)).json;
+    eq([left.proof, left.page.path], [null, made[0]], "the page is still named");
+    eq([(await h.ask("DELETE", `${at}/page`, {})).status, (await h.ask("GET", made[0]!, undefined, null)).status, (await h.ask("GET", made[1]!, undefined, null)).status], [200, 404, 200], "only that one is taken down");
+    h.close();
+  });
+  await leg("925: the Proof tab offers the page, says what is taken out, warns about the video and never offers a page of a proof that cannot be relied on", async () => {
+    const { AppProofCard } = await view("AppProof.tsx");
+    const a = { proof: publicProof(proof([line(1)]), { label: "VERIFIED", label_version: "1" }, plain), problem: null, videos: 1, page: null, reach: "this_computer" };
+    const props = { busy: false, msg: null, origin: "", onShare: () => undefined, onUnshare: () => undefined };
+    const t = text(draw(AppProofCard, { a, ...props }));
+    for (const w of ["1 of 1 line shown. Every line works in the running app.", "Secrets and paths of this computer are taken out.", "Loki cannot check what is on screen in a video, so watch it first.", "Make the page"]) ok(t.includes(w), `missing: ${w} in ${t}`);
+    const on = draw(AppProofCard, { a: { ...a, page: { id: "x", path: "/proof/x", run_id: "e10-p1", videos: true, shared_at: "", current: true } }, ...props });
+    ok(on.includes('href="/proof/x"') && text(on).includes("save it and send them the file") && !text(on).includes("Make the page"), "once it is there");
+    const bad = text(draw(AppProofCard, { a: { ...a, problem: "it was edited" }, ...props }));
+    ok(bad.includes("cannot be relied on: it was edited.") && !bad.includes("Make the page"), "an edited proof");
+    const page = { id: "x", path: "/proof/x", run_id: "e10-p1", videos: true, shared_at: "", current: false };
+    ok(bad.includes("cannot") && !bad.includes("Take it down"), "no page, nothing to take down");
+    ok(text(draw(AppProofCard, { a: { ...a, problem: "it was edited", page }, ...props })).includes("Take it down"), "a page of a proof that no longer holds can be taken down");
+    ok(text(draw(AppProofCard, { a: { ...a, proof: null, page }, ...props })).includes("Take it down"), "and one whose proof is gone");
+    const old = draw(AppProofCard, { a: { ...a, page }, ...props });
+    ok(text(old).includes("an earlier result of this run") && text(old).includes("Put this run on the page") && !/checked=""/.test(old), "an old page can be made new, and newer videos are not put on it unasked");
+  });
+}
+
+// ---- #949: the rounds of a run ----
+const ev = (seq: number, type: string, stage: string | null = null, data: Record<string, unknown> = {}) => ({ seq, ts: new Date(Date.parse("2026-12-20T10:00:00Z") + seq * 60_000).toISOString(), type, stage, data });
+/** Two rounds and one move to a stronger model, as a run of 13.x records them: a regression and a blind test went back. */
+const TWO_ROUNDS = [
+  ev(0, "run.started", null, { model: "small-model" }), ev(1, "wall.sealed", "wall", { files: [{ path: "tests/wall/pay.test.ts", sha256: "x" }] }),
+  ev(2, "cost", "intake", { usd: 0.05 }), ev(3, "stage.started", "implement"), ev(4, "session.started", "implement", { model: "small-model" }), ev(5, "cost", "implement", { usd: 1.2, model: "small-model" }),
+  ev(6, "stage.completed", "implement"), ev(7, "stage.started", "verify"), ev(8, "stage.completed", "verify"),
+  ev(9, "next.decided", "fix", { round: 0, next: "change_model", reason: "The same test failed twice", by: "model", fallback: false }),
+  ev(10, "route.escalated", "fix", { from: "small-model", to: "strong-model", reason: "The same test failed twice", by: "model" }),
+  ev(11, "stage.started", "fix"), ev(12, "session.started", "fix", { model: "strong-model" }), ev(13, "cost", "fix", { usd: 0.8 }), ev(14, "cost", "fix", { usd: null }),
+  ev(15, "fix.round", "fix", { round: 1, model: "strong-model", escalated: true, escalation_reason: "stall", withheld: 1, groups: [{ signature: "vitest:tests/total.test.ts AssertionError: expected SAMPLE-A", count: 1, sample: "x" }, { signature: "vitest:tests/total.test.ts", count: 1, sample: "expected SAMPLE-A" }, { signature: "vitest:tests/wall/pay.test.ts", count: 1, sample: "expected SAMPLE-B" }] }),
+  ev(16, "stage.completed", "fix"), ev(17, "next.decided", "verify", { round: 1, next: "hold", reason: "Nothing in this run can fix it.", by: "rule", fallback: true }), ev(18, "run.completed", null, { verdict: "NOT_PROVEN" }),
+];
+const finished = (o: Record<string, unknown> = {}): any => ({ source_id: "s", run_id: "e10-r1", origin_repo: "acme/shop", issue_ref: "acme/shop#4", title: "Round the totals", task_source: "issue", provider: "claude", model: "small-model", started_at: "2026-12-20T10:00:00Z", ended_at: "2026-12-20T11:00:00Z", verdict: "NOT_PROVEN", status: "completed", pr_url: null, pr_draft: null, cost_usd: null, partial_usd: 2.05, measured_sessions: 3, total_sessions: 4, input_tokens: 1, output_tokens: 1, wall_s: 60, last_seq: 18, last_event_at: null, tampered: false, conflict: false, stages: [], stages_completed: [], receipt: null, not_proven: [], adapter: "claude-code", adapter_version: "2.1.0", isolation_tier: "container", ...o });
+await leg("949 rounds: a run with two rounds and one escalation shows who built it, why it moved, what went back and dollars per round and in total, and never a blind test", async () => {
+  const { RunPage } = await view("WorkDetail.tsx");
+  const { roundsOf, roundTotal } = await import(join(UI, "src/lib/detail.ts"));
+  const rs = roundsOf(TWO_ROUNDS);
+  eq(rs.map((r: any) => [r.n, r.model, r.sent_back, r.withheld, r.moves.length, r.usd, r.unpriced]), [[1, "small-model", [], 0, 0, 1.25, 0], [2, "strong-model", [{ name: "vitest:tests/total.test.ts", count: 2 }], 2, 1, 0.8, 1]], "the two rounds");
+  eq(roundTotal(rs), { usd: 2.05, unpriced: 1, sessions: 4 }, "in total");
+  const d = finished();
+  const html = draw(RunPage, { r: d, d, err: null, section: "rounds", back: null, onGone: () => undefined, events: TWO_ROUNDS });
+  const t = text(html);
+  for (const w of ["Rounds 2", "Work went back to the builder once. It moved to a stronger model once.", "Built with claude-code 2.1.0", "Model small-model", "Spent $2.05 and 1 session not measured", "Round 1: the build $1.25", "Then: moved to a stronger model. The same test failed twice.", "Round 2: sent back to the builder $0.80 and 1 session not measured", "Moved to a stronger model from small-model to strong-model. Why: The same test failed twice. A model decided this.", "vitest:tests/total.test.ts (2 times)", "2 independent checks did not pass.", "Then: stopped working on it. Nothing in this run can fix it. Loki's own rule decided this."]) ok(t.includes(w), `missing: ${w} in ${t.slice(t.indexOf("Why it took"))}`);
+  for (const no of ["SAMPLE-A", "SAMPLE-B", "pay.test.ts", "tests/wall"]) ok(!html.includes(no), `the page shows ${no}`);
+});
+await leg("949: an older run with one round says so; a run whose events name no round has no Rounds tab; a round that started and handed nothing back is not one", async () => {
+  const { roundsOf } = await import(join(UI, "src/lib/detail.ts"));
+  const one = TWO_ROUNDS.slice(0, 9);
+  eq(roundsOf(one).length, 1, "one round");
+  eq(roundsOf([...one, ev(20, "stage.started", "fix"), ev(21, "stage.skipped", "fix")]).length, 1, "a skipped fix");
+  eq(roundsOf([ev(0, "run.started")]), [], "nothing built");
+  const { RunPage } = await view("WorkDetail.tsx");
+  const d = finished();
+  ok(!text(draw(RunPage, { r: d, d, err: null, section: "rounds", back: null, onGone: () => undefined, events: null })).includes("Rounds"), "a tab with nothing in it");
+});
+
+await leg("949 long run: a run of many hours keeps its first round, its dollars and its sealed tests; the oldest heartbeats go first, and a blind test is known by its name as well", async () => {
+  const { mergeEvents, roundsOf, roundTotal } = await import(join(UI, "src/lib/detail.ts"));
+  const beats = Array.from({ length: 3000 }, (_, i) => ev(1000 + i, "heartbeat"));
+  const kept = mergeEvents(TWO_ROUNDS, beats);
+  eq([kept.length, kept.at(-1).seq, roundTotal(roundsOf(kept)).usd], [2000, 3999, 2.05], "what is kept");
+  const named = ev(15, "fix.round", "fix", { groups: [{ signature: "vitest:tests/loki_wall_pay.test.ts", count: 1 }] });
+  eq(roundsOf([ev(3, "stage.started", "implement"), ev(11, "stage.started", "fix"), named]).map((r: any) => [r.sent_back, r.withheld]), [[[], 0], [[], 1]], "with no wall.sealed event");
+});
+
+// ---- #959: what waits on a person ----
+await leg("959 queue: one list holds every question, approval and hold of the caller's organisation, with the question itself; answering and approving go the way chat's do and take it off", async () => {
+  const h = hub();
+  const start = { task_source: "text", origin_repo: "acme/shop" };
+  const intake = (title: string) => ({ type: "stage.completed", stage: "intake", data: { title } });
+  await h.ship("src-a", "e10-q1", [{ type: "run.started", data: start }, intake("Export the invoices"), { type: "stage.completed", stage: "implement", data: { exit: "spec_conflict", spec_conflict_reason: "The request names two formats.", spec_conflict_question: { summary: "Which format should the export use?", choices: ["CSV", "PDF"], details: "The request names two formats.", source: "model", decidable: true } } }, { type: "run.completed", data: { verdict: "SPEC_CONFLICT", not_proven: [] } }]);
+  await h.ship("src-a", "e10-t1", [{ type: "run.started", data: start }, intake("Round the totals"), { type: "run.completed", data: { verdict: "FAILED", not_proven: [] } }, { type: "outcome", data: { ended: "failed", command: "loki start", next: "Name a test command, then start it again." } }]);
+  const a = (await h.ask("GET", "/v1/needs")).json;
+  const q = a.items.find((n: any) => n.run?.run_id === "e10-q1");
+  eq([q?.kind, q?.title, q?.question?.summary, q?.question?.choices, q?.link], ["question", "Export the invoices", "Which format should the export use?", ["CSV", "PDF"], `#work/e10-q1`], "the question itself");
+  const held = a.items.find((n: any) => n.run?.run_id === "e10-t1");
+  eq([held?.kind, held?.why], ["hold", "Loki's turn. Start it again; it works on what is left."], "a hold with its next step");
+  eq((await h.ask("POST", "/v1/runs/src-a/e10-q1/answer", { answer: "CSV" })).status, 200, "the route chat answers on");
+  // a finished run that reads TESTED: one edited test waits for a yes, as chat lists it
+  const tested = JSON.parse(readFileSync(join(ROOT, "tests/min/fixtures/display-label-run.json"), "utf8")).events as { type: string; stage: string | null; data: any }[];
+  const np = tested.find((e) => e.type === "stage.completed" && e.stage === "seal")!.data.not_proven;
+  const events = [{ type: "run.started", data: start }, ...tested, { type: "outcome", data: { label: "TESTED", ended: "finished", command: null, next: "Read the change" } }, { type: "run.completed", data: { verdict: "NOT_PROVEN", not_proven: np } }];
+  for (const e of events) if (e.type === "receipt.sealed") (e.data as any).receipt_sha256 = "ab".repeat(32);
+  await h.ship("src-a", "e10-y1", events as never);
+  const waits = async () => (await h.ask("GET", "/v1/needs")).json.items.find((n: any) => n.run?.run_id === "e10-y1");
+  const yes = await waits();
+  eq([yes?.kind, yes?.why, yes?.items.length], ["approval", "One thing needs a yes from a person before it can be merged.", 1], "an approval");
+  eq((await h.ask("POST", "/v1/runs/src-a/e10-y1/decisions", { item: yes.items[0].id, decision: "fair" })).status, 200, "the route chat approves on");
+  const after = await waits();
+  eq([after.items, after.why], [[], "Everything that held it is approved. Review the pull request, then merge it."], "it no longer asks for that yes");
+  h.close();
+});
+await leg("959 role: a viewer is shown no question to answer and told how much waits for others; a member of another organisation sees none of it", async () => {
+  const h = hub();
+  await h.ship("src-a", "e10-q1", [{ type: "run.started", data: { task_source: "text", origin_repo: "acme/shop" } }, { type: "run.completed", data: { verdict: "SPEC_CONFLICT", not_proven: [] } }]);
+  const viewer = (await h.ask("GET", "/v1/needs", undefined, h.person("vic", "viewer"))).json;
+  eq([viewer.items, viewer.can, viewer.others], [[], { answer: false, start: false }, 1], "a viewer");
+  eq((await h.ask("GET", "/v1/needs", undefined, h.person("mia", "member"))).json.items.length, 1, "a member may answer");
+  tenancy.createOrg(h.db, { id: "beta" });
+  eq((await h.ask("GET", "/v1/needs", undefined, h.person("bob", "member", "beta"))).json, { items: [], changes: [], odd: [], total: 0, next_cursor: null, can: { answer: true, start: false }, others: 0 }, "another organisation");
+  h.close();
+});
+const goalRow = (o: Record<string, unknown> = {}): any => ({ program_id: "1a2b3c4d5e6f7a8b", goal: "Add an invoice export.", repo: "shop", origin: "acme/shop", bucket: "needs", state: "waiting", questions: [], waiting_for: null, ...o });
+await leg("959: a goal gives one entry for each question, each line Loki proposes to leave out and what holds it; a held deploy is one too", async () => {
+  const { needsOfDeploys, needsOfGoal } = await import(join(CP, "server/routes/needs.ts"));
+  const asks = needsOfGoal(goalRow({ questions: [{ part: "p1", run_id: "e10-g1", question: "Which tax rate applies?" }], ledger: { lines: [{ id: "L2", text: "The export has a PDF", state: "open", proposed_drop: "no PDF library is allowed" }], asks: { open: [{ id: "Q1", kind: "drop", text: "drop L2" }, { id: "Q2", kind: "question", text: "Who may export?" }] } } }), () => null);
+  eq(asks.map((n: any) => [n.kind, n.question?.summary ?? n.why]), [["question", "Which tax rate applies?"], ["approval", "Loki proposes to leave a line out: The export has a PDF. Its reason: No PDF library is allowed."], ["question", "Who may export?"]], "three asks");
+  eq(needsOfGoal(goalRow({ waiting_for: { reason: "login" } }), () => null).map((n: any) => [n.kind, n.why]), [["hold", "Sign in to your AI provider again, then it goes on."]], "a hold");
+  const line = { v: 1, id: "ship-1", kind: "deploy", at: "2026-12-20T10:00:00Z", target: "web", environment: "production", commit: "c", by: "ana", trusted: true, data: { end: "held", now: { commit: "c", state: "held", healthy: true, url: null }, decision: { action: "hold", reason: "the error count could not be read" } } };
+  eq(needsOfDeploys("acme/shop", [line]).map((n: any) => [n.kind, n.title, n.why]), [["hold", "web in production", "A build is there and nobody has accepted it. The error count could not be read."]], "a held deploy");
+});
+await leg("959: the page draws one question, one approval and one hold in plain words, each with its answer on it; empty, failed, loading and not-allowed each have a sentence and a next step", async () => {
+  const { NeedsView } = await view("NeedsYou.tsx");
+  const base = { repo: "acme/shop", at: null, run: { source_id: "s", run_id: "r" }, question: null, items: [], pr_url: null, goal: null };
+  const items = [
+    { ...base, id: "1", kind: "question", title: "Export the invoices", why: "The run stopped on a question that only a person can answer.", link: "#work/a", question: { summary: "Which format should the export use?", choices: ["CSV", "PDF"], details: "Which format should the export use?", source: "model", decidable: true } },
+    { ...base, id: "2", kind: "approval", title: "Round the totals", why: "2 things need a yes from a person before it can be merged.", link: "#work/b", items: [{ id: "i1", plain: "A test was edited", file: "tests/a.test.ts" }, { id: "i2", plain: "A snapshot changed", file: null }] },
+    { ...base, id: "3", kind: "hold", title: "Keep the search text", why: "The run left items that need a decision.", link: "#work/c" },
+  ];
+  const on = { error: null, loading: false, onRetry: () => undefined, onDone: () => undefined };
+  const html = draw(NeedsView, { ...on, a: { items, total: 3, next_cursor: null, can: { answer: true }, others: 0 } });
+  const t = text(html);
+  for (const w of ["3 things wait on you.", "Export the invoices Loki needs a decision Which format should the export use? CSV PDF Let Loki decide", "Round the totals A test was edited tests/a.test.ts Approve A snapshot changed Approve Approve all 2", "Keep the search text The run left items that need a decision."]) ok(t.includes(w), `missing: ${w} in ${t}`);
+  ok(html.includes('href="#work/b/open"') && !/r&quot;|e10-/.test(html), "links, and no run id in the words");
+  const say = (props: Record<string, unknown>): string => text(draw(NeedsView, { ...on, ...props }));
+  eq([say({ a: { items: [], total: 0, next_cursor: null, can: { answer: true }, others: 0 } }), say({ a: { items: [], total: 0, next_cursor: null, can: { answer: false }, others: 2 } }), say({ a: null, error: "The Hub did not answer." }), say({ a: null })],
+    ["Nothing is waiting on you. See all work", "Your role reads work and does not answer for it. 2 things wait for people who may. See all work", "The Hub did not answer. Try again", "Reading what waits on you"], "the four states");
+});
+await leg("959 messages: every chat and ticket message that needs a person links to the page, one that needs nobody does not, and with no Hub there is no link", async () => {
+  const { Entry } = await import(join(LK, "features/runner_entry.ts"));
+  const said: string[] = [];
+  const answers: Record<string, unknown> = {
+    "/v1/queue/items/i1": { view: { run_id: "e10-q1", source_id: "src-a" }, item: {} },
+    "/v1/runs/src-a/e10-q1": { ended_at: "t1", blocked_question: "x", question: { summary: "Which format?", choices: ["CSV"], decidable: true } },
+  };
+  const hubCall = { url: "https://hub.example", call: async (method: string, path: string) => (method === "POST" ? { status: 201, body: { item: { id: "i1" } } } : { status: 200, body: answers[path] ?? {} }) };
+  const e = new Entry({ from: "chat", hub: hubCall, page: "https://hub.example", places: new Map([["C1", "acme/shop"]]), people: () => new Set(["U1"]), approvers: new Set(["U1"]), file: join(T, "talks.json"), say: async (_p: string, _t: string, x: string) => { said.push(x); } });
+  await e.heard("C1", "t1", "U1", "export the invoices as a file", true);
+  await e.look();
+  await e.look();
+  const page = "https://hub.example/#needs/answer";
+  ok(said.at(-1)!.includes("Loki needs a decision: Which format?") && said.at(-1)!.includes(page), `the question: ${said.at(-1)}`);
+  ok(!said[0]!.includes(page) && !said[1]!.includes(page), "a message that needs nobody");
+  answers["/v1/runs/src-a/e10-q1"] = { ended_at: "t2", display_label: "TESTED" };
+  answers["/v1/runs/src-a/e10-q1/decisions"] = { decidable: true, items: [{ id: "a", plain: "A test was edited", decision: null }] };
+  await e.look();
+  ok(said.at(-1)!.includes("A person has to say yes to:") && said.at(-1)!.includes(page), `the approval: ${said.at(-1)}`);
+  const { commentText } = await import(join(LK, "integrations/writeback.ts"));
+  const ticket = (o: Record<string, unknown>): boolean => commentText({ verdict: "VERIFIED", prUrl: null, receiptSha256: null, task: "x", needsUrl: page, ...o }).includes(page);
+  eq([ticket({ phase: "blocked" }), ticket({ phase: "failed" }), ticket({ verdict: "NOT_PROVEN" }), ticket({ prUrl: "https://x/pull/1" }), ticket({}), ticket({ phase: "started" })], [true, true, true, true, false, false], "a ticket comment");
+  const { needsYouLink } = await import(join(CP, "shipper/discover.ts"));
+  eq([await needsYouLink({ LOKI_CONTROL_PUBLIC_URL: "https://hub.example/" }), await needsYouLink({ HOME }), await needsYouLink({ LOKI_CONTROL: "0", LOKI_CONTROL_PUBLIC_URL: "https://hub.example" })], [page, null, null], "the address");
+});
+
+// ---- #974: the goal page, from the ledger ----
+await leg("974 lines: a goal shows each line in every state with its orders and statement, what is left, who is needed now, and the way to everything that waits", async () => {
+  const { GoalsView } = await view("Goals.tsx");
+  const part = (id: string, title: string, state: string, ran = true) => ({ id, wave: 1, title, state, run_id: ran ? `e10-${id}` : null, receipt: `.loki/runs/e10-${id}/receipt.json`, note: null, label: "VERIFIED", run: ran ? { source_id: "s", run_id: `e10-${id}`, label: state === "done" ? "VERIFIED" : "RUNNING" } : null });
+  const lines = [
+    { id: "L1", text: "An owner can invite a person", state: "shown", shown_by: { order: "p1", statement: ".loki/runs/e10-p1/receipt.json", statement_sha256: "x", tree: null }, carried_by: ["p1"] },
+    { id: "L2", text: "The page shows who joined", state: "open", carried_by: ["p2", "p3"] },
+    { id: "L3", text: "An invite works by text message", state: "open", proposed_drop: "this project sends no text messages", carried_by: [] },
+    { id: "L4", text: "Old invites are deleted", state: "open", carried_by: [] },
+    { id: "L5", text: "The page is in two languages", state: "dropped", dropped: { reason: "one language is enough for now", agreed_by: "ana", at: "2026-12-19T09:00:00Z" }, carried_by: [] },
+  ];
+  const ledger = { lines, shown: 1, open: 3, dropped: 1, asks: { total: 1, open: [{ id: "Q1", kind: "drop", text: "drop L3" }] }, days: 1.5 };
+  const g = goalRow({ goal: "Let teams share one account.", state: "running", record: ".loki/milestones/x.json", wave: 1, parts: [part("p1", "Invites by email", "done"), part("p2", "The people page", "running"), part("p3", "Dates on the page", "not started", false)], acceptance: { proven: 1, total: 5, open: 3, dropped: [] }, answers: 0, usd_so_far: 2, cost_measured: 1, cost_runs: 1, elapsed_s: 60, opened_by: { host: "studio", pid: 1, this_host: true, alive: true }, next: "x", ledger });
+  const read = { data: g, error: null, status: 200, loading: false, at: 0 };
+  const html = draw(GoalsView, { list: { ...read, data: { read_at: "", programs: [g], skipped: [] } }, id: g.program_id, one: read, codeOnly: false, back: { href: "#needs", label: "Needs you" } });
+  const t = text(html);
+  for (const w of ["Who is needed now You. 1 line Loki wants to leave out.", "Everything waiting on you", "The goal, line by line 1 of 5 shown 3 lines are left, and 1 was left out with agreement.", "An owner can invite a person Shown Shown by Invites by email ( its statement )", "The page shows who joined Not shown yet The people page is being built now ; Dates on the page has not started", "An invite works by text message Needs you Loki proposes to leave it out: this project sends no text messages. It stays until you agree.", "Old invites are deleted Not shown yet No order carries it yet.", "The page is in two languages Left out Why: one language is enough for now. Agreed by ana on 2026-12-19."]) ok(t.includes(w), `missing: ${w} in ${t.slice(0, 1600)}`);
+  ok(html.includes('href="#needs/answer"') && html.includes('href="#run/s/e10-p1/proof"'), "the links");
+  const quiet = { ...g, ledger: { ...ledger, lines: lines.slice(0, 1), shown: 1, open: 0, dropped: 0, asks: { total: 0, open: [] } } };
+  ok(text(draw(GoalsView, { list: { ...read, data: { read_at: "", programs: [quiet], skipped: [] } }, id: g.program_id, one: { ...read, data: quiet }, codeOnly: false, back: { href: "#needs", label: "Needs you" } })).includes("Who is needed now Nobody. It goes on by itself."), "nobody is needed");
+});
+
+// ---- #987: what is known ----
+await leg("987 route: the facts of the owner's own sources come with their source, date, commit and state, retired ones too, by source, state and words, with the last measurement; a scoped token gets none", async () => {
+  const { KnowledgeStore, knowledgeDir, keepMeasured, LOCAL } = await import(join(LK, "knowledge/store.ts"));
+  const h = hub();
+  const store = new KnowledgeStore(h.db.$client, knowledgeDir(), tenancy.ownerOrg(h.db));
+  const item = (id: string, title: string, at: string) => ({ id, kind: "issue", title, body: title, at, url: `https://github.com/acme/shop/issues/${id}`, commit: "abcdef1234567" });
+  const shop = store.addSource({ kind: "code_host", name: "github:acme/shop", location: "github:acme/shop" });
+  store.replace(shop.id, { readers: [LOCAL], items: [item("1", "Totals round half up", "2026-12-01T00:00:00Z"), item("2", "Refunds need a manager", "2026-12-02T00:00:00Z"), item("3", "Prices are in cents", "2026-12-03T00:00:00Z")] });
+  const docs = store.addSource({ kind: "documents", name: "confluence:SHOP", location: "confluence:SHOP" });
+  store.replace(docs.id, { readers: ["somebody-else"], items: [item("9", "Hidden page", "2026-12-04T00:00:00Z")] });
+  store.setState(`${shop.id}/2`, "stale", "src/refund.ts changed on 2026-12-19");
+  store.setState(`${shop.id}/3`, "retired", "its check failed");
+  const other = new KnowledgeStore(h.db.$client, knowledgeDir(), "beta");
+  const theirs = other.addSource({ kind: "code_host", name: "github:beta/x", location: "github:beta/x" });
+  other.replace(theirs.id, { readers: [LOCAL], items: [item("7", "Another organisation's fact", "2026-12-05T00:00:00Z")] });
+  const get = async (q = "") => (await h.ask("GET", `/v1/knowledge/facts${q}`)).json;
+  const first = await get();
+  eq(first.facts.map((f: any) => [f.title, f.source, f.date.slice(0, 10), f.commit, f.state, f.why_stale ?? null]), [["Refunds need a manager", "github:acme/shop", "2026-12-02", "abcdef1234567", "stale", "src/refund.ts changed on 2026-12-19"], ["Totals round half up", "github:acme/shop", "2026-12-01", "abcdef1234567", "current", null], ["Prices are in cents", "github:acme/shop", "2026-12-03", "abcdef1234567", "retired", "its check failed"]], "each fact");
+  eq([first.total, first.measured], [3, null], "never measured is null, not a zero");
+  eq([(await get("?state=retired")).total, (await get("?q=refunds")).facts.length, (await get("?source=confluence:SHOP")).code], [1, 1, "unknown_source"], "the filters, and a source the owner cannot read");
+  keepMeasured({ at: "2026-12-20T00:00:00Z", stale: { cases: 9, served: 0 }, leaks: { cases: 12, served: 1 } });
+  eq((await get()).measured, { at: "2026-12-20T00:00:00Z", stale: { cases: 9, served: 0 }, leaks: { cases: 12, served: 1 } }, "the last measurement");
+  eq((await h.ask("GET", "/v1/knowledge/facts", undefined, h.person("ada", "admin"))).status, 403, "a scoped token");
+  h.close();
+});
+await leg("987 states: the page draws a fresh, a stale and a retired fact with where it came from, the two counts with what they were measured on, and a sentence for every state of the page", async () => {
+  const { KnowledgeView } = await view("Knowledge.tsx");
+  const fact = (id: string, state: string, o: Record<string, unknown> = {}) => ({ id, source: "acme/shop", kind: "issue", title: `Fact ${id}`, text: `Fact ${id}`, date: "2026-12-01T00:00:00Z", commit: "abcdef1234567", url: "https://github.com/acme/shop/issues/1", path: null, state, ...o });
+  const sources = [{ id: "a", name: "acme/shop", kind: "code", synced_at: null, commit: "c", items: { current: 1, stale: 1, retired: 1 }, behind: true, note: null }];
+  const facts = { facts: [fact("one", "current"), fact("two", "stale", { why_stale: "src/a.ts changed" }), fact("three", "retired", { why_stale: "its check failed", url: "javascript:alert(1)" })], total: 3, next_cursor: null, measured: { at: new Date().toISOString(), stale: { cases: 9, served: 0 }, leaks: { cases: 12, served: 2 } } };
+  const on = { sources, facts, err: null, loading: false, busy: null, msg: null, filtered: false, onSync: () => undefined, onRetry: () => undefined, onMore: () => undefined };
+  const html = draw(KnowledgeView, on);
+  const t = text(html);
+  for (const w of ["Stale facts given as true 0 of 9 planted cases", "Facts shown to someone who may not read them 2 of 12 planted cases", "acme/shop It has changed since it was read. Repository on this computer never 1 1 1", "Fact one acme/shop 2026-12-01 abcdef1 FRESH", "Fact two src/a.ts changed acme/shop 2026-12-01 abcdef1 STALE", "Fact three its check failed acme/shop 2026-12-01 abcdef1 RETIRED"]) ok(t.includes(w), `missing: ${w} in ${t}`);
+  ok(!html.includes("javascript:"), "a link that is not https");
+  const say = (o: Record<string, unknown>): string => text(draw(KnowledgeView, { ...on, ...o })).replace(/^What Loki can use.*? changed since\. /, "");
+  ok(say({ facts: { ...facts, measured: null } }).startsWith("Stale facts given as true Not measured The check has not run on this computer."), "never measured");
+  eq([say({ sources: null, facts: null }), say({ err: { status: 403, message: "x" } }), say({ sources: [], facts: { ...facts, facts: [], total: 0 } }), say({ err: { status: 409, message: "x" } })].map((x) => x.split(". ")[0]!.slice(0, 60)),
+    ["Reading what is known", "What Loki knows is read from the computer that runs this Hub", "Loki has not been connected to anything to learn from yet", "Who may read these sources was checked too long ago, so noth"], "loading, not allowed, empty, too old");
+});
+
+// ---- #1016: deploys, rollbacks and the scorecard ----
+await leg("1016 words: a deploy command that ends with an exit code and speaks on stdout is quoted; only one that could not start says so", async () => {
+  const { runCollect } = await import(join(CP, "server/spawn.ts")), { deploySay } = await import(join(CP, "server/routes/ship.ts"));
+  eq(deploySay(await runCollect(["sh", "-c", "echo 'The files are back. Look, then accept.'; exit 1"], T)), { ok: false, say: "The files are back. Look, then accept." }, "its own words");
+  ok(/^could not run/.test((await runCollect([join(T, "no-such-program")], T)).stderr), "a program that is not there");
+});
+await leg("1016 history: a deploy and a rollback are listed under their environment with their checks, statement and what is there now; an unsigned line says nothing relies on it", async () => {
+  const { DeploysView } = await view("Deploys.tsx");
+  const on = { tab: "deploys", repos: null, cards: null, err: null, onRetry: () => undefined };
+  const checks = (o: Record<string, unknown> = {}) => ({ health: { status: "healthy", url: "https://shop.example.com", note: "answered 200" }, scripts: [{ script: "checks/pay.sh", ok: true, note: "passed" }], errors: { state: "watched", note: "0 new errors in 300 seconds (2 allowed)" }, ...o });
+  const line = (id: string, kind: string, data: Record<string, unknown>, o: Record<string, unknown> = {}) => ({ id, kind, at: "2026-12-20T10:00:00Z", target: "web", environment: "production", commit: "1234567890", by: null, trusted: true, data, ...o });
+  const history = [
+    line("ship-1", "deploy", { end: "accepted", statement: "deploys/ship-1.json", checks: checks(), decision: { action: "accept", reason: "the app answers and every check that ran passed", by: "rule" } }, { commit: "aaaaaaa111" }),
+    line("ship-2", "deploy", { end: "rolled back", statement: "deploys/ship-2.json", checks: checks({ health: { status: "FAILED_HEALTH", url: null, note: "answered 500" }, scripts: [] }), decision: { action: "roll_back", reason: "the app answered 500", by: "model" }, rolled_back: { ok: true, to: "aaaaaaa111", data: { note: "the deploy changed no data" } } }),
+    line("ship-3", "rollback", { end: "rolled back", reason: "prices were wrong", rolled_back: { ok: true, to: "bbbbbbb222" } }, { by: "ana" }),
+    line("ship-4", "yes", {}, { trusted: false, by: "eve" }),
+    line("ship-5", "approval", { class: "production-data" }, { target: null, environment: null, by: "sam" }),
+    line("ship-8", "accept", { finding: { plain: "GET /api/prices returns data to a visitor who has not signed in" }, reason: "the price list is public" }, { target: null, environment: null, commit: null, by: "sam" }),
+    line("ship-9", "accept", { end: "accepted", held_for: "the total is wrong", reason: "the script reads an old label" }, { environment: "preview", by: "ana" }),
+  ];
+  const now = { target: "web", environment: "production", commit: "bbbbbbb222", state: "live", healthy: true, url: "https://shop.example.com", at: "2026-12-20T10:00:00Z", verified: true, rehearsal: false, database: null };
+  const html = draw(DeploysView, { ...on, repos: [{ repo: "github.com/acme/shop", environments: [now, { ...now, environment: "preview", state: "held" }], history }] });
+  const t = text(html);
+  for (const w of ["acme/shop Production of web LIVE It answered when it was last checked. Build bbbbbbb, shipped with a VERIFIED receipt, there since 2026-12-20.", "ROLLED BACK", "The app answered 500. It went back to aaaaaaa.", "Does it answer: answered 500", "No acceptance script ran against it.", "Data: The deploy changed no data.", "Taken back by ana: prices were wrong. It went back to bbbbbbb.", "ACCEPTED", "1 of 1 acceptance script passed against it.", "Errors after it: 0 new errors in 300 seconds (2 allowed)", "signed statement: deploys/ship-1.json", "This line is not signed by this computer, so nothing relies on it.", "Preview of web ON HOLD A build is there and nobody has accepted it.", "loki deploy accept --target web --environment preview", "Accepted by ana: the script reads an old label. It was held because: The total is wrong.", "A safety finding was accepted by sam: GET /api/prices returns data to a visitor who has not signed in. The reason: The price list is public.", "Approvals", "Approved production data by sam."]) ok(t.includes(w), `missing: ${w} in ${t}`);
+  const over = draw(DeploysView, { ...on, repos: [{ repo: "r", environments: [], history: [line("ship-6", "deploy", { end: "held", checks: checks({ errors: { state: "watched", note: "7 new errors", new_errors: 7, allowed: 2 } }) })] }] });
+  ok(/class="st bad"[^>]*><\/span><span>Errors after it: 7 new errors/.test(over) && !/class="st bad"/.test(draw(DeploysView, { ...on, repos: [{ repo: "r", environments: [], history: [line("ship-7", "deploy", { end: "accepted", checks: checks() })] }] })), "more errors than allowed look like a pass");
+  const cannotSee = text(draw(DeploysView, { ...on, repos: [{ repo: "r", environments: [], history: [line("ship-10", "rollback", { end: "held", reason: "prices were wrong", rolled_back: { ok: true, to: "bbbbbbb222", unseen: true, data: { note: "the data waits for a person" } } }, { by: "ana" }), line("ship-11", "accept", { end: "held", reason: "it runs", data_back: { note: "the reversal failed" } }, { by: "ana" })] }] }));
+  ok(cannotSee.includes("WAITS FOR YOU") && cannotSee.includes("The files of build bbbbbbb are back in the repository. Loki cannot see when they run") && !/ROLLBACK FAILED|It went back to/.test(cannotSee), `a take-back nobody can see yet: ${cannotSee}`);
+  ok(cannotSee.includes("STILL ON HOLD") && cannotSee.includes("Data: The reversal failed.") && !cannotSee.includes("ACCEPTED BY A PERSON"), "an accept whose data did not go back reads as accepted");
+  ok(t.indexOf("Taken back by ana") < t.indexOf("The app answered 500"), "the newest first");
+  const say = (o: Record<string, unknown>): string => text(draw(DeploysView, { ...on, ...o })).replace("Deploys and rollbacks Scorecard ", "").replace("What is live where, since when, and what is waiting for a yes.", "").trim();
+  eq([say({}), say({ repos: [] }).split(". ")[0], say({ err: { status: 403, message: "x" } }).split(",")[0], say({ err: { status: 500, message: "The control service hit an error." } })], ["Reading what was deployed", "Nothing has been deployed through Loki on this computer yet", "Deploys are read from the computer that runs this Hub", "The control service hit an error. Try again"], "the four states");
+});
+await leg("1016 scorecard: the page shows the card's own numbers, a rate of nothing as none yet, an unknown cost as not measured, and claims nothing the card does not", async () => {
+  const { DeploysView } = await view("Deploys.tsx");
+  const { cardLine } = await import(join(LK, "metrics/scorecard.ts"));
+  const outcome = (o: Record<string, unknown> = {}) => ({ state: "merged", edit: { kind: "as-delivered" }, reverted: false, merged_at: "2026-11-01T00:00:00Z", read_at: "2026-12-01T00:00:00Z", merge_checks: null, after_deploy: [], ...o });
+  const row = (o: Record<string, unknown> = {}) => ({ run_id: "r", pr_url: "u", label: "VERIFIED", category: "code", outcome: outcome(), stayed: true, usd: 2, asks: 1, answer_minutes: [12], ...o });
+  const rows = [row(), row({ label: "NOT_PROVEN" }), row({ stayed: false, usd: 5, outcome: outcome({ reverted: true }) })];
+  const card = (lines: unknown[], o: Record<string, unknown> = {}) => ({ repo: "github.com/acme/shop", since: "2026-11-01T00:00:00Z", closed: 3, outcomes_read: { n: 3, of: 4 }, open: 1, stay_days: 14, lines, ...o });
+  const draws = (c: unknown): string => text(draw(DeploysView, { tab: "scorecard", repos: null, cards: [c], err: null, onRetry: () => undefined }));
+  const t = draws(card([cardLine("all", rows, [], []), cardLine("code", rows, [], ["code"])]));
+  for (const w of ["3 closed changes with a label since 2026-11-01, 1 still open. What became of them was read for 3 of 4.", "Stayed 14 days after the merge 2 of 3", "Held for no reason 1 of 1", "Cost of a change that stayed $4.50", "Loki 1 of 3", "People none yet", "Nothing is shown yet: only 0 changes by people in this time, 100 are needed.", "Code Your policy lets these merge without a reviewer. 3 2 of 3 1 of 1 $4.50 1 12"]) ok(t.includes(w), `missing: ${w} in ${t}`);
+  const thin = draws(card([cardLine("all", [row({ usd: null, stayed: null, asks: 0, answer_minutes: [] })], [], [])]));
+  ok(thin.includes("Cost of a change that stayed not measured 1 change has no measured cost"), thin.slice(0, 500));
+  ok(thin.includes("Stayed 14 days after the merge none yet") && !/NaN|(?:^|\s)0%/.test(thin), "nothing invented");
+});
+
+// ---- #1024: an old system moved slice by slice ----
+await leg("1024 route: each move of a folder on this machine is listed with its slices as its log says; a log that cannot be read is named; a scoped token gets none", async () => {
+  const { TransformLog, transformDir } = await import(join(LK, "transform/record.ts"));
+  const dir = join(T, "old-billing");
+  const id = "mod-20261220T100000Z-abc123";
+  mkdirSync(transformDir(dir, id), { recursive: true });
+  const log = new TransformLog(dir, id);
+  log.append("transform.started", { to: "python3", branch: `loki/transform-${id}`, old_commit: "a".repeat(40) });
+  log.append("slices.planned", { slices: ["totals", "refunds", "export", "report"], sha256: "x" });
+  for (const slice of ["totals", "refunds", "export"]) log.append("slice.captured", { slice, tests: 12, held_out: ["t1", "t2"], sha256: "x", old_commit: "a", runtime: "Python 2.7.18", python: "python2", python2: true, branch_pct: 81.4, inputs_from: "a file", dropped: 0, program_runs: null, classes: [] });
+  log.append("slice.proven", { slice: "totals", commit: "b".repeat(40), compared: 12, statement: "x" });
+  log.append("slice.cutover", { slice: "totals", target: "staging", side: "new", commit: "b", by: "ana", ok: true, deploy_record: null });
+  log.append("slice.held", { slice: "refunds", at_step: "prove", reasons: ["2 recorded tests differ", "test 4: 10.00 became 10.0"] });
+  const torn = "mod-20261219T100000Z-abc124";
+  mkdirSync(join(transformDir(dir, torn), "events.jsonl"), { recursive: true }); // a folder where the log should be: it cannot be read
+  const h = hub({ repoDir: dir });
+  const a = (await h.ask("GET", "/v1/transforms")).json;
+  eq(a.moves.map((m: any) => [m.id, m.repo, m.to]), [[id, "old-billing", "python3"]], "the move");
+  eq(a.moves[0].slices.map((x: any) => [x.slice, x.step, x.tests, x.proven?.compared ?? null, x.held?.reasons.length ?? null, x.targets.map((t: any) => `${t.target} ${t.side}`)]), [["totals", "proven", 12, 12, null, ["staging new"]], ["refunds", "held", 12, null, 2, []], ["export", "captured", 12, null, null, []], ["report", "planned", null, null, null, []]], "each slice");
+  ok(!JSON.stringify(a).includes(dir) && !JSON.stringify(a).includes('"t1"'), "no path of this machine, and no name of a held out test");
+  eq((await h.ask("GET", "/v1/transforms", undefined, h.person("ada", "admin"))).status, 403, "a scoped token");
+  h.close();
+});
+await leg("1024 states: the page draws a slice in each state with its tests, whether it is the same as the old code and what each place runs, and folds away a plan nobody went on with", async () => {
+  const { MovesView } = await view("Moves.tsx");
+  const slice = (name: string, step: string, o: Record<string, unknown> = {}) => ({ slice: name, step, tests: step === "planned" ? null : 12, held_out: 2, branch_pct: null, runtime: null, built: null, proven: null, held: null, targets: [], ...o });
+  const move = { id: "mod-1", repo: "old-billing", to: "python3", branch: "loki/transform-mod-1", old_commit: "a", started_at: "2026-12-20T10:00:00Z", pr_url: null, slices: [
+    slice("totals", "proven", { proven: { compared: 12, commit: "b" }, targets: [{ target: "production", side: "new", at: "2026-12-21T10:00:00Z", by: "ana" }] }), slice("tax_rates", "proven", { proven: { compared: 1, commit: "b" }, targets: [{ target: "staging", side: "old", at: "2026-12-21T10:00:00Z", by: "ana" }] }),
+    slice("refunds", "held", { held: { at_step: "prove", reasons: ["2 recorded tests differ", "test 4: 10.00 became 10.0"] } }), slice("export", "captured"), slice("report", "planned")] };
+  const on = { moves: [move], unread: [], err: null, onRetry: () => undefined };
+  const t = text(draw(MovesView, { ...on, moves: [move, { ...move, id: "mod-0", slices: [slice("x", "planned")] }], unread: [{ repo: "crm", id: "mod-9" }] }));
+  for (const w of ["old-billing to python3", "2 of 5 slices proven equal. 1 runs its new code somewhere, 1 of them in production.", "PROVEN EQUAL All 12 recorded tests gave the same result with the old code deleted. production: the new code since 2026-12-21, by ana", "tax rates", "staging: the old code since 2026-12-21, by ana", "ON HOLD It stopped: 2 recorded tests differ. The old code everywhere", "TESTS RECORDED The new code is not written yet.", "none yet NOT STARTED Nothing was recorded from the old code yet.", "1 plan nobody went on with", "A move in crm could not be read (mod-9)."]) ok(t.includes(w), `missing: ${w} in ${t}`);
+  const say = (o: Record<string, unknown>): string => text(draw(MovesView, { ...on, ...o })).replace(/^An old system moved.*?runs it\. /, "");
+  eq([say({ moves: null }), say({ moves: [] }).split(". ")[0], say({ err: { status: 403, message: "x" } }).split(". ")[0], say({ err: { status: 0, message: "The Hub did not answer." } })], ["Reading the moves on this computer", "No old system is being moved on this computer", "Moves are read from the folders of the computer that runs this Hub", "The Hub did not answer. Try again"], "the four states");
+});
+
+// ---- #1003: administration and audit ----
+const orgsOf = (h: ReturnType<typeof hub>) => {
+  tenancy.createOrg(h.db, { id: "acme", name: "Acme" });
+  tenancy.addProjectRepos(h.db, { orgId: "acme", repos: ["acme/shop"] });
+  return { ada: h.person("ada", "admin", "acme"), vic: h.person("vic", "viewer", "acme") };
+};
+const lines = (t: string): any[] => t.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+await leg("1003 role: an admin reads and changes people, endpoints, retention and audit of their own organisation; a viewer, a member and an operator are refused each of them, and only the owner makes an organisation", async () => {
+  const h = hub();
+  const { ada, vic } = orgsOf(h);
+  const pages = ["/v1/org/retention", "/v1/orgs", "/v1/org/tokens", "/v1/audit/records", "/v1/audit/export"];
+  for (const [who, token] of [["viewer", vic], ["member", h.person("mia", "member", "acme")], ["operator", h.person("oli", "operator", "acme")]] as const) {
+    const got = [];
+    for (const p of pages) got.push((await h.ask("GET", p, undefined, token)).status);
+    got.push((await h.ask("PUT", "/v1/org/endpoints", { host: "api.example.com" }, token)).status, (await h.ask("PUT", "/v1/org/members/mia", { role: "admin" }, token)).status);
+    eq(got, Array(7).fill(403), `a ${who}`);
+    eq((await h.ask("GET", "/v1/org/endpoints", undefined, token)).json.org, "acme", `a ${who} reads the list a run of theirs is held to`);
+  }
+  for (const p of pages) eq((await h.ask("GET", p, undefined, ada)).status, 200, `an admin: ${p}`);
+  eq((await h.ask("PUT", "/v1/org/members/smm", { role: "member" }, ada)).status, 400, "a name nobody knows, when a role was to be changed");
+  eq([(await h.ask("PUT", "/v1/org/members/sam", { role: "member", add: true }, ada)).status, (await h.ask("GET", "/v1/org/members", undefined, ada)).json.members.map((m: any) => m.user_id).includes("sam")], [200, true], "an admin adds a person");
+  eq((await h.ask("GET", "/v1/orgs", undefined, ada)).json.orgs.map((o: any) => [o.id, o.people > 0, o.repos]), [["acme", true, ["acme/shop"]]], "an admin sees their own organisation only");
+  eq((await h.ask("POST", "/v1/orgs", { id: "x", name: "X" }, ada)).status, 403, "an admin makes none");
+  eq((await h.ask("POST", "/v1/orgs", { id: "beta", name: "Beta" })).json.orgs.map((o: any) => o.id).sort(), ["acme", "beta", "main"], "the owner does");
+  eq([(await h.ask("POST", "/v1/orgs/beta/repos", { repo: "acme/shop" })).status, (await h.ask("POST", "/v1/orgs/beta/repos", { repo: "beta/app" })).json.orgs.find((o: any) => o.id === "beta").repos], [400, ["beta/app"]], "a repository belongs to one");
+  eq((await h.ask("GET", "/v1/org/members?org=acme")).json.members.length, 5, "the owner opens any of them");
+  eq((await h.ask("GET", "/v1/org/endpoints?org=beta", undefined, ada)).json.org, "acme", "an admin's own is used whatever is asked");
+  h.close();
+});
+await leg("1003 endpoints: with no list nothing is held; with one, a run that would send code elsewhere, or cannot say where, is stopped before it starts, and the run asks with its own endpoint", async () => {
+  const h = hub();
+  const { ada } = orgsOf(h);
+  const held = async (repo: string): Promise<string[] | null> => (await h.ask("GET", `/v1/caps/check?person=mia&repo=${repo}`)).json.policy.hosts;
+  const list = (host: string, allowed = true) => h.ask("PUT", "/v1/org/endpoints", { host, allowed }, ada);
+  eq(await held("acme/shop"), null, "no list");
+  await list("API.Example.com");
+  eq((await list("*.models.example.net")).json.endpoints.map((e: any) => e.host), ["*.models.example.net", "api.example.com"], "set");
+  eq([await held("acme/shop"), await held("ana/own")], [["*.models.example.net", "api.example.com"], null], "a run of the organisation is told the list, another one's work is not held");
+  const { listed } = await import(join(LK, "util/company_endpoints.ts"));
+  const hosts = (await held("acme/shop"))!;
+  eq(["api.example.com:443", "eu.models.example.net:443", "api.elsewhere.com:443", "models.example.net.evil.com:443", "models.example.net:443"].map((e) => listed(e, hosts)), [true, true, false, false, false], "what the list covers");
+  eq(["gw.example.com:8443", "gw.example.com:443"].map((e) => listed(e, ["gw.example.com:8443"])), [true, false], "a port in the list means that port, and a run says its own");
+  for (const bad of ["https://api.example.com", "api.example.com/v1", "user@api.example.com", "*", "*.com", ""]) eq((await list(bad)).status, 400, `refused: ${bad}`);
+  eq((await list("nobody.example.com", false)).status, 400, "taken off a list it is not on");
+  eq(h.db.$client.query("select count(*) n from actions where kind like 'endpoint.%' and org_id = 'acme'").get().n, 9, "each change and refusal is on record");
+  const { budgetStart } = await import(join(LK, "e10ext/budget_cap.ts"));
+  const repo = join(T, "endpoint-checkout");
+  mkdirSync(repo, { recursive: true });
+  for (const a of [["init", "-q"], ["remote", "add", "origin", "https://github.com/acme/shop.git"]]) Bun.spawnSync(["git", "-C", repo, ...a]);
+  const real = process.stderr.write.bind(process.stderr);
+  let said = "";
+  process.stderr.write = ((x: string) => { said += x; return true; }) as typeof process.stderr.write;
+  const fetchImpl = ((u: string, i: RequestInit) => { const r = new Request(u, i); r.headers.set("host", "127.0.0.1"); return h.app.fetch(r, { requestIP: () => ({ address: "127.0.0.1" }) }); }) as unknown as typeof fetch;
+  const start = (base: string) => budgetStart(repo, "r", { usd: 0, source: "default" }, { HOME, PATH: process.env.PATH, LOKI_CONTROL_URL: "http://127.0.0.1:9", LOKI_CONTROL_TOKEN: OWNER, ANTHROPIC_BASE_URL: base }, { fetchImpl, provider: "claude" });
+  let codes: unknown[] = [];
+  try {
+    codes = [await start("https://api.example.com"), await start("https://api.elsewhere.com")];
+  } finally {
+    process.stderr.write = real;
+  }
+  eq(codes, [null, 3], `a start: ${said}`);
+  ok(said.includes("loki: run not started: api.elsewhere.com is not an endpoint acme sends code to; an admin listed: *.models.example.net, api.example.com"), said);
+  h.close();
+});
+await leg("1003 audit: the page and the export hold the same records; a person, a run and an action each narrow both the same way, and every page of the list is read once and in order", async () => {
+  const h = hub();
+  const { ada } = orgsOf(h);
+  for (let i = 0; i < 70; i++) await h.ship("src-a", `e10-n${i}`, [{ type: "run.started", ts: `2026-12-19T10:${String(i % 60).padStart(2, "0")}:00Z`, data: { origin_repo: "acme/shop", actor: i % 2 ? "mia" : "bo", task_source: "text" } }, { type: "run.completed", ts: `2026-12-19T12:${String(i % 60).padStart(2, "0")}:00Z`, data: { verdict: "FAILED", not_proven: [] } }]);
+  await h.ask("POST", "/v1/runs/src-a/e10-n1/decisions", { item: "x", decision: "fair" }, ada);
+  await h.ask("PUT", "/v1/org/retention", { audit: 400 }, ada);
+  const id = (r: any): string => `${r.type} ${r.action} ${r.id}`;
+  const all = async (q: string): Promise<any[]> => {
+    const got: any[] = [];
+    let cursor: string | null = null;
+    do {
+      const p = (await h.ask("GET", `/v1/audit/records?${q}${cursor ? `&cursor=${cursor}` : ""}`, undefined, ada)).json;
+      got.push(...p.records);
+      cursor = p.next_cursor;
+    } while (cursor);
+    return got;
+  };
+  const file = async (q: string): Promise<any[]> => lines((await h.ask("GET", `/v1/audit/export?${q}`, undefined, ada)).text);
+  // each reading is itself an audit row, so the export's own rows are left out of both
+  const plain = (rs: any[]): string[] => rs.filter((r) => r.action !== "audit.export").map(id);
+  for (const q of ["", "person=mia", "run=e10-n1", "action=run.end", "action=run.", "person=ada", "since=2026-12-19T12:30:00Z", "person=mia&action=run.start"]) {
+    const page = plain(await all(q));
+    eq([...page].sort(), plain(await file(q)).sort(), `the same rows: ${q || "no filter"}`);
+    eq(new Set(page).size, page.length, "once each");
+    ok(page.length > 0, `nothing matched: ${q}`);
+  }
+  const times = (await all("action=run.end")).map((r) => r.ts);
+  eq(times, [...times].sort().reverse(), "the newest first");
+  eq([(await all("person=mia&action=run.start")).length, (await all("run=e10-n1")).map((r) => r.action).sort()], [35, ["run.decision", "run.end", "run.start"]], "what the filters pick");
+  await h.ship("src-a", "e10-pol", [{ type: "run.started", data: { origin_repo: "acme/shop", actor: "pia" } }, { type: "policy.decided", data: { action: "deploy", decision: "deny", subject: "production" } }]);
+  const f = (await h.ask("GET", "/v1/audit/records", undefined, ada)).json.facets;
+  ok(f.actions.includes("deploy"), "a policy decision cannot be picked");
+  ok(f.people.includes("mia") && f.people.includes("user:ada@acme") && f.actions.includes("retention.set"), JSON.stringify(f));
+  h.close();
+});
+await leg("1003 pages: each admin page draws what it changes in plain words; an organisation's admin is offered no new organisation; the audit page names each record's person and action and offers the export", async () => {
+  const { OrgView } = await view("Org.tsx");
+  const acts = Object.fromEntries(["onRole", "onAdd", "onRemove", "onEndpoints", "onRetention", "onTenant", "onRepo", "onFilter", "onOlder", "onExport"].map((k) => [k, async () => undefined]));
+  const admin = { kind: "user", actor: "user:ada@acme", role: "admin", scopes: ["org:admin"] };
+  const page = (tab: string, data: Record<string, unknown>, o: Record<string, unknown> = {}): string => draw(OrgView, { tab, who: admin, data, loading: false, page: 0, setPage: () => undefined, q: "", setQ: () => undefined, acts, ...o });
+  const has = (t: string, words: string[]): void => { for (const w of words) ok(t.includes(w), `missing: ${w} in ${t}`); };
+  has(text(page("members", { members: [{ user_id: "mia", role: "member", email: "mia@example.com", name: "Mia" }, { user_id: "ana", role: "owner", email: null, name: null }] })), ["Signed in as user:ada@acme, role admin.", "Mia mia mia@example.com", "Remove", "ana owner kept on the command line", "Add a person Email or user name", "operator Also starts and stops work."]);
+  has(text(page("endpoints", { endpoints: [] })), ["No list is set, so a run may send code to whichever model it was given.", "Allow it"]);
+  has(text(page("endpoints", { endpoints: [{ host: "api.example.com", set_by: "user:ada@acme", set_at: "2026-12-20T00:00:00Z" }] })), ["A run starts only when its model is behind one of these.", "api.example.com user:ada@acme 2026-12-20 Remove"]);
+  const kept = page("retention", { retention: { runs: null, events: 90, audit: null, facts: null } });
+  has(text(kept), ["How many days each kind of record is kept.", "Logs of finished runs", "Save"]);
+  ok(kept.includes('value="90"') && kept.includes('placeholder="Kept"'), "the days as they are");
+  const tenants = { tenants: [{ id: "ana", name: "Ana", owner: true, people: 1, repos: [] }, { id: "acme", name: "Acme", owner: false, people: 3, repos: ["acme/shop"] }] };
+  ok(!text(page("tenants", tenants)).includes("Add an organisation"), "an admin is offered one");
+  has(text(page("tenants", tenants, { who: { kind: "owner" } })), ["Acme acme 3 acme/shop", "every repository no other one has", "Add an organisation"]);
+  const record = { type: "run", id: "s/e10-1", ts: "2026-12-20T00:00:00Z", actor: "mia", action: "run.start", target: "s/e10-1", result: null, detail: null, repo: "acme/shop", issue: null, started_by: "cli", session: "attended", trigger: "cli", login_kind: "subscription", runner: null, provider: "claude", model: "a-model", loki_version: "13.0.0", pr_url: null, cost_usd: null };
+  has(text(page("audit", { audit: { records: [record], next_cursor: "x", facets: { people: ["mia"], actions: ["run.start"] } } }, { filter: { person: "mia" } })), ["everything about run", "mia run.start s/e10-1", "repository: acme/shop", "Show older records", "every record that matches the 1 filter above", "Save as a table"]);
+  has(text(page("audit", { audit: { records: [], next_cursor: null, facets: { people: [], actions: [] } } })), ["Nothing has been recorded yet.", "the same rows loki audit export writes"]);
+  ok(text(page("members", {}, { loading: true })).includes("Reading the member list"), "loading");
+});
+await leg("1003 viewer: a person who is no admin is shown one sentence instead of these pages, and no way to them in the sidebar", async () => {
+  const { NotAdmin } = await view("Org.tsx");
+  const { mayAdminister } = await import(join(UI, "src/lib/model.ts"));
+  const viewer = { kind: "user", actor: "user:vic@acme", role: "viewer", scopes: ["runs:read", "org:read"] };
+  eq([mayAdminister(viewer), mayAdminister(null), mayAdminister({ kind: "owner" }), mayAdminister({ ...viewer, scopes: ["org:admin"] })], [false, false, true, true], "who may");
+  eq(text(draw(NotAdmin, { who: viewer })), "These pages are for admins. Your role here is viewer. Ask an admin of your organisation if you need them. See all work", "the sentence");
+});
+
+// ---- #814: what a person types. The fields themselves are typed into in a browser (control-ui.ts, hub-pages.ts FIELDS); here is what the server does with it ----
+await leg("814 every field: each text field of the Hub's source is in the list the browser types into, so a new one cannot be left out", async () => {
+  const { FIELDS, SAME } = await import("./hub-pages.ts");
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const dir = join(UI, "src/components");
+  const found: Record<string, number> = {};
+  for (const f of readdirSync(dir).filter((x) => x.endsWith(".tsx"))) {
+    const n = [...readFileSync(join(dir, f), "utf8").matchAll(/<(?:textarea|input)\s(?![^>]*type="(?:checkbox|radio)")/g)].length;
+    if (n) found[f] = n;
+  }
+  const listed: Record<string, Set<string>> = {};
+  for (const f of FIELDS) (listed[f.file] ??= new Set()).add(f.box);
+  const have = Object.fromEntries(Object.entries(listed).map(([f, boxes]) => [f, boxes.size + (SAME[f] ?? 0)]));
+  eq(Object.entries(have).sort(), Object.entries(found).sort(), "fields listed, and fields in the source");
+});
+await leg("814 server: a long text of several lines with quotes, a colon, an ellipsis, a list and a path is taken whole by a start, a contract, an answer, a goal and a run; a list's first dash is not read as an option", async () => {
+  const { WORDS, LINE } = await import("./hub-pages.ts");
+  const { normalizeTarget } = await view("NewWork.tsx") as any;
+  const { cleanSteerText } = await import(join(CP, "server/routes/steer.ts"));
+  const { readFileSync } = await import("node:fs");
+  const typed = normalizeTarget(WORDS);
+  ok(typed.startsWith("* Please") && typed.slice(1) === WORDS.slice(1), "only the first mark changed");
+  const argv: string[][] = [];
+  const spawnImpl = async (a: string[], _cwd: string, done: () => void) => { argv.push(a); done(); return { pid: 4242 }; };
+  // stands for the loki command of a contract's dry run: it keeps the words it was given and does nothing else
+  const bin = join(T, "loki-stub");
+  const kept = join(T, "contract-words");
+  writeFileSync(bin, `#!/bin/sh\nprintf '%s' "$3" > '${kept}'\nexit 1\n`, { mode: 0o755 });
+  const dir = join(T, "typed");
+  mkdirSync(dir, { recursive: true });
+  Bun.spawnSync(["git", "-C", dir, "init", "-q"]);
+  const h = hub({ repoDir: dir, more: { spawnImpl, startBin: bin } });
+  for (const words of [typed, LINE, "Use ../utils: it's shorter..."]) {
+    const r = await h.ask("POST", "/v1/start", { target: words, repo: dir });
+    eq([r.status, argv.at(-1)?.slice(0, 4)], [200, [bin, "start", "--brief", words]], `a start: ${r.text.slice(0, 200)}`);
+    await h.ask("POST", "/v1/contract", { input: words, repo: dir });
+    eq(readFileSync(kept, "utf8"), words, "a contract");
+  }
+  await h.ship("src-a", "e10-q1", [{ type: "run.started", data: { origin_repo: "acme/shop" } }, { type: "stage.completed", stage: "implement", data: { exit: "spec_conflict", spec_conflict_reason: "Two formats are named.", spec_conflict_question: { summary: "Which way?", choices: ["CSV", "JSON"], decidable: true, details: "x", source: "model" } } }, { type: "run.completed", data: { verdict: "SPEC_CONFLICT", not_proven: [] } }]);
+  const a = await h.ask("POST", "/v1/runs/src-a/e10-q1/answer", { answer: WORDS });
+  eq(a.status, 200, `an answer: ${a.text.slice(0, 200)}`);
+  eq(readFileSync(join(h.dir, "answers", "src-a", "e10-q1.answer.txt"), "utf8").trim(), WORDS, "the answer as it is kept");
+  for (const words of [WORDS, LINE]) eq([cleanSteerText(words).ok, cleanSteerText(words).text], [true, words], "a goal and a run take the same cleaning");
+  eq((await h.ask("POST", "/v1/orgs", { id: "north", name: `Acme "EU" & Sons: it's the north...` })).json.orgs.find((o: any) => o.id === "north").name, `Acme "EU" & Sons: it's the north...`, "a name");
+  h.close();
+});
+
+await leg("1016 changes: a change across repositories is one card with its order, where it stopped and the button that fits; a take-back asks why, production asks for its name; a yes shows who, where from and when", async () => {
+  const { DeploysView } = await view("Deploys.tsx"), pm = await view("ProgramMoves.tsx");
+  const steps = ["api", "web", "worker"], row = (step: string, end: string) => ({ step, ship: `s-${step}`, end });
+  const P = (id: string, at: string, environment: string, o: { reverse?: boolean; ok?: boolean; moved?: unknown[]; back?: unknown[]; program?: string; target?: string; waits?: string; now?: Record<string, string>; going?: boolean; running?: boolean }) => ({ id, kind: "program", at, target: o.target ?? "web", environment, ...(o.now ? { now: o.now } : {}), ...(o.running === undefined ? {} : { running: o.running }), by: "Mia", trusted: true, data: { program: o.program ?? "prog-1", order: o.reverse ? [...steps].reverse() : steps, moved: o.moved ?? [], rolled_back: o.back ?? [], reverse: !!o.reverse, rehearsal: false, ok: o.ok ?? true, waits: o.waits ?? null, ...(o.going ? { end: "started" } : {}) } });
+  const held = P("p2", "2026-12-21T10:00:00Z", "staging", { ok: false, moved: [row("api", "accepted"), row("web", "held"), row("worker", "not reached")], back: [row("api", "rolled back")] });
+  eq([pm.stoppedAt(held), pm.stoppedAt(P("p1", "2026-12-21T09:00:00Z", "preview", { moved: steps.map((x) => row(x, "accepted")) }))], ["It stopped at step 2 of 3, web: did not pass, and its new build is not there. The step before it was taken back.", null], "where it stopped");
+  const live = P("p3", "2026-12-21T11:00:00Z", "staging", { moved: steps.map((x) => row(x, "accepted")) }), back = P("p4", "2026-12-21T12:00:00Z", "staging", { reverse: true, back: [row("worker", "rolled back"), row("web", "rolled back"), row("api", "rolled back")] });
+  const lead = (...ls: unknown[]) => pm.leadOf(pm.changesOf(ls)[0]);
+  // its new build is there and held: the step before it stays, and the change is taken back or goes on after a yes
+  const wait = (now: Record<string, string>) => P("p6", "2026-12-21T14:00:00Z", "staging", { ok: false, waits: "web", moved: [row("api", "accepted"), row("web", "held"), row("worker", "not reached")], now }), waits = wait({ api: "live", web: "held" }), said = wait({ api: "live", web: "live" });
+  eq([pm.stoppedAt(waits), pm.standingOf(waits), lead(waits)], ["It waits at step 2 of 3, web: its new build is there, on hold. The step before it stays, because that build may need it. Accept that build on its own card, then put the change live again to go on with the rest, or take the change back.", "waiting", { lead: "back", other: "live" }], "held");
+  eq([pm.stoppedAt(said), lead(said)], ["Web, step 2 of 3, was accepted since. Put the change live again to go on with the rest.", { lead: "live", other: "back" }], "accepted since");
+  // the card says what is there today
+  const all = steps.map((x) => row(x, "accepted")), is = (now?: Record<string, string>) => P("p7", "2026-12-21T15:00:00Z", "staging", { moved: all, now }), four = is({ api: "live", web: "gone", worker: "live" });
+  eq([pm.wentThrough(is(), true), pm.wentThrough(is({ api: "live", web: "live", worker: "live" }), true), pm.wentThrough(four, true), pm.standingOf(four)], ["Every step was live when it ended.", "Every step is live.", "Every step was live when it ended. Today web is not there any more.", "changed"], "what is so today");
+  // one move of the same environment for each of two targets
+  const two = pm.changesOf([P("w1", "2026-12-21T08:00:00Z", "preview", { moved: all }), P("a1", "2026-12-21T09:00:00Z", "preview", { target: "api", reverse: true, back: [...all].reverse().map((x) => ({ ...x, end: "rolled back" })) })])[0];
+  eq([pm.placesFor(two, "back"), pm.firstPlace(two, "back"), pm.placesFor(two, "live").length], [[{ target: "web", environment: "preview" }], { target: "web", environment: "preview" }, 6], "a take-back names the target that holds it");
+  // it goes on without the page, and a cut leaves how far it got
+  const go = (running: boolean) => P("p8", "2026-12-21T16:00:00Z", "staging", { ok: false, going: true, running, moved: [row("api", "accepted")] });
+  eq([pm.stoppedAt(go(true)), lead(go(true)), pm.stoppedAt(go(false)), lead(go(false))], ["It is moving now: 1 of 3 steps is there.", { lead: null, other: null }, "It was cut off before it ended: 1 of 3 steps is there, and what web holds is not known. Nothing was taken back by itself.", { lead: "live", other: "back" }], "moving, and cut off");
+  eq([lead(live), lead(live, back), lead(held), lead(live, P("p5", "2026-12-21T13:00:00Z", "staging", { reverse: true, ok: false, back: [row("worker", "rolled back"), row("web", "failed"), row("api", "not reached")] }))], [{ lead: "back", other: "live" }, { lead: "live", other: null }, { lead: "live", other: null }, { lead: "back", other: "live" }], "which button leads");
+  const repo = (history: unknown[], programs: unknown[]) => ({ repo: "github.com/acme/web", environments: [], history, programs });
+  const on = { tab: "deploys", err: null, onRetry: () => undefined };
+  const card = text(draw(DeploysView, { ...on, canDecide: true, repos: [repo([], [held, live])] }));
+  for (const w of ["A change in 3 steps", "Change prog-1, Staging of web", "1 api Live 2 web Live 3 worker Live", "Take it back", "Earlier moves (1)"]) ok(card.includes(w), `missing "${w}" in ${card.slice(0, 500)}`);
+  ok(!card.includes("Put it live Put it live"), "one button for each direction");
+  ok(text(draw(DeploysView, { ...on, canDecide: false, repos: [repo([], [live])] })).includes("The person who runs this Hub decides this: loki deploy program prog-1 --target web --environment staging"), "someone else reads who decides and the command");
+  const yes = { id: "y1", kind: "yes", at: "2026-12-21T14:03:00Z", target: "web", environment: "production", commit: null, by: "Mia Chen", trusted: true, data: { via: "slack:U0123" } };
+  ok(text(draw(DeploysView, { ...on, repos: [repo([yes], [])] })).includes("Mia Chen, a named approver, said yes, from slack:U0123, on 2026-12-21 14:03 UTC."), "who, where from and when");
+  eq(text(draw(DeploysView, { ...on, repos: [repo([], [])] })).includes("Nothing has been deployed"), false, "a repository with a record is not empty");
+  // the home repository is "." in the record: the server names it, and says when one repository moves in two steps; the page never shows the record's own names
+  const { moveEnd, stepNames } = await import(join(CP, "server/routes/ship.ts"));
+  const names = stepNames([".", "caller", "home~contract"], "shop");
+  eq([names, stepNames([".", "home"], "shop").twice], [{ titles: { ".": "shop", caller: "caller", "home~contract": "shop, the contract step" }, twice: true }, false], "the steps in words");
+  const homely = (o: Record<string, unknown> = {}) => { const p = P("h1", "2026-12-21T17:00:00Z", "preview", { ok: false, moved: [row(".", "accepted"), row("caller", "held"), row("home~contract", "not reached")], back: [row(".", "rolled back")] }); return { ...p, data: { ...p.data, order: [".", "caller", "home~contract"] }, ...names, ...o }; };
+  const shown = text(draw(DeploysView, { ...on, canDecide: true, repos: [repo([], [homely()])] }));
+  ok(shown.includes("1 shop Live then taken back") && shown.includes("3 shop, the contract step") && !/ \. (Live|Taken)|~contract/.test(shown), `the card: ${shown.slice(0, 400)}`);
+  eq([pm.placesFor(pm.changesOf([homely()])[0], "live"), pm.placesFor(pm.changesOf([homely({ twice: false })])[0], "live").length], [[{ target: "web", environment: "preview" }], 3], "past preview is not offered when one repository moves in two steps");
+  const did = (step: string, end: string) => ({ ...row(step, end), say: [] }), failed = { ok: false, moved: [did(".", "accepted"), did("caller", "held")], rolled_back: [did(".", "rolled back")], waits: null };
+  const said2 = text(draw(pm.Answer, { a: { ok: false, error: "It stopped.", move: failed, command: null }, titles: names.titles }));
+  ok(said2.includes("caller : did not pass, and its new build is not there") && said2.includes("shop : live") && !said2.includes("waiting for a yes"), `the answer: ${said2}`);
+  const log = join(T, "move.log");
+  writeFileSync(log, `${JSON.stringify({ ...failed, order: [".", "caller", "home~contract"] })}\n`);
+  eq((moveEnd({ log, exit: 1, signal: null, command: "c", cwd: "/work/shop" }) as any).error, "The change did not go through: shop accepted, caller did not pass, and its new build is not there.", "the sentence of a move that failed");
+});
+
+await leg("974 plan: the plan of a waiting goal is lines to change or drop, a time left and one Go; each state has its own sentence; nothing is drawn when nothing waits", async () => {
+  const ps = await view("PlanStep.tsx"), now = Date.parse("2026-12-21T12:00:00Z"), until = (sec: number) => new Date(now + sec * 1000).toISOString();
+  eq([ps.leftOf(until(612), now), ps.leftOf(until(45), now), ps.leftOf(until(-5), now), ps.leftOf(null, now)], ["10\u00a0min 12\u00a0s", "45\u00a0s", "now", null], "the time left");
+  const plan = (o: Record<string, unknown> = {}) => ({ program_id: "p", text: "Plan", lines: [{ id: "L1", text: "Each team sees its own settings", state: "open" }, { id: "L2", text: "Invites by text message", state: "dropped" }], shown: { at: "2026-12-21T11:58:00Z", on: "terminal", waits: true, until: until(600) }, waiting: true, how: ["go"], ...o });
+  const v = (o: Record<string, unknown>) => text(draw(ps.PlanView, { plan: null, err: null, loading: false, now, busy: false, said: null, sent: [], onSend: () => undefined, onRetry: () => undefined, ...o }));
+  const full = v({ plan: plan() });
+  for (const w of ["The plan, before it builds", "builds by itself in 10 min 00 s", "L1 Each team sees its own settings", "Change Drop", "L2 Invites by text message Dropped", "Go", "Add a line"]) ok(full.includes(w), `missing "${w}" in ${full}`);
+  eq([v({}), v({ loading: true }), v({ err: { status: 500, message: "The goal's record could not be read." } }).startsWith("The plan The goal's record"), v({ err: { status: 403, message: "x" } }), v({ plan: plan({ waiting: false }) }).startsWith("No plan is waiting for your go."), v({ plan: plan({ waiting: false, shown: null }) }), v({ plan: plan({ shown: { at: "2026-12-21T11:58:00Z", on: "record", waits: true, until: null } }) }).includes("It builds when you say go.")],
+    ["", "Reading the plan", true, "", true, "", true], "the four states, and a goal that is not shown a plan");
+  ok(v({ plan: plan(), sent: ["change L1"] }).includes("Sent, not read yet: change L1."), "what was sent and is not read yet");
+  // a changed line takes the plan off the page until Loki has planned again: it keeps asking, and says so
+  eq([ps.planOver(plan(), null), ps.planOver(plan({ waiting: false, shown: null }), null), ps.planOver(null, null), ps.planOver(plan({ waiting: false }), null), ps.planOver(null, { status: 404, message: "x" }), ps.planOver(null, { status: 500, message: "x" })], [false, false, false, true, true, false], "when it stops asking");
+  ok(v({ plan: plan({ waiting: false, shown: null }), said: { t: "Sent." } }).includes("Loki is planning again with your change."), "planning again");
+  // LOKI_PLAN_WAIT=go: the goal is held by its plan, and its page still draws the plan
+  const gs = await view("Goals.tsx"), g = (o: Record<string, unknown>) => ({ program_id: "p", state: "stopped", wanted: "held", plan_waits: true, opened_by: { host: "h", pid: 1, this_host: true, alive: false }, ...o });
+  eq([gs.showsPlan(g({})), gs.showsPlan(g({ plan_waits: false })), gs.showsPlan(g({ wanted: "stopped" })), gs.showsPlan(g({ state: "running", wanted: "running" })), gs.showsPlan(g({ state: "finished" }))], [true, false, false, true, false], "a goal held by its plan");
+  ok(v({ held: true, plan: plan({ shown: { at: "2026-12-21T11:58:00Z", on: "record", waits: true, until: null } }) }).includes("Press Go, then continue the goal below"), "what a held goal needs");
+});
+
+// ---- the Hub fix release: one number of what waits, the start line, the pages that tell the truth ----
+await leg("hub fix needs: items over all pages, the total, counts.needs and Waiting on people of Montrics are one number at the start, after a mark, an answer and a seen", async () => {
+  process.env.LOKI_APPS_DIR = join(T, "apps");
+  const app = join(T, "apps", "todo-app");
+  mkdirSync(app, { recursive: true });
+  const h = hub();
+  const one = async (): Promise<number> => {
+    let cur: string | null = null, n = 0, total = -1;
+    do {
+      const r = (await h.ask("GET", `/v1/needs${cur ? `?cursor=${cur}` : ""}`)).json;
+      n += r.items.length;
+      total = r.total;
+      cur = r.next_cursor;
+    } while (cur);
+    const counted = (await h.ask("GET", "/v1/work")).json.counts.needs;
+    const montrics = (await h.ask("GET", "/v1/montrics")).json, waits = montrics.six.find((f: any) => f.id === "waiting");
+    eq([n, total, waits.n, montrics.waits.reduce((k: number, w: any) => k + w.n, 0)], [counted, counted, counted, counted], "cards, total, counts.needs, Montrics and its reasons");
+    return counted;
+  };
+  const { forgetFacts } = await import(join(CP, "server/montrics_facts.ts"));
+  const listed = async (m: string): Promise<string[]> => (await h.ask("GET", `/v1/montrics/rows?measure=${m}`)).json.rows.map((r: any) => r.run_id).sort();
+  const begun = { type: "run.started", data: { task_source: "text", origin_repo: "acme/shop" } };
+  await h.ship("src-n", "e10-ask", [begun, { type: "stage.completed", stage: "implement", data: { exit: "spec_conflict", spec_conflict_reason: "Two formats are named.", spec_conflict_question: { summary: "Which way?", choices: ["CSV", "JSON"], decidable: true } } }, { type: "run.completed", data: { verdict: "SPEC_CONFLICT", cost_usd: 1 } }]);
+  await h.ship("src-n", "e10-edited", [begun, { type: "run.completed", data: { verdict: "VERIFIED", cost_usd: 1 } }]);
+  await h.ship("src-app", "e10-app", [{ type: "run.started", data: { task_source: "text" } }, { type: "run.completed", data: { verdict: "VERIFIED", cost_usd: 1 } }]);
+  h.db.$client.query("update runs set tampered = 1 where run_id = 'e10-edited'").run();
+  h.db.$client.query("update runs set tampered = 0, attested = 1, sig_checked = 1 where run_id = 'e10-app'").run();
+  h.db.insert(schema.localRepos).values({ sourceId: "src-app", realpath: app, name: "todo-app", discoveredAt: "2026-12-20T10:00:00Z" }).run();
+  const before = await one();
+  const cards = (await h.ask("GET", "/v1/needs")).json.items;
+  const appCard = cards.find((n: any) => n.app);
+  eq([appCard?.app, appCard?.actions.map((a: any) => a.label)], [{ name: "todo-app", folder: app }, ["Open its page", "Mark as seen"]], "the card of a finished new app");
+  eq((await h.ask("POST", "/v1/runs/src-n/e10-edited/distrust", { why: "I did not make this" })).status, 200, "the mark");
+  eq(await one(), before - 1, "after the mark");
+  eq((await h.ask("POST", "/v1/runs/src-n/e10-ask/answer", { answer: "CSV" })).status, 200, "the answer");
+  eq(await one(), before - 2, "after the answer");
+  eq((await listed("not_delivered")).includes("e10-ask"), false, "a question that has its answer is not work that was not delivered");
+  // nothing went on with the answer for more than ten minutes: the question is back in front of the people
+  h.db.$client.query("update run_answers set created_at = '2026-12-20T10:00:00.000Z'").run();
+  forgetFacts(h.db);
+  eq(await one(), before - 1, "an answer that led nowhere");
+  h.db.$client.query("update run_answers set created_at = ?").run(new Date().toISOString());
+  forgetFacts(h.db);
+  eq((await h.ask("POST", appCard.actions[1].path, appCard.actions[1].body)).status, 200, "seen");
+  eq(await one(), before - 3, "after seen");
+  for (const verdict of ["VERIFIED", "TESTED"]) {
+    h.db.$client.query("update runs set verdict = ? where run_id = 'e10-app'").run(verdict);
+    forgetFacts(h.db);
+    eq([(await listed("finished_no_pr")).includes("e10-app"), (await listed("not_delivered")).includes("e10-app")], [true, false], `a ${verdict} new app somebody looked at is finished, never not delivered`);
+  }
+  h.db.$client.query("update runs set verdict = 'VERIFIED' where run_id = 'e10-app'").run();
+  // a refused sign-in is a person's turn, and says which; a record that was edited still comes first
+  const { waitingOf } = await import(join(CP, "server/routes/work.ts"));
+  const refused = { verdict: "FAILED", pr: null, hasPr: false, outcome: { command: "claude auth login", ended: "finished", next: "Sign in", label: "FAILED" } };
+  ok(waitingOf(refused).waiting.why.startsWith("Your AI provider did not take the sign-in."), "a refused sign-in");
+  eq(waitingOf({ ...refused, verdict: "TAMPERED" }).waiting.on, "check", "an edited record comes first");
+  // a person of the organisation is told the app's name and never a path of this machine
+  h.db.$client.query("update runs set org_id = ? where run_id = 'e10-app'").run(tenancy.ownerOrg(h.db));
+  const theirs = await h.ask("GET", "/v1/work", undefined, h.person("bo", "member"));
+  ok(!theirs.text.includes(join(T, "apps")), "a path of this machine reached a person who is not the owner");
+  h.close();
+  delete process.env.LOKI_APPS_DIR;
+});
+/** What the badge, the cards and Montrics say waits, which is one number; and the cards. */
+const waitsOn = async (h: ReturnType<typeof hub>): Promise<{ n: number; cards: any[]; note: string }> => {
+  const needs = (await h.ask("GET", "/v1/needs")).json, counted = (await h.ask("GET", "/v1/work")).json.counts, tile = (await h.ask("GET", "/v1/montrics")).json.six.find((f: any) => f.id === "waiting");
+  eq([needs.total, needs.items.length, tile.n + counted.held_deploys], [counted.needs, counted.needs, counted.needs], "total, cards, Montrics with the held deploys");
+  return { n: counted.needs, cards: needs.items, note: tile.note };
+};
+await leg("hub fix again: starting a task given in words again moves the same piece on, so its card and the four numbers follow; a mark kept under the change id still holds", async () => {
+  const h = hub(), begun = { task_source: "text", origin_repo: "acme/shop" };
+  const refused = [{ type: "escalated", data: { stop: "fatal:auth" } }, { type: "run.completed", data: { verdict: "FAILED", not_proven: [] } }].map((e, i) => ({ ...e, ts: `2026-12-20T11:0${i + 5}:00Z` }));
+  await h.ship("src-r", "e10-r1", [{ type: "run.started", data: { ...begun, change_id: "e10-r1" } }, ...refused.map((e) => ({ ...e, ts: undefined }))]);
+  const one = await waitsOn(h);
+  eq([one.n, one.cards[0].id, one.cards[0].actions[0].label], [1, "run:src-r/e10-r1", "Start it again"], "the card of a refused sign-in");
+  // what Start it again makes: a run of the same source that records the first run's change (routes/control.ts retry)
+  const again = { type: "run.started", ts: "2026-12-20T11:00:00Z", data: { ...begun, change_id: "e10-r1" } };
+  await h.ship("src-r", "e10-r2", [again]);
+  const list = (await h.ask("GET", "/v1/work")).json;
+  eq([(await waitsOn(h)).n, list.work.map((w: any) => [w.id, w.bucket, w.attempts])], [0, [["run:src-r/e10-r1", "running", 2]]], "one piece, running, and nothing waits");
+  eq((await h.ask("GET", "/v1/runs/src-r/e10-r2/trace")).json.work_id, "run:src-r/e10-r1", "the trace names the same piece");
+  await h.ship("src-r", "e10-r2", [again, ...refused]);
+  eq((await waitsOn(h)).n, 1, "the retry failed the same way: one card, not two");
+  h.db.$client.query("insert into work_acks (work_id, run_id, actor, at) values ('change:e10-r1', 'e10-r2', 'ana', '2026-12-20T12:00:00Z')").run();
+  (await import(join(CP, "server/montrics_facts.ts"))).forgetFacts(h.db);
+  eq((await waitsOn(h)).n, 0, "a mark made before the two were one piece");
+  eq([(await h.ask("DELETE", `/v1/work/${encodeURIComponent("run:src-r/e10-r1")}/ack`)).status, (await waitsOn(h)).n], [200, 1], "and it can be taken back");
+  // the same change id on another source, or one that names no run, joins nothing it does not belong to
+  await h.ship("src-x", "e10-x1", [{ type: "run.started", data: { ...begun, change_id: "e10-r1" } }]);
+  await h.ship("src-x", "e10-x2", [{ type: "run.started", data: { ...begun, change_id: "chg-1" } }]);
+  eq((await h.ask("GET", "/v1/work")).json.work.map((w: any) => w.id).sort(), ["change:chg-1", "change:e10-r1", "run:src-r/e10-r1"], "other sources");
+  h.close();
+});
+await leg("hub fix untrusted: a verified run with an open pull request that a person does not trust is never offered for merging, on the card, the work page or the list", async () => {
+  const h = hub(), url = "https://github.com/acme/shop/pull/9";
+  await h.ship("src-u", "e10-u1", [{ type: "run.started", data: { task_source: "text", origin_repo: "acme/shop" } }, { type: "pr.opened", data: { url, draft: false } }, { type: "receipt.sealed", data: { verdict: "VERIFIED", signed: true, receipt_sha256: "c".repeat(64), path: null, not_proven: [] } }, { type: "run.completed", data: { verdict: "VERIFIED", not_proven: [], pr_url: url } }]);
+  h.db.$client.query("update runs set tampered = 0, attested = 1, sig_checked = 1").run();
+  h.db.insert(schema.prState).values({ prUrl: url, state: "open", mergedAt: null, checkedAt: new Date().toISOString() }).run();
+  const ids = (n: any): string[] => n.actions.map((x: any) => x.id), result = async () => (await h.ask("GET", "/v1/runs/src-u/e10-u1/result")).json;
+  const before = await waitsOn(h);
+  eq([ids(before.cards[0]), ids(await result()).includes("open_pr")], [["open_pr", "open", "seen"], true], "before the mark");
+  eq((await h.ask("POST", "/v1/runs/src-u/e10-u1/distrust", { why: "I did not ask for this" })).status, 200, "the mark");
+  const { n, cards: [card] } = await waitsOn(h), page = await result(), row = (await h.ask("GET", "/v1/work")).json.work[0];
+  eq([n, card.kind, card.why, card.lines, ids(card), ids(page).includes("open_pr")], [1, "hold", "A person marked this run as not trusted. Do not merge it.", null, ["open", "seen"], false], "the card");
+  for (const [w, x] of [["card", card], ["result", page], ["row", row]] as const) ok(!/Review and merge|then merge it/.test(JSON.stringify(x)), `the ${w} still says to merge it: ${JSON.stringify(x).slice(0, 300)}`);
+  const { NeedsView } = await view("NeedsYou.tsx");
+  ok(!text(draw(NeedsView, { a: { items: [card], total: 1, next_cursor: null, can: { answer: true }, others: 0 }, error: null, loading: false, onRetry: () => undefined, onDone: () => undefined })).includes("VERIFIED"), "the card still carries the label nobody trusts");
+  h.db.$client.query("update pr_state set state = 'merged', merged_at = ?").run(new Date().toISOString());
+  (await import(join(CP, "server/montrics_facts.ts"))).forgetFacts(h.db);
+  eq((await h.ask("GET", "/v1/montrics/rows?measure=delivered")).json.rows.map((r: any) => r.result), ["delivered, marked as not trusted"], "merged all the same");
+  h.close();
+});
+await leg("hub fix leave to start: on a Hub only this machine reaches, nobody but the owner is offered Start; on a shared Hub with a queue, a person with leave is", async () => {
+  const { canDo } = await import(join(UI, "src/lib/model.ts"));
+  const { NeedsView } = await view("NeedsYou.tsx");
+  const on = { error: null, loading: false, onRetry: () => undefined, onDone: () => undefined };
+  const asked = async (h: ReturnType<typeof hub>, role: string | null): Promise<unknown[]> => {
+    const token = role ? h.person(`p-${role}`, role) : undefined, caps = (await h.ask("GET", "/v1/work?limit=1", undefined, token)).json.caps, start = await h.ask("POST", "/v1/start", { target: "", repo: "x" }, token);
+    const none = text(draw(NeedsView, { ...on, a: { ...(await h.ask("GET", "/v1/needs", undefined, token)).json, items: [], can: { answer: true, start: caps.start } } }));
+    eq([caps.start, canDo("start", caps).ok, caps.start_who === null, none.includes("Start something")], Array(4).fill(start.status !== 403), `${role ?? "owner"}: what is offered is what POST /v1/start (${start.status}) takes`);
+    // a held deploy, a change across repositories and a plan that waits: offered by the same rule (Deploys.tsx draws its buttons from can_decide, PlanStep.tsx
+    // draws nothing unless the plan answers), and refused to everybody else
+    const past = await h.ask("GET", "/v1/ship/history", undefined, token), goal = "/v1/programs/0123456789abcdef";
+    const shut = [await h.ask("POST", "/v1/ship/program", {}, token), await h.ask("GET", `${goal}/plan`, undefined, token), await h.ask("POST", `${goal}/plan`, { go: true }, token), await h.ask("POST", `${goal}/stop`, {}, token)].map((r) => r.status);
+    eq([past.status === 200 && past.json.can_decide === true, shut], [caps.act, caps.act ? [400, 404, 404, 404] : [403, 403, 403, 403]], `${role ?? "owner"}: deploys, changes and plans are the owner's, on this machine`);
+    return [caps.act, caps.start];
+  };
+  for (const queue of [false, true]) {
+    const h = hub({ more: { queue } });
+    eq([await asked(h, null), await asked(h, "viewer"), await asked(h, "member"), await asked(h, "operator")], [[true, true], [false, false], [false, false], [false, false]], `this machine only, queue ${queue}`);
+    h.close();
+  }
+  const shared = hub({ loopback: false, more: { queue: true } });
+  eq([await asked(shared, "viewer"), await asked(shared, "operator")], [[false, false], [false, true]], "a shared Hub");
+  shared.close();
+});
+await leg("hub fix held deploy: the Montrics tile says how many held deploys are counted in Needs you and not in it, to the owner alone", async () => {
+  const { appendShip } = await import(join(LK, "ship/ledger.ts")), { repoRecord } = await import(join(LK, "util/repo_record.ts")), { loadSigningKey } = await import(join(LK, "util/receipt_signer.ts"));
+  const dir = join(T, "held"), git = (...a: string[]) => Bun.spawnSync(["git", "-C", dir, ...a]);
+  mkdirSync(dir, { recursive: true });
+  git("init", "-q"); git("remote", "add", "origin", "https://github.com/acme/held.git");
+  const h = hub({ repoDir: dir }), rec = repoRecord(dir).dir;
+  loadSigningKey(true);
+  eq((await waitsOn(h)).note.includes("held"), false, "none is held");
+  appendShip(rec, { id: "ship-1", kind: "deploy", at: "2026-12-20T10:00:00Z", target: "web", environment: "production", commit: "c", by: "ana", data: { end: "held", now: { commit: "c", state: "held", healthy: true, url: null } } });
+  (await import(join(CP, "server/montrics_facts.ts"))).forgetFacts(h.db);
+  await h.ship("src-h", "e10-h1", [{ type: "run.started", data: { task_source: "text", origin_repo: "acme/held" } }, { type: "run.completed", data: { verdict: "SPEC_CONFLICT", not_proven: [] } }]);
+  const w = await waitsOn(h), note = async (q: string, token?: string): Promise<string> => (await h.ask("GET", `/v1/montrics${q}`, undefined, token)).json.six.find((f: any) => f.id === "waiting").note;
+  ok(w.n === 2 && w.note.endsWith("; 1 held deploy is counted in Needs you, not here"), w.note);
+  eq([(await note("?repo=acme/held")).includes("held deploy"), (await note("?repo=acme/other")).includes("held deploy"), (await note("", h.person("vic", "viewer"))).includes("held deploy")], [true, false, false], "by repository, and to nobody who has no such card");
+  // the same record feeds Montrics' own deploy figures and the Needs you list: one deploy, one card, and never a part of what waits
+  const page = (await h.ask("GET", "/v1/montrics")).json, needs = (await h.ask("GET", "/v1/needs")).json, work = (await h.ask("GET", "/v1/work")).json.counts;
+  eq([page.deploys.made.n, page.deploys.held.n, needs.items.filter((n: any) => n.title === "web in production").length, work.held_deploys, needs.total, work.needs], [1, 1, 1, 1, w.n, w.n], "one held deploy, counted once");
+  h.close();
+});
+await leg("hub fix start: a bare issue number and a pull request link are never a new app, and the line of a start names it and leads to it", async () => {
+  const { readStartText, startLine } = await import(join(UI, "src/lib/issues.ts"));
+  const { noteStarted, startedFrom, clearStarted } = await import(join(UI, "src/lib/started.ts"));
+  const { StartedLine } = await view("Started.tsx");
+  const shop = { value: "shop", label: "acme/shop" };
+  const chosen = readStartText("#46", [shop], shop), none = readStartText("#46", [shop]), pull = readStartText("https://github.com/acme/shop/pull/7", [shop]);
+  eq([chosen.kind, chosen.target, chosen.known], ["issue", "acme/shop#46", true], "#46 with a repository chosen");
+  eq([none.kind, none.repo, none.known], ["issue", null, false], "#46 with none chosen");
+  ok(startLine(none, { chosen: null, app: "" }).startsWith("Which repository is issue 46 in?"), "the question it asks");
+  eq([pull.kind, startLine(pull, { chosen: null, app: "" })], ["pull", "This is a pull request. Paste its issue, or say in words what should change."], "a pull request link");
+  noteStarted(startedFrom({ state: "running", run_id: "e10-s1", source_id: "src-s", folder: "/apps/todo" }, { text: "Build a todo list. With tags.", kind: "app", where: "todo" }));
+  const html = draw(StartedLine, {});
+  ok(html.includes('role="status"') && html.includes("#run/src-s/e10-s1") && text(html).includes('Loki is building "Build a todo list" in todo. Follow it'), text(html));
+  clearStarted();
+  eq(draw(StartedLine, {}), "", "closed");
+});
+await leg("hub fix pages: a new app has a folder and no pull request, a pause names its places first, untrusted work has no next step, and a list that is loading or failed is not called empty", async () => {
+  const { RunPage } = await view("WorkDetail.tsx");
+  const { Repos } = await view("Repos.tsx");
+  const { Settings } = await view("Settings.tsx");
+  const d = { source_id: "s", run_id: "e10-w", title: "Todo", status: "completed", verdict: "VERIFIED", started_at: "2026-12-20T10:00:00Z", ended_at: "2026-12-20T10:05:00Z", last_event_at: "2026-12-20T10:05:00Z", stages: [], stages_completed: [], receipt: null, acceptance: [], not_proven: [], cost_usd: 1, pr_url: null, origin_repo: null, issue_ref: null, task_source: "text" };
+  const lines = { label: "VERIFIED", done: "all of it", left: "nothing", left_raw: null, who: "you", next: "Look at the change, then merge it", command: "git merge loki/e10-w", left_items: [], left_count: 0, can_rerun: false, ended: "finished" };
+  const work = { id: "run:s/e10-w", change_id: "e10-w", bucket: "delivered", waiting: null, ack: null, attempts: 1, runs: [], latest: { source_id: "s", run_id: "e10-w" }, lines, odd: null, app: null, trust: null };
+  const page = (o: Record<string, unknown>, r: Record<string, unknown> = {}): string => draw(RunPage, { r: { ...d, ...r }, d: { ...d, ...r }, err: null, section: "overview", back: null, onGone: () => undefined, events: [], work: { ...work, ...o } });
+  const todo = { app: { name: "todo-app", folder: "/apps/todo-app" } }, app = text(page(todo));
+  ok(!text(page(todo, { ended_at: null, status: "running", verdict: null })).includes("See its proof"), "a proof is offered while the app is still being built");
+  for (const w of ["todo-app", "/apps/todo-app", "See its proof"]) ok(app.includes(w), `missing: ${w}`);
+  for (const w of ["No pull request was opened", "Open the pull request"]) ok(!app.includes(w), `said of an app: ${w}`);
+  const held = text(page({ odd: { kind: "paused", say: "It paused.", places: ["a.example", "b.example"] } }, { ended_at: null, status: "running", verdict: null }));
+  ok(held.includes("It asked for: a.example, b.example."), "the places of a pause");
+  const marked = page({ trust: "not_trusted" });
+  ok(text(marked).includes("Marked as not trusted") && !marked.includes("<dt>Next</dt>"), "untrusted work");
+  const { FourLines } = await view("FourLines.tsx");
+  const four = (left: string, left_raw: string | null): boolean => draw(FourLines, { lines: { ...lines, left, left_raw } }).includes("<details>");
+  eq([four("It was not shown.", "it was not shown"), four("It was not shown.", "no fail-then-pass test"), four("nothing", null)], [false, true, false], "the engine's own line only when it says more");
+  const repos = (o: Record<string, unknown>): string => text(draw(Repos, { repos: [], tick: 0, onHandIn: () => undefined, loading: false, error: null, onRetry: () => undefined, ...o }));
+  ok(repos({ loading: true }).includes("Reading the repositories") && !repos({ loading: true }).includes("No repository yet"), "loading");
+  ok(repos({ error: "The Hub did not answer." }).includes("Try again") && !repos({ error: "x" }).includes("No repository yet"), "failed");
+  ok(repos({}).includes("No repository yet"), "empty");
+  const people = (tenancyState: string): string => text(draw(Settings, { tab: "people", who: null, tenancy: false, start: null, tenancyState }));
+  ok(!people("loading").includes("not turned on") && people("error").includes("Try again") && people("ready").includes("not turned on"), "people and limits");
+});
+
+console.log(out.join("\n"));
+process.exit(out.some((l) => l.startsWith("FAIL")) ? 1 : 0);

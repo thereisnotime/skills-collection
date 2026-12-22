@@ -29,7 +29,6 @@
 #   B1 restart        (lane B1, LOKI_QUEUE=control) submit always keeps jobs in memory (drop the cpq branch in Dispatcher.submit): the
 #                     job is gone after the restart; job_status returns None: the restarted server's /jobs/<id> is 404
 #   B1 fail-open      ControlQueue.submit returns False on "error" (no in-memory fallback): the fail-open cell sees a 429
-#   B1 consumer       drop the LOKI_QUEUE check in queue-consumer.sh main: the switch-off consumer cell runs loki queue work
 #   D2 (PagerDuty incident intake; each plant turns the named leg red):
 #     D2 one-job        drop LOKI_PR_DRAFT from run_incident_job's extra_env (or its cwd): the one-job leg sees no draft or the wrong checkout
 #     D2 link           drop LOKI_CHANGE_LINK from run_incident_job's extra_env: the link leg finds no link in the run's env
@@ -542,17 +541,6 @@ PY
 )"
 [ "$n4" = "None None None 1" ] && ok "B1 review N4: after one unanswered job lookup the store is not asked again for 30 s" || bad "B1 review N4: $n4"
 
-# B1 queue consumer: LOKI_QUEUE_BACKEND=control hands over to `loki queue work` only with LOKI_QUEUE=control; without it, the old error.
-: > "$T/calls.log"
-co="$(env -u LOKI_QUEUE LOKI_QUEUE_BACKEND=control LOKI_QUEUE_ONESHOT=1 LOKI_BIN="$T/bin/loki" bash "$ROOT/autonomy/queue-consumer.sh" 2>&1)"; co_rc=$?
-[ "$co_rc" = 2 ] && [ "$co" = "[queue-consumer] ERROR: unknown LOKI_QUEUE_BACKEND='control' (supported: redis, file)" ] && [ ! -s "$T/calls.log" ] \
-    && ok "B1 consumer: switch off, the control backend is unknown exactly as before (exit 2, same line, nothing run)" || bad "B1 consumer off: rc $co_rc: $co"
-env LOKI_QUEUE=control LOKI_QUEUE_BACKEND=control LOKI_QUEUE_ONESHOT=1 LOKI_BIN="$T/bin/loki" bash "$ROOT/autonomy/queue-consumer.sh" >/dev/null 2>&1; c1=$?
-env LOKI_QUEUE=control LOKI_QUEUE_BACKEND=control LOKI_BIN="$T/bin/loki" bash "$ROOT/autonomy/queue-consumer.sh" >/dev/null 2>&1; c2=$?
-calls="$(cut -d'|' -f3 "$T/calls.log" | tr '\n' ';')"
-[ "$c1" = 0 ] && [ "$c2" = 0 ] && [ "$calls" = "queue work --once;queue work;" ] \
-    && ok "B1 consumer: switch on, one-shot runs loki queue work --once and loop mode loki queue work" || bad "B1 consumer on: rc $c1/$c2, calls '$calls'"
-
 # R1 D1: every git call in a review clone goes through _clone_git (fsmonitor, hooks and ssh command off), because a fix run had exec in that
 # clone and the trigger server holds the credentials. Plant: write one clone call as plain ["git", "-C", str(clone), ...] and this cell reads 1.
 raw="$(grep -c '"git", "-C", str(clone)' "$ROOT/autonomy/trigger-server.py")"
@@ -793,6 +781,36 @@ dk1="$(darkq pagerduty)"; dk2="$(darkq no-such-route)"
     && ok "D2 dark: with the secret unset /pagerduty answers exactly as an unknown route (404) and the server log never names it" || bad "D2 dark: '$dk1' vs '$dk2'"
 kill "$PD_PID" 2>/dev/null; wait "$PD_PID" 2>/dev/null
 trap _min_cleanup EXIT
+
+# --- PUSH (#1027): a signed push event is passed to the Hub's knowledge index and starts nothing. Not yet planted: forward_push sends the whole payload
+#     (the pusher leg must fail); do_POST forwards before validate_signature (the unsigned leg must fail).
+mkdir -p "$T/push"
+PUSH_OUT="$(SRV="$ROOT/autonomy/trigger-server.py" python3 -I - "$T/push" <<'PYEOF' 2>&1
+import hashlib, hmac, http.server, importlib.util, json, os, sys, threading, urllib.error, urllib.request
+os.chdir(sys.argv[1]); os.environ["HOME"] = sys.argv[1]
+spec = importlib.util.spec_from_file_location("ts", os.environ["SRV"]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+got, answer = [], [202, {"ok": True}]
+class Hub(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        got.append((self.path, self.headers.get("authorization"), json.loads(self.rfile.read(int(self.headers["content-length"])))))
+        b = json.dumps(answer[1]).encode(); self.send_response(answer[0]); self.send_header("content-length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+hub = http.server.HTTPServer(("127.0.0.1", 0), Hub); threading.Thread(target=hub.serve_forever, daemon=True).start()
+env = {"LOKI_CONTROL_URL": "http://127.0.0.1:%d" % hub.server_port, "LOKI_CONTROL_TOKEN": "intake"}
+pay = {"ref": "refs/heads/main", "after": "a" * 40, "repository": {"full_name": "acme/api", "default_branch": "main", "private": True}, "pusher": {"email": "who@acme.example"}, "commits": [{"message": "secret plan"}]}
+def say(n, ok, saw=""): print(("ok " if ok else "bad ") + n + ("" if ok else ": %r" % (saw,)))
+st = m.forward_push(pay, env)
+say("PUSH the Hub gets the repository, the branch and the commit, with the receiver's own token", st == "sent to the knowledge index" and got == [("/v1/knowledge/push", "Bearer intake", {"ref": "refs/heads/main", "after": "a" * 40, "repository": {"full_name": "acme/api", "default_branch": "main"}})], (st, got))
+answer[:] = [200, {"ok": True, "ignored": "no connected repository has this name"}]; ig = m.forward_push(pay, env)
+answer[:] = [503, {}]; er = m.forward_push(pay, env)
+say("PUSH what the Hub ignored is said, a Hub that failed is an error, and without a Hub nothing is sent", ig.startswith("ignored: no connected") and er.startswith("error") and m.forward_push(pay, {}) == "unsupported event: push", (ig, er))
+hub.shutdown()
+PYEOF
+)"
+while IFS= read -r l; do case "$l" in "ok "*) ok "${l#ok }" ;; "bad "*) bad "${l#bad }" ;; esac; done <<< "$PUSH_OUT"
+[ "$(grep -c '^ok PUSH' <<< "$PUSH_OUT")" = 2 ] || bad "PUSH driver: $(tail -c 400 <<< "$PUSH_OUT")"
+awk '/if not validate_signature\(self.secret, body, signature\)/ { v = NR } /status = forward_push\(payload\)/ { f = NR } END { exit !(v && f && v < f) }' "$ROOT/autonomy/trigger-server.py" \
+    && ok "PUSH an unsigned push is refused before anything is sent" || bad "PUSH: the push is sent before its signature is checked"
 
 # --- CODEQL: the two classes with a generic fix shape stay fixed -------------------------------------------------------------------------------
 TS="$ROOT/autonomy/trigger-server.py"

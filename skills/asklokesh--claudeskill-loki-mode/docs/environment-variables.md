@@ -2,18 +2,19 @@
 
 Generated from `SETTINGS` in `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-command-lists.ts settings`. Do not edit by hand: a test fails when this page differs from that list.
 
-These 38 are the settings Loki supports. The code reads 1227 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
+These 80 are the settings Loki supports. The code reads 1259 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
 
 ## Running a change
 
 | Variable | Also set by | When unset | What it does |
 | --- | --- | --- | --- |
-| `LOKI_PROVIDER` | `--provider` | the provider saved with loki provider set, else claude | Which coding provider runs the work. opencode is unproven: no run of it has been finished and priced. Any other name exits 2 with the replacement. One of: claude, opencode. |
+| `LOKI_PROVIDER` | `--provider` | the provider saved with loki provider set, else claude | Which coding provider runs the work. loki is Loki's own loop, on any model behind an API. opencode, codex, gemini and loki are unproven: no run of them has been finished and priced. Any other name exits 2 with the replacement. One of: claude, opencode, codex, gemini, loki. |
 | `LOKI_PRD_FILE` | - | no file | Path to a spec file, in place of the argument to loki start. |
 | `LOKI_NO_RESUME` | `--fresh` | a stopped run goes on from where it stopped | Set to 1 to start a new run instead. |
 | `LOKI_E10_FIX_RESUME` | - | on: the plan session continues into implement | Set to 0 to start a fresh session for each step instead. |
 | `LOKI_PR_FORK` | - | on: a repo you cannot push to gets your fork | Set to 0 to stop Loki pushing to your fork when you cannot push to the repo. |
 | `LOKI_E10_ULTRACODE` | - | off: one session builds | Set to 1 to let the build session start many agents of its own. It costs more. |
+| `LOKI_PLAN_WAIT` | - | 0: the build starts at once; 10m for a long goal started from the Hub or by a queue worker | How long a long goal shows its plan and waits for your changes when nobody is at a terminal: a time such as 30s, 10m or 2h, or go to hold it until you say go. |
 
 ## Spend and time
 
@@ -23,6 +24,7 @@ These 38 are the settings Loki supports. The code reads 1227 `LOKI_` names in al
 | `LOKI_E10_CAP_S` | `--max-duration`, `budgets.run_cap_s` | no cap | A run time cap in seconds. |
 | `LOKI_RUN_DEADLINE_S` | `--max-time` | no limit | An outer wall-clock limit in seconds that the run finishes inside, sealing what is done with a draft pull request. |
 | `LOKI_COST_PROFILE` | `--cost` | off | lean is the opt-in cost profile; off is the default. One of: lean, off. |
+| `LOKI_ROUTER` | - | off: the build uses Sonnet | Set to auto to start the build on Haiku and move up to Sonnet, then Opus, when work stalls (--haiku and --cost lean set it). A value you set wins over those flags. |
 
 ## Safety
 
@@ -31,13 +33,45 @@ These 38 are the settings Loki supports. The code reads 1227 `LOKI_` names in al
 | `LOKI_ADDRESS_RULE_FILES` | - | on: a fix that changes a rule file or a secret-named file is held | Set to 0 to let a review fix change those files (docs/git-workflow.md). |
 | `LOKI_AUDIT_EXPECT_KID` | - | none: an archive check proves only that the archive is consistent | The key id you got from the signer, which verify.sh in an --audit archive requires (docs/audit-logging.md). --expect-kid does the same. |
 | `LOKI_AUDIT_VERIFIER` | - | an installed loki | The program verify.sh in an --audit archive runs to check it. |
+| `LOKI_ISOLATION` | `--isolation` | worktree, with Claude Code on this machine and any other agent in containers | Where a run works (worktree or checkout) and where its sessions and checks run (container or host), one or both, as worktree,container. none is checkout,host. |
+| `LOKI_BOX_DRIVER` | - | host: LOKI_ISOLATION decides as before | Where a run's sessions run. container: each session runs in a box made through the container driver, with an end time, and its work comes back as a bundle. kubernetes: the stop and loki doctor use it; sessions stay where they are until a cluster box has its own gate. Naming host in LOKI_ISOLATION wins. One of: host, container, kubernetes. |
+| `LOKI_INSTALL_ID` | - | made once and kept in ~/.loki/install-id | The name this install puts on every box it makes, so a stop reaches only its own. |
+| `LOKI_BOX_REQUIRE_ISOLATION` | - | no level is required | The weakest wall a run's sessions may have; a run that would have a weaker one is refused with one line. Sessions run on this machine (none) or in a container today, so a level above container refuses every run. One of: none, container, user-space-kernel, microvm, vm. |
+| `LOKI_CHECKPOINT_STORE` | - | checkpoints stay on this machine | Where a run's checkpoints are kept off this machine: a folder (an absolute path, for example a mounted volume) or s3://bucket/prefix. A checkpoint is scanned for secrets first; one with a secret stays on this machine. |
+| `LOKI_CHECKPOINT_S3_ENDPOINT` | - | the store's default address | The address of an S3-style store that is not AWS. |
+| `LOKI_BOX_END_MINUTES` | - | 15 | Minutes a box lives before it ends by itself. A session's box is renewed while Loki watches it. |
+| `LOKI_BOX_NAMESPACE` | - | the pod's own namespace | The Kubernetes namespace boxes are made in. |
+| `LOKI_BOX_RUNTIME_CLASS` | - | none: a box has the container level | The Kubernetes runtime class a box uses, which sets its wall. With LOKI_BOX_DRIVER=container, the name of the Docker or Podman runtime (runsc, kata-runtime). |
+| `LOKI_BOX_NODE_SELECTOR` | - | none | A JSON object of node labels a box must land on. |
+| `LOKI_BOX_TOLERATIONS` | - | none | A JSON list of taints a box tolerates. |
+| `LOKI_BOX_SANDBOX_API` | - | agents.x-k8s.io/v1beta1 | The group and version of the sandbox object on your cluster. |
+| `LOKI_KUBE_API` | - | https://kubernetes.default.svc inside a pod, else none | The address of the Kubernetes API. |
+| `LOKI_KUBE_TOKEN_FILE` | - | the service account's token file in the pod | The file the Kubernetes API token is read from. |
+| `LOKI_KUBE_CA_FILE` | - | the service account's ca.crt in the pod | The certificate file that proves the Kubernetes API. |
+| `LOKI_SANDBOX_IMAGE` | - | loki-mode:sandbox, built once for each version of Loki | The image those containers start from, when your project needs a tool that one does not have. Build it on loki-mode:sandbox. |
+| `LOKI_SANDBOX_ALLOW_HOSTS` | - | the model's endpoint and the package registries only | More hosts a session in a container may reach, separated by commas. |
+| `LOKI_SANDBOX_MEMORY` | - | 4g | Memory for each of those containers. |
+| `LOKI_SANDBOX_CPUS` | - | 2 | CPUs for each of those containers. |
+| `LOKI_SANDBOX_PIDS` | - | 256 | How many processes each of those containers may hold. |
+| `LOKI_ALLOW_UNPINNED_AGENT` | `--allow-unpinned-agent` | off: an agent program that is not the one Loki was tested with is not run, except a newer Claude Code you installed yourself | Set to 1 to run it all the same; the statement then says unpinned agent. |
+| `LOKI_SECRET_STORE` | - | file | Where the values of loki deploy secrets are kept: a file under ~/.loki/secrets, the system keychain, Kubernetes, or your own vault through the program named in LOKI_SECRET_COMMAND. One of: file, keychain, kubernetes, command. |
+| `LOKI_CMD_MAX_S` | - | Claude Code's own limit; the same time for any other agent | Seconds one command of a session may run before it is stopped. |
+| `LOKI_CMD_MAX_OUTPUT_BYTES` | - | no limit on Claude Code; 100000000 on any other agent | How much one command of a session may print before it is stopped. |
+| `LOKI_CMD_MAX_PROCS` | - | no limit on Claude Code; 192 on any other agent | How many processes one command of a session may hold before it is stopped. |
+| `LOKI_MAX_CHILD_SESSIONS` | - | no limit | How many child sessions one session may start. The refusal names this setting. |
 | `LOKI_PROJECT_SETTINGS` | - | off: the repo's own Claude settings are not loaded; its instruction files are put in the prompt | Set to 1 to load the repo's Claude settings too. |
 | `LOKI_E10_COMMIT_HOOK_BYPASS` | - | off: a commit hook that refuses is obeyed | Set to 1 to commit past a hook that refuses Loki's commit. |
 | `LOKI_ALLOW_AGENT_GITHUB_TOKEN` | - | off: the GitHub tokens in your environment are withheld from the agent | Set to 1 to give the agent those tokens. |
-| `LOKI_ENTERPRISE` | - | off | Set to true for a company install: usage reports turn off (docs/PRIVACY.md). |
+| `LOKI_ENTERPRISE` | - | off | Set to true for a company install: usage reports turn off (docs/PRIVACY.md), and a run does not start when the Hub it names cannot say which model endpoints are allowed (docs/network-security.md). |
 | `LOKI_AIRGAP` | - | off | Set to true where nothing may leave the machine (docs/air-gapped.md). |
 | `LOKI_TELEMETRY_DISABLED` | - | off; turn reports on with loki telemetry on | Set to true to make sure no usage reports are sent, even after loki telemetry on. DO_NOT_TRACK=1 does the same. |
 | `LOKI_RECEIPT_SIGNING_KEY` | - | a key made on first run | The Ed25519 private key that signs receipts, as PEM text. LOKI_RECEIPT_SIGNING_KEY_FILE names a file instead. |
+| `LOKI_SIGSTORE_CONFIG` | - | the public Sigstore for a public repository; a private one is not signed | The signing config (JSON) of your own Sigstore, as a repository variable the sign job reads (docs/verify-pr.md). |
+| `LOKI_TRACE_ENDPOINT` | - | no trace is sent | The address of a trace collector (OTLP over HTTP). Loki sends the run, its stages, sessions, model calls, tools, checks, outside acts and what became of its build (a deploy, a yes, a take-back) as spans: names, times, cost and labels only, never a task, a file path or a command's text. A span the collector could not take for now is kept and sent at the next loki start. LOKI_OTEL_ENDPOINT, its older name, still works, and one line says to set this one. No session is given this value. |
+| `LOKI_TRACE_FILE` | - | no copy is written to a folder | A folder. Loki writes the same spans there as OTLP JSON lines (traces.jsonl), with or without a collector. No session is given this value. |
+| `LOKI_TRACE_HEADERS` | - | none | Headers sent with each trace request, as name=value pairs separated by commas. `OTEL_EXPORTER_OTLP_HEADERS` is read when this is unset. Both are treated as secrets: kept out of every session. |
+| `LOKI_WATCH` | - | on: a session's counts are read after it ends | Set to 0 to stop the watch that counts refused hosts, denied commands and credential reads for each session. |
+| `LOKI_WATCH_PAUSE_AT` | - | no hard rule | Pause a run when a count reaches a value, as name=count pairs separated by commas, for example refused_requests=3,credential_reads=1. |
 
 ## Models and providers
 
@@ -47,6 +81,8 @@ These 38 are the settings Loki supports. The code reads 1227 `LOKI_` names in al
 | `LOKI_MODEL_ROUTE` | - | the Claude models | Route the Claude harness to another model: kind is openrouter, ollama, lmstudio, llamacpp, vllm or custom. |
 | `LOKI_MODEL_BASE_URL` | - | none | The base URL a custom route needs. |
 | `LOKI_MODEL_OVERRIDE` | - | the provider's own choice | Use this model for every session. A route such as ollama/qwen3-coder works too. |
+| `LOKI_ACP_MODEL` | `--model` | the first model the catalog lists for that agent | The model id for codex, gemini and Loki's own loop, for example openrouter/deepseek/deepseek-v3.2 (docs/coding-agents.md). |
+| `OPENAI_BASE_URL` | - | OpenAI's own address | Your own model server, with its /v1, for --provider loki and codex. A model id that names no provider goes there; its key, if it has one, is OPENAI_API_KEY. |
 | `LOKI_OPENCODE_MODEL` | `--model` | opencode's own choice | The model id passed to opencode, for example openrouter/deepseek/deepseek-v3.2. |
 
 ## The Hub
@@ -55,9 +91,15 @@ These 38 are the settings Loki supports. The code reads 1227 `LOKI_` names in al
 | --- | --- | --- | --- |
 | `LOKI_CONTROL` | - | on | Set to 0 to turn the Control Plane off: runs are not shipped to it and loki control starts nothing. |
 | `LOKI_CONTROL_TOKEN` | - | the Hub makes one and keeps it in ~/.loki/control/token | The token every call to the Hub carries, and the one a Hub that is not on loopback requires. Never printed. |
-| `LOKI_ACTOR` | - | the account whose token file it is, or owner under LOKI_CONTROL_TOKEN | The name your actions in the Hub are recorded under. Set it where the Hub starts (docs/authentication.md). |
-| `LOKI_CONTROL_DB` | `--db` | ~/.loki/control/control.db | The Hub's SQLite file. |
-| `LOKI_TENANCY` | - | off | Set to 1 for organisations, roles and scoped tokens (docs/authentication.md). |
+| `LOKI_ACTOR` | - | the account whose token file it is, or service:hub-token under LOKI_CONTROL_TOKEN | The name your actions in the Hub are recorded under. Set it where the Hub starts (docs/authentication.md). |
+| `LOKI_CONTROL_DB` | `--db` | ~/.loki/control/control.db | Where the Hub keeps its data: a SQLite file for one person, or postgres://user@host/database for a team, which several Hubs and runners write to at once (the password can stay in PGPASSWORD or ~/.pgpass). |
+| `LOKI_TENANCY` | - | on | Set to 0 to turn organisations, roles and scoped tokens off: only the owner token is then answered (docs/authentication.md). |
+| `LOKI_SLACK_CHANNELS` | - | no channel is connected | Slack channels Loki listens in and the repository each is for, as C012=acme/api,C034=acme/web (docs/runner.md). |
+| `LOKI_SLACK_APPROVERS` | - | nobody can approve from chat | Slack user ids that may approve what holds a run, separated by commas. |
+| `LOKI_LINEAR_TEAMS` | - | no team is connected | Linear teams whose tickets can start work and the repository each is for, as ENG=acme/api. |
+| `LOKI_LINEAR_APPROVERS` | - | nobody can approve from the tracker | Linear user ids that may approve what holds a run, separated by commas. |
+| `LOKI_LINEAR_LABEL` | - | loki | The ticket label that starts work. |
+| `LOKI_TRACE_LINK` | - | no link is shown | A https address with {trace_id} in it, where the Hub links a run's trace. |
 
 ## Support
 

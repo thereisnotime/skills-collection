@@ -94,7 +94,7 @@ case "$ar" in [1-9]*" "[1-9]*" 0") ok "no remote: the run recorded its acceptanc
 grep -Eq "$QUESTION_RE" <<< "$OUT" && bad "headless asked a question" || ok "headless: zero questions"
 br="$(git -C "$REPO" branch --list 'loki/*' | tr -d ' *')"
 [ -n "$br" ] && ok "no remote: the result is on a local branch ($br)" || bad "no remote: no local loki/ branch"
-has "no remote: the Next row names that branch and the one merge command" "$OUT" "Next:       Look at the change on $br, then merge it: git merge $br"
+has "no remote: the Next row names that branch and the one merge command" "$OUT" "Next:       Look at the change, then merge it: git merge $br"
 git -C "$REPO" show "$br:calc.ts" 2>/dev/null | grep -q 'export function multiply' && ok "no remote: the change is on that branch" || bad "no remote: $br has no multiply() in calc.ts"
 [ "$(git -C "$REPO" branch --show-current)" = main ] && ok "no remote: the checkout is back on main" || bad "no remote: the checkout is on '$(git -C "$REPO" branch --show-current)', not main"
 
@@ -465,7 +465,7 @@ const d = rr.ensureRecordTree(process.env, "github.com/acme/fixture"); fs.mkdirS
 const pid = Number(process.env.H_PID), now = Date.now();
 fs.writeFileSync(d + "/issues/7.lease", JSON.stringify({ v: 1, host_id: rawHostId(), pid, pid_start: processStartTime(pid), run_id: "e10-20991231T000000Z-beef", run_dir: "/elsewhere/.loki/runs/e10-20991231T000000Z-beef", heartbeat_at: new Date(now).toISOString(), expires_at: new Date(now + 600000).toISOString() }) + "\n", { mode: 0o600 });')
 MWC_OUT="$(cd "$MWC/nowhere" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN HOME="$MWC/home" GIT_CONFIG_GLOBAL="$MWC/gitconfig" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$MWC/ghbin:$FIX/bin:$PATH" \
-    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree --max-cost 3 </dev/null 2>&1)"; MWC_RC=$?
+    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree,host --max-cost 3 </dev/null 2>&1)"; MWC_RC=$?
 kill "$MWC_HOLDER" 2>/dev/null; wait "$MWC_HOLDER" 2>/dev/null
 MWC_REC="$MWC/home/.loki/repos/github.com/acme/fixture"
 [ "$MWC_RC" = 2 ] && grep -q '^loki: Run e10-20991231T000000Z-beef is working on this now (/elsewhere/.loki/runs/e10-20991231T000000Z-beef, last seen 20[^ ]*), so nothing was started\.$' <<< "$MWC_OUT" \
@@ -475,7 +475,7 @@ MWC_REC="$MWC/home/.loki/repos/github.com/acme/fixture"
 # MW CLI never started: the holder is gone, so the child takes the lease over, then its issue fetch fails (gh answers nothing) before any event: exit 2,
 # the parent removes the unused worktree without --force (the run's .loki/ is excluded), no run line is written, and no lease is left
 MWC_OUT2="$(cd "$MWC/nowhere" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN HOME="$MWC/home" GIT_CONFIG_GLOBAL="$MWC/gitconfig" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$MWC/ghbin:$FIX/bin:$PATH" \
-    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree --max-cost 3 </dev/null 2>&1)"; MWC_RC2=$?
+    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree,host --max-cost 3 </dev/null 2>&1)"; MWC_RC2=$?
 [ "$MWC_RC2" = 2 ] && grep -q 'issue fetch failed' <<< "$MWC_OUT2" && grep -q '^Worktree: removed .*/worktrees/e10-.* (the run did not start)$' <<< "$MWC_OUT2" && [ -z "$(ls -A "$MWC_REC/worktrees" 2>/dev/null)" ] \
     && [ -z "$(git -C "$MWC_REC/mirror.git" worktree list --porcelain | grep '^worktree .*/worktrees/e10-')" ] && [ ! -e "$MWC_REC/issues/7.lease" ] && [ ! -s "$MWC_REC/runs.jsonl" ] && [ ! -s "$MWC/stub.log" ] \
     && ok "MW CLI: a dead holder's lease is taken over; a run refused before its first event (issue fetch failed) leaves no worktree, no lease and no run line" \
@@ -483,7 +483,7 @@ MWC_OUT2="$(cd "$MWC/nowhere" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKE
 # MW CLI identity (lead ruling 4): no git identity anywhere and gh not signed in: refused in one sentence before the issue fetch, no worktree, no session
 git config --file "$MWC/noid.gitconfig" "url.$MWC/origin.git.insteadOf" https://github.com/acme/fixture.git; : > "$MWC/gh.log"; mkdir -p "$MWC/home-noid"
 MWC_OUT3="$(cd "$MWC/nowhere" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN -u GIT_AUTHOR_NAME -u GIT_AUTHOR_EMAIL -u GIT_COMMITTER_NAME -u GIT_COMMITTER_EMAIL HOME="$MWC/home-noid" GIT_CONFIG_GLOBAL="$MWC/noid.gitconfig" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$MWC/ghbin:$FIX/bin:$PATH" \
-    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree </dev/null 2>&1)"; MWC_RC3=$?
+    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree,host </dev/null 2>&1)"; MWC_RC3=$?
 [ "$MWC_RC3" = 2 ] && grep -q '^loki: git has no user.name and user.email for this run.s commits and gh is not signed in; set them with git config --global user.name ".*Nothing was run\.$' <<< "$MWC_OUT3" \
     && [ -z "$(ls -A "$MWC/home-noid/.loki/repos/github.com/acme/fixture/worktrees" 2>/dev/null)" ] && ! grep -q '^issue view' "$MWC/gh.log" && [ ! -s "$MWC/stub.log" ] && [ -z "$(git config --file "$MWC/noid.gitconfig" --get user.name)" ] \
     && ok "MW CLI identity: no git identity and no gh sign-in: exit 2 with one plain sentence, before the issue fetch; no worktree, no session, no identity written" \
@@ -493,7 +493,7 @@ MWC_OUT3="$(cd "$MWC/nowhere" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKE
 MWH="$MWC/home-git"; mkdir -p "$MWH"; git -C "$MWH" init -q -b main && git -C "$MWH" -c user.name=h -c user.email=h@example.invalid commit -q --allow-empty -m home
 mkdir -p "$MWH/.loki/repos/github.com/acme/fixture"; chmod -R 700 "$MWH/.loki"
 MWC_OUT4="$(cd "$MWH/.loki/repos/github.com/acme/fixture" && env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN HOME="$MWH" GIT_CONFIG_GLOBAL="$MWC/gitconfig" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$MWC/ghbin:$FIX/bin:$PATH" \
-    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub-h.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree </dev/null 2>&1)"; MWC_RC4=$?
+    E2E_STUB_MODE=done E2E_STUB_LOG="$MWC/stub-h.log" LOKI_RECORD_LOOKUP=0 LOKI_RECEIPT_SIGNING_KEY_FILE="$T/k.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/fixture#7 --isolation worktree,host </dev/null 2>&1)"; MWC_RC4=$?
 grep -q "^loki: this folder is not a checkout of acme/fixture; the run works in a worktree of Loki's own copy under $MWH/.loki/repos/github.com/acme/fixture\$" <<< "$MWC_OUT4" \
     && [ "$(git -C "$MWH" worktree list --porcelain | grep -c '^worktree ')" = 1 ] && [ ! -e "$MWH/.loki/repos/local" ] && [ -z "$(git -C "$MWH" for-each-ref refs/heads/loki/)" ] && [ -d "$MWH/.loki/repos/github.com/acme/fixture/mirror.git" ] \
     && ok "MW CLI records: a start from inside a record under a HOME that is a git repository uses Loki's mirror, never the HOME repository (no worktree, record or branch there)" \
@@ -515,7 +515,7 @@ grep -q "^loki: this folder is not a checkout of acme/fixture; the run works in 
 # sealProgramOracle skips the receipt check (6); inventoryAccount counts a dropped line (7); addAcceptance drops covers on the same text (7);
 # openProgramFor returns a complete record (10); runMilestonesLocal no longer stops a plain milestone record (11).
 PG="$(cd "$ROOT/loki-ts" && env -u LOKI_NO_RESUME -u LOKI_NONINTERACTIVE PG_DIR="$T/pg" GIT_CONFIG_GLOBAL=/dev/null bun -e '
-const rg = await import("./src/features/speed/run_group.ts");
+const rg = await import("./src/plan/record.ts"), ml = await import("./src/features/speed/run_group.ts");
 const fs = require("node:fs"), cp = require("node:child_process"), D = process.env.PG_DIR, f = [];
 const g = (d, ...a) => cp.execFileSync("git", ["-C", d, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const R = D + "/repo"; fs.mkdirSync(R, { recursive: true }); g(R, "init", "-q", "-b", "main"); g(R, "config", "user.name", "t"); g(R, "config", "user.email", "t@example.invalid");
@@ -526,7 +526,7 @@ rg.addProgramWave(p, [{ id: "p1", title: "one", slice: "s1" }, { id: "p2", title
 rg.startPart(p, "p1", { run_id: null, worktree: null }); rg.finishPart(R, p, "p1", { run_id: null, verdict: "VERIFIED", rc: 0, head_sha: base, receipt: null }, "HEAD");
 p = rg.readProgram(R, G1); const seen = [], tasks = {};
 const ms = ["one", "two", "three", "four"].map((t, i) => ({ n: i + 1, title: t, body: t }));
-const code = await rg.runMilestonesLocal(ms, { repoDir: R, env: {}, provider: "claude", spec: "wave 1", specPath: null, say: () => {}, out: () => {}, program: { prog: p, ids: ["p1", "p2", "p3", "p4"] },
+const code = await ml.runMilestonesLocal(ms, { repoDir: R, env: {}, provider: "claude", spec: "wave 1", specPath: null, say: () => {}, out: () => {}, program: { prog: p, ids: ["p1", "p2", "p3", "p4"] },
   run: async (task, o) => { seen.push(o.part); tasks[o.part] = task; return o.part === 2 ? { rc: 1, verdict: "FAILED" } : { rc: 0, verdict: "VERIFIED" }; } });
 let q = rg.readProgram(R, G1).rec; const st = (r, id) => rg.findPart(r, id).state;
 f.push([seen.join("+"), st(q, "p1"), st(q, "p2"), st(q, "p3"), st(q, "p4"), code !== 0, tasks[3].includes("1. one") && !tasks[3].includes("2. two")].join(":"));
@@ -563,7 +563,7 @@ const tam = structuredClone(P4.rec); tam.oracle.files[0].sha256 = "0".repeat(64)
 g(R, "update-ref", "-d", P4.rec.oracle.ref); const o7 = await os(P4.rec);
 f.push([o0, o1, o2, o3, o4, o5, o6, o7].join(":"));
 const i1 = rg.inventoryAccount(P4.rec), [La] = rg.addAcceptance(P4, 1, [{ text: "a behaves the same" }]), [La2] = rg.addAcceptance(P4, 1, [{ text: "a behaves the same", covers: ["a.cbl"] }]); rg.excludeFromInventory(P4, "b.cbl", "generated at build time, not shipped");
-const i2 = rg.inventoryAccount(rg.readProgram(R, "goal oracle").rec); rg.dropLine(P4, La, "out of scope"); const i3 = rg.inventoryAccount(P4.rec);
+const i2 = rg.inventoryAccount(rg.readProgram(R, "goal oracle").rec); rg.acceptDrop(P4, La, "a person", "out of scope"); const i3 = rg.inventoryAccount(P4.rec);
 f.push([P4.rec.inventory.files.join("+"), i1.ok, i1.uncovered.join("+"), La === La2, i2.ok, i3.uncovered.join("+")].join(":"));
 fs.writeFileSync(R + "/.loki/HUMAN_INPUT.md", "use python 3.12\n"); const tx = rg.takeSteer(R, P4, 2, {});
 f.push([tx, rg.readProgram(R, "goal oracle").rec.answers.map((a) => a.wave + "=" + a.text).join("|"), fs.existsSync(R + "/.loki/HUMAN_INPUT.md")].join(":"));
@@ -573,10 +573,10 @@ const p1 = rg.openProgramFor(R), p2 = rg.openProgramFor(R, "goal two");
 for (const n of fs.readdirSync(R + "/.loki/milestones").filter((x) => x.endsWith(".json"))) { const j = JSON.parse(fs.readFileSync(R + "/.loki/milestones/" + n, "utf8")); if (Array.isArray(j.waves)) { j.complete = true; fs.writeFileSync(R + "/.loki/milestones/" + n, JSON.stringify(j)); } }
 f.push([typeof p1?.rec.goal, p2?.rec.goal, rg.openProgramFor(R)].join(":"));
 const R2 = D + "/legacy"; fs.mkdirSync(R2); g(R2, "init", "-q", "-b", "main"); g(R2, "config", "user.name", "t"); g(R2, "config", "user.email", "t@example.invalid"); g(R2, "commit", "-q", "--allow-empty", "-m", "base");
-const lc = [], outL = [], lm = ["a", "b", "c"].map((t, i) => ({ n: i + 1, title: t, body: t })), runL = (failAt) => async (task, o) => { lc.push(o.part); return o.part === failAt ? { rc: 0, verdict: "PARTIAL" } : { rc: 0, verdict: "VERIFIED" }; };
+const lc = [], outL = [], lm = ["a", "b", "c"].map((t, i) => ({ n: i + 1, title: t, body: t })), runL = (failAt) => async (task, o) => { lc.push(o.part); return o.part === failAt ? { rc: 0, verdict: "NOT_PROVEN" } : { rc: 0, verdict: "VERIFIED" }; };
 const lctx = (failAt) => ({ repoDir: R2, env: {}, provider: "claude", spec: "legacy prd", specPath: null, say: () => {}, out: (s) => outL.push(s), run: runL(failAt) });
-const c1 = await rg.runMilestonesLocal(lm, lctx(2)), first = lc.splice(0).join("+"), c2 = await rg.runMilestonesLocal(lm, lctx(0));
-f.push([first, c1 === rg.NOT_PROVEN, /^Stopped at milestone 2; /m.test(outL[0]), lc.join("+"), c2].join(":"));
+const c1 = await ml.runMilestonesLocal(lm, lctx(2)), first = lc.splice(0).join("+"), c2 = await ml.runMilestonesLocal(lm, lctx(0));
+f.push([first, c1 === ml.NOT_PROVEN, /^Stopped at milestone 2; /m.test(outL[0]), lc.join("+"), c2].join(":"));
 console.log(f.join(","));' 2>&1)"
 [ "$PG" = "2+3:done:held:done:held:true:true,x1:x2:x3@e10-x3@true:x2+x4:open:false,true:false:y1,false:true:false,thrown,refused-true:Ar:AR:Ar:Ar:ar:ar:ar,a.cbl+b.cbl:false:a.cbl+b.cbl:true:true:a.cbl,use python 3.12:2=use python 3.12:false,done:true,string:goal two:,1+2:true:true:2+3:0" ] \
     && ok "program record: parts keyed by id and a held part holds only its dependents; one landed test for local and origin (lost, never VERIFIED; its lines reopen); progress counts only lines that existed before the wave; a failed write throws; the oracle is available only by its ref, blob hashes and sealing receipt and ran only on measured evidence; the inventory is measured and accounted; steer goes into answers; old milestone records are found; a bare start names the open program" \
@@ -593,7 +593,7 @@ console.log(f.join(","));' 2>&1)"
 # with no run id that would reach a part run is refused (never a hand resume of a part).
 # Planted defect, run and turned the leg red (2026-12-11): writeProgram without the answers merge (3).
 P6="$(cd "$ROOT/loki-ts" && env -u LOKI_DIR -u LOKI_NO_RESUME -u LOKI_NONINTERACTIVE P6_DIR="$T/p6" GIT_CONFIG_GLOBAL=/dev/null bun -e '
-const rg = await import("./src/features/speed/run_group.ts"), st = await import("./src/commands/status.ts"), rs = await import("./src/commands/run_status.ts"), ba = await import("./src/features/blocked_answer.ts");
+const rg = await import("./src/plan/record.ts"), st = await import("./src/commands/status.ts"), rs = await import("./src/commands/run_status.ts"), ba = await import("./src/features/blocked_answer.ts");
 const fs = require("node:fs"), cp = require("node:child_process"), D = process.env.P6_DIR, f = []; fs.mkdirSync(D + "/home", { recursive: true });
 const g = (d, ...a) => cp.execFileSync("git", ["-C", d, ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const repo = (n) => { const r = D + "/" + n; fs.mkdirSync(r, { recursive: true }); g(r, "init", "-q", "-b", "main"); g(r, "config", "user.name", "t"); g(r, "config", "user.email", "t@example.invalid"); g(r, "commit", "-q", "--allow-empty", "-m", "base"); return r; };
@@ -616,7 +616,7 @@ rg.startPart(p, "p3", { run_id: RUN3, worktree: null }); ev(R, RUN3, "run.starte
 rg.finishPart(R, p, "p4", { run_id: RUN4, verdict: "SPEC_CONFLICT", rc: 5, head_sha: null, receipt: null }, "HEAD"); ev(R, RUN4, "run.started", {}); ev(R, RUN4, "stage.completed", { task: "port refunds" }, "intake"); ev(R, RUN4, "run.completed", { verdict: "SPEC_CONFLICT" });
 p.rec.waves[0].parts.p5.state = "lost"; rg.writeProgram(p.path, p.rec);
 rg.addProgramWave(p, [{ id: "p2", title: "port invoices, smaller", slice: "s" }]);
-const [L1, L2] = rg.addAcceptance(p, 1, [{ text: "invoices match" }, { text: "taxes match" }, { text: "fax export works" }]); rg.proveLine(p, L1, { part: "p1", receipt: ".loki/runs/e10-p1/receipt.json" }); rg.dropLine(p, "L3", "no customer uses fax");
+const [L1, L2] = rg.addAcceptance(p, 1, [{ text: "invoices match" }, { text: "taxes match" }, { text: "fax export works" }]); rg.proveLine(p, L1, { part: "p1", receipt: ".loki/runs/e10-p1/receipt.json" }); rg.acceptDrop(p, "L3", "a person", "no customer uses fax");
 const s1 = await st.programStatus(R), c = s1.status.counts, t1 = await cap(R, []), jj = JSON.parse(await cap(R, ["--json"]));
 f.push([c.done, c.running, c.held, c.lost, c.superseded, c["not started"], s1.status.state, s1.status.waiting_for.reason, s1.status.waiting_for.resets_at, s1.status.wave, s1.status.acceptance.proven + "/" + s1.status.acceptance.total, s1.status.acceptance.dropped[0].reason,
   s1.status.questions.map((q) => q.part + "@" + q.run_id).join("+"), s1.status.opened_by.pid === process.pid, s1.status.opened_by.alive,
@@ -730,7 +730,8 @@ esac
 exit 1
 SH
 chmod +x "$OW/ghbin/gh"
-OWENV=(env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_ISOLATION -u LOKI_PR_BASE -u LOKI_NO_RESUME HOME="$OW/home" OW="$OW" GIT_CONFIG_GLOBAL="$OW/gitconfig" GH_CONFIG_DIR="$OW/ghcfg"
+# 13.1.0 (#229): a run works in its own worktree by default now; these legs read the run folder in the checkout, so they pin the checkout (lib.sh does the same for the other suites). OW-WT below runs the same steps on the default.
+OWENV=(env -u LOKI_PROVIDER -u GH_TOKEN -u GITHUB_TOKEN -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_PR_BASE -u LOKI_NO_RESUME LOKI_ISOLATION=none HOME="$OW/home" OW="$OW" GIT_CONFIG_GLOBAL="$OW/gitconfig" GH_CONFIG_DIR="$OW/ghcfg"
     LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$OW/ghbin:$FIX/bin:$PATH" E2E_STUB_LINECHECK_FILE="$OW/linecheck.txt" E2E_STUB_LOG="$OW/stub.log" LOKI_E10_PLAN=1 LOKI_ISSUE_PREFLIGHT=0 LOKI_RECORD_LOOKUP=0 LOKI_NO_COMPLETIONS=1 LOKI_RECEIPT_SIGNING_KEY_FILE="$OW/k.pem")
 OWREC="$OW/home/.loki/repos/github.com/acme/one"
 ow() { # ow <folder> <loki args...> -> OUT, RC: one start to its end
@@ -793,8 +794,8 @@ python3 -I - "$OWREC/work" "$OWR/.loki/runs/$OW3" "$OWREC/runs/$OW3" <<'PY'
 import json, os, sys
 for f in os.listdir(sys.argv[1]): os.remove(os.path.join(sys.argv[1], f))
 for d in sys.argv[2:]:  # the stored result of the last attempt: one check that did not run
-    p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "PARTIAL"; r["not_proven"] = ["not run: bun:calc.test.ts"]; r["held_by"] = [{"kind": "check not run", "detail": "bun:calc.test.ts"}]; json.dump(r, open(p, "w"))
-    e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"PARTIAL"'); open(e, "w").write(t)
+    p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "NOT_PROVEN"; r["not_proven"] = ["not run: bun:calc.test.ts"]; r["held_by"] = [{"kind": "check not run", "detail": "bun:calc.test.ts"}]; json.dump(r, open(p, "w"))
+    e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"NOT_PROVEN"'); open(e, "w").write(t)
     if os.path.exists(os.path.join(d, "result.json")): os.remove(os.path.join(d, "result.json"))  # worked out again from the receipt
 PY
 OW5_WAS="$(git --git-dir "$OW/origin.git" rev-parse "refs/heads/loki/$OW3")"; ow "$OWR" start acme/one#7; OW5="$(ls "$OWR/.loki/runs" | grep '^e10-' | tail -1)"
@@ -858,6 +859,36 @@ ow_new 13; ow_take() { OW13_T="$(cd "$OWN" && "${OWENV[@]}" bash "$ROOT/bin/loki
     && ok "one way in OW13: loki claim --takeover stops the run on this machine, says the issue is free once it is, and the next start goes on from what that run did" || { bad "one way in OW13: takeover rc $OW13_RC '$OW13_T', claims '$OW13R', then rc $RC"; ow_show; }
 ow_settle "$OWN"
 
+# OW-WT. The legs above pin the checkout; these use the default, a worktree of the run's own (13.1.0, #229), and type every command in the checkout, as a person does. The run is read
+# where it works (<home>/.loki/repos/github.com/acme/one), and the checkout stays on main with its files as they were. Plants: cli.ts followRun returns at once (resume and answer
+# find no run); autonomy/loki cmd_stop and cmd_resume do not follow the run (both say "No .loki directory found"); issues_run.ts finishManaged keeps no worktree for SPEC_CONFLICT (the
+# answer finds no run); supervisor.ts settleIsolation defaults to none (no worktree is made and the checkout's own calc.ts changes).
+OWENV_NONE=("${OWENV[@]}"); OWENV=(env -u LOKI_ISOLATION)
+for i in "${OWENV_NONE[@]:1}"; do [ "$i" = LOKI_ISOLATION=none ] || OWENV+=("$i"); done
+dw_new() { ow_new "$1"; DWREC="$OW/home$1/.loki/repos/github.com/acme/one"; }
+dw_runs() { ls "$DWREC/runs" 2>/dev/null | grep '^e10-' | tr '\n' ' ' | sed 's/ $//'; }
+dw_own() { [ "$(git -C "$OWN" rev-parse --abbrev-ref HEAD)" = main ] && [ -z "$(git -C "$OWN" status --porcelain -- calc.ts calc.test.ts)" ] && [ -z "$(ow_runs "$OWN")" ] && echo same || echo changed; }
+dw_loki() { DW_OUT="$(cd "$OWN" && "${OWENV[@]}" E2E_STUB_MODE=done ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$@" </dev/null 2>&1)"; DW_RC=$?; }
+dw_settle() { local p i; for p in $(sed -n 's/.*"type":"deep.started".*"pid":\([0-9]*\).*/\1/p' "$DWREC"/runs/e10-*/events.jsonl 2>/dev/null); do for i in $(seq 1 900); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; done; }
+# start, stop, start again
+dw_new wt1; dw_asked() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["action"])' "$(echo "$DWREC"/worktrees/e10-*/.loki/runs/e10-*/control-request.json)" 2>&1; }
+dw_stop() { dw_loki pause; DW1P="$DW_RC $(dw_asked)"; dw_loki cancel; DW1P="$DW1P $DW_RC $(dw_asked)"; dw_loki stop; }; OW_STOP=dw_stop ow_stop "$OWN" "$DWREC/worktrees/e10-*/calc.ts" start acme/one#7; DW1="$(dw_runs)"; DW1S="$DW_RC $([ "$RC" != 0 ] && echo ended) $(dw_own) $(OWREC="$DWREC" ow_rec "$OW/homewt1")"; DW1_OUT="$DW_OUT"; ow "$OWN" start acme/one#7; dw_settle
+[[ "$DW1" == e10-* && "$DW1" != *" "* ]] && [ "$DW1P" = "0 pause 0 cancel" ] && [ "$DW1S" = "0 ended same stopped none" ] && [ "$RC" = 0 ] && [ "$(dw_runs)" = "$DW1" ] && grep -q "^loki: Going on with run $DW1 after its [0-9]* settled steps" <<< "$OUT" && [ "$(sed -n 1p "$OW/prs/8" 2>/dev/null)" = "loki/$DW1" ] && [ "$(dw_own)" = same ] \
+    && ok "one way in, own worktree: loki pause, cancel and stop typed in the checkout reach the run that works in its worktree, stop ends it, and the next start goes on with it and opens its pull request; the checkout never changes" || { bad "one way in, own worktree, stop: asked '$DW1P', stopped '$DW1S' (run '$DW1'), then rc $RC, runs '$(dw_runs)', checkout $(dw_own)"; printf '%s\n' "$DW1_OUT" | tail -4 | cut -c1-240 | sed 's/^/    | /'; ow_show; }
+# resume
+dw_new wt2; ow_stop "$OWN" "$DWREC/worktrees/e10-*/calc.ts" start acme/one#7; DW2="$(dw_runs)"; dw_loki resume; dw_settle
+[[ "$DW2" == e10-* && "$DW2" != *" "* ]] && [ "$DW_RC" = 0 ] && [ "$(dw_runs)" = "$DW2" ] && grep -q "^loki: Going on with run $DW2 after its [0-9]* settled steps" <<< "$DW_OUT" && [ "$(sed -n 1p "$OW/prs/8" 2>/dev/null)" = "loki/$DW2" ] && [ "$(dw_own)" = same ] \
+    && ok "one way in, own worktree: loki resume typed in the checkout goes on with the stopped run in its worktree and opens its pull request" || { bad "one way in, own worktree, resume: rc $DW_RC, run '$DW2', runs '$(dw_runs)', checkout $(dw_own)"; OUT="$DW_OUT"; ow_show; }
+# takeover
+dw_new wt3; dw_take() { dw_loki claim --takeover 7 --yes; }; OW_STOP=dw_take ow_stop "$OWN" "$DWREC/worktrees/e10-*/calc.ts" start acme/one#7; DW3="$(dw_runs)"; DW3T="$DW_RC $(grep -c '^Issue #7 is free\. Next: loki start acme/one#7$' <<< "$DW_OUT") [$(git --git-dir "$OW/origin.git" for-each-ref refs/loki/)]"; ow "$OWN" start acme/one#7; dw_settle
+[[ "$DW3" == e10-* && "$DW3" != *" "* ]] && [ "$DW3T" = "0 1 []" ] && [ "$RC" = 0 ] && [ "$(dw_runs)" = "$DW3" ] && grep -q "^loki: Going on with run $DW3 after its " <<< "$OUT" && [ "$(sed -n 1p "$OW/prs/8" 2>/dev/null)" = "loki/$DW3" ] \
+    && ok "one way in, own worktree: loki claim --takeover stops the run in its worktree and frees the issue, and the next start goes on with it" || { bad "one way in, own worktree, takeover: '$DW3T', then rc $RC, run '$DW3', runs '$(dw_runs)'"; printf '%s\n' "$DW_OUT" | tail -4 | cut -c1-240 | sed 's/^/    | /'; ow_show; }
+# answer
+dw_new wt4; OUT="$(cd "$OWN" && "${OWENV[@]}" E2E_STUB_MODE=wrong E2E_STUB_FIX=conflict LOKI_E10_MEASURED_LABELS=0 ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" start acme/one#7 </dev/null 2>&1)"; DW4R=$?; DW4="$(dw_runs)"; dw_loki answer "$DW4" --text "do not round"; dw_settle; : > "$OW/stub.log"; ow "$OWN" start acme/one#7
+[[ "$DW4" == e10-* && "$DW4" != *" "* ]] && [ "$DW4R $DW_RC $RC" = "4 0 0" ] && [ ! -s "$OW/stub.log" ] && grep -q '^loki: Nothing is left for Loki to do; https://github.com/acme/one/pull/8 waits for your review\.$' <<< "$OUT" && [ "$(dw_runs)" = "$DW4" ] && grep -q '^PR: *https://github.com/acme/one/pull/8' <<< "$DW_OUT" && [ "$(sed -n 2p "$OW/prs/8" 2>/dev/null)" = false ] && [ "$(git --git-dir "$OW/origin.git" show "loki/$DW4:calc.ts" 2>/dev/null | grep -c 'return a \* b')" = 1 ] && [ "$(dw_own)" = same ] \
+    && ok "one way in, own worktree: an answer typed in the checkout reaches the run that waits in its worktree, its pull request holds the answered work, and the next start reads its result" || { bad "one way in, own worktree, answer: start $DW4R, answer $DW_RC, run '$DW4', checkout $(dw_own)"; OUT="$DW_OUT"; ow_show; }
+OWENV=("${OWENV_NONE[@]}")
+
 # The joins: the pull request is read before anything is decided, what came in on it is worked on by the same start, and a moved base is measured.
 #   JW1 a check that still runs: the start says so, ends with 2 and starts nothing (plant: work_record.ts workItems keeps "unread")
 #   JW2 a review comment and a red check on a pull request whose own work is done: the same start works on both and answers them; what is left needs a
@@ -871,7 +902,7 @@ echo '{"check_runs":[{"id":1,"name":"ci","status":"in_progress","conclusion":nul
     && ok "joins JW1: with a check still running on the pull request, a start says so and starts nothing" || { bad "joins JW1: rc $RC, sessions $(wc -l < "$OW/stub.log")"; ow_show; }
 echo '{"check_runs":[{"id":1,"name":"ci","status":"completed","conclusion":"failure","output":{"title":"2 tests fail"}}]}' > "$OW/checks.json"
 echo '[{"id":501,"body":"Please round the result.","path":"calc.ts","line":5,"user":{"login":"ann"},"html_url":"https://github.com/acme/one/pull/8#r501"}]' > "$OW/threads.json"
-printf '#!/bin/sh\necho "$1" >> "%s/fixes.log"\necho "{\\"run_id\\":\\"e10-20260101T000000Z-0000\\",\\"outcome\\":\\"PARTIAL\\"}"\n' "$OW" > "$OW/fixer.sh"; chmod +x "$OW/fixer.sh"; OWENV+=(LOKI_PR_RESPOND_CMD="$OW/fixer.sh" LOKI_WATCH_DIR="$OW/watch"); : > "$OW/gh.log"
+printf '#!/bin/sh\necho "$1" >> "%s/fixes.log"\necho "{\\"run_id\\":\\"e10-20260101T000000Z-0000\\",\\"outcome\\":\\"NOT_PROVEN\\"}"\n' "$OW" > "$OW/fixer.sh"; chmod +x "$OW/fixer.sh"; OWENV+=(LOKI_PR_RESPOND_CMD="$OW/fixer.sh" LOKI_WATCH_DIR="$OW/watch"); : > "$OW/gh.log"
 ow "$OWN" start acme/one#7; JW2="$RC $(grep -c 'Please round the result' "$OW/fixes.log") $(grep -c 'A check fails on the head commit' "$OW/fixes.log") $(grep -c 'pulls/8/comments/501/replies' "$OW/gh.log")"; JW2_OUT="$OUT"; JW2_RUNS="$(ow_runs "$OWN")"
 [ "$JW2" = "6 1 1 1" ] && [ "$JW2_RUNS" = "$JW_RUN" ] && grep -q '^loki: Going on with https://github.com/acme/one/pull/8: 2 open items\. ' <<< "$JW2_OUT" && grep -q '^loki:   ann asked on calc.ts: Please round the result\.$' <<< "$JW2_OUT" && [ "$(ls "$OW/prs")" = 8 ] \
     && ok "joins JW2: the same start works on a review comment and a red check, one fix each, and answers on the pull request" || { bad "joins JW2: '$JW2' (want 6 1 1 1), runs $(tr '\n' ' ' <<< "$JW2_RUNS")"; printf '%s\n' "$JW2_OUT" | tail -14 | cut -c1-260 | sed 's/^/    | /'; }
@@ -913,11 +944,11 @@ ow_settle "$OWN"
 #       code: a build session; seal.ts drops the carried review: a review session; seal.ts reads the acceptance lines again: a linecheck session)
 #   JW9 an item that needs code: the build session's own prompt names that item, what is proven and nothing to prove again; the issue is not read and sized again
 #   JW10 the proof fails on the pull request's head: that failure alone is what the build session is told
-ow_open() { # ow_open <kind> <detail> <not proven line>: the newest finished run in $OWN ends PARTIAL with this one open item
+ow_open() { # ow_open <kind> <detail> <not proven line>: the newest finished run in $OWN ends NOT PROVEN with this one open item
     python3 -I - "$OWN/.loki/runs/$(ow_runs "$OWN" | tail -1)" "$1" "$2" "$3" <<'PY'
 import json, os, sys
-d, kind, detail, line = sys.argv[1:]; p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "PARTIAL"; r["not_proven"] = [line]; r["held_by"] = [{"kind": kind, "detail": detail}]; json.dump(r, open(p, "w"))
-e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"PARTIAL"'); open(e, "w").write(t)
+d, kind, detail, line = sys.argv[1:]; p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "NOT_PROVEN"; r["not_proven"] = [line]; r["held_by"] = [{"kind": kind, "detail": detail}]; json.dump(r, open(p, "w"))
+e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"NOT_PROVEN"'); open(e, "w").write(t)
 if os.path.exists(os.path.join(d, "result.json")): os.remove(os.path.join(d, "result.json"))
 PY
     git -C "$OWN" checkout -qf main; : > "$OW/stub.log"
@@ -1003,7 +1034,7 @@ JW19S="$(cd "$OWN" && "${OWENV[@]}" bash "$ROOT/bin/loki" stop </dev/null 2>&1)"
 if kill -0 "$JWP" 2>/dev/null; then JW19L=" the start still works"; kill -KILL "$JWP"; else JW19L=""; fi; wait "$JWP"; JW19R=$?; OUT="$(cat "$OW/answer.out")"; [ -z "$JW19F" ] || ! kill -0 "$JW19F" 2>/dev/null || { JW19L="$JW19L the fix still works"; kill -KILL "$JW19F"; }
 grep -q '^loki: Working on the review comment of ann$' <<< "$OUT" && [ -n "$JW19F" ] && ! grep -Eq "watching every|clones under|printed no JSON|$OW/watch23" <<< "$OUT" \
     && ok "joins JW18: with a gh that prints hints, the start works on the review comment, says whose it is, and names no folder" || { bad "joins JW18"; ow_show; }
-printf '#!/bin/sh\necho "$1" >> "%s/fixes.log"\necho "{\\"run_id\\":\\"e10-20260101T000000Z-0000\\",\\"outcome\\":\\"PARTIAL\\"}"\n' "$OW" > "$OW/fixer.sh"; chmod +x "$OW/fixer.sh"
+printf '#!/bin/sh\necho "$1" >> "%s/fixes.log"\necho "{\\"run_id\\":\\"e10-20260101T000000Z-0000\\",\\"outcome\\":\\"NOT_PROVEN\\"}"\n' "$OW" > "$OW/fixer.sh"; chmod +x "$OW/fixer.sh"
 JW19O="$OUT"; OWENV+=(LOKI_PR_RESPOND_CMD="$OW/fixer.sh" LOKI_WATCH_DIR="$OW/watch23"); ow "$OWN" start acme/one#7
 [ -z "$JW19L" ] && [ "$JW19SR $JW19R" = "0 130" ] && grep -q '^Stopped the work on pull request #8\. Next: start again; ' <<< "$JW19S" && ! grep -q 'No active session' <<< "$JW19S" && grep -q '^loki: Stopped\. What is open on https://github.com/acme/one/pull/8 is still open\. ' <<< "$JW19O" \
     && [ -z "$(ls -d "$OWN"/.loki/runs/answer-* 2>/dev/null)" ] && [ "$(grep -c 'Please round the result' "$OW/fixes.log" 2>/dev/null)" = 1 ] \
@@ -1028,7 +1059,7 @@ grep -q 'PR: https://github.com/acme/one/pull/8' "$OW/status.out" && grep -Eq '^
     && ok "joins JW22: loki status names the pull request a run goes on with, and its body says what this run added" || { bad "joins JW22: status '$(grep -h 'PR:' "$OW/status.out" | head -2 | tr '\n' '|')', engine10 lines $(grep -c 'engine10:' <<< "$JW22O$OUT")"; grep -n 'This run added\|Continues this' <<< "$JW22A$JW22B" | cut -c1-200 | sed 's/^/    | /'; head -5 "$OW/status.out" | cut -c1-200 | sed 's/^/    | /'; }
 
 # ONE RESULT FOR THE HEAD. A fix for a review is its own small run; the same start then checks the whole pull request on the new head. The stand-in provider
-# replays a patch that adds one test the code already passes, so the fix itself ends PARTIAL and is pushed as what it is.
+# replays a patch that adds one test the code already passes, so the fix itself ends NOT PROVEN and is pushed as what it is.
 #   JW23 the status waits while that runs, then body, label and status are of the new head together; no build session (plant: takeStep ends after the fix)
 #   JW24 a fix that breaks the kept proof: the comment is answered, and the pull request's result turns, in all three places, with no build session (plant:
 #        implement.ts checksOnly hands the failing proof to a build session)
@@ -1044,7 +1075,7 @@ ow_ask 701 zero; OW_MODE=apply ow "$OWN" start acme/one#7; JW23R="$RC"; ow_settl
     && grep -q "<!-- loki-result $JW23N -->" "$OW/prs/8" && grep -q '^## Loki: VERIFIED$' "$OW/prs/8" && grep -q -- 'pr edit 8 .*--add-label loki: safe to merge' "$OW/gh.log" && [ "$(grep -c implement "$OW/stub.log")" = 2 ] \
     && grep -q '^loki: Added: "multiply zero" in `calc.test.ts`\. It passes\. It also passes on the code before this commit, so the code already did this\.$' <<< "$OUT" && grep -q '^loki: Now the whole pull request is checked again after that fix$' <<< "$OUT" && grep -q '^loki: No open item needs a change in the code, so Loki only runs the open checks again; no build session is started\.$' <<< "$OUT" \
     && ok "joins JW23: after a review fix the same start checks the whole pull request on the new head, and body, label and status are that one result" || { bad "joins JW23: rc $JW23R, head ${JW23A:0:12} to ${JW23T:0:12}, sessions $(tr '\n' ' ' < "$OW/stub.log"), states $(tr '\n' '|' <<< "$JW23S")"; ow_show; }
-python3 -I - "$OWN/.loki/runs/$JW23N" <<'PY'
+python3 -I - "$(HOME="$OW/home27" withheld "$OWN/.loki/runs/$JW23N")" <<'PY'
 import hashlib, json, os, sys
 d = sys.argv[1]; f = os.path.join(d, "loki-proof.sh"); s = open(f).read().rstrip("\n") + "\nloki_cmd 1 \"the test file holds no second zero\" bash -c '! grep -q \"multiply twice\" calc.test.ts'\n"; open(f, "w").write(s)
 j = os.path.join(d, "proof-rerun.json"); r = json.load(open(j)); r["script"] = hashlib.sha256(s.encode()).hexdigest(); json.dump(r, open(j, "w"))
@@ -1072,13 +1103,13 @@ rm -f "$OW/threads.json"; OWENV+=(E2E_STUB_PROOF= E2E_STUB_APPLY_PATCH= E2E_STUB
 #       base_guard.ts continueBaseSync keeps checks_only; seal.ts gives the conflict the cause "loki")
 #   JQ7 "already there" ends a start only while the target is where it was read; read alone, it says so (plant: work_record.ts stands = there)
 #   JQ8 what unittest, mocha, jest, cargo, maven and the others left out is a skip (plant: proof_rerun.ts PARTLY_RUN and check_result.ts skipped as before)
-jq_open() { # jq_open <lines not met beside the met one> <kind> <line> [<kind> <line>...]: the newest finished run in $OWN ends PARTIAL with these open items
+jq_open() { # jq_open <lines not met beside the met one> <kind> <line> [<kind> <line>...]: the newest finished run in $OWN ends NOT PROVEN with these open items
     python3 -I - "$OWN/.loki/runs/$(ow_runs "$OWN" | tail -1)" "$@" <<'PY'
 import json, os, sys
-d, unmet, *xs = sys.argv[1:]; p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "PARTIAL"; r["not_proven"] = xs[1::2]
+d, unmet, *xs = sys.argv[1:]; p = os.path.join(d, "receipt.json"); r = json.load(open(p)); r["verdict"] = "NOT_PROVEN"; r["not_proven"] = xs[1::2]
 r["held_by"] = [{"kind": k, "detail": l[len("not run: "):] if k == "check not run" else l} for k, l in zip(xs[::2], xs[1::2])]
 rows = r.get("issue_acceptance") or []; r["issue_acceptance"] = rows + [{**rows[0], "line": f"one more thing {i + 1}", "status": "unmet"} for i in range(int(unmet))]
-json.dump(r, open(p, "w")); e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"PARTIAL"'); open(e, "w").write(t)
+json.dump(r, open(p, "w")); e = os.path.join(d, "events.jsonl"); t = open(e).read().replace('"verdict":"VERIFIED"', '"verdict":"NOT_PROVEN"'); open(e, "w").write(t)
 if os.path.exists(os.path.join(d, "result.json")): os.remove(os.path.join(d, "result.json"))
 PY
     git -C "$OWN" checkout -qf main; : > "$OW/stub.log"; rm -f "$OW"/jq.*
@@ -1095,8 +1126,8 @@ JQC="not run: bun:calc.test.ts"; JQN="^loki: No open item needs a change in the 
 jq1() { # jq1 <home> <name> <kind> <line> <words of it>
     local id f; ow_new "$1"; ow "$OWN" start acme/one#7; ow_settle "$OWN"; jq_open 0 "$3" "$4" "check not run" "$JQC"; jq_start; ow_settle "$OWN"
     id="$(ow_runs "$OWN" | tail -1)"; f="$RC $(jq_run "$5") $(wc -l < "$OW/stub.log" | tr -d ' ') $(grep -q "$5" "$OW/prs/8" && echo body)"
-    [ "$f" = "6 PARTIAL READY_FOR_REVIEW 1 1 1 you 0 body" ] && grep -q "$JQN" <<< "$OUT" && grep -q '^loki: It still waits for your answer, and holds the label until then: ' <<< "$OUT" && ! grep -q 'finding.* to fix' <<< "$OUT" \
-        && ok "joins JQ1 $2: only the check runs, and the question still holds the label, in the receipt, the result and the pull request" || { bad "joins JQ1 $2: '$f' (want 6 PARTIAL READY_FOR_REVIEW 1 1 1 you 0 body)"; ow_show; }
+    [ "$f" = "6 NOT_PROVEN TESTED 1 1 1 you 0 body" ] && grep -q "$JQN" <<< "$OUT" && grep -q '^loki: It still waits for your answer, and holds the label until then: ' <<< "$OUT" && ! grep -q 'finding.* to fix' <<< "$OUT" \
+        && ok "joins JQ1 $2: only the check runs, and the question still holds the label, in the receipt, the result and the pull request" || { bad "joins JQ1 $2: '$f' (want 6 NOT_PROVEN TESTED 1 1 1 you 0 body)"; ow_show; }
     git -C "$OWN" checkout -qf main; ow "$OWN" start acme/one#7; f="$RC $(grep -c '^loki: https://github.com/acme/one/pull/8 waits for you: ' <<< "$OUT")"; ow "$OWN" answer "$id" --accept; ow "$OWN" start acme/one#7
     [ "$f" = "2 1" ] && [ "$RC" = 0 ] && grep -q '^loki: Nothing is left for Loki to do; ' <<< "$OUT" && ok "joins JQ1 $2: the next start waits for the person, and their answer settles it" || { bad "joins JQ1 $2 answer: before '$f' (want 2 1), after rc $RC"; ow_show; }
 }
@@ -1165,8 +1196,8 @@ has "joins JQ1: a carried choice is settled by the same option decided, or by a 
 OWENV+=(LOKI_PR_RESPOND_CMD= LOKI_WATCH_DIR="$OW/watch36" E2E_STUB_PROOF=multiply)
 ow_new 36; ow "$OWN" start acme/one#7; ow_settle "$OWN"; JWB="$(sed -n 1p "$OW/prs/8")"; jq_open 0 "open note" "open choice the issue does not decide, picked by the run: Open choice: round or truncate -> no evidence picks one"
 ow_ask 711 again; OW_MODE=apply ow "$OWN" start acme/one#7; JW25R="$RC"; ow_settle "$OWN"; JW25="$JW25R $(jq_run "round or truncate") $(grep -c implement "$OW/stub.log")"; JW25S="$(ow_said "$(ow_tip "$JWB")" | tail -1)"
-[ "$JW25" = "6 PARTIAL READY_FOR_REVIEW 1 1 1 you 2" ] && grep -q '^loki: Now the whole pull request is checked again after that fix$' <<< "$OUT" && grep -q '^loki: It still waits for your answer, and holds the label until then: ' <<< "$OUT" && [ -n "$JW25S" ] && ! grep -q '^success' <<< "$JW25S" \
-    && ok "joins JW25: a question nobody answered still holds the label after a review fix and the check of the whole pull request" || { bad "joins JW25: '$JW25' (want 6 PARTIAL READY_FOR_REVIEW 1 1 1 you 2), state '$JW25S'"; ow_show; }
+[ "$JW25" = "6 NOT_PROVEN TESTED 1 1 1 you 2" ] && grep -q '^loki: Now the whole pull request is checked again after that fix$' <<< "$OUT" && grep -q '^loki: It still waits for your answer, and holds the label until then: ' <<< "$OUT" && [ -n "$JW25S" ] && ! grep -q '^success' <<< "$JW25S" \
+    && ok "joins JW25: a question nobody answered still holds the label after a review fix and the check of the whole pull request" || { bad "joins JW25: '$JW25' (want 6 NOT_PROVEN TESTED 1 1 1 you 2), state '$JW25S'"; ow_show; }
 ow_new 37; ow "$OWN" start acme/one#7; ow_settle "$OWN"; JWB="$(sed -n 1p "$OW/prs/8")"; ow_ask 712 once; JW26M="$(git --git-dir "$OW/origin.git" rev-parse main)"
 rm -rf "$OW/jwmover"; git clone -q "$OW/origin.git" "$OW/jwmover"; printf 'export function power(a: number, b: number): number {\n  return a ** b;\n}\n' >> "$OW/jwmover/calc.ts"; git -C "$OW/jwmover" -c user.name=e2e -c user.email=e2e@example.invalid commit -qam "main adds power"; git -C "$OW/jwmover" push -q origin main
 rm -f "$OW"/jw26.*; OWENV+=(E2E_STUB_PROMPT_LOG="$OW/jw26"); OW_MODE=apply ow "$OWN" start acme/one#7; OWENV+=(E2E_STUB_PROMPT_LOG=); ow_settle "$OWN"; git --git-dir "$OW/origin.git" update-ref refs/heads/main "$JW26M"

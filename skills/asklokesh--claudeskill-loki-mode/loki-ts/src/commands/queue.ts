@@ -8,22 +8,30 @@
 //                               write and print a morning digest. --max-total-cost stops
 //                               before the next item once cumulative recorded spend reaches the cap.
 // The runner and the governor are injectable so tests never call claude.
+import { inOwnFolder } from "../runner/providers.ts";
 import { instructionProblem } from "../util/redact.ts";
 import { mintRunToken } from "../../../packages/control-plane/src/db/tenancy.ts";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { processStartTime } from "../util/run_pid.ts";
 import { rawHostId, takeLockFile } from "../util/outbox.ts";
 import { join, resolve } from "node:path";
 import { atomicWriteText } from "../util/atomic.ts";
-import { hubHeaders, hubUrl } from "../util/credential_env.ts";
+import { envCredential, ghHost, GITHUB, hostUrl, pageRe, tokenVars } from "../util/code_host.ts";
+import { HANDED_FD_ENV, hubHeaders, hubUrl, splitForHandOver } from "../util/credential_env.ts";
+import { withheldKey } from "../util/withheld.ts";
 import { REPO_ROOT } from "../util/paths.ts";
 import { suggestWord } from "../cli/registry.ts";
 import { partialCostText } from "../engine10/output.ts";
 import { armTimer } from "../engine10/types.ts";
 import { printForecast, readingFromGovernorJson, recordWindowDelta, type UsageReading } from "../contrib/forecast.ts";
 import { runnerReportsOn, startWorkerReports } from "../e10ext/runner_report.ts";
+import * as work from "../util/runner_work.ts";
+import { ENDING_PLAIN, endingOf } from "../runner/endings.ts";
+import { openIntents } from "../engine10/publisher.ts";
+import { deliverNote, isNote } from "../util/steer_inbox.ts";
+import { RUN_CONTROL_ENV, STOP_HEAR_S, STOP_STEP_S, stopOrderOf, stopWords, writeControlFile, type StopOrder } from "../util/run_control.ts";
 
 export interface QueueItem {
   ref: string;
@@ -70,6 +78,7 @@ export interface RunOpts {
   logName?: string; // queue-logs file name when the ref is long task text
   signal?: AbortSignal; // B1: the work queue worker aborts the run (its lease was lost or the worker was stopped); the default runner kills its child
   startFlags?: string[]; // HUB-QUEUE: `loki start` options a Hub start item carries (--provider, --budget, --<role>-model), checked by the Hub's runFlags
+  started?: (pid: number) => void; // #955: the run's process group, for the record that outlives this worker
   argv?: string[]; // HUB-QUEUE: the whole loki argv after the binary (an answer item runs `loki answer <run> ...`); replaces the start argv
   live?: boolean; // stream the child's output as it runs and set no per-item time limit (a PRD milestone run: the user watches it, and only the user's own limits bound it)
 }
@@ -85,11 +94,10 @@ export interface ItemResult {
 export const MAX_PARALLEL = 4;
 
 const REF_RE = /^(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#\d+|#?\d+)$/;
-const URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/(\d+)\/?$/;
-const PR_RE = /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/pull\/\d+/;
+const prIn = (text: string): string | null => pageRe("pull", false).exec(text)?.[0] ?? null;
 
 export function normalizeRef(raw: string): string | null {
-  const m = URL_RE.exec(raw);
+  const m = pageRe("issues", true).exec(raw);
   if (m) return /^0+$/.test(m[2]!) ? null : `${m[1]}#${m[2]}`;
   if (!REF_RE.test(raw)) return null;
   // issue numbers start at 1; #0, 0 and o/r#00 are unrunnable
@@ -356,7 +364,7 @@ export async function queueRun(args: readonly string[], d: QueueDeps): Promise<n
       } catch (e) {
         res = { rc: 1, output: `runner threw: ${e instanceof Error ? e.message : String(e)}` };
       }
-      const prUrl = PR_RE.exec(res.output)?.[0] ?? null;
+      const prUrl = prIn(res.output);
       const verdict = res.verdict || (res.rc === 0 ? "COMPLETED (no proof verdict)" : `FAILED (exit ${res.rc})`);
       const row: DigestRow = {
         ref: item.ref,
@@ -493,10 +501,13 @@ export function runHubEnv(base: NodeJS.ProcessEnv, itemId: string, now: Date = n
   return tok ? { ...rest, LOKI_CONTROL_TOKEN: tok } : rest;
 }
 
+/** Whether this start builds a program: nobody is at its terminal, so its plan waits for a change or a go before the build starts (plan/driver.ts planWait). */
+const program = (opts: RunOpts): boolean => (opts.argv ?? opts.startFlags ?? []).includes("--program");
 /** The child `loki start` env: the run's own .loki for a worktree, and the PR asks (draft, stacked base, epic ref). A queue worker's env reaches it
  *  through runHubEnv, so the Hub token in it is the run token, never the worker's own. */
 export function runnerEnv(opts: RunOpts, runLoki: string): NodeJS.ProcessEnv {
-  return { ...(opts.env ?? process.env), LOKI_NO_BROWSER: "1", ...(opts.cwd ? { LOKI_DIR: runLoki } : {}), ...(opts.draft ? { LOKI_PR_DRAFT: "1" } : {}), ...(opts.prBase ? { LOKI_PR_BASE: opts.prBase } : {}), ...(opts.prRefs ? { LOKI_PR_REFS: opts.prRefs } : {}) };
+  const env = opts.env ?? process.env;
+  return { ...env, ...(program(opts) ? { LOKI_PLAN_WAIT: env["LOKI_PLAN_WAIT"] ?? "10m" } : {}), LOKI_NO_BROWSER: "1", LOKI_ISOLATION: inOwnFolder(env), ...(opts.cwd ? { LOKI_DIR: runLoki } : {}), ...(opts.draft ? { LOKI_PR_DRAFT: "1" } : {}), ...(opts.prBase ? { LOKI_PR_BASE: opts.prBase } : {}), ...(opts.prRefs ? { LOKI_PR_REFS: opts.prRefs } : {}) };
 }
 
 /** Per-item time limit in minutes (LOKI_QUEUE_ITEM_TIMEOUT_MIN): the user's positive value of any size (armed through armTimer, so a delay past
@@ -509,10 +520,10 @@ export function itemTimeoutMin(raw: string | undefined, warn: (s: string) => voi
   return Infinity;
 }
 
-/** Seconds between SIGTERM and SIGKILL for a worker's run group (LOKI_QUEUE_KILL_GRACE_SEC): 0.1 to 600, else 10. */
+/** Seconds between SIGTERM and SIGKILL for a worker's run group (LOKI_QUEUE_KILL_GRACE_SEC): 0.1 to 600, else 20: the engine gives its own sessions 10 before it writes the end of the run. */
 export function queueKillGraceMs(raw: string | undefined): number {
   const n = Number(raw);
-  return raw !== undefined && raw.trim() !== "" && Number.isFinite(n) && n >= 0.1 && n <= 600 ? Math.round(n * 1000) : 10_000;
+  return raw !== undefined && raw.trim() !== "" && Number.isFinite(n) && n >= 0.1 && n <= 600 ? Math.round(n * 1000) : 20_000;
 }
 
 /** The `loki start` argv for one queue item: engine10 opens a PR by default, so PR-off passes --no-pr and PR-on passes the accepted no-op --pr. */
@@ -520,6 +531,21 @@ export function queueStartArgs(ref: string, pr: boolean): string[] {
   return ["start", ref, pr ? "--pr" : "--no-pr"];
 }
 
+/** Writes what a child reads once and closes this end, so the child sees the end of it. A child that is gone already reads nothing. The pipe takes 8 KiB at a
+ *  time on macOS and says EAGAIN when it is full, so the rest is written as the child reads. */
+export async function handTo(fd: unknown, handed: Record<string, string>, gone: () => boolean): Promise<void> {
+  if (typeof fd !== "number") return;
+  const all = Buffer.from(JSON.stringify(handed));
+  for (let at = 0; at < all.length;) {
+    try {
+      at += writeSync(fd, all, at);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EAGAIN" || gone()) break; // the child ended before it read them; its own exit says why
+      await Bun.sleep(5);
+    }
+  }
+  try { closeSync(fd); } catch { /* closed with the child */ }
+}
 export function makeDefaultRunner(lokiDir: string, bin: string = resolve(REPO_ROOT, "bin", "loki")): QueueDeps["runner"] {
   return async (ref, opts) => {
     const since = Date.now();
@@ -529,8 +555,11 @@ export function makeDefaultRunner(lokiDir: string, bin: string = resolve(REPO_RO
     const env = runnerEnv(opts, runLoki);
     // review S4: a worker's run (opts.signal set) starts in its own process group and an abort stops the whole group, so nothing it started keeps
     // running; without a signal (loki queue run on the file queue, loki issues run) the spawn is as before.
-    const proc = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe", stdin: "ignore", env, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.signal ? { detached: true } : {}) });
-    // review 2 item 3: the group gets SIGTERM, then SIGKILL after a grace (LOKI_QUEUE_KILL_GRACE_SEC, default 10 s); after the SIGKILL the runner
+    const { open, handed } = opts.signal ? splitForHandOver(env) : { open: env, handed: {} }, over = Object.keys(handed).length > 0; // #955: a session of the run could read what the run was started with, so its secrets come over a pipe
+    const proc = Bun.spawn(argv, { stdio: ["ignore", "pipe", "pipe", over ? "pipe" : "ignore"], env: over ? { ...open, [HANDED_FD_ENV]: "3" } : open, ...(opts.cwd ? { cwd: opts.cwd } : {}), ...(opts.signal ? { detached: true } : {}) });
+    if (over) void handTo(proc.stdio[3], handed, () => proc.exitCode !== null || proc.signalCode !== null);
+    opts.started?.(proc.pid);
+    // review 2 item 3: the group gets SIGTERM, then SIGKILL after a grace (LOKI_QUEUE_KILL_GRACE_SEC, default 20 s); after the SIGKILL the runner
     // stops waiting on the pipes (a process that left the group, or holds them in another session, cannot keep the worker), and the item timeout
     // stops the group as well. A process that started its own session (setsid) is outside the group and is not stopped.
     let gaveUp: Promise<void> = new Promise(() => {}), stopGroup = (): void => { proc.kill(); };
@@ -587,29 +616,30 @@ export interface ControlInject {
   fetchImpl?: typeof fetch;
   cwd?: string;
   sleep?: (ms: number) => Promise<void>;
+  stopStepMs?: number; // tests: how long a stopped run may take to reach the end of its step (STOP_STEP_S)
   stop?: AbortSignal; // tests: stands in for SIGINT and SIGTERM
   owner?: string;
 }
-type CpItem = { id: string; kind: string; repo: string | null; ref: string; change_id: string | null; state: string; created_at: string; lease_expires_at: string | null; request: ({ pr?: boolean } & Record<string, unknown>) | null; attempts: number };
+type CpItem = { id: string; kind: string; repo: string | null; ref: string; change_id: string | null; trace_id?: string | null; state: string; created_at: string; lease_expires_at: string | null; request: ({ pr?: boolean } & Record<string, unknown>) | null; attempts: number; held_reason?: string | null; not_before?: string | null; ending?: string | null };
 
 /** HUB-QUEUE: the `loki start` flags and env a Hub start item carries (provider, model, budget, roles), checked by the Hub's own runFlags. Only
  *  what the user set is in the item, so a cap is passed only when the user gave one. A value runFlags refuses fails the item (never dropped). */
 export async function itemStartFlags(request: Record<string, unknown> | null): Promise<{ flags: string[]; env: Record<string, string> } | { error: string }> {
-  const r = request ?? {};
-  if (r.provider === undefined && r.model === undefined && r.budget === undefined && r.roles === undefined) return { flags: [], env: {} };
+  const r = request ?? {}, by: Record<string, string> = typeof r.by === "string" && /^[A-Za-z0-9][A-Za-z0-9._@+-]{0,127}$/.test(r.by) ? { LOKI_ACTOR: r.by } : {}; // #862: who asked, as the Hub says
+  if (r.provider === undefined && r.model === undefined && r.budget === undefined && r.roles === undefined) return { flags: [], env: by };
   try {
     const { runFlags } = await import("../../../packages/control-plane/src/server/spawn.ts");
     const fl = runFlags({ provider: r.provider, model: r.model, budget: r.budget, roles: r.roles });
-    return fl.ok ? { flags: fl.flags, env: fl.env } : { error: `the item's options were refused: ${fl.error}` };
+    return fl.ok ? { flags: fl.flags, env: { ...fl.env, ...by } } : { error: `the item's options were refused: ${fl.error}` };
   } catch (e) { return { error: `could not read the item's options: ${e instanceof Error ? e.message : String(e)}` }; }
 }
 
 /** HUB-QUEUE: the `loki answer` argv for an answer item, or why it cannot run here. The run must be in this worker's checkout (its .loki/runs). */
-export function answerArgv(item: { ref: string; request: Record<string, unknown> | null }, lokiDir: string): { argv: string[]; run: string } | { release: string } | { fail: string } {
+export function answerArgv(item: { ref: string; request: Record<string, unknown> | null }, lokiDir: string, elsewhere: string | null = null): { argv: string[]; run: string } | { release: string } | { fail: string } {
   const m = /^answer:([A-Za-z0-9][A-Za-z0-9._-]{0,127})$/.exec(item.ref), r = item.request ?? {};
   if (!m || r.run !== m[1]) return { fail: "not an answer item (answer:<run id>); not run" };
   const run = m[1]!;
-  if (!existsSync(join(lokiDir, "runs", run))) return { release: `run ${run} is not in this worker's checkout` };
+  if (elsewhere === null && !existsSync(join(lokiDir, "runs", run))) return { release: `run ${run} is not in this worker's checkout` };
   if (r.decide === true) return { argv: ["answer", run, "--decide"], run };
   if (typeof r.answer !== "string" || r.answer.trim() === "") return { fail: "the answer item carries no answer; not run" };
   return { argv: ["answer", run, "--text", r.answer], run };
@@ -655,7 +685,7 @@ export const LOCAL_REPO_OWNER = "checkout.local";
 const isLocalRepo = (repo: string | null): boolean => !!repo && repo.startsWith(`${LOCAL_REPO_OWNER}/`);
 
 /** owner/repo of the checkout's GitHub origin, lower case; with none, this checkout's own checkout.local/<hash> (review S2). */
-async function checkoutRepo(cwd: string, env: NodeJS.ProcessEnv): Promise<string> {
+export async function checkoutRepo(cwd: string, env: NodeJS.ProcessEnv): Promise<string> {
   try {
     const { gitOrigin } = await import("../../../packages/control-plane/src/shipper/discover.ts");
     const { githubRepoFromUrl } = await import("../util/engine_origin.ts");
@@ -811,12 +841,28 @@ async function controlList(cp: Cp, d: QueueDeps, json: boolean, repo: string | n
   if (typeof items === "string") { d.err(`loki queue list: the Control Plane work queue answered ${items}\n`); return 1; }
   if (json) { d.out(JSON.stringify(items.map((it) => it.ref)) + "\n"); return 0; }
   if (items.length === 0) { d.out(`queue is empty (Control Plane ${cp.url})\nnext: loki queue add <issue...>  (owner/repo#N, #N or an issue URL)\n`); return 0; }
-  const rows = items.map((it) => ({ id: it.ref, age: formatAge(it.created_at, d.now()), status: it.state === "leased" ? "running" : it.state, item: it.id }));
+  const rows = items.map((it) => ({ id: it.ref, age: formatAge(it.created_at, d.now()), status: it.state === "leased" ? "running" : it.ending === "held" ? "held" : it.state, item: it.id }));
   const w = Math.max(2, ...rows.map((r) => r.id.length)), aw = Math.max(3, ...rows.map((r) => r.age.length)), sw = Math.max(6, ...rows.map((r) => r.status.length));
   d.out(`${"ID".padEnd(w)}  ${"AGE".padEnd(aw)}  ${"STATUS".padEnd(sw)}  ITEM\n`);
   for (const r of rows) d.out(`${r.id.padEnd(w)}  ${r.age.padEnd(aw)}  ${r.status.padEnd(sw)}  ${r.item}\n`);
+  for (const it of items) {
+    if (it.ending === "held" && it.held_reason) d.out(`${it.ref}: held: ${it.held_reason}  (loki queue unhold ${it.id})\n`);
+    else if (it.ending === "not_now" && it.not_before) d.out(`${it.ref}: not now; back about ${it.not_before}\n`);
+  }
   const running = rows.filter((r) => r.status === "running").length;
   d.out(`${rows.length - running} queued, ${running} running (Control Plane ${cp.url})\n`);
+  return 0;
+}
+
+/** `loki queue unhold <item id>`: a person puts a held item back in the queue (the Hub clears its hold, its not-now time and its losses, and records who). */
+async function controlUnhold(cp: Cp, rest: readonly string[], d: QueueDeps): Promise<number> {
+  const id = rest[0];
+  if (!id || rest.length > 1 || id.startsWith("-")) { d.err("usage: loki queue unhold <item id>   (the id is the last column of loki queue list)\n"); return 2; }
+  const r = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(id)}/unhold`, {}).catch((e) => ({ status: 0, body: { error: e instanceof Error ? e.message : String(e) } as Record<string, unknown> }));
+  if (r.status === 409) { d.err(`loki queue unhold: ${id} is not held\n`); return 1; }
+  if (r.status !== 200) { d.err(`loki queue unhold: the Control Plane answered ${r.status === 0 ? "nothing" : `HTTP ${r.status}`}${typeof r.body.error === "string" ? `: ${r.body.error}` : ""}\n`); return 1; }
+  const it = r.body.item as { ref?: string } | undefined;
+  d.out(`${it?.ref ?? id}: back in the queue\n`);
   return 0;
 }
 
@@ -861,10 +907,6 @@ export function queueBrief(item: { kind: string; ref: string; request: Record<st
   return typeof b === "string" && b.trim() !== "" && b.length <= 8000 && !b.trim().startsWith("-") && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(b) ? b.trim() : null;
 }
 
-/** The git credential helper a worker's clone uses: it reads GH_TOKEN or GITHUB_TOKEN from the environment when git asks, so no token is ever
- *  written to disk or put on a command line. With neither set, git falls through to any other helper (a `gh auth login` session). */
-export const ENV_TOKEN_HELPER = '!f() { t="${GH_TOKEN:-$GITHUB_TOKEN}"; test -n "$t" || exit 0; echo username=x-access-token; echo "password=$t"; }; f';
-
 /** GAP-PODS: the folder another repository's item runs from: <lokiDir>/queue-items/<item id>, empty for an issue (the run then works in Loki's own
  *  copy of the repository), a clone of the item's repository for a brief. The clone keeps the environment credential helper so the run can push. */
 export function itemPlace(lokiDir: string, item: { id: string; repo: string | null }, brief: string | null, env: NodeJS.ProcessEnv, spawn: typeof Bun.spawnSync = Bun.spawnSync): { cwd: string } | { fail: string } {
@@ -874,10 +916,10 @@ export function itemPlace(lokiDir: string, item: { id: string; repo: string | nu
   if (brief === null) return { cwd };
   if (existsSync(join(cwd, ".git"))) return { cwd }; // a retried item: the clone from its earlier attempt
   if (readdirSync(cwd).length > 0) return { fail: `the folder ${cwd} is not empty and is not a clone; not run` };
-  const helper = ["-c", "credential.helper=", "-c", `credential.https://github.com.helper=${ENV_TOKEN_HELPER}`];
-  const r = spawn(["git", ...helper, "clone", "--quiet", `https://github.com/${item.repo}.git`, cwd], { stdout: "pipe", stderr: "pipe", env: { ...env, GIT_TERMINAL_PROMPT: "0" }, timeout: 15 * 60_000 });
-  if (r.exitCode !== 0) return { fail: `could not clone ${item.repo} (git said: ${String(r.stderr ?? "").trim().split("\n").pop()?.slice(0, 300) || `exit ${r.exitCode}`}); give the worker a git credential that can read it (GITHUB_TOKEN)` };
-  spawn(["git", "-C", cwd, "config", "credential.https://github.com.helper", ENV_TOKEN_HELPER], { stdout: "pipe", stderr: "pipe", env });
+  const cred = envCredential(env), helper = ["-c", "credential.helper=", "-c", `${cred.key}=${cred.value}`];
+  const r = spawn(["git", ...helper, "clone", "--quiet", hostUrl(`${item.repo}.git`, env), cwd], { stdout: "pipe", stderr: "pipe", env: { ...env, GIT_TERMINAL_PROMPT: "0" }, timeout: 15 * 60_000 });
+  if (r.exitCode !== 0) return { fail: `could not clone ${item.repo} (git said: ${String(r.stderr ?? "").trim().split("\n").pop()?.slice(0, 300) || `exit ${r.exitCode}`}); give the worker a git credential that can read it (${tokenVars(ghHost(env) ?? GITHUB, env)[1] ?? "GITHUB_TOKEN"})` };
+  spawn(["git", "-C", cwd, "config", cred.key, cred.value], { stdout: "pipe", stderr: "pipe", env });
   return { cwd };
 }
 
@@ -887,18 +929,18 @@ export function itemPlace(lokiDir: string, item: { id: string; repo: string | nu
 export interface PartPrep { wt: string; runId: string; fetched: string; slice: string; logName: string; env: NodeJS.ProcessEnv; origin: string; names: { key: string; branch: string; evidence: string }; ident: string[]; record: string; git: string }
 export async function preparePart(item: { id: string; ref: string; request: Record<string, unknown> | null }, lokiDir: string, env: NodeJS.ProcessEnv): Promise<PartPrep | { fail: string }> {
   const { PART_REF_RE, partOriginOk } = await import("../../../packages/control-plane/src/server/routes/queue.ts");
-  const ir = await import("./issues_run.ts"), gi = await import("../util/group_integrate.ts"), rq = item.request ?? {}, m = PART_REF_RE.exec(item.ref);
+  const ir = await import("./issues_run.ts"), gi = await import("../util/group_integrate.ts"), { partRunEnv } = await import("../plan/driver.ts"), rq = item.request ?? {}, m = PART_REF_RE.exec(item.ref);
   const issue = rq.issue as { title?: unknown; body?: unknown } | undefined, runId = rq.run_id, origin = rq.origin;
   if (!m || !partOriginOk(origin) || typeof runId !== "string" || !/^e10-[A-Za-z0-9-]{1,80}$/.test(runId) || typeof rq.slice !== "string" || typeof issue?.title !== "string" || typeof issue.body !== "string" || typeof rq.provider !== "string") return { fail: "not a part item this worker can run (its ref or request is malformed); not run" };
   const names = gi.attemptNames(m[1]!, m[2]!, Number(m[3])), clone = join(lokiDir, "parts", createHash("sha256").update(origin).digest("hex").slice(0, 16));
-  const github = /^https:\/\/github\.com\//.test(origin), helper = github ? ["-c", "credential.helper=", "-c", `credential.https://github.com.helper=${ENV_TOKEN_HELPER}`] : [];
+  const cred = envCredential(env), github = origin.startsWith(hostUrl("", env)), helper = github ? ["-c", "credential.helper=", "-c", `${cred.key}=${cred.value}`] : [];
   const git = (args: string[], cwd?: string) => Bun.spawnSync(["git", ...(cwd ? ["-C", cwd] : []), ...helper, ...args], { stdout: "pipe", stderr: "pipe", env: { ...env, GIT_TERMINAL_PROMPT: "0" }, timeout: 15 * 60_000 });
   const why = (r: ReturnType<typeof git>): string => String(r.stderr ?? "").trim().split("\n").pop()?.slice(0, 300) || `exit ${r.exitCode}`;
   if (!existsSync(join(clone, ".git"))) {
     try { mkdirSync(join(lokiDir, "parts"), { recursive: true }); } catch (e) { return { fail: `could not make ${join(lokiDir, "parts")}: ${e instanceof Error ? e.message : String(e)}` }; }
     const c = git(["clone", "--quiet", "--no-checkout", "--", origin, clone]);
     if (c.exitCode !== 0) return { fail: `could not clone the part's origin (git said: ${why(c)}); give the worker a git credential that can read and push it` };
-    if (github) git(["config", "credential.https://github.com.helper", ENV_TOKEN_HELPER], clone);
+    if (github) git(["config", cred.key, cred.value], clone);
   }
   const local = `refs/loki/parts/${names.branch.replace(/^loki\//, "")}`, f = git(["fetch", "--quiet", "--no-tags", "--", origin, `+refs/heads/${names.branch}:${local}`], clone);
   if (f.exitCode !== 0) return { fail: `could not fetch the attempt branch ${names.branch} (git said: ${why(f)})` };
@@ -909,7 +951,7 @@ export async function preparePart(item: { id: string; ref: string; request: Reco
   let wt: string; try { wt = ir.makeWorktrees(clone, { managed: mb }).create(runId, fetched); } catch (e) { return { fail: `could not make the part's worktree: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}` }; }
   const file = join(mb.record, "parts", `${runId}.json`);
   try { mkdirSync(join(mb.record, "parts"), { recursive: true }); writeFileSync(file, JSON.stringify({ title: issue.title, body: issue.body }, null, 2) + "\n"); } catch (e) { return { fail: `could not write the part's issue file: ${e instanceof Error ? e.message : String(e)}` }; }
-  const partEnv = { ...ir.partRunEnv({ ...idn.env }, { progId: `prog-${m[1]}`, key: m[1]!, provider: rq.provider }), [ir.PRESET_RUN_ENV]: runId, LOKI_E10_ISSUE_JSON: file };
+  const partEnv = { ...partRunEnv({ ...idn.env }, { progId: `prog-${m[1]}`, key: m[1]!, provider: rq.provider }), [ir.PRESET_RUN_ENV]: runId, LOKI_E10_ISSUE_JSON: file };
   return { wt, runId, fetched, slice: rq.slice, logName: `program-${m[1]}-${m[2]}-${m[3]}`, env: partEnv, origin, names, ident: ["-c", `user.name=${idn.name}`, "-c", `user.email=${idn.email}`], record: mb.record, git: mb.git };
 }
 /** Fleet lane 5: whether a part's run is waiting out a provider usage limit right now (its newest event is session.waiting with reason usage_limit), and
@@ -922,7 +964,7 @@ export async function providerWaitOf(wt: string, runId: string): Promise<{ waiti
 /** Fleet lane 5: after a part's run on this worker: its run folder as an evidence commit on the work, both pushed by compare-and-swap (at least once,
  *  safe to repeat), and the copy of the run kept in this worker's record. The worker never merges into the program branch and never labels the program:
  *  the driver reads the receipt from what was pushed. lost: another holder moved the attempt branch, so this worker must not complete the item. */
-export async function pushPart(pp: PartPrep, env: NodeJS.ProcessEnv): Promise<{ ok: true; head: string; evidence: string } | { ok: false; lost: boolean; why: string }> {
+export async function pushPart(pp: PartPrep, env: NodeJS.ProcessEnv, token?: string /* the Hub's */): Promise<{ ok: true; head: string; evidence: string } | { ok: false; lost: boolean; why: string }> {
   const gi = await import("../util/group_integrate.ts"), ir = await import("./issues_run.ts");
   const runDir = join(pp.wt, ".loki", "runs", pp.runId);
   if (!existsSync(join(runDir, "events.jsonl"))) return { ok: false, lost: false, why: "the part's run did not start (no event log); nothing to push" };
@@ -931,13 +973,70 @@ export async function pushPart(pp: PartPrep, env: NodeJS.ProcessEnv): Promise<{ 
   const pr = await import("../engine10/stages/pr.ts"), scan = await pr.scanBeforePush({ repoDir: pp.wt, base: pp.fetched, ref: head, branch: pp.names.branch }); // PUSH-SCAN: the part's work against the tip this worker fetched
   if (scan.refusal) return { ok: false, lost: false, why: (await import("../engine10/stages/seal.ts")).secretPushLine({ ...scan.refusal, command: `git push origin ${head}:refs/heads/${pp.names.branch}` }) };
   if (scan.note) process.stderr.write(pr.pushScanNoteLine(scan.note, pp.names.branch));
-  const ev = await gi.evidenceCommit(pp.wt, pp.runId, head, pp.ident);
+  const ev = await gi.evidenceCommit(pp.wt, pp.runId, head, pp.ident, withheldKey(token, pp.runId));
   if ("why" in ev) return { ok: false, lost: false, why: ev.why };
   let last: Awaited<ReturnType<typeof gi.pushAttemptResult>> = { ok: false, lost: false, why: "not pushed" };
   for (let k = 0; k < 3 && !last.ok && !last.lost; k++) last = await gi.pushAttemptResult(pp.wt, pp.origin, pp.names, pp.fetched, head, ev.sha, env);
   if (!last.ok) return last;
   ir.copyRun(pp.record, runDir, pp.runId); // this worker's own trail; the evidence on origin is what the driver reads
   return { ok: true, head, evidence: ev.sha };
+}
+
+/** #1030: the directions people gave in the Hub for the run this item is, put where the run reads them. What it could not place yet comes again. */
+async function notesIn(said: unknown, itemLoki: string, env: NodeJS.ProcessEnv): Promise<{ id: string; why?: string }[]> {
+  const done: { id: string; why?: string }[] = [];
+  for (const n of (Array.isArray(said) ? said : []).filter(isNote)) {
+    const at = existsSync(join(itemLoki, "runs", n.run)) ? itemLoki : await work.folderOfRun(itemLoki, n.run, env).then((f) => (f === null ? null : join(f, ".loki")));
+    const r = at === null ? "later" : deliverNote(at, n);
+    if (r === "later") continue;
+    done.push(r === "done" ? { id: n.id } : { id: n.id, why: r.why });
+  }
+  return done;
+}
+/** #956: who answered, for the run's own record (util/run_outputs.ts ANSWERED_BY_ENV). */
+function answeredByEnv(item: { kind: string; request: Record<string, unknown> | null }): NodeJS.ProcessEnv {
+  const who = item.kind === "answer" ? stopOrderOf(item.request) : null;
+  return who ? { LOKI_ANSWERED_BY: JSON.stringify(who) } : {};
+}
+
+/** Writes the end of a held item's run that was stopped while no process of it was left, and marks it to be sent to the Hub. */
+async function closeStopped(d: QueueDeps, item: CpItem, stop: StopOrder, env: NodeJS.ProcessEnv): Promise<void> {
+  const named = /^(?:run|answer):(e10-[A-Za-z0-9-]+)$/.exec(item.ref)?.[1];
+  const at = named ? await work.folderOfRun(d.lokiDir, named, env) : null;
+  const ran = named ? (at ? { runId: named, repoDir: at } : null) : await work.runOfItem(d.lokiDir, item.id, env).catch(() => null);
+  if (!ran) return;
+  const runDir = join(ran.repoDir, ".loki", "runs", ran.runId);
+  try {
+    if (work.endStopped(runDir, ran.runId, stop)) d.err(`loki queue work: ${item.ref} (${item.id}): ${stopWords(stop)} while this runner was not there; its record says so\n`);
+  } catch (e) { d.err(`loki queue work: could not write the end of run ${ran.runId}: ${e instanceof Error ? e.message : String(e)}\n`); }
+  work.noteToShip(d.lokiDir, ran.runId, runDir, ran.repoDir);
+}
+
+/** #955: the items a worker of this folder held when it was killed, for as long as their leases are still this runner's: whatever it left running is ended in
+ *  order first, so the run is never worked on twice. An item whose lease is gone is forgotten; the queue gives it out again. */
+/** Section 4: the one place a body that names a lease is built: the token, and the epoch the lease answer gave when it gave one. */
+export const leased = (token: string, epoch: number | undefined, more: Record<string, unknown> = {}): Record<string, unknown> => ({ lease_token: token, ...(epoch === undefined ? {} : { lease_epoch: epoch }), ...more });
+
+async function takeBack(cp: Cp, d: QueueDeps, leaseSec: number, graceMs: number, env: NodeJS.ProcessEnv): Promise<{ item: CpItem; lease_token: string; lease_epoch?: number }[]> {
+  const out: { item: CpItem; lease_token: string; lease_epoch?: number }[] = [];
+  for (const h of work.abandoned<CpItem>(d.lokiDir)) {
+    if (h.end) { // finished before the restart: only its end was still to be told
+      const r = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(h.item.id)}/${h.end.how}`, h.end.body).catch(() => ({ status: 0 }));
+      if (r.status !== 0 && r.status < 500) work.dropHeld(d.lokiDir, h.item.id);
+      continue;
+    }
+    let r: { status: number; body: Record<string, unknown> } = { status: 0, body: {} };
+    try { r = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(h.item.id)}/heartbeat`, leased(h.lease_token, h.lease_epoch, { lease_seconds: leaseSec })); } catch { /* the Hub did not answer: kept for the next start */ }
+    const stopped = r.status === 409 && r.body.state === "cancelled" ? stopOrderOf(r.body.stop) : null; // #958: stopped while this runner was down: its run still ends with who stopped it
+    if (stopped) try { writeControlFile(work.stopFile(d.lokiDir, h.item.id), "cancel", stopped); } catch { /* a run left alive is ended all the same; its end then names no one */ }
+    if (await work.endLeftover(h, graceMs)) d.err(`loki queue work: ended the run the last worker left running for ${h.item.ref} (${h.item.id})\n`);
+    if (stopped) await closeStopped(d, h.item, stopped, env);
+    if (r.status === 200) {
+      d.err(`loki queue work: going on with ${h.item.ref} (${h.item.id}), which this runner held when it stopped\n`);
+      out.push({ item: h.item, lease_token: h.lease_token, ...(h.lease_epoch === undefined ? {} : { lease_epoch: h.lease_epoch }) });
+    } else if (r.status !== 0) work.dropHeld(d.lokiDir, h.item.id);
+  }
+  return out;
 }
 
 /** `loki queue work` (and `loki queue run` with the switch on): lease an item of this repository, run it with the same runner `loki queue run`
@@ -984,26 +1083,40 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
   // Runner registry: with LOKI_CONTROL_URL set, or a discovered Hub on a loopback address (RELEASE C), the worker reports itself (capacity 1, the item it holds) on its own timer, idle included; else nothing
   const discovered = runnerReportsOn(o.env) ? null : await import("../../../packages/control-plane/src/shipper/discover.ts").then((m) => m.discoverControlUrl(o.env)).catch(() => null);
   const reportsOn = !!runnerReportsOn(o.env, discovered), stopReports = reportsOn ? startWorkerReports({ env: o.env, holding: () => (held ? 1 : 0), discovered, fetchImpl: o.ci.fetchImpl }) : null;
+  let endBeat: (() => void) | null = null; // stops the beat of the item in hand: its timer, its stop-step timer and its abort listener
+  const free = (): void => { // this item is not ours any more: finished, handed back or lost
+    endBeat?.();
+    endBeat = null;
+    if (held !== null && !o.task) work.dropHeld(d.lokiDir, held);
+    held = null;
+  };
+  const hubToken = hubHeaders(o.env, cp.url).authorization?.replace(/^Bearer /, "");
+  const ship = (): Promise<string[]> => work.shipPending(d.lokiDir, cp.url, hubToken, o.ci.fetchImpl).catch(() => []);
+  const authEnv = { ...(await import("../runner/providers.ts")).userAuthSettings(o.env).env, ...o.env };
+  const back = o.task || o.drain ? [] : await takeBack(cp, d, leaseSec, queueKillGraceMs(o.env.LOKI_QUEUE_KILL_GRACE_SEC), o.ci.env ?? process.env);
+  if (!o.task) await ship();
   try {
     while (!stop.signal.aborted) {
+      const again = back.shift() ?? null; // #955: an item this runner held before it was restarted, its lease still ours
       if (cap !== null && spent >= cap) { end = `total cost cap $${cap.toFixed(2)} reached (spent $${spent.toFixed(2)})`; break; }
       // Ask the store whether anything of this repository waits before asking the usage governor, so an idle worker never reads usage.
       let waiting = true;
-      try {
+      if (!again) try {
         // queued items, or a lease that has expired (a lease call sweeps it back to the queue); a page of 50 covers the leased ones (the caps)
         // HUB-QUEUE: a start worker also takes answer items, so it asks for every kind of its repository and counts start and answer
         const qs = new URLSearchParams({ state: "queued,leased", ...(o.task ? { kind: leaseKind } : {}), limit: "50", ...(repo && !anyRepo ? { repo } : {}) });
         const w = await cp.call("GET", `/v1/queue/items?${qs}`);
         const nowIso = new Date().toISOString();
-        if (w.status === 200) waiting = ((w.body.items as CpItem[]) ?? []).some((it) => leaseKinds.includes(it.kind) && (it.state === "queued" || (it.lease_expires_at !== null && it.lease_expires_at <= nowIso))) || Number(w.body.total) > 50;
+        if (w.status === 200) waiting = ((w.body.items as CpItem[]) ?? []).some((it) => leaseKinds.includes(it.kind) && !it.held_reason && (it.state === "queued" || (it.lease_expires_at !== null && it.lease_expires_at <= nowIso))) || Number(w.body.total) > 50;
       } catch { /* the lease below reports a store that does not answer */ }
       if (!waiting) {
         if (o.drain || once) break;
+        if (!o.task) await ship();
         await Promise.race([sleep(pollMs), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
         continue;
       }
       const g = await d.governor();
-      if (g.hold) {
+      if (g.hold && !again) {
         if (o.drain || once) { end = `governor hold: ${g.reason}`; break; }
         d.err(`loki queue work: governor hold (${g.reason}); waiting\n`);
         await Promise.race([sleep(pollMs * 6), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
@@ -1012,7 +1125,7 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
       // review S4: take this checkout's lock before leasing; while another worker holds it, wait (never lease, never fail an item)
       // GAP-PODS: an any-repository worker takes no checkout lock (pods sharing one /workspace would otherwise run one item at a time); its items run
       // in folders of their own, and an item of this checkout still meets the run's own shared-checkout guard (handed back, below)
-      const holder = o.task || anyRepo ? null : takeCheckoutLock(d.lokiDir, lockId, d.now());
+      const holder = o.task || anyRepo || again ? null : takeCheckoutLock(d.lokiDir, lockId, d.now());
       if (holder !== null) {
         if (holder !== lastHolder) { d.err(`loki queue ${name}: waiting: this checkout's queue lock is held by ${holder}\n`); lastHolder = holder; }
         if (o.drain || once) { end = `another queue worker holds this checkout (${holder})`; if (once) last = 75; break; }
@@ -1021,7 +1134,8 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
       }
       lastHolder = null;
       let lr: { status: number; body: Record<string, unknown> };
-      try {
+      if (again) lr = { status: 200, body: { item: again.item, lease_token: again.lease_token, ...(again.lease_epoch === undefined ? {} : { lease_epoch: again.lease_epoch }) } };
+      else try {
         lr = await cp.call("POST", "/v1/queue/lease", o.task ? { owner, kinds: ["task"], lease_seconds: leaseSec } : { owner, kinds: leaseKinds, ...(anyRepo ? {} : { repo }), lease_seconds: leaseSec });
         if (!o.task && lr.status === 400 && leaseKinds.length > 1) { leaseKinds = leaseKinds.length > 2 ? leaseKinds.slice(0, -1) : ["start"]; lr = await cp.call("POST", "/v1/queue/lease", { owner, kinds: leaseKinds, ...(anyRepo ? {} : { repo }), lease_seconds: leaseSec }); }
       }
@@ -1034,73 +1148,155 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
         continue;
       }
       const item = lr.body.item as CpItem | null, token = lr.body.lease_token as string | undefined;
+      const epoch = typeof lr.body.lease_epoch === "number" ? lr.body.lease_epoch : undefined;
       if (!item || !token) {
         const why = String(lr.body.reason ?? "empty");
+        if (!o.task) await ship();
         if (o.drain || once) { if (why !== "empty") end = `nothing leased (${why})`; break; }
         await Promise.race([sleep(pollMs), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
         continue;
       }
       held = item.id;
+      if (!o.task) work.writeHeld(d.lokiDir, { item, lease_token: token, lease_epoch: epoch });
+      const runAbort = new AbortController();
+      let lost = false;
+      const onStop = () => runAbort.abort();
+      stop.signal.addEventListener("abort", onStop, { once: true });
+      // review S5: a beat every third of the lease. A beat that is not answered is retried at the next one, but once the lease would run out
+      // before the next beat with none answered since the last good one, the run is stopped: a worker cut off from the store never runs on past
+      // its lease while another worker may already hold the item.
+      const beatMs = Math.min(STOP_HEAR_S * 1000, Math.max(1000, Math.floor((leaseSec * 1000) / 3))); // #958: a stop is heard within STOP_HEAR_S
+      let lastOk = Date.now(), cutOff = false;
+      let stopped: StopOrder | null = null, stepEnd: ReturnType<typeof setTimeout> | null = null;
+      /** #958: the item was stopped. The run is told who did it and may reach the end of its current step; then its processes are ended. */
+      const stopRun = (order: StopOrder): void => {
+        lost = true;
+        stopped = order;
+        clearInterval(hb);
+        try { writeControlFile(work.stopFile(d.lokiDir, item.id), "cancel", order); } catch { /* the run is ended all the same; its record then names no one */ }
+        stepEnd = setTimeout(() => runAbort.abort(), o.ci.stopStepMs ?? STOP_STEP_S * 1000);
+      };
+      let itemLoki = d.lokiDir, part: PartPrep | null = null, runFolder: string | null = null;
+      let notesDone: { id: string; why?: string }[] = []; // #1030: the directions of the last heartbeat that are where the run reads them, said with the next one
+      let waitSeen: string | null = null; // fleet lane 5: a part run that is waiting out a provider usage limit is stopped and handed back (A0.6), never held here
+      // section 4: the commit of the last checkpoint row of the run's folder, when there is one (plain JSON lines; nothing imported from runner/ckpt)
+      const checkpointOf = async (): Promise<{ checkpoint?: string }> => {
+        try {
+          if (runFolder === null) {
+            if (part) runFolder = join(part.wt, ".loki", "runs", part.runId);
+            else { const ran = await work.runOfItem(d.lokiDir, item.id, o.ci.env ?? process.env); if (ran) runFolder = join(ran.repoDir, ".loki", "runs", ran.runId); }
+          }
+          if (runFolder === null) return {};
+          const lines = readFileSync(join(runFolder, "checkpoints.jsonl"), "utf8").split("\n").filter((l) => l.trim());
+          const c = (JSON.parse(lines[lines.length - 1] ?? "{}") as { commit?: unknown }).commit;
+          return typeof c === "string" && c ? { checkpoint: c } : {};
+        } catch { return {}; }
+      };
+      const beat = async (): Promise<void> => {
+        refreshCheckoutLock(itemLoki, lockId);
+        if (!o.task) work.touchHeld(d.lokiDir, item.id);
+        if (part && !waitSeen) { const w = await providerWaitOf(part.wt, part.runId); if (w.waiting) { waitSeen = w.resetsAt ?? ""; runAbort.abort(); return; } }
+        let okBeat = false;
+        try {
+          const h = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/heartbeat`, leased(token, epoch, { lease_seconds: leaseSec, ...(part ? { stage: "running" } : {}), ...(notesDone.length ? { notes_done: notesDone } : {}), ...(await checkpointOf()) }));
+          if (h.status === 200 && !o.task && !part) notesDone = await notesIn(h.body.notes, itemLoki, o.ci.env ?? process.env).catch(() => []);
+          if (h.status === 409 && h.body.state === "cancelled" && !o.task && !part) { stopRun(stopOrderOf(h.body.stop) ?? { by: "the Hub", from: "hub" }); return; }
+          if (h.status === 409 || h.status === 404) { lost = true; runAbort.abort(); return; }
+          okBeat = h.status === 200;
+        } catch { /* unanswered */ }
+        if (okBeat) { lastOk = Date.now(); return; }
+        if (Date.now() - lastOk + beatMs > leaseSec * 1000) { cutOff = true; lost = true; runAbort.abort(); }
+      };
+      const hb = setInterval(() => { void beat(); }, beatMs);
+      endBeat = () => { clearInterval(hb); if (stepEnd) clearTimeout(stepEnd); stop.signal.removeEventListener("abort", onStop); };
+      runAbort.signal.addEventListener("abort", () => clearInterval(hb), { once: true }); // review 2 item 3: no beat once the run is being stopped
+      void beat(); // the first beat goes out before any clone or fetch: the lease is not left to run down while the work is placed
       // review M2: the store only takes issue refs for start items; the worker checks again before anything reaches `loki start`, and fails an
       // item whose ref is not an issue reference (owner/repo#N or #N, never dash-leading) instead of running it.
       // HUB-QUEUE: an answer item runs `loki answer <run>` in this checkout; a run that is not here is handed back for another worker
+      let answerIn: string | null = null;
       let itemArgv: string[] | undefined, itemFlags: { flags: string[]; env: Record<string, string> } = { flags: [], env: {} };
       if (!o.task && item.kind === "answer") {
-        const a = answerArgv(item, d.lokiDir);
+        const id = item.ref.slice("answer:".length); // #956: the run is in this checkout, or in the folder this runner gave its item
+        const at = existsSync(join(d.lokiDir, "runs", id)) ? null : await work.folderOfRun(d.lokiDir, id, o.ci.env ?? process.env);
+        const a = answerArgv(item, d.lokiDir, at);
+        answerIn = at;
         if (!("argv" in a)) {
           const how = "release" in a ? "release" : "fail";
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/${how}`, how === "release" ? { lease_token: token, reason: (a as { release: string }).release } : { lease_token: token, error: (a as { fail: string }).fail }); } catch { /* the lease expires */ }
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/${how}`, how === "release" ? leased(token, epoch, { reason: (a as { release: string }).release }) : leased(token, epoch, { error: (a as { fail: string }).fail })); } catch { /* the lease expires */ }
           d.err(`loki queue ${name}: ${item.id}: ${"release" in a ? `${a.release}; handed back to the queue` : a.fail}\n`);
-          held = null;
+          free();
           dropCheckoutLock(d.lokiDir, lockId);
           if (once) { last = "release" in a ? 75 : 2; break; }
           if ("release" in a) await Promise.race([sleep(backoffMs(pollMs, ++busy)), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
           continue;
         }
-        itemArgv = a.argv;
+        // #956: killed while it worked on with this very answer: the run has it already, so it goes on as any stopped run does
+        itemArgv = work.hasAnswer(join(at ?? join(d.lokiDir, ".."), ".loki", "runs", a.run)) ? ["start", "--resume", a.run, ...(pr ? [] : ["--no-pr"])] : a.argv;
       } else if (!o.task && item.kind !== "part") {
         const f = await itemStartFlags(item.request);
         if ("error" in f) {
           d.err(`loki queue ${name}: ${item.id}: ${f.error}; failed, not run\n`);
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: f.error }); } catch { /* the lease expires */ }
-          held = null;
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: f.error })); } catch { /* the lease expires */ }
+          free();
           dropCheckoutLock(d.lokiDir, lockId);
           if (once) { last = 2; break; }
           continue;
         }
         itemFlags = f;
       }
+      const given = !o.task && item.kind === "start" ? work.resumeOf(item) : null; // #955: a run another machine handed over
       const brief = !o.task && !itemArgv ? queueBrief(item) : null; // GAP-PODS: a brief (text) start from the Hub
-      if (!o.task && !itemArgv && brief === null && item.kind !== "part" && (normalizeRef(item.ref) !== item.ref || item.ref.startsWith("-"))) {
+      if (!o.task && !itemArgv && !given && brief === null && item.kind !== "part" && (normalizeRef(item.ref) !== item.ref || item.ref.startsWith("-"))) {
         d.err(`loki queue ${name}: ${item.id} is not an issue reference; failed, not run\n`);
-        try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: "not an issue reference (owner/repo#N or #N); not run" }); } catch { /* the lease expires */ }
-        held = null;
+        try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: "not an issue reference (owner/repo#N or #N); not run" })); } catch { /* the lease expires */ }
+        free();
         dropCheckoutLock(d.lokiDir, lockId);
         if (once) { last = 2; break; }
         continue;
       }
-      let runRef = brief ?? item.ref, itemLoki = d.lokiDir, taskRun: { cwd: string; logName: string } | null = null;
+      let runRef = brief ?? item.ref, taskRun: { cwd: string; logName: string } | null = null;
+      let givenEnv: NodeJS.ProcessEnv = {};
+      if (answerIn !== null) {
+        taskRun = { cwd: answerIn, logName: `answer-${item.id}` };
+        itemLoki = join(answerIn, ".loki");
+      }
+      if (given) {
+        const over = await work.takeOver(d.lokiDir, given, o.ci.env ?? process.env, hubToken).catch((e) => ({ fail: `could not take the run over: ${e instanceof Error ? e.message : String(e)}` }));
+        if ("fail" in over) {
+          d.err(`loki queue ${name}: ${item.id} (${item.ref}): ${over.fail}\n`);
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: over.fail })); } catch { /* the lease expires */ }
+          free();
+          dropCheckoutLock(d.lokiDir, lockId);
+          if (once) { last = 1; break; }
+          continue;
+        }
+        givenEnv = over.env;
+        taskRun = { cwd: over.cwd, logName: `run-${given.run_id}` };
+        itemLoki = join(over.cwd, ".loki");
+        itemArgv = ["start", "--resume", given.run_id, ...(given.no_pr ? ["--no-pr"] : [])];
+      }
       if (!o.task && !itemArgv && item.kind !== "part" && (brief !== null || anyRepo) && item.repo && item.repo !== repo && !isLocalRepo(item.repo)) {
         // GAP-PODS: another repository's item runs from a folder of its own under this worker's .loki
         const place = itemPlace(d.lokiDir, item, brief, o.ci.env ?? process.env);
         if ("fail" in place) {
           d.err(`loki queue ${name}: ${item.id} (${item.repo}): ${place.fail}\n`);
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: place.fail }); } catch { /* the lease expires */ }
-          held = null;
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: place.fail })); } catch { /* the lease expires */ }
+          free();
           dropCheckoutLock(d.lokiDir, lockId);
           if (once) { last = 1; break; }
           continue;
         }
         taskRun = { cwd: place.cwd, logName: `item-${item.id}` };
       }
-      let part: PartPrep | null = null; // fleet lane 5: a part item runs in a managed worktree of this worker's clone of the program's origin
+      // fleet lane 5: a part item runs in a managed worktree of this worker's clone of the program's origin
       if (!o.task && item.kind === "part") {
         let pp: PartPrep | { fail: string };
         try { pp = await preparePart(item, d.lokiDir, o.ci.env ?? process.env); } catch (e) { pp = { fail: `could not prepare the part: ${e instanceof Error ? e.message : String(e)}` }; }
         if ("fail" in pp) {
           d.err(`loki queue ${name}: ${item.id} (${item.ref}): ${pp.fail}\n`);
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: pp.fail }); } catch { /* the lease expires */ }
-          held = null;
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: pp.fail })); } catch { /* the lease expires */ }
+          free();
           dropCheckoutLock(d.lokiDir, lockId);
           if (once) { last = 1; break; }
           continue;
@@ -1112,15 +1308,15 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
         try { prep = await prepareTask(cp, item, o.ci.env ?? process.env); } catch (e) { prep = { fail: `could not prepare: ${e instanceof Error ? e.message : String(e)}` }; }
         if ("fail" in prep) {
           d.err(`loki queue ${name}: ${item.id} (${item.repo ?? "?"}): ${prep.fail}\n`);
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: prep.fail }); } catch { /* the lease expires */ }
-          held = null;
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: prep.fail })); } catch { /* the lease expires */ }
+          free();
           if (once) { last = 1; break; }
           continue;
         }
         const h2 = takeCheckoutLock(prep.lokiDir, lockId, d.now());
         if (h2 !== null) {
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, { lease_token: token, reason: `the checkout's queue lock is held by ${h2}` }); } catch { /* the lease expires */ }
-          held = null;
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, leased(token, epoch, { reason: `the checkout's queue lock is held by ${h2}` })); } catch { /* the lease expires */ }
+          free();
           d.err(`loki queue ${name}: ${prep.cwd} is held by ${h2}; ${item.id} handed back to the queue\n`);
           if (once) { end = `another queue worker holds ${prep.cwd} (${h2})`; last = 75; break; }
           await Promise.race([sleep(backoffMs(pollMs, ++busy)), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
@@ -1129,51 +1325,49 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
         runRef = prep.ref; itemLoki = prep.lokiDir; taskLoki = prep.lokiDir; taskRun = { cwd: prep.cwd, logName: prep.logName };
       }
       d.err(`[${item.id}] ${o.task ? `${item.repo} (${taskRun!.cwd})` : item.ref}\n`);
-      const runAbort = new AbortController();
-      let lost = false;
-      const onStop = () => runAbort.abort();
-      stop.signal.addEventListener("abort", onStop, { once: true });
-      runAbort.signal.addEventListener("abort", () => clearInterval(hb), { once: true }); // review 2 item 3: no beat once the run is being stopped
-      // review S5: a beat every third of the lease. A beat that is not answered is retried at the next one, but once the lease would run out
-      // before the next beat with none answered since the last good one, the run is stopped: a worker cut off from the store never runs on past
-      // its lease while another worker may already hold the item.
-      const beatMs = Math.max(1000, Math.floor((leaseSec * 1000) / 3));
-      let lastOk = Date.now(), cutOff = false;
-      let waitSeen: string | null = null; // fleet lane 5: a part run that is waiting out a provider usage limit is stopped and handed back (A0.6), never held here
-      const hb = setInterval(async () => {
-        refreshCheckoutLock(itemLoki, lockId);
-        if (part && !waitSeen) { const w = await providerWaitOf(part.wt, part.runId); if (w.waiting) { waitSeen = w.resetsAt ?? ""; runAbort.abort(); return; } }
-        let okBeat = false;
-        try {
-          const h = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/heartbeat`, { lease_token: token, lease_seconds: leaseSec, ...(part ? { stage: "running" } : {}) });
-          if (h.status === 409 || h.status === 404) { lost = true; runAbort.abort(); return; }
-          okBeat = h.status === 200;
-        } catch { /* unanswered */ }
-        if (okBeat) { lastOk = Date.now(); return; }
-        if (Date.now() - lastOk + beatMs > leaseSec * 1000) { cutOff = true; lost = true; runAbort.abort(); }
-      }, beatMs);
       const t0 = Date.now();
       let res: RunResult;
       try {
         const itemPr = part ? false : typeof item.request?.pr === "boolean" ? item.request.pr : pr; // a part never opens a pull request: the driver's program does
-        res = await d.runner(runRef, { pr: itemPr, ...(d.draft && !part ? { draft: true } : {}), ...(taskRun ?? {}), ...(brief !== null && !taskRun ? { logName: `brief-${item.id}` } : {}), ...(itemArgv ? { argv: itemArgv, logName: `answer-${item.id}` } : itemFlags.flags.length ? { startFlags: itemFlags.flags } : {}), signal: runAbort.signal, env: { ...runHubEnv(o.ci.env ?? process.env, item.id), ...itemFlags.env, ...(item.change_id && !itemArgv ? { LOKI_CHANGE_ID: item.change_id } : {}), ...(reportsOn ? { LOKI_RUNNER_KIND: "queue" } : {}), LOKI_STARTED_BY: `queue:${item.id}`, ...(part ? part.env : {}) } });
+        res = await d.runner(runRef, { pr: itemPr, ...((d.draft || item.request?.draft === true) && !part ? { draft: true } : {}), ...(taskRun ?? {}), ...(brief !== null && !taskRun ? { logName: `brief-${item.id}` } : {}), ...(itemArgv ? { argv: itemArgv, logName: given ? `run-${given.run_id}` : `answer-${item.id}` } : itemFlags.flags.length ? { startFlags: itemFlags.flags } : {}), signal: runAbort.signal,
+          ...(o.task ? {} : { started: (pid: number) => work.writeHeld(d.lokiDir, { item, lease_token: token, lease_epoch: epoch, group: pid }) }),
+          env: { ...runHubEnv(o.task ? o.ci.env ?? process.env : work.runEnvOf(o.ci.env ?? process.env, authEnv), item.id), ...itemFlags.env, ...givenEnv, ...(o.task ? {} : { [RUN_CONTROL_ENV]: work.stopFile(d.lokiDir, item.id) }), ...answeredByEnv(item), ...(item.change_id && !itemArgv ? { LOKI_CHANGE_ID: item.change_id } : {}), ...(!part && /^[0-9a-f]{32}$/.test(item.trace_id ?? "") ? { LOKI_TRACE_ID: item.trace_id! } : {}) /* a goal's part takes its goal's trace instead */, ...(reportsOn ? { LOKI_RUNNER_KIND: "queue" } : {}), LOKI_STARTED_BY: `queue:${item.id}`, ...(part ? part.env : {}) } });
       } catch (e) {
         res = { rc: 1, output: `runner threw: ${e instanceof Error ? e.message : String(e)}` };
       } finally {
         clearInterval(hb);
+        if (stepEnd) clearTimeout(stepEnd);
         stop.signal.removeEventListener("abort", onStop);
       }
       dropCheckoutLock(itemLoki, lockId);
+      let endRunDir: string | null = part ? join(part.wt, ".loki", "runs", part.runId) : null;
+      if (!o.task && !part) { // the run's last events go to the Hub from here: its own live shipping ended with its process
+        const ran = given ? { runId: given.run_id, repoDir: taskRun!.cwd } : answerIn !== null || item.kind === "answer" ? { runId: item.ref.slice("answer:".length), repoDir: answerIn ?? join(d.lokiDir, "..") } : await work.runOfItem(d.lokiDir, item.id, o.ci.env ?? process.env).catch(() => null);
+        if (ran) {
+          const runDir = join(ran.repoDir, ".loki", "runs", ran.runId), end = work.endOfRun(runDir, t0);
+          endRunDir = runDir;
+          work.noteToShip(d.lokiDir, ran.runId, runDir, ran.repoDir);
+          await ship();
+          res = { ...res, runId: res.runId ?? ran.runId, verdict: res.verdict ?? end?.verdict ?? null };
+          if (end?.pr && prIn(res.output) === null) res = { ...res, output: `${res.output}\n${end.pr}\n` };
+        }
+      }
       taskLoki = null;
       if (stop.signal.aborted) {
         d.err(`loki queue ${name}: stopped by ${stopReason}; ${item.ref} (${item.id}) stays leased until its lease expires, then returns to the queue\n`);
         break;
       }
-      if (lost) { d.err(cutOff ? `loki queue ${name}: no heartbeat for ${item.ref} (${item.id}) was answered for a whole lease; its run was stopped (the item returns to the queue when its lease expires)\n` : `loki queue ${name}: the lease on ${item.ref} (${item.id}) was lost (cancelled, or expired and taken); its run was stopped\n`); held = null; continue; }
+      if (stopped) {
+        d.err(`loki queue ${name}: ${item.ref} (${item.id}): ${stopWords(stopped)}; its work is kept on its branch\n`);
+        free();
+        if (once) { last = 130; break; }
+        continue;
+      }
+      if (lost) { d.err(cutOff ? `loki queue ${name}: no heartbeat for ${item.ref} (${item.id}) was answered for a whole lease; its run was stopped (the item returns to the queue when its lease expires)\n` : `loki queue ${name}: the lease on ${item.ref} (${item.id}) was lost (cancelled, or expired and taken); its run was stopped\n`); free(); continue; }
       if (isGuardRefusal(res, runDirSince(itemLoki, t0))) {
         // review S4: another run is active in this checkout (one this worker did not start): hand the item back and wait, with a growing pause
-        try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, { lease_token: token, reason: "another loki run is active in this checkout" }); } catch { /* the lease expires */ }
-        held = null;
+        try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, leased(token, epoch, { reason: "another loki run is active in this checkout" })); } catch { /* the lease expires */ }
+        free();
         d.err(`loki queue ${name}: another loki run is active in this checkout; ${item.ref} (${item.id}) handed back to the queue\n`);
         if (o.drain || once) { end = "another loki run is active in this checkout"; if (once) last = 75; break; }
         await Promise.race([sleep(backoffMs(pollMs, ++busy)), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
@@ -1184,12 +1378,12 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
         const pe = o.ci.env ?? process.env, verdict = res.verdict || (res.rc === 0 ? "COMPLETED (no proof verdict)" : `FAILED (exit ${res.rc})`);
         // A usage limit or an expired login is not a result: the lease goes back as a non-counting event with the reset time (A0.6), so the item, and
         // other tenants' work, is not pinned to this worker while it waits; the driver keeps waiting on the item and counts nothing as failed.
-        const ps = waitSeen !== null ? { kind: "wait" as const, held: false, line: "the provider usage limit was reached during the run" } : await (await import("./issues_run.ts")).partStop(part.wt, res, t0);
+        const ps = waitSeen !== null ? { kind: "wait" as const, held: false, line: "the provider usage limit was reached during the run" } : await (await import("../plan/driver.ts")).partStop(part.wt, res, t0);
         if (ps?.kind === "wait") {
           const resetsAt = waitSeen || (await providerWaitOf(part.wt, part.runId)).resetsAt;
-          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, { lease_token: token, provider_wait: true, reason: ps.line, ...(resetsAt ? { not_before: resetsAt } : {}) }); } catch { /* the lease expires */ }
+          try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/release`, leased(token, epoch, { provider_wait: true, ending: "not_now", reason: ps.line, ...(resetsAt ? { not_before: resetsAt } : {}) })); } catch { /* the lease expires */ }
           d.err(`loki queue ${name}: ${item.id}: ${ps.line}; handed back to the queue${resetsAt ? ` until ${resetsAt}` : ""}, not counted as an attempt\n`);
-          held = null;
+          free();
           if (ps.held) { end = `${ps.line} (this worker stops leasing)`; if (once) last = 75; break; } // a login or credit wait needs a person: this worker takes nothing more
           if (once) { last = 75; break; }
           const ms = resetsAt ? Math.max(pollMs, Date.parse(resetsAt) - Date.now()) : pollMs * 6;
@@ -1197,37 +1391,56 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
           continue;
         }
         let beat = { status: 0, body: {} as Record<string, unknown> };
-        for (let k = 0; k < 3 && beat.status !== 200 && beat.status !== 409 && beat.status !== 404; k++) { try { beat = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/heartbeat`, { lease_token: token, lease_seconds: leaseSec, stage: "pushing" }); } catch { await sleep(1000); } }
-        if (beat.status !== 200) { d.err(`loki queue ${name}: ${item.id}: ${beat.status === 409 || beat.status === 404 ? "the lease was lost before the push" : "the Hub did not confirm the lease before the push"}; nothing was pushed or completed\n`); held = null; if (once) { last = 1; break; } continue; }
-        const pushed = await pushPart(part, pe);
+        for (let k = 0; k < 3 && beat.status !== 200 && beat.status !== 409 && beat.status !== 404; k++) { try { beat = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/heartbeat`, leased(token, epoch, { lease_seconds: leaseSec, stage: "pushing" })); } catch { await sleep(1000); } }
+        if (beat.status !== 200) { d.err(`loki queue ${name}: ${item.id}: ${beat.status === 409 || beat.status === 404 ? "the lease was lost before the push" : "the Hub did not confirm the lease before the push"}; nothing was pushed or completed\n`); free(); if (once) { last = 1; break; } continue; }
+        const pushed = await pushPart(part, pe, hubToken);
         if (!pushed.ok) {
           d.err(`loki queue ${name}: ${item.id}: ${pushed.why}${pushed.lost ? "; not completed" : "; failed"}\n`);
-          if (!pushed.lost) { try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, { lease_token: token, error: pushed.why }); } catch { /* the lease expires */ } }
-          held = null; if (once) { last = 1; break; } continue;
+          if (!pushed.lost) { try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/fail`, leased(token, epoch, { error: pushed.why })); } catch { /* the lease expires */ } }
+          free(); if (once) { last = 1; break; } continue;
         }
         const result = { rc: res.rc, verdict, cost_usd: typeof res.costUsd === "number" ? res.costUsd : null, run_id: part.runId, head: pushed.head, evidence: pushed.evidence, branch: part.names.branch };
         let fin = { status: 0, body: {} as Record<string, unknown> };
-        for (let k = 0; k < 3 && fin.status !== 200 && fin.status !== 409; k++) { try { fin = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/complete`, { lease_token: token, result }); } catch { await sleep(1000); } }
+        for (let k = 0; k < 3 && fin.status !== 200 && fin.status !== 409; k++) { try { fin = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/complete`, leased(token, epoch, { result })); } catch { await sleep(1000); } }
         d.err(`loki queue ${name}: ${item.id}: part ${verdict}, pushed ${part.names.branch} at ${pushed.head.slice(0, 12)}${fin.status === 200 ? "" : fin.status === 409 ? "; the lease was lost before the completion, so the driver does not take it from this worker" : "; the completion was not recorded, its lease will expire"}\n`);
         const rmw = Bun.spawnSync(["git", "-C", part.git, "worktree", "remove", part.wt], { stdout: "pipe", stderr: "pipe" }); // never --force: a worktree git calls unclean stays for a look
         if (rmw.exitCode !== 0) d.err(`loki queue ${name}: ${item.id}: its worktree stays at ${part.wt}\n`);
-        held = null; last = res.rc; if (typeof res.costUsd === "number") spent += res.costUsd;
+        free(); last = res.rc; if (typeof res.costUsd === "number") spent += res.costUsd;
         const row: DigestRow = { ref: item.ref, verdict, pr: null, cost: typeof res.costUsd === "number" ? `$${res.costUsd.toFixed(2)}` : "NOT RECORDED", note: "" };
         rows.push(row); d.onResult?.({ ref: item.ref, res, row, seconds: (Date.now() - t0) / 1000 });
         if (once) break;
         continue;
       }
-      const prUrl = PR_RE.exec(res.output)?.[0] ?? null;
+      const prUrl = prIn(res.output);
       const verdict = res.verdict || (res.rc === 0 ? "COMPLETED (no proof verdict)" : `FAILED (exit ${res.rc})`);
       const result = { rc: res.rc, verdict, pr: prUrl, cost_usd: typeof res.costUsd === "number" ? res.costUsd : null, run_id: res.runId ?? null };
       let fin = { status: 0, body: {} as Record<string, unknown> };
-      for (let k = 0; k < 3 && fin.status !== 200 && fin.status !== 409; k++) {
-        try { fin = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/${res.rc === 0 ? "complete" : "fail"}`, { lease_token: token, result, ...(res.rc === 0 ? {} : { error: verdict }) }); }
-        catch { await sleep(1000); }
+      const why = res.output.replace(/\x1b\[[0-9;]*m/g, "").trim().split("\n").pop() ?? "";
+      // section 3 and 4: the end of an item is decided by rule from what the run left: a run that is done completes, one that failed fails, one that
+      // could not go on for now is handed back with a time, one a person must look at is held. Only a failed one counts against the three tries.
+      const tail = res.output.replace(ANSI_RE, "").trim().split("\n").slice(-12).join("\n").slice(-2000);
+      const dec = endingOf({ rc: res.rc, verdict: res.verdict ?? null, text: tail, openIntents: endRunDir ? openIntents(endRunDir).filter((i) => i.kind !== "repeat_safe").length : 0 }, d.now(), item.attempts);
+      const how = dec.ending === "done" ? "complete" : dec.ending === "failed" ? "fail" : dec.ending === "not_now" ? "release" : "hold";
+      const ending = how === "complete" ? leased(token, epoch, { result })
+        : how === "fail" ? leased(token, epoch, { result, error: res.verdict ? verdict : `${verdict}: ${why}` })
+        : how === "release" ? leased(token, epoch, { ending: "not_now", reason: dec.reason, ...(dec.not_before ? { not_before: dec.not_before } : {}) })
+        : leased(token, epoch, { reason: dec.reason, cause: dec.cause ?? "unknown_act" });
+      if (dec.ending !== "done" && dec.ending !== "failed") d.err(`loki queue ${name}: ${item.ref} (${item.id}): ${ENDING_PLAIN[dec.ending]} ${dec.reason}\n`);
+      // #828: a Hub that is away when the work ends is told when it is back, however long that takes; until then the end is kept beside the item, so a restart
+      // tells it too and the finished work is never done a second time. `--once` and the older queue modes stop asking after three times, as before.
+      const patient = !o.task && !o.drain && !once;
+      if (patient) work.writeHeld(d.lokiDir, { item, lease_token: token, lease_epoch: epoch, end: { how, body: ending } });
+      const settled = (): boolean => fin.status !== 0 && fin.status < 500;
+      for (let k = 0; !settled() && (k < 3 || patient) && !stop.signal.aborted; k++) {
+        try { fin = await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/${how}`, ending); } catch { /* no answer yet */ }
+        if (k === 3) d.err(`loki queue ${name}: the Hub does not answer; the end of ${item.ref} is kept and sent when it does\n`);
+        if (!settled()) await Promise.race([sleep(k < 3 ? 1000 : backoffMs(1000, k - 2)), new Promise((r) => stop.signal.addEventListener("abort", r, { once: true }))]);
       }
-      if (fin.status !== 200) d.err(`loki queue ${name}: could not record the end of ${item.ref} (${item.id}): ${fin.status === 0 ? "no answer" : `HTTP ${fin.status}`}; its lease will expire and the item may run again\n`);
-      held = null;
-      last = res.rc;
+      if (patient && !settled()) break; // stopped while the Hub was away: the kept end goes out at the next start
+      if (fin.status === 409 && fin.body.code === "stale_epoch") d.err(`loki queue ${name}: the lease on ${item.ref} (${item.id}) was taken by a newer one; its end was not recorded\n`);
+      else if (fin.status !== 200) d.err(`loki queue ${name}: could not record the end of ${item.ref} (${item.id}): ${fin.status === 0 ? "no answer" : `HTTP ${fin.status}`}; its lease will expire and the item may run again\n`);
+      free();
+      last = dec.ending === "not_now" ? 75 : dec.ending === "held" || dec.ending === "unknown" ? 77 : res.rc;
       if (typeof res.costUsd === "number") spent += res.costUsd;
       const row: DigestRow = { ref: item.ref, verdict, pr: prUrl, cost: typeof res.costUsd === "number" ? `$${res.costUsd.toFixed(2)}` : res.partial ? partialCostText(res.partial.usd, res.partial.measured, res.partial.total, 2) : "NOT RECORDED", note: g.ok ? "" : `governor unreadable (${g.reason}); proceeded` };
       rows.push(row);
@@ -1379,6 +1592,7 @@ async function controlSub(cp: Cp, sub: string | undefined, rest: readonly string
       return controlList(cp, d, rest.includes("--json"), repo);
     }
     case "remove": case "rm": return controlRemove(cp, rest, d, repo);
+    case "unhold": return controlUnhold(cp, rest, d);
     case "clear":
       if (rest.length > 0) { d.err(`loki queue clear: unexpected argument '${rest[0]}'\n${QUEUE_USAGE}`); return 2; }
       return controlRemove(cp, null, d, repo);
@@ -1702,7 +1916,7 @@ export async function runQueue(args: readonly string[], inject?: Partial<QueueDe
       return 1;
     });
   }
-  if (queueControlOn(inject?.control?.env ?? process.env) && (sub === "work" || (sub !== undefined && (QUEUE_SUBCOMMANDS as readonly string[]).includes(sub)))) {
+  if (queueControlOn(inject?.control?.env ?? process.env) && (sub === "work" || sub === "unhold" || (sub !== undefined && (QUEUE_SUBCOMMANDS as readonly string[]).includes(sub)))) {
     const r = await controlQueue(sub, rest, d, inject?.control ?? {});
     if (r !== null) return r;
   }

@@ -20,17 +20,17 @@
 #      started from a cancelled run's branch): the start line names main as the base;
 #      page tests run in one vitest process per package; the base-red page tests are
 #      known red and never fix-round input; a Wall-only failure gets one fix round and
-#      is delivered PARTIAL; the checkout returns with the same porcelain (no Wall
+#      is delivered NOT PROVEN; the checkout returns with the same porcelain (no Wall
 #      file left untracked); unit-level, run end removes only its own untracked Wall
 #      files whose bytes match the receipt.
 #   6. FireLater#21-shaped runs (the root runs no tests, a task naming frontend/src/lib/api.ts, 2 page tests that import it
-#      red on base): failing the same way they feed one fix round, then are pre-existing and the run is PARTIAL naming
+#      red on base): failing the same way they feed one fix round, then are pre-existing and the run is NOT PROVEN naming
 #      them, also when the fix session answers LOKI_SPEC_CONFLICT; a change that makes one throw a new error (same id) is
 #      never excused, from a task naming api.ts or naming no file (never VERIFIED); real vitest 5.0.5 output of that
 #      case is a different error to sameErrors; unit-level, a test of a named file's stem stays the task's own, an
 #      ignored .next/package.json is not test configuration, and a FAILED split's Reason names its PRs.
 #   7. the FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (npm-installed in the temp dir; SKIP when offline): same-error
-#      page tests delivered PARTIAL; a backend-only change with the frontend suite red on base excused by its recorded errors;
+#      page tests delivered NOT PROVEN; a backend-only change with the frontend suite red on base excused by its recorded errors;
 #      a TypeError under a base-red id never excused; a full-suite-only test whose error changed blocks (ids alone never excuse).
 #   8. USAGE-LIMIT: a session that hits a provider usage limit (stub: the weekly-limit line on stderr, exit 1) in a fix round or in
 #      implement pauses the run: outcome CANCELLED with the limit and its reset on one Reason line, the cut stage records no result
@@ -53,7 +53,7 @@
 #   4c. loki-ts/src/e10ext/commit_filter.ts commitUnsealedWork: keep only the ls-files list (drop
 #      the staged-deletion list); the WIP commit check fails.
 #   5. loki-ts/src/util/conflict_resume.ts wallConflictDefects: return null unless
-#      implement.exit is spec_conflict (the v11.117.0 rule); the mono PARTIAL and set-aside
+#      implement.exit is spec_conflict (the v11.117.0 rule); the mono NOT PROVEN and set-aside
 #      checks fail.
 #   6. loki-ts/src/engine10/stages/verify.ts: drop knownRed from the failures_grouped filter;
 #      the mono fix-input check fails. Set LOKI_E10_VERIFY_BATCH=0 in the run: the one-process
@@ -89,7 +89,7 @@
 #  11. loki-ts/src/engine10/machine.ts: break after one Wall-only round whatever wallSignature says; the
 #      mono2 two-round check fails.
 #  12. conflict_resume.ts wallOnlyAfterFix: demand a passing own test in a quick re-verify too (the pre-L025 rule); the
-#      mono PARTIAL and set-aside checks fail. Ignore carried groups in a quick re-verify: the delivery check fails.
+#      mono NOT PROVEN and set-aside checks fail. Ignore carried groups in a quick re-verify: the delivery check fails.
 #  13. conflict_resume.ts deliverOverWallConflict: drop the every-failing-check-is-excused condition; the delivery check fails
 #      (a known-red check failing differently is delivered).
 #  14. deliverOverWallConflict: skip the mode, tail or restored-event restore (each alone); the delivery check fails.
@@ -106,10 +106,10 @@
 #  20d. repo_profile.ts attributeFullSuite: drop sameAsBase (ids only); real vitest p8 is delivered (both versions).
 #  20e. base_guard.ts: drop .vitest-cache and the files-only find; real vitest 5.1.0 same is not delivered (base runs lose their deps).
 #  20f. verify.ts subtractBase: compare raw ids (no comparableIds); real vitest 2.1.9 one is not delivered.
-#  20g. verify.ts: compare only the checks the last verify fed to the fix round when deciding to rerun the full suite; real vitest p8new ends PARTIAL, not FAILED.
-#  20h. failures.ts normError: normalize any quoted /token as a path; real vitest pathnorm is delivered PARTIAL.
+#  20g. verify.ts: compare only the checks the last verify fed to the fix round when deciding to rerun the full suite; real vitest p8new ends NOT PROVEN, not FAILED.
+#  20h. failures.ts normError: normalize any quoted /token as a path; real vitest pathnorm is delivered NOT PROVEN.
 #  20i. repo_profile.ts sameAsBase and verify.ts known-full-suite: ignore the Unhandled Errors block; real vitest unhandled is excused.
-#  20j. base_guard.ts envChangedSince: skip the dependency listing; real vitest delpkg is delivered PARTIAL and the 6b unit check fails.
+#  20j. base_guard.ts envChangedSince: skip the dependency listing; real vitest delpkg is delivered NOT PROVEN and the 6b unit check fails.
 #  20k. base_guard.ts depsListing: drop the existsSync(Lib/site-packages) guard; on macOS the 6b .venv leg reads null (always withheld).
 #  21. runner_config.ts hiddenConfigChanged: count every added ignored config again; the unit check fails on .next/package.json.
 #  22. issues_epic.ts epicOutcome: drop the delivered-PR suffix of the Reason line; the unit check fails.
@@ -122,24 +122,24 @@
 #  24d. (fl24) repo_profile.ts whyFullSuiteNotExcused: drop the blocked branch; the fl24 unit's blocked case fails.
 #  24f. (fl24) repo_profile.ts attribute: read the suite baseline only for rerun "same" (rebuild dist); mono3 envlocal takes a fix round and the fl24 targeted unit's norerun case reads 0:2.
 #  24h. repo_profile.ts baseRedByIdOn: default on again (anything but 0 reads true; rebuild dist): real vitest changed, p8 and pathnorm are sealed VERIFIED, unhandled
-#       PARTIAL, mono3 changed PARTIAL, and the base budget unit (flaky-new-error, massive-new-error), the fl24 attribution unit (value, shape, names-file,
+#       NOT PROVEN, mono3 changed NOT PROVEN, and the base budget unit (flaky-new-error, massive-new-error), the fl24 attribution unit (value, shape, names-file,
 #       names-symbol) and the fl24 targeted unit (othererr) read excused. Or attribute's absent-rerun path drops sameWay: the targeted unit's othererr reads 2:0.
-#  24g. (fl24) verify.ts attribute call: drop the depsAsIntake condition (rebuild dist); real vitest delpkg is delivered PARTIAL (p9, broken by the deleted package, has no parsed id and is suite-only).
+#  24g. (fl24) verify.ts attribute call: drop the depsAsIntake condition (rebuild dist); real vitest delpkg is delivered NOT PROVEN (p9, broken by the deleted package, has no parsed id and is suite-only).
 #  CF1. (#761) select.ts carriedChecks: return the empty result at once (the quick re-verify result replaces the complete one; rebuild dist): real vitest
-#       delpkg0 is delivered PARTIAL with no suite in the last verify, fixdel0 reads q_suite absent, and the carry unit fails.
+#       delpkg0 is delivered NOT PROVEN with no suite in the last verify, fixdel0 reads q_suite absent, and the carry unit fails.
 #  CF5. verify.ts: `independent_fail: independentFail` without `|| carry.indep.length > 0` (rebuild dist): real vitest delpkg0 reads q_indep False.
 #  CF4. verify.ts settle: compare the previous verify's checks with its carried entries (drop the `.filter((c) => !c.carried)`; rebuild dist): the stall
 #       rerun of the full suite stops firing: real vitest fixstuck ends with its suite only carried ("suite_last fail carried").
-#  CF2. verify.ts: build `pub` without `...carry.checks` (rebuild dist): real vitest delpkg0 is delivered PARTIAL and fixdel0 reads q_suite absent.
+#  CF2. verify.ts: build `pub` without `...carry.checks` (rebuild dist): real vitest delpkg0 is delivered NOT PROVEN and fixdel0 reads q_suite absent.
 #  CF3. select.ts carriedChecks: keep a check the quick verify reran to a pass (drop `ran.has(c.name) ||`): the carry unit fails.
 #  Since 11.221.0 a fix round that changes nothing ends fixing (a session-free re-verify only when every blocking check is a same-error collateral red):
 #  fixstuck runs one round, so its CF4 reading above was measured before that release.
 #  24e. repo_profile.ts sameUnattributableRed: drop the failing_shape comparison (the base-red-shape unit's new-failure case reads pre), or runOnce stops recording failing_shape (it reads noshape).
 #  24f. repo_profile.ts exogenousState: drop the `baseOnly.length` return (the exogenous-red unit's opencode cell reads FAILED).
-#  24g. repo_profile.ts attributedToChange: `!!a && a.names_changed` (the exogenous-red unit's compared cells read PARTIAL).
-#  24i. repo_profile.ts exogenousState: drop the `the base run passed and the head run fails` return (the exogenous-red unit's green-base cells read PARTIAL).
+#  24g. repo_profile.ts attributedToChange: `!!a && a.names_changed` (the exogenous-red unit's compared cells read NOT PROVEN).
+#  24i. repo_profile.ts exogenousState: drop the `the base run passed and the head run fails` return (the exogenous-red unit's green-base cells read NOT PROVEN).
 #  24j. repo_profile.ts exogenousState: `baseRanTooFew(` without `!testsChanged &&` (the exogenous-red unit's grown-suite cell reads not comparable).
-#  24k. repo_profile.ts exogenousState: drop the `headOnly.length` return (the exogenous-red unit's head-only load error cell reads PARTIAL).
+#  24k. repo_profile.ts exogenousState: drop the `headOnly.length` return (the exogenous-red unit's head-only load error cell reads NOT PROVEN).
 #  24l. repo_profile.ts exogenousState: drop the `the base run passed but ran` line (the exogenous-red unit's green-base 10 of 400 cell reads FAILED).
 #  24m. base_guard.ts depsGoneSince: `was.find((n) => have.has(n))` (the exogenous-red unit's gone-package cell names a package that is present).
 #  24h. base_guard.ts linkWorkspaceMembers: `const refused: string[] = [];` in place of the filter that links (the base-tree-members unit's sibling cell reads no-deps).
@@ -148,7 +148,7 @@
 #      or repoProvides drops `<` from its path test (the absolute-path cell returns ["<repo>/dist/x.js"]: a repo file missing on both sides would lift).
 #  P10. load_owner.ts externalMissing: base subset of head instead of set equality (the newdep cell returns ["mypy","newdep"]).
 #  P11. repo_profile.ts couldNotRun: keep every candidate in a touched package (the non-external cell is listed: the founder rule is gone).
-#  P12. verify.ts couldNotNotes: drop the externalCouldNotNotes entry, or externalCouldNotNotes returns [] (the external seal leg reads PARTIAL>PARTIAL although the check was listed).
+#  P12. verify.ts couldNotNotes: drop the externalCouldNotNotes entry, or externalCouldNotNotes returns [] (the external seal leg reads NOT PROVEN>NOT PROVEN although the check was listed).
 #  P13. load_owner.ts harnessLoad: compute external without ownedOnBase's acceptance (on any load error): the named-changed-file cell gets a candidate (a false VERIFIED path through a load error the change caused).
 #  HR1. util/safe_git.ts withTrackedRestored: drop the tracked.has(path) test (the HARNESS-RESTORE cell reads "mine" in place of "theirs"); or return before the restore loop (it reads the rewritten config).
 #  RR1. proof_rerun.ts cachedRerun: drop the tree comparison (the RERUN-REUSE cell reads a reused result second, "[object Object]").
@@ -203,6 +203,7 @@ RS_JOBS="${RS_JOBS:-4}"
 UNITS=()
 unit_start() { # unit_start <name> <function> [args...]
     local name="$1"; shift
+    case " ${RS_UNITS:-$name} " in *" $name "*) ;; *) return 0 ;; esac # RS_UNITS="crash usage" runs a subset (planting a defect)
     UNITS+=("$name")
     while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$RS_JOBS" ]; do sleep 0.2; done
     (
@@ -230,7 +231,7 @@ NAMED="add a del(p) helper next to the api client in frontend/src/lib/api.ts"
 
 # ---- 1-3: help and quoted commands --------------------------------------------
 names="$( (cd "$ROOT/loki-ts" && bun -e 'import { REGISTRY, allNames } from "./src/cli/registry.ts"; console.log(REGISTRY.flatMap((c) => allNames(c)).join("\n"))'); \
-    awk '/^    case "\$command" in$/ { n++ } n == 3 && /^        [a-z_][a-zA-Z0-9_|.-]*\)$/ { sub(/^ +/, ""); sub(/\)$/, ""); print }' "$ROOT/autonomy/loki" | tr '|' '\n')"
+    awk '/^    case "\$command" in$/ { n++ } n == 3 && /^    esac$/ { n = 4 } n == 3 && /^        [a-z_][a-zA-Z0-9_|.-]*\)$/ { sub(/^ +/, ""); sub(/\)$/, ""); print }' "$ROOT/autonomy/loki" | tr '|' '\n')"
 names="$(printf '%s\n' "$names" | grep -v '^-' | grep -v '^$' | sort -u)"
 count="$(printf '%s\n' "$names" | wc -l | tr -d ' ')"
 [ "$count" -ge 100 ] && ok "collected $count registered commands and aliases" || bad "only $count command names collected"
@@ -296,6 +297,7 @@ run_case() { # run_case <name> <stub mode> <signal or ""> -> sets R, OUT, RC
 check_case() { # check_case <name> <expected outcome regex>
     local name="$1" want="$2" b bundle reach=""
     grep -Eq "^Outcome:[[:space:]]+($want)" <<< "$OUT" && ok "$name: outcome is $want (rc $RC)" || { bad "$name: outcome is not $want (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+    ! grep -qE '[0-9]+/100|\([A-F]\)$' <<< "$OUT" && ok "$name: no score or grade is printed beside the outcome (#852)" || bad "$name: the run prints a grade: $(grep -E '[0-9]+/100|\([A-F]\)$' <<< "$OUT" | head -2)"
     [ "$(git -C "$R" branch --show-current)" = feature ] && ok "$name: checkout is back on its start branch" || bad "$name: checkout is on '$(git -C "$R" branch --show-current)', not feature"
     [ "$(git -C "$R" status --porcelain)" = "$BEFORE" ] && ok "$name: git status --porcelain is unchanged" || bad "$name: porcelain was [$BEFORE], now [$(git -C "$R" status --porcelain)]"
     [ "$(cat "$R/notes.txt" 2>/dev/null)" = 'my own notes, not part of the run' ] && ok "$name: the user's untracked file is untouched" || bad "$name: notes.txt changed or vanished"
@@ -513,8 +515,9 @@ rm -f "$M/.loki/CONTINUITY.md" "$M/.loki/STATUS.txt" "$M/.loki/autonomy-state.js
 git -C "$M" checkout -q -b loki/e10-20261101T000000Z-dead # a cancelled run's branch, no commits of its own
 BEFORE="$(git -C "$M" status --porcelain)"
 cp -R "$M" "$T/mono2" # the same start, for the run whose fix round moves the Wall
+# LOKI_SESSION_MODEL=sonnet on the runs that count fix rounds: a named model is the only one allowed, so a stalled round is not followed by one on a stronger model.
 # LOKI_E10_ONE_ROAD=0 on every E2E_STUB_MODE=stack run in this suite: stack leg: tests the stack's checks, the stub writes no proof for this language (frontend and packages TypeScript files, not calc.ts)
-OUT="$(cd "$M" && LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" FAKE_VITEST_LOG="$T/vitest.log" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts \
+OUT="$(cd "$M" && LOKI_SESSION_MODEL=sonnet LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" FAKE_VITEST_LOG="$T/vitest.log" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts \
     E2E_STUB_SNIPPET='export function useSearch(q: string): string { return api.get(`/search?q=${q}`); }' E2E_STUB_WALL=vitestred LOKI_E10_WALL=1 E2E_STUB_PROJECT="$PROJ" \
     LOKI_E10_PLAN=1 LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "add a useSearch(q) hook that calls GET /search through the api client" --no-pr </dev/null 2>&1)"; RC=$?
 EV="$(ls "$M"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
@@ -532,7 +535,7 @@ PY
 )"
 printf '%s\n' "$SUM" | sed 's/^/    mono: /'
 grep -qxF "Loki 10 engine, PR target: main, base: main" <<< "$OUT" && ok "mono: the start line names main as the base, not the cancelled run's branch" || bad "mono: the start line names main as the base (missing the line: Loki 10 engine, PR target: main, base: main)" # PR-BASE: target and base are now the whole first header line (the cap, model and estimate moved to their own lines), so the pin is the exact line
-grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$OUT" && ok "mono: only the Wall fails after one fix round, the repo's own tests pass: delivered PARTIAL (rc $RC)" || { bad "mono: outcome is not PARTIAL (rc $RC)"; printf '%s\n' "$OUT" | tail -15 | sed 's/^/    | /'; }
+grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$OUT" && ok "mono: only the Wall fails after one fix round, the repo's own tests pass: delivered NOT_PROVEN (rc $RC)" || { bad "mono: outcome is not NOT PROVEN (rc $RC)"; printf '%s\n' "$OUT" | tail -15 | sed 's/^/    | /'; }
 grep -qx 'fix_rounds 1' <<< "$SUM" && ok "mono: exactly one fix round on a Wall-only failure" || bad "mono: fix rounds: $(printf '%s\n' "$SUM" | grep fix_rounds)"
 grep -qx 'known_red 3' <<< "$SUM" && ok "mono: the 3 page tests red on base are known red (base run with the head's dependencies linked)" || bad "mono: known red page tests: $(printf '%s\n' "$SUM" | grep known_red)"
 grep -qx 'groups loki_wall_search.test.ts' <<< "$SUM" && ok "mono: the fix round is fed only the Wall failure, never the base-red page tests" || bad "mono: fix input: $(printf '%s\n' "$SUM" | grep groups)"
@@ -899,21 +902,21 @@ console.log(out.join(" | "));
 [ "$VB" = "fine:true | null | fine:true,red:false | null" ] && ok "batch: a throwing afterAll runs alone, an unhandled rejection voids the batch even beside a failed file, assertion failures stay vouched" || bad "batch vouching gave: $VB (want: fine:true | null | fine:true,red:false | null)"
 
 # The same monorepo, but the fix round moves the Wall (E2E_STUB_FIX=rank makes C2 pass, C3 still fails): that round made progress on the Wall, so
-# the next round runs; round 2 changes nothing on the Wall, and only then is the work delivered PARTIAL.
+# the next round runs; round 2 changes nothing on the Wall, and only then is the work delivered NOT PROVEN.
 M2="$T/mono2"
-OUT2="$(cd "$M2" && LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts E2E_STUB_FIX=rank \
+OUT2="$(cd "$M2" && LOKI_SESSION_MODEL=sonnet LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/hooks/useApi.ts E2E_STUB_FIX=rank \
     E2E_STUB_SNIPPET='export function useSearch(q: string): string { return api.get(`/search?q=${q}`); }' E2E_STUB_WALL=vitestred LOKI_E10_WALL=1 E2E_STUB_PROJECT="$PROJ" \
     LOKI_E10_PLAN=1 LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "add a useSearch(q) hook that calls GET /search through the api client" --no-pr </dev/null 2>&1)"; RC2=$?
 EV2="$(ls "$M2"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
 R2="$( [ -n "$EV2" ] && python3 -I -c 'import json,sys; ev=[json.loads(l) for l in open(sys.argv[1]) if l.strip()]; print(sum(1 for e in ev if e["type"]=="fix.round"))' "$EV2")"
-[ "$R2" = 2 ] && grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$OUT2" && ok "mono: a fix round that moves the Wall earns the next round; delivered PARTIAL after the round that does not (rc $RC2)" \
+[ "$R2" = 2 ] && grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$OUT2" && ok "mono: a fix round that moves the Wall earns the next round; delivered NOT_PROVEN after the round that does not (rc $RC2)" \
     || { bad "mono: Wall moved by round 1: fix rounds ${R2:-?}, outcome $(printf '%s\n' "$OUT2" | sed -n 's/^Outcome:[[:space:]]*//p') (rc $RC2)"; printf '%s\n' "$OUT2" | tail -8 | sed 's/^/    | /'; }
 
 # FireLater#21-shaped: backend/ and frontend/ vitest packages, the root runs no tests; frontend/src/lib/api.ts has its own green test, and 4 page tests
 # import the client, 2 red on base (p1 also fails with real vitest's TypeError wording when api.ts contains BROKEN). Each run below starts from a copy.
 #   same:     a lean task naming api.ts, the page tests failing the same way: they feed one fix round (they could be the task's bug), then the same-error
-#             remainder is pre-existing; delivered PARTIAL naming p1 and p2 as capped. Before this the run ended with no PR (SPEC_CONFLICT on FireLater).
-#   conflict: the same, but the fix session answers LOKI_SPEC_CONFLICT: one re-verify (no session) excuses them and the run is still PARTIAL.
+#             remainder is pre-existing; delivered NOT PROVEN naming p1 and p2 as capped. Before this the run ended with no PR (SPEC_CONFLICT on FireLater).
+#   conflict: the same, but the fix session answers LOKI_SPEC_CONFLICT: one re-verify (no session) excuses them and the run is still NOT PROVEN.
 #   changed:  the task's change makes p1 throw a TypeError (same failing id, new error): p1 is never excused, and the run is not delivered.
 #   unnamed:  the same broken change from a task that names no file: p1 is still never excused, and the run is never VERIFIED.
 M3="$T/mono3"
@@ -934,7 +937,7 @@ for leg in same same0 conflict changed unnamed; do cp -R "$M3" "$T/mono3-$leg"; 
 m3() { # m3 <leg> <task> <snippet> [VAR=value...]: one run, then one summary line per fact
     local leg="$1" task="$2" snip="$3"; shift 3
     local d="$T/mono3-$leg"
-    M3OUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/lib/api.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_PROJECT="$PROJ" \
+    M3OUT="$(cd "$d" && env LOKI_SESSION_MODEL=sonnet LOKI_E10_ONE_ROAD=0 PATH="$FIX/vitest-bin:$PATH" E2E_STUB_MODE=stack E2E_STUB_TARGET=frontend/src/lib/api.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_PROJECT="$PROJ" \
         LOKI_E10_NO_FETCH=1 "$@" ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr </dev/null 2>&1)"; M3RC=$?
     local ev; ev="$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
     M3S="$( [ -n "$ev" ] && python3 -I - "$ev" <<'PY'
@@ -955,20 +958,20 @@ PY
 }
 got() { grep -qx "$1" <<< "$M3S"; }
 m3 same "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;'
-got 'fix_rounds 0' && got 'pre_red p1,p2' && got 'capped ' && got 'verdict PARTIAL' && grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$M3OUT" \
+got 'fix_rounds 0' && got 'pre_red p1,p2' && got 'capped ' && got 'verdict NOT_PROVEN' && grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$M3OUT" \
     && ok "mono3 same (COLLATERAL-BASELINE on): base-red page tests that import the named api.ts, unedited with their paired pages unchanged and equal to the intake baseline, are pre-existing at once: no fix round, no COLLATERAL_RED cap (rc $M3RC)" \
     || { bad "mono3 same: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 # 11.209.0 (LOKI_E10_COLLATERAL_RERUN) excuses a test this verify's own base rerun measured red, with no fix round. This leg exists to
 # cover the fix-round path, so it turns that rule off as well as the intake baseline (bisected 2026-12-09: the leg was stale, not the product).
 m3 same0 "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;' LOKI_E10_COLLATERAL_BASELINE=0 LOKI_E10_COLLATERAL_RERUN=0
-got 'fix_rounds 1' && got 'pre_red p1,p2' && got 'capped p1,p2' && got 'verdict PARTIAL' && grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$M3OUT" \
-    && ok "mono3 same0 (LOKI_E10_COLLATERAL_BASELINE=0): the same tests feed one fix round, then are pre-existing; delivered PARTIAL naming them as capped (rc $M3RC)" \
+got 'fix_rounds 1' && got 'pre_red p1,p2' && got 'capped p1,p2' && got 'verdict NOT_PROVEN' && grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$M3OUT" \
+    && ok "mono3 same0 (LOKI_E10_COLLATERAL_BASELINE=0): the same tests feed one fix round, then are pre-existing; delivered NOT_PROVEN naming them as capped (rc $M3RC)" \
     || { bad "mono3 same0: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 m3 conflict "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`;' E2E_STUB_FIX=conflict
-got 'pre_red p1,p2' && got 'verdict PARTIAL' && ok "mono3 conflict: a fix-round conflict over those same failures is re-verified and delivered PARTIAL, not SPEC_CONFLICT (rc $M3RC)" \
+got 'pre_red p1,p2' && got 'verdict NOT_PROVEN' && ok "mono3 conflict: a fix-round conflict over those same failures is re-verified and delivered NOT_PROVEN, not SPEC_CONFLICT (rc $M3RC)" \
     || { bad "mono3 conflict: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 m3 changed "$NAMED" 'export const del = (p: string): string => `DELETE ${p}`; // BROKEN'
-! grep -q '^pre_red .*p1' <<< "$M3S" && ! got 'verdict PARTIAL' && ! got 'verdict VERIFIED' && ! grep -qx 'fix_rounds 0' <<< "$M3S" \
+! grep -q '^pre_red .*p1' <<< "$M3S" && ! got 'verdict NOT_PROVEN' && ! got 'verdict VERIFIED' && ! grep -qx 'fix_rounds 0' <<< "$M3S" \
     && ok "mono3 changed: a base-red test the change breaks with a new error is never pre-existing; fix round, no delivery ($(printf '%s\n' "$M3S" | grep verdict))" \
     || { bad "mono3 changed: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 m3 unnamed "add a del(p) helper to the frontend client" 'export const del = (p: string): string => `DELETE ${p}`; // BROKEN'
@@ -986,7 +989,7 @@ m3 unnamed "add a del(p) helper to the frontend client" 'export const del = (p: 
 #              baseline on this base commit with the error line it recorded there, so they are pre-existing with no fix round (FireLater#24, 2026-11-17: 22 such
 #              page tests blocked a run after next-env.d.ts changed). Ids alone are not enough: the fl24 targeted unit's othererr case.
 #   envlocal0: the same with LOKI_E10_BASE_RED_BY_ID=0: the page tests feed a fix round, which stops with LOKI_SPEC_CONFLICT saying they pre-exist on
-#              base. Every failing id is red in the intake baseline and no failure names the change, so the stop is pre-existing red: PARTIAL with a
+#              base. Every failing id is red in the intake baseline and no failure names the change, so the stop is pre-existing red: NOT PROVEN with a
 #              NOT PROVEN line, never SPEC_CONFLICT.
 M4="$T/mono4"; cp -R "$M3" "$M4"
 printf 'node_modules\n.next/\n.env.local\ntsconfig.tsbuildinfo\n' > "$M4/.gitignore"
@@ -1003,8 +1006,8 @@ got 'fix_rounds 0' && got 'pre_red p1,p2' && ! got 'verdict SPEC_CONFLICT' && ! 
     && ok "mono3 envlocal: with the base rerun left without dependencies, untouched page tests whose every failing id is in the suite's intake baseline, failing with the error it recorded, are pre-existing with no fix round ($(printf '%s\n' "$M3S" | grep verdict))" \
     || { bad "mono3 envlocal: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 m3 envlocal0 "add a del(p) helper to the frontend client" "$UNNAMED_OK" FAKE_VITEST_NEEDS_DEPS=1 E2E_STUB_EDIT_FILE=frontend/.env.local E2E_STUB_EDIT_FROM='API=1' E2E_STUB_EDIT_TO='API=2' E2E_STUB_FIX=prered LOKI_E10_BASE_RED_BY_ID=0
-got 'fix_rounds 1' && got 'verdict PARTIAL' && got 'base_red_conflict True' \
-    && ok "mono3 envlocal0 (LOKI_E10_BASE_RED_BY_ID=0): a fix round that stops saying the base-red failures pre-exist on base, with the baseline agreeing, is delivered PARTIAL with a NOT PROVEN line, not SPEC_CONFLICT (rc $M3RC)" \
+got 'fix_rounds 1' && got 'verdict NOT_PROVEN' && got 'base_red_conflict True' \
+    && ok "mono3 envlocal0 (LOKI_E10_BASE_RED_BY_ID=0): a fix round that stops saying the base-red failures pre-exist on base, with the baseline agreeing, is delivered NOT_PROVEN with a NOT PROVEN line, not SPEC_CONFLICT (rc $M3RC)" \
     || { bad "mono3 envlocal0: $(printf '%s\n' "$M3S" | tr '\n' ' ') (rc $M3RC)"; printf '%s\n' "$M3OUT" | tail -8 | sed 's/^/    | /'; }
 
 # Real vitest 5.0.5 output for the changed case (tests/min/fixtures/failures/vitest-same-id-*.txt): the same failing id with an AssertionError on base and
@@ -1029,7 +1032,7 @@ writeFileSync(h + "/.next/package.json", "{\"type\":\"commonjs\"}\n"); writeFile
 writeFileSync(h + "/web/package.json", "{\"jest\":{\"setupFiles\":[\"x.js\"]}}\n"); writeFileSync(h + "/web/conftest.py", "import os\n"); r.push(rc.hiddenConfigChanged(h, snap).join(","));
 const snap2 = rc.hiddenRunnerConfigs(h); writeFileSync(h + "/.next/package.json", "{\"type\":\"module\"}\n"); r.push(rc.hiddenConfigChanged(h, snap2).join(","));
 const row = (id, outcome, pr, branch) => ({ id, title: id, parent: null, outcome, pr, cost: "$1.00", usd: 1, rc: 0, branch });
-r.push(ep.epicOutcome([row("s1", "PARTIAL", "https://github.com/o/r/pull/31", "loki/a"), row("s2", "PARTIAL", "https://github.com/o/r/pull/32", "loki/b"), row("s4", "SPEC_CONFLICT", null, "loki/e10-x")], [], {}).lines.split("\n")[1].replace(/^Reason: +/, ""));
+r.push(ep.epicOutcome([row("s1", "NOT_PROVEN", "https://github.com/o/r/pull/31", "loki/a"), row("s2", "NOT_PROVEN", "https://github.com/o/r/pull/32", "loki/b"), row("s4", "SPEC_CONFLICT", null, "loki/e10-x")], [], {}).lines.split("\n")[1].replace(/^Reason: +/, ""));
 r.push(ep.epicOutcome([row("s1", "FAILED", null, "loki/a")], [], {}).lines.split("\n")[1].replace(/^Reason: +/, ""));
 console.log(r.join(" | "));
 ' 2>&1)"
@@ -1199,16 +1202,16 @@ RPS="$ROOT/loki-ts/src/runner/repo_profile.ts"; VFS="$ROOT/loki-ts/src/engine10/
 # EXOGENOUS-RED (closed-set-2, 11.158.0 to 11.164.0: hm155462, oc63960 and pw43305 seeds pass the hidden test and were sealed FAILED on suites and test files the
 # change did not write, whose base run never started, was not comparable, or printed no readable id). A failing check the run did not write makes the run FAILED
 # only when it is attributed to the change: a comparable base run shows a failing id not red on base, or a kept failure line names a changed file. Otherwise it
-# holds PARTIAL and is never excused. One state per check (repo_profile.ts exogenousState): compared, cut, not started, unattributable, not comparable (the base
+# holds NOT PROVEN and is never excused. One state per check (repo_profile.ts exogenousState): compared, cut, not started, unattributable, not comparable (the base
 # run cannot load a module head loads, passed without running a test, or, only when no test file changed, ran fewer than half of head's tests).
 # Scope: a suite green on base and red on head (with or without a readable id), and a base run that printed ids where head prints none, are compared and FAILED;
 # a per-file test with no readable id gets no record; a Wall, holdout, the run's own test, lint and a check with no record on a finished verify stay FAILED; LOKI_E10_EXOGENOUS_RED=0 reads no record;
 # LOKI_E10_BASE_UNATTRIBUTED=0 (11.163.0's opt-out) turns off the unattributable state alone.
 # Plants: 24f. repo_profile.ts exogenousState: drop the `baseOnly.length` return (the opencode cell reads FAILED).
-#         24g. repo_profile.ts attributedToChange: `!!a && a.names_changed` (the compared cells read PARTIAL).
-#         24i. repo_profile.ts exogenousState: drop the `return st("compared", Math.max(1, ids.length), "the base run passed` line (the green-base cells read PARTIAL).
-#         24j. repo_profile.ts exogenousState: `baseRanTooFew(` without `!testsChanged &&` (the grown-suite cell reads not comparable and PARTIAL).
-#         24k. repo_profile.ts exogenousState: drop the `headOnly.length` return (the head-only load error cell reads compared:0 and PARTIAL).
+#         24g. repo_profile.ts attributedToChange: `!!a && a.names_changed` (the compared cells read NOT PROVEN).
+#         24i. repo_profile.ts exogenousState: drop the `return st("compared", Math.max(1, ids.length), "the base run passed` line (the green-base cells read NOT PROVEN).
+#         24j. repo_profile.ts exogenousState: `baseRanTooFew(` without `!testsChanged &&` (the grown-suite cell reads not comparable and NOT PROVEN).
+#         24k. repo_profile.ts exogenousState: drop the `headOnly.length` return (the head-only load error cell reads compared:0 and NOT PROVEN).
 #         24l. repo_profile.ts exogenousState: drop the `the base run passed but ran` line (the green-base cell that ran 10 of 400 reads FAILED).
 #         24m. base_guard.ts depsGoneSince: `was.find((n) => have.has(n))` (the gone-package cell reads node_modules: a).
 #         24n. verify.ts: `const gone = ` calls depsGoneSince when the records are built instead of reading goneAtStart (the wiring leg fails: a package a
@@ -1246,8 +1249,8 @@ const bg = await import(process.env.ROOT + "/loki-ts/src/util/base_guard.ts"), {
 r.push([bg.depsGoneSince(g, g, { node_modules: ["a", "b", "c"] }), bg.depsGoneSince(g, g, { node_modules: ["a"] }), bg.depsGoneSince(g, g, undefined), bg.depsGoneSince(g, g + "/pkg", { "pkg/node_modules": ["x"] })].join("+"));
 console.log(r.join(" | "));
 ' 2>&1)"
-X6='not started | not started | cut | unattributable | not comparable | names-line | compared:0 | not comparable | compared:1=FAILED | not comparable=PARTIAL | not comparable | base ran 123 of head'"'"'s 408 tests | compared:1=FAILED | not comparable | compared:1 | compared:0 | compared:0 | FAILED+FAILED+PARTIAL+FAILED | not comparable | not comparable=PARTIAL | compared:1=FAILED | 2/1 | FAILED | FAILED | FAILED | PARTIAL+PARTIAL+PARTIAL+PARTIAL | PARTIAL | FAILED | PARTIAL | FAILED | FAILED | FAILED | PARTIAL | FAILED+PARTIAL | FAILED | PARTIAL | [3,["effect","@fixture/plugin/server"]] | null | node_modules: c+++pkg/node_modules: x'
-[ "$A6" = "$X6" ] && ok "unit: a failing check the run did not write is FAILED when the base run passed, when head cannot load a module base loaded, when base printed ids and head none, when the base comparison did not excuse it (an id not red on base, or every id red on base with another error), when a package installed at intake is gone, or when a failure line names a changed file; a base run cut, not started, unreadable while red, or not comparable (a module head loads and base cannot, a pass with no test run, or fewer than half of head's tests while no test file changed, whether base was red or green) holds PARTIAL; the run's own test, lint, an unrecorded check and the knobs off stay as they were" \
+X6='not started | not started | cut | unattributable | not comparable | names-line | compared:0 | not comparable | compared:1=FAILED | not comparable=NOT_PROVEN | not comparable | base ran 123 of head'"'"'s 408 tests | compared:1=FAILED | not comparable | compared:1 | compared:0 | compared:0 | FAILED+FAILED+NOT_PROVEN+FAILED | not comparable | not comparable=NOT_PROVEN | compared:1=FAILED | 2/1 | FAILED | FAILED | FAILED | NOT_PROVEN+NOT_PROVEN+NOT_PROVEN+NOT_PROVEN | NOT_PROVEN | FAILED | NOT_PROVEN | FAILED | FAILED | FAILED | NOT_PROVEN | FAILED+NOT_PROVEN | FAILED | NOT_PROVEN | [3,["effect","@fixture/plugin/server"]] | null | node_modules: c+++pkg/node_modules: x'
+[ "$A6" = "$X6" ] && ok "unit: a failing check the run did not write is FAILED when the base run passed, when head cannot load a module base loaded, when base printed ids and head none, when the base comparison did not excuse it (an id not red on base, or every id red on base with another error), when a package installed at intake is gone, or when a failure line names a changed file; a base run cut, not started, unreadable while red, or not comparable (a module head loads and base cannot, a pass with no test run, or fewer than half of head's tests while no test file changed, whether base was red or green) holds NOT_PROVEN; the run's own test, lint, an unrecorded check and the knobs off stay as they were" \
     || bad "exogenous-red unit gave: $A6 (want: $X6)"
 VBU="$ROOT/loki-ts/src/engine10/stages/verify.ts"
 grep -q '(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {})' "$VBU" && grep -q 'c.result !== "fail" || !c.ids?.length || preRed.names.includes(c.name) || targetNames.has(c.name) || wallNames0.has(c.name) || isHold(c) || changed.includes(t.path) || exoAttr\[c.name\]) continue;' "$VBU" && grep -q ', ...unrunSuitesCarried(ctx.outputs().verify?.not_proven, checks)\]), ...exoHeld,' "$VBU" && grep -q 'failOuts.set(check, attempt.out)' "$VBU" && grep -q 'names_changed: named(failOuts.get(c) ?? excerpts.get(c) ?? "")' "$VBU" && ! grep -q 'prev\[c.name\]' "$VBU" && grep -q ': headOnly && cmp ? { state: "compared"' "$VBU" && [ "$(grep -c 'withGone(' "$VBU")" = 2 ] && [ "$(grep -c 'depsGoneSince(' "$VBU")" = 1 ] && [ "$(grep -n 'const goneAtStart = new Map' "$VBU" | cut -d: -f1)" -lt "$(grep -n 'await runTests(split.first);' "$VBU" | cut -d: -f1)" ] && grep -q 'const gone = (cwd: string): string | null => goneAtStart.get(' "$VBU" && ok "exogenous-red wiring: verify records one attribution per failing suite or untouched test file it did not excuse (never a Wall, holdout or task-named test, never a file with no failing id), reads the changed-file flag from the whole output, carries no record from an earlier verify, blames a head-only load error only against a live base rerun, blames a package that was gone since intake when verify started (read before its first command, never after), and lists each held check under NOT PROVEN" || bad "exogenous-red wiring: verify does not record exogenous_attribution as the rule needs"
@@ -1322,7 +1325,7 @@ const r = [leg({ p: 1 }), leg({ p: 1, k: "not_run" }), leg({ p: 1, two: 1 }), le
   leg({ inst: { ...CARGO, reason: "install exited 1: bash: line 1: cargo: command not found" } }), leg({ inst: { ...CARGO, reason: "install exited 127: sh: 1: protoc: not found" } }), leg({ inst: { ...CARGO, reason: "install exited 127: error: could not compile the crate" } }), leg({ inst: CARGO, knob: false })];
 console.log(r.join(" | "));
 ' 2>&1)"
-X9="PARTIAL>VERIFIED[1] | PARTIAL>VERIFIED[1] | PARTIAL>VERIFIED[2] | PARTIAL>VERIFIED[1] | PARTIAL | PARTIAL | PARTIAL | PARTIAL | FAILED | PARTIAL | FAILED | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | FAILED | FAILED | FAILED | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | FAILED | PARTIAL | PARTIAL>VERIFIED[1] | PARTIAL>VERIFIED[1] | PARTIAL | PARTIAL | PARTIAL>VERIFIED[1] | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL | PARTIAL"
+X9="NOT_PROVEN>VERIFIED[1] | NOT_PROVEN>VERIFIED[1] | NOT_PROVEN>VERIFIED[2] | NOT_PROVEN>VERIFIED[1] | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | FAILED | NOT_PROVEN | FAILED | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | FAILED | FAILED | FAILED | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | FAILED | NOT_PROVEN | NOT_PROVEN>VERIFIED[1] | NOT_PROVEN>VERIFIED[1] | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN>VERIFIED[1] | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN | NOT_PROVEN"
 [ "$A9" = "$X9" ] && ok "unit, unrunnable check (P1 to P5, D1 to D33, T1 to T3, I1 to I8): a check that could not run on either side stops holding the label only beside the change's own fail-before, pass-after proof, with no changed file in its package, the same start failure on both sides and nothing else open; every planted defect reads the knob-off label, never VERIFIED" \
     || bad "unrunnable-check unit gave: $A9 (want: $X9)"
 
@@ -1360,7 +1363,7 @@ const hl = async (out) => { const x = await lo.harnessLoad({ repoDir: g, baseSha
 r.push(await hl(MY), await hl(MY.replace("E   Module", "E   from calc import f\nE   Module")), await hl(MY.split("mypy" + Q).join("tenacity" + Q)));
 console.log(r.join(" | "));
 ' 2>&1)"
-XX='["mypy"] | ["tornado","typeguard"] | [] | [] | [] | [] | [] | [] | ["mypy"] | ["tornado","typeguard"] | [] | ["full suite: pytest"] | [] | PARTIAL>VERIFIED | PARTIAL>PARTIAL | ["mypy"] | none | []'
+XX='["mypy"] | ["tornado","typeguard"] | [] | [] | [] | [] | [] | [] | ["mypy"] | ["tornado","typeguard"] | [] | ["full suite: pytest"] | [] | NOT_PROVEN>VERIFIED | NOT_PROVEN>NOT_PROVEN | ["mypy"] | none | []'
 [ "$AX" = "$XX" ] && ok "unit, unrunnable external: a harness-owned load error missing the same external modules on base and head, none of them the repo's own, is a could-not-run candidate in the changed package, lifted only beside the change's own proof; a module only head misses, a repo-provided module, and an error naming a changed file give none" \
     || bad "unrunnable-external unit gave: $AX (want: $XX)"
 
@@ -1399,13 +1402,13 @@ v2leg C3b "unknown(every failing id is red on base, but its error differs from t
 v2leg C3s "unknown(a full suite red on base with the same error that verify did not excuse (see its not_excused line)) FAILED" "a full suite is never pre-existing here"
 v2leg C3i "introduced FAILED" "a failing id naming a changed file is introduced"
 v2leg C4 "introduced FAILED" "names_changed is introduced"
-v2leg C5 "unknown(the base run was cut) PARTIAL" "a base run that was not comparable is unknown with its evidence; held at PARTIAL"
+v2leg C5 "unknown(the base run was cut) NOT_PROVEN" "a base run that was not comparable is unknown with its evidence; held at NOT PROVEN"
 v2leg C6 "unknown(no base comparison was recorded for this check) FAILED" "an untouched test with no base comparison is unknown"
 v2leg C13 "introduced FAILED" "a failing task-named test (own_checks) is introduced"
 v2leg C14 "introduced FAILED" "a no-id failing test whose base command did not fail the same way is introduced"
 v2leg C7 "introduced FAILED" "a failing lint is introduced"
 v2leg C8 "none VERIFIED" "a check verify excused (pre_red_checks) is in no class"
-v2leg C9 "none PARTIAL" "a harness-owned failure is in no class"
+v2leg C9 "none NOT_PROVEN" "a harness-owned failure is in no class"
 v2leg C10 "introduced FAILED" "a red Wall check is introduced"
 
 # OWN-PROOF (G3 (a), LOKI_E10_OWN_PROOF, default on): the change's own proof for any tool. Loki runs the kept proof script on the change, in an untouched copy
@@ -1464,7 +1467,7 @@ const { needsChangeProof: n, proofTried: t } = await import("./src/engine10/stag
 const ok = (what, kind) => ({ item: "1", what, ok: true, real: true, cmd: "x", kind }), bad = (what) => ({ item: "1", what, ok: false, exit: 1, out: "x | no match", printed: "no match" });
 const head = [ok("doc", "reader"), ok("unit", "runner")], ctl = [ok("doc", "reader"), ok("unit", "runner")], wo = [bad("doc"), bad("unit")];
 const tried = [t("test fails without the fix: no (warning: the Wall tests also pass on the old code)", null), t("test fails without the fix: yes", null), t("test fails without the fix: inconclusive (timeout)", null), t("", null), t("", { ok: false, checks_without: 19 }), t("", { ok: false, checks_without: 0 }), t("", { ok: true, checks_without: 19 })];
-console.log([[n(true, "VERIFIED", 2), n(true, "VERIFIED", 0), n(false, "VERIFIED", 2), n(true, "PARTIAL", 2)].join(","), tried.join(","), JSON.stringify(f(head, ctl, wo, false)), JSON.stringify(f(head, ctl, wo, true)), JSON.stringify(f(head, ctl, wo))].join(" "));' 2>&1)"
+console.log([[n(true, "VERIFIED", 2), n(true, "VERIFIED", 0), n(false, "VERIFIED", 2), n(true, "NOT_PROVEN", 2)].join(","), tried.join(","), JSON.stringify(f(head, ctl, wo, false)), JSON.stringify(f(head, ctl, wo, true)), JSON.stringify(f(head, ctl, wo))].join(" "));' 2>&1)"
 [ "$CPF" = 'true,false,false,false true,false,false,false,true,false,false ["unit"] ["doc","unit"] ["doc","unit"]' ] && ok "CHANGE-PROOF: a code change is held only when its proof was tried and showed nothing, and a file read is not that proof" || bad "CHANGE-PROOF gave: $CPF"
 
 # Base run budget (v131 STALLED tq runs): a suite that takes ~250 s on the change got 60 s on base, timed out, and its pre-existing red was blamed on the change.
@@ -1762,15 +1765,15 @@ ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-fil
 # ---- 7: the same FireLater#21 shapes on real vitest 2.1.9 and 5.1.0 (installed into a temp dir; skipped when npm cannot fetch them) ----------------
 # The stand-in vitest above cannot show what real vitest does: 5.1 writes node_modules/.vitest-cache on every run, and 2.1.9 prints "x page 1 > title"
 # where 5.x prints "x title". Per version, with LOKI_RISK_TIER=medium so the full suites run:
-#   same:    p1 and p2 red on base fail the same way: pre-existing after one fix round; PARTIAL.
+#   same:    p1 and p2 red on base fail the same way: pre-existing after one fix round; NOT PROVEN.
 #   one:     only p1 red on base: its base rerun runs alone (real vitest output) while head ran batched (Loki's per-file text), so only the full
-#            "file > describe > title" ids are compared (2.1.9 prints the describe path on its x line, the batch text does not); PARTIAL.
+#            "file > describe > title" ids are compared (2.1.9 prints the describe path on its x line, the batch text does not); NOT PROVEN.
 #   backend: a backend-only change (FireLater#21 s1-s3) with p1 and p2 red on base: the frontend full suite fails with exactly the base errors, so it is
 #            excused by its recorded errors and the run is delivered.
 #   changed: the change makes p1 throw a TypeError (same id): p1 is never excused and the run is not delivered.
 #   p8new:   p8 passes on base and the change breaks it with a new error; only the full suite runs it, and base-red p1 (excused after one round) stays red.
 #   delpkg0: delpkg with LOKI_E10_COLLATERAL_RERUN=0, so the base-red pages draw a fix round and the quick re-verify after it excuses them; the suite failure the
-#            complete verify saw (a deleted package) stays in force (#761: it used to vanish, PARTIAL).
+#            complete verify saw (a deleted package) stays in force (#761: it used to vanish, NOT PROVEN).
 #   fixdel:  every default; the change breaks api.get and deletes a package; the fix round repairs api.get; the suite failure stands (verify 2 is complete).
 #   fixstuck: as fixdel, but the fix round changes nothing: fixing ends after that one round (11.221.0), and the complete verify's suite failure stands.
 #   fixdel0: the same as fixdel with LOKI_E10_COLLATERAL_RERUN=0: base-red p1 keeps verify 2 quick; it reruns api.test and p2 to p4 to a pass (cleared) and carries the suite;
@@ -1808,7 +1811,7 @@ rv_fixture() { # rv_fixture <dir> <0: p1 and p2 red | 1: only p8 red | 2: only p
 }
 rv_run() { # rv_run <dir> <replace text or ""> <snippet> [target task]
     local d="$1" rep="$2" snip="$3" tgt="${4:-frontend/src/lib/api.ts}" task="${5:-$NAMED}" ev
-    RVOUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 E2E_STUB_MODE=stack E2E_STUB_TARGET="$tgt" E2E_STUB_SNIPPET="$snip" ${rep:+E2E_STUB_REPLACE="$rep"} E2E_STUB_PROJECT="$PROJ" E2E_STUB_RM="${RVRM:-}" \
+    RVOUT="$(cd "$d" && env LOKI_SESSION_MODEL=sonnet LOKI_E10_ONE_ROAD=0 E2E_STUB_MODE=stack E2E_STUB_TARGET="$tgt" E2E_STUB_SNIPPET="$snip" ${rep:+E2E_STUB_REPLACE="$rep"} E2E_STUB_PROJECT="$PROJ" E2E_STUB_RM="${RVRM:-}" \
         LOKI_RISK_TIER=medium LOKI_E10_NO_FETCH=1 ${TOM[@]+"${TOM[@]}"} bash "$ROOT/bin/loki" "$task" --no-pr </dev/null 2>&1)"; RVRC=$?
     ev="$(ls "$d"/.loki/runs/*/events.jsonl 2>/dev/null | head -1)"
     RVS="$( [ -n "$ev" ] && python3 -I - "$ev" <<'PY'
@@ -1847,63 +1850,63 @@ unit_rv() { # unit_rv <version> <case>
     same)
     rv_fixture "$T/rv-$ver-same" 0 "$RVROOT/$ver"; rv_run "$T/rv-$ver-same" "" 'export const del = (p: string): string => `DELETE ${p}`;'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver same: /"
-    grep -qx 'pre_red p1,p2' <<< "$RVS" && grep -qx 'verdict PARTIAL' <<< "$RVS" \
-        && ok "real vitest $ver same: base-red page tests failing the same way are pre-existing after one round; PARTIAL (rc $RVRC)" \
+    grep -qx 'pre_red p1,p2' <<< "$RVS" && grep -qx 'verdict NOT_PROVEN' <<< "$RVS" \
+        && ok "real vitest $ver same: base-red page tests failing the same way are pre-existing after one round; NOT_PROVEN (rc $RVRC)" \
         || { bad "real vitest $ver same: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     one)
     rv_fixture "$T/rv-$ver-one" 2 "$RVROOT/$ver"; rv_run "$T/rv-$ver-one" "" 'export const del = (p: string): string => `DELETE ${p}`;'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver one: /"
-    grep -qx 'pre_red p1' <<< "$RVS" && grep -qx 'verdict PARTIAL' <<< "$RVS" \
-        && ok "real vitest $ver one: a lone base-red page test (base run alone, head batched) is known red by its full id; PARTIAL (rc $RVRC)" \
+    grep -qx 'pre_red p1' <<< "$RVS" && grep -qx 'verdict NOT_PROVEN' <<< "$RVS" \
+        && ok "real vitest $ver one: a lone base-red page test (base run alone, head batched) is known red by its full id; NOT_PROVEN (rc $RVRC)" \
         || { bad "real vitest $ver one: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     backend)
     rv_fixture "$T/rv-$ver-backend" 0 "$RVROOT/$ver"; rv_run "$T/rv-$ver-backend" "" 'export const sub = (a: number, b: number): number => a - b;' backend/src/util.ts "add a sub(a, b) helper next to add in backend/src/util.ts"
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver backend: /"
-    grep -qx 'suite_ran False' <<< "$RVS" && grep -qx 'suite_excused False' <<< "$RVS" && grep -qx 'fix_rounds 0' <<< "$RVS" && grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" \
+    grep -qx 'suite_ran False' <<< "$RVS" && grep -qx 'suite_excused False' <<< "$RVS" && grep -qx 'fix_rounds 0' <<< "$RVS" && grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" \
         && ok "real vitest $ver backend: the frontend suite, in a package the change did not touch and that does not depend on backend, is not run (rw-01; it used to run and be excused by its base errors); delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver backend: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     changed)
     rv_fixture "$T/rv-$ver-changed" 0 "$RVROOT/$ver"; rv_run "$T/rv-$ver-changed" "$REP_LABEL" '  label: undefined as unknown as (p: string) => string,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver changed: /"
-    ! grep -q '^pre_red .*p1' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
+    ! grep -q '^pre_red .*p1' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver changed: a base-red test the change breaks with a TypeError is never excused; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver changed: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     p8)
     rv_fixture "$T/rv-$ver-p8" 1 "$RVROOT/$ver"; rv_run "$T/rv-$ver-p8" "$REP_EXTRA" '  extra: undefined as unknown as (p: string) => string,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver p8: /"
-    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] && grep -qE '^not_excused not excused: full suite.*error text differs' <<< "$RVS" \
+    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] && grep -qE '^not_excused not excused: full suite.*error text differs' <<< "$RVS" \
         && ok "real vitest $ver p8: a full-suite-only test red on base, now failing with a new error, is not excused by its id; not delivered, and the receipt says the error text differs ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver p8: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     p8new)
     rv_fixture "$T/rv-$ver-p8new" 2 "$RVROOT/$ver"; rv_run "$T/rv-$ver-p8new" "$REP_EXTRA" '  extra: undefined as unknown as (p: string) => string,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver p8new: /"
-    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
+    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver p8new: a test passing on base that the change breaks with a new error, reached only by dynamic import, is never excused; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver p8new: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     pathnorm)
     rv_fixture "$T/rv-$ver-pathnorm" 0 "$RVROOT/$ver"; rv_run "$T/rv-$ver-pathnorm" "$REP_LABEL" '  label: (p: string): string => `GET /admin${p}`,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver pathnorm: /"
-    ! grep -q '^pre_red .*p1' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
+    ! grep -q '^pre_red .*p1' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver pathnorm: a base-red test whose asserted URL changed from GET /p to GET /admin/p is not the same error; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver pathnorm: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     unhandled)
     rv_fixture "$T/rv-$ver-unhandled" 2 "$RVROOT/$ver" side; rv_run "$T/rv-$ver-unhandled" "" 'Promise.reject(new Error("boom"));' frontend/src/lib/side.ts "add a side effect to frontend/src/lib/side.ts"
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver unhandled: /"
-    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
+    grep -qx 'suite_excused False' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver unhandled: a full suite with a new Unhandled Errors block (all tests pass, the base-red p1 same error) is not excused; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver unhandled: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     delpkg)
     rv_fixture "$T/rv-$ver-delpkg" 0 "$RVROOT/$ver" dep; RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg" "" 'export const del = (p: string): string => `DELETE ${p}`;'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg: /"
-    ! grep -q '^pre_red .*p9' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
+    ! grep -q '^pre_red .*p9' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver delpkg: a test that fails because the change deleted an installed package is not excused by a base run that sees the same deleted package; not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver delpkg: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
@@ -1912,7 +1915,7 @@ unit_rv() { # unit_rv <version> <case>
     LOKI_E10_COLLATERAL_RERUN=0 E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
         rv_run "$T/rv-$ver-fixdel0" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel0: /"
-    grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail carried' <<< "$RVS" \
+    grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail carried' <<< "$RVS" \
         && grep -qx 'suite_np True' <<< "$RVS" && grep -qx 'noop_held fix round 2' <<< "$RVS" \
         && ok "real vitest $ver fixdel0: the quick re-verify after the fix round reran api.test and p2 to p4 to a pass and cleared them, and carried the suite failure it did not rerun; round 2 changed nothing, so fixing ended with no re-verify (11.221.0) and the carried suite failure is named in the receipt; not delivered" \
         || { bad "real vitest $ver fixdel0: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
@@ -1931,7 +1934,7 @@ unit_rv() { # unit_rv <version> <case>
     E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
         rv_run "$T/rv-$ver-fixdel" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel: /"
-    ! grep -qE '^verdict (PARTIAL|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" && [ -n "$RVS" ] \
+    ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" && [ -n "$RVS" ] \
         && ok "real vitest $ver fixdel: every setting at its default, a fix round repairs the test the change broke while a deleted package still fails the suite; the suite failure stands, not delivered ($(printf '%s\n' "$RVS" | grep verdict))" \
         || { bad "real vitest $ver fixdel: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
@@ -1956,9 +1959,9 @@ unit_rv() { # unit_rv <version> <case>
 #   touched:   the change breaks core's own test: FAILED.
 #   newerr:    the change makes legacy's base-red test throw a new error under the same id: never excused, FAILED.
 #   limit:     verify is stopped at its limit while core's suite (the owner's, which always runs; 11.223.0 skips app's) still runs and nothing that ran
-#              failed: PARTIAL (never FAILED, never VERIFIED), core named.
+#              failed: NOT PROVEN (never FAILED, never VERIFIED), core named.
 #   limitearly: the limit (1 s) lands before any package suite starts, so the pre-red legacy test, not yet measured on base, draws a fix round and a quick
-#              re-verify follows: still PARTIAL, and the receipt still names core's suite (the quick verify used to drop it and keep only a bare "full suite"; the
+#              re-verify follows: still NOT PROVEN, and the receipt still names core's suite (the quick verify used to drop it and keep only a bare "full suite"; the
 #              8 s limit case read that way once under load).
 #   carry:     (unit) a quick verify that runs a suite drops that suite's carried "not run" line and keeps the others (Fable's review of 53dabb6d8).
 #   limitred:  the same stop with core's own test red: FAILED, not delivered as passing.
@@ -1966,9 +1969,9 @@ unit_rv() { # unit_rv <version> <case>
 #              through it). The base run reads the base copy of core, never the changed one: legacy is excused in links, and in linksnewerr (the change makes
 #              legacy's assertion receive "5" where base received "2"; a base run through the head's node_modules would receive "5" too and excuse it) it is not.
 #   norunner:  the test command cannot start in this checkout (hermes-agent#147745: every per-file check failed in 0.06 s with no test id): each check fails
-#              the same way with the change removed, so none is a failure of the change or fix-round input; disclosed, PARTIAL, never FAILED or VERIFIED.
+#              the same way with the change removed, so none is a failure of the change or fix-round input; disclosed, NOT PROVEN, never FAILED or VERIFIED.
 # Planted defects (each reverted afterwards; run from source; the unit-level ones are in the RW-01 block of tests/min/scope-and-fix.sh):
-#   RWa. package_suite.ts scopedOutNote without the "n/a: " prefix: clean is PARTIAL (every monorepo run would be capped).
+#   RWa. package_suite.ts scopedOutNote without the "n/a: " prefix: clean is NOT PROVEN (every monorepo run would be capped).
 #   RWb. package_suite.ts runPackageSuites: a timed-out or not-started suite gets an "n/a: " note in place of "not run: "; ownerslow and limit are VERIFIED.
 #   RWc. verify.ts: drop the ensureBase loop after the head suites; clean is FAILED (legacy is never measured on base, so never excused).
 #   RWd. repo_profile.ts attributeFullSuite: ids only (drop the same-error comparison); newerr excuses legacy.
@@ -2069,7 +2072,7 @@ fi
 if scope_want ownerslow; then
 SR="$T/scope-ownerslow"; scope_fixture "$SR" slowcore; scope_run "$SR" "$SCOPE_OK" LOKI_E10_SUITE_TIMEOUT_S=3
 [ -n "${RS_SHOW:-}" ] && printf 'ownerslow rc=%s\n%s\n' "$SCRC" "$SCS"
-[ "$(scope_get verdict)" = PARTIAL ] && ok "scope ownerslow: the suite of the package that owns the change did not finish: PARTIAL, never VERIFIED" || bad "scope ownerslow: verdict $(scope_get verdict), want PARTIAL"
+[ "$(scope_get verdict)" = NOT_PROVEN ] && ok "scope ownerslow: the suite of the package that owns the change did not finish: NOT_PROVEN, never VERIFIED" || bad "scope ownerslow: verdict $(scope_get verdict), want NOT_PROVEN"
 case "$(scope_get not_proven)" in *"not run: full suite: @ws/core"*) ok "scope ownerslow: the owner's suite is named NOT PROVEN" ;; *) bad "scope ownerslow: the owner's suite is not on NOT PROVEN: $(scope_get not_proven) / n/a: $(scope_get not_applicable)" ;; esac
 fi
 if scope_want touched; then
@@ -2086,13 +2089,13 @@ fi
 if scope_want limit; then
 SR="$T/scope-limit"; scope_fixture "$SR" slowcore; scope_run "$SR" "$SCOPE_OK" LOKI_E10_VERIFY_MAX_S=8
 [ -n "${RS_SHOW:-}" ] && printf 'limit rc=%s\n%s\n' "$SCRC" "$SCS"
-[ "$(scope_get verdict)" = PARTIAL ] && ok "scope limit: verify stopped at its limit with nothing red: PARTIAL, never FAILED and never VERIFIED" || bad "scope limit: verdict $(scope_get verdict), want PARTIAL (stopped: $(scope_get stopped))"
+[ "$(scope_get verdict)" = NOT_PROVEN ] && ok "scope limit: verify stopped at its limit with nothing red: NOT_PROVEN, never FAILED and never VERIFIED" || bad "scope limit: verdict $(scope_get verdict), want NOT_PROVEN (stopped: $(scope_get stopped))"
 case "$(scope_get not_proven)" in *"full suite: @ws/core"*) ok "scope limit: the suite that did not finish is named NOT PROVEN" ;; *) bad "scope limit: the unfinished suite is not named: $(scope_get not_proven)" ;; esac
 fi
 if scope_want limitearly; then
 SR="$T/scope-limitearly"; scope_fixture "$SR" slowapp; scope_run "$SR" "$SCOPE_OK" LOKI_E10_VERIFY_MAX_S=1 LOKI_E10_COLLATERAL_RERUN=0
 [ -n "${RS_SHOW:-}" ] && printf 'limitearly rc=%s\n%s\n' "$SCRC" "$SCS"
-[ "$(scope_get verdict)" = PARTIAL ] && ok "scope limitearly: a verify limit that lands before any suite starts is PARTIAL, never FAILED and never VERIFIED" || bad "scope limitearly: verdict $(scope_get verdict), want PARTIAL"
+[ "$(scope_get verdict)" = NOT_PROVEN ] && ok "scope limitearly: a verify limit that lands before any suite starts is NOT PROVEN, never FAILED and never VERIFIED" || bad "scope limitearly: verdict $(scope_get verdict), want NOT_PROVEN"
 # Two early paths, decided by how far verify got before the 1 s limit (machine load moves it): the limit lands after verify chose its suites, a fix round and a
 # quick re-verify follow, and the carried suite names must survive; or it lands during the targeted tests, before any suite is chosen, and the receipt names the stop.
 if [ "$(scope_get quick_verifies)" -ge 1 ] 2>/dev/null; then
@@ -2128,7 +2131,7 @@ fi
 if scope_want norunner; then
 SR="$T/scope-norunner"; scope_fixture "$SR" norunner; scope_run "$SR" "$SCOPE_OK"
 [ -n "${RS_SHOW:-}" ] && printf 'norunner rc=%s\n%s\n%s\n' "$SCRC" "$SCS" "$(printf '%s\n' "$SCOUT" | tail -8)"
-[ "$(scope_get verdict)" = PARTIAL ] && ok "scope norunner: a test command that cannot start, on base as on head, is PARTIAL, never FAILED and never VERIFIED" || bad "scope norunner: verdict $(scope_get verdict), want PARTIAL (failed: $(scope_get failed))"
+[ "$(scope_get verdict)" = NOT_PROVEN ] && ok "scope norunner: a test command that cannot start, on base as on head, is NOT PROVEN, never FAILED and never VERIFIED" || bad "scope norunner: verdict $(scope_get verdict), want NOT_PROVEN (failed: $(scope_get failed))"
 [ "$(scope_get fix_rounds)" = 0 ] && [ -z "$(scope_get failed)" ] && ok "scope norunner: no check is a failure of the change and no fix round is spent" || bad "scope norunner: fix rounds $(scope_get fix_rounds), failed checks: $(scope_get failed)"
 case "$(scope_get not_proven)" in *"the test command does not run in this checkout"*"preload not found"*) ok "scope norunner: the receipt says the test command does not run in this checkout, with the error" ;; *) bad "scope norunner: not disclosed: $(scope_get not_proven)" ;; esac
 fi
@@ -2244,12 +2247,12 @@ PY
 
     # LATE-RECOVERY: work restored after the last check ran is never sealed VERIFIED. The implement session writes multiply() and a second file, sets only the
     # second file aside and ends normally. With the session-end restore off (LOKI_E10_SESSION_RECOVERY=0) verify passes on the tree without that file and the
-    # commit stage restores it: delivered, label held at PARTIAL, the receipt names the file. With the default (restored when the session ends, before verify)
+    # commit stage restores it: delivered, label held at NOT PROVEN, the receipt names the file. With the default (restored when the session ends, before verify)
     # the same run is VERIFIED: verify ran on the restored tree.
-    wr_late() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); np=r.get("not_proven",[]); print(r.get("verdict"), sum("no check saw extra.ts; the label is held at PARTIAL" in n for n in np), sum(n.startswith("work recovered: ") and n.endswith("(disclosed, does not cap)") for n in np))' "$run/receipt.json" 2>&1; }
+    wr_late() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); np=r.get("not_proven",[]); print(r.get("verdict"), sum("no check saw extra.ts; the label is held at NOT PROVEN" in n for n in np), sum(n.startswith("work recovered: ") and n.endswith("(disclosed, does not cap)") for n in np))' "$run/receipt.json" 2>&1; }
     wr_run late E2E_STUB_MODE=done E2E_STUB_FIX= E2E_STUB_STASH=implement E2E_STUB_STASH_THEN=partial LOKI_E10_SESSION_RECOVERY=0
     f="$(wr_late)"
-    [ "$f" = "PARTIAL 1 0" ] && ok "late: a file restored at the commit stage, after verify passed without it, is delivered with the label held at PARTIAL and named on the receipt" || { bad "late facts: $f (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; cat "$T/wr-late.mark.err" 2>/dev/null | sed 's/^/    | stub: /'; }
+    [ "$f" = "NOT_PROVEN 1 0" ] && ok "late: a file restored at the commit stage, after verify passed without it, is delivered with the label held at NOT PROVEN and named on the receipt" || { bad "late facts: $f (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; cat "$T/wr-late.mark.err" 2>/dev/null | sed 's/^/    | stub: /'; }
     git -C "$R" show "loki/$(basename "$run"):extra.ts" >/dev/null 2>&1 && wr_has_multiply && ok "late: the restored file and the change are both on the run's branch" || bad "late: loki/$(basename "$run") lacks extra.ts or multiply()"
     wr_run early E2E_STUB_MODE=done E2E_STUB_FIX= E2E_STUB_STASH=implement E2E_STUB_STASH_THEN=partial
     f="$(wr_late)"
@@ -2290,7 +2293,7 @@ const yn = (...b: boolean[]): string => b.map((x) => (x ? "y" : "n")).join("");
   const u = (v: unknown) => JSON.stringify(bg.unverifiedRecovered(r.runDir, r.dir, v));
   const late = bg.workRecoveryNotes(r.runDir, r.dir, ["new.ts"]);
   out.late = yn(u({ file_hashes: seen }) === "[]", u({ file_hashes: { "calc.ts": seen["calc.ts"] } }) === '["new.ts"]', u({ file_hashes: { ...seen, "new.ts": "0".repeat(64) } }) === '["new.ts"]', u(undefined) === JSON.stringify(both), u({ checks: [] }) === JSON.stringify(both),
-    late.length === 1 && late[0].includes("no check saw new.ts; the label is held at PARTIAL"), bg.capLateRecovery("VERIFIED", ["new.ts"]) === "PARTIAL" && bg.capLateRecovery("ALREADY_SATISFIED", ["x"]) === "PARTIAL" && bg.capLateRecovery("VERIFIED", []) === "VERIFIED" && bg.capLateRecovery("FAILED", ["x"]) === "FAILED" && bg.capLateRecovery("PARTIAL", ["x"]) === "PARTIAL");
+    late.length === 1 && late[0].includes("no check saw new.ts; the label is held at NOT PROVEN"), bg.capLateRecovery("VERIFIED", ["new.ts"]) === "NOT_PROVEN" && bg.capLateRecovery("ALREADY_SATISFIED", ["x"]) === "NOT_PROVEN" && bg.capLateRecovery("VERIFIED", []) === "VERIFIED" && bg.capLateRecovery("FAILED", ["x"]) === "FAILED" && bg.capLateRecovery("NOT_PROVEN", ["x"]) === "NOT_PROVEN");
 }
 { // preexisting: an entry made on the run branch that is in the start record (a resumed run) is never read
   const r = repo("pre"); g(r.dir, "checkout", "-q", "-b", BR); appendFileSync(join(r.dir, "calc.ts"), "// before the record\n"); g(r.dir, "stash", "push", "-q"); const pre = stashes(r.dir);
@@ -2358,7 +2361,7 @@ for (const [k, v] of Object.entries(out)) console.log(`${k}=${v}`);
 TS
     U="$(cd "$ROOT/loki-ts" && bun "$T/wr-unit.ts" "$ROOT/loki-ts/src" "$FIX/repo" "$T" 2>&1)"
     has "unit ok: a stash made on the run branch during the run is applied, verified and dropped (tracked and untracked), the user's earlier entry untouched, one receipt line, a second pass does nothing" "$U" "ok=yyyyyyy"
-    has "unit late: a restored file is checked only when the last verify hashed the bytes it has now; otherwise VERIFIED and ALREADY_SATISFIED are held at PARTIAL and the receipt names the file" "$U" "late=yyyyyyy"
+    has "unit late: a restored file is checked only when the last verify hashed the bytes it has now; otherwise VERIFIED and ALREADY_SATISFIED are held at NOT PROVEN and the receipt names the file" "$U" "late=yyyyyyy"
     has "unit preexisting: an entry in the start record is never applied or dropped, even on the run branch" "$U" "preexisting=yyyy"
     has "unit foreign: an entry made during the run on another branch is left and disclosed with its ref" "$U" "foreign=yyyy"
     has "unit conflict: a stash whose file has another change is kept and named, the tree byte-identical, nothing unmerged" "$U" "conflict=yyyyy"
@@ -2375,6 +2378,99 @@ TS
     if grep -Eq '^[a-z_]+=[yn]*n[yn]*$' <<< "$U" || ! grep -q '^made_on=' <<< "$U"; then printf '%s\n' "$U" | sed 's/^/    | /'; fi
 }
 # ---- WORK-RECOVERY end ------------------------------------------------------------------------------------------------------------------------------
+
+# ---- 11: CRASH-RESUME begin (#353): work a killed run had written is the run's change when it goes on ---------------------------------------------
+# A real run on the stub is killed with its worker (SIGKILL to both process groups, the reboot shape: no handler runs) inside its implement session, then
+# the same goal is started again. Asserts:
+#   wrote:   the session had written mult.ts (untracked). The second start goes on with the same run, its session says the work is already there, and the
+#            run ends VERIFIED with mult.ts in the committed change (receipt base to head), receipt.resumed true; never ALREADY_SATISFIED.
+#   there:   the base already has mult.ts and the killed session wrote nothing: ALREADY_SATISFIED, with a person's own untracked file in the folder.
+#   theirs:  the base has no mult.ts; a person has one of their own, uncommitted. "It is already there" is then not true of the base: never ALREADY_SATISFIED,
+#            and their file stays theirs.
+#   edited:  while the run was stopped a person changed calc.ts and added helper.ts and person.md: none is in the change, all stay as they were, the receipt
+#            names them and the label is held for the two the checks ran with.
+# Planted defects (each reverted afterwards):
+#   CR1. implement.ts: drop `&& treeIsEmpty(ctx)` from the already_done branch: wrote is not VERIFIED.
+#   CR2. implement.ts treeIsEmpty: drop theirs.has(f): there reads FAILED.
+#   CR3. e10ext/preexisting_dirty.ts withStoppedEdits: return intake: edited has calc.ts and person.md in the change.
+#   Written at review with the legs they belong to, not run yet (suites were deferred to after the merge); expected:
+#   CR4. implement.ts treeIsEmpty: drop `.filter(wordsOnly)`: theirs reads ALREADY_SATISFIED.
+#   CR5. e10ext/preexisting_dirty.ts stoppedEditNotes: hold tracked paths only: edited does not hold the label for helper.ts.
+unit_crash_resume() {
+    local CB="$T/crash-bin" R OUT RC run f
+    mkdir -p "$CB"
+    cat > "$CB/claude" <<'EOS'
+#!/usr/bin/env bash
+case "${1:-}" in --help | --version | auth) exec "$CR_STUB" "$@" ;; esac
+[ "${LOKI_E10_STAGE:-}" = implement ] || exec "$CR_STUB" "$@"
+if [ ! -f "$CR_MARK" ]; then
+    [ -n "${CR_NOWRITE:-}" ] || printf 'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n' > mult.ts
+    : > "$CR_MARK"
+    sup="$(python3 -I -c 'import glob, json; print(json.load(open(sorted(glob.glob(".loki/runs/e10-*/run.pid"))[-1]))["pid"])')"
+    worker="$PPID"
+    while [ "$worker" -gt 1 ]; do up="$(ps -o ppid= -p "$worker" | tr -d ' ')"; [ "$up" = "$sup" ] && break; worker="$up"; done
+    kill -9 -- "-$(ps -o pgid= -p "$worker" | tr -d ' ')" "-$(ps -o pgid= -p "$sup" | tr -d ' ')" 2>/dev/null
+    exit 1
+fi
+if [ -n "${LOKI_SCRATCH:-}" ] && [ ! -f "$LOKI_SCRATCH/loki-proof.sh" ]; then
+    { printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n'
+      printf "loki_cmd 1 \"multiply works\" bun -e 'import(\"./mult.ts\").then((m) => { const g = [m.multiply(2, 3), m.multiply(-2, 3)]; console.log(JSON.stringify(g)); process.exit(JSON.stringify(g) === \"[6,-6]\" ? 0 : 1); }).catch(() => { console.log(\"no mult.ts\"); process.exit(1); })'\n"; } > "$LOKI_SCRATCH/loki-proof.sh"
+fi
+echo "LOKI_ALREADY_DONE: mult.ts:1 multiply exists"
+EOS
+    chmod +x "$CB/claude"
+    cr_start() { # cr_start <name> [env...]: one start in a process group of its own, so the kill inside it reaches nothing else
+        local name="$1"; shift
+        OUT="$(cd "$R" && env CR_STUB="$FIX/bin/claude" CR_MARK="$T/crash-$name.mark" LOKI_CLAUDE_CLI="$CB/claude" PATH="$CB:$PATH" "$@" python3 -I -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' \
+            bash "$ROOT/bin/loki" start "Add mult.ts exporting multiply(a, b)" --no-pr </dev/null 2>&1)"; RC=$?
+    }
+    cr_repo() { # cr_repo <name>: the fixture repo with a test that exercises mult.ts once it is there, and a person's own untracked file
+        R="$T/repo-crash-$1"
+        new_repo "$R"
+        printf 'import { expect, test } from "bun:test";\n\ntest("mult", async () => {\n  const m = await import("./mult").catch(() => null);\n  if (m) expect(m.multiply(3, 4)).toBe(12);\n});\n' > "$R/mult.test.ts"
+        [ "$1" = there ] && printf 'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n' > "$R/mult.ts"
+        git -C "$R" add mult*.ts && git -C "$R" commit -q -m "a test of mult.ts"
+        echo mine > "$R/mynote.txt"
+    }
+    cr_facts() { # -> "<runs> <verdict> <resumed> <files in the change, comma separated>"
+        python3 -I - "$R" <<'PY'
+import glob, json, subprocess, sys
+runs = glob.glob(sys.argv[1] + "/.loki/runs/e10-*")
+r = json.load(open(runs[-1] + "/receipt.json"))
+files = subprocess.run(["git", "-C", sys.argv[1], "diff", "--name-only", r["base_sha"], r["head_sha"]], capture_output=True, text=True).stdout.split()
+print(len(runs), r["verdict"], str(r["resumed"]).lower(), ",".join(files) or "none")
+PY
+    }
+    cr_repo wrote
+    cr_start wrote; local rc1=$RC left; left="$(git -C "$R" status --porcelain | tr '\n' ' ')"
+    cr_start wrote; f="$(cr_facts 2>&1)"
+    [ "$rc1" = 137 ] && [ "$left" = "?? mult.ts ?? mynote.txt " ] && [ "$f" = "1 VERIFIED true mult.ts" ] && ok "crash wrote: a run killed with its worker goes on as the same run, and the untracked file it had written is its change: VERIFIED with mult.ts, never already satisfied" \
+        || { bad "crash wrote: first rc $rc1, left [$left], then [$f] (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+
+    cr_repo there
+    cr_start there CR_NOWRITE=1; rc1=$RC
+    cr_start there CR_NOWRITE=1; f="$(cr_facts 2>&1)"
+    [ "$rc1" = 137 ] && [ "$f" = "1 ALREADY_SATISFIED true none" ] && [ "$(cat "$R/mynote.txt")" = mine ] && ok "crash there: a killed run on a base that already meets the task still ends ALREADY_SATISFIED, with a person's own file in the folder" \
+        || { bad "crash there: first rc $rc1, then [$f] (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+
+    cr_repo theirs
+    printf 'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n' > "$R/mult.ts"; : > "$T/crash-theirs.mark"
+    cr_start theirs; f="$(cr_facts 2>&1)"
+    case "$f" in "1 "*" false none") ;; *) f="ALREADY_SATISFIED? $f" ;; esac
+    case "$f" in *ALREADY_SATISFIED* | *VERIFIED*) bad "crash theirs: [$f] (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /' ;;
+        *) git -C "$R" status --porcelain | grep -q '^?? mult.ts$' && ok "crash theirs: work that is there only in a person's own uncommitted file is never called already satisfied, and the file stays theirs" || bad "crash theirs: their file is not as it was: $(git -C "$R" status --porcelain | tr '\n' ' ')" ;; esac
+
+    cr_repo edited
+    cr_start edited; rc1=$RC
+    sleep 17 # past the run's last sign of life and one beat (util/run_pid.ts ALIVE_BEAT_MS)
+    printf '// a person wrote this\n' >> "$R/calc.ts"; echo hello > "$R/person.md"; echo 'export const helper = 1;' > "$R/helper.ts"
+    cr_start edited; f="$(cr_facts 2>&1)"; run="$(ls -d "$R"/.loki/runs/e10-*)"
+    [ "$rc1" = 137 ] && [ "$f" = "1 NOT_PROVEN true mult.ts" ] && grep -q 'a person wrote this' "$R/calc.ts" && [ "$(cat "$R/person.md")" = hello ] \
+        && [ -f "$R/helper.ts" ] && grep -q 'calc.ts, helper.ts changed in this folder while the run was stopped; not taken in' "$run/receipt.json" && grep -q 'person.md was added or edited in this folder while the run was stopped' "$run/receipt.json" \
+        && ok "crash edited: what a person changed or added while the run was stopped is not in its change, stays as it was and is named on the receipt" \
+        || { bad "crash edited: first rc $rc1, then [$f] (rc $RC)"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
+}
+# ---- CRASH-RESUME end ----
 
 # ---- dispatch: the longest units first so the slowest one starts at once ----------------------------------------
 RV_LIST=""
@@ -2423,6 +2519,7 @@ for c in same one backend changed p8 p8new pathnorm unhandled delpkg delpkg0 fix
 done
 unit_start failed unit_failed_and_cancelled
 unit_start workrec unit_work_recovery
+unit_start crash unit_crash_resume
 unit_start usage unit_usage_limit
 unit_start detach unit_detach
 unit_start goals unit_goals
@@ -2446,12 +2543,12 @@ const reasons = [{ kind: "no fail-then-pass test", detail: "no test shown to fai
 const plan = c.closurePlan(reasons), items = plan.items, free = c.closurePlan([reasons[0], { kind: "review note", detail: "cross-review flag (x): y" }]), inf = { rounds: Infinity, wall_s: Infinity, usd: Infinity, tokens: Infinity };
 c.recordClosureRound({ round: 1, open_before: ["a"], session: true, open_after: [], verdict_after: "VERIFIED", kept: true, seconds: 3 });
 const brief = buildClosureBrief("add x", [{ kind: "no fail-then-pass test", why: "w1" }], "diff");
-console.log([items.length, `${items.map((i) => i.class).join("")}|${plan.blocked}|${free.items.length}${free.blocked}`, [c.closureMoved(2, 2, "PARTIAL"), c.closureMoved(2, 1, "PARTIAL"), c.closureMoved(2, 0, "VERIFIED"), c.closureMoved(2, 0, "FAILED")].join("/"),
+console.log([items.length, `${items.map((i) => i.class).join("")}|${plan.blocked}|${free.items.length}${free.blocked}`, [c.closureMoved(2, 2, "NOT_PROVEN"), c.closureMoved(2, 1, "NOT_PROVEN"), c.closureMoved(2, 0, "VERIFIED"), c.closureMoved(2, 0, "FAILED")].join("/"),
   `${c.closureStop(inf, { rounds: 99, elapsedS: 9e9, usd: 9e9, tokens: 9e9 })}|${c.closureStop({ ...inf, usd: 5 }, { rounds: 0, elapsedS: 0, usd: 5, tokens: 0 })}|${c.closureStop({ ...inf, usd: 5 }, { rounds: 0, elapsedS: 0, usd: null, tokens: 0 })}|${c.closureStop({ ...inf, rounds: 2 }, { rounds: 2, elapsedS: 0, usd: 0, tokens: 0 })}`,
   c.CLOSURE_ROUNDS_BUILT && c.verifiedReceiptBlock({ LOKI_VERIFIED: "1" }).verified_mode.rounds.length === 1 && c.verifiedReceiptBlock({}).verified_mode === undefined,
   m.includes("if (todo[0] === \"seal\" && CLOSURE_ROUNDS_BUILT && (verifiedOn() || !judgeOff()) && !jumped && !capHit && !fatal") && m.includes("if (\"failed\" in ev) { sealKept = null; return false; }"),
-  f.includes("if (defaultBudgetsOn() && !replan && !closure && priorRound >= MAX_FIX_ROUNDS") && f.includes("round >= 2 && !closure && !signal.aborted") && m.includes("if (legacy.blocked !== null)") && brief.includes("1. no fail-then-pass test\n   w1") && brief.trimEnd().endsWith(FINISH_LINE.trimEnd()),
-  ((c) => c.includes("\"revert\", \"--no-edit\", head1]") && c.includes("[\"reset\", \"-q\", \"--soft\", head0]") && !c.includes("flatGoOn") && c.includes("if (!moved || !read) break;"))(m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (judged.size)")))].join(","));' 2>&1)"
+  f.includes("if (defaultBudgetsOn() && !stepBack && !movedUp && !closure && priorRound >= MAX_FIX_ROUNDS") && f.includes("round >= 2 && !closure && !signal.aborted") && m.includes("if (legacy.blocked !== null)") && brief.includes("1. no fail-then-pass test\n   w1") && brief.trimEnd().endsWith(FINISH_LINE.trimEnd()),
+  ((c) => c.includes("\"revert\", \"--no-edit\", head1]") && c.includes("[\"reset\", \"-q\", \"--soft\", head0]") && !c.includes("flatGoOn") && c.includes("again = await nextStep(\"seal\", { round: roundsRun") && c.includes("if (again.next === \"hold\")"))(m.slice(m.indexOf("const closeOpenItems"), m.indexOf("if (judged.size)")))].join(","));' 2>&1)"
 [ "$CR" = '2,ba|open choice the issue does not decide|1null,false/true/true/false,null|dollar limit ($5.00)|null|round limit (2),true,true,true,true' ] \
     && ok "closure rounds: a round works on class a and b holds only, once each, and not at all while a hold only a person can close is open; a reviewer note is not a hold; it is kept only when the label reaches VERIFIED or fewer holds stay open; bounds stop it only when set, dollars only when priced; the receipt records the rounds; nothing runs with neither --verified nor the judge; a closure session is not cut by the fix-round limit, which applies only with budgets on; the undo is a soft reset with a revert fallback, and with no budgets a flat round that was undone cleanly is followed by another up to noProgressRounds()" \
     || bad "closure rounds gave: $CR"
@@ -2788,7 +2885,7 @@ const oc = s.childEnv(call, { provider: "opencode" }); out.push(`opencode=${"OPE
 console.log(out.join(" "));' 2>&1 | tail -1)"
 has "session env: secret-shaped names are withheld (count only) while toolchain, proxy, provider login and Loki's own names stay" "$SS" "toolchain=true withheld=6 gone=true auth=true registry=true:3 bedrock=true opencode=true"
 S10="$ROOT/loki-ts/src/engine10/session.ts" SUP="$ROOT/loki-ts/src/engine10/supervisor.ts"
-grep -qF '...runIsolation({ ...env, LOKI_PROVIDER: cfg.provider }), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(sessionExecutor(), cmd, args' "$S10" \
+grep -qF '...runIsolation({ ...env, LOKI_PROVIDER: cfg.provider }), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(cfg.childCommand ? "process" : sessionExecutor(process.env, cfg.provider), cmd, args' "$S10" \
     && ok "session.started carries what confined the session (runIsolation: the tier, the network, the push rule, the names given) and the withheld count, and every session process starts through launchSession" || bad "session.started tier/count or launchSession wiring missing"
 grep -q 'process.stdout.write(`${headLines.join("\\n")}\\n${isoTier.line}\\n`)' "$SUP" \
     && grep -q 'if (isoTier.refuse) { process.stderr.write(`loki: ${isoTier.refuse}\\n`)' "$SUP" && ! grep -q 'engine legacy' "$SUP" \
@@ -2806,7 +2903,7 @@ ru = json.load(open(glob.glob(sys.argv[1] + "/.loki/runs/*/receipt.json")[0])).g
 print(j.get("isolation"), "|", rs.get("isolation"), "|", bool(rs.get("network")) and bool(rs.get("push")), "|", ru.get("isolation"), "|", bool(ru.get("network")) and bool(ru.get("push")))
 PY
 )"
-[ "$IRES" = "process, no OS sandbox | process, no OS sandbox | True | process, no OS sandbox | True" ] && ok "the isolation tier is in the --json result, on run.started with the network and push words, and in the receipt's ran_under" || bad "isolation tier records: $IRES"
+[ "$IRES" = "process, no sandbox | process, no sandbox | True | process, no sandbox | True" ] && ok "the isolation tier is in the --json result, on run.started with the network and push words, and in the receipt's ran_under" || bad "isolation tier records: $IRES"
 
 # SESSION-KEEP (#827): the person's own keep list (session.keep_env in ~/.config/loki-mode/settings.json, never a repository file) keeps a
 # secret-looking name in every session; its NAMES (never values) and count are recorded; a repository's loki.yaml, .loki/config.yaml,
@@ -2881,4 +2978,173 @@ out.push(`deny=${rules.includes(`Read(/${f})`)}:${rules.includes(`Edit(/${f})`)}
 console.log(out.join(" "));' 2>&1 | tail -1)"
 has "session keep: a session's attempt to append to or read the person's list is refused by the command guard, and Read and Edit of it are denied" "$skg" "deny:2 deny:2 deny:2 allow:0 deny=true:true"
 
+# CONTAINER BOUNDARY (#897, #864): an agent other than Claude Code starts only in a container. With no container runtime the run is refused with one line and
+# nothing runs, and a session started any other way is refused the same. With one, the session sees the repository and nothing else of this machine: a new
+# HOME, no deploy, registry or code-host credential, an unreadable .env, a git config with no login in it, and one way out, its own filtering proxy, which
+# holds the registry logins. The stand-in docker (tests/min/fixtures/docker) runs the session with what the docker command line allowed; the real egress
+# proxy of autonomy/sandbox.sh runs in it. Plants: providers.ts containerNeeded: return containerAsked(env) (the refusal and the boundary legs);
+# session.ts containerRunArgv: pass userAuthSettings and every name for opencode (the credential leg); drop containerMasks (the .env leg, macOS);
+# container_network.ts npmLogins: read logins from the repository's .npmrc (the registry leg names evil.example); sandbox.sh check_target: allow any host.
+CB="$T/boundary"; mkdir -p "$CB/bin" "$CB/home" "$CB/repo"
+cat > "$CB/bin/opencode" <<'EOF'
+#!/usr/bin/env bash
+# A stand-in agent that writes down what it can see.
+[ "${1:-}" = "--version" ] && { echo 1.18.9; exit 0; }
+{ echo "home=$(ls -A "$HOME" 2>/dev/null | grep -cE '^(\.npmrc|docker\.log|\.docker-stand-in)$')"
+  echo "names=$(compgen -e | grep -E 'TOKEN|SECRET|KEY|AWS|GH_|ANTHROPIC|CLAUDE' | sort | paste -sd, -)"
+  echo "values=$(env | grep -c 'planted-login')"
+  echo "dotenv=$(cat .env 2>/dev/null | grep -c planted-login)"
+  echo "gitconfig=$(cat .git/config | grep -c planted-login)"
+  echo "registry=${npm_config_registry:-none} scope=$(env | sed -n 's/^npm_config_@acme:registry=//p')" ; } > seen.txt
+echo LOKI_DONE
+EOF
+printf '#!/usr/bin/env bash\n[ -f "$HOME/down" ] && export DOCKER_STAND_IN_DOWN=1\n[ -f "$HOME/nonet" ] && [ "$1" = network ] && exit 1\nexport DOCKER_STAND_IN_LOG="$HOME/docker.log"\nexec "%s" "$@"\n' "$ROOT/tests/min/fixtures/docker/bin/docker" > "$CB/bin/docker"
+chmod +x "$CB/bin/opencode" "$CB/bin/docker"
+printf '//registry.npmjs.org/:_authToken=planted-login-a\n//npm.acme.example/:_authToken=planted-login-b\n' > "$CB/home/.npmrc"
+printf '@acme:registry=https://npm.acme.example/\n@bad:registry=https://evil.example/\n//evil.example/:_authToken=${NPM_TOKEN}\n' > "$CB/repo/.npmrc"
+git -C "$CB/repo" init -q -b main && printf 'x\n' > "$CB/repo/a.txt" && printf '.env\n.loki/\nseen.txt\n' > "$CB/repo/.gitignore" && git -C "$CB/repo" add . && git -C "$CB/repo" -c user.name=t -c user.email=t@example.invalid commit -q -m base
+printf 'DB=planted-login-c\n' > "$CB/repo/.env"; git -C "$CB/repo" remote add origin https://me:planted-login-d@github.example/o/r.git
+cb() { (cd "$CB/repo" && env -u ANTHROPIC_API_KEY PATH="$CB/bin:$PATH" HOME="$CB/home" OPENROUTER_API_KEY=sk-or-stand-in LOKI_OPENCODE_MODEL=openrouter/a/b NPM_TOKEN=planted-login-e VERCEL_TOKEN=planted-login-f \
+    AWS_SECRET_ACCESS_KEY=planted-login-g GH_TOKEN=planted-login-h CLAUDE_CODE_OAUTH_TOKEN=planted-login-i "$@"); }
+touch "$CB/home/down"
+cb1="$(cb bash "$ROOT/bin/loki" start --provider opencode "add a file" --no-pr </dev/null 2>&1)"; cb1_rc=$?
+want_cb1='loki: opencode sessions run only in a container, but Docker is installed but its daemon is not running (docker info failed); start Docker and run again, or use --provider claude. Nothing was run.'
+[ "$cb1_rc" = 2 ] && [ "$(grep -c 'run only in a container' <<< "$cb1")" = 1 ] && grep -qxF "$want_cb1" <<< "$cb1" && [ ! -e "$CB/repo/seen.txt" ] && [ ! -d "$CB/repo/.loki/runs" ] \
+    && ok "boundary: opencode with no container runtime is refused with one line and runs nothing" || bad "boundary, no runtime: rc=$cb1_rc $(head -5 <<< "$cb1" | tr '\n' '|')"
+CBS='const { createSessionRunner } = await import(process.env.ROOT + "/loki-ts/src/engine10/session.ts"); const ev = [];
+const r = createSessionRunner({ provider: "opencode", emit: (t, s, d) => ev.push({ t, d }) });
+const o = await r.run({ stage: "implement", brief: "b", tier: "development", iterationId: "cb1", limitS: 60, cwd: process.cwd(), signal: new AbortController().signal });
+const st = ev.find((e) => e.t === "session.started")?.d ?? {}, en = ev.find((e) => e.t === "session.ended")?.d ?? {};
+console.log(JSON.stringify({ exit: o.exit, isolation: st.isolation, network: st.network, err: o.stderrTail.slice(0, 200), end: en.exit ?? null }));'
+cb2="$(cb env ROOT="$ROOT" bun --no-env-file --config=/dev/null -e "$CBS" 2>/dev/null)"
+[ ! -e "$CB/repo/seen.txt" ] && [[ "$cb2" == '{"exit":1,'*'"err":"opencode sessions run only in a container'*'"end":null}' ]] && ok "boundary: a session started without the run's own check is refused the same way" || bad "boundary, session: $cb2"
+rm "$CB/home/down"; touch "$CB/home/nonet"
+cb3="$(cb env ROOT="$ROOT" bun --no-env-file --config=/dev/null -e "$CBS" 2>/dev/null)"
+[ ! -e "$CB/repo/seen.txt" ] && [[ "$cb3" == *'its filtering proxy did not start'* ]] && ok "boundary: when the proxy cannot start the session is refused, never run with an open network" || bad "boundary, no proxy: $cb3"
+rm "$CB/home/nonet"
+cb4="$(cb env ROOT="$ROOT" bun --no-env-file --config=/dev/null -e "$CBS" 2>&1)"; seen="$(cat "$CB/repo/seen.txt" 2>/dev/null)"
+[[ "$cb4" == *'"exit":0,"isolation":"container (docker stand-in loki-mode:sandbox)","network":"limited to openrouter.ai:443 and the package registries, by a filtering proxy outside the session"'* ]] \
+    && ok "boundary: session.started names the container and the one endpoint its session may reach" || bad "boundary, record: $cb4"
+[ "$(sed -n 1p <<< "$seen")" = "home=0" ] && [ "$(sed -n 2p <<< "$seen")" = "names=OPENROUTER_API_KEY" ] && [ "$(sed -n 3p <<< "$seen")" = "values=0" ] \
+    && ok "boundary: opencode in a container gets no home of this machine and no credential variable but its model's key" || bad "boundary, environment: $(head -3 <<< "$seen" | tr '\n' ' ')"
+if [ "$(uname)" = Darwin ]; then # the stand-in lays files over only where it has a sandbox to do it with
+    [ "$(sed -n 4p <<< "$seen")" = "dotenv=0" ] && ok "boundary: the checkout's untracked .env reads as nothing" || bad "boundary, .env: $(sed -n 4p <<< "$seen")"
+else echo "  SKIP: boundary .env leg: the stand-in docker needs macOS sandbox-exec to lay a file over another"; fi
+masks="$(cd "$ROOT/loki-ts" && mkdir -p "$CB/masks" && CB="$CB" bun -e 'const s = await import("./src/engine10/session.ts"), fs = await import("node:fs"); const m = s.containerMasks(fs.realpathSync(process.env.CB + "/repo"), process.env.CB + "/masks"); console.log(m.map((x) => `${x.dst.split("/").slice(-2).join("/")}:${x.ro}:${/planted/.test(fs.readFileSync(x.src, "utf8"))}`).join(" "), fs.readFileSync(m.at(-1).src, "utf8").includes("url = https://github.example/o/r.git"));' 2>&1)"
+[ "$masks" = "repo/.env:true:false .git/config:true:false true" ] && ok "boundary: .env and a git config that carries a login are laid over, read-only, by copies without them" || bad "boundary, masks: $masks"
+grep -q '^registry=http://127.0.0.1:[0-9]*/_loki/npm[0-9]/ scope=http://127.0.0.1:[0-9]*/_loki/npm[0-9]/$' <<< "$seen" && ! grep -qE 'planted-login|evil' "$CB/home/docker.log" \
+    && ok "boundary: private packages go through the proxy; no login is on a docker command line or in the session" || bad "boundary, registry: $(tail -1 <<< "$seen") / $(grep -oE 'planted-login-[a-z]|evil[^ ]*' "$CB/home/docker.log" | head -3 | tr '\n' ' ')"
+eg="$(cd "$ROOT/loki-ts" && CB="$CB" bun -e 'const n = await import("./src/runner/container_network.ts"); const p = n.egressPlan({ endpoint: "openrouter.ai:443" }, process.env.CB + "/repo", { HOME: process.env.CB + "/home", NPM_TOKEN: "t", PIP_INDEX_URL: "https://u:pw@pypi.acme.example/simple" });
+console.log(p.logins.map((l) => `${l.url}|${l.auth}|${l.scopes.join(",")}`).join(" "), JSON.stringify(n.registryEnv(p.logins, "http://px:3128")).includes("pw"));' 2>&1)"
+[ "$eg" = "https://registry.npmjs.org|Bearer planted-login-a| https://npm.acme.example|Bearer planted-login-b|@acme https://pypi.acme.example/simple|Basic dTpwdw==| false" ] \
+    && ok "boundary: registry logins come only from the person's own settings; a registry only the repository names gets none" || bad "boundary, logins: $eg"
+sed -n "/^    cat <<'PYEOF'\$/,/^PYEOF\$/p" "$ROOT/autonomy/sandbox.sh" | sed '1d;$d' > "$CB/proxy.py"
+px="$(cd "$CB" && ALLOW_HOSTS=registry.npmjs.org BLOCKED_CIDRS="10.0.0.0/8 127.0.0.0/8" LOKI_EGRESS_ENDPOINT=model.lan:8080 LOKI_EGRESS_UPSTREAMS='{"npm0":{"url":"https://npm.acme.example/r","auth":"Bearer z"}}' LOKI_EGRESS_MODEL='{"url":"https://model.acme.example/v1","held":{"stand-in-0":"the-login"}}' python3 -c '
+import proxy as p
+pub, priv = (lambda h: ["93.184.216.34"]), (lambda h: ["10.0.0.5"])
+print(p.check_target("registry.npmjs.org", pub)[0], p.check_target("registry.npmjs.org", priv)[0], p.check_target("example.com", pub)[0], p.check_target("registry.npmjs.org", pub, 22)[0], p.check_target("model.lan", priv, 8080)[0], p.check_target("model.lan", priv, 443)[0])
+r = p.gateway_request("GET", "/_loki/npm0/left-pad"); print(r[0], r[1], r[2], b"GET /r/left-pad HTTP/1.1" in r[3] and b"Authorization: Bearer z" in r[3], p.gateway_request("PUT", "/_loki/npm0/left-pad"), p.gateway_request("GET", "/_loki/other/x"))
+m = p.model_request(b"POST http://px:3128/_model/messages HTTP/1.1\r\nHost: px:3128\r\nAuthorization: Bearer stand-in-0\r\nConnection: keep-alive\r\nX-Other: kept", "/_model/messages"); print(m[0], m[1], m[2], m[3].decode().split("\r\n")[:-2])
+p.MODEL = {}; print(p.model_request(b"GET /_model/x HTTP/1.1", "/_model/x"))' 2>&1)"
+[ "$px" = "True False False False True False
+npm.acme.example 443 True True None None
+model.acme.example 443 True ['POST /v1/messages HTTP/1.1', 'Host: model.acme.example', 'Authorization: Bearer the-login', 'X-Other: kept', 'Connection: close']
+None" ] && ok "boundary: the proxy lets out only the listed hosts and the one endpoint, never a private address behind a listed name; it adds a registry login to reads and refuses a publish; it puts the model's login in place of the stand-in, for that model only" || bad "boundary, proxy: $px"
+ocb="$(cd "$CB/repo" && PATH="$CB/bin:$PATH" bash -c '. "$1/providers/opencode.sh"; LOKI_IN_CONTAINER=0 provider_invoke hello; echo "rc=$?"' _ "$ROOT" 2>&1)"
+[[ "$ocb" == *"opencode sessions run only in a container, and this command would run one directly on this machine. Nothing was run."*$'\n'"rc=2" ]] && ok "boundary: a bash command that would run opencode directly on this machine is refused with one line" || bad "boundary, bash: $ocb"
+
+# CONTAINER (#929, #863, #229): with nothing asked, a Claude Code run works in a worktree of its own and its sessions and checks are processes on this
+# machine, as in 12.1. Asked for with --isolation worktree,container, its sessions, its checks, the proof re-run and the closing check are all in containers
+# behind the proxy, with the model's login held outside, and with no Docker it is refused. --isolation none runs in the checkout. The stub model and the
+# stand-in docker; the boundary itself is the conformance suite's.
+# Plants: supervisor.ts ISOLATION_DEFAULT = "none" (the worktree leg); providers.ts CLAUDE_BOUNDARY_DEFAULT = "container" (the default leg); container_check.ts
+# checksInContainer: return false (the checks leg); claudeAccess: give the real key (the login leg).
+CD="$T/cdefault"; CDF="$ROOT/tests/min/fixtures/e2e"; mkdir -p "$CD/bin" "$CD/home"
+printf '#!/usr/bin/env bash\n[ -f "$HOME/down" ] && export DOCKER_STAND_IN_DOWN=1\nexport DOCKER_STAND_IN_OPEN=1 DOCKER_STAND_IN_LOG="$HOME/docker.log" E2E_STUB_MODE=done E2E_STUB_LOG="$HOME/stub.log" DOCKER_STAND_IN_KEEP=E2E_STUB_MODE,E2E_STUB_LOG\nexec "%s" "$@"\n' "$ROOT/tests/min/fixtures/docker/bin/docker" > "$CD/bin/docker"
+chmod +x "$CD/bin/docker"
+cd_repo() { cp -R "$CDF/repo" "$1"; git -C "$1" init -q -b main; git -C "$1" config user.name e2e; git -C "$1" config user.email e2e@example.invalid; git -C "$1" add calc.ts calc.test.ts bunfig.toml; git -C "$1" commit -q -m base; printf 'mine\n' > "$1/mine.txt"; }
+cd_run() { # cd_run <repo> [loki flags...]
+    local r="$1"; shift
+    (cd "$r" && env -u LOKI_ISOLATION -u LOKI_OS_SANDBOX HOME="$CD/home" ANTHROPIC_API_KEY=planted-model-login PATH="$CD/bin:$CDF/bin:$PATH" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$CDF/bin/claude" LOKI_E10_PLAN=1 \
+        E2E_STUB_MODE=done E2E_STUB_LOG="$CD/home/stub.log" LOKI_RECEIPT_SIGNING_KEY_FILE="$CD/k.pem" bash "$ROOT/bin/loki" start "add a multiply(a, b) function to calc.ts" --no-pr "$@" </dev/null 2>&1); }
+cd_repo "$CD/a"; cda_before="$(git -C "$CD/a" status --porcelain; git -C "$CD/a" rev-parse HEAD; cat "$CD/a"/*)"
+cda="$(cd_run "$CD/a" --isolation worktree,container)"; cda_after="$(git -C "$CD/a" status --porcelain; git -C "$CD/a" rev-parse HEAD; cat "$CD/a"/*)"
+cda_wt="$(sed -n 's/^Worktree: kept at \([^ ]*\) (branch .*/\1/p' <<< "$cda" | head -1)"; cda_rc="$(ls "$cda_wt"/.loki/runs/*/receipt.json 2>/dev/null | head -1)"
+grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$cda" && [ -d "$cda_wt" ] && grep -q 'export function multiply' "$cda_wt/calc.ts" && [ "$cda_before" = "$cda_after" ] \
+    && ok "container: asked for, a run works in its own worktree, is VERIFIED there, and the checkout is as it was" || { bad "container, worktree: '$cda_wt'"; tail -12 <<< "$cda" | sed 's/^/    | /'; }
+python3 -I - "$cda_rc" <<'PY' && ok "container: the statement names the container, the one endpoint and the login held outside" || bad "container, statement: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("ran_under"))' "$cda_rc" 2>&1 | cut -c1-500)"
+import json, sys
+r = json.load(open(sys.argv[1]))["ran_under"]
+sys.exit(0 if r["isolation"] == "container (docker stand-in loki-mode:sandbox)" and "api.anthropic.com:443" in r["network"] and r["model_login"] == "held outside the session by the proxy" else 1)
+PY
+cdl="$CD/home/docker.log"
+[ "$(grep -c '^run .*--name loki-session-.*engine10 session' "$cdl")" -gt 0 ] && [ "$(grep -c '^run .*--name loki-check-.*--network none .*bun test' "$cdl")" -gt 0 ] && [ "$(grep -c '^run .*--name loki-check-.*loki-run-marker .*loki-proof.sh' "$cdl")" -gt 0 ] \
+    && ok "container: sessions, test files and suites, and the re-run of the proof each run in a container; the checks have no network" || bad "container, checks: $(grep -oE 'name loki-[a-z]+' "$cdl" | sort | uniq -c | tr '\n' ' ')"
+! grep -q 'planted-model-login' "$cdl" && ! grep '^session env: ' "$cdl" | grep -qE 'GH_TOKEN|GITHUB_TOKEN' && [ "$(grep -c '^run --detach .*-egress ' "$cdl")" = "$(grep -c '^run .*engine10 session$' "$cdl")" ] \
+    && ok "container: every session has its own proxy, and the model's login is on no command line" || bad "container, login"
+cd_repo "$CD/b"; cdb_n="$(grep -c '^run ' "$cdl")"; cdb_was="$(git -C "$CD/b" rev-parse HEAD; cat "$CD/b"/*)"; cdb="$(cd_run "$CD/b")"
+cdb_wt="$(sed -n 's/^Worktree: kept at \([^ ]*\) (branch .*/\1/p' <<< "$cdb" | head -1)"
+grep -qx 'isolation: process, no sandbox' <<< "$cdb" && grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$cdb" && [ -d "$cdb_wt" ] && [ "$cdb_was" = "$(git -C "$CD/b" rev-parse HEAD; cat "$CD/b"/*)" ] && [ "$(grep -c '^run ' "$cdl")" = "$cdb_n" ] \
+    && ok "container: with nothing asked Claude Code runs as a process on this machine, in a worktree of its own, with Docker there and not used" || { bad "container, the default: '$cdb_wt'"; tail -8 <<< "$cdb" | sed 's/^/    | /'; }
+touch "$CD/home/down"; cd_repo "$CD/d"; cdd="$(cd_run "$CD/d" --isolation container)"; cdd_rc=$?
+[ "$cdd_rc" = 2 ] && [[ "$cdd" == *"--isolation container runs each session in a container, but Docker is installed but its daemon is not running"*"Nothing was run."* ]] \
+    && ok "container: asked for with no container program, the run is refused, never run weaker" || { bad "container, no Docker: rc=$cdd_rc"; tail -8 <<< "$cdd" | sed 's/^/    | /'; }
+rm "$CD/home/down"; cd_repo "$CD/c"; cdc="$(cd_run "$CD/c" --isolation none)"
+grep -qx 'isolation: process, no sandbox' <<< "$cdc" && [ -n "$(ls "$CD/c/.loki/runs" 2>/dev/null)" ] && ok "container: --isolation none runs on this machine, in the checkout, and says process, no sandbox" || bad "container, --isolation none: $(grep -i '^isolation' <<< "$cdc")"
+cds="$(cd "$CD/a" && env -u LOKI_ISOLATION HOME="$CD/home" bash "$ROOT/bin/loki" status 2>&1 | head -3)"
+[[ "$cds" == *"$(basename "$cda_wt")"* ]] && ok "container: loki status in the checkout shows the run that worked in its own worktree" || bad "container, status: $cds"
+printf 'loki: isolated run: working in its own worktree /x/worktrees/e10-1-a (from' > "$CD/l"
+cdm="$(cd "$CD/a" && env -u LOKI_ISOLATION HOME="$CD/home" CD="$CD" SRC="$ROOT/loki-ts/src/mcp/tools_run.ts" bun -e 'const v = await import(process.env.SRC); const r = v.v10Status("", process.env.CD + "/a"); console.log(r.run_id, r.verdict, v.runInWorktree(process.env.CD + "/l"));' 2>&1 | tr '\n' ' ')"
+[ "$cdm" = "$(basename "$cda_wt") VERIFIED e10-1-a " ] && ok "container: the MCP run tools find a run that works in its own worktree" || bad "container, MCP: $cdm"
+# A command as docker is told to run it: the tree writable, its packages and git folder read-only, a report file in the temp folder, no login, and a tool of this machine by its name.
+cdk="$(cd "$ROOT/loki-ts" && CD="$CD" bun -e '
+const c = await import("./src/runner/container_check.ts"), fs = await import("node:fs"), os = await import("node:os"), path = await import("node:path");
+const repo = fs.realpathSync(process.env.CD + "/a"), rep = fs.mkdtempSync(path.join(os.tmpdir(), "loki-rep-")); fs.mkdirSync(repo + "/node_modules/x", { recursive: true });
+const p = c.checkRunArgv({ cmd: process.execPath, args: ["test", `--out=${rep}/r.xml`], cwd: repo, env: { PATH: `${repo}/node_modules/.bin:/usr/bin`, NPM_TOKEN: "t", GH_TOKEN: "g", KEEP: "v", JAVA_HOME: "/opt/none" }, timeoutMs: 1000, image: "img", hardening: ["--cap-drop=ALL"], label: "loki.run=x", name: "n" });
+const a = p.args, m = a.filter((x) => x.startsWith("type=")).map((x) => x.replaceAll(repo, "<repo>").replaceAll(fs.realpathSync(rep), "<rep>").replaceAll(rep, "<rep>")).sort();
+console.log(m.join(" "), "|", a.slice(a.indexOf("loki-check") + 1).join(" ").replaceAll(rep, "<rep>"), "|", ["KEEP", "NPM_TOKEN", "GH_TOKEN", "JAVA_HOME"].filter((k) => a.includes(k)).join(","), "|", a.includes("none") && a.includes("--read-only"));
+fs.rmSync(rep, { recursive: true }); fs.rmSync(repo + "/node_modules", { recursive: true });' 2>&1)"
+[ "$cdk" = "type=bind,src=<rep>,dst=<rep> type=bind,src=<repo>,dst=<repo> type=bind,src=<repo>/.git,dst=<repo>/.git,readonly type=bind,src=<repo>/node_modules,dst=<repo>/node_modules,readonly type=tmpfs,dst=<repo>/node_modules/.cache,tmpfs-mode=1777 type=tmpfs,dst=<repo>/node_modules/.vite,tmpfs-mode=1777 type=tmpfs,dst=<repo>/node_modules/.vite-temp,tmpfs-mode=1777 | timeout -k 2 6 bun test --out=<rep>/r.xml | KEEP | true" ] \
+    && ok "container check: the tree is writable, packages and the git folder are read-only, the report comes back, no login or path of this machine goes in" || bad "container check argv: $cdk"
+
+# A base worktree Loki makes in the temp folder has the run's packages linked in: the tree they are in is shown read-only, at the path the link names, and a link
+# to another folder of this machine is not followed. The worktree's own .git file is read-only: rewritten, git on this machine would run what it names.
+# Mutation: borrowedTrees returns [] (borrowed goes false); drop its same-repository test (stranger goes false); drop the .git loop in checkRunArgv (gitfile).
+git -C "$CD/a" worktree add -q --detach "$CD/base" HEAD 2>/dev/null; mkdir -p "$CD/a/node_modules/x" "$CD/other/node_modules"; ln -s "$CD/a/node_modules" "$CD/base/node_modules"
+cdw="$(cd "$ROOT/loki-ts" && CD="$CD" bun -e '
+const c = await import("./src/runner/container_check.ts"), s = await import("./src/engine10/session.ts"), fs = await import("node:fs");
+const D = process.env.CD, base = D + "/base", o = (cwd) => ({ cmd: "bun", args: ["test", "calc.test.ts"], cwd, env: {}, image: "img", hardening: [], label: "l=x", name: "n" });
+const ro = (cwd) => c.checkRunArgv(o(cwd)).args.filter((x) => x.startsWith("type=bind") && x.endsWith(",readonly")).map((x) => /dst=([^,]*)/.exec(x)[1]);
+const at = c.checkRunArgv(o(base)).args.filter((x) => x.startsWith("type=bind")).map((x) => /dst=([^,]*)/.exec(x)[1]), link = fs.readlinkSync(base + "/node_modules");
+const session = s.containerMounts(base, {}).filter((m) => m.ro).map((m) => fs.realpathSync(m.dst));
+const out = { workdir: at.includes(base), borrowed: ro(base).some((d) => link.startsWith(d + "/")), gitfile: ro(base).includes(base + "/.git"), session: session.includes(fs.realpathSync(D + "/a/node_modules")) };
+fs.unlinkSync(base + "/node_modules"); fs.symlinkSync(D + "/other/node_modules", base + "/node_modules");
+out.stranger = !c.checkRunArgv(o(base)).args.some((x) => x.includes("/other"));
+console.log(JSON.stringify(out));' 2>&1)"
+[ "$cdw" = '{"workdir":true,"borrowed":true,"gitfile":true,"session":true,"stranger":true}' ] \
+    && ok "container check: a base worktree's linked packages reach its tests and sessions read-only, a link elsewhere does not, and its .git file cannot be rewritten" || bad "container check, linked packages: $cdw"
+git -C "$CD/a" worktree remove --force "$CD/base" 2>/dev/null; rm -rf "$CD/a/node_modules" "$CD/other"
+# Every login a Claude Code session could be handed is a stand-in or empty, a gateway's own headers included, and a model route still names its model inside.
+# Mutation: claudeAccess without the custom-headers block, or without the blanking loop (login goes false); the route written as custom:<model> (route goes null).
+cdh="$(cd "$ROOT/loki-ts" && HOME="$CD/home" bun -e '
+const p = await import("./src/runner/providers.ts"), r = await import("./src/providers/model_routes.ts"), s = await import("./src/engine10/session.ts");
+const env = { HOME: process.env.HOME, ANTHROPIC_API_KEY: "real-one", ANTHROPIC_CUSTOM_HEADERS: "X-Team: real-two\nX-Other: real-three", LOKI_MODEL_ROUTE: "custom/acme/large", LOKI_MODEL_BASE_URL: "https://models.example.invalid", LOKI_MODEL_API_KEY: "real-four" };
+const a = p.claudeAccess(env), given = { ...a.env, ...a.addressIn("http://proxy:3128/_model") };
+const run = s.containerRunArgv({ image: "i", name: "n", cwd: "/w", uid: 1, gid: 1, hardening: [], mounts: [], env, given }), inside = Object.fromEntries(run.names.map((k) => [k, run.clientEnv[k]]));
+console.log(!/real-/.test(JSON.stringify(inside)), Object.values(a.gateway.held).sort().join(","), r.modelRouteModel(inside), r.modelRouteEnv(inside).ANTHROPIC_BASE_URL);' 2>&1)"
+[ "$cdh" = "true real-four,real-three,real-two acme/large http://proxy:3128/_model" ] && ok "container session: a gateway's headers and an unused API key stay outside too, and a model route keeps its model inside" || bad "container session logins: $cdh"
+# From the checkout: a bare loki verify reads the newest run where it worked, never the checkout's own tree, and a file named from this folder is found.
+# Mutation: bin/loki without the run-home question (the bare form has no run line); cli.ts without FILE_VERBS (the file is looked for in the worktree).
+cp "$cda_rc" "$CD/a/copy-receipt.json" 2>/dev/null; cdv() { (cd "$CD/a" && env -u LOKI_ISOLATION HOME="$CD/home" bash "$ROOT/bin/loki" verify "$@" 2>&1); }
+cdv1="$(cdv | head -1)"; cdv2="$(cdv ./copy-receipt.json | sed -n 's/^verdict: //p')"; rm -f "$CD/a/copy-receipt.json"
+[ "$cdv1" = "run: $(basename "$cda_wt")" ] && [ -n "$cdv2" ] && [ "$cdv2" != UNCHECKED ] && ok "container: loki verify typed in the checkout reads the newest run, and a receipt file by the path typed there" || bad "container, verify: '$cdv1' '$cdv2'"
+cda_n="$(cd "$ROOT/loki-ts" && HOME="$CD/home" CDA="$CD/a" bun -e 'const r = await import("./src/util/repo_record.ts"); console.log(r.allRunDirs(process.env.CDA).map((d) => d.split("/").pop()).join(" "))' 2>&1)"
+[[ " $cda_n " == *" $(basename "$cda_wt") "* ]] && ok "container: an audit archive looks at the runs that worked in worktrees of their own" || bad "container, audit: $cda_n"
+# DEPLOY LOGIN (13.0, ship/credentials.ts): a start with no --deploy still never hands a deploy login to a check command; the check's child sees the plain toolchain names and not VERCEL_TOKEN.
+# Mutations: check_result.ts plainTestEnv without its !isDeployCredential(k) test (the child prints the token and its value); isDeployCredential returning true for every name (the ordinary one is gone).
+dpl="$(cd "$ROOT/loki-ts" && VERCEL_TOKEN=vt-secret-1 NETLIFY_AUTH_TOKEN=nt-secret-2 ORDINARY_APP_MODE=keepme bun -e '
+const { plainTestEnv } = await import("./src/util/check_result.ts"), cp = await import("node:child_process");
+const r = cp.spawnSync("/bin/sh", ["-c", "env"], { env: plainTestEnv(), encoding: "utf8" });
+console.log(!/VERCEL_TOKEN|vt-secret-1|NETLIFY_AUTH_TOKEN|nt-secret-2/.test(r.stdout), /(^|\n)ORDINARY_APP_MODE=keepme(\n|$)/.test(r.stdout), /(^|\n)PATH=/.test(r.stdout));' 2>&1)"
+[ "$dpl" = "true true true" ] && ok "deploy login: a check command started with no --deploy sees no VERCEL_TOKEN or other deploy login, and still gets PATH and an ordinary variable of the person's own" || bad "deploy login leaked to a check command or the plain env lost a name: $dpl"
 finish

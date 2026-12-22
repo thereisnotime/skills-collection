@@ -22,7 +22,7 @@ Yes, Loki Mode is entirely free. It is source-available under the BUSL-1.1 licen
 - **Anthropic API key through the Agent SDK** (same claude provider, no CLI login)
 - **opencode** (any model, including OpenRouter; sequential)
 
-codex, cline, aider and gemini were removed; selecting one exits 2 with a line naming claude and opencode.
+cline and aider were removed; selecting one exits 2 with a line naming the ones Loki supports.
 
 ---
 
@@ -168,7 +168,6 @@ loki notify test
 The run records need no setup. API authentication is opt-in on the Control Plane:
 ```bash
 export LOKI_CONTROL_TOKEN="$(openssl rand -hex 32)"   # owner token
-export LOKI_TENANCY=1                                  # optional: organisations, roles, scoped tokens
 ```
 
 ---

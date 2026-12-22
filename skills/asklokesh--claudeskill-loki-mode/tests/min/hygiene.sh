@@ -280,6 +280,68 @@ case "$claims_out" in
     *) bad "${claims_out#NO }" ;;
 esac
 
+# #1001: every public page that speaks to a company says that nothing is certified, until a report exists; and no page says the opposite.
+cert_out="$(python3 -I - <<'PY'
+import re, subprocess
+PAGES = ["README.md", "SECURITY.md", "docs/index.html", "docs/overview.html", "docs/SUPPORT.md", "docs/security-controls.md", "wiki/Home.md", "wiki/Enterprise-Features.md"]
+SAID = re.compile(r"holds no security certification|Nothing here is certified")
+CLAIM = re.compile(r"\b(?:is|are|fully|now|been) (?:security[- ])?(?:certified|accredited)\b|\b(?:certified|compliance|audit)[- ]ready\b|\b(?:certified|compliant) (?:by|with|under|to) ", re.I)
+def text(f):
+    return open(f, encoding="utf-8", errors="replace").read()
+missing = [f for f in PAGES if not SAID.search(text(f))]
+files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "*.md", "*.html"]).decode().split("\0") if f and f != "CHANGELOG.md" and not f.startswith(("tests/", "benchmarks/", "eval/"))]
+claims = ["%s:%d" % (f, n) for f in files for n, line in enumerate(text(f).split("\n"), 1) if CLAIM.search(line) and not re.search(r"\bnothing\b|\bno\b|\bnot\b|WCAG", line, re.I)]
+print("OK every page for companies says nothing is certified, and none of %d pages claims it" % len(files) if not missing and not claims
+      else "NO missing on: %s; claims at: %s" % (", ".join(missing) or "none", ", ".join(claims[:15]) or "none"))
+PY
+)"
+case "$cert_out" in
+    "OK "*) ok "${cert_out#OK }" ;;
+    *) bad "${cert_out#NO }" ;;
+esac
+
+# Retired label words (issue 892). Labels follow definition version 1 (docs/PROOF-PASSPORT.md): VERIFIED, TESTED, NOT PROVEN, FAILED. The words they replaced
+# may stand only in the one reader of older records (loki-ts/src/engine10/types.ts RETIRED_LABELS and currentLabel) and in CHANGELOG.md, which keeps history. Every
+# other shipped file is read: code, docs, the plugin, the workflows. Benchmarks hold sealed records, tests hold old receipts on purpose. The plugin's old result
+# line is on the list too, and so is the name of the verify-pr route that is not part of version 1. Planted faults (each seen red, 2026-12-21): the old word for
+# NOT PROVEN in README.md; "Verified by" followed by the product name in packages/loki-seal/README.md; a second line with the old word in types.ts.
+retired_out="$(python3 -I - <<'PY'
+import re, subprocess
+OLD = re.compile(r"(?<![-\w])PARTIAL(?![-\w])|READY[ _]FOR[ _]REVIEW|Not [Vv]erified by Loki|Verified by Loki|base-test (?:route|rule)")
+SKIP = re.compile(r"^(CHANGELOG\.md$|benchmarks/|tests/|\.gitleaksignore$)|(^|/)(package-lock\.json|bun\.lock)$")
+READER = "loki-ts/src/engine10/types.ts"
+HUB = "packages/control-plane/ui/src/lib/model.ts" # the Hub page's copy of the reader (labelWord): the browser bundle does not import the engine
+files = [f for f in subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]).decode().split("\0") if f and not SKIP.search(f)]
+hits, reader, scanned = [], 0, 0
+for f in files:
+    try:
+        data = open(f, "rb").read()
+    except OSError:
+        continue
+    if b"\0" in data:
+        continue
+    scanned += 1
+    for n, line in enumerate(data.decode("utf-8", "replace").split("\n"), 1):
+        m = OLD.search(line)
+        if not m:
+            continue
+        if f == READER and ("RETIRED_LABELS" in line or line.startswith(" *")):
+            reader += 1
+            continue
+        if f == HUB and (line.startswith(" *") or line.startswith("/**") or "return" in line):
+            continue
+        hits.append("%s:%d (%s)" % (f, n, m.group()))
+if reader == 0:
+    hits.append(READER + " (the reader of older records is gone)")
+print(("OK no shipped text uses a retired label word outside the reader of older records (%d files)" % scanned) if not hits
+      else "NO %d line(s) use a retired label word: %s" % (len(hits), " ".join(hits[:15])))
+PY
+)"
+case "$retired_out" in
+    "OK "*) ok "${retired_out#OK }" ;;
+    *) bad "${retired_out#NO }" ;;
+esac
+
 report_out="$(node -e '
 var c = require(process.argv[1]);
 var entries = [
@@ -424,5 +486,77 @@ for m in $(grep -ohE '(from|import) dashboard\.[a-z_]+' "$ROOT"/autonomy/loki "$
     [ -f "$ROOT/dashboard/$m.py" ] || imp_bad="$imp_bad dashboard.$m"
 done
 [ -z "$imp_bad" ] && ok "every dashboard module the bash CLI imports exists" || bad "the bash CLI imports a module that is not in the tree:$imp_bad"
+
+# #922 incident runbook for a reported false VERIFIED: the runbook names the step that publishes the cause and the calibration set, the report template exists and links to
+# it, the README links to both, and the dry run is recorded. Plant: delete the README line that links docs/INCIDENT-RUNBOOK.md, or drop "Publish the cause" from the runbook.
+rb_bad=""
+[ -f "$ROOT/docs/INCIDENT-RUNBOOK.md" ] || rb_bad="$rb_bad [no runbook]"
+grep -q 'Publish the cause' "$ROOT/docs/INCIDENT-RUNBOOK.md" 2>/dev/null && grep -q 'tests/min/false-verified.sh' "$ROOT/docs/INCIDENT-RUNBOOK.md" && grep -q 'Where the public note goes' "$ROOT/docs/INCIDENT-RUNBOOK.md" || rb_bad="$rb_bad [runbook lacks the step that publishes the cause, the calibration row or the public note place]"
+grep -q 'docs/INCIDENT-RUNBOOK.md' "$ROOT/.github/ISSUE_TEMPLATE/false_verified.md" 2>/dev/null || rb_bad="$rb_bad [report template missing or does not link the runbook]"
+grep -q 'docs/INCIDENT-RUNBOOK.md' "$ROOT/README.md" && grep -q 'template=false_verified.md' "$ROOT/README.md" || rb_bad="$rb_bad [README does not link the runbook and the report template]"
+[ -s "$ROOT/docs/dev/incident-dry-run.md" ] || rb_bad="$rb_bad [dry run not recorded]"
+[ -z "$rb_bad" ] && ok "false VERIFIED runbook: the published cause, the report template, the README link and the dry run record are all there" || bad "false VERIFIED runbook:$rb_bad"
+
+
+# The launch page (docs/launch.html, #921): it says what the plan fixes, claims nothing on the not-claimed list, and stays a marked draft while a number or a
+# recording is owed. Planted defects (each seen red on this leg): "certified" added to a sentence outside the not-claimed list; "robots" removed with parts owed;
+# data-lead="app" while the app gate count is owed; 25.9% changed to 26%.
+lp="$(python3 -I - "$ROOT/docs/launch.html" <<'PY'
+import re, sys
+raw = open(sys.argv[1], encoding="utf-8").read()
+page = re.sub(r"<!--.*?-->|<style>.*?</style>", " ", raw, flags=re.S)
+not_claimed = re.search(r'<section id="not-claimed">.*?</section>', page, re.S)
+text = lambda h: re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", h)).strip()
+bad, whole = [], text(page)
+need = ["Describe it. Loki builds it, puts it live, and proves every line works.", "Loki shows exactly what it ran, before and after, and what would prove the rest", "Using Loki on your own machine is free",
+        "This is a preview, not production", "Nothing here is certified", "under 25.9%", "under 4.9%", '"Works with Loki" means', "Before real people use a preview"]
+bad += ["missing: " + n for n in need if n not in whole]
+left = re.sub(r'<section id="not-claimed">.*?</section>', " ", page, flags=re.S)
+for w in (r"better than", r"cheaper", r"certified", r"supported", r"production-ready", r"company", r"organi[sz]ation", r"transform", r"no engineering team", r"guarantee", r"any model"):
+    for m in re.finditer(w, text(left), re.I):
+        around = text(left)[max(0, m.start() - 60):m.end() + 60]
+        if w == "company" and "Whoever answers for data in your company" in around:
+            continue
+        bad.append("claims or hints: " + around)
+if not not_claimed or len(re.findall("<li>", not_claimed.group(0))) < 5:
+    bad.append("the not-claimed list is gone or short")
+owed = re.findall(r'data-owed="([^"]+)"', page)
+draft = "Draft, not published." in whole and 'content="noindex"' in raw
+if owed and not draft:
+    bad.append("parts are owed (%d) and the page is not marked as a draft" % len(owed))
+if any("app" in o for o in owed) and '<body data-lead="app"' in raw:
+    bad.append("the app flow leads while its gate or recording is owed")
+print("ok %d" % len(owed) if not bad else "; ".join(bad))
+PY
+)"
+case "$lp" in "ok "*) ok "launch page: it says what it must, claims nothing on the not-claimed list, and ${lp#ok } parts still owed keep it a draft" ;; *) bad "launch page: $lp" ;; esac
+
+# The demand test (#926): its signals, thresholds and reading day are in the prediction file, as counts, before launch day.
+dm="$(python3 -I - "$ROOT/benchmarks/sets/PREDICTIONS.json" <<'PY'
+import datetime as dt, json, sys
+g = [x for x in json.load(open(sys.argv[1]))["gates"] if x.get("gate") == "demand"]
+ok = len(g) == 1 and len(g[0]["bars"]) >= 3 and all(isinstance(b.get("min"), int) and b["min"] > 0 for b in g[0]["bars"].values()) and set(g[0]["how_counted"]) == set(g[0]["bars"]) \
+    and (dt.date.fromisoformat(g[0]["read_on"]) - dt.date.fromisoformat(g[0]["launch_day"])).days == 28 and "Company" in g[0]["decides"]
+print("ok" if ok else "incomplete")
+PY
+)"
+[ "$dm" = ok ] && (cd "$ROOT" && printf '{"company_inquiries": 6}' > "$T/demand.json" && python3 -I benchmarks/sets/custody.py report --set demand-after-launch --counts "$T/demand.json" | grep -q "company_inquiries: bar >= 5, result 6 -> within the bar") \
+    && ok "demand test: signals, thresholds as counts, how each is counted and the reading day are in the prediction file, and custody.py report reads the result against them" || bad "demand test: $dm"
+
+# ---- Vendor-name guard: no hosting, database or chat vendor name in loki-ts/src outside ship/adapters, cli/registry.ts and the
+# files listed in tests/min/fixtures/vendor-names.txt. The first line of that list is its count; the list may only shrink.
+# Planted defect: add the word vercel to a comment in loki-ts/src/util/atomic.ts (red: new file); remove a listed file's last vendor name (red: listed file no longer names one); raise a path above the count (red).
+echo "TEST: vendor names stay inside adapters"
+vendor_re='\b(neon|supabase|planetscale|vercel|netlify|heroku|cloudflare|railway|render\.com|fly\.io|postgres|postgresql|mysql|mongodb|dynamodb|slack|discord|microsoft teams)\b'
+vn_list="$ROOT/tests/min/fixtures/vendor-names.txt"
+vn_found="$(grep -rliE "$vendor_re" loki-ts/src --include='*.ts' | grep -v '^loki-ts/src/ship/adapters/' | grep -v '^loki-ts/src/cli/registry.ts$' | sed 's#^loki-ts/src/##' | sort)"
+vn_listed="$(tail -n +2 "$vn_list" | sed '/^$/d' | sort)"
+vn_count="$(head -n 1 "$vn_list")"
+vn_new="$(comm -23 <(printf '%s\n' "$vn_found" | sed '/^$/d') <(printf '%s\n' "$vn_listed"))"
+vn_gone="$(comm -13 <(printf '%s\n' "$vn_found" | sed '/^$/d') <(printf '%s\n' "$vn_listed"))"
+vn_n="$(printf '%s\n' "$vn_listed" | sed '/^$/d' | wc -l | tr -d ' ')"
+[ -z "$vn_new" ] && ok "no file outside the adapters names a vendor that is not on the list ($(printf '%s\n' "$vn_found" | sed '/^$/d' | wc -l | tr -d ' ') files found)" || bad "a vendor name is in a file that is not on the list: $(printf '%s' "$vn_new" | tr '\n' ' ')"
+[ -z "$vn_gone" ] && ok "every listed file still names a vendor" || bad "a listed file no longer names a vendor, remove it from the list and lower the count: $(printf '%s' "$vn_gone" | tr '\n' ' ')"
+[[ "$vn_count" =~ ^[0-9]+$ ]] && [ "$vn_n" -le "$vn_count" ] && ok "the list holds $vn_n files, no more than its first line ($vn_count)" || bad "the list holds $vn_n files, more than its first line says ($vn_count)"
 
 finish

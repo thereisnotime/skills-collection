@@ -1,18 +1,20 @@
 import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
-import { readRunnerBaseId } from "../../../../loki-ts/src/e10ext/runner_report.ts";
+import { LOGIN_KINDS, readRunnerBaseId, SESSIONS } from "../../../../loki-ts/src/e10ext/runner_report.ts";
 import { changeIdFor, conflictReasonOf, fold, partialCost } from "../../../../loki-ts/src/engine10/events.ts";
-import type { EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
+import { currentLabel, labelVersionOf, RETIRED_LABELS, type EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
 import { events, prState, runs } from "../db/schema.ts";
 import { blockedCard } from "./answer.ts";
-import { adviceFromEvents, displayFactsOf, displayLabel, holdItemId, plainHold, type DisplayItem, type ItemAdvice, type PlainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
+import { adviceFromEvents, displayFactsOf, displayLabel, holdItemId, plainHold, textOnlyPlain, type DisplayItem, type ItemAdvice, type PlainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
 import { diffStatFor, mergeFor, readRunJson, runDirFor } from "./diffstat.ts";
 import { cacheReadShare } from "./routes/stats.ts";
 import { effectiveVerdict, pubkeysFromEnv, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity } from "./integrity.ts";
 import { CHANGE_STREAM_PREFIX } from "../../../../loki-ts/src/engine10/types.ts";
 import { namedChangeIds, refoldSafely } from "./changes.ts";
+import { tenantOf } from "../db/tenancy.ts";
 import { PUBLISH_ARGV } from "./spawn.ts";
 import { clipWords, taskTitle } from "../../../../loki-ts/src/util/term_width.ts";
+import { within, type View } from "../db/company.ts";
 
 const str = (x: unknown): string | null => (typeof x === "string" ? x : null);
 
@@ -60,23 +62,46 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
     // the id every newer run records), so every attempt at one issue is one Change whatever Loki wrote the older rows. A task with no issue is a Change of its own.
     changeId: str(sd.change_id) && str(sd.change_id) !== runId ? str(sd.change_id)! : changeIdFor({ issueRef: str(sd.issue_ref), originRepo: str(sd.origin_repo), runId }),
     ...runnerColumns(sd), // RELEASE C: the runner and who started it, as run.started recorded them
+    traceId: /^[0-9a-f]{32}$/.test(String(sd.trace_id ?? "")) ? String(sd.trace_id) : null, goalId: str(sd.goal_id), labelVersion: labelVersionOf(sd), // read once here, so removing old events cannot move a rate
   };
 }
 /** RELEASE C: the runner columns of a run from its run.started data (e10ext/runner_report.ts recordedRunner); every field checked and capped, null when
  *  absent or malformed, so an older Loki's run reads all null and a hand-edited log cannot put an invalid id in the column. */
 const RUNNER_ID_RE = /^rn_[A-Za-z0-9_-]{16,40}(\.(queue|ci))?$/, WHERE_KINDS = new Set(["machine", "container", "pod", "ci"]);
+const oneOf = (list: readonly string[], v: unknown): string | null => (typeof v === "string" && list.includes(v) ? v : null);
 const capText = (v: unknown, n: number): string | null => (typeof v === "string" && v.trim() ? v.replace(/[\p{Cc}\p{Cf}]/gu, " ").replace(/\s+/g, " ").trim().slice(0, n) : null);
-export function runnerColumns(sd: Record<string, unknown>): { runnerId: string | null; runnerName: string | null; runnerWhere: string | null; runnerPool: string | null; lokiVersion: string | null; actor: string | null; startedBy: string | null } {
+export function runnerColumns(sd: Record<string, unknown>): { runnerId: string | null; runnerName: string | null; runnerWhere: string | null; runnerPool: string | null; lokiVersion: string | null; actor: string | null; startedBy: string | null; session: string | null; trigger: string | null; loginKind: string | null } {
   const r = (sd.runner && typeof sd.runner === "object" && !Array.isArray(sd.runner) ? sd.runner : {}) as Record<string, unknown>, id = typeof r.id === "string" && RUNNER_ID_RE.test(r.id) ? r.id : null;
   return { runnerId: id, runnerName: id ? capText(r.name, 80) : null, runnerWhere: id && typeof r.where === "string" && WHERE_KINDS.has(r.where) ? r.where : null, runnerPool: id ? capText(r.pool, 80) : null,
-    lokiVersion: typeof r.version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(r.version) ? r.version : null, actor: capText(sd.actor, 80), startedBy: capText(sd.started_by, 80) };
+    lokiVersion: typeof r.version === "string" && /^[0-9A-Za-z.+-]{1,40}$/.test(r.version) ? r.version : null, actor: capText(sd.actor, 80), startedBy: capText(sd.started_by, 80),
+    session: oneOf(SESSIONS, sd.session), trigger: typeof sd.trigger === "string" && /^(hub|queue|ci|cli|github:[a-z_]{1,40})$/.test(sd.trigger) ? sd.trigger : null, loginKind: oneOf(LOGIN_KINDS, sd.login_kind) };
+}
+
+/** What built a run, as its statement names it: adapter, adapter version, model, endpoint, isolation tier and label version. Read from the run's own
+ *  run.started and run.completed data (the later line wins), tolerantly: a field may be a string, a number, or (adapter) an object with name and version; any
+ *  field an older Loki did not write is null, never guessed. Display only. */
+export interface StatementFacts { adapter: string | null; adapter_version: string | null; model: string | null; endpoint: string | null; isolation_tier: string | null; label_version: string | null }
+const fact = (x: unknown): string | null => {
+  const v = typeof x === "number" && Number.isFinite(x) ? String(x) : typeof x === "string" ? x : null;
+  return v === null ? null : capText(v, 120);
+};
+export function statementOf(evs: readonly { type: string; data: Record<string, unknown> }[], model: string | null = null): StatementFacts {
+  const rec = (e: { data: Record<string, unknown> } | undefined): Record<string, unknown> => { const s = e?.data?.["statement"]; return s && typeof s === "object" && !Array.isArray(s) ? { ...e!.data, ...(s as Record<string, unknown>) } : e?.data ?? {}; };
+  const a = rec(evs.find((e) => e.type === "run.started")), b = rec(evs.findLast((e) => e.type === "run.completed"));
+  const pick = (k: string): unknown => b[k] ?? a[k];
+  const ad = pick("adapter"), obj = ad && typeof ad === "object" && !Array.isArray(ad) ? (ad as Record<string, unknown>) : null;
+  return {
+    adapter: fact(obj ? obj["name"] : ad), adapter_version: fact(obj ? obj["version"] ?? pick("adapter_version") : pick("adapter_version")),
+    model: fact(pick("model")) ?? model, endpoint: fact(pick("endpoint")), isolation_tier: fact(pick("isolation_tier")), label_version: fact(pick("label_version") ?? pick("label_definition_version")),
+  };
 }
 
 /** Upserts one run's projection row from its stored events; false when it has none. Returns the change ids its events touch (A1). */
 function upsertRun(db: Db, sourceId: string, runId: string, evs: EventEnvelope[] = loadEvents(db, sourceId, runId)): string[] | null {
   if (evs.length === 0) return null;
   const prior = db.select({ c: runs.changeId }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get()?.c;
-  const row = projectRun(evs, sourceId, runId);
+  const projected = projectRun(evs, sourceId, runId);
+  const row = { ...projected, orgId: tenantOf(db, projected.originRepo) };
   // conflict is owned by ingest, so it is left out of the update set and survives a rebuild
   db.insert(runs).values(row).onConflictDoUpdate({ target: [runs.sourceId, runs.runId], set: row }).run();
   return [...new Set([row.changeId, ...(prior && prior !== row.changeId ? [prior] : []), ...namedChangeIds(evs)])];
@@ -96,7 +121,7 @@ const reasonsOf = (j: string | null): string[] => { try { const x = JSON.parse(j
 
 export const parseRun = (r: typeof runs.$inferSelect) => ({
   source_id: r.sourceId, run_id: r.runId, origin_repo: r.originRepo, issue_ref: r.issueRef, task_source: r.taskSource,
-  group_id: r.groupId, unit_id: r.unitId, provider: r.provider, model: r.model, started_at: r.startedAt, ended_at: r.endedAt, verdict: r.verdict,
+  group_id: r.groupId, unit_id: r.unitId, provider: r.provider, model: r.model, started_at: r.startedAt, ended_at: r.endedAt, verdict: r.verdict === null ? null : currentLabel(r.verdict),
   pr_url: r.prUrl, pr_draft: r.prDraft === null ? null : r.prDraft === 1,
   cost_usd: r.costUsd, partial_usd: r.partialUsd, measured_sessions: r.measuredSessions, total_sessions: r.totalSessions, token_sessions: r.tokenSessions,
   input_tokens: r.inputTokens, output_tokens: r.outputTokens, cache_read_tokens: r.cacheReadTokens, cache_creation_tokens: r.cacheCreationTokens,
@@ -107,7 +132,7 @@ export const parseRun = (r: typeof runs.$inferSelect) => ({
   status: r.endedAt ? "completed" : "running", elapsed_s: elapsedS(r),
   change_id: r.changeId ?? r.runId, // A1: the Change this run belongs to (GET /v1/changes/:id)
   // RELEASE C: which runner ran it and who started it, as run.started recorded them (null on an older Loki's run)
-  runner: r.runnerId ? { id: r.runnerId, name: r.runnerName, where: r.runnerWhere, pool: r.runnerPool, version: r.lokiVersion } : null, actor: r.actor, started_by: r.startedBy,
+  runner: r.runnerId ? { id: r.runnerId, name: r.runnerName, where: r.runnerWhere, pool: r.runnerPool, version: r.lokiVersion } : null, actor: r.actor, started_by: r.startedBy, session: r.session, trigger: r.trigger, login_kind: r.loginKind,
 });
 /** RELEASE C: the run list filters a person picks in the Hub (runner, actor, model, since), as one where clause. A runner matches the run its run.started
  *  recorded or a live report claimed; this Hub's own machine (localId) also matches its checkouts' runs that carry no identity, as GET /v1/runners
@@ -153,12 +178,12 @@ export function fullTitleOf(d: Record<string, unknown> | undefined | null): stri
 /** #760 F2: the event types the display label reads (hold_labels.ts displayFactsOf). */
 export const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened", "run.completed", "run.resumed", "log.sealed"];
 /** What the display label is read from: the run's lines up to the seal of its end, so a line added afterwards never lifts a label. The advice on an item moves no label. */
-export const displayFacts = (evs: readonly EventEnvelope[]): ReturnType<typeof displayFactsOf> => ({ ...displayFactsOf(sealedPrefix(evs), null, "PARTIAL"), advice: adviceFromEvents(evs) });
-/** #760 F2: the display label of a finished run, from its events only (this server never reads a receipt by a path an event names). Only a PARTIAL
- *  verdict is looked at: one indexed query per PARTIAL row of a page (at most 200 a request, whatever the total). Display only: no filter, bucket or
+export const displayFacts = (evs: readonly EventEnvelope[]): ReturnType<typeof displayFactsOf> => ({ ...displayFactsOf(sealedPrefix(evs), null, "NOT_PROVEN"), advice: adviceFromEvents(evs) });
+/** #760 F2: the display label of a finished run, from its events only (this server never reads a receipt by a path an event names). Only a NOT PROVEN
+ *  verdict is looked at: one indexed query per NOT PROVEN row of a page (at most 200 a request, whatever the total). Display only: no filter, bucket or
  *  gate reads it. A failure gives the verdict itself, never an error. */
 export function displayFor(db: Db, sourceId: string, runId: string, verdict: string | null, evs?: EventEnvelope[]): { display_label: string | null; display_reason: string | null; holds: { kind: string; raw: string }[] | null } {
-  if (verdict !== "PARTIAL") return { display_label: verdict, display_reason: null, holds: null };
+  if (verdict !== "NOT_PROVEN") return { display_label: verdict, display_reason: null, holds: null };
   try {
     const list = evs ?? db.select().from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), inArray(events.type, DISPLAY_TYPES))).orderBy(asc(events.seq)).all()
       .map((r) => ({ v: 1, seq: r.seq, ts: r.ts, run: r.runId, type: r.type, stage: r.stage, data: r.data }) as EventEnvelope);
@@ -166,7 +191,7 @@ export function displayFor(db: Db, sourceId: string, runId: string, verdict: str
     // Hub: the items that hold the label, read the way the decisions and checks routes read them (holdingItems), so the work list and the run page
     // group and count the same items. Kind and raw line only (the raw line capped), the list needs nothing else.
     const sealed = sealedPrefix(list).findLast((e) => e.type === "receipt.sealed")?.data as Record<string, unknown> | undefined;
-    const plain = facts.notProven.map((l) => plainHold(l, { verdict: "PARTIAL", heldByKinds: heldByKindsOf(sealed) }));
+    const plain = facts.notProven.map((l) => plainHold(l, { verdict: "NOT_PROVEN", heldByKinds: heldByKindsOf(sealed) }));
     return { display_label: d.label, display_reason: d.reason, holds: holdingItems(plain, d.items).map((i) => ({ kind: i.kind, raw: i.raw.slice(0, 400) })) };
   } catch (e) { process.stderr.write(`control-plane: display label for ${runId} not computed: ${(e as Error).message}\n`); return { display_label: verdict, display_reason: null, holds: null }; }
 }
@@ -227,7 +252,8 @@ const verdictFilter = (v: string | undefined) => {
   if (v === "UNVERIFIED") return and(eq(runs.tampered, 0), sql`${runs.verdict} is not null`, sql`coalesce(${runs.attested}, 0) != 1`);
   if (SUCCESS_VERDICTS.has(v)) return and(eq(runs.verdict, v), eq(runs.tampered, 0), eq(runs.attested, 1), eq(runs.sigChecked, 1));
   if (v.endsWith(SIG_SUFFIX) && SUCCESS_VERDICTS.has(v.slice(0, -SIG_SUFFIX.length))) return and(eq(runs.verdict, v.slice(0, -SIG_SUFFIX.length)), eq(runs.tampered, 0), eq(runs.attested, 1), sql`coalesce(${runs.sigChecked}, 0) != 1`);
-  return and(eq(runs.verdict, v), eq(runs.tampered, 0), eq(runs.attested, 1));
+  const words = [v, ...Object.entries(RETIRED_LABELS).filter(([, now]) => now === v).map(([old]) => old)]; // a run an older Loki sent is stored under its own word
+  return and(inArray(runs.verdict, words), eq(runs.tampered, 0), eq(runs.attested, 1));
 };
 
 const RECOMPUTE_CHUNK = 200;
@@ -252,8 +278,8 @@ export function recomputeLegacy(db: Db): number {
 }
 
 export interface ListQuery extends Omit<RunFilter, "since"> { verdict?: string; repo?: string; since?: string; until?: string; group_id?: string; limit?: number; cursor?: string;
-  /** Tenancy (A4): only runs whose origin_repo, lower-cased, is in this list; an empty list matches nothing. Absent: no filter (today's behaviour). */
-  repos?: string[] }
+  /** Tenancy: only runs the caller may read. Absent: no filter (the owner). */
+  view?: View }
 
 export function listRuns(db: Db, q: ListQuery) {
   const limit = Math.min(Math.max(q.limit ?? 50, 1), 200);
@@ -264,7 +290,7 @@ export function listRuns(db: Db, q: ListQuery) {
     q.group_id ? eq(runs.groupId, q.group_id) : undefined,
     q.since ? gte(runs.startedAt, q.since) : undefined,
     q.until ? lt(runs.startedAt, q.until) : undefined,
-    q.repos ? (q.repos.length ? inArray(sql`lower(${runs.originRepo})`, q.repos) : sql`0`) : undefined,
+    q.view ? within(q.view, runs.orgId, runs.originRepo) : undefined,
     runFilterSql({ runner: q.runner, actor: q.actor, model: q.model, localId: q.localId }),
   );
   const total = db.select({ n: sql<number>`count(*)` }).from(runs).where(where).get()?.n ?? 0;
@@ -358,9 +384,11 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
   const f = fold(evs);
   const done = f.run.completed?.data;
   const sealed = evs.find((e) => e.type === "receipt.sealed")?.data;
+  const textOnly = evs.findLast((e) => e.type === "receipt.sealed")?.data?.["text_only"] === true;
   const stop = stopReason(evs, r.verdict), card = blockedCard(evs, r.verdict);
   const notProven = Array.isArray(done?.not_proven) ? (done.not_proven as string[]).filter((x): x is string => typeof x === "string") : [];
   const heldByKinds = (Array.isArray(sealed?.held_by) ? (sealed!.held_by as unknown[]) : Array.isArray((done as Record<string, unknown> | undefined)?.held_by) ? ((done as Record<string, unknown>).held_by as unknown[]) : []).map((h) => String((h as { kind?: unknown } | null)?.kind ?? ""));
+  const plainLines = notProven.map((l) => plainHold(l, { verdict: r.verdict, heldByKinds }));
   // The acceptance lines and their state, newest first: the seal's final table, else the last proof run Loki did itself, else the lines as intake read them (all waiting).
   const sealAcc = evs.findLast((e) => e.type === "stage.completed" && e.stage === "seal")?.data as Record<string, unknown> | undefined;
   const proofEv = evs.findLast((e) => e.type === "proof.rerun")?.data as Record<string, unknown> | undefined;
@@ -374,11 +402,12 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
     ...withLive(db, r),
     blocked_question: card?.summary ?? null, question: card, // #746: blocked_question (the plain summary) stays for an older UI bundle
     stop_reason: stop.reason,
+    ...statementOf(evs, r.model), // adapter, adapter_version, model, endpoint, isolation_tier, label_version as the run's statement names them (null when not recorded)
     own_rules_block: stop.ownRules,
     stages,
     stages_completed: f.completed,
     receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path) } : null,
-    not_proven: notProven, not_proven_plain: notProven.map((l) => plainHold(l, { verdict: r.verdict, heldByKinds })), // #746: one plain sentence per line, the raw line kept
+    not_proven: notProven, not_proven_plain: textOnly ? textOnlyPlain(plainLines) : plainLines, // #746: one plain sentence per line, the raw line kept
     ...(intakeAcc?.["source"] === "text" && typeof intakeAcc["task"] === "string" && intakeAcc["task"].trim() ? { asked: intakeAcc["task"].slice(0, 20_000) } : {}), // CLEAN-TITLE: a free-text run's whole request, shown under its title ("What was asked")
     acceptance, acceptance_source: (sealAcc?.issue_acceptance_source ?? proofEv?.source) === "plan" ? "plan" : "issue", proof, ...(promise ? { promise } : {}), ...(splitNote ? { split_note: splitNote } : {}),
     ...(() => { const cf = continuedFrom(intakeAcc); return cf ? { continued_from: cf } : {}; })(), // Hub: a continued attempt's carry-over (key only when recorded)

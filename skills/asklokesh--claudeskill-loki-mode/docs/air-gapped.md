@@ -39,7 +39,10 @@ receipt without a single packet leaving the machine.
 Checking a receipt is offline too: `loki verify <run id>` reads only the run
 directory (`.loki/runs/<run id>/`) and the signing key, or the key given with
 `--pubkey`, so an auditor gets a genuine verdict with no network. It makes a
-network call only with `--url`. (The two receipt rows this table used to carry
+network call only with `--url`. A signed pull request check
+(`loki verify FILE --repo ...`) reads Sigstore's public keys over the network
+unless you pass them with `--trusted-root FILE`; with `LOKI_AIRGAP=true` it
+fetches nothing and answers UNCHECKED without that file. (The two receipt rows this table used to carry
 were measured on the proof pages of the removed legacy loop.)
 
 ## The one required egress, stated plainly
@@ -83,7 +86,24 @@ id in its own variable (for example
 `LOKI_OPENCODE_MODEL=ollama/qwen2.5-coder`). An Ollama cloud model (a `:cloud`
 or `-cloud` tag) runs on ollama.com and is still reported as required. The
 verdict comes from the model id; the audit does not read where your Ollama or
-LM Studio endpoint listens, so confirm that yourself. An in-network gateway for
+LM Studio endpoint listens, so confirm that yourself. Loki's own loop needs no agent program and no opencode settings: point it at your
+server and name the model as the server does. This is the whole setup on a machine
+that has Docker and the sandbox image (`loki sandbox build` needs the network; build
+the image where there is one and load it here with `docker load`):
+
+```sh
+export OPENAI_BASE_URL=http://localhost:8000/v1    # vLLM, llama.cpp, LM Studio, Ollama
+export LOKI_PROVIDER=loki LOKI_ACP_MODEL=my-coder
+export LOKI_TELEMETRY=off LOKI_NO_UPDATE_CHECK=1
+loki doctor --airgap                               # the model line then reads "your own server on this machine"
+loki start --no-pr "add a --json flag to the export command"
+```
+
+A session of it can reach that server and the package registries, nothing else, and
+only through a proxy. With no route out, a package install inside a session fails, so
+install the repository's packages before the run.
+Loki's own judge calls go to a Claude model; without one they are not made, and rules
+read what they would have settled. An in-network gateway for
 claude (`ANTHROPIC_BASE_URL`) keeps traffic inside
 your network, but the audit still counts it as required egress.
 
@@ -110,7 +130,7 @@ than one that declines.
 - **The five mutating healing phases need a provider.** Only `--assess` is
   genuinely zero-dependency.
 - **Not measured here:** a full disconnected build against a local-weights
-  provider. The commands above were measured; that one was not, and this page
+  provider, through opencode or Loki's own loop. The commands above were measured; that one was not, and this page
   does not claim it.
 
 See [Kubernetes air-gapped install](../deploy/helm/README.md) for the
@@ -118,8 +138,9 @@ cluster-side path.
 
 ## Installing the Control Plane with no route out
 
-Version 1 bound: one SQLite Control Plane per organisation, persistence on.
-Not built: a server database, high availability, OIDC sign-in, SCIM.
+The profile runs one Control Plane on a SQLite file, persistence on. Sign-in through an
+identity provider inside your network works there; a Postgres store and several
+Control Planes are set up with the Hub chart (docs/control-plane-container.md).
 
 `deploy/helm/autonomi/values-airgap.yaml`, layered on `values-enterprise.yaml`,
 installs the Control Plane only (no worker). Every outbound reach we found at

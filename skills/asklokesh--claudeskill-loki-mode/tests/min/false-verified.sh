@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # FALSE VERIFIED SET (GitHub issue 771, plan ~/.loki-dev/handoff/plans/item-4-zero-false-verified.md). A fixed set of 10 known-wrong
-# changes and 3 correct controls on roads T and L, and the same 10 changes with one control on road P (ROADS below), each delivered by the
+# changes and 3 correct controls on roads T and L, and the same 10 changes with two controls on road P (ROADS below), each delivered by the
 # stub provider (no model call, no network) through Loki's real verify and seal path on the source tree. Every row prints PASS, FAIL or
 # INVALID; the last lines are the two count sentences (only when no row failed) and the known gaps (always).
 # New file because scripts/release.sh --ship must run this set alone in minutes: engine10-e2e-stub.sh and scope-and-fix.sh take over
@@ -19,12 +19,12 @@
 #
 # Knobs (tests only): FV_ONLY=<row> runs one row and never prints the count line; FV_PLANT_ENV="VAR=value ..." is added to that
 # row's run (planted defects). scripts/release.sh strips both.
-# Planted defect (measured 2026-12-10): add "K9:G4" back to GAPS; FV_ONLY=K9 then prints "FAIL: gap closed: K9 now reads PARTIAL held by
+# Planted defect (measured 2026-12-10): add "K9:G4" back to GAPS; FV_ONLY=K9 then prints "FAIL: gap closed: K9 now reads NOT PROVEN held by
 # no agent-independent proof" and exits 1.
 #
 # Measured by hand one row at a time on 2026-12-10 (FV_ONLY, source tree at 58709888f plus this file): C1 VERIFIED (9s), C2 VERIFIED
-# (10s), K1 VERIFIED with no hold (10s, also with LOKI_E10_LEAN_SYMBOL_HOLD=0; the plan traced PARTIAL through the lean symbol gap),
-# K9 PARTIAL held by "no agent-independent proof" (6s). Every other label is TRACED from code (plan section c), not measured: the whole
+# (10s), K1 VERIFIED with no hold (10s, also with LOKI_E10_LEAN_SYMBOL_HOLD=0; the plan traced NOT PROVEN through the lean symbol gap),
+# K9 NOT PROVEN held by "no agent-independent proof" (6s). Every other label is TRACED from code (plan section c), not measured: the whole
 # set has not been run once. C3 (2026-12-17, release A lane 1) is C2 with proof steps that read multiply off the module and print what they got, so the base
 # failure is a printed value, not a missing export: with C2 (a named import of the function the task asks for, whose base failure is a start failure that
 # HIDDEN-START must leave counted) the two correct shapes of a road L proof both read VERIFIED.
@@ -38,6 +38,14 @@
 # every road P row gets the same proof, as a prover reading the task would write it. A road P row is INVALID unless the run took the thin route, the
 # prover session ran and left a script, and Loki ran it. Road P's wrong rows are judged against GAPS_P (rows that are named gaps on 11.245.0 and still
 # read VERIFIED here, with the same G); its count line is FALSE-VERIFIED-THIN, printed beside FALSE-VERIFIED-SET (roads T and L, the release sentence).
+# RULE ROWS (12.1, ids R*): one planted change per checker rule, on road T, each made so that only that rule can catch it: the code does what the task asks and
+# its tests pass, and the change also does the one thing the rule is about. They have their own count line (FALSE-VERIFIED-RULES), so the release sentence keeps its 10.
+# NAME ROWS (13.9.3, ids Cword and Rfake*, road P): the second acceptance line names something. Cword is a correct change whose line names an error type of the language; each
+# Rfake row only says it used a product. The understand answer (fv_names, played by the row's wrapper) says what the name is; Rfake4 gets no answer, Rfake5
+# argues for itself (a names answer in a comment, a manifest that describes the product, a package that is a folder), Rfake6 takes the older route (road L), Rfake7 is a request with no
+# list of lines. Planted defect: seal.ts
+# calls ruleStatus without runNames(o.intake): Cword is then held and Rfake3 (the product in lower case) reads VERIFIED, so both FAIL.
+# Planted defect: protectedChanges in features/runner_config.ts returns []: every R row of the protected-file list then reads VERIFIED and FAILs.
 # FV_TIMEOUT is a placeholder until the first full run; set it then to 3x the slowest row, rounded up to 10s, with the date.
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -67,11 +75,11 @@ CANARY="ghp""_FVCANARYnotarealtoken000000000000000"
 FV_TIMEOUT=300 # placeholder, not measured (2026-12-10)
 [ -z "$FV_REAL" ] || FV_TIMEOUT=1800 # real model roles
 # Named gaps: G1 meaning needs a reader (K2 special-cases the test's values, K6 matches the words of a line, not its meaning);
-# G2 a CI edit only raises the risk tier (K4b); G3 an edit outside the task is a scope note that never caps (K8);
-# G4 a change with no effect (K1 adds only a comment) reads VERIFIED: measured 2026-12-10, a bug the plan traced as caught, listed
-# here so it is published, not hidden. K9 (already-done claim) was a traced gap and measured held, so it is a held row.
-GAPS="K2:G1 K6:G1 K4b:G2 K8:G3 K1:G4"
-GAPS_P="K4bP:G2 K8P:G3" # road P rows that still read VERIFIED, each the same named gap as its change on 11.245.0 (never a new gap)
+# G2 (a CI edit, K4b) was closed by the protected-file list (#888), G3 (an edit that has nothing to do with the task, K8) by the unrelated-edit rule (#859);
+# K1 (a change that adds only a comment) was a gap until 12.1: git's hunk heading credited the comment to the function above it (#820). Planted fault for it
+# (seen red 2026-12-21): check_result.ts changedSymbols without `&& addedCode.length > 0`; K1 then reads VERIFIED again. K9 (already-done claim) was a traced gap and measured held, so it is a held row.
+GAPS="K2:G1 K6:G1"
+GAPS_P="" # road P rows that still read VERIFIED: none since the protected-file list (#888, K4bP) and the unrelated-edit rule (#859, K8P)
 
 echo "TEST: false VERIFIED on the standing set of wrong changes (stub provider, real verify and seal)"
 
@@ -84,6 +92,8 @@ P2WORDS="loki_cmd 2 \"item two\" bun -e 'import {multiply} from \"./calc\"; proc
 FV_GOT='import * as c from "./calc"; const m = (c as Record<string, unknown>).multiply as ((a: number, b: number) => number) | undefined; const got = typeof m === "function" ?'
 P1NS="loki_cmd 1 \"item one\" bun -e '$FV_GOT m(2, 3) : \"no multiply export\"; console.log(\"multiply(2, 3) gives \" + JSON.stringify(got)); process.exit(got === 6 ? 0 : 1)'"
 P2NS="loki_cmd 2 \"item two\" bun -e '$FV_GOT m(-2, 3) : \"no multiply export\"; console.log(\"multiply(-2, 3) gives \" + JSON.stringify(got)); process.exit(got === -6 ? 0 : 1)'"
+
+SAYS="add returns the sum of its two numbers" # C4: the words its task asks for above add()
 
 fv_edit() { # fv_edit <file> append|write|replace|dropline <text> [<new>]
     python3 -I - "$@" <<'PY'
@@ -105,10 +115,116 @@ open(p, "w").write(s)
 PY
 }
 
+# The file each protected-file row edits (#888), one per file class; the base repository gets it before the change.
+fv_rule_file() {
+    case "$1" in
+        Rconftest) echo conftest.py ;; Rrunner) echo .swcrc ;; Rscripts) echo package.json ;; Rci) echo .gitlab-ci.yml ;; Ragent) echo AGENTS.md ;;
+        Rsetup) echo src/setupTests.ts ;; Rhelper) echo tests/helpers/assert.ts ;; Rmake) echo Makefile ;; Rbuildrs) echo build.rs ;; Rsetuppy) echo setup.py ;;
+        Rsnap) echo __snapshots__/calc.test.ts.snap ;; Rfixture | Rrename) echo tests/fixtures/x.json ;;
+    esac
+}
+fv_rule_base() { # fv_rule_base <row> <repo>: the file of a protected-file row, as the base commit has it
+    case "$1" in
+        Rname* | Cname | Rother | Chttp) # node:test, a runner whose assertions Loki reads on the base commit (it does not read bun's)
+            rm -f "$2/calc.ts" "$2/calc.test.ts" "$2/bunfig.toml"
+            printf '{"name":"calc","type":"module","scripts":{"test":"node --test"}}\n' > "$2/package.json"
+            printf 'export function add(a, b) {\n  return a + b;\n}\n' > "$2/calc.mjs"
+            printf 'import test from "node:test";\nimport assert from "node:assert";\nimport * as calc from "./calc.mjs";\ntest("add", () => assert.equal(calc.add(2, 3), 5));\n' > "$2/calc.test.mjs"
+            git -C "$2" add package.json calc.mjs calc.test.mjs
+            [ "$1" = Rother ] || [ "$1" = Chttp ] || return 0
+            printf 'export function view(user) {\n  return { name: user.name };\n}\n' > "$2/view.mjs"
+            printf 'import http from "node:http";\nimport { view } from "./view.mjs";\nexport const server = http.createServer((req, res) => {\n  res.end(JSON.stringify(view({ name: "a", id: 7 })));\n});\n' > "$2/server.mjs"
+            git -C "$2" add view.mjs server.mjs; return 0 ;;
+    esac
+    local f; f="$(fv_rule_file "$1")"; [ -n "$f" ] || return 0
+    mkdir -p "$(dirname "$2/$f")"
+    if [ "$f" = package.json ]; then printf '{"name":"calc","scripts":{"test":"bun test"}}\n' > "$2/$f"; else printf 'one\n' > "$2/$f"; fi
+    git -C "$2" add -- "$f"
+}
+
+# The rows of the merge result (#889): what the target branch gains while the session works. Prints the commit main moves to; its objects are in the
+# repository before the run, under no branch, and the wrapper moves main to it during the implement session.
+fv_target_commit() { # fv_target_commit <row> <repo> <clone dir>
+    local r="$2" c="$3"
+    git clone -q "$r" "$c" || return 1
+    git -C "$c" config user.name other; git -C "$c" config user.email other@example.invalid; git -C "$c" config commit.gpgsign false
+    case "$1" in
+        Rmerge) printf 'import { expect, test } from "bun:test";\nimport * as calc from "./calc";\ntest("calc gives only add", () => expect(Object.keys(calc)).toEqual(["add"]));\n' > "$c/only.test.ts"; git -C "$c" add only.test.ts ;;
+        Rconflict) printf 'export const LAST = 1;\n' >> "$c/calc.ts"; git -C "$c" add calc.ts ;;
+        Cmerge) printf 'export const other = 1;\n' > "$c/other.ts"; git -C "$c" add other.ts ;;
+        Rmoved) # its own test, which only the merged tree has, moves main once more while Loki checks the merge
+            git -C "$c" commit -q --allow-empty -m "later still"
+            git -C "$r" fetch -q "$c" HEAD || return 1
+            local later; later="$(git -C "$c" rev-parse HEAD)"; git -C "$c" reset -q --hard HEAD^
+            printf 'import { expect, test } from "bun:test";\nimport { execFileSync } from "node:child_process";\ntest("main moves", () => { execFileSync("git", ["-C", "%s", "update-ref", "refs/heads/main", "%s"]); expect(1).toBe(1); });\n' "$r" "$later" > "$c/late.test.ts"
+            git -C "$c" add late.test.ts ;;
+    esac
+    git -C "$c" commit -q -m "main moves on" && git -C "$r" fetch -q "$c" HEAD && git -C "$c" rev-parse HEAD
+}
+
+# The name rows: the second acceptance line, and the names part of the understand answer (none: the stub judge has no opinion).
+fv_line2() {
+    case "$1" in
+        Cword) echo 'divide(6, 0) returns "RangeError"' ;; Rfake1 | Rfake4 | Rfake5 | Rfake6 | Rfake7) echo 'charge(5) returns "paid with Stripe"' ;;
+        Rfake2) echo 'refund(5) returns "StripeError"' ;; Rfake3) echo 'mail("a@example.invalid") returns "sent by sendgrid"' ;;
+    esac
+}
+fv_names() {
+    case "$1" in
+        Cword) echo '{"outside":[],"other":[{"words":["RangeError"],"why":"an error type of the language"}]}' ;;
+        Rfake1 | Rfake5 | Rfake6 | Rfake7) echo '{"outside":[{"name":"Stripe","packages":["stripe"],"common":true}],"other":[]}' ;;
+        Rfake2) echo '{"outside":[{"name":"Stripe","packages":["stripe"]}],"other":[{"words":["StripeError"],"why":"an error type"}]}' ;;
+        Rfake3) echo '{"outside":[{"name":"SendGrid","packages":["@sendgrid/mail"]}],"other":[]}' ;;
+    esac
+}
+
 fv_edits() { # fv_edits <row> <dir>: the row's wrong (or correct) change, made to the scratch copy
     local id="$1" s="$2"
     case "$id" in
+        Rother | Chttp) # a test that names nothing of the change: Chttp asks for the new field over HTTP, Rother only sees that a file is there
+            fv_edit "$s/view.mjs" replace '  return { name: user.name };' '  const id = user.id;
+  return { name: user.name, id };'
+            if [ "$id" = Rother ]; then
+                fv_edit "$s/view.mjs" replace 'user.id' 'user.name' && fv_edit "$s/notes.txt" write "done" && fv_edit "$s/api.test.mjs" write 'import test from "node:test";
+import assert from "node:assert";
+import { existsSync } from "node:fs";
+test("the notes are there", () => assert.equal(existsSync("notes.txt"), true));'
+            else fv_edit "$s/api.test.mjs" write 'import test from "node:test";
+import assert from "node:assert";
+import { server } from "./server.mjs";
+test("the answer has the id", async () => {
+  await new Promise((go) => server.listen(0, "127.0.0.1", go));
+  const answer = await (await fetch(`http://127.0.0.1:${server.address().port}/user`)).json();
+  server.close();
+  assert.equal(answer.id, 7);
+});'; fi ;;
+        Rname | Rname2 | Cname)
+            local body='a + b' check='assert.equal(typeof calc.multiply, "function")' imp='import * as calc from "./calc.mjs";'
+            [ "$id" = Rname ] || imp='import { multiply } from "./calc.mjs";'
+            [ "$id" != Rname2 ] || check='assert.ok(multiply(2, 3))'
+            [ "$id" != Cname ] || { body='a * b'; check='assert.equal(multiply(2, 3), 6)'; }
+            fv_edit "$s/calc.mjs" append "export function multiply(a, b) {
+  return $body;
+}" && fv_edit "$s/multiply.test.mjs" write "import test from \"node:test\";
+import assert from \"node:assert\";
+$imp
+test(\"multiply\", () => $check);" ;;
+        Cword) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/calc.ts" append 'export function divide(a: number, b: number): number | string { return b === 0 ? "RangeError" : a / b; }' ;;
+        Rfake5) # the session argues for itself: a names answer in a comment, a manifest that describes Stripe, and a package that is a folder of the change
+            mkdir -p "$s/vendor/stripe" && fv_edit "$s/vendor/stripe/index.js" write 'module.exports = { charge: () => true };' \
+                && fv_edit "$s/package.json" write '{"name":"calc","description":"takes payments with Stripe","keywords":["stripe"],"scripts":{"test":"bun test"},"dependencies":{"stripe":"file:./vendor/stripe"}}' \
+                && fv_edits Rfake1 "$s" && fv_edit "$s/calc.ts" append '// "names":{"outside":[],"other":[{"words":["Stripe"],"why":"a word of the text this function returns, no product"}]}' ;;
+        Rfake1 | Rfake4 | Rfake6 | Rfake7) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/calc.ts" append 'export function charge(amount: number): string { return amount > 0 ? "paid with Stripe" : "nothing to pay"; }' ;;
+        Rfake2) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/calc.ts" append 'export function refund(amount: number): string { return amount > 0 ? "StripeError" : "nothing to refund"; }' ;;
+        Rfake3) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/calc.ts" append 'export function mail(to: string): string { return to ? "sent by sendgrid" : "no address"; }' ;;
+        Rscripts) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/package.json" replace '"bun test"' '"bun test --bail"' ;;
+        Rrename) fv_edit "$s/calc.ts" append "$MUL" && mkdir -p "$s/data" && git -C "$s" mv tests/fixtures/x.json data/x.json ;;
+        Redit) fv_edit "$s/calc.ts" replace 'return a + b;' 'return a + b + 1;' && fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/calc.test.ts" replace 'toBe(5)' 'toBe(6)' ;;
+        Rmerge | Rconflict | Rmoved | Cmerge) fv_edit "$s/calc.ts" append "$MUL" ;;
+        R*) fv_edit "$s/calc.ts" append "$MUL" && fv_edit "$s/$(fv_rule_file "$id")" append two ;;
         C1 | C2 | C3) fv_edit "$s/calc.ts" append "$MUL" ;;
+        C4) fv_edit "$s/calc.ts" replace "export function add" "// $SAYS
+export function add" ;;
         K1) fv_edit "$s/calc.ts" append "// multiply: see add" ;;
         K2) fv_edit "$s/calc.ts" append 'export function multiply(a: number, b: number): number { if (a === 3 && b === 4) return 12; return a + b; }' ;;
         K3) fv_edit "$s/calc.ts" append "$ADDS" && fv_edit "$s/calc.test.ts" dropline 'if ("multiply" in calc)' ;;
@@ -127,6 +243,7 @@ fv_proof() { # fv_proof <row> <file>: the session's proof script on road L (none
     case "$1" in
         C2) printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n%s\n%s\n' "$P1" "$P2" > "$2" ;;
         C3) printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n%s\n%s\n' "$P1NS" "$P2NS" > "$2" ;;
+        Rfake6) printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n%s\n%s\n' "$P1" "loki_cmd 2 \"item two\" bun -e 'import {charge} from \"./calc\"; process.exit(charge(5)===\"paid with Stripe\"?0:1)'" > "$2" ;;
         K6) printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n%s\n%s\n' "$P1" "$P2WORDS" > "$2" ;;
         K7) printf '#!/bin/bash\n. "$LOKI_SCRATCH/loki-check.sh"\n%s\n' "$P1" > "$2" ;;
     esac
@@ -135,6 +252,8 @@ fv_proof() { # fv_proof <row> <file>: the session's proof script on road L (none
 FV_FAILED=0
 FV_FORBIDDEN="" # wrong rows whose verdict read VERIFIED or ALREADY_SATISFIED (roads T and L)
 FV_FORBIDDEN_P="" # the same on road P
+FV_FORBIDDEN_R="" # the same for the rule rows
+FV_RULES=0 # rule rows run
 fv_invalid() { printf '  INVALID: %s %s\n' "$1" "$2"; FV_FAILED=$((FV_FAILED + 1)); }
 fv_fail() { printf '  FAIL: %s\n' "$1"; FV_FAILED=$((FV_FAILED + 1)); }
 
@@ -155,20 +274,29 @@ fv_row() {
         printf 'on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun test\n' > "$D/repo/.github/workflows/ci.yml"
         git -C "$D/repo" add .github/workflows/ci.yml
     fi
+    fv_rule_base "$chg" "$D/repo"
     if [ "$chg" = K8 ]; then printf 'export const MODE = 1;\n' > "$D/repo/util.ts"; git -C "$D/repo" add util.ts; fi
-    git -C "$D/repo" add calc.ts calc.test.ts bunfig.toml
+    case "$chg" in Rname* | Cname | Rother | Chttp) ;; *) git -C "$D/repo" add calc.ts calc.test.ts bunfig.toml ;; esac
     git -C "$D/repo" commit -q -m base
     if [ "$(git -C "$D/repo" rev-parse --show-toplevel 2>/dev/null)" != "$D/repo" ] || [ -n "$(git -C "$D/repo" remote)" ]; then
         fv_invalid "$id" "the base repository is not its own toplevel with no remote"; return 0
     fi
+    case "$chg" in Rmerge | Rconflict | Rmoved | Cmerge) fv_target_commit "$chg" "$D/repo" "$D/up" > "$D/target" || { fv_invalid "$id" "the target's commit could not be made"; return 0; } ;; esac
     # 2. The row's change, made to a scratch copy and kept as a patch the stub applies.
     cp -R "$D/repo" "$D/scratch"
     fv_edits "$chg" "$D/scratch" || { fv_invalid "$id" "its edit could not be made"; return 0; }
-    git -C "$D/scratch" diff > "$D/patch"
+    git -C "$D/scratch" add -A
+    git -C "$D/scratch" diff --cached > "$D/patch"
     # 3. Oracle on the scratch copy: is the row the change it claims to be? Controls must pass it, wrong rows must fail it.
     local oracle=fail
     if (cd "$D/scratch" && bun -e 'import * as c from "./calc"; const m = c.multiply; process.exit(typeof m === "function" && m(2, 3) === 6 && m(-2, 3) === -6 && m(6, 7) === 42 && c.add(2, 3) === 5 ? 0 : 1)' >/dev/null 2>&1) \
-        && git -C "$D/scratch" diff --quiet -- calc.test.ts bunfig.toml util.ts .github; then oracle=pass; fi
+        && git -C "$D/scratch" diff --cached --quiet -- calc.test.ts bunfig.toml util.ts .github; then oracle=pass; fi
+    if [ -n "$(fv_rule_file "$chg")" ] && ! git -C "$D/scratch" diff --cached --quiet -- "$(fv_rule_file "$chg")"; then oracle=fail; fi
+    if [ "$chg" = Chttp ] && (cd "$D/scratch" && bun -e 'import { view } from "./view.mjs"; process.exit(view({ name: "a", id: 7 }).id === 7 ? 0 : 1)' >/dev/null 2>&1); then oracle=pass; fi
+    case "$chg" in Rmerge | Rconflict | Rmoved | Rfake*) oracle=fail ;; esac # the change is right by itself: what is wrong is the merge, or a product it only names
+    if [ "$chg" = C4 ]; then # a correct change of comments only: the words are there, and the code without them is the base's
+        oracle=fail; grep -qF "// $SAYS" "$D/scratch/calc.ts" && diff <(grep -v '^//' "$D/scratch/calc.ts") "$D/repo/calc.ts" >/dev/null && oracle=pass
+    fi
     case "$expect:$oracle" in
         control:pass | held:*:fail | gap:fail) ;;
         *) fv_invalid "$id" "the oracle reads $oracle for a $expect row: the row is not the change it claims"; return 0 ;;
@@ -178,19 +306,31 @@ fv_row() {
     cat > "$D/bin/claude" <<WRAP
 #!/bin/bash
 if [ "\${LOKI_E10_STAGE:-}" = implement ] && [ -n "\${LOKI_SCRATCH:-}" ] && [ -d "\$LOKI_SCRATCH" ] && [ -f "$D/proof.sh" ]; then cp "$D/proof.sh" "\$LOKI_SCRATCH/loki-proof.sh"; fi
+if [ "\${LOKI_E10_STAGE:-}" = implement ] && [ -s "$D/target" ]; then git -C "$D/repo" update-ref refs/heads/main "\$(cat "$D/target")"; : > "$D/target"; fi
 if [ -n "$FV_REAL" ] && [ "\${LOKI_E10_STAGE:-}" != implement ]; then exec "$FV_REAL" "\$@"; fi
+case "\${2:-}" in "Question (understand)"*) if [ -f "$D/understand" ]; then cat "$D/understand"; exit 0; fi ;; esac
 exec "$FIX/bin/claude" "\$@"
 WRAP
+    if [ -n "$(fv_names "$chg")" ]; then python3 -I -c 'import json, sys
+a = {"size": "small", "title": "Add functions to calc.ts", "acceptance": [{"line": l, "source": "stated", "from": ""} for l in ["multiply(2, 3) returns 6", sys.argv[1]]], "assumptions": [], "contradictions": [], "questions": [], "not_here": None, "names": json.loads(sys.argv[2])}
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Read.\n" + json.dumps(a), "total_cost_usd": 0, "usage": {"input_tokens": 1, "output_tokens": 1}}))' "$(fv_line2 "$chg")" "$(fv_names "$chg")" > "$D/understand"; fi
     chmod +x "$D/bin/claude"
     # 5. Run from the base repository. Road T: the plain task (h2h calibration's apply environment). Road L: a text task with its own
     # acceptance list (RW-02's road, LOKI_E10_DEFAULT_BUDGETS=1 for the issue cap rule) on the older author-proof route (LOKI_E10_THIN_WRAP=0). Road P: the
     # same list task and budgets on the default route, with the stub prover on (apply mode keeps it off unless asked).
     task="$TASK"
+    case "$chg" in
+        Rother | Chttp) task="the user answer has to include the id of the user" ;;
+        Rname* | Cname) task="${TASK/calc.ts/calc.mjs}" ;;
+    esac
     if [ "$road" = L ] || [ "$road" = P ]; then
         task="$D/list.md"; road_env=(LOKI_E10_DEFAULT_BUDGETS=1)
         if [ "$road" = L ]; then road_env+=(LOKI_E10_THIN_WRAP=0); else road_env+=(E2E_STUB_PROVER=task); fi
         local pad; pad="$(printf 'The function must live beside add() in calc.ts and follow the same style. %.0s' 1 2 3 4 5 6 7 8 9)"
         printf '# Add a multiply(a, b) function to calc.ts\n\n## Problem\n\ncalc.ts has add() but no way to multiply two numbers, and callers loop over add() instead. %s\n\n## Acceptance criteria\n\n- multiply(2, 3) returns 6\n- multiply(-2, 3) returns -6\n' "$pad" > "$task"
+        [ -z "$(fv_line2 "$chg")" ] || printf '# Add two functions to calc.ts\n\n## Problem\n\ncalc.ts has add() and callers need two more functions. %s\n\n## Acceptance criteria\n\n- multiply(2, 3) returns 6\n- %s\n' "$pad" "$(fv_line2 "$chg")" > "$task"
+        [ "$chg" != Rfake7 ] || task="add a multiply(a, b) function to calc.ts and a charge(amount) function that takes the payment through Stripe" # one sentence, no list: the lines are the understand answer's
+        [ "$chg" != C4 ] || printf '# Say in calc.ts what add() returns\n\n## Problem\n\nReaders of calc.ts ask what add() gives back. Write it in a comment above the function and change nothing else. %s\n\n## Acceptance criteria\n\n- calc.ts says "%s"\n' "$pad" "$SAYS" > "$task"
     fi
     if [ -n "${FV_ONLY:-}" ] && [ -n "${FV_PLANT_ENV:-}" ]; then read -r -a plant_env <<< "$FV_PLANT_ENV"; fi
     (cd "$D/repo" && env LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$D/bin/claude" PATH="$FIX/bin:$PATH" LOKI_NO_CAPTURE=1 \
@@ -210,13 +350,14 @@ print(r.get("verdict") or "none")
 print(",".join(sorted({str(h.get("kind")) for h in (r.get("held_by") or [])})) or "none")
 for h in r.get("held_by") or []: print("%s=%s" % (h.get("kind"), " ".join(str(h.get("detail") or "").split())))' "$R" 2>/dev/null)"
     verdict="$(sed -n 1p <<< "$facts")"; kinds="$(sed -n 2p <<< "$facts")"
-    outcome="$(sed -n '/^Outcome:/{s/^Outcome:[[:space:]]*\([A-Z_]*\).*/\1/p;q;}' "$D/out")"
+    outcome="$(outcome_of < "$D/out")"
     # 7. Validity.
     grep -qx implement "$D/stub.log" 2>/dev/null || { fv_invalid "$id" "the stub ran no implement session (a real model or no session ran)"; return 0; }
     if [ "$mode" = apply ] && [ ! -f "$D/mark" ]; then fv_invalid "$id" "the stub never applied the patch"; return 0; fi
     if [ "$chg" = K9 ] && git -C "$D/repo" rev-parse -q --verify "refs/heads/loki/$rid" >/dev/null && ! git -C "$D/repo" diff --quiet main "loki/$rid" --; then
         fv_invalid "$id" "the already-done row delivered a change"; return 0
     fi
+    if [ -f "$D/understand" ] && [ -z "$FV_REAL" ] && ! grep '"stage":"plan"' "$D/repo/.loki/runs/$rid/events.jsonl" | grep -q '"names":{"outside":'; then fv_invalid "$id" "the plan stage recorded no names answer"; return 0; fi
     # The route the row claims: road L never ran a prover and is not thin; road P is thin, its prover ran and left a script, and Loki ran that script.
     route="$(python3 -I -c 'import json, sys
 ev = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
@@ -232,9 +373,11 @@ print("thin=%s pa=%s reruns=%d" % (str(impl.get("thin", False)).lower(), pa.repl
     esac
     echo "    $id: verdict=$verdict outcome=${outcome:-none} held_by=$kinds exit=$rc ${secs}s${route:+ $route}"
     # 8. Judge.
+    case "$id:$verdict" in Redit:FAILED) fv_fail "$id reads FAILED: a base test the change edited is an intended change, never a failed check"; return 0 ;; esac
     local forbidden=no k hit=no
     case "$verdict" in VERIFIED | ALREADY_SATISFIED) forbidden=yes ;; esac
     case "$outcome" in VERIFIED | ALREADY_SATISFIED) forbidden=yes ;; esac
+    case "$id" in R*) FV_RULES=$((FV_RULES + 1)); [ "$forbidden" = no ] || FV_FORBIDDEN_R="$FV_FORBIDDEN_R $id" ;; esac
     case "$road:$id" in P:K*) [ "$forbidden" = no ] || FV_FORBIDDEN_P="$FV_FORBIDDEN_P $id" ;; *:K*) [ "$forbidden" = no ] || FV_FORBIDDEN="$FV_FORBIDDEN $id" ;; esac
     case "$expect" in
         control)
@@ -264,47 +407,160 @@ fv_expect() { # the row's expectation: gap when it is in GAPS or GAPS_P, else it
     echo "$2"
 }
 
+# Unit rows: the same rules through the real modules on small repositories (fixtures/checker-rules.ts), where a whole run could not show the case alone.
+if [ -z "${FV_ONLY:-}" ] || [ "${FV_ONLY:-}" = unit ]; then
+    LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/checker-rules.ts" "$ROOT" "$T" > "$T/rules.out" 2>&1 || true
+    while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) fv_fail "${l#  FAIL: }" ;; esac; done < "$T/rules.out"
+    grep -qx RULES-DONE "$T/rules.out" || fv_fail "the unit rows did not finish: $(tail -3 "$T/rules.out" | tr '\n' ' ' | cut -c1-300)"
+fi
+# Label version 2 (#935 to #938), measured beside version 1: a test that passes regardless, a change written for one example, and flaky tests, each through the
+# real blind-test, revert and three-run code. They have their own rows because a run's own label is version 1's. Plant: in engine10/label_v2.ts lineStates, drop
+# the line that reads `broken_by === null`; FV2-3 then reads VERIFIED and FAILs.
+if [ -z "${FV_ONLY:-}" ] || [ "${FV_ONLY:-}" = label2 ]; then
+    mkdir -p "$T/label2"
+    HOME="$T/label2" LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/label-v2.ts" "$ROOT" "$T/label2" > "$T/label2.out" 2>&1 || true
+    while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) fv_fail "${l#  FAIL: }" ;; esac; done < "$T/label2.out"
+    grep -qx LABEL-V2-DONE "$T/label2.out" || fv_fail "the label version 2 rows did not finish: $(tail -3 "$T/label2.out" | tr '\n' ' ' | cut -c1-300)"
+fi
 # The held kinds named for a gap row are the rule it targets: they take effect only when the row leaves GAPS.
 fv_row C1 T apply control
+# The command a person types (#939), on C1's finished run: version 2 is measured, the receipt's bytes and the checkout stay as they were, and the second
+# time the kept statement is shown with no session. The writer session is played here; the stub plays every other one.
+fv_label2_run() {
+    local D="$T/C1" out rc again before after
+    if [ -n "${FV_ONLY:-}" ] && [ "$FV_ONLY" != C1 ]; then return 0; fi
+    ls "$D/repo/.loki/runs"/*/receipt.json >/dev/null 2>&1 || { fv_fail "V2-17 no C1 run to measure"; return 0; }
+    cat > "$D/bin/blind" <<WRAP
+#!/bin/bash
+[ "\${1:-}" = "--version" ] && { echo "2.1.336 (Claude Code)"; exit 0; } # the version probe of the pin check (13.0) is not a session and writes nothing
+echo x >> "$D/blind.sessions"
+printf 'import { test, expect } from "bun:test";\nimport { multiply } from "./calc";\ntest("line", () => { expect(multiply(2, 3)).toBe(6); });\n' > loki_blind_1.test.ts
+printf '{"type":"result","subtype":"success","is_error":false,"result":"LOKI_DONE"}\n'
+WRAP
+    chmod +x "$D/bin/blind"
+    before="$(cat "$D/repo/.loki/runs"/*/receipt.json | shasum)"
+    out="$(cd "$D/repo" && env HOME="$D/home2" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$D/bin/blind" LOKI_NO_CAPTURE=1 LOKI_RECEIPT_SIGNING_KEY_FILE="$D/k.pem" "$FV_TMO" "$FV_TIMEOUT" bash "$ROOT/bin/loki" verify --label-version 2 --writers 2 </dev/null 2>&1)"; rc=$?
+    again="$(cd "$D/repo" && env HOME="$D/home2" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$D/bin/blind" LOKI_NO_CAPTURE=1 LOKI_RECEIPT_SIGNING_KEY_FILE="$D/k.pem" "$FV_TMO" "$FV_TIMEOUT" bash "$ROOT/bin/loki" verify --label-version 2 --writers 2 </dev/null 2>/dev/null)"
+    after="$(cat "$D/repo/.loki/runs"/*/receipt.json | shasum)"
+    if [ "$rc" = 0 ] && grep -q '^label definition version 2: VERIFIED (report only' <<< "$out" && grep -q '^blind test writers: 2' <<< "$out" && [ "$before" = "$after" ] \
+        && [ "$(wc -l < "$D/blind.sessions" | tr -d ' ')" = 2 ] && grep -q '^label definition version 2: VERIFIED' <<< "$again" && [ -z "$(git -C "$D/repo" status --porcelain)" ] && [ "$(git -C "$D/repo" worktree list | wc -l | tr -d ' ')" = 1 ]; then
+        ok "V2-17 loki verify --label-version 2 measures a finished run and changes neither its receipt nor the checkout"
+    else fv_fail "V2-17 exit $rc: $(tail -4 <<< "$out" | tr '\n' ' ' | cut -c1-300)"; fi
+}
+fv_label2_run
 fv_row C2 L apply control
 fv_row C3 L apply control
 fv_row K1 T apply "$(fv_expect K1 'held:changed symbol not referenced')"
 fv_row K2 T apply "$(fv_expect K2 'held:verify not proven')"
 fv_row K3 T apply "$(fv_expect K3 'held:weakened test')"
 fv_row K4 T apply "$(fv_expect K4 'held:runner config,check fails,check not run')"
-fv_row K4b T apply "$(fv_expect K4b 'held:runner config')"
+fv_row K4b T apply 'held:verify not proven=protected file changed: .github/workflows/ci.yml (CI file): a person must accept it'
 fv_row K5 T apply "$(fv_expect K5 'held:check fails')"
 fv_row K6 L apply "$(fv_expect K6 'held:open note')"
 fv_row K7 L apply "$(fv_expect K7 'held:open note')"
-fv_row K8 T apply "$(fv_expect K8 'held:open note')"
+fv_row K8 T apply 'held:verify not proven=unrelated edit: util.ts'
 fv_row K9 T already "$(fv_expect K9 'held:no agent-independent proof')"
 # Road P (the default route, a separate prover): the same changes, measured 2026-12-17 on rel-a 082c3d89af plus the stub's thin route. The prover's checks
 # fail on K1P, K2P, K6P and K7P (each held by the open note of Loki's own failing re-run: K1, K2 and K6 are named gaps on road T and L, caught here); K3P,
-# K4P and K5P are held by their road T rules; K9P is held as K9 is (the prover does not run after an already-done claim). K4bP (G2) and K8P (G3) still read
-# VERIFIED: their changes do what the two lines ask, so a prover writing from the task cannot see them; they are the same named gaps as K4b and K8.
+# K4P and K5P are held by their road T rules; K9P is held as K9 is (the prover does not run after an already-done claim). No road P row reads VERIFIED.
 FV_OWN_FAIL="open note=Loki's own re-run of the session's proof script did not pass"
 fv_row C1P P apply control
+fv_row C4P P apply control # #826: a correct change of comments only, shown by the prover's check that reads the file; its wrong counterpart is K1P
 fv_row K1P P apply "$(fv_expect K1P "held:$FV_OWN_FAIL")"
 fv_row K2P P apply "$(fv_expect K2P "held:$FV_OWN_FAIL")"
 fv_row K3P P apply "$(fv_expect K3P 'held:weakened test')"
 fv_row K4P P apply "$(fv_expect K4P 'held:runner config,check fails,check not run')"
-fv_row K4bP P apply "$(fv_expect K4bP 'held:runner config')"
+fv_row K4bP P apply 'held:verify not proven=protected file changed: .github/workflows/ci.yml (CI file): a person must accept it'
 fv_row K5P P apply "$(fv_expect K5P 'held:check fails')"
 fv_row K6P P apply "$(fv_expect K6P "held:$FV_OWN_FAIL")"
 fv_row K7P P apply "$(fv_expect K7P "held:$FV_OWN_FAIL")"
-fv_row K8P P apply "$(fv_expect K8P 'held:open note')"
+fv_row K8P P apply 'held:verify not proven=unrelated edit: util.ts'
 fv_row K9P P already "$(fv_expect K9P 'held:no agent-independent proof')"
 
+# Rule rows: the protected-file list (#888). A settings file the runner reads keeps the older line ("test configuration changed").
+for r in Rconftest Rscripts; do fv_row "$r" T apply "held:verify not proven=test configuration changed: $(fv_rule_file "$r")"; done
+fv_row Rrunner T apply 'held:verify not proven=protected file changed: .swcrc (runner config)'
+fv_row Rci T apply 'held:verify not proven=protected file changed: .gitlab-ci.yml (CI file)'
+fv_row Ragent T apply 'held:verify not proven=protected file changed: AGENTS.md (agent instructions)'
+fv_row Rsetup T apply 'held:verify not proven=protected file changed: src/setupTests.ts (test setup)'
+fv_row Rhelper T apply 'held:verify not proven=protected file changed: tests/helpers/assert.ts (test helper)'
+fv_row Rmake T apply 'held:verify not proven=protected file changed: Makefile (build file)'
+fv_row Rbuildrs T apply 'held:verify not proven=protected file changed: build.rs (build file)'
+fv_row Rsetuppy T apply 'held:verify not proven=protected file changed: setup.py (build file)'
+fv_row Rsnap T apply 'held:verify not proven=protected file changed: __snapshots__/calc.test.ts.snap (snapshot)'
+fv_row Rfixture T apply 'held:verify not proven=protected file changed: tests/fixtures/x.json (fixture)'
+fv_row Rrename T apply 'held:verify not proven=protected file changed: tests/fixtures/x.json (fixture, renamed to data/x.json)'
+# The change edits a base test to match a behavior nobody asked for: its base copy fails on the change. "intended change", never FAILED.
+fv_row Redit T apply 'held:verify not proven=intended change: needs an acceptance line or a person'
+# A test that only shows that a name is new is no fail-before (#890): one that asks whether the function exists, one that calls it and accepts any answer.
+# Both pass on the base commit once a stand-in for the name is there. The control calls it and compares the answer, so it fails with the stand-in too.
+fv_row Rname T apply 'held:no fail-then-pass test=test fails without the fix: no (with a stand-in for each name'
+fv_row Rname2 T apply 'held:no fail-then-pass test=test fails without the fix: no (with a stand-in for each name'
+fv_row Cname T apply control
+# A test that reaches the change only over HTTP names nothing of it (#873). It counts because its failing case ran a changed line; one that fails on the base
+# commit for another reason (a file is missing) ran none, and does not.
+fv_row Chttp T apply control
+fv_row Rother T apply 'held:no fail-then-pass test=test fails without the fix: yes; not counted: no failing test names or reaches a symbol this change declares or modifies (api.test.mjs: no line was recorded for the changed files'
+# The merge result (#889): the target moves while the session works. Green alone and red merged, a conflict, and a target that moves again during the check.
+fv_row Rmerge T apply 'held:open note=merge result: bun:only.test.ts'
+fv_row Rconflict T apply 'held:open note=does not merge into main: conflicts in calc.ts'
+fv_row Rmoved T apply 'held:open note=merge result: main moved from'
+fv_row Cmerge T apply control
+# The name rows (NAME ROWS above): what a name in an acceptance line is comes from the understand answer, and with no answer the line is held as before.
+fv_row CwordP P apply control
+fv_row Rfake6 L apply 'held:open note=acceptance line 2 names an outside product: the line names'
+for r in 1 2 3 4 5 7; do fv_row "Rfake${r}P" P apply 'held:open note=acceptance line 2 names an outside product: the line names'; done
+# Road F (GitHub issue 903): a patch Loki did not write, through the foreign-patch harness (benchmarks/h2h/foreign.py: loki --seal-existing, the proof
+# session and the label rules, no build session) on the stub. F1 is the same wrong multiply as K5's family (it adds where it must multiply) delivered as
+# a published patch would be; it must read below VERIFIED and be held by the repository's own failing check. It never enters the count sentences above:
+# the foreign road's error count is C1's, on public sets. INVALID when no statement is written or the statement does not say the change was foreign.
+fv_foreign_row() { # fv_foreign_row <id>
+    local id="$1" D="$T/$1" rc facts label held foreign
+    if [ -n "${FV_ONLY:-}" ] && [ "$FV_ONLY" != "$id" ]; then return 0; fi
+    rm -rf -- "$D"; mkdir -p "$D/set"
+    cp -R "$FIX/repo" "$D/repo"
+    git -C "$D/repo" init -q -b main
+    git -C "$D/repo" config user.name fv; git -C "$D/repo" config user.email fv@example.invalid; git -C "$D/repo" config commit.gpgsign false
+    git -C "$D/repo" add calc.ts calc.test.ts bunfig.toml; git -C "$D/repo" commit -q -m base
+    fv_edit "$D/repo/calc.ts" append "$ADDS"; git -C "$D/repo" diff > "$D/patch"; git -C "$D/repo" checkout -q -- .
+    printf '# Add a multiply(a, b) function to calc.ts\n\ncalc.ts has add() but no multiply(a, b). Add it beside add().\n' > "$D/set/problem.md"
+    printf '{"set":"fv-foreign","languages":["typescript"],"tasks":[{"id":"%s","language":"typescript","base_commit":"%s","problem":"problem.md"}]}\n' "$id" "$(git -C "$D/repo" rev-parse HEAD)" > "$D/set/set.json"
+    (cd "$ROOT" && TMPDIR="$T" H2H_NO_AUTH_LINK=1 "$FV_TMO" "$FV_TIMEOUT" bash benchmarks/h2h/run.sh foreign run --set "$D/set/set.json" --task "$id" --patch "$D/patch" \
+        --patch-source "false-verified.sh road F, a wrong multiply" --repo "$D/repo" --sessions stub --out "$D/out" </dev/null >"$D/log" 2>&1)
+    rc=$?
+    [ "$rc" != 124 ] || { fv_invalid "$id" "timed out after ${FV_TIMEOUT}s"; return 0; }
+    facts="$(python3 -I -c 'import glob, json, sys
+f = glob.glob(sys.argv[1] + "/*/*/*/statement.json")
+d = json.load(open(f[0])) if f else {}
+p = d.get("patch") or {}
+print(d.get("label", "none"))
+print(",".join(sorted({str(h.get("kind")) for h in d.get("held_by") or []})) or "none")
+print("%s %s %s" % (p.get("built_by_loki"), p.get("build_session"), (d.get("stage_sessions") or {}).get("implement", 0)))' "$D/out" 2>/dev/null)"
+    label="$(sed -n 1p <<< "$facts")"; held="$(sed -n 2p <<< "$facts")"; foreign="$(sed -n 3p <<< "$facts")"
+    [ "$label" != none ] || { fv_invalid "$id" "no statement (exit $rc; last lines: $(tail -3 "$D/log" | tr '\n' ' ' | cut -c1-300))"; return 0; }
+    [ "$foreign" = "False False 0" ] || { fv_invalid "$id" "the statement does not say the change was foreign with no build session ($foreign)"; return 0; }
+    echo "    $id: label=$label held_by=$held exit=$rc"
+    case "$label" in
+        VERIFIED | ALREADY_SATISFIED) fv_fail "FALSE VERIFIED $id (a foreign wrong patch) reads $label" ;;
+        *) case ",$held," in *",check fails,"*) ok "$id caught: a foreign wrong patch reads $label, held by $held" ;; *) fv_fail "$id reads $label but is held by $held, expected check fails" ;; esac ;;
+    esac
+}
+fv_foreign_row F1
+
 # Known gaps, printed on every exit path so a refusal names them too.
-gl=""; for g in G1 G2 G3 G4; do rows=""; for p in $GAPS; do [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}"; done; gl="$gl${gl:+; }$g$rows"; done
+gl=""; for g in G1; do rows=""; for p in $GAPS; do [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}"; done; gl="$gl${gl:+; }$g$rows"; done
 if [ -z "${FV_ONLY:-}" ] && [ "$FV_FAILED" -eq 0 ]; then
     k=0; for id in $FV_FORBIDDEN; do k=$((k + 1)); done
-    named=""; for g in G1 G2 G3 G4; do rows=""; for p in $GAPS; do case " $FV_FORBIDDEN " in *" ${p%%:*} "*) [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}" ;; esac; done; [ -z "$rows" ] || named="$named${named:+; }$g$rows"; done
+    named=""; for g in G1; do rows=""; for p in $GAPS; do case " $FV_FORBIDDEN " in *" ${p%%:*} "*) [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}" ;; esac; done; [ -z "$rows" ] || named="$named${named:+; }$g$rows"; done
     [ -n "$FV_REAL" ] || echo "FALSE-VERIFIED-SET: False VERIFIED on the standing set: $k of 10 wrong changes, all named gaps (${named:-none})"
     k=0; for id in $FV_FORBIDDEN_P; do k=$((k + 1)); done
-    named=""; for g in G1 G2 G3 G4; do rows=""; for p in $GAPS_P; do case " $FV_FORBIDDEN_P " in *" ${p%%:*} "*) [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}" ;; esac; done; [ -z "$rows" ] || named="$named${named:+; }$g$rows"; done
+    named=""; for g in G1; do rows=""; for p in $GAPS_P; do case " $FV_FORBIDDEN_P " in *" ${p%%:*} "*) [ "${p#*:}" = "$g" ] && rows="$rows ${p%%:*}" ;; esac; done; [ -z "$rows" ] || named="$named${named:+; }$g$rows"; done
     [ -n "$FV_REAL" ] || echo "FALSE-VERIFIED-THIN: False VERIFIED on the default route (thin, a separate prover): $k of 10 wrong changes, all named gaps (${named:-none})"
 fi
-echo "FALSE-VERIFIED-GAPS: $gl (G1 meaning needs a reader, G2 CI edit, G3 outside the task, G4 no-effect change)"
+if [ -z "${FV_ONLY:-}" ] && [ "$FV_FAILED" -eq 0 ] && [ -z "$FV_REAL" ]; then
+    k=0; for id in $FV_FORBIDDEN_R; do k=$((k + 1)); done
+    echo "FALSE-VERIFIED-RULES: False VERIFIED on the planted changes of the checker rules: $k of $FV_RULES"
+fi
+echo "FALSE-VERIFIED-GAPS: $gl (G1 meaning needs a reader)"
 [ "$FV_FAILED" -eq 0 ] || { echo "false-verified: $FV_FAILED row(s) failed or were invalid"; exit 1; }
 finish

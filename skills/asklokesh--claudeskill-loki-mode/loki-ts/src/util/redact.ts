@@ -22,6 +22,7 @@ const GLUED_ASSIGNMENT = new RegExp(String.raw`((?<![A-Za-z0-9_.-])[_.-]*(?:[A-Z
 const CAMEL_ASSIGNMENT = new RegExp(String.raw`((?<![A-Za-z0-9_.-])[A-Za-z0-9_.-]*(?:[a-z0-9](?:Password|Secret|Token)|[Pp]rivate[_-]?[Kk]ey)["']?\s*[:=]\s*)((?:"(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^"\\\n]){4,}")|(?:'(?!\[REDACTED|<|\$\{|\{\{)(?:\\.|[^'\\\n]){4,}')|(?!${IDENT}|["'\[$<{]|[\w.$]+[({])(?:(?=[^\s"',;&]*[0-9])[^\s"',;&]{6,}|[^\s"',;&]{8,}))`, "g");
 const RULES: [RegExp, string | ((...a: string[]) => string)][] = [
   [/sk-ant-[A-Za-z0-9_-]{20,}/g, "[REDACTED:ANTHROPIC_KEY]"],
+  [/lka_[A-Za-z0-9._-]{20,}/g, "[REDACTED:LOKI_AGENT_TOKEN]"],
   [/github_pat_[A-Za-z0-9_]{20,}/g, "[REDACTED:GITHUB_TOKEN]"],
   [/gh[pousr]_[A-Za-z0-9]{20,}/g, "[REDACTED:GITHUB_TOKEN]"],
   [/xox[baprs]-[A-Za-z0-9-]{10,}/g, "[REDACTED:SLACK_TOKEN]"],
@@ -101,6 +102,21 @@ export const maskOutbound = (s: string): string => {
   let cur = s;
   for (let i = 0; i < MAX_PASSES; i++) {
     const next = CUT_RULES.reduce((a, [re, to]) => a.replace(re, to), redactSecrets(cur));
+    if (next === cur) return cur;
+    cur = next;
+  }
+  return cur;
+};
+/** The rules that know a secret by its own shape. The name rules (password=, token:) are left out: in code they match the code (`token = next()`). */
+const SHAPE_RULES = RULES.filter(([, to]) => typeof to === "string" && to.includes("[REDACTED:"));
+/** A whole prompt on its way to a model endpoint, whatever built it (#741): each token known by its shape is masked, and a web token a cut ended early; every other byte, the
+ *  code in it included, stays. The gates call it: engine10/session.ts childEnv (every session, on every provider route), runner/sdk_invoker.ts runJudge and toolLessCall,
+ *  the read-only CLI calls (reviewArgv, consultCallFor, patchCallFor), runner/providers.ts projectGuidance, buildOpencodeArgv, the texts a hook adds to a session (runner/stop_checks.ts, runner/compact_card.ts), its memory file and the Hub's Ask. It is the last net, not the only one: a builder that quotes what a command of
+ *  the run printed masks that text with maskOutbound itself. tests/min/fixtures/model-gates.ts lists the gates and fails when a call reaches a provider past them. */
+export const maskForModel = (s: string): string => {
+  let cur = s;
+  for (let i = 0; i < MAX_PASSES; i++) {
+    const next = [...SHAPE_RULES, CUT_RULES[0]!].reduce((a, [re, to]) => a.replace(re, to as string), cur);
     if (next === cur) return cur;
     cur = next;
   }

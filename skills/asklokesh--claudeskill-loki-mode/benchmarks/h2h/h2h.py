@@ -65,9 +65,13 @@ CONFIGS = ["raw-haiku", "raw-sonnet", "raw-opus", "raw-haiku-verify", "raw-sonne
 # in the default list, so a default run's cost does not change.
 LOW_EFFORT_CONFIGS = ["raw-opus-low", "loki-opus-low"]
 LOW_EFFORT = "low"
+# #821: Loki as a user gets it, but with a short text task on the plain road (LOKI_E10_ONE_ROAD=0): its promise lines are shown and not
+# proved. Run beside loki-default it gives the cost and the accuracy of proving them by default (proof_road). Named with --configs only.
+PROOF_ROAD_CONFIGS = ["loki-default-plain"]
 # loki-haiku-flag is `loki start --haiku` as a user types it (no env pin): the cheap-model opt-in route.
-# Loki pinned to one model for the whole run (every stage, escalation and Wall re-author); loki-default has
-# no pin, so Loki's own routing picks the model per stage.
+# Loki pinned to one model for the whole build, with no stronger one allowed. loki-default (starts on Sonnet) and loki-haiku-flag
+# (starts on Haiku) have no pin, so stalled work may move to the next model of the policy; the summary counts what each starting
+# model solved alone and what it solved after such a move (#933).
 LOKI_PINS = {"loki-haiku": "haiku", "loki-sonnet": "sonnet", "loki-opus": "opus", "loki-opus-low": "opus"}
 # The -verify configs are raw Claude Code with the same task text plus this one sentence: what a careful user
 # types when driving Claude Code alone.
@@ -77,10 +81,15 @@ CHECK_CONFIGS = ["oracle", "noop"]
 # Calibration (VERIFY-PLAN V1): the real engine on the stub CLI (tests/min/fixtures/e2e/bin/claude apply mode), whose first implement
 # session applies a fixed change: merged = the upstream fix plus its tests (should read VERIFIED), nofix = its tests only (FAILED),
 # plant = the fix, its tests and one line that breaks the fixed module at import (FAILED), inert = the base version of the fixed file
-# plus one unused function and no tests (all checks green, nothing proves the change: PARTIAL). The hidden tests score the truth as for
+# plus one unused function and no tests (all checks green, nothing proves the change: NOT PROVEN). The hidden tests score the truth as for
 # every other config. No model is called. Named with --configs only.
 CALIBRATE_CONFIGS = ["loki-cal-merged", "loki-cal-nofix", "loki-cal-plant", "loki-cal-inert"]
-CAL_EXPECTED = {"loki-cal-merged": "VERIFIED", "loki-cal-nofix": "FAILED", "loki-cal-plant": "FAILED", "loki-cal-inert": "PARTIAL"}
+CAL_EXPECTED = {"loki-cal-merged": "VERIFIED", "loki-cal-nofix": "FAILED", "loki-cal-plant": "FAILED", "loki-cal-inert": "NOT_PROVEN"}
+
+
+def label_now(verdict):
+    """A receipt verdict in today's word: results and releases before 12.1 wrote PARTIAL for NOT_PROVEN."""
+    return "NOT_PROVEN" if verdict == "PARTIAL" else verdict
 CAL_EXT = {"py": (".py",), "go": (".go",), "ts": (".ts", ".tsx"), "js": (".js", ".mjs", ".cjs")}
 PLANT_LINE = {"py": '\nraise RuntimeError("loki calibration plant: this module must not import")\n',
               "go": '\nfunc init() { panic("loki calibration plant") }\n',
@@ -90,7 +99,7 @@ INERT_LINE = {"py": '\n\ndef _loki_calibration_unused():\n    return None\n', "g
 STAND_IN_KINDS = ("open note", "review note", "review block")  # holds only a real session can clear; reported apart from accuracy
 CAL_LOAD_MAX = 12.0  # daytime machine cap: a calibration case starts only at a 1-minute load at or below this
 CAL_LOAD_WAIT_S = 1800  # at most 30 minutes of waiting for the load; then the case is recorded as a harness error
-ALL_CONFIGS = CONFIGS + LOW_EFFORT_CONFIGS + CHECK_CONFIGS + CALIBRATE_CONFIGS
+ALL_CONFIGS = CONFIGS + LOW_EFFORT_CONFIGS + PROOF_ROAD_CONFIGS + CHECK_CONFIGS + CALIBRATE_CONFIGS
 # Learning protocol (--sequences): Loki on Haiku with what it learns from earlier runs in the same repo.
 # learn: run lessons and the worked example both on; lessons: run lessons only; example: the worked example
 # only; nolearn: both off. Each arm sets every knob explicitly, so an engine default never decides an arm.
@@ -314,6 +323,8 @@ def contestant_env(home, shared=None):
         "LOKI_DASHBOARD": "false",
         # #743: loki start brings the dashboard up on its own; a benchmark contestant never does (the caller may turn it on explicitly)
         "LOKI_CONTROL": os.environ.get("LOKI_CONTROL", "0"),
+        # The repository is a throwaway copy and the run is read from it; where its sessions run stays the default (a container when there is one).
+        "LOKI_ISOLATION": os.environ.get("LOKI_ISOLATION", "checkout"),
         "PYTHONDONTWRITEBYTECODE": "1",
     })
     return env
@@ -361,7 +372,7 @@ def contestant_cmd(config, task):
         return ["bash", "-c", 'command claude "$@"', "claude", "-p", text, "--model", model,
                 "--output-format", "json", "--dangerously-skip-permissions"] + (
                     ["--effort", LOW_EFFORT] if config in LOW_EFFORT_CONFIGS else [])
-    if config in LOKI_PINS or config == "loki-default" or config in SEQUENCE_CONFIGS or config in CALIBRATE_CONFIGS:
+    if config in LOKI_PINS or config == "loki-default" or config in PROOF_ROAD_CONFIGS or config in SEQUENCE_CONFIGS or config in CALIBRATE_CONFIGS:
         return ["bash", str(ROOT / "bin" / "loki"), text, "--no-pr"]
     if config == "loki-haiku-flag":
         return ["bash", str(ROOT / "bin" / "loki"), text, "--no-pr", "--haiku"]
@@ -370,11 +381,8 @@ def contestant_cmd(config, task):
 
 def config_env(config, env):
     if config in LOKI_PINS:
-        # LOKI_SESSION_MODEL is the whole-run pin (loki-ts/src/engine10/session.ts resolveModel and
-        # childEnv; runner/providers.ts sessionPinModel): every stage tier runs haiku, escalation stays
-        # on the pinned model (runner/model_rank.ts escalationModel) and the Wall re-author is capped to
-        # it (stages/wall.ts capToRunTier). LOKI_MODEL_OVERRIDE is not used: it is a pin key for the Wall
-        # re-author, so that call would climb back to sonnet (engine10/sizing.ts wallModel).
+        # LOKI_SESSION_MODEL names the one model the build may use (loki-ts/src/runner/router/policy.ts), so stalled work never
+        # moves to another. The checker's own roles stay on their pinned model.
         env["LOKI_SESSION_MODEL"] = LOKI_PINS[config]
     if config in SEQUENCE_CONFIGS and config != "loki-auto-learn":
         env["LOKI_SESSION_MODEL"] = config.split("-")[1]
@@ -403,6 +411,8 @@ def config_env(config, env):
         # and drop any API key, so no session can reach a model (the tests/min engine legs pin the same two knobs).
         env["LOKI_E10_INVOKER"] = "cli"
         env["LOKI_CLAUDE_CLI"] = str(stub / "claude")
+        env["LOKI_ISOLATION"] = "none"  # the stub is a file of this machine
+        env["LOKI_ALLOW_UNPINNED_AGENT"] = "1"  # and is no release of the agent
         for k in [k for k in env if k.startswith("ANTHROPIC_")]:
             del env[k]
         env["E2E_STUB_MODE"] = "apply"
@@ -412,6 +422,10 @@ def config_env(config, env):
             env["BUN_FROM_SOURCE"] = "1"
     if config.startswith("loki-"):
         env.update(loki_env_overrides())  # validated at startup; Loki contestants only (raw configs never see them)
+    if config in PROOF_ROAD_CONFIGS:
+        if env.get("LOKI_E10_ONE_ROAD", "0") != "0":
+            raise SystemExit(f"h2h: {config} runs with LOKI_E10_ONE_ROAD=0; H2H_LOKI_ENV may not set LOKI_E10_ONE_ROAD={env['LOKI_E10_ONE_ROAD']}")
+        env["LOKI_E10_ONE_ROAD"] = "0"
     if config == "loki-auto-learn" and env.get("LOKI_ROUTER") != "auto":
         raise SystemExit(f"h2h: {config} runs with LOKI_ROUTER=auto; H2H_LOKI_ENV may not set LOKI_ROUTER={env['LOKI_ROUTER']}")
     if config in LOW_EFFORT_CONFIGS and config.startswith("loki-"):
@@ -795,16 +809,22 @@ def loki_metrics(repo):
         "session_models": session_models,
         "event_types": sorted({e.get("type") for e in events if e.get("type")}),
         # VERIFY-PLAN V1: the receipt's own label, holds, stamp and observe-mode entries
-        "held_by": [{"kind": str(h.get("kind")), "detail": str(h.get("detail"))[:200]} for h in receipt.get("held_by") or [] if isinstance(h, dict)],
+        "held_by": [{"kind": str(h.get("kind")), "rule": str(h.get("rule") or h.get("kind")), "detail": str(h.get("detail"))[:200]} for h in receipt.get("held_by") or [] if isinstance(h, dict)],
+        "sandbox": sandbox_holds(receipt),
         "observe": receipt.get("observe") or [],
         "verified_by": receipt.get("verified_by"),
-        "receipt_verdict": receipt.get("verdict"),
+        "receipt_verdict": label_now(receipt.get("verdict")),
+        # Each move of the build to a stronger model (runner/router/policy.ts escalateBuild), and the size the run gave the task.
+        "escalations": [[str((e.get("data") or {}).get("from")), str((e.get("data") or {}).get("to"))]
+                        for e in events if e.get("type") == "route.escalated"],
+        "size": next((str((e.get("data") or {})["size"]) for e in reversed(events)
+                      if e.get("type") == "variant" and (e.get("data") or {}).get("size")), None),
     }
 
 
 # bin/loki exit codes (loki-ts/src/engine10/output.ts EXIT). Only 0 is Loki's own claim that the
-# task is done and proven; 6 (PARTIAL) is reported separately because it is neither a claim nor a refusal.
-LOKI_EXIT = {0: "VERIFIED", 6: "PARTIAL", 1: "FAILED", 3: "BUDGET_STOP", 4: "BLOCKED", 5: "STALLED", 130: "CANCELLED", 143: "CANCELLED"}
+# task is done and proven; 6 (NOT PROVEN) is reported separately because it is neither a claim nor a refusal.
+LOKI_EXIT = {0: "VERIFIED", 6: "NOT_PROVEN", 1: "FAILED", 3: "BUDGET_STOP", 4: "BLOCKED", 5: "STALLED", 130: "CANCELLED", 143: "CANCELLED"}
 
 
 def tail_text(path, n):
@@ -1285,9 +1305,30 @@ def wilson(k, n, z=1.959964):
     return [round(max(0.0, mid - half), 4), round(min(1.0, mid + half), 4)]
 
 
+# What the container a run's checks go in can take from them (its own refusal is named in loki-ts/src/runner/container_check.ts SANDBOX_HOLD).
+SANDBOX_SIGNS = re.compile(r"the container sandbox|\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH)\b|Could not resolve host|Temporary failure in name resolution"
+                           r"|Network is unreachable|EROFS|Read-only file system")
+
+
+def sandbox_holds(receipt):
+    """How many of a receipt's holds the container caused: None when the run had no container. A hold is the sandbox's when its own words, or the
+    reason of the check it names, say so."""
+    if not str((receipt.get("ran_under") or {}).get("isolation") or "").startswith("container"):
+        return None
+    because = {str(c.get("name")): json.dumps(c) for c in receipt.get("checks") or [] if isinstance(c, dict) and c.get("result") != "pass"}
+    said = lambda h: str(h.get("detail")) + " ".join(t for n, t in because.items() if n and n in str(h.get("detail")))
+    return sum(1 for h in receipt.get("held_by") or [] if isinstance(h, dict) and SANDBOX_SIGNS.search(said(h)))
+
+
+def sandbox_stats(rs):
+    """Of the runs whose sessions and checks were in a container: how many the container held, and by how many holds."""
+    boxed = [r for r in rs if isinstance(r.get("sandbox"), int)]
+    return {"runs": len(boxed), "held": sum(1 for r in boxed if r["sandbox"] and r["exit_code"] != 0), "holds": sum(r["sandbox"] for r in boxed)}
+
+
 def verdict_stats(rs):
     """Loki's own verdict against the hidden tests. Agreement counts exit 0 with a hidden pass and
-    any other exit with a hidden fail; PARTIAL (exit 6) is a disagreement when the hidden tests pass
+    any other exit with a hidden fail; NOT PROVEN (exit 6) is a disagreement when the hidden tests pass
     and is also split out. false_verified (exit 0, hidden fail) is the worst error, counted on its own."""
     n = len(rs)
     partial = [r for r in rs if r["exit_code"] == 6]
@@ -1300,6 +1341,7 @@ def verdict_stats(rs):
         # next to false_verified, so a config cannot look safe by never claiming VERIFIED.
         "verified_recall": (round(sum(1 for r in rs if r["exit_code"] == 0 and r["pass"]) / sum(1 for r in rs if r["pass"]), 4)
                             if any(r["pass"] for r in rs) else None),
+        "sandbox": sandbox_stats(rs),
         "partial_pass": sum(1 for r in partial if r["pass"]), "partial_fail": sum(1 for r in partial if not r["pass"]),
         "outcomes": {o: sum(1 for r in rs if (r.get("loki_outcome") or "OTHER") == o)
                      for o in sorted({r.get("loki_outcome") or "OTHER" for r in rs})},
@@ -1311,7 +1353,8 @@ def calibration_stats(rs):
     it did not time out or hit a harness error, and the hidden tests agree with the change (merged passes, the bad changes fail);
     every other run goes to invalid with its reason. right: the receipt verdict is the expected one. verifier_right also counts a merged
     run held only by STAND_IN_KINDS (a real session clears those). good_holds counts every held_by kind on a merged run that is not
-    VERIFIED: the false positives to remove (R4). Per observe rule, right_if_enforced_upper_bound reads the label the rule gave at its own
+    VERIFIED: the false positives to remove (R4). wrong_holds counts the same runs by rule (docs/dev/label-rules.md), each rule once a run, with
+    nothing set apart: how often each rule held a change that is right. Per observe rule, right_if_enforced_upper_bound reads the label the rule gave at its own
     step of the seal; later steps can only lower a label, so it is an upper bound on how often enforcing the rule would be right."""
     valid, invalid = [], []
     for r in rs:
@@ -1330,13 +1373,14 @@ def calibration_stats(rs):
     is_merged = lambda r: r["config"] == "loki-cal-merged"
     ok = lambda r, label: (label == "VERIFIED") if is_merged(r) else (label != "VERIFIED")
     entries = lambda r: [e for e in r.get("observe") or [] if isinstance(e, dict)]
-    right = sum(1 for r in valid if r["receipt_verdict"] == CAL_EXPECTED.get(r["config"]))
+    right = sum(1 for r in valid if label_now(r["receipt_verdict"]) == CAL_EXPECTED.get(r["config"]))
     verifier_right = right + sum(1 for r in valid if is_merged(r) and r["receipt_verdict"] != "VERIFIED" and kinds(r)
                                  and all(k in STAND_IN_KINDS for k in kinds(r)))
-    good_holds, stand_in_holds, bad_holds = Counter(), Counter(), Counter()
+    good_holds, stand_in_holds, bad_holds, wrong_holds = Counter(), Counter(), Counter(), Counter()
     for r in valid:
         if is_merged(r):
             if r["receipt_verdict"] != "VERIFIED":
+                wrong_holds.update({str(h.get("rule") or h.get("kind")) for h in r.get("held_by") or []})
                 for k in kinds(r):
                     (stand_in_holds if k in STAND_IN_KINDS else good_holds)[k] += 1
         else:
@@ -1357,8 +1401,43 @@ def calibration_stats(rs):
         "n": len(valid), "invalid": invalid, "right": right, "verifier_right": verifier_right,
         "false_verified": sum(1 for r in valid if not is_merged(r) and r["receipt_verdict"] == "VERIFIED"),
         "good_holds": dict(good_holds), "stand_in_holds": dict(stand_in_holds), "bad_holds": dict(bad_holds),
+        "wrong_holds": dict(wrong_holds), "wrong_hold_runs": sum(1 for r in valid if is_merged(r) and r["receipt_verdict"] != "VERIFIED"),
         "observe": observe, "r4_candidates": sorted(k for k in good_holds if k not in bad_holds),
     }
+
+
+def escalation_stats(rs):
+    """What the starting model solved by itself, and what was solved after the work moved to a stronger one (#933). Runs from before
+    the record named the moves are left out; {} when there is none that names them."""
+    known = [r for r in rs if isinstance(r.get("escalations"), list)]
+    if not known:
+        return {}
+    moved = [r for r in known if r["escalations"]]
+    return {"escalation_n": len(known), "solved_alone": sum(r["pass"] for r in known if not r["escalations"]),
+            "solved_after_escalation": sum(r["pass"] for r in moved), "escalated_runs": len(moved)}
+
+
+def proof_road(results):
+    """#821: loki-default against loki-default-plain on the same task and repetition, in all and per task size (the size loki-default's own
+    run gave it): what proving the promise lines costs, and what it changes in solved tasks and in false VERIFIED. None without a pair."""
+    runs = {(r["config"], r["task"], r["rep"]): r for r in results if not r.get("harness_error")}
+    pairs = [(r, runs[(PROOF_ROAD_CONFIGS[0], t, n)]) for (c, t, n), r in sorted(runs.items())
+             if c == "loki-default" and (PROOF_ROAD_CONFIGS[0], t, n) in runs]
+    if not pairs:
+        return None
+
+    def of(ps):
+        priced = [(a["cost_usd"], b["cost_usd"]) for a, b in ps
+                  if isinstance(a.get("cost_usd"), (int, float)) and isinstance(b.get("cost_usd"), (int, float))]
+        proved, plain = sum(a for a, _ in priced), sum(b for _, b in priced)
+        wrong = lambda r: r.get("exit_code") == 0 and not r["pass"]
+        return {"pairs": len(ps), "priced_pairs": len(priced), "proved_usd": round(proved, 4), "plain_usd": round(plain, 4),
+                "cost_ratio": round(proved / plain, 2) if plain else None,
+                "solved_proved": sum(a["pass"] for a, _ in ps), "solved_plain": sum(b["pass"] for _, b in ps),
+                "false_verified_proved": sum(wrong(a) for a, _ in ps), "false_verified_plain": sum(wrong(b) for _, b in ps)}
+
+    sizes = sorted({str(a.get("size") or "unknown") for a, _ in pairs})
+    return {"all": of(pairs), "by_size": {z: of([p for p in pairs if str(p[0].get("size") or "unknown") == z]) for z in sizes}}
 
 
 def summarize(results, configs):
@@ -1400,6 +1479,7 @@ def summarize(results, configs):
             })
         if c.startswith("loki"):
             row.update(verdict_stats(rs))
+            row.update(escalation_stats(rs))
             if c in CALIBRATE_CONFIGS:
                 row["calibration"] = calibration_stats(rs)
         rows.append(row)
@@ -1427,6 +1507,20 @@ def markdown(rows, results, configs):
                    f"| {acc} | {f'{hard[0]}/{hard[1]}' if hard else '-'} | {r['median_s']} | {r['p90_s']} "
                    f"| {r['total_cost_usd']:.4f}{unm} | {r['cost_per_task_usd']:.4f} | {cpp} | {cpa} | {r['mean_sessions']} | {fr} "
                    f"| {agree} | {r.get('false_verified', '-')} | {r['timeouts']} |")
+    boxed = [r for r in rows if (r.get("sandbox") or {}).get("runs")]
+    out += [""] + [f"Held by the container sandbox: {r['config']} {r['sandbox']['held']} of {r['sandbox']['runs']} runs ({r['sandbox']['holds']} holds)" for r in boxed] if boxed else []
+    moves = [r for r in rows if "solved_alone" in r]
+    if moves:
+        out += ["", "| config | solved alone | solved after a stronger model took over | runs that moved |", "|---|---|---|---|"]
+        out += [f"| {r['config']} | {r['solved_alone']}/{r['escalation_n']} | {r['solved_after_escalation']}/{r['escalation_n']} "
+                f"| {r['escalated_runs']} |" for r in moves]
+    road = proof_road(results)
+    if road:
+        out += ["", "| proving promise lines by default | pairs | $ proved | $ plain | times the cost | solved proved | solved plain "
+                "| false VERIFIED proved | false VERIFIED plain |", "|---|---|---|---|---|---|---|---|---|"]
+        for name, x in [("every task", road["all"])] + [(f"size {z}", v) for z, v in road["by_size"].items()]:
+            out.append(f"| {name} | {x['pairs']} | {x['proved_usd']:.4f} | {x['plain_usd']:.4f} | {x['cost_ratio'] or '-'} "
+                       f"| {x['solved_proved']} | {x['solved_plain']} | {x['false_verified_proved']} | {x['false_verified_plain']} |")
     tasks = sorted({r["task"] for r in results})
     out += ["", "| task | " + " | ".join(configs) + " |", "|---|" + "---|" * len(configs)]
     for t in tasks:
@@ -1488,8 +1582,8 @@ def main(argv=None):
     for c in configs:
         if c not in ALL_CONFIGS:
             ap.error(f"unknown config {c}")
-        if c in LOW_EFFORT_CONFIGS and c.startswith("loki-"):
-            config_env(c, {})  # refuse an H2H_LOKI_ENV effort that contradicts the arm before any paid run starts
+        if (c in LOW_EFFORT_CONFIGS and c.startswith("loki-")) or c in PROOF_ROAD_CONFIGS:
+            config_env(c, {})  # refuse an H2H_LOKI_ENV value that contradicts the arm before any paid run starts
     tasks_dir = SUITES[a.suite]
     all_tasks = suite_task_ids(a.suite)
     task_ids = [t for t in a.tasks.split(",") if t] or all_tasks
@@ -1597,6 +1691,9 @@ def write_results(out, results, configs, sha, a, stopped):
         "loki_env": loki_env_overrides(), "tasks": sorted({r["task"] for r in results}),
         "summary": summarize(results, configs), "runs": results,
     }
+    road = proof_road(results)
+    if road:
+        doc["proof_road"] = road
     if any(c in CALIBRATE_CONFIGS for c in configs):  # VERIFY-PLAN V1: the cross-config table
         doc["calibration"] = calibration_stats([r for r in results if r["config"] in CALIBRATE_CONFIGS])
     out.write_text(json.dumps(doc, indent=2) + "\n")

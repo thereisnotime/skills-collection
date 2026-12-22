@@ -1,8 +1,8 @@
-// Pure view logic for the work views: which bucket a run is in, its chip, its stage bar and the weekly spend table. No fetches, no React.
-import { effectiveVerdict, type ChangeDetail, type ChangeFact, type RunRow, type WorkCaps, type WorkItem, type WorkPr } from "../api";
+// Pure view logic for the work views: which bucket a run is in, its chip, its stage bar and its words. No fetches, no React.
+import { effectiveVerdict, type ChangeDetail, type ChangeFact, type RunRow, type RunStatement, type WhoAmI, type WorkCaps, type WorkItem, type WorkPr } from "../api";
 
 export type ListView = "needs" | "running" | "delivered" | "history" | "all";
-export type View = ListView | "causes" | "spend" | "setup" | "org";
+export type View = ListView | "setup" | "org";
 export const VIEWS: Record<ListView, [string, string]> = {
   needs: ["Needs you", "Decisions waiting on you"],
   running: ["Running", "Work in progress"],
@@ -12,7 +12,7 @@ export const VIEWS: Record<ListView, [string, string]> = {
 };
 /** The browser tab's title: how many pieces of work wait on a person, then the page, so a tab in the background says when it is needed. */
 export const tabTitle = (needs: number | null | undefined, page: string): string => `${needs ? `(${needs}) ` : ""}${page} - Loki Hub`;
-export const TITLES: Record<View, string> = { needs: "Needs you", running: "Running", delivered: "Delivered", history: "History", all: "All work", causes: "Why runs fail", spend: "Spend", setup: "Settings", org: "Organisation" };
+export const TITLES: Record<View, string> = { needs: "Needs you", running: "Running", delivered: "Delivered", history: "History", all: "All work", setup: "Settings", org: "Organisation" };
 
 export const STAGES = ["Preflight", "Contract", "Build", "Verify", "Deliver"] as const;
 /** The one table that maps engine stage names onto the five shown stages. A name not listed folds into the stage before it. */
@@ -42,19 +42,47 @@ export const canContinue = (r: Pick<RunRow, "status" | "verdict" | "pr_url" | "p
 export const verdictOf = (r: RunRow): string | null => r.effective_verdict ?? effectiveVerdict(r);
 const up = (r: RunRow): string => String(verdictOf(r) ?? "").toUpperCase();
 
+/** The one display mapper (label definition version 1): the four labels, and the words for a run that ended without one (hold_labels.ts LABELS has the same). */
+export const LABEL_WORDS = ["VERIFIED", "TESTED", "NOT PROVEN", "FAILED", "ALREADY DONE", "NEEDS ANSWER", "STOPPED"] as const;
+export type LabelWord = (typeof LABEL_WORDS)[number];
+/** The word for any label a receipt, statement or older Loki wrote. The retired words read as the engine reads them (engine10/types.ts RETIRED_LABELS): READY FOR
+ *  REVIEW is TESTED and PARTIAL is NOT PROVEN. TAMPERED reads FAILED. A word this page does not know reads NOT PROVEN, because it claims nothing.
+ *  RUNNING stays RUNNING and no label stays "". Display only: buckets, filters and decisions keep reading the raw label. Old receipts keep their words. */
+export function labelWord(label: string | null | undefined): LabelWord | "RUNNING" | "" {
+  const v = String(label ?? "").trim().toUpperCase().replace(/_/g, " ");
+  if (!v) return "";
+  if (v === "RUNNING" || v === "VERIFIED") return v;
+  if (v.startsWith("ALREADY")) return "ALREADY DONE";
+  if (/^(TESTED|READY FOR REVIEW)/.test(v)) return "TESTED";
+  if (/^(FAILED|TAMPERED|STALLED)/.test(v)) return "FAILED";
+  if (/^(SPEC CONFLICT|BLOCKED|NEEDS ANSWER)/.test(v)) return "NEEDS ANSWER";
+  if (/^(CANCELLED|BUDGET STOP|STOPPED)/.test(v)) return "STOPPED";
+  return "NOT PROVEN";
+}
+/** Why a result holds, in words: the server's reason when it sent one, else the cause every old word carries, else that none was recorded. "" on VERIFIED, TESTED, RUNNING and no label. */
+export function holdCause(label: string | null | undefined, reason: string | null | undefined): string {
+  const w = labelWord(label);
+  if (w !== "NOT PROVEN" && w !== "FAILED") return "";
+  const r = (reason ?? "").trim();
+  if (r) return r;
+  return String(label).trim().toUpperCase() === "TAMPERED" ? "The run's files no longer match its signed receipt." : "No cause was recorded for this result.";
+}
+/** The colour class for a four-label word, as the one chip rule (pages.ts labelClass) paints it. */
+const WORD_TONE: Record<string, WorkTone> = { RUNNING: "run", VERIFIED: "ok", TESTED: "rev", "NOT PROVEN": "warn", FAILED: "bad", "ALREADY DONE": "ok", "NEEDS ANSWER": "warn", STOPPED: "warn" };
+
 export function tone(r: RunRow): Tone {
   if (isRunning(r)) return "run";
   const v = up(r);
   if (v === "VERIFIED") return "ok";
-  if (/^(PARTIAL|SPEC_CONFLICT|UNVERIFIED)/.test(v) || v.includes("NOT CHECKED") || v.includes("UNATTESTED")) return "warn";
+  if (/^(NOT_PROVEN|NOT PROVEN|SPEC_CONFLICT|UNVERIFIED)/.test(v) || v.includes("NOT CHECKED") || v.includes("UNATTESTED")) return "warn";
   if (/^(FAILED|TAMPERED)/.test(v)) return "bad";
   return "idle";
 }
 
-/** #760 F2: the label a person reads: the server's display label when the verdict is PARTIAL (READY FOR REVIEW or PARTIAL), else the verdict. Buckets,
- *  filters and every count keep reading verdictOf, so a READY FOR REVIEW run stays in Needs you and under the "Not verified" filter. */
-export const labelOf = (r: RunRow): string | null => { const v = verdictOf(r); return String(v ?? "").toUpperCase() === "PARTIAL" && r.display_label ? r.display_label : v; };
-export const chipText = (r: RunRow): string => (isRunning(r) ? (r.current_stage ?? "working") : String(labelOf(r) ?? "")).toUpperCase().replace(/_/g, " ");
+/** #760 F2: the label a person reads: the server's display label when the verdict is NOT PROVEN (TESTED or NOT PROVEN), else the verdict. Buckets,
+ *  filters and every count keep reading verdictOf, so a TESTED run stays in Needs you and under the "Not verified" filter. */
+export const labelOf = (r: RunRow): string | null => { const v = verdictOf(r); return String(v ?? "").toUpperCase() === "NOT_PROVEN" && r.display_label ? r.display_label : v; };
+export const chipText = (r: RunRow): string => (isRunning(r) ? (r.current_stage ?? "working").toUpperCase().replace(/_/g, " ") : labelWord(labelOf(r)));
 
 export const runKey = (r: Pick<RunRow, "source_id" | "run_id">): string => `${r.source_id}/${r.run_id}`;
 
@@ -94,18 +122,6 @@ export function spentPhrase(r: CostFacts): string {
   return use ? `${use}, no dollar price` : r.status === "running" && r.total_sessions === 0 ? "nothing measured yet" : "no dollar price";
 }
 
-/** A cause group's cost in words: the sum with how many runs had a measured price, or "not measured". Never $0 for an unpriced group. */
-export function causeCost(g: { count: number; cost: { usd: number | null; priced: number } }): string {
-  if (g.cost.usd === null) return "not measured";
-  const left = g.count - g.cost.priced;
-  return `$${g.cost.usd.toFixed(2)} over ${g.cost.priced} priced run${g.cost.priced === 1 ? "" : "s"}${left > 0 ? ` (${left} not measured)` : ""}`;
-}
-/** A cause whose subjects are check names (blame rules B07, B08, B11; loki-ts metrics/improve_causes.ts CHECK_RULES): those show by default. Any other
- *  subject is a stop code or a stage name, and shows only under Details. */
-export const checkCause = (g: { rules: string[] }): boolean => g.rules.length > 0 && g.rules.every((r) => r === "B07" || r === "B08" || r === "B11");
-/** How often, in words: "3 runs on 2 tasks". */
-export const causeHowOften = (g: { count: number; tasks: number }): string => `${g.count} run${g.count === 1 ? "" : "s"} on ${g.tasks} task${g.tasks === 1 ? "" : "s"}`;
-
 export const ago = (iso: string | null | undefined, now = Date.now()): string => {
   if (!iso) return "";
   const s = Math.max(0, (now - Date.parse(iso)) / 1000);
@@ -119,62 +135,14 @@ export const duration = (s: number | null | undefined): string => {
 };
 export const runTitle = (r: Pick<RunRow, "title" | "issue_ref" | "run_id">): string => r.title || r.issue_ref || r.run_id;
 /** The repository a run or a piece of work names, else the folder it was made in (folder, from lib/data.ts), else "unknown". */
-export const repoName = (r: Pick<RunRow, "origin_repo" | "issue_ref" | "folder">): string =>
-  r.origin_repo ?? (r.issue_ref && /^[^/\s]+\/[^#\s]+#\d+$/.test(r.issue_ref) ? r.issue_ref.split("#")[0]! : r.folder ?? "unknown");
+export const repoName = (r: Pick<RunRow, "origin_repo" | "issue_ref" | "folder"> & { app?: { name: string } | null }): string =>
+  r.origin_repo ?? (r.issue_ref && /^[^/\s]+\/[^#\s]+#\d+$/.test(r.issue_ref) ? r.issue_ref.split("#")[0]! : r.app?.name ?? r.folder ?? "unknown");
+/** A server refusal that names a missing scope, in plain words for the person who got it; any other text is returned as it came. */
+export const plainScope = (msg: string): string =>
+  /lacks the \S+ scope|scope_|machine scope/i.test(msg) ? "This sign-in may not do that here. Ask the owner of this Hub to give you access." : msg;
 
-export interface Week { label: string; start: number; runs: number; verified: number; partial: number; failed: number; usd: number; unpriced: number }
-/** Runs grouped by local calendar week (Monday start), newest first. usd sums fully priced runs only; unpriced runs are counted apart, never as $0. */
-export function weekly(rows: RunRow[], now = Date.now()): Week[] {
-  const start = (t: number): number => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
-  const cur = start(now), by = new Map<number, Week>();
-  for (const r of rows) {
-    const t = r.started_at ? Date.parse(r.started_at) : NaN;
-    if (!Number.isFinite(t)) continue;
-    const s = start(t);
-    let w = by.get(s);
-    if (!w) {
-      const n = Math.round((cur - s) / (7 * 86400000));
-      w = { label: n <= 0 ? "This week" : n === 1 ? "Last week" : `${n} weeks ago`, start: s, runs: 0, verified: 0, partial: 0, failed: 0, usd: 0, unpriced: 0 };
-      by.set(s, w);
-    }
-    w.runs++;
-    if (!isRunning(r)) {
-      const v = up(r);
-      if (v === "VERIFIED") w.verified++; else if (v.startsWith("PARTIAL")) w.partial++; else if (/^(FAILED|TAMPERED)/.test(v)) w.failed++;
-    }
-    if (typeof r.cost_usd === "number") w.usd += r.cost_usd; else w.unpriced++;
-  }
-  return [...by.values()].sort((a, b) => b.start - a.start);
-}
-
-/** What is known of a run's pull request. "none": the run has no PR link (not counted in any rate). "checking": GitHub is being asked. "unknown": the lookup gave no answer (never read as not merged). */
 /** A row's words for its pull request, from what the server last read on GitHub; "" when the work has none. */
 export const prWords = (pr: WorkPr | null | undefined): string => (!pr ? "" : pr.state === "merged" ? "PR merged" : pr.state === "closed" ? "PR closed" : pr.state === "open" ? (pr.draft ? "draft PR open" : "PR open") : "PR not read yet");
-export type PrKind = "merged" | "open" | "closed" | "none" | "checking" | "unknown";
-export interface PrView { states: Record<string, { state: "merged" | "open" | "closed" }>; checking: boolean }
-export function prKind(r: Pick<RunRow, "pr_url">, pr: PrView | null): PrKind {
-  if (!r.pr_url) return "none";
-  const s = pr?.states[r.pr_url];
-  if (s) return s.state;
-  return pr === null || pr.checking ? "checking" : "unknown";
-}
-export interface MergeWeek { merged: number; open: number; closed: number; none: number; unknown: number; checking: number; rate: number | null }
-/** Per week (keyed by the week start `weekly` uses) the finished runs by pull request state. Running runs are not delivered yet and are left out.
- *  rate = merged / (merged + open + closed): runs with no PR, unknown or still checking are not in it, and it is null when no PR state is known. */
-export function mergeWeekly(rows: RunRow[], pr: PrView | null): Map<number, MergeWeek> {
-  const by = new Map<number, MergeWeek>();
-  for (const r of rows) {
-    const t = r.started_at ? Date.parse(r.started_at) : NaN;
-    if (!Number.isFinite(t) || isRunning(r)) continue;
-    const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    const w = by.get(d.getTime()) ?? { merged: 0, open: 0, closed: 0, none: 0, unknown: 0, checking: 0, rate: null };
-    w[prKind(r, pr)]++;
-    by.set(d.getTime(), w);
-  }
-  for (const w of by.values()) { const n = w.merged + w.open + w.closed; w.rate = n > 0 ? w.merged / n : null; }
-  return by;
-}
-
 /** #743: the sentences about the service behind this Hub, in one place so they are tested without a browser. Words between backticks are a command
  *  (Shell.tsx Say draws them as one). */
 export type ServicePhase = "idle" | "restarting" | "back" | "timeout" | "unsupervised" | "stopping" | "stopped" | "error";
@@ -201,9 +169,19 @@ export function restartsLine(rs: { at: string; exit: number | null; signal: stri
 }
 
 // ---- Run page sections and grouping (the run page shows the big picture first; each section has its own address) ----
-export type RunSection = "overview" | "promised" | "open" | "change" | "proof" | "cost" | "history" | "record";
-export const SECTIONS: [RunSection, string][] = [["overview", "Overview"], ["promised", "Promised"], ["open", "Open items"], ["change", "Change"], ["proof", "Proof"], ["cost", "Cost and time"], ["history", "Attempts"], ["record", "Signed record"]];
-export const isSection = (s: string | undefined): s is RunSection => SECTIONS.some(([k]) => k === s);
+export type RunSection = "overview" | "promised" | "open" | "change" | "proof" | "rounds" | "cost" | "history" | "record";
+/** The four tabs a work page draws. */
+export const SECTIONS: [RunSection, string][] = [["overview", "Overview"], ["open", "To check"], ["change", "Change"], ["proof", "Proof"]];
+const OLD_SECTIONS: readonly string[] = ["overview", "promised", "open", "change", "proof", "rounds", "cost", "history", "record"];
+/** Every address ever drawn still opens: the nine old names are accepted, and tabOf folds them onto the four. */
+export const isSection = (s: string | undefined): s is RunSection => !!s && OLD_SECTIONS.includes(s);
+/** The tab an address opens, and whether it also unfolds Details (rounds, cost and attempts live there now). promised opens To check, record opens Proof. */
+export function tabOf(s: RunSection): { tab: RunSection; details: boolean } {
+  if (s === "promised") return { tab: "open", details: false };
+  if (s === "record") return { tab: "proof", details: false };
+  if (s === "rounds" || s === "cost" || s === "history") return { tab: "overview", details: true };
+  return { tab: s, details: false };
+}
 
 export interface HoldItem { kind: string; plain: string; holds: "yes" | "no" | "unknown"; raw: string }
 export interface HoldGroup { key: string; title: string; note: string; holds: "yes" | "no" | "unknown"; items: { text: string; h: HoldItem }[] }
@@ -324,9 +302,9 @@ export function nextAction(o: { canPublish: boolean; canFix: boolean; findings: 
   if (o.canReady) return "ready";
   return null;
 }
-/** Whether a finished run has something to publish: a sealed result Loki stands behind (verified, ready for review, or partial) with a change.
+/** Whether a finished run has something to publish: a sealed result Loki stands behind (VERIFIED, TESTED or NOT PROVEN) with a change.
  *  files: the changed files counted, or 1 when the change was not measured (an unmeasured change is not called empty). */
-export const publishable = (label: string | null | undefined, files: number): boolean => files > 0 && ["VERIFIED", "READY FOR REVIEW", "PARTIAL"].includes(String(label ?? "").toUpperCase().replace(/_/g, " "));
+export const publishable = (label: string | null | undefined, files: number): boolean => files > 0 && ["VERIFIED", "TESTED", "NOT PROVEN"].includes(String(label ?? "").toUpperCase().replace(/_/g, " "));
 
 /** "17 of 17 promises proven": promises are the acceptance lines only, never the information lines. */
 export const promisedText = (proven: number, total: number): string => (total === 0 ? "No promise list" : `${proven} of ${total} promise${total === 1 ? "" : "s"} proven`);
@@ -352,7 +330,7 @@ export function signedLine(x: KindFact): string {
   const d = x.f.data ?? {};
   if (x.kind === "decision") return `Policy decision: ${field(d, "decision") || "recorded"} for ${field(d, "action") || "an action"}`;
   if (x.kind === "approval") return `Approval: ${field(d, "decision") || "recorded"} by ${field(d, "approver") || "someone"} for ${field(d, "action") || "an action"}`;
-  if (x.kind === "deploy") return `Deploy ${field(d, "status") || "recorded"}${field(d, "environment") ? ` in ${field(d, "environment")}` : ""}`;
+  if (x.kind === "deploy") return `Deploy ${field(d, "status") || "recorded"}${field(d, "environment") ? ` in ${field(d, "environment")}` : ""}${field(d, "preview") ? ` (${field(d, "preview")})` : ""}`;
   return `Linked ${field(d, "rel") || "item"}: ${field(d, "ref") || field(d, "url")}`;
 }
 /** What an unsigned entry claims to be. Never the word for the signed thing alone: an unsigned approval is a claim, not an approval. */
@@ -384,12 +362,19 @@ export function tenancyFrom(status: number, body: unknown): boolean {
   if (status === 200) return typeof b.kind === "string";
   return status === 403 && (b.code === "scope_missing" || b.code === "scope_undeclared");
 }
-export type OrgTab = "members" | "tokens" | "audit";
-export const ORG_TABS: [OrgTab, string][] = [["members", "Members"], ["tokens", "API tokens"], ["audit", "Audit"]];
+export type OrgTab = "members" | "endpoints" | "retention" | "tenants" | "tokens" | "audit" | "company";
+export const ORG_TABS: [OrgTab, string][] = [["members", "People and roles"], ["endpoints", "Allowed endpoints"], ["retention", "Retention"], ["tenants", "Organisations"], ["tokens", "API tokens"], ["audit", "Audit"], ["company", "Company"]];
 export const isOrgTab = (s: string | undefined): s is OrgTab => ORG_TABS.some(([k]) => k === s);
-/** The terminal command that does what the read-only views cannot (no HTTP route writes members or tokens in this release). */
+/** Whether these pages are for the person signed in: the Hub's owner, or somebody whose role holds org:admin. The server refuses the rest as well; this keeps a
+ *  person who may not use them from being shown a way in. */
+export const mayAdminister = (who: WhoAmI | null): boolean => who?.kind === "owner" || (who?.scopes ?? []).includes("org:admin");
+/** Whether the company's figures are for them: the Hub's owner, or a person with a role in the company, who may be no admin of their own organisation. */
+export const mayReadCompany = (who: WhoAmI | null): boolean => who?.kind === "owner" || !!who?.company;
+/** The pages of the organisation this person has a way into. */
+export const orgTabsOf = (who: WhoAmI | null): [OrgTab, string][] => ORG_TABS.filter(([k]) => (k === "company" ? mayReadCompany(who) : mayAdminister(who)));
+/** The terminal command that does what a page does not. */
 export const ORG_CLI: Record<"members" | "tokens", string> = {
-  members: "loki control tenancy member add <org> <user> --role <owner|admin|member|viewer>",
+  members: "loki control tenancy member add <org> <user> --role <owner|admin|operator|member|viewer>",
   tokens: "loki control tenancy token create <name> --org <org> --user <user>",
 };
 /** What a view says when its route refuses: who may see it, never a blank page. what: "the member list"; need: who the route is open to. */
@@ -413,24 +398,24 @@ export function pageOf<T>(list: readonly T[], page: number, size = 50): { rows: 
 
 // ---- Hub work list (GET /v1/work): one row per piece of work. The server buckets and labels; these only word and colour what it sent. ----
 export type WorkTone = Tone | "rev";
-/** The colour of a piece of work's label as the server wrote it (the latest attempt's display label, or RUNNING). Same rule as tone, plus READY FOR REVIEW. */
+/** The colour of a piece of work's label as the server wrote it (the latest attempt's display label, or RUNNING), through the one display mapper. */
 export function workTone(label: string | null | undefined): WorkTone {
-  const v = workLabelText(label);
-  if (v === "RUNNING") return "run";
-  if (v === "READY FOR REVIEW") return "rev";
-  if (v === "VERIFIED") return "ok";
-  if (/^(PARTIAL|SPEC CONFLICT|UNVERIFIED)/.test(v) || v.includes("NOT CHECKED") || v.includes("UNATTESTED")) return "warn";
-  if (/^(FAILED|TAMPERED)/.test(v)) return "bad";
-  return "idle";
+  return WORD_TONE[labelWord(label)] ?? "idle";
 }
-/** A work label in the one spelling the chip shows (upper case, spaces for underscores); "" when the server sent none. */
-export function workLabelText(label: string | null | undefined): string { return String(label ?? "").trim().toUpperCase().replace(/_/g, " "); }
-/** The chip class for a work label: ok, warn, bad, run and idle are the run chip's classes; READY FOR REVIEW uses the accent (c-rev). */
-export const workChipClass = (label: string | null | undefined): string => { const t = workTone(label); return t === "rev" ? "chip c-rev" : `chip ${t}`; };
+/** A work label in the one spelling the chip shows: one of the four labels (labelWord), RUNNING, or "" when the server sent none. */
+export function workLabelText(label: string | null | undefined): string { return labelWord(label); }
+/** The chip class for a work label: ok, warn, bad, run and idle are the run chip's classes; TESTED uses the accent (c-rev). */
+export const workChipClass = (label: string | null | undefined): string => { const t = workTone(label); return t === "rev" ? "chip c-rev" : `chip ${t}`; }; // WORD_TONE gives one colour per label word, the same as labelClass (lib/pages.ts)
 
 /** The label pills over a list, as GET /v1/work takes them (label=). */
 export type WorkFilter = "all" | "review" | "work" | "verified";
-export const WORK_FILTERS: [WorkFilter, string][] = [["all", "All"], ["review", "Ready for review"], ["work", "Needs work"], ["verified", "Verified"]];
+export const WORK_FILTERS: [WorkFilter, string][] = [["all", "Any label"], ["review", "Tested"], ["work", "Needs work"], ["verified", "Verified"]];
+
+/** What built a run, in one short line from its statement fields ("opencode 1.4 on gpt-5, isolation container"); a field the run did not record says "not recorded". */
+export function builtBy(s: Pick<RunStatement, "adapter" | "adapter_version" | "model" | "isolation_tier">): string {
+  const adapter = s.adapter ? `${s.adapter}${s.adapter_version ? ` ${s.adapter_version}` : ""}` : "adapter not recorded";
+  return `${adapter} on ${s.model || "model not recorded"}, isolation ${s.isolation_tier || "not recorded"}`;
+}
 /** Total spend of a piece of work: the server's sum, or "unpriced" when it sent none (never $0 for an unpriced attempt). */
 export const workMoney = (usd: number | null | undefined): string => (typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)} in all` : "unpriced");
 /** A piece of work's title. Work whose run has read no task yet has none (the server sends the run's id then): that is said in words, the id stands in the line below. */
@@ -457,6 +442,7 @@ export function canDo(action: WorkAction, caps: WorkCaps | null | undefined, o: 
   if (retry && o.running) return no("the latest attempt is still running");
   if (action === "publish" && o.running) return no("the run is still running");
   if (!caps) return { ok: true, why: null };
+  if (action === "start" && caps.start === false) return { ok: false, why: caps.start_who ?? "You cannot start work from this page." };
   if (action === "start") return caps.act || caps.queue ? { ok: true, why: null } : no(NO_ACT);
   if (!caps.act) return no(NO_ACT);
   if (retry && caps.repo_local === false && !o.issue) return no("this task ran from a folder that is not on this machine, so it can only be started again where it ran");
@@ -514,19 +500,6 @@ export function advisedGroups<T extends { kind: string; class?: string; raw?: st
 /** The "Loki can fix" items a new attempt can help: the advice did not say another run cannot. These are what the fix button and its count use. */
 export const fixableItems = <T extends { kind: string; class?: string; raw?: string; plain?: string; advice?: unknown }>(items: readonly T[]): T[] => advisedGroups(items).fix;
 
-/** The one calm status sentence of a finished run, from its item groups (advisedGroups). Notes are never counted; every item decided fair (allFair)
- *  leaves nothing open. Null while the run is running, before its detail loads, when items are cut from the list, or on an earlier attempt
- *  (pinned). "Ready to merge" only when nothing is open, the label is VERIFIED or READY FOR REVIEW, and there is an open pull request whose branch is
- *  not known to conflict (mergeable); otherwise nothing is said rather than a sentence that could be false. */
-export function statusSentence<T extends { kind: string; class?: string; raw?: string; plain?: string; advice?: unknown }>(o: { items: readonly T[]; running: boolean; loaded: boolean; label: string | null | undefined; cut?: number; allFair?: boolean; mergeable?: boolean; pinned?: boolean }): string | null {
-  if (o.running || !o.loaded || o.pinned || (o.cut ?? 0) > 0) return null;
-  const g = advisedGroups(o.items), fix = o.allFair ? 0 : g.fix.length, ask = o.allFair ? 0 : g.decide.length;
-  if (fix > 0) return `${fix} thing${fix === 1 ? "" : "s"} Loki can still fix`;
-  if (ask > 0) return `Ready for your review: ${ask} question${ask === 1 ? "" : "s"}`;
-  const l = String(o.label ?? "").toUpperCase().replace(/_/g, " ");
-  return (l === "VERIFIED" || l === "READY FOR REVIEW") && o.mergeable === true ? "Ready to merge" : null;
-}
-
 /** The note under the fix button, worded from the real pull request state. */
 export function fixNote(o: { can: boolean; whyNot: string | null; prUrl: string | null; prDraft: boolean | null; prState: "open" | "merged" | "closed" | null; issue: boolean; n: number }): string {
   if (!o.can) return o.whyNot ?? "Cannot start because this Hub cannot start runs from here.";
@@ -580,6 +553,7 @@ export interface GoalRow {
   repo?: string; change_id?: string;
   /** The record's own words: running, held or stopped, and why (the route sends both). Absent from an older route. */
   wanted?: "running" | "held" | "stopped" | null; stop_reason?: string | null;
+  /** Its plan is shown and waits for a person's go, by the record (routes/programs.ts planWaits). */ plan_waits?: boolean;
   /** owner/name of the folder's origin, when the route sends it; repo is the folder's name. */
   origin?: string | null;
 }
@@ -591,14 +565,15 @@ export function goalTitle(goal: string): string {
   return s.length > 110 ? `${s.slice(0, 110).replace(/\s+\S*$/, "")}...` : s;
 }
 /** The one plain sentence of a goal that waits on a person. */
-export function goalWaitLine(g: Pick<GoalRow, "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted">>): string {
+export function goalWaitLine(g: Pick<GoalRow, "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted" | "plan_waits">>): string {
   const n = g.questions?.length ?? 0;
   if (n > 0) return `Waiting for you: ${n} question${n === 1 ? "" : "s"}.`;
   if (g.waiting_for?.reason === "login") return "Waiting for you: sign in to your provider again.";
+  if (g.plan_waits) return "Waiting for you: its plan, before it builds.";
   return g.wanted === "held" && g.waiting_for?.reason !== "an answer" ? "Waiting for you: it is on hold." : "Waiting for you: an answer.";
 }
 /** The one plain sentence under a goal's row, by the list it is on. The goal's own page says the rest. */
-export function goalLine(g: Pick<GoalRow, "bucket" | "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted">>): string {
+export function goalLine(g: Pick<GoalRow, "bucket" | "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted" | "plan_waits">>): string {
   if (g.bucket === "needs") return goalWaitLine(g);
   if (g.bucket === "delivered") return "Finished.";
   if (g.bucket === "history") return "Stopped.";

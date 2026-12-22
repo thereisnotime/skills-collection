@@ -18,9 +18,8 @@
 #   9. ship_require_calibration: drop the base resolve (CAL7 reads SHIP_NO_CALIBRATION).
 #  10. scripts/release.sh run_ship: drop the ship_require_calibration call (CAL5 fails).
 #  10b. ship_require_calibration: drop proof_rerun.ts or mutation_proof.ts from its file list (CAL8 reads 0).
-#  11. scripts/release.sh run_ship: drop the ship_truth_section call (TM6 fails).
+#  11. scripts/release.sh run_ship: call ship_evidence_section on the notes (TM6 fails).
 #  12. scripts/release.sh ship_require_false_verified: change `[ "$rc" = 0 ] ||` to `true ||` (FV1 reads 0).
-#  13. ship_require_false_verified: drop the notes grep (FV2 reads 0).
 #  14. ship_require_false_verified: drop the known-gaps log_info line (FV1 and FV3 miss the gaps).
 #  15. scripts/release.sh run_ship: drop the ship_require_evidence call, or keep LOKI_RELEASE_FV_CMD from being cleared, or call
 #      ship_require_false_verified there unconditionally (FV4 fails).
@@ -32,6 +31,10 @@
 #  21. ship_evidence_lines: compare len(mine) >= need - 1 (EV3 passes real-run with 4 rows).
 #  22. scripts/local-ci.sh: drop the LOCAL_CI_ONLY guard on the suite record, or write it before the failure exit (EV5 fails).
 #  23. ship_evidence_section: cut -f3- instead of -f3 (the 4th column's paths enter the notes: EV6 fails); or at() prints d["file"].
+#  24. ship_required_evidence: drop the line that falls back to SHIP_EVIDENCE_DEFAULT (GA1 reads 0 and names no row).
+#  25. ship_evidence_lines: accept a score with no "set" (GA3 reads 0).
+#  26. ship_evidence_lines: drop the bars_ok() test on the prediction file (GA4 reads 0).
+#  28. scripts/release-notes.sh: drop the version_at_least floor (NS5 refuses an old release) or empty the pattern (NS2 to NS4 read 0).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT" || exit 2
@@ -148,7 +151,7 @@ git -C "$tr_repo" init -q -b main; git -C "$tr_repo" config user.name t; git -C 
 printf '{"name": "x", "version": "1.0.0", "files": ["VERSION", "autonomy/"]}\n' > "$tr_repo/package.json"; printf 'a\n' > "$tr_repo/loki-ts/src/a.ts"
 git -C "$tr_repo" add -A; git -C "$tr_repo" commit -q -m A; tr_a="$(git -C "$tr_repo" rev-parse HEAD)"
 printf 'b\n' > "$tr_repo/loki-ts/src/a.ts"; git -C "$tr_repo" commit -q -am B; tr_b="$(git -C "$tr_repo" rev-parse HEAD)"
-tr_score() { printf '{"engine": {"sha": "%s", "frozen_utc": "%s"}, "line": "%s"}\n' "$2" "$3" "$4" > "$1"; }
+tr_score() { printf '{"engine": {"sha": "%s", "frozen_utc": "%s"}, "line": "%s", "set": "%s"}\n' "$2" "$3" "$4" "${5-S1}" > "$1"; }
 tr_notes="$T/truth-notes.md"; printf '## v9.9.9 (2026-01-01)\n\n### Fixed\n\n- A real fix.\n' > "$tr_notes"
 tr_run() { (cd "$ROOT" && LOKI_TRUTH_DIR="$1" LOKI_RELEASE_TRUTH_REPO="$tr_repo" bash scripts/release.sh --truth-notes "$2" 2>&1); }
 mkdir -p "$T/tm1"; tr_score "$T/tm1/a.json" "$tr_b" 2026-12-10T21:40:00Z "Truth meter (head score): Loki merge-ready 2/6."
@@ -166,7 +169,7 @@ has "release truth TM4: a broken score file is ignored" "$out" "Truth meter (hea
 printf '## v9.9.9 (2026-01-01)\n\n### Fixed\n\n- A real fix.\n\n### Truth meter\n\n- Written by hand.\n' > "$T/tm5.md"
 out="$(tr_run "$T/tm1" "$T/tm5.md")"
 [ "$out" = "$(cat "$T/tm5.md")" ] && ok "release truth TM5: notes that already hold a Truth meter section are unchanged" || bad "release truth TM5: notes with a Truth meter section were changed: $out"
-awk '/^run_ship\(\)/{f=1} f && /ship_truth_section "\$notes"/{c=NR} f && /ship_check_notes_format "\$notes"/{k=NR} f && /ship_phase "bump version files"/{b=NR; exit} END{exit !(c && k && b && c < k && k < b)}' "$ROOT/scripts/release.sh" && ok "release truth TM6: --ship adds the Truth meter section before the notes format check and the version bump" || bad "release truth TM6: run_ship does not call ship_truth_section before the notes check and the bump"
+sed -n '/^run_ship()/,/^}/p' "$ROOT/scripts/release.sh" | grep -qE 'ship_truth_section|ship_evidence_section' && bad "release truth TM6: --ship puts a Truth meter or Evidence section in the notes" || ok "release truth TM6: --ship puts no Truth meter or Evidence section in the notes"
 
 # FALSE VERIFIED SET (GitHub issue 771, scripts/release.sh --check-false-verified, run by --ship before any write). A fake runner
 # stands in for tests/min/false-verified.sh through LOKI_RELEASE_FV_CMD; it prints the gaps line on every path, as the real one does.
@@ -186,17 +189,18 @@ fv_notes_s="$T/fv-notes-s.md"; printf '## v9.9.9 (2026-01-01)\n\n### Fixed\n\n- 
 r="$(fv_run '  FAIL: FALSE VERIFIED K3 reads VERIFIED, Outcome VERIFIED (not a named gap)' 1 "$fv_notes_s")"
 [ "$r" = "4 SHIP_FALSE_VERIFIED" ] && grep -q 'FALSE VERIFIED K3' "$T/fv.out" && grep -q 'known gaps: G9 K99' "$T/fv.out" && ok "release false-verified FV1: a wrong change caught before that now reads VERIFIED refuses (SHIP_FALSE_VERIFIED), names the row and prints the known gaps" || bad "release false-verified FV1: got '$r' (want 4 SHIP_FALSE_VERIFIED with the row and the gaps): $(tr '\n' ' ' < "$T/fv.out" | cut -c1-400)"
 r="$(fv_run 'FALSE-VERIFIED-SET: S' 0 "$fv_notes")"
-[ "$r" = "4 SHIP_FALSE_VERIFIED_NOTES" ] && grep -q 'must carry this bullet: - S' "$T/fv.out" && ok "release false-verified FV2: notes without the measured sentence refuse (SHIP_FALSE_VERIFIED_NOTES) and print the bullet to paste" || bad "release false-verified FV2: got '$r' (want 4 SHIP_FALSE_VERIFIED_NOTES)"
+[ "$r" = "0 " ] && ok "release false-verified FV2: a passing set asks for no sentence in the notes" || bad "release false-verified FV2: got '$r' (want 0)"
 r="$(fv_run 'FALSE-VERIFIED-SET: S' 0 "$fv_notes_s")"
-[ "$r" = "0 " ] && grep -q 'known gaps: G9 K99' "$T/fv.out" && ok "release false-verified FV3: a passing set whose sentence is in the notes passes and still prints the known gaps" || bad "release false-verified FV3: got '$r' (want 0 with the gaps)"
+[ "$r" = "0 " ] && grep -q 'known gaps: G9 K99' "$T/fv.out" && ok "release false-verified FV3: a passing set still prints the known gaps" || bad "release false-verified FV3: got '$r' (want 0 with the gaps)"
 awk '/^run_ship\(\)/{f=1} f && /^}/{exit} f && /LOKI_RELEASE_FV_CMD='"''"' ship_require_evidence "\$notes"/{v=NR} f && /ship_require_false_verified/{u=NR} f && /ship_phase "bump version files"/{b=NR} END{exit !(v && b && v < b && !u)}' "$ROOT/scripts/release.sh" && ok "release false-verified FV4: --ship runs the set only through the required-evidence check (command override cleared), before its first write, never unconditionally" || bad "release false-verified FV4: run_ship does not call ship_require_evidence (override cleared) before the bump, or calls ship_require_false_verified directly"
 # EVIDENCE (GitHub issue 776). FV1 to FV3 recorded into $T/ev against $tr_repo (HEAD = B). The '### Evidence' section reads the
 # newest clean record whose commit has runtime files identical to HEAD.
 fv_rec="$(ls "$T/ev/false-verified/"*.txt 2>/dev/null | sed -n 1p)"
 [ -n "$fv_rec" ] && grep -qx "commit=$tr_b" "$fv_rec" && grep -q '^gaps=G9 K99' "$fv_rec" && ok "release evidence FV5: --check-false-verified records the result (commit, exit, sentence, gaps)" || bad "release evidence FV5: no record with commit=$tr_b in $T/ev/false-verified"
 ev_run() { # ev_run <evidence dir> [args...]: --check-evidence on $fv_notes_s; prints "<exit> <refusal or none>", output in $T/ev.out
-    local d="$1" rc; shift
-    (cd "$ROOT" && TMPDIR="$T" LOKI_RELEASE_EVIDENCE_DIR="$d" LOKI_RELEASE_EVIDENCE_REPO="$tr_repo" LOKI_RELEASE_REQUIRE_EVIDENCE_FILE="${EV_REQ_FILE:-$T/no-such-require-file}" LOKI_TRUTH_DIR="${EV_TRUTH:-$T/no-such-scores}" LOKI_LEVER_DB="${EV_DB:-$T/no-such-db}" FV_FAKE_OUT="${EV_FAKE_OUT:-FALSE-VERIFIED-SET: S}" FV_FAKE_RC="${EV_FAKE_RC:-0}" LOKI_RELEASE_FV_CMD="bash $fv_fake" bash scripts/release.sh --check-evidence --notes "$fv_notes_s" "$@" > "$T/ev.out" 2>&1); rc=$?
+    local d="$1" rc dflt="--require-evidence none"; shift
+    [ -z "${EV_REQ_FILE:-}" ] || dflt=""  # a require file under test must not be overridden by the report-only default
+    (cd "$ROOT" && TMPDIR="$T" LOKI_RELEASE_EVIDENCE_DIR="$d" LOKI_RELEASE_EVIDENCE_REPO="$tr_repo" LOKI_RELEASE_REQUIRE_EVIDENCE_FILE="${EV_REQ_FILE:-$T/no-such-require-file}" LOKI_TRUTH_DIR="${EV_TRUTH:-$T/no-such-scores}" LOKI_LEVER_DB="${EV_DB:-$T/no-such-db}" FV_FAKE_OUT="${EV_FAKE_OUT:-FALSE-VERIFIED-SET: S}" FV_FAKE_RC="${EV_FAKE_RC:-0}" LOKI_RELEASE_FV_CMD="bash $fv_fake" bash scripts/release.sh --check-evidence --notes "$fv_notes_s" $dflt "$@" > "$T/ev.out" 2>&1); rc=$?
     printf '%s %s\n' "$rc" "$(grep -oE 'SHIP_[A-Z_]+' "$T/ev.out" | sed -n 1p)"
 }
 mkdir -p "$T/ev/false-verified"; rm -f "$T/ev/false-verified/"*.txt; printf 'commit=%s\ntime=2026-12-10T20:00:00Z\nexit=0\ndirty=no\nset=False VERIFIED on the standing set: 5 of 10\ngaps=G1 K2\n' "$tr_b" > "$T/ev/false-verified/a.txt"
@@ -223,7 +227,7 @@ ev_rec "$T/e1" suite "$tr_b" 2026-12-10T22:00:00Z no; ev_rec "$T/e1" false-verif
 mkdir -p "$T/e1s"; tr_score "$T/e1s/a.json" "$tr_b" 2026-12-10T21:40:00Z "Truth meter (head score): Loki merge-ready 2/6."; ev_ledger "$T/e1db" 9.9.9 5
 r="$(EV_TRUTH="$T/e1s" EV_DB="$T/e1db" ev_run "$T/e1" --require-evidence suite,false-verified,score,real-run)"
 [ "$r" = "0 " ] && grep -qxF -- "- Full local suite: yes, 37 tests passed on ${tr_b:0:9} at 2026-12-10T22:00:00Z." "$T/ev.out" && grep -q -- '- False VERIFIED set: yes, ' "$T/ev.out" \
-    && grep -qxF -- "- Blind score: yes, on ${tr_b:0:9} at 2026-12-10T21:40:00Z: Truth meter (head score): Loki merge-ready 2/6." "$T/ev.out" && grep -qxF -- '- Real runs: yes, 5 recorded for v9.9.9 (a version, not a commit).' "$T/ev.out" \
+    && grep -qxF -- "- Blind score: yes, set S1, on ${tr_b:0:9} at 2026-12-10T21:40:00Z: Truth meter (head score): Loki merge-ready 2/6." "$T/ev.out" && grep -qxF -- '- Real runs: yes, 5 recorded for v9.9.9 (a version, not a commit).' "$T/ev.out" \
     && ok "release evidence EV1: with a clean suite record, a false VERIFIED record, a score on the candidate and 5 real runs for the version, every kind reads yes with where, and requiring all four ships" || bad "release evidence EV1: got '$r': $(tr '\n' ' ' < "$T/ev.out" | cut -c1-600)"
 ev_rec "$T/e2" suite "$tr_b" 2026-12-10T22:00:00Z yes; ev_rec "$T/e2" suite "$tr_a" 2026-12-10T21:00:00Z no; ev_ledger "$T/e2db" 9.9.8 6
 mkdir -p "$T/e2s"; tr_score "$T/e2s/a.json" "$tr_a" 2026-12-10T21:40:00Z "Truth meter (old score): 1/6."
@@ -240,7 +244,7 @@ r="$(EV_REQ_FILE="$T/ev-req-score" EV_TRUTH="$T/e2s" EV_DB="$T/e2db" ev_run "$T/
 [ "$r" = "4 SHIP_EVIDENCE_MISSING" ] && grep -q 'score is required and missing' "$T/ev.out" && ok "release evidence EV4: the default require file listing score refuses when no score was measured on the candidate" || bad "release evidence EV4: got '$r' (want 4 SHIP_EVIDENCE_MISSING)"
 # EV6: public notes carry no machine path or internal directory name; --verbose puts where each kind was read on stderr only.
 (cd "$ROOT" && TMPDIR="$T" LOKI_RELEASE_EVIDENCE_DIR="$T/e1" LOKI_RELEASE_EVIDENCE_REPO="$tr_repo" LOKI_RELEASE_REQUIRE_EVIDENCE_FILE="$T/no-such-require-file" LOKI_TRUTH_DIR="$T/e1s" LOKI_LEVER_DB="$T/e1db" \
-    bash scripts/release.sh --check-evidence --verbose --notes "$fv_notes_s" > "$T/ev6.out" 2> "$T/ev6.err")
+    bash scripts/release.sh --check-evidence --verbose --require-evidence none --notes "$fv_notes_s" > "$T/ev6.out" 2> "$T/ev6.err")
 sed -n '/^### Evidence/,$p' "$T/ev6.out" > "$T/ev6.sec"
 if [ -s "$T/ev6.sec" ] && ! grep -qE "$T|\.loki-dev|user-runs|release-evidence|truth/scores|\.txt|\.json" "$T/ev6.sec" && grep -q '^- Full local suite: yes, ' "$T/ev6.sec" \
     && grep -qF "evidence source: suite: $T/e1/suite/2026-12-10T22:00:00Z.txt" "$T/ev6.err" && grep -qF "evidence source: real-run: $T/e1db/user-runs.csv" "$T/ev6.err"; then
@@ -248,4 +252,158 @@ if [ -s "$T/ev6.sec" ] && ! grep -qE "$T|\.loki-dev|user-runs|release-evidence|t
 else bad "release evidence EV6: section: $(tr '\n' ' ' < "$T/ev6.sec" | cut -c1-400) / stderr: $(tr '\n' ' ' < "$T/ev6.err" | cut -c1-300)"; fi
 awk '/local-ci: FAILED:/{f=NR} /^if \[ -z "\$\{LOCAL_CI_ONLY:-\}" \] && \[ -n "\$ev_sha0" \]/{g=NR} /> "\$ev_dir\//{w=NR} END{exit !(f && g && w && f < g && g < w)}' "$ROOT/scripts/local-ci.sh" && ok "release evidence EV5: local-ci writes its suite record only after every test passed and only on a full run (LOCAL_CI_ONLY unset)" || bad "release evidence EV5: local-ci.sh does not gate the suite record on a full passing run"
 
+# GATE ROWS (GitHub issue 776). With nothing else given, a release needs its four gate rows: the full suite on the commit, the blind score
+# with its set name, the founder's real cases (the real-run ledger) and the prediction file with its bars. A dry run (--check-evidence) on a commit
+# with a missing row exits 4 and names every missing row. Planted faults (each seen red, then restored): ship_required_evidence() drops the
+# default list (GA1 reads 0); the score row stops asking for the set name (GA3 reads 0); the prediction row stops reading the file at HEAD (GA1
+# and GA2 fail); --ship accepts none (GA5 reads 0).
+ga_repo="$T/gate-repo"; mkdir -p "$ga_repo/loki-ts/src" "$ga_repo/benchmarks/sets"
+git -C "$ga_repo" init -q -b main; git -C "$ga_repo" config user.name t; git -C "$ga_repo" config user.email t@example.invalid; git -C "$ga_repo" config commit.gpgsign false
+printf '{"name": "x", "version": "1.0.0", "files": ["VERSION"]}\n' > "$ga_repo/package.json"; printf 'a\n' > "$ga_repo/loki-ts/src/a.ts"
+git -C "$ga_repo" add -A; git -C "$ga_repo" commit -q -m A
+printf '{"gates": [{"gate": "C1", "set": "public-v1", "bars": {"false_verified": {"max": 0, "of": 60}}, "owed": ["K"]}]}\n' > "$ga_repo/benchmarks/sets/PREDICTIONS.json"
+git -C "$ga_repo" add -A; git -C "$ga_repo" commit -q -m predictions; ga_h="$(git -C "$ga_repo" rev-parse HEAD)"
+ga_run() { # ga_run <evidence dir> <truth dir> <db dir> [args...]: --check-evidence with no require flag or file; prints "<exit> <first refusal>", output in $T/ga.out
+    local d="$1" tdir="$2" db="$3" rc; shift 3
+    (cd "$ROOT" && TMPDIR="$T" LOKI_RELEASE_EVIDENCE_DIR="$d" LOKI_RELEASE_EVIDENCE_REPO="$ga_repo" LOKI_RELEASE_REQUIRE_EVIDENCE_FILE="$T/no-such-require-file" LOKI_TRUTH_DIR="$tdir" LOKI_LEVER_DB="$db" \
+        bash scripts/release.sh --check-evidence --notes "$fv_notes_s" "$@" > "$T/ga.out" 2>&1); rc=$?
+    printf '%s %s\n' "$rc" "$(grep -oE 'SHIP_[A-Z_]+' "$T/ga.out" | sed -n 1p)"
+}
+r="$(ga_run "$T/ga-none" "$T/ga-none-s" "$T/ga-none-db")"
+[ "$r" = "4 SHIP_EVIDENCE_MISSING" ] && grep -q 'suite is required and missing' "$T/ga.out" && grep -q 'score is required and missing' "$T/ga.out" && grep -q 'real-run is required and missing' "$T/ga.out" && ! grep -q 'prediction is required and missing' "$T/ga.out" \
+    && ok "release gate GA1: with no flag and no file, a dry run on a commit with no suite record, no score and no real runs exits 4 and names each missing row (the committed prediction file is not one)" || bad "release gate GA1: got '$r': $(tr '\n' ' ' < "$T/ga.out" | cut -c1-500)"
+ev_rec "$T/ga1" suite "$ga_h" 2026-12-20T22:00:00Z no; mkdir -p "$T/ga1s"; tr_score "$T/ga1s/a.json" "$ga_h" 2026-12-20T21:40:00Z "Truth meter (head score): Loki merge-ready 3/6." public-v1; ev_ledger "$T/ga1db" 9.9.9 5
+r="$(ga_run "$T/ga1" "$T/ga1s" "$T/ga1db")"
+[ "$r" = "0 " ] && grep -qxF -- '- Blind score: yes, set public-v1, on '"${ga_h:0:9}"' at 2026-12-20T21:40:00Z: Truth meter (head score): Loki merge-ready 3/6.' "$T/ga.out" && grep -qxF -- "- Prediction file: yes, 1 gate(s) with their bars written as counts, committed on ${ga_h:0:9}; bars still owed for gate C1." "$T/ga.out" \
+    && ok "release gate GA2: with all four rows present the dry run exits 0 and the Evidence section carries the score's set name and the prediction file with the gate whose bars are still owed" || bad "release gate GA2: got '$r': $(tr '\n' ' ' < "$T/ga.out" | cut -c1-600)"
+mkdir -p "$T/ga3s"; tr_score "$T/ga3s/a.json" "$ga_h" 2026-12-20T21:40:00Z "Truth meter (head score): 3/6." ""
+r="$(ga_run "$T/ga1" "$T/ga3s" "$T/ga1db")"
+[ "$r" = "4 SHIP_EVIDENCE_MISSING" ] && grep -q 'its set name is not recorded' "$T/ga.out" && ok "release gate GA3: a blind score with no set name does not count (the row says so)" || bad "release gate GA3: got '$r': $(tr '\n' ' ' < "$T/ga.out" | cut -c1-400)"
+ga_bad="$T/gate-bad"; cp -R "$ga_repo" "$ga_bad"; printf '{"gates": [{"gate": "C1", "set": "public-v1", "bars": {"false_verified": {"max": "zero", "of": 60}}}]}\n' > "$ga_bad/benchmarks/sets/PREDICTIONS.json"; git -C "$ga_bad" commit -q -am bad
+ga_bh="$(git -C "$ga_bad" rev-parse HEAD)"; ev_rec "$T/ga4" suite "$ga_bh" 2026-12-20T22:00:00Z no; mkdir -p "$T/ga4s"; tr_score "$T/ga4s/a.json" "$ga_bh" 2026-12-20T21:40:00Z "x" public-v1
+r="$(cd "$ROOT" && TMPDIR="$T" LOKI_RELEASE_EVIDENCE_DIR="$T/ga4" LOKI_RELEASE_EVIDENCE_REPO="$ga_bad" LOKI_RELEASE_REQUIRE_EVIDENCE_FILE="$T/no-such-require-file" LOKI_TRUTH_DIR="$T/ga4s" LOKI_LEVER_DB="$T/ga1db" bash scripts/release.sh --check-evidence --notes "$fv_notes_s" 2>&1 | grep -c 'a bar is not a count')"
+[ "$r" -ge 1 ] && ok "release gate GA4: a prediction file whose bar is not a count does not count" || bad "release gate GA4: the bad prediction file was accepted"
+# GA5: 'none' is a release that goes out before its tests: nothing is required
+ga5="$(cd "$ROOT" && bash -c 'source scripts/release.sh; SHIP=true; REQUIRE_EVIDENCE_SET=true; REQUIRE_EVIDENCE=none; ship_required_evidence' 2>&1)"; ga5rc=$?
+r="$(ga_run "$T/ga-none" "$T/ga-none-s" "$T/ga-none-db" --require-evidence none)"
+[ "$ga5rc" = 0 ] && [ -z "$ga5" ] && [ "$r" = "0 " ] && ! grep -qi 'went out before its' "$T/ga.out" \
+    && ok "release gate GA5: 'none' requires nothing" || bad "release gate GA5: rc $ga5rc '$ga5', dry run '$r': $(tr '\n' ' ' < "$T/ga.out" | cut -c1-300)"
+awk '/^run_ship\(\)/{f=1} f && /ship_require_evidence "\$notes"/{v=NR} f && /ship_phase "bump version files"/{b=NR; exit} END{exit !(v && b && v < b)}' "$ROOT/scripts/release.sh" && ok "release gate GA6: --ship runs the gate rows before its first write (the version bump)" || bad "release gate GA6: run_ship does not call ship_require_evidence before the bump"
+
+# NO TEST STATUS IN NOTES (scripts/release-notes.sh; founder, 2026-12-22). From 13.8.0 notes that say how the release was checked are refused;
+# sections already published keep their text. Planted faults (each seen red, then restored): the version floor dropped (NS5 reads refused);
+# the pattern emptied (NS2, NS3 and NS4 read 0).
+ec() { # ec <version> <body>: writes the notes into $T/ec.md and runs release-notes.sh on them
+    printf '# Changelog\n\n## v%s (2027-01-01)\n\n### Added\n\n%b\n' "$1" "$2" > "$T/ec.md"
+    bash "$RN" "$1" --file "$T/ec.md" 2>&1; return $?
+}
+out="$(ec 13.8.0 '- Did a thing.\n- A run says NOT PROVEN when its tests cannot run.')"; rc=$?
+[ "$rc" = 0 ] && ok "release notes NS1: plain notes pass, also when they speak of the product's own labels" || bad "release notes NS1: refused ($out)"
+out="$(ec 13.8.0 '- Did a thing. [evidence: code only, not run]')"; rc=$?
+[ "$rc" = 1 ] && has "release notes NS2: an evidence tag is refused and named" "$out" "- Did a thing." || bad "release notes NS2: got rc $rc ($out)"
+out="$(ec 14.0.0 'This release went out before its full tests, which run beside the releases.\n\n- Did a thing.')"; rc=$?
+[ "$rc" = 1 ] && ok "release notes NS3: a paragraph on the release's own tests is refused" || bad "release notes NS3: got rc $rc ($out)"
+out="$(ec 13.8.0 '- Did a thing.\n\n### Evidence\n\n- Full local suite: not run on this candidate (abc).')"; rc=$?
+[ "$rc" = 1 ] && ok "release notes NS4: an Evidence section is refused" || bad "release notes NS4: got rc $rc ($out)"
+out="$(ec 13.7.0 '- An older note. [evidence: suite]')"; rc=$?
+[ "$rc" = 0 ] && ok "release notes NS5: a release already published keeps its text" || bad "release notes NS5: refused ($out)"
+
+# DIET LEDGER (GitHub issue 905, scripts/diet-ledger.py, appended by scripts/release-notes.sh). A temp repo with a package.json files list (a
+# directory, a glob, a file and a "!" entry), a binary file and a file outside the list; one tag; a second commit that edits, deletes and adds.
+# Asserts: lines per language and per folder from the files list only (the unlisted and the "!" files never count, a binary counts as no lines),
+# a file with no extension is bash by its shebang, the net change and the lines added and removed since the previous tag, "not computed" with no
+# tag, and the real release notes carry the Diet line while a --file fixture does not. Planted faults (each seen red, then restored):
+# shipped_matcher() ignores "!" entries (the exclude leg fails); the net is computed as base minus current (the sign leg fails); language()
+# drops the shebang test (the bash leg fails); release-notes.sh drops the diet append (DL6 fails).
+dl="$T/diet-repo"; mkdir -p "$dl/scripts" "$dl/lib" "$dl/docs/sub" "$dl/skip"
+cp "$ROOT/scripts/diet-ledger.py" "$dl/scripts/diet-ledger.py"
+printf '{"name": "x", "version": "1.0.0", "files": ["lib/", "docs/**/*.md", "tool", "!lib/skip.py"]}\n' > "$dl/package.json"
+printf 'a\nb\nc\n' > "$dl/lib/a.py"; printf 'a\nb\nc\nd\ne\n' > "$dl/lib/skip.py"; printf 'echo 1\necho 2\n' > "$dl/lib/b.sh"
+printf '#!/usr/bin/env bash\necho 1\necho 2\necho 3\n' > "$dl/tool"; printf 'one\ntwo\nthree\nfour\nfive\nsix\n' > "$dl/docs/sub/x.md"; printf 'one\n' > "$dl/docs/top.md"
+printf 'p\np\np\np\np\np\np\np\np\n' > "$dl/skip/z.py"; printf 'ab\0cd\n' > "$dl/lib/bin.dat"
+git -C "$dl" init -q -b main; git -C "$dl" config user.name t; git -C "$dl" config user.email t@example.invalid; git -C "$dl" config commit.gpgsign false
+git -C "$dl" add -A; git -C "$dl" commit -q -m base
+dlj() { (cd "$dl" && python3 -I scripts/diet-ledger.py "$@"); }
+check "diet ledger: no previous release tag reads not computed, never an error" test "$(dlj --line | grep -c 'net change not computed')" = 1
+git -C "$dl" tag v1.0.0
+printf 'a\nb\nc\nd\ne\n' > "$dl/lib/a.py"; git -C "$dl" rm -q lib/b.sh; printf 'x\ny\nz\nw\n' > "$dl/lib/c.ts"; git -C "$dl" add -A; git -C "$dl" commit -q -m change
+check "diet ledger: shipped lines per language come from the files list only (a listed directory, a glob, a file; not the unlisted file, not the excluded one, no lines for a binary)" test "$(dlj --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); b=d["by_language"]; print(b["python"], b["bash"], b["typescript"], b["markdown"], d["binary_files"], d["files"])')" = "5 4 4 7 1 6"
+check "diet ledger: a file with no extension is bash by its shebang (and counts under its top-level folder)" test "$(dlj --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); print(d["by_folder"]["(root)"], d["by_folder"]["lib"])')" = "{'python': 0, 'bash': 4} {'python': 5, 'bash': 0}"
+check "diet ledger: the net change since the previous release tag, per language, and the lines added and removed" test "$(dlj --json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); n=d["net"]; print(d["base"], n["python"], n["bash"], n["typescript"], n["total"], d["gross"])')" = "v1.0.0 2 -2 4 4 {'added': 6, 'removed': 2}"
+check "diet ledger: the one-line form names the languages and the net change" test "$(dlj --line)" = "Diet ledger: shipped lines 20 (python 5, bash 4, typescript 4, javascript 0, other 7); net change since v1.0.0: +4 (python +2, bash -2, typescript +4); lines added 6, removed 2."
+# the real release notes carry it; a fixture file does not
+out="$(bash "$RN" "$VERSION_NOW" 2>&1)"
+has "release notes DL6: the notes of the repository's own CHANGELOG.md end with the Diet section and its ledger line" "$out" "### Diet"
+has "release notes DL6: the Diet line names the shipped lines and the net change" "$out" "Diet ledger: shipped lines "
+out="$(bash "$RN" 9.9.9 --file "$F" 2>&1 || true)"; mk "## v9.9.9 (2026-01-01)
+
+### Added
+
+$good"; out="$(bash "$RN" 9.9.9 --file "$F" 2>&1)"
+case "$out" in *"### Diet"*) bad "release notes DL7: a --file fixture ran the ledger" ;; *) ok "release notes DL7: a --file fixture is not a release and carries no Diet section" ;; esac
+
+# FATES (GitHub issue 905). docs/dev/release-checklist.md names a fate and a target release for every shipped Python folder, every shipped
+# autonomy/**/*.sh file and the two named rows, and docs/dev/diet-capability-lists.md covers every hidden or folded command of the CLI registry
+# except the infrastructure rows. Both are read against the committed tree, so a new shipped file or command without a row fails here.
+# Planted faults (each seen red, then restored): a row removed from the checklist (the fates leg names it); the registry gains a command with no
+# row in the capability list (the commands leg names it).
+fates_out="$(python3 -I - "$ROOT" <<'FATEPY'
+import importlib.util, re, sys
+root = sys.argv[1]
+spec = importlib.util.spec_from_file_location("dl", root + "/scripts/diet-ledger.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+cur = m.count_ref("HEAD")
+doc = open(root + "/docs/dev/release-checklist.md").read()
+per_file = ("scripts", "agents", "providers", "events", "integrations")
+need = {"autonomy/loki"}
+need |= {p for p, v in cur.items() if p.startswith("autonomy/") and p.endswith(".sh")}
+need |= {p for p, v in cur.items() if v[0] == "python" and p.split("/")[0] in per_file}
+need |= {p.split("/")[0] + "/" for p, v in cur.items() if v[0] == "python" and p.split("/")[0] not in per_file and p.split("/")[0] != "autonomy"}
+need |= {"autonomy/trigger-server.py", "autonomy/lib/workspace.py"}
+missing = sorted(p for p in need if f"`{p}`" not in doc and f"`{p}` (" not in doc)
+rows = [l for l in doc.splitlines() if l.startswith("| `")]
+bad_fate = [l[:60] for l in rows if not re.search(r"\| (ported|deleted|kept|index and search ported|decided by)", l)]
+named = all(re.search(r"`autonomy/(trigger-server\.py|lib/workspace\.py)` \(named\) \| (3,660|1,029) \|", doc) for _ in [0]) and "3,660" in doc and "1,029" in doc
+print(len(missing), ",".join(missing)[:300], len(bad_fate), named)
+FATEPY
+)"
+check "fates: the checklist has a row for every shipped Python folder, every autonomy/**/*.sh file and both named rows ($fates_out)" test "${fates_out%% *}" = 0
+check "fates: every fate row names ported, deleted or kept, and the two named rows carry their line counts" test "$(printf '%s' "$fates_out" | awk '{print $(NF-1), $NF}')" = "0 True"
+cmds_out="$(python3 -I - "$ROOT" <<'CMDPY'
+import re, sys
+root = sys.argv[1]
+reg = open(root + "/loki-ts/src/cli/registry.ts").read()
+rows = re.findall(r'^\s*cmd\("([^"]+)", "([A-Z]+)"', reg, re.M)
+infra = {"internal", "completion", "__complete", "help", "version"}
+doc = open(root + "/docs/dev/diet-capability-lists.md").read()
+need = [n for n, c in rows if c in ("HIDE", "FOLD")]
+missing = [n for n in need if f"| `{n}` |" not in doc]
+print(len(need), len(missing), ",".join(missing))
+CMDPY
+)"
+check "fates: the capability list has a row for every hidden or folded registry command ($cmds_out)" test "$(printf '%s' "$cmds_out" | awk '{print $2}')" = 0
+check "fates: the capability list covers the bundled agent binary" grep -qE '^## 12.1 Base: the 391 MB bundled agent binary' "$ROOT/docs/dev/diet-capability-lists.md"
+check "fates: the capability list covers the retired label words and the hidden and folded commands" test "$(grep -cE '^## (12.1 Base: the retired label words|12.2 Launch: hidden and folded commands)' "$ROOT/docs/dev/diet-capability-lists.md")" = 2
+
+# #919: the Homebrew formula text and the README install block name only the agents with a "full" or "limited" conformance result file
+# (scripts/adapter_list.py). Fixtures in the temp dir; the real tree is read for the template, the README block and release.yml.
+# Plants: in adapter_list.py results() accept listed "none" (HB2 names the failed agent); in release.yml put a literal "for Claude Code and opencode" back
+# into the formula; edit the README block by hand.
+hb="$T/hb"; mkdir -p "$hb/providers/conformance" "$hb/scripts"; cp "$ROOT/scripts/homebrew-formula.rb.tpl" "$hb/scripts/"
+printf '{"providers":{"a":{"agent_pins":{"_comment":"x","Alpha":"1.0","Beta":"2.0"}},"g":{"agent_pins":{"Gamma":"3.0","Delta":"4.0","Epsilon":"5.0"}},"n":{}}}\n' > "$hb/providers/model_catalog.json"
+printf '{"adapter":"Alpha","listed":"full"}\n' > "$hb/providers/conformance/Alpha-1.0.json"
+printf '{"adapter":"Beta","listed":"limited","missing":["continue"]}\n' > "$hb/providers/conformance/Beta-2.0.json"
+printf '{"adapter":"Gamma","listed":"none"}\n' > "$hb/providers/conformance/Gamma-3.0.json"
+printf 'not json' > "$hb/providers/conformance/Delta-4.0.json"
+printf '{"adapter":"Epsilon","listed":"full"}\n' > "$hb/providers/conformance/Epsilon-4.9.json"
+hb_f="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" formula 9.9.9 deadbeef)"; hb_r="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" readme)"
+case "$hb_f" in *'desc "Autonomous coding agent platform CLI for Alpha and Beta"'*"Beta: limited (missing: continue)."*) ok "HB1 the formula description and caveats name the full and the limited adapter" ;; *) bad "HB1 formula: ${hb_f:0:200}" ;; esac
+case "$hb_f$hb_r" in *Gamma*|*Delta*|*Epsilon*) bad "HB2 an adapter with no passing result file is named" ;; *) ok "HB2 an adapter listed none, a file that is not JSON, and a result for another version than the pinned one are never named" ;; esac
+case "$hb_f" in *'download/v9.9.9/loki-mode-9.9.9.tar.gz"'*'sha256 "deadbeef"'*) ok "HB3 the version and checksum are filled in" ;; *) bad "HB3 version or checksum not filled in" ;; esac
+[[ "$hb_f" != *PLACEHOLDER* ]] || bad "HB3b a placeholder is left in the formula"
+hb_0="$(python3 "$ROOT/scripts/adapter_list.py" --root "$T/none-here" formula 1.0.0 abc 2>&1)"
+[ ! -d "$T/none-here" ] && case "$hb_0" in *No\ such\ file*|*Traceback*) ok "HB4 a root with no template is an error, not an empty formula" ;; *) bad "HB4: $hb_0" ;; esac
+hb_real="$(python3 "$ROOT/scripts/adapter_list.py" readme)"
+hb_blk="$(sed -n '/<!-- generated:adapters -->/,/<!-- \/generated -->/p' "$ROOT/README.md" | sed '1d;$d')"
+[ "$hb_blk" = "$hb_real" ] && ok "HB5 the README install block is exactly what the result files give" || bad "HB5 README block '$hb_blk' vs '$hb_real'"
+grep -q 'adapter_list.py formula' "$ROOT/.github/workflows/release.yml" && ! grep -q 'Claude Code and opencode' "$ROOT/.github/workflows/release.yml" && ok "HB6 release.yml renders the formula from the result files and holds no fixed adapter text" || bad "HB6 release.yml still holds fixed adapter text or does not call adapter_list.py"
 finish

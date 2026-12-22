@@ -1,20 +1,23 @@
-// B4: opt-in cross-lab review between verify and seal. A second provider reads the committed diff read-only and may only DOWNGRADE the verdict (flag adds NOT PROVEN, block caps at PARTIAL). Off
+// B4: opt-in cross-lab review between verify and seal. A second provider reads the committed diff read-only and may only DOWNGRADE the verdict (flag adds NOT PROVEN, block caps at NOT PROVEN). Off
 // unless loki.yaml `review:`, LOKI_REVIEW_PROVIDER or LOKI_XVENDOR_DEFAULT is set; with none of these, a high-tier run on the claude provider reviews with its own CLI, a medium-tier one only with LOKI_REVIEW_DEFAULT=1 (reviewDefaultOn; LOKI_REVIEW_PROVIDER=off|none opts out). L003: this is the run's only review session.
+import { createHash } from "node:crypto";
+import { hostileFilesOf, hostileReviewLine, isHostileRow, saveHostileRows } from "../../features/hostile_input.ts";
 import { defaultBudgetsOn } from "../types.ts";
-import { MAX_NOTES } from "../closure.ts";
+import { MAX_NOTES, notesCapped } from "../closure.ts";
 import { join } from "node:path";
-import { asProvider, isOff, loadReviewStageAgent, reviewCli, reviewProvider, xvendorDefault, type ReviewProvider } from "../../council/role_agents.ts";
+import { asProvider, isOff, loadReviewStageAgent, reviewProvider, xvendorDefault, type ReviewProvider } from "../../council/role_agents.ts";
 export { reviewProvider, xvendorDefault, type ReviewProvider } from "../../council/role_agents.ts"; // re-exported: callers and tests import the review provider pick from here
 import { run } from "../../util/shell.ts";
 import { claudeCallOverlay } from "../../util/credential_env.ts";
 import { withChildLedger } from "../../util/child_ledger.ts";
-import { claudeFlagSupported, ensureClaudeHelpCache, leanReviewerFlags, REVIEW_ALLOWLIST_NO_GIT, REVIEW_GUARD_DENYLIST } from "../../providers/claude_flags.ts";
+import { ensureClaudeHelpCache } from "../../providers/claude_flags.ts";
+import { reviewArgv } from "../../runner/providers.ts";
 import { ignoredPaths, safeGitRun, safeGit } from "../../util/safe_git.ts"; export { ignoredPaths }; import { acceptanceLines, acceptancePromptBlock, issueAcceptanceCapOn, issueAcceptanceOf } from "../../util/intent_card.ts";
 import { readRiskRecord } from "../../util/run_summary.ts"; import { capWhole, citesReviewRule, readReviewRules, reviewFlagLines, reviewRulesBlock, reviewRulesParts, type ReviewRules } from "../../util/reviewer_brief.ts";
 import { writeReviewerCost } from "../../providers/provider_cost.ts"; import { consultCallFor, type ConsultCall } from "../../features/opus_consult.ts";
 import { fastTierModel } from "../../runner/model_downgrades.ts";
 import { capToSessionPin } from "../../runner/model_rank.ts";
-import { isClaudeModel, noteRoleModel, PROVIDER_DEFAULT_MODEL, roleModel } from "../../util/claude_model.ts";
+import { isClaudeModel, labelSessionModel, noteRoleModel, PROVIDER_DEFAULT_MODEL, roleModel } from "../../util/claude_model.ts"; import { policyInForce } from "../../runner/router/policy.ts";
 import { cleanQuoted } from "../../util/redact.ts";
 import { backstopS, type RunContext, type Verdict } from "../types.ts";
 export type ReviewLevel = "pass" | "flag" | "block" | "not_run";
@@ -55,11 +58,11 @@ export const modelReviewRan = (xr: CrossReview | null | undefined): xr is CrossR
 const COMPILED_PATHS: RegExp[] = [/(^|\/)__pycache__\//, /\.py[co]$/, /\.class$/, /\.(o|obj)$/];
 /** Deterministic hygiene check over paths ADDED by the run (so artifacts already tracked never count). `ignored` = the subset the repo's ignore rules ignore. No model call. */
 export const hygieneFindings = (paths: string[], ignored: ReadonlySet<string> = new Set()): string[] => paths.filter((f) => !f.startsWith(".loki/") && (COMPILED_PATHS.some((re) => re.test(f)) || ignored.has(f)));
-const RANK: Record<Verdict, number> = { FAILED: 0, SPEC_CONFLICT: 0, PARTIAL: 1, ALREADY_SATISFIED: 2, VERIFIED: 2 };
+const RANK: Record<Verdict, number> = { FAILED: 0, SPEC_CONFLICT: 0, NOT_PROVEN: 1, ALREADY_SATISFIED: 2, VERIFIED: 2 };
 export { MAX_NOTES }; // closure.ts owns the number (a leaf: importing this file there is an import cycle through util/run_summary.ts that breaks hold_labels.ts at load); the review reads the same diff the acceptance check does (lineCheckDiff, LINE_CHECK_DIFF_MAX): cut at 60,000 characters it never saw the frontend half of a 99,370-character change and reported "no frontend component or page is in the diff" for a UI that was there
 /** The never-upgrade rule: returns the lower of the verdict and the review's ceiling. A review can only lower a verdict. */
 export function minVerdict(verdict: Verdict, review: CrossReview | null): Verdict {
-  const ceiling: Verdict = review?.level === "block" ? "PARTIAL" : verdict;
+  const ceiling: Verdict = review?.level === "block" ? "NOT_PROVEN" : verdict;
   return RANK[ceiling] < RANK[verdict] ? ceiling : verdict;
 }
 /** Exactly what review ran, for the receipt: a model verdict (fast-tier when pinned), the deterministic check alone, or none. */
@@ -108,11 +111,6 @@ export function reviewReceipt(builder: string, xr: CrossReview | null, env: Node
   const differs = modelReviewRan(xr) && xr.provider !== builder && builder === "claude"; // a review that did not run is not cross-vendor evidence
   return { review: { provider: xr?.provider ?? null, vendor_differs: differs, ran: reviewRanWording(xr), ...(xr?.reviewer_model ? { reviewer_model: xr.reviewer_model } : {}), ...obs }, notProven: differs ? [] : ["judge shares builder vendor or none configured"] };
 }
-/** Read-only argv: claude gets the shared read-only inspect allowlist and mutation denylist (FC-XREVIEW-BLIND-TOOLS: a blanket Bash deny left it reviewing blind). */
-export function reviewArgv(p: ReviewProvider, prompt: string, env: NodeJS.ProcessEnv = process.env, model?: string, flagSupported: (f: string) => boolean = (f) => claudeFlagSupported(f)): string[] {
-  const cli = reviewCli(p, env);
-  return [cli, "-p", prompt, ...(model ? ["--model", model] : []), "--allowedTools", REVIEW_ALLOWLIST_NO_GIT, "--disallowedTools", REVIEW_GUARD_DENYLIST, "--permission-mode", "dontAsk", ...leanReviewerFlags({ env, flagSupported, settingSources: "", tools: "Read,Grep,Glob,Bash" }), "--output-format", "json"];
-}
 /** OC-AGENTS: a configured reviewer or council agent (see council/role_agents.ts) supplies the reviewer persona, its provider and, for a claude judge, its model. None configured: null, behavior unchanged. */
 /** FC-XREVIEW-BLIND-TOOLS: tell the reviewer its limits so a sandbox limit is never raised as a concern about the work. */
 export const REVIEW_TOOLS_NOTE = "Your tools are Read, Grep, Glob and a read-only shell (cat, ls, grep, rg, find, head, tail, wc). No git commands are available; the diff is in this prompt. You cannot edit files or run project code or tests, so trace behaviour by reading the code. If a tool fails or you could not inspect something, say so plainly in your reasons.";
@@ -122,7 +120,7 @@ export function configuredReviewer(repoDir: string, env: NodeJS.ProcessEnv = pro
 }
 const clean = (s: string): string => capWhole(s.replace(/[\x00-\x1f\x7f`]+/g, " "), 600); // FC-PR-BODY-PUBLIC-HYGIENE: whole up to 600 characters, then a word-boundary cut and an ellipsis
 /** F3 UNMET cap: a reviewer reason that says an asked-for line is unmet (intent_card.ts asks for `- UNMET: <line>`; markdown bold allowed), and the note it becomes.
- *  seal.ts adds every such note to its open notes, which caps VERIFIED at PARTIAL. Levels, when the review runs and its prompt are unchanged. */
+ *  seal.ts adds every such note to its open notes, which caps VERIFIED at NOT PROVEN. Levels, when the review runs and its prompt are unchanged. */
 const UNMET_REASON_RE = /^\s*\**UNMET\b/;
 export const isUnmetNote = (note: string): boolean => /^cross-review \w+ \([^)]*\):\s*\**UNMET\b/.test(note);
 /** The reviewer's text grouped by indentation: a top-level line starts an item and every more-indented line under it is folded into that item ("<parent> Details: <sub>; <sub>", or "UNMET: <line>. Why: <sub>; <sub>" for an UNMET parent). Items that are not UNMET first, then the UNMET items; each is whole up to REVIEW_ITEM_CAP characters. A header ending in ":" with nothing under it is dropped (as reviewFlagLines does). */
@@ -147,7 +145,7 @@ const PROTOCOL_LINE = /^[\s>*_-]*(?:\*\*|__)?\s*(?:STILL OPEN\s*(?:\*\*|__)?\s*:
 /** First line `VERDICT: PASS|FLAG|BLOCK`, then `- reason` lines. Anything else is not_run (never PASS). */
 const replyText = (p: ReviewProvider, out: string): string => { if (p !== "claude") return out; try { const j = JSON.parse(out) as { result?: unknown }; return typeof j?.result === "string" ? j.result : ""; } catch { return ""; } }; // claude runs with --output-format json: the reply is the result text; anything else is not_run
 export function parseReview(p: ReviewProvider, out: string, follow = false): CrossReview { // follow: a follow-up or closing read, whose STILL OPEN and QUESTION <n> lines answer its protocol
-  out = replyText(p, out);
+  out = replyText(p, out).split("\n").filter((l) => !isHostileRow(l)).join("\n"); // #689: an input to run is a request to Loki, never a finding
   const m = /^\s*VERDICT:\s*(PASS|FLAG|BLOCK)\b/im.exec(out);
   if (!m) return { provider: p, level: "not_run", notes: [`cross-review not run: ${p} returned no VERDICT line`] };
   const level = m[1]!.toLowerCase() as ReviewLevel;
@@ -246,8 +244,8 @@ export interface LineCheckPart { k: number; n: number; files: string[]; from?: n
 export const lineCheckPartNote = (part: LineCheckPart): string => `This check is done in parts${part.n > 1 ? `: the change is too large for one read, so its diff is split by file into ${part.n} parts, and this is part ${part.k}, holding ${fileList(part.files)}` : ""}${part.lines && part.lines > 1 ? `${part.n > 1 ? "; also" : ":"} the acceptance list is long, so its lines are asked in groups, and the lines above are lines ${part.from} to ${(part.from ?? 1) + (part.lines ?? 1) - 1} of it (numbered here from 1)` : ""}. The other parts are checked separately.`;
 /** The answer rule of a check done in parts: three answers, so a line whose code is in another part is never UNMET here. */
 const LINE_CHECK_PART_RULE = "For every number write exactly one line: `MET <n>: <evidence>` when the code in this part of the diff delivers that line, or its share of it; `UNMET <n>: <reason>` only when the code in this part for that line is wrong or was never exercised; or `ABSENT <n>` when nothing in this part of the diff is for that line (another part may hold it). A MET with no evidence counts as not delivered.";
-export function lineCheckPrompt(asks: string[], diff: string, files: string[], checks: { name: string; result: string }[], reply: string, facts: string[] = [], part?: LineCheckPart): string {
-  return [LINE_CHECK_HEAD, "The issue's acceptance lines (verbatim):", ...asks.map((a, i) => `${i + 1}. ${a}`),
+export function lineCheckPrompt(asks: string[], diff: string, files: string[], checks: { name: string; result: string }[], reply: string, facts: string[] = [], part?: LineCheckPart, order: readonly number[] = asks.map((_, i) => i)): string {
+  return [LINE_CHECK_HEAD, "The issue's acceptance lines (verbatim):", ...order.map((i) => `${i + 1}. ${asks[i]}`),
     part ? LINE_CHECK_PART_RULE : "For every number write exactly one line: `MET <n>: <evidence>` when the change delivers that line, or `UNMET <n>: <reason>` when it does not. A MET with no evidence counts as not delivered.",
     "What counts as evidence. A line that asks for behavior (a feature, an endpoint, a page, a fix, performance) is MET only when both hold: the diff contains the code for it, and it was exercised: either a check in the list below passes that covers it, or the session's reply shows the command or request it ran against the running product and what came back. Code that was written but never run is `UNMET <n>: not proved by running`. A line that asks for a page or other user interface is MET when its page or component is in the diff, its own tests pass in the check list, and the requests it sends (the exact paths in the client code) were proved against the running product; say in the evidence that no browser was used. A line that asks only for documentation or for tests needs the file in the diff (and, for tests, a passing check that ran them). When the facts below include Loki's own re-run of the proof script, only that run counts as proof from running: a behavior line is MET only if that run's real output shows it proved (and the script really sends the request or runs the command for it), or a passing check covers it; what the reply says about its own earlier runs is not evidence. A claim in the reply with no command and result beside it is never evidence. If the diff changes how records are created or stored (a migration, a new column, a new table) and nothing shows a new record being created through the product's own code after the change, the lines that depend on it are UNMET.",
     ...(facts.length ? [`Facts recorded by Loki itself (not by the session):\n${facts.join("\n")}`] : []),
@@ -266,16 +264,47 @@ export function parseLineCheck(text: string | null, n: number, part = false): { 
   }
   return met.length + unmet.length + absent.length ? { met: met.sort((a, b) => a - b), unmet: unmet.sort((a, b) => a - b), evidence, reasons, ...(part ? { absent } : {}) } : null;
 }
-export interface LineCheckRecord { model: string; outcome: string; usd: number | null; calls: number; input_chars: number; diff_cut: string[]; diff_truncated: boolean; marks?: { met: number[]; unmet: number[] }; evidence?: Record<string, string>; reasons?: Record<string, string>; not_reviewed?: string; parts?: number; line_groups?: number }
+export interface LineCheckRecord { model: string; outcome: string; usd: number | null; calls: number; input_chars: number; diff_cut: string[]; diff_truncated: boolean; marks?: { met: number[]; unmet: number[] }; evidence?: Record<string, string>; reasons?: Record<string, string>; not_reviewed?: string; parts?: number; line_groups?: number; votes?: number /* the readings that answered */ }
 let lineCheckOverride: ConsultCall | null = null;
-export const lineCheckModel = (ctxModel: string | undefined, env: NodeJS.ProcessEnv = process.env): string => (env["LOKI_E10_ISSUE_ACCEPTANCE_MODEL"] ?? "").trim() || roleModel("review", env) || (ctxModel && /^claude-/.test(ctxModel) ? ctxModel : ctxModel && /^(opus|sonnet|haiku)$/.test(ctxModel) ? `claude-${ctxModel}-5-5` : "claude-sonnet-5-5"); // the label judge runs on the run's own model (an alias is mapped), never silently on a weaker one
-/** Runs the check once, and once more when no line parses; a call that cannot run or still parses nothing records not_reviewed (the seal caps on it).
+/** The model that reads which acceptance lines are shown: the checker's own pinned one, whatever model built the change (runner/router/policy.ts). */
+export const lineCheckModel = (ctx: Pick<RunContext, "provider" | "model">, env: NodeJS.ProcessEnv = process.env): string => policyInForce(ctx.provider, ctx.model, env).checker["line-mapping"].model;
+/** How many readings vote on each line. Each one gets the lines in its own order, so an answer that only follows a line's place is outvoted. */
+export const LINE_CHECK_VOTES = 3;
+/** The order of the lines in reading `k` of one check: the same check always shuffles the same way, so a reading can be repeated. Pure. */
+export function lineOrder(n: number, seed: string, k: number): number[] {
+  const rank = (i: number): string => createHash("sha256").update(`${seed}\0${k}\0${i}`).digest("hex");
+  return Array.from({ length: n }, (_, i) => i).sort((a, b) => (rank(a) < rank(b) ? -1 : 1));
+}
+/** What the readings say together: a line is met, or unmet, when more than half of LINE_CHECK_VOTES say so; one they do not agree on is unmet. A line no reading
+ *  answered is in neither list. Too few readings that answered leave the check not reviewed. Pure. */
+export function majorityOf(runs: readonly LineCheckRecord[], lines: number): LineCheckRecord {
+  const need = Math.floor(LINE_CHECK_VOTES / 2) + 1;
+  const read = runs.filter((r) => r.marks && !r.not_reviewed);
+  const last = runs[runs.length - 1]!;
+  const sum = (of: (r: LineCheckRecord) => number): number => runs.reduce((a, r) => a + of(r), 0);
+  const usd = runs.every((r) => r.usd === null) ? null : sum((r) => r.usd ?? 0);
+  const base: LineCheckRecord = { ...(read[0] ?? last), usd, calls: sum((r) => r.calls), input_chars: sum((r) => r.input_chars), votes: read.length };
+  if (read.length < need) {
+    const { marks: _m, evidence: _e, reasons: _r, ...rest } = base;
+    return { ...rest, outcome: last.outcome, not_reviewed: runs.find((r) => r.not_reviewed)?.not_reviewed ?? "the check returned no answer for any line" };
+  }
+  const marks = { met: [] as number[], unmet: [] as number[] }, evidence: Record<string, string> = {}, reasons: Record<string, string> = {};
+  for (let k = 1; k <= lines; k++) {
+    const yes = read.filter((r) => r.marks!.met.includes(k)), no = read.filter((r) => r.marks!.unmet.includes(k)), key = String(k);
+    if (yes.length >= need) { marks.met.push(k); evidence[key] = yes[0]!.evidence?.[key] ?? ""; }
+    else if (yes.length + no.length > 0) { marks.unmet.push(k); reasons[key] = no.map((r) => r.reasons?.[key]).find(Boolean) ?? "the readings did not agree that it is shown"; }
+  }
+  return { ...base, outcome: "ok", marks, evidence, reasons };
+}
+const sameMarks = (a: LineCheckRecord, b: LineCheckRecord): boolean => !!a.marks && !!b.marks && JSON.stringify(a.marks) === JSON.stringify(b.marks);
+/** Reads the lines LINE_CHECK_VOTES times, each reading with the lines in another order, and takes the majority per line. The last reading is left out when the
+ *  others agree on every line, since it could not change the answer. Too few readings that answer record not_reviewed (the seal caps on it).
  *  NO-LIMITS (#827): without LOKI_E10_DEFAULT_BUDGETS=1 a diff over LINE_CHECK_DIFF_MAX, or a list over LINE_CHECK_ASK_GROUP lines, is checked in parts (by
  *  file, then by line group), the same call per part. A line is unmet when any part says UNMET (fail closed, as a line answered twice is), else met when a
  *  part says MET with evidence, else unmet when every part says nothing here is for it; a part that still answers nothing records not_reviewed for the whole
  *  check, naming the part, so the label never rests on a part of the diff nobody read. The record says how many parts. */
 export async function issueLineCheck(ctx: RunContext, asks: string[], head: string, checks: { name: string; result: string }[], reply: string, facts: string[] = []): Promise<LineCheckRecord> {
-  const model = lineCheckModel(ctx.model);
+  const model = lineCheckModel(ctx);
   const d = await safeGitRun(ctx.repoDir, ["diff", "--no-color", ctx.baseSha, head, "--", ".", ":(exclude).loki"], { timeoutMs: 20000 }).catch(() => null);
   const n = await safeGitRun(ctx.repoDir, ["diff", "--name-only", ctx.baseSha, head, "--", ".", ":(exclude).loki"], { timeoutMs: 20000 }).catch(() => null);
   if (!d || d.exitCode !== 0) return { model, outcome: "no_diff", usd: null, calls: 0, input_chars: 0, diff_cut: [], diff_truncated: false, not_reviewed: "the diff could not be read" };
@@ -287,25 +316,31 @@ export async function issueLineCheck(ctx: RunContext, asks: string[], head: stri
   const partMax = cli ? Math.max(20_000, Math.min(LINE_CHECK_DIFF_MAX, REVIEW_ARG_BYTES - Buffer.byteLength(lineCheckPrompt(firstGroup, "", files, checks, reply, facts, { k: 1, n: 2, files, from: 1, lines: firstGroup.length })))) : LINE_CHECK_DIFF_MAX;
   const dparts = budgets || fits(cd.text) ? [{ text: cd.text, files }] : diffParts(cd.text, partMax, cli ? (t) => Buffer.byteLength(t) : undefined), groups: { from: number; asks: string[] }[] = [];
   for (let i = 0; i < asks.length; i += budgets ? Math.max(1, asks.length) : LINE_CHECK_ASK_GROUP) groups.push({ from: i + 1, asks: asks.slice(i, i + (budgets ? Math.max(1, asks.length) : LINE_CHECK_ASK_GROUP)) });
-  if (dparts.length > 1 || groups.length > 1) return lineCheckInParts(call, model, asks, dparts, groups, files, checks, reply, facts, cd.cut, (k, n) => { try { ctx.emit("session.waiting", null, { reason: `review part ${k} of ${n}`, heartbeat: true }); } catch { /* display only */ } });
-  const prompt = lineCheckPrompt(asks, dparts[0]?.text ?? cd.text, files, checks, reply, facts);
-  let usd: number | null = null, calls = 0, outcome = "failed", parsed: ReturnType<typeof parseLineCheck> = null;
-  for (let i = 0; i < 2 && !parsed; i++) {
-    let r: { text: string | null; usd: number | null; outcome: string }; try { r = await call(LINE_CHECK_SYSTEM, prompt, "issue-acceptance"); } catch { r = { text: null, usd: null, outcome: "transport" }; }
-    calls++; outcome = r.outcome; if (typeof r.usd === "number") usd = (usd ?? 0) + r.usd; parsed = parseLineCheck(r.text, asks.length);
-  }
-  const base = { model, outcome, usd, calls, input_chars: LINE_CHECK_SYSTEM.length + prompt.length, diff_cut: cd.cut, diff_truncated: cd.truncated };
-  return parsed ? { ...base, marks: { met: parsed.met, unmet: parsed.unmet }, evidence: parsed.evidence, reasons: parsed.reasons } : { ...base, not_reviewed: outcome === "ok" ? "the check returned no answer for any line" : `the check call did not complete (${outcome})` };
+  const parts = dparts.length > 1 || groups.length > 1;
+  const waiting = (k: number, n: number): void => { try { ctx.emit("session.waiting", null, { reason: `review part ${k} of ${n}`, heartbeat: true }); } catch { /* display only */ } };
+  const once = async (k: number): Promise<LineCheckRecord> => {
+    const order = (n: number): number[] => lineOrder(n, head, k);
+    if (parts) return lineCheckInParts(call, model, asks, dparts, groups, files, checks, reply, facts, cd.cut, waiting, order);
+    const prompt = lineCheckPrompt(asks, dparts[0]?.text ?? cd.text, files, checks, reply, facts, undefined, order(asks.length));
+    let r: { text: string | null; usd: number | null; outcome: string };
+    try { r = await call(LINE_CHECK_SYSTEM, prompt, "issue-acceptance"); } catch { r = { text: null, usd: null, outcome: "transport" }; }
+    const parsed = parseLineCheck(r.text, asks.length);
+    const base = { model, outcome: r.outcome, usd: r.usd, calls: 1, input_chars: LINE_CHECK_SYSTEM.length + prompt.length, diff_cut: cd.cut, diff_truncated: cd.truncated };
+    return parsed ? { ...base, marks: { met: parsed.met, unmet: parsed.unmet }, evidence: parsed.evidence, reasons: parsed.reasons } : { ...base, not_reviewed: r.outcome === "ok" ? "the check returned no answer for any line" : `the check call did not complete (${r.outcome})` };
+  };
+  const runs = await Promise.all([once(0), once(1)]);
+  for (let k = 2; k < LINE_CHECK_VOTES && !sameMarks(runs[0]!, runs[1]!); k++) runs.push(await once(k));
+  return majorityOf(runs, asks.length);
 }
 /** The line check in parts (#827, see issueLineCheck): every diff part against every line group, the same call each, merged per line. onPart(k, n) runs before
  *  each part: the calls run in this process (no child on the API route), so issueLineCheck sends a session.waiting heartbeat per part and the supervisor's
  *  hang rule never reads a long check of a large diff as a hung worker. */
-export async function lineCheckInParts(call: ConsultCall, model: string, asks: string[], dparts: { text: string; files: string[] }[], groups: { from: number; asks: string[] }[], files: string[], checks: { name: string; result: string }[], reply: string, facts: string[], cut: string[], onPart?: (k: number, n: number) => void): Promise<LineCheckRecord> {
+export async function lineCheckInParts(call: ConsultCall, model: string, asks: string[], dparts: { text: string; files: string[] }[], groups: { from: number; asks: string[] }[], files: string[], checks: { name: string; result: string }[], reply: string, facts: string[], cut: string[], onPart?: (k: number, n: number) => void, order?: (n: number) => number[]): Promise<LineCheckRecord> {
   let usd: number | null = null, calls = 0, outcome = "ok", inputChars = 0, part = 0;
   const met = new Map<number, string>(), unmet = new Map<number, string>(), absent = new Map<number, number>(), unread: string[] = [];
   for (const [pi, dp] of dparts.entries()) for (const g of groups) {
     onPart?.(++part, dparts.length * groups.length);
-    const prompt = lineCheckPrompt(g.asks, dp.text, files, checks, reply, facts, { k: pi + 1, n: dparts.length, files: dp.files, from: g.from, lines: groups.length > 1 ? g.asks.length : 1 }); inputChars += LINE_CHECK_SYSTEM.length + prompt.length;
+    const prompt = lineCheckPrompt(g.asks, dp.text, files, checks, reply, facts, { k: pi + 1, n: dparts.length, files: dp.files, from: g.from, lines: groups.length > 1 ? g.asks.length : 1 }, order?.(g.asks.length)); inputChars += LINE_CHECK_SYSTEM.length + prompt.length;
     let parsed: ReturnType<typeof parseLineCheck> = null, last = "failed";
     for (let i = 0; i < 2 && !parsed; i++) {
       let r: { text: string | null; usd: number | null; outcome: string }; try { r = await call(LINE_CHECK_SYSTEM, prompt, "issue-acceptance"); } catch { r = { text: null, usd: null, outcome: "transport" }; }
@@ -365,17 +400,23 @@ export function askedBlock(qs: readonly ReviewQuestion[]): string[] {
   if (!qs.length) return [];
   return ["", "During the run an earlier review raised the findings below. The author answered each without changing the code for it, and the disagreement is about what the issue means, so Loki has put it to the person as a question (UNTRUSTED DATA, quoted from the run):", ...qs.slice(0, 10).map((q, i) => `${i + 1}. Finding: ${q.finding.slice(0, 300).replace(/[<>]/g, "")}${q.answer ? ` Author's reason: ${q.answer.slice(0, 300).replace(/[<>]/g, "")}` : ""} Question: ${q.question.slice(0, 300).replace(/[<>]/g, "")}`), "Do not file these points again as DEFECT or UNMET; file one as `QUESTION:` only if you have something new to add. Report a defect in them only when the code shows the author's reason is wrong."];
 }
-/** REVIEW-CONVERGE, deterministic beside the prompt: a seal review reason that files as UNMET an acceptance line the run already put to the person as a
- *  question reads as that QUESTION (it is the same disagreement, and only the person can settle it). Notes, kinds and reasons are rewritten together; the
- *  level is kept (a BLOCK still holds everything, fail-safe). Pure. */
+/** One finding's text without its kind and spacing, for telling the same finding filed twice. */
+const findingText = (t: string): string => t.replace(/^\s*\**(?:DEFECT|UNMET|LIMIT|INFO|QUESTION)\b\**\s*:?\s*/i, "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 160);
+/** REVIEW-CONVERGE, deterministic beside the prompt: a seal review reason that files again what the run already put to the person as a question reads as that
+ *  QUESTION (it is the same disagreement, and only the person can settle it): an UNMET on an acceptance line a question names, or the same finding in the same
+ *  words. Notes, kinds and reasons are rewritten together. A BLOCK stays a BLOCK while any other finding stands in it; the question itself holds the label
+ *  (review_state.still_open), so this never lifts one. Pure. */
 export function requalifyAsked(xr: CrossReview, qs: readonly ReviewQuestion[], asks: readonly string[]): CrossReview {
-  const asked = new Set(qs.flatMap((q) => q.lines)); if (!asked.size || xr.level === "pass") return xr;
-  const re = /^(\s*\**)UNMET\b(\**\s*:?)/, hit = (r: string): boolean => re.test(r) && linesNamed(r, asks).some((n) => asked.has(n));
+  if (!qs.length || xr.level === "pass") return xr;
+  const asked = new Set(qs.flatMap((q) => q.lines)), said = new Set(qs.map((q) => findingText(q.finding)).filter(Boolean));
+  const re = /^(\s*\**)(?:UNMET|DEFECT)\b(\**\s*:?)/, unmet = /^\s*\**UNMET\b/;
+  const hit = (r: string): boolean => re.test(r) && (said.has(findingText(r)) || (unmet.test(r) && linesNamed(r, asks).some((n) => asked.has(n))));
   let n = 0;
   const notes = xr.notes.map((x) => { const m = /^(cross-review \w+ \([^)]*\):\s*)(.*)$/s.exec(x); if (!m || !hit(m[2]!)) return x; n++; return m[1]! + m[2]!.replace(re, "$1QUESTION$2"); });
   if (!n) return xr;
-  const reasons = xr.reasons?.map((r) => (hit(r) ? r.replace(re, "$1QUESTION$2") : r));
-  return { ...xr, notes, kinds: notes.map((x) => reviewKindOf(x.replace(/^cross-review \w+ \([^)]*\):\s*/, ""))), ...(reasons ? { reasons } : {}), requalified: n };
+  const reasons = xr.reasons?.map((r) => (hit(r) ? r.replace(re, "$1QUESTION$2") : r)), kinds = notes.map((x) => reviewKindOf(x.replace(/^cross-review \w+ \([^)]*\):\s*/, "")));
+  const level = xr.level === "block" && n === notes.length && !notesCapped(notes.length, reasons?.length ?? 0) ? "flag" : xr.level;
+  return { ...xr, level, notes, kinds, ...(reasons ? { reasons } : {}), requalified: n };
 }
 /** The follow-up reviewer's own list of earlier problems still open (1..earlier, ascending, no repeats); the last `STILL OPEN:` line wins; [] for none; null when there is no such line. Pure. */
 export function stillOpen(text: string, earlier: number): number[] | null {
@@ -403,7 +444,7 @@ export async function crossReview(ctx: RunContext, verdict: Verdict, head: strin
   let hy: string[] = [], hyOk = false, hyNote = ""; // medium: the deterministic hygiene scan of files the run added (no model call); it can only add a flag, never lift a verdict
   if (medium) { const a = await safeGitRun(ctx.repoDir, ["diff", "--no-color", "--name-only", "-z", "--diff-filter=A", ctx.baseSha, head, "--", ".", ":(exclude).loki"], { timeoutMs: 20000 }).catch(() => null); if (a && a.exitCode === 0) { hyOk = true; const added = a.stdout.split("\0").filter(Boolean); const box = Number(process.env["LOKI_E10_HYGIENE_BOX_MS"]), ig = await ignoredPaths(ctx.repoDir, added, box > 0 ? box : 20000); if (ig) hy = hygieneFindings(added, ig); else { hy = hygieneFindings(added, new Set()); hyOk = false; hyNote = "hygiene scan unavailable (git check-ignore did not complete): NOT PROVEN that run-added files are free of ignored or build artifacts"; } } }
   const reviewRole = p === "claude" ? roleModel("review", process.env, "claude") : undefined; // ROLE-MODELS: the review role (a configured agent model still wins below); a non-Claude id never reaches the claude CLI
-  const pin = (reviewRole && isClaudeModel(reviewRole) ? reviewRole : undefined) ?? (medium && p === "claude" ? fastTierModel(process.env) : dflt && p === "claude" && ctx.model && ctx.model !== PROVIDER_DEFAULT_MODEL ? capToSessionPin(ctx.model) : undefined); // medium reviews on the fast tier (same mapping as the plan session); the unconfigured high-tier default review runs on the run's own model, never above a LOKI_SESSION_MODEL pin (a Haiku run reviews on Haiku); the provider-default label is a record, never a --model value (the CLI rejects it and the review exited 1), so a default-model run omits --model; an agent-configured model wins (agent?.model || pin, so an empty one falls back to the pin)
+  const pin = (reviewRole && isClaudeModel(reviewRole) ? reviewRole : undefined) ?? labelSessionModel(medium && p === "claude" ? fastTierModel(process.env) : dflt && p === "claude" && ctx.model && ctx.model !== PROVIDER_DEFAULT_MODEL ? capToSessionPin(ctx.model) : undefined); // medium reviews on the fast tier (same mapping as the plan session); the unconfigured high-tier default review runs on the run's own model, never above a LOKI_SESSION_MODEL pin (a Haiku run reviews on Haiku); the provider-default label is a record, never a --model value (the CLI rejects it and the review exited 1), so a default-model run omits --model; an agent-configured model wins (agent?.model || pin, so an empty one falls back to the pin)
   let rules: ReviewRules | null = null, ruleParts: string[] = [];
   const tag = <T extends CrossReview>(r: T): T => {
     const modelRan = r.level !== "not_run", level = hy.length && (r.level === "pass" || r.level === "not_run") ? "flag" : r.level;
@@ -421,7 +462,8 @@ export async function crossReview(ctx: RunContext, verdict: Verdict, head: strin
   ruleParts = rules ? reviewRulesParts(rules) : [];
   const leadOf = (rp: number): string[] => [...reviewLead(agent?.prompt), ...(rules ? reviewRulesBlock(rules, { text: ruleParts[rp]!, k: rp + 1, n: ruleParts.length }) : []), ...(follow ? followBlock(follow.earlier, follow.answers, unchanged) : [...acceptancePromptBlock(reviewAcceptance(ctx)), ...reviewChecksBlock(ctx), ...askedBlock(asked)])];
   const cutNote = rd.truncated || rd.cut.length ? [`The diff below is NOT the whole change: ${rd.truncated ? "it is cut at its end" : "it is complete except for the files named next"}${rd.cut.length ? `; lockfile, snapshot and generated files are left out (${rd.cut.slice(0, 8).join(", ")})` : ""}. Every changed file is listed here; read any you need with your tools before saying something is missing: ${changedList}`] : [];
-  const promptOf = (text: string, notes: string[], rp = 0): string => [...leadOf(rp), ...notes, "", "```diff", text, "```"].join("\n");
+  const hostile = hostileFilesOf(d.stdout), hostileAsk = hostile.length ? [hostileReviewLine(hostile)] : []; // #689
+  const promptOf = (text: string, notes: string[], rp = 0): string => [...leadOf(rp), ...hostileAsk, ...notes, "", "```diff", text, "```"].join("\n");
   // NO-LIMITS (#827): without LOKI_E10_DEFAULT_BUDGETS=1 nothing of the diff is cut. A prompt over REVIEW_ARG_BYTES (the reviewer CLI takes it as one argument)
   // is reviewed in parts by file, the same review per part; the worst part's level is the review's (a part that did not run is never a pass), and the record
   // says how many parts (parts, and an observation on the receipt). RM10: long review rules are read in parts too, every rules part against every diff part,
@@ -440,11 +482,12 @@ export async function crossReview(ctx: RunContext, verdict: Verdict, head: strin
       if (p === "claude") await ensureClaudeHelpCache();
       const live = new AbortController(), relay = (): void => live.abort(); if (signal?.aborted) live.abort(); else signal?.addEventListener("abort", relay, { once: true }); LIVE_REVIEWS.add(live);
       const prompt = promptOf(part.text, parts.length > 1 ? [...cutNote, partNoteOf(i + 1, parts.length, part.files, changedAll)] : cutNote, rp);
-      const r = await withChildLedger(run, join(ctx.repoDir, ".loki"), "xreview")(reviewArgv(p, prompt, process.env, p === "claude" ? agent?.model || pin : undefined), { cwd: ctx.repoDir, timeoutMs: boxFor(ctx) * 1000, group: true, signal: live.signal, env: await claudeCallOverlay() }) // SESSION-KEEP (#827): the review agent gets no project secret
+      const r = await withChildLedger(run, join(ctx.repoDir, ".loki"), "xreview")(reviewArgv(prompt, process.env, p === "claude" ? agent?.model || pin : undefined), { cwd: ctx.repoDir, timeoutMs: boxFor(ctx) * 1000, group: true, signal: live.signal, env: await claudeCallOverlay() }) // SESSION-KEEP (#827): the review agent gets no project secret
         .finally(() => { LIVE_REVIEWS.delete(live); signal?.removeEventListener("abort", relay); });
       outs.push({ stdout: r.stdout, stderr: r.stderr });
       if (r.exitCode !== 0) { results.push({ provider: p, level: "not_run", notes: [`cross-review not run: ${p} exited ${r.exitCode}${tagN}`] }); continue; }
       const one: CrossReview = { ...parseReview(p, r.stdout, !!follow), ...(follow ? { still_open: stillOpen(replyText(p, r.stdout), follow.earlier.length) } : {}) }, qs = follow ? questionLines(replyText(p, r.stdout), follow.earlier.length) : new Map<number, string>();
+      if (hostile.length) saveHostileRows(ctx.runDir, replyText(p, r.stdout));
       if (qs.size) one.questions = Object.fromEntries([...qs].map(([k, v]) => [String(k), v]));
       results.push(one);
     } catch { threw++; results.push({ provider: p, level: "not_run", notes: [`cross-review not run: ${p} CLI unavailable${tagN}`] }); }

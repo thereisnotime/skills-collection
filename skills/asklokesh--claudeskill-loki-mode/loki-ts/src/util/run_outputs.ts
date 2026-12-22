@@ -6,23 +6,25 @@
 //   plan.plan / plan.relevant_files <- plan stage.completed, else plan-output.txt
 //   verify.changed_files / checks   <- verify stage.completed (the diff and the evidence)
 //   wall.files / wall.base_run      <- wall stage.completed
-import { understoodAssumptions } from "./intent_card.ts";
+import { joinUnderstood } from "./intent_card.ts";
 import { clipWords } from "./term_width.ts";
 import { execFile, spawnSync } from "node:child_process";
 import { SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
-import { conflictReasonOf, partialCost, readEvents, recordChangeEvent, type Folded, endedCostUsd } from "../engine10/events.ts";
+import { basename, dirname, join, relative, resolve } from "node:path";
+import { conflictReasonOf, partialCost, readEvents, repairTornTail, recordChangeEvent, type Folded, endedCostUsd } from "../engine10/events.ts";
 import { cacheSavings } from "../runner/budget.ts";
 import { answerMark, answeredTask, blockedCompletion, effectiveEvents, pendingDecide } from "./conflict_resume.ts";
-import { eventsRelPath, readOriginUrl } from "./engine_origin.ts";
-import { runOwnerAlive } from "./run_pid.ts";
+import { eventsRelPath, githubRepoFromUrl, readOriginUrl } from "./engine_origin.ts"; import { askGrant } from "./grants.ts";
+import { stopOrderOf, type StopOrder } from "./run_control.ts";
+import { ALIVE_BEAT_MS, readAliveBeat, runOwnerAlive } from "./run_pid.ts";
+import { editsWhileStopped, withStoppedEdits, type StoppedEdits } from "../e10ext/preexisting_dirty.ts";
 import { diffAgainstBase, safeGit } from "./safe_git.ts";
 import { currentBranch, resumeOrigBranch } from "../e10ext/stop_restore.ts";
-import { plainLine, publishableNote, type Outcome } from "../engine10/output.ts";
+import { notOpenedNote, plainLine, publishableNote, type Outcome } from "../engine10/output.ts";
 import { LAST_CHECK_FILE, readAdvice, readMergeState, readReceiptJson, readRunResult, resultBlock, runResultOf, writeRunResult, type LastCheck, type RunResult } from "../engine10/hold_labels.ts";
-import { applyArbitrations } from "./conflict_resume.ts";
+import { applyArbitrations, wallFilesBack } from "./conflict_resume.ts";
 import { deepPid } from "./base_guard.ts";
 import { sourceId } from "../../../packages/control-plane/src/shipper/ship.ts";
 import { redactSecrets } from "./redact.ts";
@@ -32,7 +34,7 @@ import { REPO_ROOT } from "./paths.ts";
 import { actorOf, policyWords, type Actor } from "./run_identity.ts"; import { runIsolation } from "../providers/claude_flags.ts";
 import { getVersion } from "../version.ts";
 import { resolveClaudeModel } from "./claude_model.ts";
-import type { EventEnvelope, PushRefusal, Verdict } from "../engine10/types.ts";
+import { currentLabel, LABEL_DEFINITION_VERSION, type EventEnvelope, type PushRefusal, type Verdict } from "../engine10/types.ts"; import { adapterIdentity } from "../runner/providers.ts";
 
 /** Receipt field (A04): the operator intent revisions this run consumed. Omitted when none so other receipts stay byte-stable. */
 export function intentRevisionsBlock(revs: readonly IntentRevision[] | undefined): { intent_revisions?: { rev: number; source: string | null; actor: string | null; sha: string }[] } {
@@ -180,10 +182,10 @@ export function workItemId(events: readonly EventEnvelope[]): string | null {
 function stageState(events: readonly EventEnvelope[], nowMs?: number): WorkItemState {
   const done = events.findLast((e) => e.type === "run.completed");
   if (done) {
-    const v = done.data.verdict;
+    const v = currentLabel(String(done.data.verdict ?? ""));
     if (done.data.cancelled === true) return "cancelled";
     if (v === "SPEC_CONFLICT") return "waiting_for_input";
-    if (v === "FAILED" || v === "PARTIAL") return events.some((e) => e.type === "cap.hit") ? "budget_stopped" : v === "FAILED" ? "failed" : "completed";
+    if (v === "FAILED" || v === "NOT_PROVEN") return events.some((e) => e.type === "cap.hit") ? "budget_stopped" : v === "FAILED" ? "failed" : "completed";
     return "completed";
   }
   if (nowMs !== undefined && events.length > 0 && nowMs - Date.parse(events[events.length - 1]!.ts) > STALE_S * 1000) return "stalled";
@@ -222,7 +224,8 @@ export interface Interrupted { runId: string; phase: Phase; events: EventEnvelop
 
 /** SB-12: the harness-owned marker `Discard old run` writes; a marked run is never offered or resumed again. Nothing is deleted. */
 const DISCARD_MARK = "discarded";
-export const isDiscarded = (runsDir: string, runId: string): boolean => existsSync(join(runsDir, runId, DISCARD_MARK));
+/** Also true of a run handed to a runner (commands/runner.ts giveRun): it goes on there, so nothing in this folder goes on with it. */
+export const isDiscarded = (runsDir: string, runId: string): boolean => existsSync(join(runsDir, runId, DISCARD_MARK)) || existsSync(join(runsDir, runId, "given.json"));
 
 function taskOf(events: readonly EventEnvelope[]): string | null {
   const t = events.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data["task"];
@@ -239,11 +242,12 @@ export function findInterrupted(repoDir: string, runId?: string, includeCancelle
     .map((id) => ({ id, m: statSync(join(repoDir, eventsRelPath(id))).mtimeMs })).sort((a, b) => b.m - a.m);
   const top = rows[0];
   if (!top) return null;
+  if (!runOwnerAlive(join(root, top.id)) && repairTornTail(join(repoDir, eventsRelPath(top.id)))) process.stderr.write(`loki: cut a half-written last line from run ${top.id}'s log\n`); // never a log whose owner is alive: it may be mid-line
   const events = readEvents(join(repoDir, eventsRelPath(top.id)));
   const doneAt = events.findLastIndex((e) => e.type === "run.completed"), tail = events.slice(doneAt + 1 + (events[doneAt + 1]?.type === "log.sealed" ? 1 : 0));
   const cancelDone = doneAt >= 0 && isCancelDone(events[doneAt]!), cancelled = cancelDone && tail.length === 0; // SB-04d: a cancelled run is resumable; events after its cancel seal mean it was resumed and stopped again (an interrupted run) or were appended by hand (refused below)
   if (cancelled && !includeCancelled) return null;
-  const phase = phaseOf(events.filter((e) => !isCancelDone(e)));
+  const phase = phaseOf(effectiveEvents(events).filter((e) => !isCancelDone(e))); // a run killed while it worked on with an answer is not done: the end that asked is behind it
   if (phase === "done" || isDiscarded(root, top.id) || runOwnerAlive(join(root, top.id)) || events.length === 0) return null;
   const foreign = events.find((e) => e.run !== top.id); // a log holding another run's events (a copied or symlinked log) is not this run's
   if (foreign) return no(`run ${top.id} holds an event from run ${String(foreign.run)}; its log is not its own`);
@@ -333,13 +337,45 @@ export function resumeMachineOpts<F extends string>(ctx: Parameters<typeof seedR
   const all = events; events = effectiveEvents(all); // a pending answer hides the blocked attempt, so its conflicting stage and everything after it re-run
   const done = new Set<string>(STAGE_ORDER.filter((s) => (s === "intake" || s === "plan" || s === "wall" || s === "implement") && settled(events, s))), restored: StageOutputs = {};
   for (const s of done) { const e = events.findLast((x) => x.type === "stage.completed" && x.stage === s); if (e) restored[s] = e.data; }
-  if (restored["wall"]) { const wi = events.findLastIndex((x) => x.type === "stage.completed" && x.stage === "wall"); const w = restored["wall"] as Record<string, unknown>; restored["wall"] = { ...w, ...(Array.isArray(w["files"]) ? { files: (w["files"] as object[]).map((x) => ({ ...x })) } : {}), ...(Array.isArray(w["readOnlyFiles"]) ? { readOnlyFiles: (w["readOnlyFiles"] as object[]).map((x) => ({ ...x })) } : {}) }; applyArbitrations(restored["wall"], events.slice(wi + 1)); } // a Wall check arbitrated after its stage settled keeps its replacement hash and disclosure
+  if (restored["wall"]) { const wi = events.findLastIndex((x) => x.type === "stage.completed" && x.stage === "wall"); const w = restored["wall"] as Record<string, unknown>; restored["wall"] = { ...w, ...(Array.isArray(w["files"]) ? { files: (w["files"] as object[]).map((x) => ({ ...x })) } : {}) }; restored["wall"] = wallFilesBack(String((ctx as { runDir?: unknown }).runDir ?? ""), restored["wall"]); applyArbitrations(restored["wall"], events.slice(wi + 1)); } // a Wall check arbitrated after its stage settled keeps its replacement hash and disclosure
   if (restored["intake"] && typeof restored["intake"]["task"] === "string") restored["intake"] = { ...restored["intake"], task: answeredTask(restored["intake"]["task"], all) }; // the answer joins the locked task text every later stage reads
-  if (restored["intake"] && done.has("plan")) { const pe = events.findLast((x) => (x.type === "stage.completed" || x.type === "stage.skipped") && x.stage === "plan"), a = understoodAssumptions(restored["intake"], pe?.data); if (a) restored["intake"] = { ...restored["intake"], assumptions: a }; } // RELEASE A: a settled plan stage's understand decisions and assumptions rejoin intake's, as machine.ts joined them on the first run
+  if (restored["intake"] && done.has("plan")) { const pe = events.findLast((x) => (x.type === "stage.completed" || x.type === "stage.skipped") && x.stage === "plan"); restored["intake"] = { ...restored["intake"] }; joinUnderstood(restored["intake"], pe?.data); } // RELEASE A: a settled plan stage's understand decisions and assumptions rejoin intake's, as machine.ts joined them on the first run
   { const moved = runBaseOverride(all); if (restored["intake"] && moved) restored["intake"] = { ...restored["intake"], base_sha: moved }; } // the target was merged in before the run went on
+  if (restored["intake"]) {
+    const moved = all.findLast((e) => e.type === "run.resumed" && e.data["moved"])?.data["moved"] as Record<string, unknown> | undefined;
+    restored["intake"] = { ...withStoppedEdits(restored["intake"], all), ...(moved ?? {}) }; // #353, #955
+  }
   { const pd = pendingDecide(all); if (restored["intake"] && pd) restored["intake"] = { ...restored["intake"], decide: pd }; } // #746 Let Loki decide: implement records what it chose (never_stop decided) and measures what it changed
   const kept = flow.map((st) => typeof st === "string" ? (done.has(st) ? [] : st) : st.filter((n) => !done.has(n))).filter((st) => st.length > 0);
   return { ok: true, flow: kept as (F | readonly F[])[], restored };
+}
+
+/** #955: what intake recorded about the machine the run began on, made again on the runner that took it over (util/runner_work.ts takeOver leaves the
+ *  `source` file): the dependencies a fresh clone does not have, where git's own ignore rules are and what they hide, and where the repository map is. Done
+ *  once, before any session of the run works there, so a rule changed after that is still found. */
+async function movedHere(repoDir: string, runId: string, events: readonly EventEnvelope[]): Promise<{ moved?: Record<string, unknown> }> {
+  const runDir = join(repoDir, ".loki", "runs", runId);
+  if (!existsSync(join(runDir, "source")) || events.some((e) => e.type === "run.resumed" && e.data["moved"])) return {};
+  const { ignoreSnapshot } = await import("./check_result.ts"), { intakeDeps } = await import("../project_model/install.ts");
+  const intake = events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data, runners = (intake?.["testmap"] as { runners?: unknown } | undefined)?.runners;
+  const deps = await intakeDeps({ repoDir, runId, emit: () => {} }, new AbortController().signal, (Array.isArray(runners) ? runners : []) as never).catch((e: unknown) => ({ deps_not_proven: [`dependencies not installed on the runner that took the run over: ${e instanceof Error ? e.message : String(e)}`] }));
+  const map = join(runDir, "repomap.json");
+  return { moved: { ...deps, ...(existsSync(map) ? { repomap_ref: map } : {}), ignore_snapshot: ignoreSnapshot(repoDir) } };
+}
+/** #956: who answered a blocked run and from where, when the answer came through a runner (its queue item names the person). */
+export const ANSWERED_BY_ENV = "LOKI_ANSWERED_BY";
+function answeredBy(env: NodeJS.ProcessEnv): { answered_by?: string; answered_from?: string } {
+  let who: StopOrder | null = null;
+  try { who = stopOrderOf(JSON.parse(env[ANSWERED_BY_ENV] ?? "null")); } catch { /* not set by a runner */ }
+  return who ? { answered_by: who.by, answered_from: who.from } : {};
+}
+/** #353: what someone changed here since a killed run last gave a sign of life (its beat, or its last event when it left none). Nothing to look for when
+ *  the run was stopped in order: the folder then went back to the person's branch (`onRunBranch` false), and a resume refuses a changed one. */
+function outsideEdits(repoDir: string, runId: string, events: readonly EventEnvelope[], onRunBranch: boolean): StoppedEdits | null {
+  if (!onRunBranch) return null;
+  const beat = readAliveBeat(join(repoDir, ".loki", "runs", runId)) ?? 0;
+  const lastEvent = Date.parse(events.at(-1)?.ts ?? "");
+  return editsWhileStopped(repoDir, Math.max(beat, Number.isFinite(lastEvent) ? lastEvent : 0), ALIVE_BEAT_MS + 1000);
 }
 
 /** `loki answer`: the newest-first lookup for a run the engine ended BLOCKED (run.completed SPEC_CONFLICT) that no process still owns. */
@@ -394,21 +430,26 @@ export async function resumeFlag(runId: string | undefined, noPr = false, deps: 
     }
     try { safeGit(repoDir, ["checkout", "-q", br]); } catch { out(`loki: --resume refused: cannot switch to run branch ${br}\n`); return 2; }
   }
+  const outside = outsideEdits(repoDir, it.runId, tl.events, curBranch === br); // before anything below writes to the folder
+  if (outside) {
+    const n = Object.keys(outside.tracked).length + Object.keys(outside.untracked).length;
+    out(`loki: ${n} file${n === 1 ? "" : "s"} changed in this folder while the run was stopped; the run does not take ${n === 1 ? "it" : "them"} in as its own work\n`);
+  }
   const st = (it.events.find((e) => e.type === "run.started")?.data ?? {}) as Record<string, unknown>, provider = String(st["provider"] ?? "claude"), model = String(st["model"] ?? ""), deep = st["deep"] === true;
   const env: NodeJS.ProcessEnv = { ...process.env, ...(capS !== undefined ? { LOKI_E10_CAP_S: String(Math.floor(capS)) } : {}), ...(pc.usd > 0 ? { LOKI_E10_SPENT_USD: String(pc.usd) } : {}), ...(Number(st["max_cost_usd"]) >= 0 && st["max_cost_usd"] !== undefined ? { LOKI_E10_MAX_COST_USD: String(st["max_cost_usd"]) } : {}) };
   const runDir = join(repoDir, ".loki", "runs", it.runId), eventsPath = join(repoDir, eventsRelPath(it.runId));
-  const pr = noPr ? undefined : async ({ pushEnv, verdict, notProven, recordScan }: { pushEnv: { _LOKI_PINNED_ORIGIN: string }; verdict: Verdict; notProven: string[]; recordScan?: (check: Record<string, unknown>) => void }) => {
-    const gate = prGate(repoDir, it.runId), policy = gate.policy ? { policy: gate.policy } : {};
+  const pr = noPr ? undefined : async ({ pushEnv, verdict, notProven, recordScan, recordAct }: { pushEnv: { _LOKI_PINNED_ORIGIN: string }; verdict: Verdict; notProven: string[]; recordScan?: (check: Record<string, unknown>) => void; recordAct?: (type: "act.intent" | "act.result", data: Record<string, unknown>) => void }) => {
+    const gate = await prGate(repoDir, it.runId), policy = gate.policy ? { policy: gate.policy } : {};
     if ("deny" in gate) return { url: null, draft: false, existing: null, notProven: [gate.deny], ...policy };
     const evs = readEvents(eventsPath), sealed: Record<string, unknown> = { ...((evs.findLast((e) => e.type === "receipt.sealed")?.data ?? {}) as Record<string, unknown>), not_proven: "note" in gate && gate.note ? [...notProven, gate.note] : notProven }, base = evs.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data["base_sha"];
-    const r = await (await import("../engine10/stages/pr.ts")).runPr({ runId: it.runId, repoDir, runDir, branch: br, pinnedOrigin: pushEnv._LOKI_PINNED_ORIGIN, provider, model, baseSha: typeof base === "string" ? base : "", outputs: () => ({ ...loadRunOutputs(runDir, evs), seal: { ...sealed, verdict, receipt_path: sealed["path"] } }), capHit: () => evs.some((e) => e.type === "cap.hit"), draft: gate.draft, emit: (t: string, _s: unknown, x: Record<string, unknown>) => { if (t === "test.result") recordScan?.(x); } } as never, new AbortController().signal);
+    const r = await (await import("../engine10/stages/pr.ts")).runPr({ runId: it.runId, repoDir, runDir, branch: br, pinnedOrigin: pushEnv._LOKI_PINNED_ORIGIN, provider, model, baseSha: typeof base === "string" ? base : "", outputs: () => ({ ...loadRunOutputs(runDir, evs), seal: { ...sealed, verdict, receipt_path: sealed["path"] } }), capHit: () => evs.some((e) => e.type === "cap.hit"), draft: gate.draft, emit: (t: string, _s: unknown, x: Record<string, unknown>) => { if (t === "test.result") recordScan?.(x); else if (t === "act.intent" || t === "act.result") recordAct?.(t, x); } } as never, new AbortController().signal);
     const d = r.data as { pr_url?: string; draft?: boolean; existing?: boolean | null; not_proven?: string[]; push_refused?: PushRefusal };
     if (d.push_refused) return { url: null, draft: false, existing: null, notProven: [String(r.reason)], refused: d.push_refused, ...policy };
-    return r.status !== "completed" ? { url: null, draft: false, existing: null, notProven: [`PR not opened: ${r.reason}`], ...policy } : { url: d.pr_url ?? null, draft: d.draft === true, existing: d.existing ?? null, notProven: d.not_proven, ...policy };
+    return r.status !== "completed" ? { url: null, draft: false, existing: null, notProven: [notOpenedNote(r.reason, (r.data as { publish_class?: unknown }).publish_class)], ...policy } : { url: d.pr_url ?? null, draft: d.draft === true, existing: d.existing ?? null, notProven: d.not_proven, ...policy };
   };
   const supervise = deps.supervise ?? (async (o) => (await import("../engine10/supervisor.ts")).runSupervisor(o));
   const { exitCodeOf } = await import("../engine10/output.ts");
-  const res = await supervise({ runId: it.runId, repoDir, env, resume: true, capS: capS === undefined ? undefined : Math.floor(capS), capCeilingS: ceilS === undefined ? undefined : Math.floor(ceilS), restoreBranch: origBranch, workerArgv: [process.execPath, ...SAFE_BUN_FLAGS, resolve(process.argv[1] ?? ""), "engine10", "worker", it.runId, provider, model, deep ? "deep" : "fast"], started: { ...st, resumed_from: rp.stage, ...(answer !== undefined ? { answered: true, answer: redactSecrets(answer), answer_sha256: createHash("sha256").update(redactSecrets(answer)).digest("hex"), question: clipWords(String(conflictReasonOf(it.events) ?? "the run is blocked on a spec conflict").replace(/[\x00-\x1f\x7f]+/g, " ").trim(), 500), ...(ao.card ? { question_summary: ao.card.summary, question_choices: ao.card.choices } : {}), ...(ao.decide ? { decide: true } : {}) } : {}) }, pr });
+  const res = await supervise({ runId: it.runId, repoDir, env, resume: true, capS: capS === undefined ? undefined : Math.floor(capS), capCeilingS: ceilS === undefined ? undefined : Math.floor(ceilS), restoreBranch: origBranch, workerArgv: [process.execPath, ...SAFE_BUN_FLAGS, resolve(process.argv[1] ?? ""), "engine10", "worker", it.runId, provider, model, deep ? "deep" : "fast"], started: { ...st, resumed_from: rp.stage, ...(outside ? { stopped_edits: outside } : {}), ...await movedHere(repoDir, it.runId, it.events), ...(answer !== undefined ? { answered: true, answer: redactSecrets(answer), answer_sha256: createHash("sha256").update(redactSecrets(answer)).digest("hex"), question: clipWords(String(conflictReasonOf(it.events) ?? "the run is blocked on a spec conflict").replace(/[\x00-\x1f\x7f]+/g, " ").trim(), 500), ...(ao.card ? { question_summary: ao.card.summary, question_choices: ao.card.choices } : {}), ...(ao.decide ? { decide: true } : {}), ...answeredBy(env) } : {}) }, pr });
   return exitCodeOf(res.outcome);
 }
 
@@ -443,8 +484,8 @@ async function signedReceiptFacts(runDir: string, runId: string, events: readonl
   if (cp.problem) return { problem: cp.problem };
   const lastCancel = events.findLastIndex((e) => isCancelDone(e));
   if (lastCancel >= 0 && (jwt !== null || r["log_seal"] === true) && events[lastCancel + 1]?.type !== "log.sealed") return { problem: "the cancel run.completed is not followed by its log.sealed line; the seal was removed" };
-  const v = r["verdict"], np = r["not_proven"];
-  return { receipt: r, trusted: (signed ? ck : sealedAt[0]!) + 1, verdict: v === "VERIFIED" || v === "PARTIAL" || v === "ALREADY_SATISFIED" || v === "SPEC_CONFLICT" ? v : "FAILED", seal: { receipt_sha256: hash, head_sha: r["head_sha"], signed: jwt !== null, path: file, not_proven: Array.isArray(np) ? np.filter((x): x is string => typeof x === "string") : [] } };
+  const v = currentLabel(String(r["verdict"] ?? "")), np = r["not_proven"];
+  return { receipt: r, trusted: (signed ? ck : sealedAt[0]!) + 1, verdict: v === "VERIFIED" || v === "NOT_PROVEN" || v === "ALREADY_SATISFIED" || v === "SPEC_CONFLICT" ? v : "FAILED", seal: { receipt_sha256: hash, head_sha: r["head_sha"], signed: jwt !== null, path: file, not_proven: Array.isArray(np) ? np.filter((x): x is string => typeof x === "string") : [] } };
 }
 
 /** The run branch must still sit on the sealed head_sha, or on commits that pass onlyWallPublish (this run's trailer, only sealed Wall files, byte-equal to the seal). Anything else was added after the seal.
@@ -469,7 +510,7 @@ export async function resumePublish(repoDir: string, it: Interrupted, deps: Resu
   const origin = readOriginUrl(repoDir);
   if (!origin) { out("resume: no origin remote; nothing to publish\n"); return 2; }
   const { SupervisorLog } = await import("../engine10/supervisor.ts");
-  const gate = prGate(repoDir, it.runId); // same policy egress as the supervisor pr callback: resume must not bypass autonomy
+  const gate = await prGate(repoDir, it.runId); // same policy egress as the supervisor pr callback: resume must not bypass autonomy
   if ("deny" in gate) { out(`resume: ${gate.deny}\n`); return 5; }
   const headProblem = branchHeadProblem(repoDir, it.runId, facts.receipt); // a commit added to the run branch after the seal is not what the receipt vouches for
   if (headProblem) { out(`resume: refused: ${headProblem}\n`); return 5; }
@@ -477,11 +518,13 @@ export async function resumePublish(repoDir: string, it: Interrupted, deps: Resu
   log.append("run.resumed", null, { phase: "publish", receipt_reused: true, receipt_sha256: sealedData["receipt_sha256"] ?? null });
   if (gate.policy) recordChangeEvent(log, "policy.decided", gate.policy as never, "pr"); // never throws; a deny returned above, before the log is reopened, so it is not recorded here
   const notProven = [...(Array.isArray(sealedData["not_proven"]) ? (sealedData["not_proven"] as string[]) : []), "publish phase resumed after an interruption", ...("note" in gate && gate.note ? [gate.note] : [])];
+  const acts: { t: "act.intent" | "act.result"; d: Record<string, unknown> }[] = []; // the publisher's act lines, recorded with the scan below
   let scan: Record<string, unknown> | null = null; // PUSH-SCAN: recorded with the pull request below; a refused or failed publish appends nothing, so a later resume still reads a log it can trust
-  const r = await publishPr(repoDir, it.runId, it.events, readEvents(log.path), facts, sealedData, notProven, origin, gate.draft, deps, (c) => { scan = c; });
+  const r = await publishPr(repoDir, it.runId, it.events, readEvents(log.path), facts, sealedData, notProven, origin, gate.draft, deps, (c) => { scan = c; }, undefined, (t, x) => { acts.push({ t, d: x }); });
   const d = r.data as { pr_url?: string; draft?: boolean; existing?: boolean | null };
   if (r.status !== "completed" || !d.pr_url) { out(`resume: publish failed: ${r.reason ?? "no PR url"}\n`); return 5; }
   if (scan) log.append("test.result", "pr", scan);
+  for (const a of acts) log.append(a.t, "pr", a.d);
   log.append("pr.opened", "pr", { url: d.pr_url, draft: d.draft === true, existing: d.existing ?? null });
   const now = readEvents(log.path), completed = { verdict, pr_url: d.pr_url, not_proven: notProven, cost_usd: endedCostUsd(now, false, join(repoDir, ".loki")), resumed: true };
   log.append("outcome", null, outcomeData(resultFrom(runDir, it.runId, [...now, { v: 1, seq: -1, ts: "", run: it.runId, type: "run.completed", stage: null, data: completed } as unknown as EventEnvelope])));
@@ -492,7 +535,7 @@ export async function resumePublish(repoDir: string, it: Interrupted, deps: Resu
 
 /** The pull request stage of a sealed run, from its verified receipt: resumePublish and publishFinished share it. `allEvents` is the whole log; outputs() sees
  *  only the events up to the signed checkpoint (facts.trusted), since anything after it is unauthenticated. */
-async function publishPr(repoDir: string, runId: string, events0: readonly EventEnvelope[], allEvents: readonly EventEnvelope[], facts: { verdict: Verdict; trusted: number }, sealedData: Record<string, unknown>, notProven: string[], origin: string, draft: boolean, deps: ResumeDeps, onScan: (check: Record<string, unknown>) => void, finished?: { headSha: string }): ReturnType<RunPrFn> {
+async function publishPr(repoDir: string, runId: string, events0: readonly EventEnvelope[], allEvents: readonly EventEnvelope[], facts: { verdict: Verdict; trusted: number }, sealedData: Record<string, unknown>, notProven: string[], origin: string, draft: boolean, deps: ResumeDeps, onScan: (check: Record<string, unknown>) => void, finished?: { headSha: string }, onAct?: (type: "act.intent" | "act.result", data: Record<string, unknown>) => void): ReturnType<RunPrFn> {
   const runDir = join(repoDir, ".loki", "runs", runId), started = events0.find((e) => e.type === "run.started")?.data ?? {};
   const runPr = deps.runPr ?? (async (c, s) => (await import("../engine10/stages/pr.ts")).runPr(c as never, s));
   const events = allEvents.slice(0, facts.trusted), baseSha = events0.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data["base_sha"];
@@ -500,7 +543,7 @@ async function publishPr(repoDir: string, runId: string, events0: readonly Event
     runId, repoDir, runDir, branch: `loki/${runId}`, pinnedOrigin: origin,
     provider: String(started["provider"] ?? "claude"), model: String(started["model"] ?? ""), baseSha: typeof baseSha === "string" ? baseSha : safeGit(repoDir, ["rev-parse", "HEAD"]).trim(),
     outputs: () => ({ ...loadRunOutputs(runDir, events as EventEnvelope[]), seal: { ...sealedData, not_proven: notProven, verdict: facts.verdict, receipt_path: sealedData["path"] } }),
-    capHit: () => allEvents.some((e) => e.type === "cap.hit"), draft, emit: (t: string, _s: unknown, x: Record<string, unknown>) => { if (t === "test.result") onScan(x); }, noDeep: true /* no last check follows a publish, so the pull request never says to wait for one */, ...(finished ? { headSha: finished.headSha } : {}),
+    capHit: () => allEvents.some((e) => e.type === "cap.hit"), draft, emit: (t: string, _s: unknown, x: Record<string, unknown>) => { if (t === "test.result") onScan(x); else if (t === "act.intent" || t === "act.result") onAct?.(t, x); }, noDeep: true /* no last check follows a publish, so the pull request never says to wait for one */, ...(finished ? { headSha: finished.headSha } : {}),
   }, new AbortController().signal);
 }
 
@@ -526,7 +569,7 @@ export async function publishFinished(repoDir: string, runId: string, deps: Resu
   if (facts.receipt["push_refused"] !== undefined) { out("publish: refused: the security scan refused the push of this run (push_refused in the receipt)\n"); return 5; }
   const origin = readOriginUrl(repoDir);
   if (!origin) { out("publish: no origin remote; nothing to publish\n"); return 2; }
-  const gate = prGate(repoDir, runId);
+  const gate = await prGate(repoDir, runId);
   if ("deny" in gate) { out(`publish: ${gate.deny}\n`); return 5; }
   const sealedData: Record<string, unknown> = { ...((events.findLast((e) => e.type === "receipt.sealed")?.data ?? {}) as Record<string, unknown>), ...facts.seal };
   const notProven = [...(Array.isArray(sealedData["not_proven"]) ? (sealedData["not_proven"] as string[]) : []), ...("note" in gate && gate.note ? [gate.note] : [])];
@@ -629,23 +672,41 @@ export function policyRootDir(repoDir: string): string {
   const rel = relative(real(top), real(repoDir));
   return join(resolve(common, ".."), rel.startsWith("..") ? "" : rel);
 }
+/** A policies file that holds only the yes of a person for deploy targets (`loki policy approve deploy:<target>`): it sets no policy (engine.js onlyTargets). */
+function onlyDeployTargets(file: string): boolean {
+  if (!file.endsWith(".json")) return false;
+  try {
+    const keys = Object.keys(JSON.parse(readFileSync(file, "utf8")) as object);
+    return keys.length === 1 && keys[0] === "deploy_targets";
+  } catch { return false; }
+}
 /** The policies file policyGate reads (first of the main checkout's .loki, then the data dir; json before yaml), or null when there is none. */
 export function policyFile(repoDir: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const dataDir = env.LOKI_DATA_DIR || join(env.HOME ?? "", ".loki");
-  for (const d of [join(repoDir, ".loki"), join(policyRootDir(repoDir), ".loki"), dataDir]) for (const f of ["policies.json", "policies.yaml"]) if (existsSync(join(d, f))) return join(d, f); // a file in a linked worktree itself is found so the engine refuses it
+  for (const d of [join(repoDir, ".loki"), join(policyRootDir(repoDir), ".loki"), dataDir]) for (const f of ["policies.json", "policies.yaml"]) if (existsSync(join(d, f)) && !onlyDeployTargets(join(d, f))) return join(d, f); // a file in a linked worktree itself is found so the engine refuses it
   return null;
 }
 /** Who a run acts for and what it runs under, as it really is, on run.started, run.resumed and the receipt: the person and how they are known, the policy
  *  file in force (its sha256, or that none was set), and what confines its sessions (claude_flags.ts runIsolation, read from the environment they are
  *  started with). `loki answer` resumes the blocked run itself, and its run.resumed event carries the answer and answer_sha256. */
-export interface RanUnder { actor: string | null; actor_proof: Actor["proof"]; policy_revision: string | null; policy: string; isolation: string; network: string; push: string; budget?: "unmetered" /* only budget_cap.ts budgetStart sets it (LOKI_BUDGET_OFFLINE=1) */ }
-export function ranUnder(repoDir: string, provider: string, env: NodeJS.ProcessEnv = process.env): RanUnder {
+export interface RanUnder { actor: string | null; actor_proof: Actor["proof"]; policy_revision: string | null; policy: string; isolation: string; network: string; push: string;
+  /** Where the model's login is, in words: held outside the session, or inside it and why. */
+  model_login: string;
+  /** #898: what built the run and where its code was sent. isolation_tier is `isolation` under the name the statement uses; endpoint is a host, or "unknown". */
+  adapter: string; adapter_version: string; /** #945: whether that is the program its adapter was tested with (supply/supply_guard.ts PinState). */ adapter_pin: string; model: string; endpoint: string; isolation_tier: string; label_definition_version: number;
+  /** The models that answered the run's sessions (their cost events' answered_by); on the receipt only, and absent when no agent said. */
+  answered_by?: string[];
+  budget?: "unmetered" /* only budget_cap.ts budgetStart sets it (LOKI_BUDGET_OFFLINE=1) */ }
+export function ranUnder(repoDir: string, provider: string, env: NodeJS.ProcessEnv = process.env, model = "unknown"): RanUnder {
   const pf = policyFile(repoDir, env);
   let policy: string | null = null;
   if (pf) { try { policy = createHash("sha256").update(readFileSync(pf)).digest("hex"); } catch { /* unreadable: leave null */ } }
   const a = actorOf(repoDir, policy, env), i = runIsolation({ ...env, LOKI_PROVIDER: provider });
-  return { actor: a.who, actor_proof: a.proof, policy_revision: policy, policy: policyWords(policy), isolation: i.isolation, network: i.network, push: i.push, ...(env.LOKI_E10_BUDGET_UNMETERED === "1" ? { budget: "unmetered" as const } : {}) };
+  return { actor: a.who, actor_proof: a.proof, policy_revision: policy, policy: policyWords(policy), isolation: i.isolation, network: i.network, push: i.push, model_login: i.model_login, ...adapterIdentity(provider, env), model, isolation_tier: i.isolation, label_definition_version: LABEL_DEFINITION_VERSION, ...(env.LOKI_E10_BUDGET_UNMETERED === "1" ? { budget: "unmetered" as const } : {}) };
 }
+/** The same facts as the line a run prints when it starts. */
+export const identityLine = (r: Pick<RanUnder, "adapter" | "adapter_version" | "adapter_pin" | "model" | "endpoint" | "label_definition_version">): string =>
+  `adapter: ${r.adapter} ${r.adapter_version}${r.adapter_pin === "unpinned agent" ? " (unpinned agent)" : ""}; model: ${r.model}; endpoint: ${r.endpoint}; label definition: version ${r.label_definition_version}`;
 export const STATUS_MARKER = "<!-- loki-status -->";
 /** P12-19 (D06): the Control Plane page for one run, `<base>/#/runs/<sourceId>/<runId>`. null unless base is an http(s) url. */
 export function controlRunLink(base: string | null | undefined, repoDir: string, runId: string): string | null {
@@ -666,7 +727,16 @@ export function issueStatusProjector(o: { pushSh: string; env: NodeJS.ProcessEnv
     const body = issueStatusBody(r), bodyFile = join(o.runDir, "status-comment.md"), argv = argvOf(bodyFile);
     if (body === last) return { argv, ok: true };
     mkdirSync(o.runDir, { recursive: true }); writeFileSync(bodyFile, body);
-    const [ok, skipped] = await new Promise<[boolean, boolean]>((res) => { execFile("bash", [o.pushSh, ...argv], { env }, (err, out) => res([!err, /^skipped: /m.test(String(out))])); });
+    const sendIt = (): Promise<[boolean, boolean]> => new Promise<[boolean, boolean]>((res) => { execFile("bash", [o.pushSh, ...argv], { env }, (err, out) => res([!err, /^skipped: /m.test(String(out))])); });
+    const ctx = (await import("../engine10/acts.ts")).actCtxOf(dirname(dirname(dirname(o.runDir))), env);
+    let ok: boolean, skipped: boolean;
+    if (!ctx || ctx.runDir !== o.runDir) [ok, skipped] = await sendIt();
+    else { // with a run: intent before, result after; the script keeps one comment and writes over it, so it is safe to send again
+      let got: [boolean, boolean] = [false, false];
+      const r = await (await import("../engine10/acts.ts")).commentUpdateAct(ctx, { step: "issue-status", target: o.issueRef, body,
+        send: async () => { got = await sendIt(); if (!got[0]) throw new Error("the comment script failed"); } });
+      ok = r.outcome === "done"; skipped = got[1];
+    }
     if (ok) last = body;
     return { argv, ok, ...(skipped ? { skipped: true } : {}) };
   };
@@ -696,9 +766,14 @@ export function policyGate(repoDir: string, action: string, env: NodeJS.ProcessE
 }
 /** One PR-egress decision shared by the supervisor pr callback and resumePublish: deny = no PR plus a not-proven line; approval = draft via ctx.draft (never process.env).
  *  `policy` is the decision record to emit as policy.decided (absent with no policy file). Evaluating has no side effect, so a resumability probe may call it too. */
-export function prGate(repoDir: string, runId?: string): ({ deny: string } | { draft: boolean; note?: string }) & { policy?: PolicyDecision } {
+export async function prGate(repoDir: string, runId?: string): Promise<({ deny: string } | { draft: boolean; note?: string }) & { policy?: PolicyDecision }> {
   const gate = policyGate(repoDir, "pr", process.env, undefined, undefined, runId), policy = gate.record ? { policy: gate.record } : {};
   if (gate.decision === "deny") return { deny: `PR not opened: policy denied (${gate.reason})`, ...policy };
+  const goal = process.env["LOKI_GOAL_ID"]; // 13.3.0 grants: a goal that has grants opens a PR only inside one; no goal or no grant: as before
+  if (goal) {
+    const repo = githubRepoFromUrl(readOriginUrl(repoDir)) ?? repoDir, g = await askGrant({ goal, action: "pr.open", repo, ...(runId ? { run: runId } : {}) });
+    if (g.allowed || !g.code) return g.allowed ? { draft: gate.decision === "approval", note: `a grant allows this pull request (${g.grant})`, ...policy } : { draft: true, note: g.ask, ...policy };
+  }
   return gate.decision === "allow" && gate.reason.startsWith("policy NOT evaluated") ? { draft: false, note: gate.reason, ...policy } : { draft: gate.decision === "approval", ...policy };
 }
 /** MASS-2: a stacked slice's PR targets its parent slice's run branch (LOKI_PR_BASE, set by `loki issues run`).
@@ -803,9 +878,10 @@ export async function sealRefusal(o: RefusalSeal): Promise<{ runId: string; rece
     const notProven = [clean(o.reason), ...(o.detail ?? []).map(clean).filter(Boolean), "cost not measured (refusal receipt)"];
     const body: Omit<import("../engine10/types.ts").Receipt, "receipt_sha256" | "verification"> = {
       schema: "loki.v10.receipt/1", run_id: runId, task: { source: "text", sha256: seal.sha256(o.task) }, repo: repo ?? "", base_sha: head, head_sha: head, tree, diff_sha256: seal.sha256(""),
-      wall: { files: [], passed: null }, checks: [], not_proven: notProven, verdict: "FAILED", evidence: [],
+      wall: { files: [], passed: null }, checks: [], not_proven: notProven, verdict: "FAILED", label_definition_version: LABEL_DEFINITION_VERSION, evidence: [],
       cost: { usd: null, input_tokens: 0, output_tokens: 0, measured_sessions: 0, total_sessions: 0, partial_usd: 0 },
       time: { wall_s: 0, stages: {} }, provider, model: "", resumed: false,
+      ...(await import("./statement_blocks.ts")).statementBlocks({ provider, model: "", external: false, refused: true, events: [], wallRan: false, lineMappingModel: null }), // #916: every receipt this release writes carries the blocks
       events_sha256: seal.sha256(readFileSync(log.path)), log_seal: true, toolchain: signer.collectToolchain(),
     };
     let hash = seal.receiptSha256(body);

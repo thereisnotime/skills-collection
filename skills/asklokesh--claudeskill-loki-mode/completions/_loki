@@ -37,13 +37,13 @@ function _loki {
                         '--offline[Always show the offline sample]' \
                         '--dry-run[Print the plan, no model call]' \
                         '--keep[Keep the temp repo]' \
-                        '--provider[Provider]:provider:(claude opencode)' \
+                        '--provider[Provider]:provider:(claude opencode codex gemini loki)' \
                         '--max-cost[Hard per-run cap in USD]:usd:'
                     ;;
                 try)
                     _arguments \
                         '--dry-run[Clone, print the task and estimate, no model call]' \
-                        '--provider[Provider]:provider:(claude opencode)' \
+                        '--provider[Provider]:provider:(claude opencode codex gemini loki)' \
                         '--max-cost[Hard per-run cap in USD]:usd:'
                     ;;
                 control)
@@ -87,14 +87,6 @@ function _loki {
                         '--month[Only runs generated in that month]:month (YYYY-MM):' \
                         '--csv[One CSV row per run]' \
                         '--detail[Per-iteration cache and trend breakdown]' \
-                        '--help[Show help]'
-                    ;;
-                next)
-                    _arguments \
-                        '--yes[Skip the confirmation prompt]' \
-                        '--dry-run[Show what would run without running it]' \
-                        '--suggest[With no active run, propose up to 3 small tasks]' \
-                        '--json[Output machine-readable JSON]' \
                         '--help[Show help]'
                     ;;
                 estimate)
@@ -149,7 +141,7 @@ function _loki {
                     _arguments \
                         '1:verb:(start quick)' \
                         '--json[Output machine-readable JSON]' \
-                        '--provider[AI provider]:provider name:(claude opencode)' \
+                        '--provider[AI provider]:provider name:(claude opencode codex gemini loki)' \
                         '--model[Model or route override]:model:' \
                         '--no-pr[Skip the pull request]' \
                         '--max-cost[Spend cap in USD]:amount:' \
@@ -182,11 +174,12 @@ function _loki {
                     ;;
                 metrics)
                     _arguments \
+                        '--days[The last N days (default 30)]:number:' \
+                        '--from[First day, YYYY-MM-DD]:day:' \
+                        '--to[Last day, YYYY-MM-DD]:day:' \
+                        '--repo[One repository, owner/name]:repository:' \
                         '--json[Machine-readable JSON output]' \
-                        '--last[Analyze last N sessions]:number:' \
-                        '--save[Write report to METRICS.md]' \
-                        '--share[Upload report as a secret GitHub Gist]' \
-                        '--public[With --share, create a PUBLIC gist]' \
+                        '--csv[The figures as CSV]' \
                         '--help[Show help]' \
                         '1:subcommand:(prometheus)'
                     ;;
@@ -213,7 +206,7 @@ function _loki {
                         '--hosted[Hosted publishing (coming in R9)]' \
                         '--dry-run[Scan and list what share would publish; publishes nothing]' \
                         '--help[Show help]' \
-                        '1:subcommand:(list show open share badge md bundle)'
+                        '1:subcommand:(list show open share badge md bundle files)'
                     ;;
                 completions)
                     _arguments '1:shell:(bash zsh install)'
@@ -310,14 +303,14 @@ function _loki_commands {
 function _loki_start {
     # Rule: list every flag bin/loki routes (Bun/engine10 ones such as --model, --max-cost, --spec, --no-pr too), not only cmd_start's own.
     _arguments \
-        '--provider[AI provider]:provider name:(claude opencode)' \
+        '--provider[AI provider]:provider name:(claude opencode codex gemini loki)' \
         '--parallel[With --label or several refs: issues at once]:count:' \
         '--label[With owner/repo: every open issue carrying the label]:label:' \
         '--limit[With --label: at most N issues]:count:' \
         '--answer[Answer a BLOCKED run]:answer text:' \
         '--brief[Zero-config brief mode]:brief text:' \
         '--worktree[Short for --isolation worktree]' \
-        '--isolation[Run in its own git worktree and branch]:level:(none worktree)' \
+        '--isolation[Where the run works and where its sessions run]:where:(none worktree checkout container host worktree,container worktree,host checkout,container)' \
         '--pr[Accepted and ignored: a pull request opens by default]' \
         '--detach[Run in the background]' \
         '--workspace[Run a loki.yaml workspace for the brief]:workspace name:' \
@@ -516,8 +509,8 @@ function _loki_telemetry {
     local -a cmds
     cmds=(
         'status:Show telemetry config'
-        'enable:Enable OTEL'
-        'disable:Disable OTEL for current project'
+        'enable:Print the line that sends traces to a collector'
+        'disable:Print the line that stops traces'
         'stop:Permanently opt out across all sessions'
         'start:Remove persistent opt-out'
         'show:Show telemetry schema and last debug events'

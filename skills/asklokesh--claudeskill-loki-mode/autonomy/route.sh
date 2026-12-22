@@ -10,7 +10,7 @@
 # Bash 3.2 compatible (no associative arrays, no ${var,,}).
 
 # Flags that take a separate value token.
-_ROUTE_VALUE_FLAGS=" --plan-model --dev-model --test-model --review-model --advisor-model --helper-model --escalate-model --models --provider --budget --budget-limit --max-cost --max-time --verify-max-time --max-iterations --max-retries --session-model --session --completion-promise --base-wait --max-wait --prd --brief --attempts --spec --isolation --output --engine --mirofish-rounds --mirofish-timeout --max-duration --log-level --compliance --cost --remote --issue --bmad-project --openspec --mirofish-docker --destination --domain --env-file --health-url --health-match --workspace --config --vars --seal-existing --label --answer --limit --repo "
+_ROUTE_VALUE_FLAGS=" --host --plan-model --dev-model --test-model --review-model --advisor-model --helper-model --escalate-model --models --provider --budget --budget-limit --max-cost --max-time --verify-max-time --max-iterations --max-retries --session-model --session --completion-promise --base-wait --max-wait --prd --brief --attempts --spec --isolation --output --engine --mirofish-rounds --mirofish-timeout --max-duration --log-level --compliance --cost --remote --issue --bmad-project --openspec --mirofish-docker --destination --domain --env-file --health-url --health-match --workspace --config --vars --seal-existing --label --answer --limit --repo "
 # Flags whose value is optional (cmd_start reads one only when it is present): --mirofish takes a URL (a token that does not
 # start with --, as _loki_start_optval_consumes). Declared here so a refused one still consumes its value. --parallel is NOT
 # here: cmd_start treats it as a plain boolean (_loki_start_flag_kind). The resolver takes a number after it as its value
@@ -20,7 +20,7 @@ _ROUTE_OPTVAL_FLAGS=" --mirofish "
 # engine rather than configure it: the route still resolves (R_FRONT=1) but the dispatcher leaves the call to the front end.
 _ROUTE_FRONT_FLAGS=" --workspace --deploy --health-url --health-match --auto-rollback --destination --canary --domain "
 # Flags engine10 honors as-is.
-_ROUTE_E10_FLAGS=" --no-pr --deep --verified --json --verbose --quiet --resume --fresh --provider --max-cost --spec --attempts --seal-existing --detach -d --base-current --hub --split --program "
+_ROUTE_E10_FLAGS=" --no-pr --deep --verified --json --verbose --quiet --resume --fresh --provider --max-cost --spec --attempts --seal-existing --detach -d --base-current --allow-unpinned-agent --hub --split --program "
 # The largest PRD handed to engine10 word for word (loki-ts/src/util/spec_file.ts SPEC_INLINE_MAX): Linux caps one argv or
 # environment string at 128 KiB, so a bigger PRD goes as its file (--prd PATH) and the run reads it from there. No size is refused.
 _ROUTE_PRD_MAX=100000
@@ -218,6 +218,7 @@ loki_route_resolve() {
                     --json) R_JSON=1; passthru+=(--json); continue ;;
                     -v) passthru+=(--verbose); continue ;;
                     --attempts) passthru+=(--attempts "$val"); continue ;;
+                    --host) passthru+=(--host "$val"); continue ;; # #996: the GitHub server the issue is on (engine10 checks the name and sets GH_HOST)
                     --spec) passthru+=(--spec "$val"); continue ;;
                     --seal-existing) passthru+=(--seal-existing "$val"); continue ;;
                     --label) passthru+=(--label "$val"); continue ;; # several issues at once: loki start owner/repo --label L (issues_run.ts startMany)
@@ -227,19 +228,17 @@ loki_route_resolve() {
                         if [ "$name" != "$a" ]; then val="${a#*=}"; elif [[ "${argv[$i]:-}" =~ ^[0-9]+$ ]]; then val="${argv[$i]}"; i=$((i + 1)); R_CLEAN+=("$val"); fi
                         if [ -n "$val" ]; then passthru+=(--parallel "$val"); continue; fi ;;
                     --bg|--background) passthru+=(--detach); continue ;; # the previous engine's name for a background run: engine10's --detach
-                    --isolation) # ISOLATION (#232): worktree runs the whole run in its own git worktree (engine10 runIsolated); none is the default.
-                        # CONTAINER (#828): container runs each session in its own container (engine10 launchSession); worktree,container asks for both.
-                        case "$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')" in
-                            none|off) continue ;;
-                            worktree|wt) passthru+=(--isolation worktree); continue ;;
-                            container|docker) passthru+=(--isolation container); continue ;;
-                            worktree,container|worktree+container|container,worktree|container+worktree) passthru+=(--isolation worktree,container); continue ;;
-                            "") [ -n "$cap_err" ] || cap_err="loki: --isolation needs a value: none, worktree, container or worktree,container"; continue ;;
-                            *) [ -n "$cap_err" ] || cap_err="loki: --isolation must be none, worktree, container or worktree,container, got '$val'"; continue ;;
+                    --isolation) # where the run works and where its sessions and checks run (engine10 isolationMode reads the value; a bad one is refused there too)
+                        val="$(printf '%s' "$val" | tr '[:upper:]+' '[:lower:],')"
+                        case ",$val," in
+                            ,,) [ -n "$cap_err" ] || cap_err="loki: --isolation needs a value: none, or one or two of worktree or checkout with container or host"; continue ;;
+                            ,none,|,off,|,worktree,|,wt,|,checkout,|,container,|,docker,|,host,) passthru+=(--isolation "$val"); continue ;;
+                            ,worktree,container,|,container,worktree,|,worktree,host,|,host,worktree,|,checkout,container,|,container,checkout,|,checkout,host,|,host,checkout,) passthru+=(--isolation "$val"); continue ;;
+                            *) [ -n "$cap_err" ] || cap_err="loki: --isolation must be none, or one or two of worktree or checkout with container or host, got '$val'"; continue ;;
                         esac ;;
                     --worktree|-w) passthru+=(--isolation worktree); continue ;; # the short form: --isolation worktree
                     --answer) answer_set=1; answer_text="$val"; continue ;; # answers a BLOCKED run through loki answer (features/blocked_answer.ts)
-                    --cost) # cost profile: lean sets the router levers bin/loki exports for engine10 (the --haiku levers without cost-first); off sets none
+                    --cost) # cost profile: lean sets the router levers bin/loki exports for engine10 (the --haiku levers); off sets none
                         case "$val" in lean|off) R_COST="$val" ;; *) [ -n "$cap_err" ] || cap_err="loki: --cost takes lean or off, got '$val'" ;; esac
                         continue ;;
                     --max-duration)
@@ -396,6 +395,8 @@ $(loki_removed_saved_provider_hint "$R_PROVIDER")"
         R_MODEL="$LOKI_OPENCODE_MODEL"
     elif [ "$R_PROVIDER" = "opencode" ]; then
         R_MODEL="opencode default (unreported)"
+    elif loki_is_image_provider "$R_PROVIDER"; then
+        R_MODEL="${LOKI_ACP_MODEL:-the first $R_PROVIDER model in the catalog}"
     elif [ "$R_PROVIDER" = "claude" ] && [ -n "${LOKI_CLAUDE_MODEL_DEVELOPMENT:-}${LOKI_MODEL_DEVELOPMENT:-}${LOKI_CLAUDE_MODEL_PLANNING:-}${LOKI_MODEL_PLANNING:-}${LOKI_CLAUDE_MODEL_FAST:-}${LOKI_MODEL_FAST:-}" ]; then
         R_MODEL="${LOKI_CLAUDE_MODEL_DEVELOPMENT:-${LOKI_MODEL_DEVELOPMENT:-claude (provider default)}}"
     elif [ "$R_PROVIDER" = "claude" ]; then
@@ -512,7 +513,14 @@ _route_adapter_and_diffs() {
         opencode)
             R_CAPDIFF+=("provider $R_PROVIDER has no Claude Code Task-tool subagents (providers/$R_PROVIDER.sh)") ;;
         *)
-            R_CAPDIFF+=("provider $R_PROVIDER has no engine10 invoker") ;;
+            if [ "$R_PROVIDER" = "$LOOP_PROVIDER" ]; then
+                R_CAPDIFF+=("provider $R_PROVIDER is Loki's own loop: it runs in a container, on the model you name, with no Claude Code Task-tool subagents (docs/coding-agents.md)")
+            elif loki_is_image_provider "$R_PROVIDER"; then
+                R_CAPDIFF+=("provider $R_PROVIDER runs in a container, through the Agent Client Protocol, with no Claude Code Task-tool subagents (docs/coding-agents.md)")
+            else
+                R_CAPDIFF+=("provider $R_PROVIDER has no engine10 invoker")
+            fi
+            ;;
     esac
 }
 

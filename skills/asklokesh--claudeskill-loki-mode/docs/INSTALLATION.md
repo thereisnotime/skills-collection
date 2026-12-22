@@ -2,7 +2,7 @@
 
 Loki Mode, by [Autonomi](https://www.autonomi.dev/), turns a spec or an issue into a verified pull request with a receipt you can check. This page covers installing it, a first run, and the options around it.
 
-**Version:** v12.0.0
+**Version:** v13.12.1
 
 **Engine note:** `loki start` is the primary command. `loki start`, `loki "<task>"` and `loki owner/repo#N` all run the Loki 10 engine, whatever the flag order or input form (PRD file, issue ref, task or one-word brief). The previous loop was removed: `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line. See the [user guide](v10/GUIDE.md) and the [first-hour page](QUICKSTART.md).
 
@@ -98,7 +98,7 @@ Required (`loki doctor` fails without them):
 
 For issue refs and pull requests you also need the GitHub CLI (`gh`), logged in with `gh auth login`.
 
-Plus a way to reach a model. Claude Code (`claude`) is the default provider and the only one with every feature, so the default path needs it installed and logged in: `npm install -g @anthropic-ai/claude-code`, then `claude auth login`. With only `ANTHROPIC_API_KEY` set, `loki "<goal>"` runs on the bundled Claude Agent SDK with no CLI and no extra setting. `loki chat` calls the `claude` CLI directly. The only other provider is `opencode` (optional and unproven: no opencode run has been finished and priced yet; any model, including OpenRouter via `OPENROUTER_API_KEY`). codex, cline, aider and gemini were removed and exit 2 with a migration line.
+Plus a way to reach a model. Claude Code (`claude`) is the default provider and the only one with every feature, so the default path needs it installed and logged in: `npm install -g @anthropic-ai/claude-code`, then `claude auth login`. With only `ANTHROPIC_API_KEY` set, `loki "<goal>"` runs on the bundled Claude Agent SDK with no CLI and no extra setting. `loki chat` calls the `claude` CLI directly. The other providers are `loki` (Loki's own loop: any model behind an API, your own server included, with no agent program; in a container, not yet proven on a real model: [coding-agents.md](coding-agents.md)), `codex` and `gemini` (optional, in a container, no case run on either yet: [coding-agents.md](coding-agents.md)) and `opencode` (optional and unproven: no opencode run has been finished and priced yet; any model, including OpenRouter via `OPENROUTER_API_KEY`). cline and aider were removed and exit 2 with a migration line.
 
 Required, besides the tools above: Bun 1.3+. Optional: Python 3.8+ (deep scans, Python repos and group runs; `loki "<goal>"` runs without it), jq (`loki status` and the bash fallback CLI), bash 4+ (recommended), Ollama or an OpenRouter key for non-Claude model routes.
 
@@ -115,7 +115,7 @@ loki doctor --json    # machine-readable
 
 ### Tests Loki can run
 
-Loki detects pytest, unittest, vitest, jest, bun, node, npm, go, cargo, maven, gradle, javac and dotnet tests from the repo's own files, with no environment variable and no config. JVM and .NET repos need `mvn`, `gradle` or `dotnet` on PATH, or a committed `mvnw` or `gradlew` wrapper. A committed `verify.test_command` in `loki.yaml` overrides the detected command. `loki doctor --repo` shows the command Loki will run.
+Loki detects pytest, unittest, vitest, jest, bun, node, npm, go, cargo, maven, gradle, javac and dotnet tests from the repo's own files, with no environment variable and no config. JVM and .NET repos need `mvn`, `gradle` or `dotnet` on PATH, or a committed `mvnw` or `gradlew` wrapper. A committed `verify.test_command` in `loki.yaml` overrides the detected command. In a repository of several packages, verify tests the packages the change is in and the ones that depend on them, and the receipt lists the packages it left out; `verify.scope: all` in `loki.yaml` tests every package every time. `loki doctor --repo` shows the command Loki will run.
 
 When no test can run on this machine (the build tool is missing and there is no wrapper, or the stack has no runner Loki supports, such as Ruby), `loki start` prints `loki: cannot run this repo's tests on this machine: <reason>` before any model session. The run continues, but it cannot end VERIFIED. Not covered yet: Kotlin tests are not detected, and a Python interpreter without pytest is not flagged up front.
 
@@ -191,7 +191,7 @@ See [control-plane-migration.md](control-plane-migration.md) and [control-plane-
 | Provider | Notes |
 |----------|-------|
 | `claude` | Default (Tier 1). Full feature set. |
-| `opencode` | Sequential only. Supported in engine10 (`--provider opencode`); cost not measured. Install with `npm install -g opencode-ai`; model via `LOKI_OPENCODE_MODEL=provider/model` or `--model`; OpenRouter models are `openrouter/<vendor>/<model>` with `OPENROUTER_API_KEY` set. |
+| `opencode` | Sequential only. Supported in engine10 (`--provider opencode`); cost estimated from the tokens it reports. Install with `npm install -g opencode-ai`; model via `LOKI_OPENCODE_MODEL=provider/model` or `--model`; OpenRouter models are `openrouter/<vendor>/<model>` with `OPENROUTER_API_KEY` set. |
 
 When `LOKI_PROVIDER` is unset, Loki uses the first installed CLI in this order: `claude`, `opencode`. An explicit `LOKI_PROVIDER` or `--provider NAME` always wins.
 
@@ -248,7 +248,7 @@ loki completions bash > ~/.loki-completion.bash   # or print the script
 
 Run state lives in `.loki/` inside each project and in `~/.loki/`. Uninstalling the CLI does not delete those directories. Receipts stay yours. Remove `.loki/` and `~/.loki/` yourself only when you want the history gone.
 
-`--cost-first` prefers a lower-cost model only when the advisor marks the route low risk. `--max-cost` and `budgets.per_run` stay the hard cap.
+`--cost-first` starts the build on Haiku and moves up when work stalls, as `LOKI_ROUTER=auto` does. `--max-cost` and `budgets.per_run` stay the hard cap.
 
 There is no importer that copies a Claude Code or OpenCode transcript into a Loki run. Inside one Loki run, the plan session resumes into implement unless `LOKI_E10_FIX_RESUME=0`. A rate limit stays a retry; a hard billing failure does not (`loki-ts/src/runner/retry_class.ts`). A stopped run continues with `loki start`. The handoff from another tool is the repo plus the task: `loki start --provider opencode` or the default Claude path, then `loki chat --attach` to watch. The MCP server and the Claude plugin return the same receipt-capable results as the CLI.
 

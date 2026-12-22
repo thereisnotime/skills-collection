@@ -25,6 +25,7 @@
 #
 # Planted defects used to prove this test can fail (each reverted afterwards):
 #   1. skills/fixtures/demo-receipt/pubkey.jwk replaced with {}: the tour stops printing VERIFIED.
+#   26. loki-ts/src/runner/agent_fetch.ts: drop --ignore-scripts from the npm ci argv, or leave a failed fetch's .part folder, or fetch again when a copy is there: the L901 checks fail.
 #   2. loki-ts/src/commands/doctor.ts claudeSdkReady returns false: the key-only preflight, doctor
 #      and run checks fail (no_provider).
 #   3. loki-ts/src/engine10/preflight.ts keeps only the first blocker: the L035 list checks fail.
@@ -62,6 +63,9 @@
 #   27. registry.ts renderHelp: drop the "Start here: loki doctor --fix" line: the first-screen hint check fails.
 #   28. bin/loki: make `edit` exit 2: the old-names-still-run check fails.
 #   29. bin/loki (#759): drop the `--` stop from the --verbose banner scan: the start --brief=--verbose route check fails.
+#   First label (#923): on a machine that never ran Loki, doctor and the run say how long it has been, the run that gives the first label says the total, and
+#              nothing is printed after it, in CI, or on a machine that ran Loki before. docs/QUICKSTART.md gives the four commands.
+#   30. util/first_label.ts open(): drop the USED check: the upgraded-machine check fails.
 # No network, no model, no real key: the fake key never leaves the machine (stubs answer every call).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
@@ -176,6 +180,40 @@ grep -q 'gh auth login' "$ROOT/README.md" && grep -q 'gh auth login' "$ROOT/docs
 out="$(cd "$T" && "${doc_env[@]}" bash "$ROOT/bin/loki" doctor 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok "L050 loki doctor exits 0 with only a key, no python3, no jq" || { bad "loki doctor exited $rc on a key-only host"; printf '%s\n' "$out" | grep -E 'FAIL|^  - ' | sed 's/^/    | /'; }
 has "L034 loki doctor names loki \"<goal>\" on the bundled SDK" "$out" 'loki "<goal>" needs no separate CLI'
+
+# #901: the agent binary is not in the install; the API-key path fetches it once on first use. The network is a stub npm on PATH (it writes the platform binary where
+# `npm ci --prefix` would), so nothing is downloaded; the real npm call is the same argv. A key-only host with no binary installed and npm on PATH is ready, one with no npm is not.
+FB="$T/fetch-bin"; mkdir -p "$FB"
+cat > "$FB/npm" <<'NPM'
+#!/bin/sh
+[ "$1" = "--version" ] && { echo 10.0.0; exit 0; }
+echo "$@" >> "$FETCH_LOG"
+[ -n "$FETCH_OFFLINE" ] && exit 1
+prefix=""; while [ $# -gt 0 ]; do [ "$1" = "--prefix" ] && prefix="$2"; shift; done
+d="$prefix/node_modules/@anthropic-ai/claude-agent-sdk-stubplat"; mkdir -p "$d"; printf '#!/bin/sh\nexit 0\n' > "$d/claude"; chmod +x "$d/claude"
+exit 0
+NPM
+chmod +x "$FB/npm"
+FH="$T/fetch-home"; mkdir -p "$FH"; FLOG="$T/fetch.log"; : > "$FLOG"
+fe=(env -i HOME="$FH" PATH="$FB:$BARE" TERM=dumb CI=true LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 FETCH_LOG="$FLOG")
+fo="$(cd "$T" && "${fe[@]}" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && ok "L901 doctor --fetch-agent fetches the binary and exits 0" || bad "L901 doctor --fetch-agent exited $rc: $fo"
+has "L901 the fetch says what it fetched and its size" "$fo" "Fetched the Claude Agent SDK binary"
+has "L901 the fetch names the pinned version" "$fo" "$(python3 -c 'import json; print(list(json.load(open("'"$ROOT"'/loki-ts/data/agent-sdk/package.json"))["optionalDependencies"].values())[0])')"
+[ "$(grep -c '^ci --prefix' "$FLOG")" = 1 ] && has "L901 npm ci ran once, with scripts off" "$(cat "$FLOG")" "--ignore-scripts" || bad "L901 npm ci did not run exactly once: $(cat "$FLOG")"
+ls "$FH"/.loki/agent-sdk/*/node_modules/@anthropic-ai/claude-agent-sdk-stubplat/claude >/dev/null 2>&1 && ok "L901 the binary is kept under ~/.loki/agent-sdk/<version>" || bad "L901 no fetched binary under $FH/.loki/agent-sdk"
+: > "$FLOG"
+fo="$(cd "$T" && "${fe[@]}" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
+[ "$rc" -eq 0 ] && [ ! -s "$FLOG" ] && ok "L901 a second fetch finds the copy and downloads nothing" || bad "L901 the second fetch ran npm again (rc $rc): $(cat "$FLOG")"
+FH2="$T/fetch-home2"; mkdir -p "$FH2"; : > "$FLOG"
+fo="$(cd "$T" && env -i HOME="$FH2" PATH="$FB:$BARE" TERM=dumb CI=true FETCH_OFFLINE=1 FETCH_LOG="$FLOG" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
+[ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$fo" | grep -c 'could not reach the network')" = 1 ] && has "L901 with no network it refuses in one line that says how to fetch" "$(printf '%s\n' "$fo" | tail -1)" 'run `loki doctor --fetch-agent`' || bad "L901 the offline refusal is not one line (rc $rc): $fo"
+ls "$FH2"/.loki/agent-sdk/ 2>/dev/null | grep -q . && bad "L901 a failed fetch left a folder behind: $(ls "$FH2"/.loki/agent-sdk)" || ok "L901 a failed fetch leaves nothing behind"
+# The same machine, key only, no claude CLI: ready while npm can fetch, not ready with no npm; the Claude Code CLI invoker never asks for the binary.
+rdy="$(cd "$T" && env -i HOME="$FH2" PATH="$FB:$BARE" ANTHROPIC_API_KEY="$FAKEKEY" bun -e 'const d = await import(process.argv[1]); console.log(JSON.stringify([d.claudeSdkReady(process.env), d.claudeSdkReady({ ...process.env, LOKI_E10_INVOKER: "cli" })]))' "$ROOT/loki-ts/src/commands/doctor.ts" 2>&1)"
+[ "$rdy" = "[true,false]" ] && ok "L901 key only, no binary installed, npm on PATH: the API-key path is ready; the CLI invoker does not use it" || bad "L901 readiness is $rdy, want [true,false]"
+rdy="$(cd "$T" && env -i HOME="$FH2" PATH="$BARE" ANTHROPIC_API_KEY="$FAKEKEY" bun -e 'const d = await import(process.argv[1]); console.log(JSON.stringify(d.claudeSdkReady({ ...process.env, LOKI_SDK_NODE_MODULES: process.argv[2] })))' "$ROOT/loki-ts/src/commands/doctor.ts" "$T/no-such-node-modules" 2>&1)"
+[ "$rdy" = "false" ] && ok "L901 a seam that names a folder with no binary is not ready, whatever npm can fetch" || bad "L901 the seam folder with no binary read as $rdy"
 # First hour: a setup that never asked for an integration is not warned about it, Bun is a required tool, and the one next step is the one command.
 case "$out" in *"WARN"*"ChromaDB"*|*"WARN"*"OTEL"*|*"WARN"*"sentrux"*|*"WARN"*"LSP servers"*|*"WARN"*"MCP SDK"*|*"WARN"*"LOKI_MODEL_OVERRIDE"*|*"newer than the qualified"*) bad "doctor warns about an integration the default path does not use" ;; *) ok "doctor shows no warning row for an integration nobody turned on" ;; esac
 has "doctor lists Bun under Required" "$(printf '%s\n' "$out" | sed -n '/^Required:/,/^AI Providers:/p')" "Bun (>= 1.3)"
@@ -227,7 +265,7 @@ grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$bare_out" && ok "L034 key-only ru
 # S1b FINISH-LINE on the bundled SDK (the default invoker): an implement session whose final text has no finish line is resumed; each turn here is auto-compacted
 # (E2E_SDK_STUB_COMPACT), so the implement record counts the compactions the SDK stream reported. It never finishes. Every acceptance line is met by Loki's
 # own run of the proof script, but that script was written by the same session that wrote the code (a text goal has no independent prover), so the
-# unfinished reply caps the run at PARTIAL (#841); only a proof an independent prover wrote turns it into a disclosure.
+# unfinished reply caps the run at NOT PROVEN (#841); only a proof an independent prover wrote turns it into a disclosure.
 fixture_repo key-nofinish
 OUT="$(cd "$REPO" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_INVOKER ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
     PATH="$BARE" ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" E2E_STUB_MODE=done E2E_STUB_NOFINISH=never E2E_SDK_STUB_COMPACT=1 \
@@ -238,8 +276,8 @@ f = next((json.loads(l)["data"].get("finish") for l in open(ev[0]) if "\"stage.c
 print("none" if f is None else "%s|%s|%s" % (f.get("continues"), f.get("ended"), f.get("compactions")))' "$REPO" 2>/dev/null)"
 # NO-DEFAULT-BUDGET: no continue count by default; the continues end on 2 rounds in a row without progress. Each continue reply here names only work the
 # first reply already named (the docs for multiply) and no count, so neither is progress (util/conflict_resume.ts continueMoved): 2 continues.
-case "$SDKF" in "2|no progress|"[1-9]*) grep -Eq '^Outcome:[[:space:]]+PARTIAL' <<< "$OUT" && grep -q 'implement ended without a finish line (no progress after 2 resumes): ' "$REPO"/.loki/runs/*/receipt.json && ! grep -q 'without a finish line[^"]*disclosed, does not cap' "$REPO"/.loki/runs/*/receipt.json \
-    && ok "S1b SDK path: a reply with no finish line is resumed until 2 rounds in a row make no progress (2 continues, no count cap), the record counts the SDK's compactions (${SDKF##*|}), and with the proof written by the same session the unfinished reply caps the run (PARTIAL, #841)" \
+case "$SDKF" in "2|no progress|"[1-9]*) grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$OUT" && grep -q 'implement ended without a finish line (no progress after 2 resumes): ' "$REPO"/.loki/runs/*/receipt.json && ! grep -q 'without a finish line[^"]*disclosed, does not cap' "$REPO"/.loki/runs/*/receipt.json \
+    && ok "S1b SDK path: a reply with no finish line is resumed until 2 rounds in a row make no progress (2 continues, no count cap), the record counts the SDK's compactions (${SDKF##*|}), and with the proof written by the same session the unfinished reply caps the run (NOT_PROVEN, #841)" \
     || bad "S1b SDK path: finish $SDKF but outcome $(printf '%s\n' "$OUT" | grep '^Outcome:') or the unfinished line is missing or still disclosed on NOT PROVEN" ;;
   *) bad "S1b SDK path: finish record '$SDKF' (want 2|no progress|<compactions>)"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /' ;; esac
 fixture_repo key-full
@@ -392,9 +430,10 @@ else
     [ "$rc" -eq 2 ] && ok "L009 no bun: exits 2" || bad "L009 no bun: exited $rc"
     has "L009 no bun: prints the install command" "$out" "curl -fsSL https://bun.sh/install | bash"
     no_legacy "$REPO" "no bun"
-    # A bare verify needs no model: with no bun it reads the run with the bash verify instead of refusing.
+    # verify is one TypeScript command: with no bun every form of it is refused with the way to get one.
     out="$(cd "$T/l009-prd" && "${l009_env[@]}" PATH="$E2E/bin:$NOBUN" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" verify </dev/null 2>&1)"; rc=$?
-    case "$out" in *"no working bun"*) bad "L009 no bun: bare verify refused (exit $rc)" ;; *) ok "L009 no bun: bare verify falls back to the bash verify (exit $rc)" ;; esac
+    [ "$rc" -eq 2 ] && ok "L009 no bun: bare verify exits 2" || bad "L009 no bun: bare verify exited $rc"
+    has "L009 no bun: bare verify prints the install command" "$out" "curl -fsSL https://bun.sh/install | bash"
     out="$(cd "$T/l009-prd" && "${l009_env[@]}" PATH="$E2E/bin:$NOBUN" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" verify e10-20260101T000000Z-abcd </dev/null 2>&1)"; rc=$?
     [ "$rc" -eq 2 ] && ok "L009 no bun: verify <run-id> exits 2" || bad "L009 no bun: verify <run-id> exited $rc"
     has "L009 no bun: verify <run-id> prints the install command" "$out" "curl -fsSL https://bun.sh/install | bash"
@@ -448,7 +487,10 @@ route_is "start <prd> runs engine10" "BUN: engine10 -- Add x.~" -- start prd.md
 route_is "start \"<task>\" --help shows the engine10 help" "BUN: engine10 fix the login bug --help~" -- start "fix the login bug" --help
 route_is "start owner/repo#N --help shows the engine10 help" "BUN: engine10 owner/repo#12 --help~" -- start owner/repo#12 --help
 route_is "start --help is the bash start help" "BASH: start --help~" -- start --help
-route_is "start --workspace stays with the front end" "BASH: start --workspace ws fix it now~" -- start --workspace ws "fix it now"
+route_is "start --workspace runs in the Bun start command" "BUN: start --workspace ws fix it now~" -- start --workspace ws "fix it now"
+route_is "start --deploy runs in the Bun start command, not in bash" "BUN: start --deploy fix it now --health-url http://x.test~" -- start --deploy "fix it now" --health-url http://x.test
+route_is "loki deploy runs in the Bun CLI" "BUN: deploy --help~" -- deploy --help
+route_is "loki workspace runs in the Bun CLI" "BUN: workspace list~" -- workspace list
 route_is "quick \"<task>\" runs engine10 without a PR" "BUN: engine10 --no-pr fix the bug~" -- quick "fix the bug"
 route_is "quick \"<task>\" --help shows the engine10 help" "BUN: engine10 --no-pr fix the bug --help~" -- quick "fix the bug" --help
 route_is "quick --help is the bash quick help" "BASH: quick --help~" -- quick --help
@@ -456,7 +498,7 @@ route_is "quick \"<task>\" --workspace goes to engine10 as given" "BUN: engine10
 SDKN="loki: LOKI_SDK_LOOP no longer selects a separate loop; the default engine is Loki 10 (engine10)."
 route_is "LOKI_SDK_LOOP=1 start <prd>: one-line notice, then engine10" "$SDKN~BUN: engine10 -- Add x.~" LOKI_SDK_LOOP=1 -- start prd.md
 route_is "LOKI_SDK_LOOP=true start --help: notice, then the bash start help" "$SDKN~BASH: start --help~" LOKI_SDK_LOOP=true -- start --help
-route_is "LOKI_SDK_LOOP=1 start --workspace: notice, then the front end" "$SDKN~BASH: start --workspace ws fix x~" LOKI_SDK_LOOP=1 -- start --workspace ws "fix x"
+route_is "LOKI_SDK_LOOP=1 start --workspace: notice, then the Bun start command" "$SDKN~BUN: start --workspace ws fix x~" LOKI_SDK_LOOP=1 -- start --workspace ws "fix x"
 route_is "LOKI_SDK_MODE=full start <prd>: no notice, engine10" "BUN: engine10 -- Add x.~" LOKI_SDK_MODE=full -- start prd.md
 route_is "LOKI_SDK_LOOP=1 quick: no notice (quick never had a separate loop)" "BUN: engine10 --no-pr fix the bug~" LOKI_SDK_LOOP=1 -- quick "fix the bug"
 head -c 100000 /dev/zero | tr '\0' 'a' > "$RR/cap.md"; head -c 100001 /dev/zero | tr '\0' 'a' > "$RR/big.md"
@@ -587,5 +629,57 @@ const d = await import(process.argv[1]); const a = d.claudeAuthStatusAnswer("cla
 const l = d.evaluateClaudeLogin(a.loggedIn, d.claudeSignInNote(a, process.env)); console.log(l.status + " " + l.line);' "$ROOT/loki-ts/src/commands/doctor.ts" 2>&1)"
 has "RM6 doctor row: 30 days left stays a plain pass" "$r" "pass Claude CLI is logged in (subscription/OAuth login)"
 # RM6 end
+
+# ---- LAUNCH lane legs (#920) ----
+# The first surfaces say the same thing: loki --help, README.md, docs/QUICKSTART.md and docs/index.html lead with the two flows and the free doors, word for word
+# (the lines are FIRST_SCREEN in registry.ts), say Windows is not tested and to use WSL, and name nothing on the not-claimed list; every `loki` command they show
+# is one the registry knows, and the free doors' own help runs on this build.
+# Plants: edit one line in README.md; delete the Windows line from QUICKSTART.md; add "better than" to docs/index.html; rename app-proof in the registry.
+L920="$(cd "$ROOT/loki-ts" && bun -e 'import { FIRST_SCREEN } from "./src/cli/registry.ts"; console.log(FIRST_SCREEN.join("\n"))' 2>&1)"
+l920_help="$(cd "$FS" && bash "$ROOT/bin/loki" --help 2>&1 </dev/null)"
+l920_html="$(python3 -I -c 'import html,re,sys; t=open(sys.argv[1]).read(); t=re.sub(r"<(script|style)[^>]*>.*?</\1>","",t,flags=re.S); print(html.unescape(re.sub(r"<[^>]+>","",t)))' "$ROOT/docs/index.html")"
+l920_bad=""
+while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    plain="${l#- }"
+    grep -qF -- "$l" <<< "$l920_help" || l920_bad="$l920_bad [help lacks: $l]"
+    for f in README.md docs/QUICKSTART.md; do grep -qF -- "$l" "$ROOT/$f" || l920_bad="$l920_bad [$f lacks: $l]"; done
+    grep -qF -- "$plain" <<< "$l920_html" || l920_bad="$l920_bad [docs/index.html lacks: $plain]"
+done <<< "$L920"
+[ -n "$L920" ] && [ -z "$l920_bad" ] && ok "first surfaces: loki --help, README, QUICKSTART and docs/index.html carry the two flows, the free doors and the Windows line word for word" || bad "first surfaces differ:$l920_bad"
+l920_pat='better than|cheaper than|better or cheaper|company readiness|certified|certification|production deploy|organi[sz]ation knowledge|long goals|transformation'
+# #1002: README says "Loki holds no security certification" on purpose (hygiene pins it); that denial is not a claim, so it is blanked before the check.
+l920_claims="$(for f in README.md docs/QUICKSTART.md docs/index.html; do sed 's/Loki holds no security certification//' "$ROOT/$f" | grep -n -i -E "$l920_pat" | sed "s|^|$ROOT/$f:|"; done)$(grep -i -E "$l920_pat" <<< "$l920_help")"
+[ -z "$l920_claims" ] && ok "first surfaces: nothing from the not-claimed list (better or cheaper, production deploy, organisation knowledge, long goals, transformation, company readiness, certification)" || bad "a first surface makes a claim the launch does not: $l920_claims"
+# Every command the flows and doors show is run once on this build: its help exits 0 and names the command.
+l920_run_bad=""
+for c in $(grep -o 'loki [a-z][a-z-]*' <<< "$L920" | awk '{print $2}' | sort -u); do
+    o="$(cd "$FS" && LOKI_CONTROL=0 timeout 60 bash "$ROOT/bin/loki" "$c" --help 2>&1 </dev/null; echo "rc=$?")"
+    case "$o" in *"loki $c"*"rc=0") ;; *) l920_run_bad="$l920_run_bad [$c: ${o:0:80}]" ;; esac
+done
+[ -z "$l920_run_bad" ] && ok "first surfaces: every command the flows and free doors show (start, app-proof, verify-pr) runs on this build: its help names it and exits 0" || bad "a shown command does not run:$l920_run_bad"
+# ---- LAUNCH lane legs end ----
+
+# ---------------------------------------------------------------------------
+echo "TEST: newcomer path (from a fresh install to the first label)"
+FL="$(bun -e '
+const { mkdtempSync, mkdirSync, readFileSync } = await import("node:fs"); const { join } = await import("node:path");
+const f = await import(process.argv[1] + "/loki-ts/src/util/first_label.ts"), T = process.argv[2];
+const home = () => mkdtempSync(join(T, "fl-")), root = join(home(), "node_modules", "loki-mode"); mkdirSync(root, { recursive: true });
+const t0 = (await import("node:fs")).statSync(root).birthtimeMs, out = [];
+const env = { HOME: home() }, at = (s) => ({ env, root, now: t0 + s * 1000 });
+f.startFirstRunClock(at(20)); mkdirSync(join(env.HOME, ".loki", "keys")); // the command made its own files after the clock started
+out.push(f.firstRunStep("doctor", "Next: x", at(95)), f.firstRunStep("run started", "Y.", at(130)), f.firstLabelLine("CANCELLED", at(200)), f.firstLabelLine("TESTED", at(552)), f.firstLabelLine("VERIFIED", at(700)), f.firstRunStep("doctor", "Z", at(800)));
+const kept = JSON.parse(readFileSync(join(env.HOME, ".loki", "first-label.json"), "utf8"));
+out.push([kept.label, kept.seconds, kept.steps.length].join(","));
+const used = { HOME: home() }; mkdirSync(join(used.HOME, ".loki", "repos"), { recursive: true });
+out.push(f.firstRunStep("doctor", "Z", { env: used, root, now: t0 + 5000 }), f.firstRunStep("doctor", "Z", { env: { HOME: home(), CI: "true" }, root, now: t0 + 5000 }));
+out.push(f.firstRunStep("doctor", "Z", { env: { HOME: home() }, root: T, now: t0 + 5000 }));
+console.log(out.join("|"));' "$ROOT" "$T" 2>&1)"
+[ "$FL" = "First run: 1 min 35 s since the install. Next: x|First run: 2 min 10 s since the install. Y.||First label: TESTED, 9 min 12 s after the install.|||TESTED,552,2|||First run: 0 s since your first Loki command. Z" ] \
+    && ok "first label: each step says the time so far, the first label says the total and only once; nothing in CI or on a machine that ran Loki before" || bad "first label: $FL"
+flh="$T/fl-doctor"; mkdir -p "$flh"; fl_out="$(cd "$T" && env -u CI HOME="$flh" bun "$ROOT/loki-ts/src/cli.ts" doctor 2>/dev/null | tail -1)"
+case "$fl_out" in "First run: "*" since your first Loki command. "*) ok "first label: loki doctor on a new machine ends with the time so far and what is next" ;; *) bad "first label: doctor ended with: $fl_out" ;; esac
+grep -q "loki doctor --fix" "$ROOT/docs/QUICKSTART.md" && grep -q "loki tour --live" "$ROOT/docs/QUICKSTART.md" && grep -q "first label in 15 minutes" "$ROOT/docs/QUICKSTART.md" && ok "first label: docs/QUICKSTART.md gives the path" || bad "first label: the path is not in docs/QUICKSTART.md"
 
 finish

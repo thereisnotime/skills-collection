@@ -10613,6 +10613,20 @@
       "license": "Apache-2.0"
     },
     {
+      "name": "clickhouse-schema-advisor",
+      "description": "\"Use when a user wants to run ClickHouse Cloud Schema Advisor through the Cloud API \u2014 listing schema recommendations, generating a schema change plan, running impact analysis (source or ephemeral), pr",
+      "path": "ClickHouse--agent-skills/skills/clickhouse-schema-advisor/SKILL.md",
+      "remote_path": "skills/clickhouse-schema-advisor/SKILL.md",
+      "lines": 431,
+      "words": 3197,
+      "code_blocks": 19,
+      "languages": [
+        "bash",
+        "plaintext"
+      ],
+      "license": "Apache-2.0"
+    },
+    {
       "name": "clickhouse-architecture-advisor",
       "description": "MUST USE when designing ClickHouse architectures, selecting between ingestion or modeling patterns, or translating best practices into workload-specific system designs. Complements clickhouse-best-pra",
       "path": "ClickHouse--agent-skills/skills/clickhouse-architecture-advisor/SKILL.md",
@@ -11131,8 +11145,8 @@
       "description": "\"Explain the last message, or a supplied file, link, or passage, in plain language a person follows on the first read. Use when the user invokes wtf because they did not follow something. Use ce-expla",
       "path": "EveryInc--compound-engineering-plugin/skills/wtf/SKILL.md",
       "remote_path": "skills/wtf/SKILL.md",
-      "lines": 34,
-      "words": 397,
+      "lines": 35,
+      "words": 512,
       "code_blocks": 0,
       "languages": []
     },
@@ -11519,8 +11533,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/verification-validation/benchmark-and-mms-planner/SKILL.md",
       "remote_path": "skills/verification-validation/benchmark-and-mms-planner/SKILL.md",
-      "lines": 182,
-      "words": 1603,
+      "lines": 183,
+      "words": 1623,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -11531,8 +11545,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/data-management/fair-simulation-packager/SKILL.md",
       "remote_path": "skills/data-management/fair-simulation-packager/SKILL.md",
-      "lines": 189,
-      "words": 1409,
+      "lines": 190,
+      "words": 1415,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -11543,8 +11557,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/mesh-generation/SKILL.md",
       "remote_path": "skills/core-numerical/mesh-generation/SKILL.md",
-      "lines": 248,
-      "words": 1934,
+      "lines": 249,
+      "words": 1944,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11555,8 +11569,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/linear-solvers/SKILL.md",
       "remote_path": "skills/core-numerical/linear-solvers/SKILL.md",
-      "lines": 253,
-      "words": 1734,
+      "lines": 254,
+      "words": 1745,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11579,8 +11593,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/time-stepping/SKILL.md",
       "remote_path": "skills/core-numerical/time-stepping/SKILL.md",
-      "lines": 216,
-      "words": 1558,
+      "lines": 217,
+      "words": 1575,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11591,8 +11605,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/nonlinear-solvers/SKILL.md",
       "remote_path": "skills/core-numerical/nonlinear-solvers/SKILL.md",
-      "lines": 277,
-      "words": 2211,
+      "lines": 278,
+      "words": 2242,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11603,8 +11617,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/numerical-integration/SKILL.md",
       "remote_path": "skills/core-numerical/numerical-integration/SKILL.md",
-      "lines": 248,
-      "words": 1819,
+      "lines": 249,
+      "words": 1834,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11615,8 +11629,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/numerical-stability/SKILL.md",
       "remote_path": "skills/core-numerical/numerical-stability/SKILL.md",
-      "lines": 252,
-      "words": 2096,
+      "lines": 253,
+      "words": 2107,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11627,8 +11641,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/core-numerical/differentiation-schemes/SKILL.md",
       "remote_path": "skills/core-numerical/differentiation-schemes/SKILL.md",
-      "lines": 242,
-      "words": 1856,
+      "lines": 243,
+      "words": 1871,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -11639,8 +11653,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/robustness/simulation-failure-triage/SKILL.md",
       "remote_path": "skills/robustness/simulation-failure-triage/SKILL.md",
-      "lines": 154,
-      "words": 1374,
+      "lines": 155,
+      "words": 1382,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -11664,8 +11678,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-mapper/SKILL.md",
       "remote_path": "skills/ontology/ontology-mapper/SKILL.md",
-      "lines": 294,
-      "words": 2536,
+      "lines": 295,
+      "words": 2548,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -11677,8 +11691,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-validator/SKILL.md",
       "remote_path": "skills/ontology/ontology-validator/SKILL.md",
-      "lines": 221,
-      "words": 1742,
+      "lines": 222,
+      "words": 1758,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11689,8 +11703,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/ontology/ontology-explorer/SKILL.md",
       "remote_path": "skills/ontology/ontology-explorer/SKILL.md",
-      "lines": 262,
-      "words": 2233,
+      "lines": 263,
+      "words": 2250,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11701,8 +11715,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/hpc-deployment/slurm-job-script-generator/SKILL.md",
       "remote_path": "skills/hpc-deployment/slurm-job-script-generator/SKILL.md",
-      "lines": 234,
-      "words": 2119,
+      "lines": 235,
+      "words": 2130,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -11725,8 +11739,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/parameter-optimization/SKILL.md",
       "remote_path": "skills/simulation-workflow/parameter-optimization/SKILL.md",
-      "lines": 240,
-      "words": 1924,
+      "lines": 241,
+      "words": 1936,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -11737,8 +11751,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/simulation-validator/SKILL.md",
       "remote_path": "skills/simulation-workflow/simulation-validator/SKILL.md",
-      "lines": 307,
-      "words": 2284,
+      "lines": 308,
+      "words": 2300,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -11749,8 +11763,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/simulation-orchestrator/SKILL.md",
       "remote_path": "skills/simulation-workflow/simulation-orchestrator/SKILL.md",
-      "lines": 354,
-      "words": 2320,
+      "lines": 355,
+      "words": 2327,
       "code_blocks": 11,
       "languages": [
         "bash"
@@ -11773,8 +11787,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/post-processing/SKILL.md",
       "remote_path": "skills/simulation-workflow/post-processing/SKILL.md",
-      "lines": 501,
-      "words": 2725,
+      "lines": 503,
+      "words": 2754,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -11786,8 +11800,8 @@
       "description": ">",
       "path": "HeshamFS--materials-simulation-skills/skills/simulation-workflow/workflow-engine-mapper/SKILL.md",
       "remote_path": "skills/simulation-workflow/workflow-engine-mapper/SKILL.md",
-      "lines": 156,
-      "words": 1481,
+      "lines": 157,
+      "words": 1489,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -12423,8 +12437,8 @@
       "description": "\"Verifies citations against the target journals format requirements and flags non-compliant entries\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
-      "lines": 587,
-      "words": 7706,
+      "lines": 599,
+      "words": 8133,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -22590,7 +22604,7 @@
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
       "lines": 1405,
-      "words": 32029,
+      "words": 32050,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22604,7 +22618,7 @@
       "path": "conorbronsdon--avoid-ai-writing/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 347,
-      "words": 5985,
+      "words": 6006,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22630,7 +22644,7 @@
       "path": "conorbronsdon--avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "skills/avoid-ai-writing/SKILL.md",
       "lines": 340,
-      "words": 5969,
+      "words": 5990,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22721,7 +22735,7 @@
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing/skills/avoid-ai-writing/SKILL.md",
       "lines": 347,
-      "words": 5985,
+      "words": 6006,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -22763,8 +22777,8 @@
       "description": "\"When the user wants to find and qualify prospects for outbound, or asks who to target first, which signal to prioritize, or where to spot buyers with the problem: buying signals, enrichment, verifica",
       "path": "coreyhaines31--marketingskills/skills/prospecting/SKILL.md",
       "remote_path": "skills/prospecting/SKILL.md",
-      "lines": 290,
-      "words": 3068,
+      "lines": 301,
+      "words": 3466,
       "code_blocks": 4,
       "languages": [
         "csv"
@@ -23017,8 +23031,8 @@
       "description": "\"When the user wants to write or run B2B cold outbound, or asks whether an opener, reason to reach out, or email works or why nobody replies: cold emails, follow-ups, sending domains, deliverability, ",
       "path": "coreyhaines31--marketingskills/skills/cold-email/SKILL.md",
       "remote_path": "skills/cold-email/SKILL.md",
-      "lines": 294,
-      "words": 2920,
+      "lines": 327,
+      "words": 3773,
       "code_blocks": 0,
       "languages": []
     },
@@ -25014,12 +25028,11 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "skills/neon-ai-gateway/SKILL.md",
-      "lines": 377,
-      "words": 3317,
-      "code_blocks": 14,
+      "lines": 339,
+      "words": 2943,
+      "code_blocks": 13,
       "languages": [
         "bash",
-        "jsonc",
         "typescript"
       ]
     },
@@ -25175,12 +25188,11 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
-      "lines": 377,
-      "words": 3317,
-      "code_blocks": 14,
+      "lines": 339,
+      "words": 2943,
+      "code_blocks": 13,
       "languages": [
         "bash",
-        "jsonc",
         "typescript"
       ]
     },
@@ -25267,12 +25279,11 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-ai-gateway/SKILL.md",
-      "lines": 377,
-      "words": 3317,
-      "code_blocks": 14,
+      "lines": 339,
+      "words": 2943,
+      "code_blocks": 13,
       "languages": [
         "bash",
-        "jsonc",
         "typescript"
       ]
     },
@@ -25359,12 +25370,11 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
-      "lines": 377,
-      "words": 3317,
-      "code_blocks": 14,
+      "lines": 339,
+      "words": 2943,
+      "code_blocks": 13,
       "languages": [
         "bash",
-        "jsonc",
         "typescript"
       ]
     },
@@ -26857,79 +26867,78 @@
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-captions/display-captions.md",
-      "lines": 149,
-      "words": 509,
-      "code_blocks": 3,
+      "lines": 142,
+      "words": 482,
+      "code_blocks": 2,
       "languages": [
-        "bash",
         "tsx"
       ]
     },
     {
       "name": "remotion-captions",
-      "description": "Transcribing, displaying and animating captions",
+      "description": "Add and style captions",
       "path": "remotion-dev--skills/skills/remotion-captions/SKILL.md",
       "remote_path": "skills/remotion-captions/SKILL.md",
       "lines": 43,
-      "words": 142,
+      "words": 141,
       "code_blocks": 2,
       "languages": [
         "ts"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-license",
-      "description": "Answer Remotion licensing questions, create a project for checkout, open checkout for a configured license, and manage project members and invitations.",
+      "description": "Learn about Remotion's License and buy a Company License",
       "path": "remotion-dev--skills/skills/remotion-license/SKILL.md",
       "remote_path": "skills/remotion-license/SKILL.md",
       "lines": 76,
-      "words": 813,
+      "words": 816,
       "code_blocks": 1,
       "languages": [
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-elements",
-      "description": "Installs Elements, reusable video components such as titles, backgrounds, charts and caption styles, into a Remotion project with `npx remotion elements use`. Registers Element libraries in Remotion S",
+      "description": "Find and import elements other people have shared",
       "path": "remotion-dev--skills/skills/remotion-elements/SKILL.md",
       "remote_path": "skills/remotion-elements/SKILL.md",
-      "lines": 100,
-      "words": 828,
+      "lines": 99,
+      "words": 778,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-interactivity",
-      "description": "Structures Remotion markup so layers, timing and styles are editable in Remotion Studio. Use when writing a new composition or restructuring existing markup.",
+      "description": "Structure markup so it becomes editable in Remotion Studio",
       "path": "remotion-dev--skills/skills/remotion-interactivity/SKILL.md",
       "remote_path": "skills/remotion-interactivity/SKILL.md",
-      "lines": 342,
-      "words": 1710,
-      "code_blocks": 13,
+      "lines": 360,
+      "words": 1775,
+      "code_blocks": 14,
       "languages": [
         "sh",
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-upgrade",
-      "description": "Upgrade Remotion, and related packages",
+      "description": "Upgrade Remotion and skills",
       "path": "remotion-dev--skills/skills/remotion-upgrade/SKILL.md",
       "remote_path": "skills/remotion-upgrade/SKILL.md",
-      "lines": 32,
-      "words": 241,
-      "code_blocks": 2,
+      "lines": 28,
+      "words": 252,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "framework",
@@ -26950,7 +26959,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "rendering",
@@ -26958,7 +26967,7 @@
       "path": "remotion-dev--skills/skills/remotion-saas/rendering.md",
       "remote_path": "skills/remotion-saas/rendering.md",
       "lines": 96,
-      "words": 554,
+      "words": 556,
       "code_blocks": 1,
       "languages": [
         "ts"
@@ -26978,16 +26987,16 @@
     },
     {
       "name": "remotion-studio",
-      "description": "Preview a Remotion video",
+      "description": "Preview and edit your video",
       "path": "remotion-dev--skills/skills/remotion-studio/SKILL.md",
       "remote_path": "skills/remotion-studio/SKILL.md",
-      "lines": 33,
-      "words": 215,
+      "lines": 37,
+      "words": 234,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "get-audio-duration",
@@ -27006,11 +27015,11 @@
       "description": "Interacting with Mediabunny",
       "path": "remotion-dev--skills/skills/remotion-multimedia/SKILL.md",
       "remote_path": "skills/remotion-multimedia/SKILL.md",
-      "lines": 21,
-      "words": 87,
+      "lines": 20,
+      "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "get-video-duration",
@@ -27051,13 +27060,13 @@
       "description": "Create a new Remotion video",
       "path": "remotion-dev--skills/skills/remotion-create/SKILL.md",
       "remote_path": "skills/remotion-create/SKILL.md",
-      "lines": 75,
-      "words": 438,
+      "lines": 71,
+      "words": 451,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "transparent-videos",
@@ -27075,14 +27084,14 @@
     },
     {
       "name": "remotion-render",
-      "description": "Export a Remotion video, still image, or editable OpenTimelineIO timeline",
+      "description": "Export as video, audio or still",
       "path": "remotion-dev--skills/skills/remotion-render/SKILL.md",
       "remote_path": "skills/remotion-render/SKILL.md",
       "lines": 85,
-      "words": 384,
+      "words": 380,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-docs",
@@ -27090,10 +27099,10 @@
       "path": "remotion-dev--skills/skills/remotion-docs/SKILL.md",
       "remote_path": "skills/remotion-docs/SKILL.md",
       "lines": 47,
-      "words": 145,
+      "words": 163,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "transitions",
@@ -27114,7 +27123,7 @@
       "path": "remotion-dev--skills/skills/remotion-markup/light-leaks.md",
       "remote_path": "skills/remotion-markup/light-leaks.md",
       "lines": 105,
-      "words": 373,
+      "words": 376,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -27139,8 +27148,8 @@
       "description": "Embedding videos in Remotion - trimming, volume, speed, looping, pitch",
       "path": "remotion-dev--skills/skills/remotion-markup/embedding-videos.md",
       "remote_path": "skills/remotion-markup/embedding-videos.md",
-      "lines": 179,
-      "words": 497,
+      "lines": 182,
+      "words": 538,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -27223,16 +27232,16 @@
     },
     {
       "name": "remotion-markup",
-      "description": "Content, animation and effects best practices",
+      "description": "Best practices for writing Remotion markup",
       "path": "remotion-dev--skills/skills/remotion-markup/SKILL.md",
       "remote_path": "skills/remotion-markup/SKILL.md",
-      "lines": 331,
-      "words": 1554,
+      "lines": 335,
+      "words": 1587,
       "code_blocks": 4,
       "languages": [
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "parameters",
@@ -27277,7 +27286,7 @@
       "path": "remotion-dev--skills/skills/remotion-markup/gifs.md",
       "remote_path": "skills/remotion-markup/gifs.md",
       "lines": 188,
-      "words": 442,
+      "words": 448,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -27327,8 +27336,8 @@
       "description": "Using audio and sound in Remotion - importing, trimming, volume, speed, pitch",
       "path": "remotion-dev--skills/skills/remotion-markup/audio.md",
       "remote_path": "skills/remotion-markup/audio.md",
-      "lines": 197,
-      "words": 634,
+      "lines": 199,
+      "words": 667,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -27391,35 +27400,35 @@
       "description": "Router for all Remotion skills",
       "path": "remotion-dev--skills/skills/remotion-best-practices/SKILL.md",
       "remote_path": "skills/remotion-best-practices/SKILL.md",
-      "lines": 126,
-      "words": 653,
+      "lines": 132,
+      "words": 708,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-maps",
-      "description": "Remotion Map animation knowledge",
+      "description": "Create map videos",
       "path": "remotion-dev--skills/skills/remotion-maps/SKILL.md",
       "remote_path": "skills/remotion-maps/SKILL.md",
       "lines": 37,
-      "words": 139,
+      "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-maps",
-      "description": "Remotion Map animation knowledge",
+      "description": "Create map videos",
       "path": "remotion-dev--skills/skills/remotion-markup/remotion-maps/REFERENCE.md",
       "remote_path": "skills/remotion-markup/remotion-maps/REFERENCE.md",
       "lines": 37,
-      "words": 139,
+      "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "maps-maplibre",
@@ -27479,79 +27488,78 @@
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-best-practices/remotion-captions/display-captions.md",
-      "lines": 149,
-      "words": 504,
-      "code_blocks": 3,
+      "lines": 142,
+      "words": 475,
+      "code_blocks": 2,
       "languages": [
-        "bash",
         "tsx"
       ]
     },
     {
       "name": "remotion-captions",
-      "description": "Transcribing, displaying and animating captions",
+      "description": "Add and style captions",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-captions/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-captions/REFERENCE.md",
       "lines": 43,
-      "words": 140,
+      "words": 139,
       "code_blocks": 2,
       "languages": [
         "ts"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-license",
-      "description": "Answer Remotion licensing questions, create a project for checkout, open checkout for a configured license, and manage project members and invitations.",
+      "description": "Learn about Remotion's License and buy a Company License",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-license/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-license/REFERENCE.md",
       "lines": 76,
-      "words": 813,
+      "words": 816,
       "code_blocks": 1,
       "languages": [
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-elements",
-      "description": "Installs Elements, reusable video components such as titles, backgrounds, charts and caption styles, into a Remotion project with `npx remotion elements use`. Registers Element libraries in Remotion S",
+      "description": "Find and import elements other people have shared",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-elements/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-elements/REFERENCE.md",
-      "lines": 100,
-      "words": 822,
+      "lines": 99,
+      "words": 772,
       "code_blocks": 4,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-interactivity",
-      "description": "Structures Remotion markup so layers, timing and styles are editable in Remotion Studio. Use when writing a new composition or restructuring existing markup.",
+      "description": "Structure markup so it becomes editable in Remotion Studio",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-interactivity/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-interactivity/REFERENCE.md",
-      "lines": 342,
-      "words": 1695,
-      "code_blocks": 13,
+      "lines": 360,
+      "words": 1760,
+      "code_blocks": 14,
       "languages": [
         "sh",
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-upgrade",
-      "description": "Upgrade Remotion, and related packages",
+      "description": "Upgrade Remotion and skills",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-upgrade/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-upgrade/REFERENCE.md",
-      "lines": 32,
-      "words": 241,
-      "code_blocks": 2,
+      "lines": 28,
+      "words": 252,
+      "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "framework",
@@ -27572,7 +27580,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "rendering",
@@ -27580,7 +27588,7 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-saas/rendering.md",
       "remote_path": "skills/remotion-best-practices/remotion-saas/rendering.md",
       "lines": 96,
-      "words": 552,
+      "words": 554,
       "code_blocks": 1,
       "languages": [
         "ts"
@@ -27600,16 +27608,16 @@
     },
     {
       "name": "remotion-studio",
-      "description": "Preview a Remotion video",
+      "description": "Preview and edit your video",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-studio/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-studio/REFERENCE.md",
-      "lines": 33,
-      "words": 215,
+      "lines": 37,
+      "words": 234,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "get-audio-duration",
@@ -27628,11 +27636,11 @@
       "description": "Interacting with Mediabunny",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-multimedia/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-multimedia/REFERENCE.md",
-      "lines": 21,
-      "words": 87,
+      "lines": 20,
+      "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "get-video-duration",
@@ -27673,13 +27681,13 @@
       "description": "Create a new Remotion video",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-create/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-create/REFERENCE.md",
-      "lines": 75,
-      "words": 413,
+      "lines": 71,
+      "words": 426,
       "code_blocks": 2,
       "languages": [
         "bash"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "transparent-videos",
@@ -27697,14 +27705,14 @@
     },
     {
       "name": "remotion-render",
-      "description": "Export a Remotion video, still image, or editable OpenTimelineIO timeline",
+      "description": "Export as video, audio or still",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-render/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-render/REFERENCE.md",
       "lines": 85,
-      "words": 382,
+      "words": 378,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-docs",
@@ -27712,10 +27720,10 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-docs/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-docs/REFERENCE.md",
       "lines": 47,
-      "words": 143,
+      "words": 161,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "transitions",
@@ -27736,7 +27744,7 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/light-leaks.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/light-leaks.md",
       "lines": 105,
-      "words": 373,
+      "words": 374,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -27761,8 +27769,8 @@
       "description": "Embedding videos in Remotion - trimming, volume, speed, looping, pitch",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/embedding-videos.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/embedding-videos.md",
-      "lines": 179,
-      "words": 497,
+      "lines": 182,
+      "words": 538,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -27845,16 +27853,16 @@
     },
     {
       "name": "remotion-markup",
-      "description": "Content, animation and effects best practices",
+      "description": "Best practices for writing Remotion markup",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/REFERENCE.md",
-      "lines": 331,
-      "words": 1539,
+      "lines": 335,
+      "words": 1567,
       "code_blocks": 4,
       "languages": [
         "tsx"
       ],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "parameters",
@@ -27899,7 +27907,7 @@
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/gifs.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/gifs.md",
       "lines": 188,
-      "words": 442,
+      "words": 448,
       "code_blocks": 11,
       "languages": [
         "bash",
@@ -27949,8 +27957,8 @@
       "description": "Using audio and sound in Remotion - importing, trimming, volume, speed, pitch",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/audio.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/audio.md",
-      "lines": 197,
-      "words": 629,
+      "lines": 199,
+      "words": 662,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -28010,25 +28018,25 @@
     },
     {
       "name": "remotion-maps",
-      "description": "Remotion Map animation knowledge",
+      "description": "Create map videos",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-maps/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-maps/REFERENCE.md",
       "lines": 37,
-      "words": 139,
+      "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "remotion-maps",
-      "description": "Remotion Map animation knowledge",
+      "description": "Create map videos",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-markup/remotion-maps/REFERENCE.md",
       "remote_path": "skills/remotion-best-practices/remotion-markup/remotion-maps/REFERENCE.md",
       "lines": 37,
-      "words": 139,
+      "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.550"
+      "version": "4.0.551"
     },
     {
       "name": "maps-maplibre",
@@ -33763,7 +33771,7 @@
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 115,
-      "words": 1369,
+      "words": 1380,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -33792,6 +33800,16 @@
       ]
     },
     {
+      "name": "Reported false VERIFIED",
+      "description": "",
+      "path": "asklokesh--claudeskill-loki-mode/.github/ISSUE_TEMPLATE/false_verified.md",
+      "remote_path": ".github/ISSUE_TEMPLATE/false_verified.md",
+      "lines": 26,
+      "words": 138,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
       "name": "Bug Report",
       "description": "",
       "path": "asklokesh--claudeskill-loki-mode/.github/ISSUE_TEMPLATE/bug_report.md",
@@ -33803,11 +33821,11 @@
     },
     {
       "name": "loki-seal",
-      "description": "Use when finishing any coding task in a repo with tests. Loki Seal runs the repo's real test suite and refuses to let you declare done while tests newly fail, or while tests or CI config were deleted,",
+      "description": "Use when finishing any coding task in a repo with tests. Loki Seal checks the suite in your session and refuses done when tests newly fail or were weakened. For Claude Code only. Runs locally with no ",
       "path": "asklokesh--claudeskill-loki-mode/packages/loki-seal/skills/loki-seal/SKILL.md",
       "remote_path": "packages/loki-seal/skills/loki-seal/SKILL.md",
-      "lines": 24,
-      "words": 419,
+      "lines": 26,
+      "words": 468,
       "code_blocks": 0,
       "languages": []
     },
@@ -146805,6 +146823,20 @@
       ]
     },
     {
+      "name": "url-to-markdown",
+      "description": ">-",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/url-to-markdown/SKILL.md",
+      "remote_path": "skills/url-to-markdown/SKILL.md",
+      "lines": 50,
+      "words": 189,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "license": "MIT"
+    },
+    {
       "name": "aws-cloud-patterns",
       "description": "AWS cloud patterns for Lambda, ECS, S3, DynamoDB, and Infrastructure as Code with CDK/Terraform",
       "path": "rohitg00--awesome-claude-code-toolkit/skills/aws-cloud-patterns/SKILL.md",
@@ -146864,6 +146896,18 @@
       "words": 485,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "anywrite",
+      "description": "Drive Anytype from the CLI \u2014 create/update/search notes, tasks, and PKM objects, manage spaces, properties, tags, types, templates, lists, files, chat, and members via all 52 endpoints of the Anytype ",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/anywrite/SKILL.md",
+      "remote_path": "skills/anywrite/SKILL.md",
+      "lines": 108,
+      "words": 824,
+      "code_blocks": 5,
+      "languages": [
+        "bash"
+      ]
     },
     {
       "name": "redis-patterns",
@@ -147538,6 +147582,66 @@
       "languages": []
     },
     {
+      "name": "worktable-create-or-manage-interactive-html",
+      "description": "Create or improve durable visual and interactive artifacts in Worktable. Use for dashboards, trackers, calculators, mini apps, slide presentations, and other requests that benefit from a polished HTML",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-create-or-manage-interactive-html/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-create-or-manage-interactive-html/SKILL.md",
+      "lines": 39,
+      "words": 703,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "worktable-find-and-synthesize-context",
+      "description": "Find, assess, and synthesize context from Worktable Docs and Records. Use when the user asks what a workspace contains, wants workspace-backed research, needs current facts reconciled across artifacts",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-find-and-synthesize-context/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-find-and-synthesize-context/SKILL.md",
+      "lines": 37,
+      "words": 601,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "worktable-review-with-annotations",
+      "description": "Create, inspect, reply to, update, or resolve situated Worktable annotations. Use when feedback belongs to a Doc section, block, text range, or HTML Doc, or when the user asks to address existing revi",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-review-with-annotations/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-review-with-annotations/SKILL.md",
+      "lines": 34,
+      "words": 475,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "worktable-collaborate-threads",
+      "description": "Read, answer, and hand off messages through durable Worktable threads with users or other authenticated participants. Use when the user asks to check addressed messages, reply to a participant, contin",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-collaborate-threads/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-collaborate-threads/SKILL.md",
+      "lines": 65,
+      "words": 1033,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "worktable-create-or-update-docs",
+      "description": "Create, edit, rename, or maintain narrative Worktable Docs. Use for plans, decisions, briefs, notes, research syntheses, and other durable prose when the user requests a new artifact or a safe update ",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-create-or-update-docs/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-create-or-update-docs/SKILL.md",
+      "lines": 48,
+      "words": 689,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
+      "name": "worktable-create-or-manage-records",
+      "description": "Organize repeated structured information as durable Worktable Records. Use for research datasets, inventories, directories, pipelines, trackers, and other collections whose items need identity, fields",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/worktable/skills/worktable-create-or-manage-records/SKILL.md",
+      "remote_path": "plugins/worktable/skills/worktable-create-or-manage-records/SKILL.md",
+      "lines": 38,
+      "words": 528,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
       "name": "dashboard",
       "description": "Generate a monitoring dashboard configuration for project metrics visualization.",
       "path": "rohitg00--awesome-claude-code-toolkit/plugins/analytics-reporter/commands/dashboard.md",
@@ -147709,6 +147813,16 @@
       "lines": 54,
       "words": 272,
       "code_blocks": 1,
+      "languages": []
+    },
+    {
+      "name": "publish",
+      "description": "Publish a website through the user's connected Shipvela account, inspect deployment status and logs, and return a verified live HTTPS URL. Use only when the user chooses Shipvela or asks to manage an ",
+      "path": "rohitg00--awesome-claude-code-toolkit/plugins/shipvela/skills/publish/SKILL.md",
+      "remote_path": "plugins/shipvela/skills/publish/SKILL.md",
+      "lines": 40,
+      "words": 663,
+      "code_blocks": 0,
       "languages": []
     },
     {
@@ -148417,8 +148531,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1575,
-      "words": 17271,
+      "lines": 1577,
+      "words": 17422,
       "code_blocks": 77,
       "languages": [
         "bash",
@@ -148861,8 +148975,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-audio/asr-transcribe-to-text/SKILL.md",
       "remote_path": "daymade-audio/asr-transcribe-to-text/SKILL.md",
-      "lines": 1087,
-      "words": 8167,
+      "lines": 1106,
+      "words": 8317,
       "code_blocks": 42,
       "languages": [
         "bash",
@@ -149427,8 +149541,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/context-inversion-and-state.md",
       "remote_path": "daymade-skill/skill-creator/references/context-inversion-and-state.md",
-      "lines": 183,
-      "words": 1645,
+      "lines": 191,
+      "words": 1731,
       "code_blocks": 0,
       "languages": []
     },
@@ -173361,8 +173475,8 @@
       "description": "Enforces safe git practices for AI coding agents. Defines branch protection rules, commit policies, amend rules, and force-push boundaries. Load this skill at the start of any session where the agent ",
       "path": "shaunburdick--skills/skills/git-safety/SKILL.md",
       "remote_path": "skills/git-safety/SKILL.md",
-      "lines": 174,
-      "words": 1003,
+      "lines": 175,
+      "words": 1013,
       "code_blocks": 6,
       "languages": [
         "bash"
@@ -173445,8 +173559,8 @@
       "description": ">-",
       "path": "shaunburdick--skills/skills/spec-driven-development/SKILL.md",
       "remote_path": "skills/spec-driven-development/SKILL.md",
-      "lines": 350,
-      "words": 2900,
+      "lines": 374,
+      "words": 3183,
       "code_blocks": 3,
       "languages": [
         "bash",

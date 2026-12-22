@@ -3,10 +3,13 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { dirname } from "node:path";
 import { costUsdOf, runCost, noModelUsed } from "../util/child_ledger.ts";
 import { createHash } from "node:crypto";
-import { CHANGE_EVENT_REQUIRED, CHANGE_ID_RE, CHANGE_STREAM_PREFIX, STANDARDS_EVENT_REQUIRED, STANDARDS_RESULTS } from "./types.ts";
+import { CHANGE_EVENT_REQUIRED, CHANGE_ID_RE, CHANGE_STREAM_PREFIX, currentLabel, STANDARDS_EVENT_REQUIRED, STANDARDS_RESULTS } from "./types.ts";
 import type { ChangeEventDataOf, ChangeLinkedData, ChangeEventType, EventEnvelope, EventType, Obj, StageName, Verdict } from "./types.ts";
+import { ghHost } from "../util/code_host.ts";
 import { redactSecrets } from "../util/redact.ts";
 import { clipWords, firstSentence } from "../util/term_width.ts";
+import { fullFlush } from "../util/full_flush.ts";
+import { withStoppedEdits } from "../e10ext/preexisting_dirty.ts";
 
 const isObj = (x: unknown): x is Obj => typeof x === "object" && x !== null && !Array.isArray(x);
 const ISO_TS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
@@ -68,7 +71,8 @@ export function recordChangeEvent<T extends ChangeEventType>(log: { append(type:
  *  qualified with the origin repo; with no origin repo it names no issue anyone else can share, so the result is null (the caller uses the run id). */
 export function canonicalIssueRef(ref: string, originRepo: string | null = null): string | null {
   const s = ref.trim();
-  let m = /^https?:\/\/(?:www\.)?github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)(?:\/[^?#]*)?(?:[?#].*)?$/i.exec(s) ?? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(s);
+  const page = s.replace(/[?#].*$/, "").replace(/^http:/i, "https:").replace(/^https:\/\/www\./i, "https://"), host = /^https:\/\/([^/]+)\//i.exec(page)?.[1]?.toLowerCase();
+  let m = (host !== undefined && (host === "github.com" || host === ghHost()) ? /^https:\/\/[^/]+\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)(?:\/.*)?$/i.exec(page) : null) ?? /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(s);
   if (m) return `${m[1]!.toLowerCase()}#${m[2]}`;
   m = /^#?(\d+)$/.exec(s);
   if (m) return originRepo ? `${originRepo.toLowerCase()}#${m[1]}` : null;
@@ -137,6 +141,16 @@ export function readEvents(path: string): EventEnvelope[] {
   }
   return out;
 }
+/** Event types whose append is flushed to the disk itself (full flush where the platform has one) before the file is closed. */
+export const FLUSH_TYPES: ReadonlySet<string> = new Set(["stage.completed", "stage.failed", "run.completed", "receipt.sealed", "log.sealed", "pr.opened", "act.intent", "act.result"]);
+/** Cuts an unterminated last line back to the last newline. True when something was cut. */
+export function repairTornTail(path: string): boolean {
+  if (!existsSync(path)) return false;
+  const buf = readFileSync(path);
+  if (buf.length === 0 || buf[buf.length - 1] === 0x0a) return false;
+  truncateSync(path, buf.lastIndexOf(0x0a) + 1);
+  return true;
+}
 /** The single writer. Opens with O_APPEND and writes each line in one write(2).  The constructor truncates a torn (unterminated) last line back to the last newline, so a tamper hash (E-03) must be seeded from the file AFTER construction, not before. */
 export class EventLog {
   private nextSeq: number;
@@ -146,26 +160,24 @@ export class EventLog {
     const prior = readEvents(path);
     this.nextSeq = prior.length ? Math.max(...prior.map((e) => e.seq)) + 1 : 0;
     // A torn last line has no newline; truncate it so the next event is not glued to it and no torn line survives mid-log.
-    if (existsSync(path)) {
-      const buf = readFileSync(path);
-      if (buf.length > 0 && buf[buf.length - 1] !== 0x0a) truncateSync(path, buf.lastIndexOf(0x0a) + 1);
-    }
+    repairTornTail(path);
   }
 
   append(type: EventType | (string & {}), stage: StageName | null, data: Obj): EventEnvelope {
     const e = makeEvent(this.run, this.nextSeq, type, stage, data, this.now());
     const bad = validateEnvelope(e);
     if (bad) throw new Error(`EventLog: invalid event: ${bad}`);
-    this.writeRaw(JSON.stringify(e) + "\n");
+    this.writeRaw(JSON.stringify(e) + "\n", FLUSH_TYPES.has(type));
     this.nextSeq++;
     return e;
   }
 
-  private writeRaw(s: string): void {
+  private writeRaw(s: string, flush = false): void {
     // ponytail: open per append; keep an fd open if append rate ever matters
     const fd = openSync(this.path, "a");
     try {
       writeSync(fd, s);
+      if (flush) fullFlush(fd);
     } finally {
       closeSync(fd);
     }
@@ -205,7 +217,7 @@ export function fold(events: EventEnvelope[]): Folded {
     else if (e.type === "run.started") f.run.started = e;
     else if (e.type === "run.completed") {
       f.run.completed = e;
-      f.run.verdict = typeof e.data.verdict === "string" ? (e.data.verdict as Verdict) : null;
+      f.run.verdict = typeof e.data.verdict === "string" ? (currentLabel(e.data.verdict) as Verdict) : null; // a log an older Loki wrote reads in today's words
     } else if (e.type === "escalated") f.run.escalated = e;
     else if (e.type === "tamper.detected") f.run.tampered = true;
     else if (e.type === "cost") {
@@ -216,6 +228,8 @@ export function fold(events: EventEnvelope[]): Folded {
     }
   }
   f.cost.usd = costUsdOf(events);
+  const intake = f.stages["intake"];
+  if (intake?.type === "stage.completed") f.stages["intake"] = { ...intake, data: withStoppedEdits(intake.data, events) }; // #353: a person's edits made while the run was stopped are theirs
   return f;
 }
 

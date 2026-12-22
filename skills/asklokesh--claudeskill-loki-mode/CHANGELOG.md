@@ -7,6 +7,540 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## v13.12.1 - Correct work is no longer held over a capitalized word
+
+### Fixed
+- **A capitalized word in a request is no longer taken for an outside product.** Work that named an error type such as `RangeError`, a month, a person or a button label could stop with a question about an integration that nobody asked for. Loki now decides what each name stands for before any code is written, and keeps the reasons on the run.
+- **A stand-in for a real service is caught in more cases.** When a request asks for a service such as Stripe or Slack, the change must declare that service's own package or send it a request. A folder with the same name, an alias, a comment, a test file or the change's own endpoint no longer counts.
+- Loki reads the packages a project really declares, in the manifests of JavaScript, Python, Go, Rust, Ruby, PHP, Java, Kotlin and .NET projects.
+- A long request keeps the whole of Loki's first reading. It could be cut before.
+
+### Known limits
+- A package that is added but never used can still pass for a real integration.
+- A real integration with no package and no request in its checks is still held, as a question to you.
+
+## v13.12.0 - Recurring jobs, and finished work you can open, ship and take back
+
+### What is better
+- **Recurring jobs.** Work can start by itself, at its time or on a signed web call. Each job is a file in `loki/jobs`, shown under Work with its next start, how it is doing, its last starts and its cost. A missed start turns it red. Make one with `loki control jobs add`.
+- **Nothing starts without your yes.** A new or changed job waits on Needs you until a person turns it on.
+- **Changes to look at.** Needs you says which finished changes to read closely, why, and where to look first. If Loki read the risk wrong, tell it under Details. That never changes a label or approves anything.
+- **From finished work to a running app.** Open your app, put it on staging, put it live or take it back, from the run, the goal or Deploys. You see the plan and the build before you say yes, and that build is the one that moves.
+- **Answer once.** Choose under Settings, Connections where Loki tells you and in which order. A question goes to the first channel that delivers it, once for each place, and is kept on record. An old link says when the question was already answered.
+
+### Upgrading: what changes for you
+- Schedules made with `loki trigger add schedule` become recurring jobs and arrive turned off. One card on Needs you names them, so you can turn on the ones you want, and lists any that were left out with the reason. Commit the new files in `loki/jobs`.
+- Jobs run while the Hub runs. No separate daemon is needed, so take `loki trigger daemon` out of cron.
+- A job opens draft pull requests unless its file says otherwise.
+- With more than one channel set, a question now goes to the first one that delivers, not to all of them. Finished and alarm notices still go to every channel.
+- `GET /v1/needs` has a new list, `changes`, and those cards are no longer in `items`.
+
+### Removed
+- `loki trigger list`, `add`, `remove` and `daemon`. Use `loki control jobs`.
+- `GET /v1/ship/scorecard`.
+
+### Not in this release
+- Adding or editing a job from the page. A job is a file, reviewed like code.
+- A signed web call needs a Hub token as well as its signature.
+- Each channel has one address per Hub, so two people who pick the same channel are told at the same place.
+- Loki lets no change through by itself. Every change still waits for a person.
+
+## v13.11.0 - Loki's outside parts can be seen, tested and swapped
+
+### What is better
+- **Settings, Connections shows every outside part Loki can use.** Each row says what the part may do, what it cannot, where its key lives and what it was tried against. Test it, remove it or put it back from the page. `loki doctor --parts` does the same in a terminal.
+- **Three new places an app can go, none of which needs a hosting account.** Plain Kubernetes files committed to a repository for your Argo CD or Flux, a command of your own, or this machine.
+- **`loki deploy plan` shows what a deploy would change** and changes nothing.
+- **Keys can come from a Kubernetes Secret you name.** Loki only reads it.
+- **Notices go to a signed web address, e-mail, Slack or Teams.** `loki control notify test` and the button in Connections send one and say what was delivered. A link in a notice opens a page and never decides anything.
+- **`loki doctor --model <name or address>`** says what a model endpoint can do here: build, tests and small edits only, or no tools.
+- **The code host is a part too.** GitHub covers all of it. Any other git host works as plain git, and Loki says in plain words what it cannot do there.
+- **`loki review queue` reads the lines of a change.** A new package, a removed check, a change to stored data and arithmetic on money raise the risk. When Loki cannot read a change, it asks you to look.
+
+### Fixed
+- On a Mac, Loki's guard could refuse every command of a build session, because the system started `git` in place of `python3`. It no longer does.
+- A short key saved with a line break at its end could be printed in the output of a deploy step. It is masked now.
+- A rollback that ended on hold was shown in the Hub as a command that could not run. It now says what happened and what to do next.
+
+### Upgrading: what changes for you
+- Production asks for a new yes when the target's commands or settings changed after the last one. A yes given before this release still counts.
+- A secret value needs at least 4 characters.
+- A build session can no longer turn parts off or on.
+- On a Hub with several organisations, only its owner can change connections.
+- "Deploy and connect" moved from This Hub to Connections, under Details.
+- A web address for notices is no longer followed when it redirects.
+- New for receivers: notices also carry the Standard Webhooks headers. Check `webhook-signature`, which covers the time; `x-loki-signature` does not.
+
+### Removed
+- The unused `src/plugins` folder and its loader.
+- The fixed lists of code hosts, deploy targets and databases.
+
+### Not in this release
+- No part has been tried on a real outside system yet. Those that were tried ran against a stand-in on one machine, and each row says so.
+- Loki cannot see when Argo CD or Flux runs a build, so such a deploy waits until you accept it.
+- Pull requests on GitLab, Forgejo, Azure DevOps and Bitbucket.
+- The deploy plan on the Deploys page, and risk on Needs you.
+- Notices chosen per person.
+
+## v13.10.0 - From goal to production: see the plan before it builds, and move a change across repositories as one
+
+### What is better
+- **The plan waits for you.** The goal page shows the plan before the build. Change a line, drop one with a reason, add one, or press Go. A waiting plan is listed in Needs you.
+- **A change across several repositories moves as one.** Deploys shows it as one card with its steps in order. Put it live, or take it back in reverse order. `loki deploy program` does the same from a terminal.
+- **A move is not lost.** It goes on when the page is closed or the Hub restarts, and the record says how far it got.
+- **A step on hold stops the rest and keeps what is live.** Accept it and go on, or take the change back.
+- **Deploy targets and databases can be swapped.** Kubernetes and Postgres are the open defaults. Hosted vendors are adapters behind the same contract.
+- **Secrets stay where you keep them.** A file, the system keychain, Kubernetes or your company's own command. Checks get test values only, the same ones before and after the change.
+- **A named approver can say yes from chat.** The record shows who said it, where and when.
+- **Text search works without extra tools.** One question reads every connected repository, and answers were ready in 23 ms or less on 1,000 made-up repositories.
+- **Every deploy, yes and take-back is in the trace of its work** and is counted once in Montrics.
+
+### Upgrading: what changes for you
+- A long goal started from the Hub or the queue waits up to 10 minutes for your Go, then builds. Set `LOKI_PLAN_WAIT` to another time, or to `go` to wait until you answer.
+- With `LOKI_E10_PROVE` on, a check whose run without the change was cut short now reads "not proved", with the reason. Before, it could read "proved".
+- Only the person named may say yes under that name.
+- When a step is held, earlier steps are no longer taken back by themselves.
+- One change can have one move at a time in each place.
+- Scripts: `POST /v1/ship/program` answers 202 with an id for a long move. Ask `GET /v1/ship/program/:id` for its end.
+- Kubernetes namespaces need `{environment}` in their name, and images need `{commit}`.
+- Repositories connected before this release are read again at the first question, which can take some seconds.
+
+### Not in this release
+- The deploy targets, databases and secret stores have run against stand-ins, not yet against a real cluster or a hosted account.
+- A move cut off by a machine that stops is not taken back by itself. The card offers both ways.
+- After a Hub restart the page follows a running move from its record, not step by step.
+- A repository that changes in two steps goes this way to preview only. For staging and production, move each step with `loki deploy to`.
+- A named approver who is held to one repository cannot say yes for it yet.
+- With `LOKI_PLAN_WAIT=go`, a waiting plan takes two presses: Go, then Continue.
+- Copies of a Postgres database are made only while nobody is connected to it.
+
+## v13.9.2 - Stop, pause, resume and answer reach a run from the folder you started it in
+
+### Fixed
+- **`loki stop`, `pause`, `cancel` and `resume` find the run.** A run works in its own copy of the repository. Typed in your own folder, `stop` and `resume` said "No .loki directory found" while the run went on. All four now reach it.
+- **`loki answer` works after a draft was pushed.** A run that stopped to ask a question lost its working copy, and the answer ended with "no such run". The copy is now kept until you answer, and the run prints the command to answer with.
+- **A stopped goal stays stopped.** `loki stop` in your folder now marks the open goal as stopped, so nothing starts it again by itself.
+- **A correct change is held less often.** A test that names both a changed function and a new one can count as proof again when it failed before the change for the right reason.
+- **No more false warning with the Hub turned off.** A start with `LOKI_CONTROL=0` no longer says that the Hub did not answer.
+- `loki start --help` lists `--host` and `--allow-unpinned-agent`, and `LOKI_ROUTER` is on the settings page.
+
+### Not in this release
+- With several live runs in one repository, `loki stop` reaches the newest one. Use `loki stop <run id>` or `loki stop --all`.
+- A question from a run that lost its working copy on an older version still cannot be answered. Start that work again.
+
+## v13.9.1 - A command guard that reads what a command really does, secrets hidden by value, and schedules that run
+
+### Fixed
+- **The command guard sees through wrappers.** A forbidden command inside `timeout`, `env`, `xargs`, `eval`, `sh -c`, a pipe into a shell or odd quoting is refused as the plain command is.
+- **Fewer ordinary commands are refused.** Text in a file being written, a commit message or a search no longer counts as a command.
+- **Secrets are hidden by their exact value.** A key or token given to a session is masked wherever it shows up in a tool result, also when the result is cut. Short or everyday values are left alone, so the text stays readable.
+- **Scheduled runs finish.** A schedule used to say "firing" and stop at the first line of output. Its output now goes to `.loki/triggers/schedule-<name>.log`. A schedule follows the clock of the machine it runs on; the time it last ran is kept in UTC, so it no longer fires twice in one minute.
+
+### Not in this release
+- The guard is a seat belt, not a wall. It does not read what a script, `make`, `npm run` or another language runs. Use a container when you need a hard limit.
+
+## v13.9.0 - A Hub you can finish things in: your new app has its own place, and cards can be cleared where they stand
+
+### What is better
+- **After Start you see what was started**, with a link to follow it, from both start boxes.
+- **A new app has a name, a folder and a page of its own.** It shows in Repositories, and Needs you tells you when it is ready to look at.
+- **Every card carries its own way forward.** The sign-in steps, Continue, Start it again and Mark as seen are on the card.
+- **What you cleared stays cleared.** "Do not trust this run", an answered question and failed work you started again leave the list at once.
+- **Work marked as not trusted is no longer offered for merging**, and the card says why.
+- **One count of what waits on you.** The menu, the sentence and the cards show one number. Montrics follows the same rule and says when a held deploy is counted in Needs you only.
+- **A paused run names the places it tried to reach** and was refused.
+- **What is left is said in plain words.** The raw line is under Details.
+- **Pages say when they are still loading or could not load**, in place of "nothing here".
+- **Search finds paused runs, refused places and edited records.** An edited record has its own mark, apart from an ordinary failure.
+- **"Start it again" waits its turn** when another run works in the same repository.
+
+### Upgrading: what changes for you
+- Start, stop, retry and resume are shown only to people who may use them. Others see who can.
+- A bare `#46` or a pull request link no longer starts a new app. The box asks which repository, or for the issue.
+- A new preview of an app replaces the one before it.
+- Needs you has no pull request button for a run marked as not trusted. The run page still links to the pull request.
+- Scripts that read the clash code of a retry or resume: it is now `start_busy`, not `in_flight`.
+
+### Not in this release
+- The Hub shows where a new app's folder is. It does not start the app for you yet.
+- Queued work that is held before its first run starts shows in `loki queue list`, not in Needs you.
+
+## v13.8.1 - Starting from a previewed contract works again
+
+### Fixed
+- **"Show me the contract first", then Start, starts the run again.** In 13.8.0 the Hub refused it and asked for a new preview each time. Starting without the preview was not affected.
+
+## v13.8.0 - Montrics: one page for leaders, the same numbers everywhere, and a trace for every run
+
+### What is better
+- **One page answers what a leader asks.** Montrics in the Hub shows what was delivered, what is still standing, what waits on people, what was not delivered and why, how long it took and what it cost.
+- **Every number opens the work behind it.** Click a figure to see its rows, and a row to see the run. You can split and filter by team, repository, person and model, and save it as CSV.
+- **The same numbers everywhere.** The page, `loki metrics`, the API and the CSV all count from one table of definitions, which is written out in `docs/montrics.md`.
+- **A number that was not measured says so.** It is never shown as 0, and a share of a small number is written as "8 of 9", not as a percent.
+- **Every run keeps its own trace.** The run page shows the stages, sessions, model calls and checks on one timeline, with or without a trace collector. The id stays the same through the queue and a resume.
+- **Traces reach your own tools.** Send them to an OpenTelemetry collector with `LOKI_TRACE_ENDPOINT`, or write them to a folder with `LOKI_TRACE_FILE`. What a collector could not take is sent at the next start. Task text, file paths and commands are never in a trace.
+- **Loki checks that its numbers agree.** `loki doctor --numbers` and "Numbers agree" in the Hub name each place where two records differ, and count again what can be counted again.
+- **Held work can be handled where you see it.** "Put it back in the queue" and "Take it out of the queue" are on the card.
+
+### Upgrading: what changes for you
+- Montrics replaces the Results, Spend, Why runs fail and Company pages. Their old addresses open Montrics.
+- The API addresses under `/v1/company/analytics` are gone. Use `/v1/montrics`.
+- `loki metrics` now prints the figures of Montrics. `--last`, `--save`, `--share` and `--public` are gone; use `--days`, `--from`, `--to`, `--csv` or `--json`.
+- "Still standing" means 14 days after the merge with no revert.
+- `LOKI_OTEL_ENDPOINT` still works and names the setting to use now, `LOKI_TRACE_ENDPOINT`.
+- Runs made before this release have no trace of their own, and their page says so.
+- Names of people stay hidden in the split by person until an admin turns them on.
+
+### Not in this release
+- The cost is what the models cost. People's review time and machines are not in it.
+- Needs you also lists held deploys, which Montrics counts in a row of their own.
+- `loki metrics` on a machine without a Hub cannot see pull requests, the queue or long goals, and says which figures need the Hub.
+
+## v13.7.0 - A smaller Loki: about 29,000 lines gone, memory without Python, and six unused commands removed
+
+This release went out before its full tests, which run beside the releases. The set of known-wrong changes ran on it first, and one real run finished with the packed build.
+
+### What is better
+- **Loki is free, and the code now says so.** The unused `LOKI_TIER` and `LOKI_LICENSE_KEY` settings, the checks behind them and the plan page are gone. They never limited anything. [evidence: code only, not run]
+- **`loki memory` needs no Python.** List, show, search, stats, timeline, consolidate, retrieve, ingest, lessons and brief run in the same engine as the rest. The memory tools and the Hub's memory page read the same files as before. [evidence: code only, not run]
+- **The Python memory and learning folders are deleted**, and the npm package and Docker images no longer carry them. [evidence: code only, not run]
+- **`loki memory`, `rollback`, `crash` and `trust` have one copy each** in place of two that could disagree. [evidence: code only, not run]
+- **Asking a Hub command for help only shows help.** `loki control serve --help` used to start a Hub, and `loki control stop --help` ended with an error. [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- `loki backup`, `restore`, `next`, `why`, `failover` and `test` are removed. Each prints one line that says what to use and exits 2. The task suggestions of `loki next --suggest` have no replacement. [evidence: code only, not run]
+- `loki memory economics`, `vectors`, `namespace`, `replay`, `enable-hook` and `disable-hook` are removed, each with a line that says what to use. So is storing a whole Claude Code transcript with `loki memory ingest --from-claude-transcript`. [evidence: code only, not run]
+- `loki memory clear` without a type now needs `LOKI_AUTO_CONFIRM=true`. [evidence: code only, not run]
+- `loki memory`, `rollback`, `crash` and `trust` need Bun. Without it they say so and exit 1. [evidence: code only, not run]
+- If an older Loki added its session-end hook to your Claude settings, the hook still runs and now does nothing. You can delete the entry. [evidence: code only, not run]
+
+### Not in this release
+- The rest of the old Python dashboard folder, the trigger server and the shell commands a document still uses stay for now, each with the caller that keeps it written down. [evidence: code only, not run]
+- One page of the wiki still describes the old dashboard's memory routes. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (ba87a5581); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (ba87a5581).
+- False VERIFIED set: not run on this candidate (ba87a5581).
+- Blind score: not run on this candidate (ba87a5581).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on ba87a5581; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.7.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.6.0 - A simpler Hub: six menu entries, one box to start anything, and one page for what needs you
+
+This release went out before its full tests, which run beside the releases. The new pages were opened in a browser with made-up data, on a computer and at phone width. No real deploy, undo or new app was run from them.
+
+### What is better
+- **Six menu entries in place of the long side bar:** Needs you, Work, Repositories, Deploys, Results and Settings. Old addresses still open. [evidence: code only, not run]
+- **One box starts anything:** an idea, a GitHub issue, a repository or a goal. A pasted issue picks its repository. An idea with no repository starts a new app in a new folder. [evidence: code only, not run]
+- **Needs you is one page with one count.** It now holds paused runs and held deploys too, each with its buttons. [evidence: code only, not run]
+- **A piece of work answers four questions first:** what is done, what is left, whose turn it is and what comes next, with one main button. [evidence: code only, not run]
+- **A label never says more than the record shows.** An edited record says so and tells you not to merge. Unproven work is no longer offered for merging; the button starts it again. [evidence: code only, not run]
+- **Accept or roll back a held deploy from the page**, with a reason and your name in the signed record. Only the Hub's owner can, on the Hub's own machine. A production rollback asks you to type the environment's name. [evidence: code only, not run]
+- **Undo a run's change from its page.** You see what it would do before anything happens. [evidence: code only, not run]
+- **Results, Settings and Repositories are one page each.** Settings holds people and limits; a repository can be added from the page. [evidence: code only, not run]
+- **Long requests are no longer cut off after ten seconds**, such as copying a repository or a rollback. [evidence: code only, not run]
+- **A paused run whose process has died says so** and offers to start again. [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- The side bar's repository list and its More group are gone; the six entries reach the same pages. [evidence: code only, not run]
+- Cost, model, runner and earlier attempts moved from the list rows to the page of the piece of work. [evidence: code only, not run]
+- An edited record can no longer be deleted or undone from its page. [evidence: code only, not run]
+- Agents and service logins cannot undo, accept a deploy, roll back or add a repository. [evidence: code only, not run]
+
+### Not in this release
+- Still in a terminal: making tokens, setting up the sign-in provider, connecting knowledge, adding a runner and taking a preview down. [evidence: code only, not run]
+- Pages for held queue items, checkpoints and what Loki sent. [evidence: code only, not run]
+- If you preview a new app and the Hub restarts before you press Start, its name reads as taken. Choose another name or remove the empty folder. [evidence: code only, not run]
+- "Why runs fail" may count edited or unsigned records as verified. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (ae46b3e53); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (ae46b3e53).
+- False VERIFIED set: not run on this candidate (ae46b3e53).
+- Blind score: not run on this candidate (ae46b3e53).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on ae46b3e53; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.6.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.5.0 - Runtime, part two: a session can run in its own box, checkpoints can leave the machine, and a wrong change no longer reads VERIFIED by testing itself
+
+This release went out before its full tests, which run beside the releases. The set of known-wrong changes ran on it first. Nothing about boxes, clusters or outside stores was run on a real container daemon, a real cluster or a real bucket: those passes are against stand-ins only.
+
+### What is better
+- **A wrong change could read VERIFIED when its only failing test called a function the change itself had made up.** This came back in 12.1.0 and was there up to 13.4.0. Such a test is no longer the proof. If you rely on a VERIFIED from those versions, run `loki verify` on that change again. [evidence: suite]
+- **Work handed to a runner no longer ends as NOT PROVEN only because it ran there.** The merge check looked for the start branch under a name a runner's checkout does not have. [evidence: code only, not run]
+- **The safety list no longer skips the row security check** when the only sign of Postgres is in your own environment file. [evidence: code only, not run]
+- **With `LOKI_BOX_DRIVER=container` each session runs in its own box.** Loki puts the work in, follows the agent's log, brings the work back and checks it outside the box before it touches your folder. [evidence: code only, not run]
+- **A box nobody watches ends by itself** after `LOKI_BOX_END_MINUTES` (15 unless set). A run that waits for a limit, an answer or an approval holds no box. [evidence: code only, not run]
+- **Checkpoints can be kept off the machine.** Set `LOKI_CHECKPOINT_STORE` to a folder or to `s3://bucket/prefix`. Each one is scanned for secrets first; one with a secret stays on the machine and the run names the file. `loki status` shows how old the last one is and where it is. [evidence: code only, not run]
+- **A queue item ends in one of five ways:** done, failed, not now, held or unknown. "Not now" comes back later and does not count as a try. Refused access is held for a person at once. A provider outage pauses the item and it goes on later. [evidence: code only, not run]
+- **An item lost three times with no progress asks a person** in place of failing. `loki queue unhold <item>` puts it back. [evidence: code only, not run]
+- **A worker that wakes late with an old lease is refused**, and a worker says it is alive before a long clone starts. [evidence: code only, not run]
+- **Comments, labels, chat replies and deploys are written down before and after they are sent**, like pushes and pull requests since 13.4.0. [evidence: code only, not run]
+- **A change to text only says why it is NOT PROVEN** in one plain line: there is no test to run for it, so read the changed text before you merge. [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- On a laptop nothing changes unless you set `LOKI_BOX_DRIVER` or `LOKI_CHECKPOINT_STORE`. [evidence: code only, not run]
+- If you set `LOKI_BOX_DRIVER=container` in 13.4.0, sessions now run in boxes. Files that git ignores, such as `node_modules` and `.env`, are not in the box. Your own `LOKI_SANDBOX_IMAGE` needs a `/work` folder its user can write. [evidence: code only, not run]
+- `LOKI_BOX_DRIVER=kubernetes` still keeps sessions in the worker and says so. [evidence: code only, not run]
+- `loki queue work --once` now exits 75 when the item is handed back for later and 77 when it is held for a person; it used to exit 2 for a handed-back item. The exit codes of `loki start` did not change. [evidence: code only, not run]
+- A queue item whose lease expired three times is now held, where before it was marked failed. A person puts it back; an agent or a service login cannot. [evidence: code only, not run]
+- The Hub store gains six columns on queue items; nothing is removed. [evidence: code only, not run]
+
+### Not in this release
+- Hub pages for held items, checkpoints, the box and what Loki sent. Until then `loki queue list` shows held items. [evidence: code only, not run]
+- A session in a real cluster box, going on from a checkpoint on another machine, and every check on a real container daemon, cluster and bucket. [evidence: code only, not run]
+- Two known-wrong changes out of ten still read VERIFIED on the older, non-default proof route: the code runs but does the wrong thing. [evidence: suite]
+
+### Truth meter
+- Truth meter: not measured on this candidate (c8a694bdf); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (c8a694bdf).
+- False VERIFIED set: not run on this candidate (c8a694bdf).
+- Blind score: not run on this candidate (c8a694bdf).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on c8a694bdf; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.5.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.4.0 - Runtime, part one: less lost work, one stop for every runner, and one contract for where a run's box lives
+
+This release went out before its full tests, which run beside the releases. One real run opened a pull request with the packed build. No real cluster, container or Postgres ran any of this.
+
+### What is better
+- **Every push and pull request is written down before and after it is sent.** When Loki cannot tell whether one happened, it looks at the real system before it does anything again, and does not guess. The records are in the run's `actions.jsonl`. [evidence: real run]
+- **A run cut off by a power loss or a kill resumes.** A half-written last line in its log is cut away; before, Loki refused the run and started again beside the old work. [evidence: code only, not run]
+- **A runner keeps its work across a Hub restart.** The holder renews a lease nobody else took, and a stale worker is refused. [evidence: code only, not run]
+- **A build stops when the process that watches it dies**, so two of them never write in one folder. [evidence: code only, not run]
+- **A chat request is kept before Slack is told it arrived.** [evidence: code only, not run]
+- **One stop for every runner**, for one run, one organisation or everything: the Hub's Runners page, or `loki stop --all --fleet`. It closes the network gates, ends the runs' Hub logins and then the boxes, and shows what was reached, what was not and which outside tokens still work. Only a person lifts a stop. [evidence: code only, not run]
+- **A closed pull request stays closed.** When a person closed a run's pull request without merging, Loki does not open a second one. [evidence: code only, not run]
+- **One contract for where a run's box lives**, with a container driver and a driver for any Kubernetes cluster. Both pass the contract's checks against stand-ins only, and sessions do not run through them yet. [evidence: code only, not run]
+- **The Helm chart can keep boxes apart from workers**: their own namespace without secrets, a sandbox runtime class, an end time, no service account token and a closed network. Off until you turn it on. [evidence: code only, not run]
+- **`loki doctor --cluster`** shows what your cluster or container runtime offers a box. [evidence: code only, not run]
+- **An agent session cannot reach `loki deploy accept` or `loki app-proof accept`** at the command guard either; the commands already refused it themselves. [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- On a laptop nothing changes unless you set `LOKI_BOX_DRIVER`. [evidence: code only, not run]
+- The Hub store gains six tables and one column. A 13.3 store with an item in its queue opened in place. [evidence: code only, not run]
+- `loki stop --fleet` and `--reason` need `--all`; without it they now stop with an error. [evidence: code only, not run]
+- `LOKI_BOX_REQUIRE_ISOLATION` refuses a run on a weaker wall. Any level above `container` refuses every run in this release. [evidence: code only, not run]
+- A run's Hub login ends when its queue item is finished, cancelled or stopped. [evidence: code only, not run]
+
+### Not in this release
+- Sessions inside a box made by a driver, checkpoints kept off the machine, a timed stop drill, and every check on a real cluster, a real container and Postgres. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (88fa06035); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (88fa06035).
+- False VERIFIED set: not run on this candidate (88fa06035).
+- Blind score: not run on this candidate (88fa06035).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on 88fa06035; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.4.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.3.0 - Safe at scale, part one: see what every agent did, on whose word, and pause it
+
+This release went out before its full tests, which run beside the releases. Everything marked "code only, not run" has been built and read by a second reader, not proven on real work.
+
+### What is better
+- **A log of what left the box.** A run in a container keeps every network request its sessions made: host, allowed or refused, and size, never the address path or content. It is written outside the container. `loki runs --network` and the Hub's run page show it. [evidence: code only, not run]
+- **Loki notices when an agent goes the wrong way.** When refused hosts, denied commands or reads of places logins live stand out, a model that did not build the change reads the counts and can pause the run. The work is kept, and the run waits under Needs you with the reason. [evidence: code only, not run]
+- **Every agent session has a name of its own and acts for a named person.** An agent cannot answer, approve, stop a run or give consent in the Hub. [evidence: code only, not run]
+- **Consent with an end.** You can allow a goal to open pull requests on named repositories, until a date and up to a count, and take it back at once. Production, data, sign-in, payments and permissions can never be allowed this way. [evidence: code only, not run]
+- **Undo what a tricked run left behind.** `loki undo --distrust <run>` withdraws the facts a run wrote and lists the runs that used them. A fact from a run that read an outsider's text waits until it is confirmed. [evidence: code only, not run]
+- **One trace per goal** in your own tracing tool, over OpenTelemetry. It holds names, times and cost, no content, and no agent can reach it. Off until you set an address. [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- The watch is on. A paused run waits for a person with no time limit; `LOKI_WATCH=0` turns it off. [evidence: code only, not run]
+- A Loki tool server started inside an agent's session only reads. [evidence: code only, not run]
+- A goal that has a consent opens pull requests as drafts outside it, and when the Hub does not answer. [evidence: code only, not run]
+- Facts from a run started by an outsider's issue are not given to later runs until they are confirmed. [evidence: code only, not run]
+
+### Not in this release
+- One stop for every runner, walls stronger than a container, and cloud runtimes. They follow the new runtime design. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (094075366); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (094075366).
+- False VERIFIED set: not run on this candidate (094075366).
+- Blind score: not run on this candidate (094075366).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on 094075366; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.3.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.2.0 - One verifier, hidden tests stay hidden, and an issue can move to the runner
+
+This release went out before its full tests, which now run beside the releases. Everything marked "code only, not run" has been built and read by a second reader, not proven on real work.
+
+### What is better
+- **One verifier.** Every form of `loki verify` now runs in the same program as the rest of Loki. The three old verifiers are deleted, about 4,200 lines fewer in all. [evidence: code only, not run]
+- **`loki verify` no longer passes a check that looked at nothing.** In a subfolder it reads the changes of the whole repository. A security audit with no network, or a start check answered by another program on the same port, now says it could not tell. [evidence: code only, not run]
+- **The agent that builds cannot open the tests written to check it.** They are kept outside the run's folder, with their output and the notes of the session that wrote them. [evidence: code only, not run]
+- **Secrets are masked in the last commands that skipped it:** migrate, heal, docs, agent, review, grill, quickstart, edit, chat, the wiki and magic. [evidence: code only, not run]
+- **`loki runner give owner/repo#12`** hands an issue to your always-on runner, with its work, its claim and its pull request. [evidence: code only, not run]
+- **The runner keeps the Hub's token out of the environment of the sessions it starts.** [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- Some checks that said VERIFIED with `loki verify` now say CONCERNS (exit code 1) or BLOCKED (exit code 2), for example a project with a package lock file checked offline. [evidence: code only, not run]
+- The runner's container starts as root for a moment to hand over its settings, then works as an ordinary user. A runner started the old way still works. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (a0fd353c3); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (a0fd353c3).
+- False VERIFIED set: not run on this candidate (a0fd353c3).
+- Blind score: not run on this candidate (a0fd353c3).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on a0fd353c3; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.2.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.1.0 - Any model with no agent program, proof as files on the pull request, and numbers that count every run
+
+This release went out before its full tests. Everything marked "code only, not run" has been built and read, not proven on real work.
+
+### What is better
+- **Loki has a loop of its own.** `loki start --provider loki --model <id>` builds on any model behind an OpenAI-style or Anthropic-style API, your own server included, with no agent program installed. It runs in a container, and your key stays outside it. No run on a real model has been finished yet. [evidence: code only, not run]
+- **The proof as files.** `loki receipt files <run id>` writes a readable page, the signed statement and the pictures. The GitHub workflows upload them, and the pull request links to them. They never go on the branch. [evidence: code only, not run]
+- **You can accept a safety finding on purpose,** with your name and a reason, so an app with a public page can get a preview. The yes lapses when that code changes. An agent cannot give it. [evidence: code only, not run]
+- **After a deploy, the app's own read-only checks run on the live address.** A named person can accept a held deploy. [evidence: code only, not run]
+- **Stats, cost and estimates count every run again.** 13.0 gave each run its own copy of the repository, and these commands missed those runs. [evidence: code only, not run]
+- **People in an organisation can read its stats and costs in the Hub,** and only theirs. [evidence: code only, not run]
+- **Knowledge finds pushes nobody reported,** about every 15 minutes, and shows what it has not read yet as stale. [evidence: code only, not run]
+- **The list of allowed model endpoints also covers `loki address` and `loki issues run`.** [evidence: code only, not run]
+
+### Upgrading: what changes for you
+- A deploy where one of the app's own checks fails on the live address is held. Without deploy targets, `loki deploy --execute` ends with exit code 4 and the deploy stays up. [evidence: code only, not run]
+- `loki address` and `loki issues run` stop with exit code 3 when your organisation does not allow the model endpoint. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (64b91512a); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (64b91512a).
+- False VERIFIED set: not run on this candidate (64b91512a).
+- Blind score: not run on this candidate (64b91512a).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on 64b91512a; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.1.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.0.1 - The 13.0 Docker images
+
+### What is better
+- **The Docker images build again.** 13.0.0 reached npm, Homebrew and the SDKs, but its Docker images did not build: the Hub inside them needs packages the image did not install. The image's Hub was built and started from the same file list before this release. [evidence: real run]
+- **The `loki-seal` plugin file is on the release page.** 13.0.0 could not add it, because a published release takes no more files. [evidence: code only, not run]
+
+Everything else is the same as 13.0.0. Read its notes for what is new and what is not proven yet.
+
+### Truth meter
+- Truth meter: not measured on this candidate (02006107c); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (02006107c).
+- False VERIFIED set: not run on this candidate (02006107c).
+- Blind score: not run on this candidate (02006107c).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on 02006107c; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.0.1).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v13.0.0 - The whole factory in one place: goals, knowledge, company sign-in, deploy with a named yes, and any agent behind one door
+
+This is a large release and most of it is new. It went out before its full tests: the parts marked "code only, not run" have been built and read by a second reader, not proven on real work. Settings lists them the same way.
+
+### What is better
+- **Each run works in its own copy of your repository.** Your open folder, branch and unsaved edits are not touched. [evidence: real run]
+- **After a failed check, a model reads the evidence and picks the next step,** and stalled work can move to a stronger model you allow. The old rule decides when the model gives no usable answer. [evidence: code only, not run]
+- **The checker's own models are fixed and named on every result,** so a label means the same whatever built the change. [evidence: real run]
+- **Codex and Gemini CLI can build,** in a container, through the open Agent Client Protocol. `loki acp` for editors is now part of the same program. [evidence: code only, not run]
+- **A brief can end at a live preview link** with its own database. Each line you asked for is checked again on that link, and a safety list can stop it. [evidence: code only, not run]
+- **Long goals** keep a list of every line asked for, and each is shown by a finished piece of work or dropped with a reason you accepted. [evidence: code only, not run]
+- **An always-on runner** goes on with your laptop closed. Start work, answer and stop it from team chat or a tracker. [evidence: code only, not run]
+- **Knowledge across repositories:** code, issues, pull requests and documents, each fact with its date and source, shown only to people who may read the source. [evidence: code only, not run]
+- **One change across several repositories** goes in a safe order: add the new way, move the callers, remove the old way. [evidence: code only, not run]
+- **For companies:** sign-in with OIDC and SAML, roles, several organisations under one company, audit export, retention, spend caps, and a list of the model endpoints code may go to. [evidence: code only, not run]
+- **New Hub pages:** everything that waits on you, goals, knowledge, deploys, old systems being moved, people and audit, and a proof page for an app that you can share. [evidence: code only, not run]
+- **A Hub store from 12.1.0 opens with its runs in place.** [evidence: real run]
+- **Production deploy needs a named person's yes** for that build and that target. Migrations are tried with their undo on a copy of the data first, and a rollback covers data. [evidence: code only, not run]
+- **Old systems can be moved in slices:** what the old one does is recorded first, and each slice has to do the same. [evidence: code only, not run]
+- **Results others can check:** `loki verify` reads a signed statement on a machine that has never seen Loki. [evidence: code only, not run]
+- **A stricter VERIFIED is built but off,** with tests written by a model that never saw the change. It replaces today's label only after it passes its own measurement. [evidence: code only, not run]
+
+### Corrected from 12.1.0
+- The 12.1.0 notes said only the deploy step holds your deploy login. When a start had no `--deploy`, a test command could still see names such as `VERCEL_TOKEN` if they were set in your terminal. No check command sees them now. [evidence: real run]
+
+### Upgrading: what changes for you
+- `loki kpis`, `loki report kpis`, `loki report session`, and `loki stats` and `loki outcomes` with nothing after them are gone. They name the scorecard that replaces them. [evidence: code only, not run]
+- The MCP server is TypeScript and needs Bun. The Python one is removed. [evidence: code only, not run]
+- `loki modernize` runs the new slices; `--workers` and `--remote` are gone. The old command runs from the v12.1.0 tag. [evidence: code only, not run]
+- The Redis queue worker and the compose `service` profile are removed. The Hub's own queue replaces them. [evidence: code only, not run]
+- Organisations are on in the Hub. One person on one machine sees no difference; `LOKI_TENANCY=0` turns them off. [evidence: code only, not run]
+- The first deploy to a target asks for a yes. [evidence: code only, not run]
+- Leaving job mode in the Helm chart deletes the old `/workspace` claim. Copy what you need first. [evidence: code only, not run]
+
+### Not shown yet
+- Codex, Gemini CLI and opencode have not built a real change in this release, and no session has run in a real container. Claude Code keeps today's isolation unless you ask for the container. [evidence: code only, not run]
+- No long goal has finished on a real project, and no real deploy, company sign-in or cluster install has been done with this code. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (c1d8c04cd); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (c1d8c04cd).
+- False VERIFIED set: not run on this candidate (c1d8c04cd).
+- Blind score: not run on this candidate (c1d8c04cd).
+- Prediction file: yes, 4 gate(s) with their bars written as counts, committed on c1d8c04cd; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v13.0.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
+## v12.1.0 - Any model, checked the same way: stricter proof, a container for every other agent, and an install about a fifth the size
+
+This release went out before its full tests. The Evidence section below says what was run on it and what was not.
+
+### What is better
+- **The four labels say what they mean.** PARTIAL is now NOT PROVEN, and READY FOR REVIEW is now TESTED. Every hold names the rule, and the check that failed or the question for you. Older results are still read. [evidence: suite]
+- **It is harder to get VERIFIED wrongly.** A change to the files that decide how tests run is listed and needs a person. A test that only shows a name is new does not count. The label also has to hold on your change merged with its target branch. [evidence: code only, not run]
+- **A test that reaches the code only over HTTP now counts as proof,** when it ran the lines that changed (#873). [evidence: code only, not run]
+- **A comment-only change is judged by an independent check of its words.** Before, a wrong one could read VERIFIED (#820, #826). [evidence: suite]
+- **Two starts that should not cost money no longer do:** a request already met by one place in the code (#874), and a review reply that asks for nothing (#875). [evidence: suite]
+- **Every agent goes through one contract.** Claude Code, the Agent SDK and opencode are scored on the same scripted cases, planted fake logins among them. [evidence: code only, not run]
+- **opencode sessions run only in a container.** It holds your repository and that model's own key, with no home folder and no other login, and reaches only the hosts it needs. [evidence: code only, not run]
+- **Opus 5.6 and Sonnet 5.6 are in the model list** with their prices. The models that decide a label stay where they were (#1052). [evidence: code only, not run]
+- **Every run says what built it:** the agent and its version, the model, where the code was sent, and how the session was confined. The Hub shows it on each row. [evidence: code only, not run]
+- **Deploy is its own step.** It runs after every build and check session has ended, and only that step holds the deploy login. Deploy and workspaces no longer go through the old shell program. [evidence: code only, not run]
+- **The default install went from 583 MB to 125 MB.** Loki uses the Claude Code you already have. A machine without one fetches the agent once, on first use. [evidence: real run]
+- **Fewer secrets can leave.** Every text the engine and the Hub send to a model passes one masking step, and a check fails when a new way out skips it (#741). [evidence: suite]
+
+### Upgrading: what changes for you
+- A script that looks for PARTIAL or READY FOR REVIEW needs NOT PROVEN (`NOT_PROVEN` in JSON) or TESTED. [evidence: suite]
+- opencode needs Docker or another container program. Without one, Loki refuses with one line and runs nothing. [evidence: code only, not run]
+- The `loki-seal` plugin prints TESTED, NOT PROVEN or FAILED with the grade local, and never VERIFIED: it runs inside the session that writes the code. [evidence: suite]
+
+### Not shown yet
+- opencode has not been run on a real issue in this release. [evidence: code only, not run]
+- The shell commands that call Claude directly (migrate, docs, agent, review, quickstart) do not use the new masking step yet. [evidence: code only, not run]
+
+### Truth meter
+- Truth meter: not measured on this candidate (41d6f65d5); no score exists on this machine.
+
+### Evidence
+- Full local suite: not run on this candidate (41d6f65d5).
+- False VERIFIED set: not run on this candidate (41d6f65d5).
+- Blind score: not run on this candidate (41d6f65d5).
+- Prediction file: yes, 3 gate(s) with their bars written as counts, committed on 41d6f65d5; bars still owed for gate C1, C2, app.
+- Real runs: not run on this candidate (none recorded for v12.1.0).
+- This release went out before its tests. The full suite, the label replay and the real cases run after it, and what they find is fixed in a later release.
+
 ## v12.0.0 - One change, one record: a second start goes on where the first one stopped, and nothing is built twice
 
 ### What is better

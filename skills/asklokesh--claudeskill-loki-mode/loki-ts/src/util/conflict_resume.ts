@@ -1,13 +1,14 @@
 // FC-19: a LOKI_SPEC_CONFLICT from implement gets exactly one resume with a correction before it is believed. No wording of the model's reason is
 // inspected (L0): the model itself says whether its conflict was only about Loki's own rules or about the task.
 import { defaultBudgetsOn, noProgressRounds } from "../engine10/types.ts";
-import { roleModel, specificPin } from "./claude_model.ts";
+import { resolveClaudeModel, roleModel, specificPin } from "./claude_model.ts";
 import { isOff } from "../council/role_agents.ts";
 import { consultCallFor, neverStopBrief } from "../features/opus_consult.ts";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { withheldFile } from "./withheld.ts";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
 import { readSessionId } from "../runner/session_resume.ts"; import { resultCostPath } from "../engine10/cost.ts"; import { readPlanScope } from "./run_cap.ts";
 import { capToRunTier, wallPinModel } from "../engine10/sizing.ts";
@@ -65,7 +66,7 @@ export function answeredTask(task: string, events: readonly EventEnvelope[]): st
 // #746 Let Loki decide. The person asked Loki to settle the question itself. The block reuses the never-stop wording (features/opus_consult.ts
 // neverStopBrief) and names the two outcomes allowed when a repository test contradicts the task. No wording here is a limit: the limits are measured
 // (decideRecord lists out-of-scope and removed files from git, the weakened-test holds judge test edits, a skip-shaped choice is refused) and a decided
-// run is held at PARTIAL by seal's open-note rule (neverStopNotes), so a person confirms the choice in the pull request.
+// run is held at NOT PROVEN by seal's open-note rule (neverStopNotes), so a person confirms the choice in the pull request.
 /** A choice or ASSUMPTION Loki never takes by itself: it skips or weakens a check, or deletes a test. */
 export const DECIDE_REFUSED = /\bskip|\bdisable|\bxfail|--no-verify|\b(delete|remove|drop)s? (the |a |this )?(failing )?tests?\b|\bweaken/i;
 export function decideBlock(d: Record<string, unknown>): string {
@@ -121,7 +122,7 @@ export async function questionCard(ctx: RunContext, task: string, reason: string
   if (signal?.aborted) return null;
   if (!questionCallOverride && ctx.provider !== "claude") return null; // opencode on any model: the first-sentence fallback (this call runs on the Claude route only)
   try {
-    const call = questionCallOverride ?? ((sys: string, p: string) => consultCallFor(roleModel("helper") || "claude-haiku-5-5", join(ctx.repoDir, ".loki"), process.env, 30_000, { maxTokens: 400, thinking: "off", role: "helper" })(sys, p, "question-card"));
+    const call = questionCallOverride ?? ((sys: string, p: string) => consultCallFor(roleModel("helper") || resolveClaudeModel("haiku"), join(ctx.repoDir, ".loki"), process.env, 30_000, { maxTokens: 400, thinking: "off", role: "helper" })(sys, p, "question-card"));
     const prompt = [QUESTION_HEAD, `The task:\n${task.slice(0, 3000)}`, `The agent stopped and asked:\n${reason.slice(0, 2000)}`, `The end of its last message:\n${reply.slice(-1500)}`].join("\n\n");
     const r = await Promise.race([call(QUESTION_SYSTEM, prompt), new Promise<{ text: null }>((res) => setTimeout(() => res({ text: null }), 30_000).unref?.())]);
     return parseQuestionCard(r.text);
@@ -196,7 +197,7 @@ export const EMPTY_DONE_CORRECTION = EMPTY_DONE_HEAD + FINISH_LINE;
 const CHALLENGE_STEP =
   "A task's example code can encode the current, wrong behaviour (expected lines commented out, or asserting today's output), so passing it is not evidence. Reproduce the problem the task's prose describes with a check of the behaviour it asks for. If that check fails on the current code, make the change and finish with LOKI_DONE. Only if the described behaviour already holds, finish with LOKI_ALREADY_DONE: <file:line evidence of that behaviour>. ";
 export const ALREADY_DONE_CHALLENGE = "You finished with LOKI_ALREADY_DONE without changing anything. " + CHALLENGE_STEP + FINISH_LINE;
-// The router's redo of a no-diff already-done claim (runner/router/implement_route.ts) carries the challenge, so it costs no extra session; so does an
+// The redo of a no-diff already-done claim on a stronger model (runner/router/policy.ts redoOnNext) carries the challenge, so it costs no extra session; so does an
 // empty-done correction after that redo. Either way the claim that follows is believed without a further "-a" session.
 export const REDO_CHALLENGE = "An earlier session claimed LOKI_ALREADY_DONE without changing anything. Before you claim it too: " + CHALLENGE_STEP + FINISH_LINE;
 const EMPTY_DONE_CHALLENGED = EMPTY_DONE_HEAD + "Before you claim LOKI_ALREADY_DONE: " + CHALLENGE_STEP + FINISH_LINE;
@@ -215,7 +216,7 @@ async function resumeWith(ctx: RunContext, first: SessionRunOptions, firstSessio
 // treeFingerprint), RESUME_MIN_LEFT_S holds, the resume count is under LOKI_E10_CONTINUE_MAX (any size the user sets; 4 with budgets on) and the run's measured spend is under
 // LOKI_E10_CONTINUE_MAX_USD (default 5.00, see CONTINUE_MAX_USD_DEFAULT). Why 4: the one measured case listed three open pieces of work;
 // one resume each plus one to finish, and the second resume in a row that changes nothing ends the loop (one is allowed: a reply that only waits on a subagent). Each resume is a new query, so the per-session caps
-// (effort_policy.ts HAIKU_CAPS) start from zero. A session still without a finish line ends with implement exit "incomplete": seal caps it at PARTIAL, unless every
+// (effort_policy.ts HAIKU_CAPS) start from zero. A session still without a finish line ends with implement exit "incomplete": seal caps it at NOT PROVEN, unless every
 // acceptance line is met on a proof an independent prover session wrote (#841, seal.ts proverWroteProof), when the unfinished reply is disclosed instead.
 export const CONTINUE_MAX_DEFAULT = 4, CONTINUE_MAX_USD_DEFAULT = 5.0; // was 1.00: a whole-issue Sonnet run spends 1.2 to 2.5 dollars before its first continue, so the line was crossed at once and an unfinished session got 0 resumes
 export const continueMax = (env: NodeJS.ProcessEnv = process.env): number => {
@@ -346,7 +347,7 @@ export function compactionsOf(ctx: Pick<RunContext, "repoDir">, iterationIds: re
   for (const id of iterationIds) { try { const c = (JSON.parse(readFileSync(resultCostPath(join(ctx.repoDir, ".loki"), id), "utf8")) as { compactions?: unknown }).compactions; if (typeof c === "number" && c > 0) n += c; } catch { /* no cost file for this iteration */ } }
   return n;
 }
-/** The NOT PROVEN line for implement exit "incomplete". Seal holds the label at PARTIAL with it, except when every acceptance line is met on a proof an independent
+/** The NOT PROVEN line for implement exit "incomplete". Seal holds the label at NOT PROVEN with it, except when every acceptance line is met on a proof an independent
  *  prover session wrote (#841, seal.ts proverWroteProof): then it is disclosed and does not cap. The exit itself caps nothing. */
 export function unfinishedNotes(implement: Record<string, unknown> | undefined): string[] {
   const f = implement?.finish as ContinueRecord | undefined;
@@ -406,7 +407,7 @@ export const coverageFoldLines = (env = process.env): string[] => coverageMode(e
 // R2 LOKI_E10_NAMED_SITES (default on, =0/off opts out): named-site accountability, an extension of the coverage map above. Every symbol the task names (a site atom of
 // features/exec_spec.ts, resolved to its definition in the repo; a callee it was not named for is left out) is either changed by the diff (its file is) or written by the
 // model as `SITE <path>:<line>: unchanged - <why>` with a reason about the code. A hedge in the task ("may need", "might also") is not a reason. One "-ns" resume asks
-// for each unaccounted site; seal reads the final diff and caps VERIFIED at PARTIAL for any that is still unaccounted (receipt key named_unchanged). The failure it targets:
+// for each unaccounted site; seal reads the final diff and caps VERIFIED at NOT PROVEN for any that is still unaccounted (receipt key named_unchanged). The failure it targets:
 // an issue said one more class "may need the same change", the run read the hedge as out of scope, and left the half a reviewer and the grading test both checked.
 // Off: the fold brief is byte-identical to the coverage map alone, no resume runs and the receipt carries no named_unchanged key.
 export const namedSitesEnabled = (env: NodeJS.ProcessEnv = process.env): boolean => !isOff((env["LOKI_E10_NAMED_SITES"] ?? "").trim().toLowerCase());
@@ -457,6 +458,13 @@ export function namedUnchangedOf(repoDir: string, baseSha: string, implement: Re
   return namedUnchanged(repoDir, baseSha, rec.sites, extraWon ? unchangedReasons(Array.isArray(att?.winner_site_lines) ? att!.winner_site_lines.map(String).join("\n") : "") : rec.reasons ?? {});
 }
 export const namedUnchangedNote = (s: NamedSite & { why: string | null }): string => `named site unchanged without a reason: ${s.symbol} (${s.path}:${s.line})`;
+/** What the unexplained named sites do to the label (#770). The rule only reads names in the task, so over checks that ran and passed for every acceptance
+ *  line (`linesShown`) it is a note; with any line not shown so, each site holds the label. Pure. */
+export function namedSiteNotes(sites: readonly (NamedSite & { why: string | null })[], linesShown: boolean): { holds: string[]; notes: string[] } {
+  const lines = sites.filter((s) => s.why === null).map(namedUnchangedNote);
+  if (!linesShown) return { holds: lines, notes: [] };
+  return { holds: [], notes: lines.map((l) => `${l} (disclosed, does not cap: every acceptance line is met by checks that ran)`) };
+}
 // LOKI_E10_COVERAGE_MAX_TURNS (default 10; =0/off opts out to the stage budget's cap): the coverage turn ("-c", "-c2") ends at this many turns.
 // On the v11.137 Haiku bench arms, 31 of 36 coverage turns took 2 to 8 turns; the other 5 took 13 to 33 (up to $0.031, more than the implement session), and
 // each of those tasks was merge-ready in another arm whose coverage turn took 8 or fewer. A capped turn ends like a reply without LOKI_DONE: the first result stands.
@@ -543,6 +551,8 @@ export interface RefereeDeps {
   runCheck?: (dir: string, ref: TestRef) => "pass" | "fail" | "not_run";
   /** A copy of the base tree to run the replacement against; null when none can be made (the replacement is then not red-on-base-proven and is refused). */
   baseTree?: (ctx: RunContext) => string | null;
+  /** Takes the independent tests out of the tree and returns what puts them back: set when the builder goes on without ever seeing them (stages/fix.ts). */
+  hide?: () => () => void;
 }
 export interface Arbitration { check: string; test: string; old_assertion: string; new_assertion: string; spec_quote: string; spec_quote_2: string; sha256: string; kind?: "legacy"; }
 
@@ -551,15 +561,32 @@ export function applyArbitrations(wall: Record<string, unknown>, events: readonl
   const files = wall.files as { path: string; sha256: string }[] | undefined, ro = wall.readOnlyFiles as { path: string; content: string }[] | undefined, got = [...((wall.arbitrated as Arbitration[] | undefined) ?? [])];
   for (const e of events) {
     if (e.type !== "wall.arbitrated") continue;
-    const a = e.data["arbitration"] as Arbitration | undefined, path = e.data["path"], content = e.data["content"];
-    if (!a || typeof a.sha256 !== "string" || typeof path !== "string" || typeof content !== "string" || createHash("sha256").update(content).digest("hex") !== a.sha256) continue;
-    const sf = files?.find((x) => x.path === path); if (!sf) continue;
-    sf.sha256 = a.sha256; const r = ro?.find((x) => x.path === path); if (r) r.content = content;
+    const a = e.data["arbitration"] as Arbitration | undefined, path = e.data["path"], said = e.data["content"]; // the content is in the log of an older Loki only; else it is the sealed copy (wallFilesBack)
+    if (!a || typeof a.sha256 !== "string" || typeof path !== "string") continue;
+    const sf = files?.find((x) => x.path === path), r = ro?.find((x) => x.path === path), content = typeof said === "string" ? said : r?.content;
+    if (!sf || typeof content !== "string") continue;
+    const same = createHash("sha256").update(content).digest("hex") === a.sha256;
+    if (!same && typeof said === "string") continue;
+    if (same) {
+      sf.sha256 = a.sha256;
+      if (r) r.content = content;
+    }
     if (!got.some((g) => g.check === a.check && g.sha256 === a.sha256)) got.push(a);
   }
   if (got.length) wall.arbitrated = got;
 }
 
+/** The Wall of a run that goes on, with the text of its tests again: the event log names them and does not hold them (engine10/fix_in_run.ts eventForLog). A test
+ *  whose sealed copy is gone is left out, and the hash the seal compares then says so. */
+export function wallFilesBack(runDir: string, wall: Record<string, unknown>): Record<string, unknown> {
+  const ro = wall["readOnlyFiles"];
+  if (!Array.isArray(ro)) return wall;
+  const readOnlyFiles = (ro as { path: string; content?: string }[]).flatMap((f) => {
+    if (typeof f.content === "string") return [{ ...f }];
+    try { return [{ ...f, content: readFileSync(sealedWallCopy(runDir, f.path), "utf8") }]; } catch { return []; }
+  });
+  return { ...wall, readOnlyFiles };
+}
 export const defaultRunCheck = (dir: string, ref: TestRef): "pass" | "fail" | "not_run" => { const r = new RealBaseTestRunner(undefined, undefined, PROOF_RUN_ENV).run(dir, [ref]); return r.fail > 0 ? "fail" : r.pass > 0 && (r.not_run ?? 0) === 0 ? "pass" : "not_run"; };
 export function defaultBaseTree(ctx: RunContext): string | null {
   const dir = mkdtempSync(join(tmpdir(), "loki-e15-base-"));
@@ -594,7 +621,7 @@ const REF_B = (name: string): string => [
 ].join("\n");
 
 /** FC-WALL-DEFECT-REPORTED-AS-SPEC-CONFLICT: an implementer conflict anchored on a Wall file goes to the referee. Returns null (conflict stands, original untouched) unless a replacement passes every validator and both referees; on apply, resumes the implementer once against the updated file.
- *  `wall` entries are updated in place; sealed copy under <runDir>/wall and the sealed sha are rewritten together and re-checked. */
+ *  `wall` entries are updated in place; the sealed copy (check_result.ts sealedWallDir) and the sealed sha are rewritten together and re-checked. */
 export async function adjudicateWallConflict(ctx: RunContext, first: SessionRunOptions, firstSession: SessionResult, wall: ReadOnlyFile[], deps: RefereeDeps = {}): Promise<{ session: SessionResult; ids: string[]; defect: WallDefect } | null> {
   const reason = firstSession.markers.specConflict, rels = wall.map((f) => relative(ctx.repoDir, f.path)), a = reason ? wallAnchor(reason, rels) : null;
   if (!reason || !a) return null;
@@ -639,9 +666,15 @@ export async function adjudicateWallConflict(ctx: RunContext, first: SessionRunO
     const ch = changedAssertion(original, next), arb: Arbitration = { check: a.file, test, old_assertion: ch.old, new_assertion: ch.new, spec_quote: String(v.spec_quote), spec_quote_2: String(B.verdict.spec_quote), sha256: sf.sha256 };
     if (o.wall) (o.wall as Record<string, unknown>).arbitrated = [...(((o.wall as Record<string, unknown>).arbitrated as Arbitration[] | undefined) ?? []), arb];
     ctx.emit("wall.arbitrated", "wall", { path: f.path, content: next, arbitration: arb }); // durable: a resume rebuilds the Wall hash and the NOT PROVEN disclosure from this event (applyArbitrations)
-    const rid = `${first.iterationId}-w`, brief = `The Wall test ${a.file} was corrected against the task text (test ${test}). Its tests are read-only; continue the task against the updated file.\n\n${FINISH_LINE}`, sid = ctx.provider === "claude" ? readSessionId(ctx.repoDir, first.iterationId) : null;
+    const unseen = deps.hide?.(); // the builder was never shown these tests: it goes on without them, and is not told what they say
+    const rid = `${first.iterationId}-w`, brief = `${unseen ? "An independent test that contradicted the task text was corrected. Continue the task as it is written." : `The Wall test ${a.file} was corrected against the task text (test ${test}). Its tests are read-only; continue the task against the updated file.`}\n\n${FINISH_LINE}`, sid = ctx.provider === "claude" ? readSessionId(ctx.repoDir, first.iterationId) : null;
     ids.push(rid);
-    const s2 = await ctx.sessions.run({ ...first, iterationId: rid, brief: sid ? brief : `${first.brief}\n\n${brief}`, ...(sid ? { resumeSessionId: sid } : {}) });
+    let s2: SessionResult;
+    try {
+      s2 = await ctx.sessions.run({ ...first, iterationId: rid, brief: sid ? brief : `${first.brief}\n\n${brief}`, ...(sid ? { resumeSessionId: sid } : {}) });
+    } finally {
+      unseen?.();
+    }
     const durationS = firstSession.durationS + A.durationS + B.durationS + s2.durationS;
     return { session: { ...(!s2.killed && (s2.markers.done || s2.markers.alreadyDone !== null || s2.markers.specConflict !== null) ? s2 : firstSession), durationS }, ids, defect: { file: a.file, line: a.line, reason: oneLine(reason), action: "arbitrated" } };
   } catch { try { restore(); } catch { /* best effort: the sealed sha is the guard */ } return null; }
@@ -651,11 +684,11 @@ export async function adjudicateWallConflict(ctx: RunContext, first: SessionRunO
 // Delivery over a Wall conflict. The Wall author never sees the code, so a conflict the implementer (or a fix round that left the tree unchanged) raises
 // while only Wall files fail on a non-empty diff is a Wall defect: it never discards correct code. The failing Wall files leave the tree and the Wall,
 // verify runs once more without them, and only when that verify is clean AND one of the repo's own checks (a targeted test or the full suite) ran and
-// passed is the work delivered, with the files named NOT PROVEN and the verdict capped at PARTIAL (a verify not_proven note). A full-suite failure before
+// passed is the work delivered, with the files named NOT PROVEN and the verdict capped at NOT PROVEN (a verify not_proven note). A full-suite failure before
 // the re-verify does not stand in the way: a Wall file that breaks its directory's build (a Go package clause, a Rust call the crate cannot compile) fails
 // the whole suite, and the re-verify decides it. Anything short of that leaves the conflict standing as before (BLOCKED).
 export const WALL_CONFLICT_DISCARD = "the implementer reported it conflicts with the task while the repo's own tests pass on the change: Wall defect, discarded";
-export const WALL_ONLY_DISCARD = "only Loki's own acceptance test still failed after a fix round while the repo's own tests pass on the change: set aside, delivered as PARTIAL";
+export const WALL_ONLY_DISCARD = "only Loki's own acceptance test still failed after a fix round while the repo's own tests pass on the change: set aside, delivered as NOT PROVEN";
 type Outs = Partial<Record<string, Record<string, unknown>>>;
 /** A check that proves the repo's own tests ran green: a full-suite pass, or a test check that counted n > 0 tests. Lint, the security scan, test selection, held-out and Wall checks never count. */
 export const ownTestPassed = (c: Record<string, unknown>, wall: ReadonlySet<string>): boolean => {
@@ -666,7 +699,7 @@ export const ownTestPassed = (c: Record<string, unknown>, wall: ReadonlySet<stri
 const strList = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 /** True when the implementer finished (LOKI_DONE), at least one fix round ran, and the only failures left are Loki's own Wall tests (no holdout
  *  failure; every other failing check, a full suite included, is harness-owned, pre-existing or known red on base) while one of the repo's own test
- *  checks passed. Loki's self-written tests never cost the user correct work: such a run is delivered as PARTIAL (deliverOverWallConflict).
+ *  checks passed. Loki's self-written tests never cost the user correct work: such a run is delivered as NOT PROVEN (deliverOverWallConflict).
  *  A quick re-verify (L025, verify_scope "quick") stops at the failing Wall, so the repo's own tests did not run in it: there every check the last
  *  verify blocked on must have rerun (no carried group), and the own-test proof is left to the delivery re-verify, which demands it on that tree. */
 export function wallOnlyAfterFix(o: Outs, repoDir: string): boolean {
@@ -703,7 +736,7 @@ export function wallConflictDefects(o: Outs, repoDir: string): string[] | null {
   if (fx?.exit === "spec_conflict" && !(typeof fx.tree_before === "string" && fx.tree_before === fx.tree_after)) return null; // the last verify must describe the tree being delivered
   return wallFailures(o, repoDir);
 }
-/** Sets the defective Wall files aside, re-runs verify once, and delivers (implement.exit "done", sealed PARTIAL) only when that verify has no failure
+/** Sets the defective Wall files aside, re-runs verify once, and delivers (implement.exit "done", sealed NOT PROVEN) only when that verify has no failure
  *  left that the receipt would count (every failing check is pre-existing, harness-owned, or known red failing the same way as on base, promoted to
  *  pre-existing here) and one of the repo's own tests passed. A Wall-only delivery that does not succeed puts everything back (the Wall files with
  *  their mode, the Wall record, the verify the run had and its wall-failure tail) and records no discard or note; `restored` then gets the verify put
@@ -714,7 +747,7 @@ export async function deliverOverWallConflict(o: Outs, repoDir: string, reverify
   if (!files || !w) return null;
   const reason = conflict ? WALL_CONFLICT_DISCARD : WALL_ONLY_DISCARD, gone = (p: string): boolean => files.includes(isAbsolute(p) ? relative(repoDir, p) : p);
   const read = (p: string): Buffer | null => { try { return readFileSync(p); } catch { return null; } }, modeOf = (p: string): number | null => { try { return statSync(p).mode & 0o7777; } catch { return null; } };
-  const tailFile = opts.runDir ? join(opts.runDir, WALL_FAILURE_TAIL_FILE) : null;
+  const tailFile = opts.runDir ? withheldFile(opts.runDir, WALL_FAILURE_TAIL_FILE) : null;
   const saved = { files: w.files, readOnlyFiles: w.readOnlyFiles, verify: o.verify, bytes: files.map((f) => read(join(repoDir, f))), modes: files.map((f) => modeOf(join(repoDir, f))), tail: tailFile ? read(tailFile) : null };
   const record = (): void => { w.discarded = [...((w.discarded as unknown[] | undefined) ?? []), ...files.map((file) => ({ file, reason }))]; for (const f of files) emit(f, reason); };
   for (const f of files) rmSync(join(repoDir, f), { force: true });
@@ -768,7 +801,7 @@ export function __setRemedyCheckForTests(c: typeof remedyCallOverride): void { r
 /** check: "unparsed" when an answer arrived without a verdict, "failed" when no answer arrived (call: the call outcome, retries already done by the shared tool-less path). */
 export interface RemedyRecord { check: "implemented" | "missing" | "unparsed" | "failed"; usd: number | null; resumed: boolean; call?: string }
 export async function resumeForRemedy(ctx: RunContext, first: SessionRunOptions, firstSession: SessionResult, remedy: string, diff: string, env: NodeJS.ProcessEnv = process.env): Promise<{ session: SessionResult; iterationIds: string[]; record: RemedyRecord }> {
-  const call = remedyCallOverride ?? ((s: string, p: string) => consultCallFor(env.LOKI_E10_RANKED_REMEDY_MODEL || roleModel("helper", env) || "claude-haiku-5-5", join(ctx.repoDir, ".loki"), env, 60_000, { maxTokens: REMEDY_MAX_TOKENS, thinking: "off", role: "helper" })(s, p, "ranked-remedy-check"));
+  const call = remedyCallOverride ?? ((s: string, p: string) => consultCallFor(env.LOKI_E10_RANKED_REMEDY_MODEL || roleModel("helper", env) || resolveClaudeModel("haiku"), join(ctx.repoDir, ".loki"), env, 60_000, { maxTokens: REMEDY_MAX_TOKENS, thinking: "off", role: "helper" })(s, p, "ranked-remedy-check"));
   // T201: the shared tool-less path (runner/sdk_invoker.ts) retries only transient failures, with backoff; a reply over the output cap comes back truncated (no text).
   let r: { text: string | null; usd: number | null; outcome: string };
   try { r = await call(REMEDY_CHECK_SYSTEM, remedyCheckPrompt(remedy, diff)); } catch { r = { text: null, usd: null, outcome: "transport" }; }

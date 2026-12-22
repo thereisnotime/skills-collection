@@ -1,5 +1,55 @@
 # Metrics Guide
 
+## Scorecard
+
+```bash
+loki report scorecard                 # this repository
+loki report scorecard --all --json    # every repository on this machine that Loki worked in
+loki report scorecard --sample 40     # 40 closed changes with their links, to check by hand
+```
+
+One unit: a pull request Loki opened and labelled, and that has closed. For all changes and for each kind (documents, tests, dependencies, schema, user
+interface, code) it shows:
+
+- per label: merged as delivered, edited first, not merged, reverted, checks that failed after the merge, rolled back or linked to an incident;
+- how many stayed: merged, and 14 days passed with no revert, rollback or incident. Younger ones are "too early to say";
+- wrong holds: a change held below VERIFIED that people merged as delivered and that stayed;
+- cost per change that stayed, questions per change and minutes to an answer;
+- the revert rate with its upper 95% bound, beside the revert rate of the changes people merged in the same repository over the same time. Both
+  count changes at least 14 days old and, for people, reverts within those 14 days.
+
+"Not shown worse than the human baseline" is written only when that upper bound is at or below the human rate, and the human rate comes from at least 100
+changes. With a human rate of 2%, that takes about 150 changes with no revert. How many outcomes could be read is always shown.
+
+### Across organisations
+
+```bash
+loki report scorecard --all --send    # send the rows of these repositories to the Hub; run it on a schedule
+```
+
+The Hub adds the rows up for each organisation and for the company they are in, with the definitions above: it runs the same code over more rows. They
+feed "Still standing" on the Hub's **Montrics** page, beside what was delivered, what waits, what was not delivered and what it cost. Open **Montrics** in the
+Hub, run `loki metrics`, or ask `GET /v1/montrics`. Every figure in the answer has `rows`, the address that lists exactly what it counts, and
+[montrics.md](montrics.md) says how each one is counted.
+
+People with a role in the company see it (`loki enterprise company member`, see [authorization.md](authorization.md)); a member of one organisation can ask
+for their own with `?org=<id>`. The names of the files a person edited are not sent. A repository that sent nothing is not in these figures, and the page says
+from how many repositories they come and how old the oldest answer is.
+
+### What it replaces
+
+Four reports counted different things (iterations, runs, receipts, commits) and gave different answers to how much was verified. Each thing a person could
+read from them, and where it is now:
+
+| Report, removed | What it showed | Now |
+|---|---|---|
+| `loki report kpis` | approval and unanimous rates of a review council; iterations, tokens and cost of the current folder | nothing writes council votes any more; cost per change is in the scorecard, tokens per run in `loki stats --outcomes` |
+| `loki report session` (`loki stats`) | gates passed, reviews approved, tokens and cost of a session | nothing writes gate or review files any more; per run in `loki stats --outcomes` |
+| `loki trust` (the trajectory) | labels over time, VERIFIED rate, check pass rate, cost | labels and what became of them in the scorecard; `loki trust` keeps the per-path record the merge gate reads |
+| `loki outcomes` (the local ledger) | reverts, surviving lines and a change-failure rate from local commits | reverts, rollbacks and incidents per label in the scorecard; the Control Plane ledger stays under `LOKI_OUTCOMES_SOURCE=control` |
+
+## Prometheus metrics
+
 Prometheus text metrics for one repository's Loki runs, served by the Control
 Plane (the Hub).
 
@@ -19,7 +69,7 @@ path (`/metrics` is gone) and give it the token as a bearer token. A directory w
 |---|---|---|---|---|
 | `loki_run_active` | gauge | - | `1` while the newest run is running, else `0` | the newest `.loki/runs/e10-*/events.jsonl` has no `run.completed` and the process in its `run.pid` is alive |
 | `loki_runs_total` | gauge | - | Runs with a sealed receipt | `.loki/runs/*/receipt.json` |
-| `loki_runs_by_verdict` | gauge | `verdict` | Sealed receipts by verdict (`verified`, `partial`, `failed`, `already_satisfied`, `spec_conflict`, ...; `unknown` when the field is unreadable) | the receipt's `verdict` |
+| `loki_runs_by_verdict` | gauge | `verdict` | Sealed receipts by verdict (`verified`, `not_proven`, `failed`, `already_satisfied`, `spec_conflict`, ...; `unknown` when the field is unreadable) | the receipt's `verdict` |
 | `loki_cost_usd` | gauge | - | Estimated total cost in USD | `.loki/metrics/efficiency/iteration-*.json`, one record per session (written by `engine10/session.ts`) |
 
 A gauge whose source is missing prints only its HELP and TYPE lines and a

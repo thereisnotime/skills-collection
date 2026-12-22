@@ -8,7 +8,7 @@ nonzero on failure) and you should not build a gate on anything finer.
 
 **Severity rises with the code.** `[ $rc -ge 2 ]` means "worse than the
 level-1 outcome" for every command on this page except the `loki start` run
-outcome ladder, where 6 (PARTIAL) is a milder result than 3, 4 and 5 and the
+outcome ladder, where 6 (NOT PROVEN) is a milder result than 3, 4 and 5 and the
 only safe test is `[ $rc -eq 0 ]` for "verified". Elsewhere, a bigger number is
 never better news.
 
@@ -37,7 +37,7 @@ into the durable contract further down.
 
 ### Run outcomes (engine10, the default engine)
 
-`loki start` on the default engine ends in exactly one outcome and exits with the code below. PARTIAL (the work is done but not fully proven) has its own code so a CI gate can tell it from FAILED. `[ $rc -eq 0 ]` is still the only safe test for "verified".
+`loki start` on the default engine ends in exactly one outcome and exits with the code below. NOT PROVEN (the work is done but not fully proven) has its own code so a CI gate can tell it from FAILED. `[ $rc -eq 0 ]` is still the only safe test for "verified".
 
 | Code | Outcome | Meaning |
 |---|---|---|
@@ -47,7 +47,7 @@ into the durable contract further down.
 | 3 | BUDGET_STOP | A cost or time cap ended the run |
 | 4 | BLOCKED | Contradictory spec (SPEC_CONFLICT) |
 | 5 | STALLED | A fix round left the same failures, so fixing stopped |
-| 6 | PARTIAL, READY FOR REVIEW | Done, with things left. READY FOR REVIEW: everything asked for is proven and only a few items wait for a person |
+| 6 | NOT PROVEN, TESTED | Done, with things left. TESTED: every line asked for has a check that passed, and only a few items wait for a person |
 | 130 | CANCELLED (printed as Stopped) | SIGINT or SIGTERM during a run (143 for SIGTERM) |
 
 The run prints the outcome on its `Outcome:` line, then four lines: what is done, what is left, whose turn it is and the one next step. The same
@@ -62,7 +62,7 @@ Written for a Kubernetes Job, an ECS task, or a systemd unit that has to decide
 whether retrying is worth anything. The distinction it draws is **will running
 this again produce a different result**.
 
-With `LOKI_DURABLE_STATE=1` a run that ends FAILED, PARTIAL, BUDGET_STOP,
+With `LOKI_DURABLE_STATE=1` a run that ends FAILED, NOT PROVEN, BUDGET_STOP,
 BLOCKED (spec conflict) or STALLED exits **20** instead of 1, 6, 3, 4 or 5
 (`exitCodeOf`, `loki-ts/src/engine10/output.ts`); VERIFIED and
 ALREADY_SATISFIED still exit 0, and a signal cancel (130, or 143 for SIGTERM)
@@ -71,7 +71,7 @@ keeps its code.
 | Code | Meaning | Should the platform retry? |
 |---|---|---|
 | 0 | VERIFIED or ALREADY_SATISFIED | No. It is done. |
-| 20 | FAILED, PARTIAL, BUDGET_STOP, BLOCKED or STALLED | **No.** The same inputs end the same way; a retry only spends money to arrive here again. |
+| 20 | FAILED, NOT PROVEN, BUDGET_STOP, BLOCKED or STALLED | **No.** The same inputs end the same way; a retry only spends money to arrive here again. |
 | 130, 143 | Cancelled by a signal | Your call: a person or the platform stopped it. |
 | any other nonzero | Crash (SIGKILL, eviction, node loss) | Yes. |
 
@@ -84,6 +84,22 @@ Helm wires this up for you: `worker.exitCodes.terminalFailure` (default 20)
 feeds the Job's `podFailurePolicy`, so a deterministic failure fails the Job
 immediately instead of burning `backoffLimit`. Requires Kubernetes 1.31+.
 
+## Five endings
+
+A run or a queue item ends in one of five ways. The ending is decided by rule from facts the worker already holds (`loki-ts/src/runner/endings.ts`), not by a model.
+
+| Ending | Plain words | What happens next | Counts against the three tries |
+|---|---|---|---|
+| done | Done. | Completed. | No |
+| failed | It ran and the checks said no. | Failed; the queue does not retry it. | Yes |
+| not now | Not now. Loki will come back to it. | Handed back with a time to try again (the provider away, a usage limit, a code host that does not answer, a lost box). After 24 hours of not now in all it is held. | No |
+| held | Held. A person is needed. | Waits, never leased, until a person runs `loki queue unhold <item>`. Causes: access refused (401, 403, 404), an expired login, lost three times with no new checkpoint, 24 hours of not now. | No |
+| unknown | Loki cannot tell whether something it sent arrived. A person needs to look. | Held with the cause unknown act. | No |
+
+What stays as it was: the `loki start` run outcome ladder (0, 1, 3, 4, 5, 6, 130), `LOKI_DURABLE_STATE=1` and its 20, and 2 for usage errors, a missing provider CLI and a folder that is not a repository.
+
+What is new, for `loki queue work --once` only: 75 when the item was handed back for not now, 77 when it was held. 2 is no longer used for an item that was handed back. `loki start` keeps its ladder: no return of 2 in `loki start` stands for a not-now or held cause (they are all usage or preflight refusals), so 75 and 77 are not used there yet.
+
 ## `loki quick`
 
 | Code | Meaning |
@@ -92,7 +108,7 @@ immediately instead of burning `backoffLimit`. Requires Kubernetes 1.31+.
 | 3 | The diff weakened the tests (a skip marker added in a test file, a test runner config changed, or an existing test file deleted or renamed). The receipt headline is NOT VERIFIED and names what was weakened, for example `NOT VERIFIED (tests weakened: skip added in sum.test.js)` |
 | 2 | Not a git repository (engine10 preflight, before any spend), or a missing provider CLI |
 | 64 | Usage error: no task description, or an unknown leading `--option` (from 11.5.0; before that it was taken as task text and started a paid run) |
-| other nonzero | The run itself failed; this code is passed through unchanged (a 6 means PARTIAL, see the `loki start` run outcomes table) |
+| other nonzero | The run itself failed; this code is passed through unchanged (a 6 means NOT PROVEN, see the `loki start` run outcomes table) |
 
 `loki quick` has no `--json` flag; its structured result is `loki status --json`.
 
@@ -128,13 +144,16 @@ not rank above UNCHECKED.
 |---|---|---|
 | Engine10 (`loki-ts`, `verify_cmd.ts`) | exit 3, `attestation: UNSIGNED, integrity not attested; refusing (pass --allow-unsigned to accept)` | exit 0, `attestation: UNSIGNED (accepted by --allow-unsigned; integrity not attested)` |
 
-### Receipts on the shell verifier
+### `loki verify` on a change
 
-Legacy `loki verify` (`autonomy/verify.sh`: `--fast`, `--json` and the
-other flags) checks the diff in front of it, not a run's receipt, and its banner
+`loki verify` with a base ref, `--fast`, `--json` or another flag of its own
+(`loki-ts/src/verify`) checks the diff in front of it, not a run's receipt, and its banner
 says `receipt: not checked by this verifier (a run's receipt is checked by: loki
 verify <run id>)`. A Loki 10 run receipt is checked by `loki verify <run-id>`
 (`--pubkey FILE` checks it against the signer's public key).
+
+`loki verify [run-id] --label-version 2` measures a finished run by the stronger label definition and changes no
+label: 0 measured, whatever it reads, 2 usage, 3 nothing to measure, 66 no such run (`docs/PROOF-PASSPORT.md`).
 
 Engine10 `loki verify [run-id]` exits: 0 verified, 1 tampered, 2 unchecked,
 3 unsigned (refused), 4 run outcome not verified (a sealed receipt of a FAILED or
@@ -200,6 +219,9 @@ the run outcome table above does not apply). Details: [verify-pr.md](verify-pr.m
 | 3 | NOT PROVEN, no proof | Nothing to run: no trusted Check line and no test file the pull request adds or changes |
 | 4 | NOT PROVEN | The checks ran and did not hold |
 
+`loki verify FILE --repo OWNER/NAME --branch DEFAULT_BRANCH --commit SHA` checks a signed statement of a pull request check:
+0 it holds and its label is VERIFIED, 1 it does not hold (`NOT ATTESTED`), 2 it was not checked, 4 it holds and the label is
+another one. `loki verify-pr attest` (the sign job) exits 0 when it signed or there was no label to sign, 1 when it refused, 2 on usage.
 `loki verify-pr reseal --from FILE` exits 0 (1 with `--require-verified` when the result is not VERIFIED or the
 pull request does not target the default branch, 2 for a file that
 is not a verify-pr result).
@@ -357,10 +379,10 @@ The JSON carries `engine`, `adapter`, `provider`, `model`, `input_type`, `input`
 - Default engine is `engine10` for a PRD file (`.md`, `.json`, `.yaml`), an issue reference (`owner/repo#N` or an issue URL), a multi-word task and a one-word brief.
 - There is one engine. `--engine legacy` and `LOKI_ENGINE=legacy` exit 2 with one line saying what to do instead: the legacy engine was removed. A PRD of any size runs engine10: one larger than 100000 bytes is passed as its file (`--prd PATH`), because Linux caps one argument or environment string at 128 KiB, and the sessions read the file with their own tools. A flag engine10 does not support, a provider with no engine10 invoker, and a machine with no working bun each exit 2 with the fix. Inside a repository, `loki start` or `loki quick` with no task exits 64 with the `loki "<goal>"` usage (after offering to resume an interrupted run); outside one, a bare `loki start` shows the offline sample receipt and exits 0.
 - `--engine engine10` with an unsupported flag is refused (exit 2) instead of rerouted.
-- A removed provider (`codex`, `cline`, `aider`, `gemini`), from `--provider` or `LOKI_PROVIDER`, exits 2 before any routing, for every command, with one line:
+- A removed provider (`cline`, `aider`), from `--provider` or `LOKI_PROVIDER`, exits 2 before any routing, for every command, with one line:
 
   ```
-  loki: provider 'codex' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK) and opencode (any model, including OpenRouter via OPENROUTER_API_KEY). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
+  loki: provider 'cline' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK), opencode (any model, including OpenRouter via OPENROUTER_API_KEY), codex and gemini (in a container, through the Agent Client Protocol), and loki (Loki's own loop, any model behind an API, in a container). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
   ```
 - A missing PRD file path is a usage error (exit 2).
 - Adapter is `<engine>:<provider>`.

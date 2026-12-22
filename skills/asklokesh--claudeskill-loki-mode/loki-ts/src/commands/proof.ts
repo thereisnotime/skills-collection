@@ -9,18 +9,21 @@
 // installed; the bash cmd_proof (autonomy/loki) hands these subcommands to this
 // file and keeps only releases, passport and chain.
 
-import { existsSync, readdirSync, statSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, statSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { lokiDir } from "../util/paths.ts";
+import { allRunDirs } from "../util/repo_record.ts";
 import { run } from "../util/shell.ts";
 import { BOLD, GREEN, NC, RED, YELLOW } from "../util/colors.ts";
 import { main as verifyRunMain, verifyReceipt } from "../engine10/verify_cmd.ts";
+import { currentLabel } from "../engine10/types.ts";
 import { runIdGuard } from "../features/receipt_dsse.ts";
-import { buildAuditBundle, buildReceiptBundle, commitsInRange, receiptsInRange } from "../util/receipt_bundle.ts";
+import { buildAuditBundle, buildPassport, buildReceiptBundle, commitsInRange, receiptsInRange } from "../util/receipt_bundle.ts";
 import { runSecureScan } from "../util/secure_scan.ts";
+import { buildProofFolder } from "../util/receipt_surface.ts";
 
 const HELP = `${BOLD}loki receipt${NC} (also loki proof) - the signed proof of a run
 
@@ -34,8 +37,9 @@ Subcommands:
                        same output as 'loki keys export'; check a receipt with it:
                        loki verify --pubkey <file> <run-id>
   list [--json]        List the sealed receipts in .loki/runs/ (run id, sealed time, verdict, cost)
-  show <run-id> [--json]
-                       Check the receipt as 'loki verify <run-id>' does; --json prints it
+  show [<run-id>] [--json]
+                       Check the receipt as 'loki verify <run-id>' does; --json prints it;
+                       with no run id, the newest sealed receipt in this folder
   verify <run-id> [options]
                        'loki verify <run-id>': the signature, the event log and the
                        run's own verdict. Options are loki verify's (--pubkey <file>,
@@ -45,8 +49,13 @@ Subcommands:
   open <run-id>        Open the receipt file
   share <run-id>       Publish the receipt bundle (receipt, event log, public key,
                        VERIFY.md) as a GitHub Gist after a secret scan (opt-in)
+  files <run-id> [--out <dir>]
+                       Write the proof as files a reviewer opens: the readable page, the signed
+                       statement, the pictures the run sealed and the app proof's recordings. Never
+                       on the branch; --out copies the folder to a new or empty one (a CI workflow
+                       uploads it as an artifact)
   md <run-id>          Paste-able Markdown summary for a PR comment or Slack
-  badge <run-id>       Print a copy-paste "Verified by Loki" markdown badge
+  badge <run-id>       Print a copy-paste markdown badge with the receipt's label
   bundle <run-id>      Write a portable receipt bundle for offline verification
                        [--out <dir>] (default ./loki-bundle-<run-id>)
   bundle --audit <from>..<to>
@@ -112,7 +121,7 @@ function receiptRows(): ReceiptRow[] {
     let sealed: string | null = null;
     try { sealed = statSync(rp).mtime.toISOString(); } catch { /* none */ }
     const usd = obj(d["cost"])["usd"];
-    rows.push({ id, verdict: typeof d["verdict"] === "string" ? d["verdict"] : null, sealed, cost_usd: typeof usd === "number" ? usd : null });
+    rows.push({ id, verdict: typeof d["verdict"] === "string" ? currentLabel(d["verdict"]) : null, sealed, cost_usd: typeof usd === "number" ? usd : null });
   }
   return rows.sort((x, y) => ((x.sealed ?? "") === (y.sealed ?? "") ? (x.id < y.id ? 1 : -1) : (x.sealed ?? "") < (y.sealed ?? "") ? 1 : -1));
 }
@@ -132,13 +141,18 @@ function listProofs(asJson = false): number {
 /** `loki receipt show <run id>`: the sealed receipt through the same check `loki verify` runs; --json prints the receipt as stored. */
 async function showProof(args: readonly string[]): Promise<number> {
   const asJson = args.includes("--json");
-  const rp = receiptOr(args.find((a) => a !== "--json"), 2, 1);
+  const rp = receiptOr(args.find((a) => a !== "--json") ?? receiptRows()[0]?.id, 2, 1); // no run id: the newest sealed receipt, in the order 'loki receipt list' prints
   if (typeof rp === "number") return rp;
   if (asJson) {
     process.stdout.write(readFileSync(rp, "utf8"));
     return 0;
   }
-  return verifyRunMain([basename(dirname(rp))]);
+  const code = await verifyRunMain([basename(dirname(rp))]);
+  try { // the publish that failed after the seal (engine10/stages/pr.ts writePublishRecord)
+    const p = JSON.parse(readFileSync(join(dirname(rp), "receipt-publish.json"), "utf8")) as { class?: string; why?: string };
+    process.stdout.write(`pull request: not opened (${p.class}): ${p.why}\n`);
+  } catch { /* published, or never due */ }
+  return code;
 }
 
 /** `loki receipt open <run id>`: hand the receipt file to the system opener (never from tests, CI or a non-TTY run). */
@@ -182,59 +196,31 @@ function confirm(question: string): Promise<boolean> {
   });
 }
 
-// renderProofBadge - HLW-5 shareable "Verified by Loki" Evidence Receipt badge.
+// renderProofBadge: the shareable badge of a receipt, copy-paste markdown.
 //
-// PURE + DISPLAY-ONLY. Given a proof's honesty.headline (read from the SAME
-// redacted proof.json the share path uses), returns a copy-paste markdown badge
-// whose color/text derive ONLY from the headline. This is NOT a trust-core or
-// evidence-gate change: it renders what the honest headline already decided.
-//
-// ANTI-FAKE-GREEN (mirrors the R-HON-1 discipline in proof-pr.sh:13): green is
-// produced ONLY when headline === "VERIFIED" exactly. Any other value -- amber,
-// red, absent/empty, or an UNKNOWN non-empty string -- never renders green. An
-// absent/empty or unrecognized headline returns null (no badge) rather than
-// fabricating a verdict.
+// Pure and display only. It reads the headline runBadgeMd worked out from the receipt and its signature check, and says the label and nothing more. Green is
+// reached ONLY from "VERIFIED"; "ALREADY SATISFIED" is blue; any other value (another label, empty, unknown) gives no badge at all.
 //
 // The badge uses a shields.io static-badge image URL (no infra, no dependency).
 // Note: shields.io is an EXTERNAL image host; rendering the badge fetches from
 // img.shields.io. The badge image links to linkUrl (the shared gist/hosted URL)
 // when one is supplied, so a click shows the receipt; with no link the badge is
 // image-only.
+const BADGES: Readonly<Record<string, readonly [message: string, color: string]>> = { VERIFIED: ["VERIFIED", "brightgreen"], "ALREADY SATISFIED": ["ALREADY DONE", "blue"] };
 export function renderProofBadge(
   headline: string | undefined | null,
   linkUrl?: string,
 ): string | null {
   const h = (headline ?? "").trim();
-  // Exact-match table. Green ("brightgreen") is reachable ONLY from "VERIFIED".
-  let message = "";
-  let color = "";
-  if (h === "VERIFIED") {
-    message = "Verified by Loki";
-    color = "brightgreen";
-  } else if (h === "VERIFIED WITH GAPS") {
-    message = "Verified with gaps";
-    color = "yellow";
-  } else if (h === "ALREADY SATISFIED") {
-    message = "Already satisfied";
-    color = "blue";
-  } else if (h === "NOT VERIFIED") {
-    message = "Not verified";
-    color = "red";
-  } else {
-    // Absent, empty, or an unknown non-empty headline: emit NO badge. Never
-    // default an unrecognized value to green (or any color) -- honesty over a
-    // pretty artifact.
-    return null;
-  }
+  if (!Object.hasOwn(BADGES, h)) return null;
+  const [message, color] = BADGES[h]!;
   // shields.io static badge: /badge/<label>-<message>-<color>. The color segment
-  // is the load-bearing honesty signal and is derived solely from the headline
-  // above. URL-encode the label/message so spaces render (%20); encode literal
-  // dashes as `--` per the shields path grammar (none of our three messages
-  // contain a dash, but keep the encoder correct if the strings ever change).
+  // comes from the table above only. URL-encode the label/message so spaces render
+  // (%20); encode literal dashes as `--` per the shields path grammar.
   const enc = (s: string): string => encodeURIComponent(s.replace(/-/g, "--"));
   const label = "Loki";
   const badgeUrl = `https://img.shields.io/badge/${enc(label)}-${enc(message)}-${color}`;
-  const alt = "Verified by Loki";
+  const alt = `Loki: ${message}`;
   const img = `![${alt}](${badgeUrl})`;
   return linkUrl ? `[${img}](${linkUrl})` : img;
 }
@@ -324,6 +310,46 @@ async function printRunBadge(receiptPath: string): Promise<number> {
   return 0;
 }
 
+// `loki receipt files <run-id> [--out <dir>]`: the proof folder of a sealed run (receipt_surface.ts buildProofFolder).
+async function filesProof(argv: readonly string[]): Promise<number> {
+  const oi = argv.indexOf("--out");
+  const out = oi >= 0 ? argv[oi + 1] : undefined;
+  const rest = argv.filter((_, i) => oi < 0 || (i !== oi && i !== oi + 1));
+  if ((oi >= 0 && (out === undefined || out.startsWith("-"))) || rest.length !== 1) {
+    process.stderr.write("Usage: loki receipt files <run-id> [--out <dir>]\n");
+    return 64;
+  }
+  const rp = receiptOr(rest[0], 64, 66);
+  if (typeof rp === "number") return rp;
+  const runDir = dirname(rp);
+  const bound = runIdGuard(rp, basename(runDir)); // same check as md: a changed or copied receipt gets no page that repeats its verdict
+  const checked = bound ? { verdict: "TAMPERED", reasons: [bound] } : await verifyReceipt(rp);
+  if (checked.verdict === "TAMPERED") {
+    process.stderr.write(`${RED}No proof files:${NC} the receipt is TAMPERED (${checked.reasons.join("; ")})\n`);
+    return 1;
+  }
+  const to = out === undefined ? null : resolve(out);
+  if (to !== null && existsSync(to) && (!statSync(to).isDirectory() || readdirSync(to).length > 0)) {
+    process.stderr.write(`${RED}No proof files:${NC} ${to} already exists and is not an empty folder; refusing to mix files in\n`);
+    return 1;
+  }
+  let receipt: Record<string, unknown> | null = null;
+  try { receipt = JSON.parse(readFileSync(rp, "utf8")) as Record<string, unknown>; } catch { /* the folder says there is no record */ }
+  const folder = buildProofFolder(runDir, receipt, await buildPassport(runDir, process.env, { anyVerdict: true }));
+  if (folder.files.length === 0) {
+    process.stderr.write(`${RED}No proof files:${NC} ${folder.left.join("; ") || "the run has no sealed record"}\n`);
+    return 1;
+  }
+  let where = folder.dir;
+  if (to !== null) {
+    mkdirSync(to, { recursive: true });
+    cpSync(folder.dir, to, { recursive: true });
+    where = to;
+  }
+  process.stdout.write(`Proof files for ${rest[0]} in ${where}:\n${folder.files.map((f) => `  ${f}`).join("\n")}\n${folder.left.map((l) => `Left out: ${l}\n`).join("")}`);
+  return 0;
+}
+
 // `loki receipt bundle <run-id> [--out <dir>]`: package a sealed run for verification elsewhere.
 async function bundleProof(argv: readonly string[]): Promise<number> {
   let id = "";
@@ -361,7 +387,7 @@ async function bundleProof(argv: readonly string[]): Promise<number> {
       return 2;
     }
     const outFile = resolve(out || join(process.cwd(), `loki-audit-${audit.replace(/[^A-Za-z0-9._-]/g, "_")}.tgz`));
-    const { runs, unreadable } = receiptsInRange(join(lokiDir(), "runs"), range.commits);
+    const { runs, unreadable } = receiptsInRange(allRunDirs(process.cwd(), lokiDir()), range.commits);
     if (unreadable.length > 0) {
       process.stderr.write(`${RED}Audit bundle refused:${NC} ${unreadable.length} run receipt(s) cannot be read or mapped to a commit, so the archive would silently omit them:\n${unreadable.map((u) => `  ${u.runId}: ${u.reason}`).join("\n")}\nFix or move those run directories, then retry.\n`);
       return 1;
@@ -553,6 +579,8 @@ export async function runProof(argv: readonly string[]): Promise<number> {
       return bundleProof(rest);
     case "md":
       return mdProof(rest[0]);
+    case "files":
+      return filesProof(rest);
     default:
       // releases, passport and chain live in the bash CLI; delegate rather than
       // reject so a subcommand that exists never reads "Unknown subcommand".

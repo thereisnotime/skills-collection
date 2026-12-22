@@ -18,7 +18,7 @@ import { isTestFile } from "../engine10/testmap.ts";
 import { FINISH_LINE, type Obj, type RunContext, type SessionResult, type SessionRunOptions, type TestRef } from "../engine10/types.ts";
 import { rankAttempts, type AttemptCandidate, type AttemptCheck, type AttemptSignal } from "../e10ext/select.ts";
 import { consultCallFor } from "./opus_consult.ts";
-import { resolveClaudeModel, roleModel } from "../util/claude_model.ts";
+import { resolveClaudeModel, roleModel, resolveLabelModel } from "../util/claude_model.ts";
 import { CASCADE_DEFAULT_MODELS, cascadeV0On } from "../util/wall_knobs.ts";
 import { anchoredPlanScope, outsideScope } from "../e10ext/scope.ts";
 import { parseStaged, type Staged } from "../e10ext/commit_filter.ts";
@@ -40,11 +40,11 @@ export function attemptsTotal(model: string | undefined, env: NodeJS.ProcessEnv 
 }
 /** CASCADE-V0: verify's record says a Wall check failed (verify.ts writes wall_failure_tail only for failed Wall checks). */
 export const wallFailedOf = (v: Obj | undefined): boolean => typeof v?.wall_failure_tail === "string" && v.wall_failure_tail !== "";
-export const CASCADE_LEAD = "The previous attempt at this task failed these acceptance tests (sealed, read-only; make them pass by fixing the code, never by editing them). Their failing output:";
-/** The Wall's failing output for the cascade retry, at most 6000 characters from its end; null when verify recorded none. */
-export function cascadeWallTail(runDir: string, v: Obj | undefined): string | null {
+/** What the next model is told when an independent test failed: how many, never which, what they run or what they printed. */
+export function cascadeWallNote(v: Obj | undefined): string | null {
   if (!wallFailedOf(v)) return null;
-  try { const t = readFileSync(join(runDir, basename(String(v!.wall_failure_tail))), "utf8").trim(); return t ? t.slice(-6000) : null; } catch { return null; }
+  const n = Math.max(1, Number(v!.wall_failed_checks) || 1);
+  return `The previous attempt at this task did not pass ${n === 1 ? "an independent test" : `${n} independent tests`} of it. What they run and what they printed is withheld: read the task again and make the behaviour right for every case it covers.`;
 }
 export const CASCADE_INTRODUCED_LEAD = "The previous attempt at this task left these checks failing, and Loki attributes them to the change. Their failing output:";
 /** VERIFY-PLAN V11: the tail of verify's check-failures.txt (verify.ts CHECK_FAILURES_FILE), at most 6000 characters from its end; null when missing or empty. */
@@ -239,7 +239,7 @@ export interface ExtraAttemptsOutcome { winner: number; launched: number; summar
 // ---- the tie review --------------------------------------------------------
 /** Sonnet by default (cost is secondary to picking the mergeable attempt); LOKI_E10_SELECT_REVIEW_MODEL overrides (`opus` gives a reviewer independent of a Sonnet
  *  judge), LOKI_E10_ATTEMPTS_REVIEW_MODEL is its older name, LOKI_E10_ATTEMPTS_REVIEW=0 turns the review off (lowest index wins a tie). Aliases go through the model catalog. */
-export const attemptsReviewModel = (env: NodeJS.ProcessEnv = process.env): string => { const m = (env.LOKI_E10_SELECT_REVIEW_MODEL || env.LOKI_E10_ATTEMPTS_REVIEW_MODEL || "").trim(); return m ? resolveClaudeModel(m) : roleModel("review", env) ?? "claude-sonnet-5-5"; }; // ROLE-MODELS: the review role after the two older names
+export const attemptsReviewModel = (env: NodeJS.ProcessEnv = process.env): string => { const m = (env.LOKI_E10_SELECT_REVIEW_MODEL || env.LOKI_E10_ATTEMPTS_REVIEW_MODEL || "").trim(); return m ? resolveLabelModel(m) : roleModel("review", env) ?? resolveLabelModel("sonnet"); }; // ROLE-MODELS: the review role after the two older names
 /** ROLE-MODELS: an explicit LOKI_E10_ATTEMPT_MODELS list is narrower than the dev role, so under a dev pin its entries still name each attempt. */
 export const attemptListPinned = (env: NodeJS.ProcessEnv = process.env): boolean => (env.LOKI_E10_ATTEMPT_MODELS ?? "").trim() !== "" && roleModel("dev", env) !== undefined;
 export const attemptsReviewOn = (env: NodeJS.ProcessEnv = process.env): boolean => env.LOKI_E10_ATTEMPTS_REVIEW !== "0";

@@ -849,12 +849,30 @@ id = "1295-citation-reference-alignment"
 path = "tests/test_citation_reference_alignment_1295.py"
 
 [[pytest]]
+id = "1315-chinese-apa7-reference-punctuation"
+path = "tests/test_apa7_chinese_citation_guide_1315.py"
+
+[[pytest]]
+id = "1303-citation-reference-alignment"
+path = "tests/test_citation_reference_alignment_1303.py"
+
+[[pytest]]
 id = "1137-source-verification-agent-spec"
 path = "scripts/test_source_verification_agent_spec.py"
 
 [[pytest]]
 id = "1108-manuscript-retraction-check"
 path = "scripts/test_check_manuscript_retractions.py"
+
+[[pytest]]
+id = "1319-obsidian-citekey-suffix"
+path = "scripts/adapters/tests/test_obsidian.py"
+args = ["-k", "test_duplicate_suffix"]
+
+[[pytest]]
+id = "1319-zotero-citekey-suffix"
+path = "scripts/adapters/tests/test_zotero.py"
+args = ["-k", "test_duplicate_suffix"]
 
 [[pytest]]
 id = "1323-obsidian-frontmatter-eof"

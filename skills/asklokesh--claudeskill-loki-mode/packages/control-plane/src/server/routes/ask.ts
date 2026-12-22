@@ -1,6 +1,7 @@
 // CP-ASK slice 10: Ask Loki HTTP surface, behind LOKI_CP_ASK=1 (flag off: every /v1/ask* route is 404).
 // Free text goes ONLY to the read-only Ask worker; it never reaches the run-start path (this file has no import from the run-start module).
 // Gate: a bearer token (enforced by tokenGuard on /v1/*) or, without one, a loopback peer and Host. POST needs JSON, a same-host Origin and questions up to 4000 chars.
+import { Database } from "bun:sqlite";
 import { basename } from "node:path";
 import type { Context } from "hono";
 import { localRepos } from "../../db/schema.ts";
@@ -12,6 +13,10 @@ import { audit } from "../audit.ts";
 import type { RouteCtx } from "./index.ts";
 import { REMOVED_PROVIDERS, removedProviderMessage, VALID_PROVIDERS } from "../../../../../loki-ts/src/runner/types.ts";
 import { createSse } from "./stream.ts";
+import { modelEndpoint } from "../../../../../loki-ts/src/runner/providers.ts";
+import { endpointRefusal, setPolicy } from "../../../../../loki-ts/src/util/company_endpoints.ts";
+import { policyFor } from "../../db/endpoints.ts";
+import { ownerOrg } from "../../db/tenancy.ts";
 
 export const MAX_QUESTION = 4000;
 const PROVIDERS = VALID_PROVIDERS; // the CLI's own list; opencode is refused by buildInvocation (no read-only guard)
@@ -22,7 +27,9 @@ export const askEnabled = (): boolean => process.env.LOKI_CP_ASK === "1";
 export function mount(ctx: RouteCtx): void {
   const { app, db } = ctx;
   // A restart leaves running rows with dead worker pids; flip them so the UI offers a retry.
-  markInterrupted(db, pidAlive);
+  // Ask's worker and its read-only tools open the SQLite file themselves, and a job is this machine's process: on the shared store Ask is not offered.
+  const shared = !(db.$client instanceof Database);
+  if (!shared) markInterrupted(db, pidAlive);
   const sse = createSse({ pollMs: num(process.env.LOKI_ASK_STREAM_POLL_MS, 300), heartbeatMs: num(process.env.LOKI_CONTROL_STREAM_HEARTBEAT_MS, 15000), maxStreams: num(process.env.LOKI_CONTROL_STREAM_MAX, 32) });
   const off = (c: Context) => c.json({ error: "not found" }, 404);
   const allowed = (c: Context) => !!ctx.token || (ctx.peerIsLoopback(c) && isLoopbackHost(c.req.header("host")));
@@ -39,7 +46,7 @@ export function mount(ctx: RouteCtx): void {
     name === basename(ctx.repoDir) || db.select({ n: localRepos.name }).from(localRepos).all().some((r) => r.n === name);
 
   // Every route: flag first (404), then the access gate (403).
-  const guard = (c: Context): Response | null => (!askEnabled() ? off(c) : !allowed(c) ? c.json({ error: "loopback or bearer token required" }, 403) : null);
+  const guard = (c: Context): Response | null => (!askEnabled() ? off(c) : shared ? c.json({ error: "Ask Loki works on the local file store only", code: "ask_local_store_only" }, 501) : !allowed(c) ? c.json({ error: "loopback or bearer token required" }, 403) : null);
 
   app.post("/v1/ask", async (c) => {
     const g = guard(c);
@@ -73,6 +80,11 @@ export function mount(ctx: RouteCtx): void {
     const dry = buildInvocation({ provider, model, mcpConfigPath: "", jobDir: "", maxUsd: 1 });
     if (!dry.ok) return c.json({ error: dry.error }, 400);
     if (activeCount(db) >= num(process.env.LOKI_ASK_MAX_JOBS, 2)) return c.json({ error: "too many Ask jobs running; try again shortly" }, 429, { "retry-after": "10" });
+
+    // #997: Ask sends what it reads to a model, so it is held to the owner's list as a run is
+    const held = { ...process.env }; setPolicy(held, policyFor(db, ownerOrg(db)));
+    const refused = endpointRefusal(modelEndpoint(provider, held), held);
+    if (refused !== null) return c.json({ error: refused, code: "endpoint_not_listed" }, 403);
 
     if (!threadId) threadId = createThread(db, { provider, model, repo });
     const { assistantId } = addTurn(db, threadId, question);

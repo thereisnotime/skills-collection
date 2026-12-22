@@ -13,7 +13,7 @@ export const effectiveVerdict = (r: { verdict: string | null; tampered: boolean;
   return r.verdict;
 };
 
-export type Verdict = "VERIFIED" | "PARTIAL" | "FAILED" | "SPEC_CONFLICT" | string;
+export type Verdict = "VERIFIED" | "NOT_PROVEN" | "FAILED" | "SPEC_CONFLICT" | string;
 
 export interface RunRow {
   source_id: string;
@@ -52,7 +52,7 @@ export interface RunRow {
   sig_checked?: boolean;
   integrity_reasons?: string[];
   effective_verdict?: string | null;
-  /** #760 F2: the display label of a finished run (READY FOR REVIEW for a PARTIAL receipt that only needs a person to check a few items) and its one-clause reason. Display only. */
+  /** #760 F2: the display label of a finished run (TESTED for a NOT PROVEN receipt that only needs a person to check a few items) and its one-clause reason. Display only. */
   display_label?: string | null;
   display_reason?: string | null;
   // Live view: status is "running" until run.completed arrives. Optional so older captures still type-check.
@@ -71,7 +71,7 @@ export interface RunsResponse { runs: RunRow[]; total: number; next_cursor: stri
 export interface TimelineStage { stage: string; started_at: string | null; ended_at: string | null; status: string; reason?: string | null }
 
 /** GET /v1/runs/:source/:run: the summary row, flat, plus the folded detail. */
-export interface RunDetailResponse extends RunRow {
+export interface RunDetailResponse extends RunRow, Omit<RunStatement, "model"> {
   stages: TimelineStage[];
   stages_completed: string[];
   receipt: { sha256: string | null; signed: boolean; verdict: string | null; path: string | null } | null;
@@ -150,7 +150,7 @@ export async function failIfNotOk(res: Response): Promise<void> {
   throw new HttpError(res.status, await explainHttp(res.status, str(j.error), str(j.code), str(j.repo)), str(j.code));
 }
 
-async function get<T>(path: string): Promise<T> {
+export async function get<T>(path: string): Promise<T> {
   const res = await fetch(`${base()}${path}`, { headers: authHeaders() });
   await failIfNotOk(res);
   return (await res.json()) as T;
@@ -168,30 +168,25 @@ export const restartService = (): Promise<{ ok: true; pid: number }> => postJson
 /** Stop the service; it stays down until the next `loki start` or `loki dashboard`. */
 export const stopService = (): Promise<{ ok: true; pid: number }> => postJson("/v1/service/stop", {});
 
-export function listRuns(f: RunFilters = {}): Promise<RunsResponse> {
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(f)) if (v) q.set(k, v);
-  const s = q.toString();
-  return get<RunsResponse>(`/v1/runs${s ? `?${s}` : ""}`);
-}
-
-export function getRun(source: string, run: string): Promise<RunDetailResponse> {
-  return get<RunDetailResponse>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}`);
-}
-
-/** POST the answer to a BLOCKED run; resolves with the file it was written to. */
-export async function postAnswer(source: string, run: string, answer: string | { decide: true }): Promise<{ path: string; resume: string }> { // #746: { decide: true } is Let Loki decide
-  const res = await fetch(`${base()}/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/answer`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(typeof answer === "string" ? { answer } : { decide: true }) });
+/** POST the answer to a BLOCKED run; resolves with the file it was written to. queued: true when a runner takes it, a sentence when it could not be sent to one. */
+export async function postAnswer(source: string, run: string, answer: string | { decide: true } | { choose: number }): Promise<{ path: string; resume: string; queued: boolean | string }> { // #746: { decide: true } is Let Loki decide
+  const res = await fetch(`${base()}/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/answer`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(typeof answer === "string" ? { answer } : answer) });
   await failIfNotOk(res);
-  const j = (await res.json()) as { path?: string; resume?: string };
-  return { path: j.path ?? "", resume: j.resume ?? "" };
+  const j = (await res.json()) as { path?: string; resume?: string; queued?: object | null; queue_error?: string };
+  return { path: j.path ?? "", resume: j.resume ?? "", queued: j.queued ? true : j.queue_error ?? false };
 }
 
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`${base()}${path}`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
+/** #1030: who answered the question the run waits on. conflict: two people said different things, and the run waits until one is chosen. */
+export interface RunAnswer { id: number; by: string; at: string; answer: string | null; decide: boolean; state: string; decided_by: string | null; yours: boolean }
+export interface RunAnswers { question: string | null; answers: RunAnswer[]; conflict: boolean }
+export const getAnswers = (source: string, run: string): Promise<RunAnswers> => get<RunAnswers>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/answers`);
+
+export async function sendJson<T>(method: "POST" | "PUT" | "DELETE", path: string, body: unknown): Promise<T> {
+  const res = await fetch(`${base()}${path}`, { method, headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) });
   await failIfNotOk(res);
   return (await res.json().catch(() => ({}))) as T;
 }
+const postJson = <T,>(path: string, body: unknown): Promise<T> => sendJson<T>("POST", path, body);
 
 /** Subscribe to the runs-list SSE stream (GET /v1/stream). Uses fetch so the bearer header can be sent; reconnects until stop() is called.
  *  #743: onDown after two failed connections in a row (the service stopped answering), onUp once it answers again. No extra timer. */
@@ -274,7 +269,8 @@ export const getWorkspace = (): Promise<Workspace> => get<Workspace>("/v1/worksp
 export interface RepoKnowledge { repo: string; instructions: { path: string; bytes: number; truncated: boolean; text: string }[]; notes: { path: string; bytes: number; preview: string }[] }
 export const getKnowledge = (repo: string): Promise<RepoKnowledge> => get<RepoKnowledge>(`/v1/repo/knowledge?repo=${encodeURIComponent(repo)}`);
 
-export interface ProviderRow { id: string; installed: boolean; version: string | null; auth_present: boolean; tiers: Record<string, string | null> }
+/** in_image: the agent is in Loki's sandbox image, not on this machine; it can be used once its API key is set. */
+export interface ProviderRow { id: string; installed: boolean; in_image?: boolean; version: string | null; auth_present: boolean; tiers: Record<string, string | null> }
 export const getProviders = (): Promise<{ providers: ProviderRow[]; catalog_updated: string | null }> => get("/v1/providers");
 
 
@@ -300,7 +296,7 @@ export const continueRun = (source: string, run: string): Promise<StartAck> => p
 
 /** What every Hub start click answers once the CLI has had a moment (HUB-ACTIONS): starting or running with the new run, or exited. A refusal is a
  *  409 (code cli_refused) and throws HttpError with the CLI's own sentence, so it never reads as started. poll: GET it for the state later. */
-export interface StartAck { ok?: boolean; request_id?: string; state?: "starting" | "running" | "exited" | "refused" | "queued"; run_id?: string | null; source_id?: string | null; pid?: number; command?: string; poll?: string; change_id?: string; queued?: boolean; item_id?: string }
+export interface StartAck { ok?: boolean; request_id?: string; state?: "starting" | "running" | "exited" | "refused" | "queued"; run_id?: string | null; source_id?: string | null; pid?: number; command?: string; poll?: string; change_id?: string; queued?: boolean; item_id?: string; folder?: string; app?: string; code?: string; retry_after_s?: number }
 /** GET /v1/start-requests/:id: one start's state now. reason: why it was refused or exited, in the CLI's words when it said one. */
 export interface StartRequestState { id: string; kind: string; state: "starting" | "running" | "refused" | "exited"; run_id: string | null; source_id: string | null; reason: string | null; exit: number | null; tail: string[] }
 /** Reads a start's state from the poll path the click answered with (only a /v1/start-requests/ path is read). */
@@ -350,8 +346,8 @@ export type ViewFilter = Readonly<Partial<Record<"repo" | "runner" | "actor" | "
 export const filterQs = (f: ViewFilter = {}, extra: Record<string, string | null | undefined> = {}): string => { const p = new URLSearchParams(); for (const [k, v] of Object.entries({ ...extra, ...f })) if (v) p.set(k, v); const s = p.toString(); return s ? `?${s}` : ""; };
 export const getStats = (since: string | null, f: ViewFilter = {}): Promise<StatsReport> => get<StatsReport>(`/v1/stats${filterQs(f, { since })}`);
 
-// ---- Organisation (lane A4 routes, mounted only with LOKI_TENANCY=1). Read only: members and tokens change through `loki control tenancy`. ----
-export interface WhoAmI { kind: "owner" | "user" | "service"; actor?: string; org?: string; user?: string | null; role?: string; scopes?: string[]; token_id?: string }
+// ---- Organisation (mounted only with LOKI_TENANCY=1). `org` is asked for by the Hub's owner, who may open any; a token's own is used whatever is asked. ----
+export interface WhoAmI { kind: "owner" | "user" | "service"; actor?: string; org?: string; user?: string | null; role?: string; scopes?: string[]; token_id?: string; /** the repositories they are held to; null: all of the organisation's */ held_to?: string[] | null; company?: { id: string; role: string } | null }
 /** What GET /v1/whoami said: status and body, read with a plain fetch (no /health follow-up), so tenancy off costs one request and nothing else. */
 export async function probeWhoami(): Promise<{ status: number; body: unknown }> {
   try {
@@ -360,31 +356,75 @@ export async function probeWhoami(): Promise<{ status: number; body: unknown }> 
   } catch { return { status: 0, body: null }; }
 }
 export interface Member { user_id: string; role: string; email: string | null; name: string | null }
-export const getMembers = (): Promise<{ org: string; members: Member[] }> => get("/v1/org/members");
+type InOrg = string | undefined;
+export const getMembers = (org?: InOrg): Promise<{ org: string; members: Member[] }> => get(`/v1/org/members${filterQs({}, { org })}`);
+/** add: a person this Hub does not know yet is added; without it they are refused. */
+export const setRole = (org: InOrg, user: string, role: string, add = false): Promise<unknown> => sendJson("PUT", `/v1/org/members/${encodeURIComponent(user)}${filterQs({}, { org })}`, { role, ...(add ? { add } : {}) });
+export const removeMember = (org: InOrg, user: string): Promise<unknown> => sendJson("DELETE", `/v1/org/members/${encodeURIComponent(user)}${filterQs({}, { org })}`, {});
+export interface AllowedEndpoint { host: string; set_by: string; set_at: string }
+export const getEndpoints = (org?: InOrg): Promise<{ org: string; endpoints: AllowedEndpoint[] }> => get(`/v1/org/endpoints${filterQs({}, { org })}`);
+/** Lists one host, or takes it off the list. */
+export const setEndpoint = (org: InOrg, host: string, allowed: boolean): Promise<{ endpoints: AllowedEndpoint[] }> => sendJson("PUT", `/v1/org/endpoints${filterQs({}, { org })}`, { host, allowed });
+/** Days each kind of record is kept; null: until somebody sets it. */
+export type Retention = Record<"runs" | "events" | "audit" | "facts", number | null>;
+export const getRetention = (org?: InOrg): Promise<{ org: string; retention: Retention }> => get(`/v1/org/retention${filterQs({}, { org })}`);
+export const setRetention = (org: InOrg, r: Partial<Retention>): Promise<{ retention: Retention }> => sendJson("PUT", `/v1/org/retention${filterQs({}, { org })}`, r);
+export interface Tenant { id: string; name: string; owner: boolean; people: number; repos: string[] }
+export const getTenants = (): Promise<{ orgs: Tenant[] }> => get("/v1/orgs");
+export const addTenant = (id: string, name: string): Promise<{ orgs: Tenant[] }> => sendJson("POST", "/v1/orgs", { id, name });
+export const addTenantRepo = (id: string, repo: string): Promise<{ orgs: Tenant[] }> => sendJson("POST", `/v1/orgs/${encodeURIComponent(id)}/repos`, { repo });
 /** Never a token value or its hash: the server stores only the hash and returns neither. */
 export interface TokenRow { id: string; name: string; org_id: string; user_id: string | null; role: string | null; scopes: string[]; created_at: string; expires_at: string | null; revoked_at: string | null; last_used_at: string | null }
-export const getTokens = (): Promise<{ org: string; tokens: TokenRow[] }> => get("/v1/org/tokens");
-export interface AuditRow { id: number; ts: string; actor: string; kind: string; target: string | null; result: string; detail: string | null }
-export const listAudit = (cursor: string | null, limit = 50, f: ViewFilter = {}): Promise<{ actions: AuditRow[]; total: number; next_cursor: string | null }> =>
-  get(`/v1/audit${filterQs({ actor: f.actor, kind: f.kind, since: f.since, until: f.until }, { limit: String(limit), cursor })}`); // HUB FILTERS R2: actor, kind, since, until
+export const getTokens = (org?: InOrg): Promise<{ org: string; tokens: TokenRow[] }> => get(`/v1/org/tokens${filterQs({}, { org })}`);
+/** One record of the audit export (server audit_export.ts FIELDS): the same rows `loki audit export` writes. */
+export interface AuditRecord {
+  type: string; ts: string; id: string | null; actor: string | null; action: string | null; target: string | null; result: string | null; detail: string | null; repo: string | null; issue: string | null; started_by: string | null; session: string | null;
+  trigger: string | null; login_kind: string | null; runner: string | null; provider: string | null; model: string | null; loki_version: string | null; pr_url: string | null; cost_usd: number | null;
+}
+export interface AuditFilter { person?: string; run?: string; action?: string; since?: string }
+export interface AuditPage { records: AuditRecord[]; next_cursor: string | null; facets?: { people: string[]; actions: string[] } }
+const auditQs = (f: AuditFilter, extra: Record<string, string | null | undefined>): string => filterQs({}, { person: f.person, run: f.run, action: f.action, since: f.since, ...extra });
+export const getAuditRecords = (f: AuditFilter = {}, cursor: string | null = null, org?: InOrg): Promise<AuditPage> => get(`/v1/audit/records${auditQs(f, { cursor, org })}`);
+/** The records that match, as a file the browser saves; with no filter, every row `loki audit export` writes. A plain link would carry no sign-in. */
+export async function downloadAudit(format: "csv" | "jsonl", f: AuditFilter = {}, org?: InOrg): Promise<void> {
+  const res = await fetch(`${base()}/v1/audit/export${auditQs(f, { format, org })}`, { headers: authHeaders() });
+  await failIfNotOk(res);
+  const url = URL.createObjectURL(await res.blob());
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `loki-audit.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 
 // Loki Hub contract (fixed API; the Server lane implements the routes). Every call rejects with HttpError, and a view reads status 404 as
 // "this control service does not serve this yet": an older server answers 404 for all four, and the page says so instead of crashing.
 export type WorkBucket = "needs" | "running" | "delivered" | "history" | "all";
-export interface WorkAttempt { source_id: string; run_id: string; change_id?: string; started_at: string | null; label: string; cost_usd: number | null; elapsed_s: number | null }
-export interface WorkLatest { source_id: string; run_id: string; status: string; current_stage: string | null; started_at: string | null; ended_at: string | null; cost_usd: number | null; elapsed_s: number | null; pr_url: string | null }
+/** What built a run, as its statement names it (server runs.ts statementOf). Every field is null or absent when the run's Loki did not record it. */
+export interface RunStatement { adapter?: string | null; adapter_version?: string | null; model?: string | null; endpoint?: string | null; isolation_tier?: string | null; label_version?: string | null }
+export interface WorkAttempt extends RunStatement { source_id: string; run_id: string; change_id?: string; started_at: string | null; label: string; cost_usd: number | null; elapsed_s: number | null }
+export interface WorkLatest extends RunStatement { source_id: string; run_id: string; status: string; current_stage: string | null; started_at: string | null; ended_at: string | null; cost_usd: number | null; elapsed_s: number | null; pr_url: string | null; /** the recurring job that started it */ job?: string }
 /** The pull request of a piece of work: the newest attempt's that has one. state null: GitHub has not been read yet. */
 export interface WorkPr { url: string; state: "merged" | "open" | "closed" | null; draft: boolean | null; checked_at: string | null }
 /** One piece of work: every run that shares an issue_ref, or one run with none. label is the latest attempt's display label, or RUNNING. runs are newest first, at most 50. */
 export interface WorkItem {
   id: string; change_id?: string; issue_ref: string | null; title: string; origin_repo: string | null; label: string; reason: string | null;
   folder?: string; // as RunRow.folder
-  /** The items that hold a PARTIAL latest attempt's label (kind and raw line, the server's holdingItems); null on any other label or an older server. */
+  /** The items that hold a NOT PROVEN latest attempt's label (kind and raw line, the server's holdingItems); null on any other label or an older server. */
   holds?: HoldRef[] | null;
   /** The list it is on, decided by the server (routes/work.ts waitingOf); waiting says on what and why in one sentence, null when it waits on nobody; ack is who marked the newest attempt as seen. */
   bucket: Exclude<WorkBucket, "all">; waiting?: { on: string; why: string } | null; ack?: { by: string; at: string } | null; pr?: WorkPr | null; attempts: number; cost_usd_total: number | null; latest: WorkLatest; runs: WorkAttempt[];
+  /** The engine's four lines for a finished run (rows of the page only), and the odd thing about it (an edited record, a pause, refused requests). */
+  lines?: ResultLines | null; odd?: Odd | null; app: AppRef | null; trust: "not_trusted" | null;
+  /** The queue holds it for a person (held, unknown) or comes back to it by itself (not_now). */
+  queue?: { ending: "held" | "unknown" | "not_now"; item: string; why: string; since: string; until: string | null } | null;
 }
-export type WorkCounts = Record<WorkBucket, number>;
+export type WorkCounts = Record<WorkBucket, number> & { held_deploys?: number; odd?: number };
 /** The pieces of work of a period and what they came to: the one count of what was verified. cost_per_verified_usd is what all finished, fully priced work cost over the pieces of it that were verified, cost_per_verified_n says how many. */
 export interface WorkResults { since: string | null; pieces: number; ended: number; running: number; verified: number; /** say VERIFIED, with a signature this Hub did not check: not counted as verified */ unchecked: number; spend_usd: number; unpriced: number; cost_per_verified_usd: number | null; cost_per_verified_n: number }
 /** Every person, model, runner and repository the store holds (more: the store holds more than it lists). */
@@ -393,7 +433,7 @@ export type WorkFacets = Record<"actors" | "models" | "runners" | "repos", Facet
 /** hidden: rows that are not work (a Loki command line recorded as a run); never a run with an issue_ref, a pull request or a receipt. */
 /** What this Hub can do from this page (routes/work.ts WorkCaps): act routes registered and the caller on this machine, the queue on, and for one
  *  attempt whether its repository folder is on this machine (null: not asked). Absent on an older server: every control is drawn as before. */
-export interface WorkCaps { act: boolean; queue: boolean; repo_local: boolean | null }
+export interface WorkCaps { act: boolean; queue: boolean; repo_local: boolean | null; /** this viewer may start work from this page; absent on an older server */ start?: boolean; /** when start is false: one line that says who can */ start_who?: string | null }
 /** total and runs: the pieces of work this list holds and the runs behind them, over every page; next_cursor: where the next page starts, null at the end. goals: the long goals of this list
  *  (first page). facets: first page. checking: the Hub is reading pull requests from GitHub right now, so a later answer may differ. */
 export interface WorkResponse {
@@ -434,6 +474,13 @@ export interface RunChecks { items: CheckItem[]; items_cut?: number; disclosed: 
 /** GET /v1/runs/:source/:run/checks. */
 export const getRunChecks = (source: string, run: string): Promise<RunChecks> => get<RunChecks>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/checks`);
 
+/** One live preview made of a run's build (GET /v1/runs/:source/:run/previews). label is null when this machine did not sign its state. */
+export interface Preview {
+  id: string; state: string; signed: boolean; label: string | null; proven: boolean; why: string; host: string; url: string;
+  health: { status: string; code: string }; database: boolean; commit: string; created_at: string; removed_at: string | null;
+}
+export const getPreviews = (source: string, run: string): Promise<{ previews: Preview[] }> => get<{ previews: Preview[] }>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/previews`);
+
 /** Whether the run's branch merges into its target, from the run's merge-state.json (branch_merges) or the receipt's pr_base.branch_merges. */
 export interface MergeState { state: boolean | "unknown"; target: string; conflicts: string[]; behind: number | null }
 // Optional: today's server does not send it, and null means neither source recorded it.
@@ -469,7 +516,7 @@ export async function forgetRunner(id: string): Promise<{ ok: true; forgotten: s
   return (await res.json()) as { ok: true; forgotten: string };
 }
 
-// ---- Decisions on a finished run (server routes/decisions.ts). A person decides each item that holds READY FOR REVIEW, then marks the pull request ready. ----
+// ---- Decisions on a finished run (server routes/decisions.ts). A person decides each item that holds TESTED, then marks the pull request ready. ----
 const runPath = (source: string, run: string, tail: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/${tail}`;
 export type Decision = "fair" | "not_fair";
 /** One item that holds the label on the run's current receipt, with its latest decision on that receipt (null: not decided on this receipt). */
@@ -477,7 +524,7 @@ export interface DecisionItem { id: string; kind: string; plain: string; file: s
 /** One recorded decision, newest first. stale: it applied to an earlier receipt than the run's current one. */
 export interface DecisionRecord { id: number; item_id: string; item_kind: string; item_file: string | null; decision: Decision; note: string | null; by: string; at: string; receipt_sha256: string; stale: boolean }
 export interface ReadyRecord { by: string; at: string; pr_url: string; head_sha: string; comment_posted: boolean; status_set: boolean }
-/** GET /v1/runs/:source/:run/decisions. decidable: finished, labelled READY FOR REVIEW, with a sealed receipt. */
+/** GET /v1/runs/:source/:run/decisions. decidable: finished, labelled TESTED, with a sealed receipt. */
 export interface RunDecisions { source_id: string; run_id: string; display_label: string | null; decidable: boolean; receipt_sha256: string | null; pr_url: string | null; items: DecisionItem[]; all_fair: boolean; decisions: DecisionRecord[]; ready: ReadyRecord | null }
 export const getDecisions = (source: string, run: string): Promise<RunDecisions> => get<RunDecisions>(runPath(source, run, "decisions"));
 /** The retry route's request the server returns with a not_fair decision. note_carried is false: the retry starts the same issue or task again and reads no note. */
@@ -501,7 +548,7 @@ export async function sendBack(retry: RetryRequest): Promise<{ ok?: boolean; com
 export const STEER_MAX = 2000;
 export const steerLength = (s: string): number => [...s].length;
 export interface SteerFeedItem { kind: "direction" | "stop_after_step"; id?: string; at: string; actor: string; status: string; line: string; why?: string; applied_at?: string; stage?: string | null; rev?: number; chars?: number; preview?: string; still_in_inbox?: boolean }
-/** GET /v1/runs/:source/:run/steer. why_not: run_not_running, too_late, wall_frozen or direction_pending. */
+/** GET /v1/runs/:source/:run/steer. why_not: run_not_running, too_late, wall_frozen, direction_pending or read_only. */
 export interface SteerState { feed: SteerFeedItem[]; can_steer: boolean; why_not: string | null; can_stop_after_step: boolean }
 export const getSteer = (source: string, run: string): Promise<SteerState> => get<SteerState>(runPath(source, run, "steer"));
 export interface SteerResult { ok: true; id: string; rev: number; status: string; deduped?: boolean; chars?: number; applies?: string; feed: string }
@@ -523,7 +570,6 @@ export interface ContractView {
 /** POST /v1/contract { input, repo?, options? }: only those three keys; options only provider, model, budget, roles. A failed dry run is a 422 with the reason. */
 export const previewContract = (input: string, repo: string | undefined, options: ContractOptions = {}): Promise<ContractView> =>
   postJson("/v1/contract", { input, ...(repo ? { repo } : {}), ...(Object.keys(options).length ? { options } : {}) });
-export const getContract = (id: string): Promise<ContractView> => get<ContractView>(`/v1/contract/${encodeURIComponent(id)}`);
 /** POST /v1/contract/:id/start {}: starts exactly the previewed plan through POST /v1/start. */
 export const startContract = (id: string): Promise<{ ok: true; pid: number; command: string; contract_id: string; already_started?: boolean }> => postJson(`/v1/contract/${encodeURIComponent(id)}/start`, {});
 
@@ -563,3 +609,239 @@ export async function startIssues(body: StartIssuesBody): Promise<StartIssuesRes
   await failIfNotOk(res);
   return (await res.json()) as StartIssuesResult;
 }
+
+// ---- The app proof of a run and the page anyone can read (server routes/proof_page.ts, #925). ----
+export type LineState = "shown" | "not_shown" | "not_runnable";
+export interface ProofResult { state: LineState; reason: string; transcript: string | null; video: string | null; video_kept_back: boolean }
+export interface ProofLine { n: number; line: string; state: LineState; reason: string; here: ProofResult; live: ProofResult | null }
+export interface AppProofView { app: string; run_id: string; made_at: string; commit: string | null; label: string; label_version: string | null; unproven: string | null; live_url: string | null; lines: ProofLine[]; /** null: the safety list was not run; missing on a page made before 13.1 */ safety?: { open: number; accepted: { what: string; reason: string; on: string }[] } | null }
+/** current: the page says what this run's proof says now. problem: why the proof cannot be relied on, so no page is made from it. videos: how many were recorded. reach: whether the page's address answers on other machines. */
+export interface AppProofAnswer { proof: AppProofView | null; problem: string | null; videos: number; page: { id: string; path: string; run_id: string; videos: boolean; shared_at: string; current: boolean } | null; reach: "this_computer" | "network" }
+export const getAppProof = (source: string, run: string): Promise<AppProofAnswer> => get<AppProofAnswer>(runPath(source, run, "app-proof"));
+export const shareAppProof = (source: string, run: string, videos: boolean): Promise<AppProofAnswer> => sendJson("POST", runPath(source, run, "app-proof/page"), { videos });
+export const unshareAppProof = (source: string, run: string): Promise<AppProofAnswer> => sendJson("DELETE", runPath(source, run, "app-proof/page"), {});
+
+
+// ---- The engine's four lines for a piece of work, and what the server says a person can do about it (13.5.0 contract, server S/result_lines.ts, routes/needs.ts). ----
+export type Who = "you" | "loki" | "nobody";
+export interface ResultLines {
+  label: string; done: string; left: string; who: Who; next: string; command: string | null;
+  left_items: { id: string; what: string; question: string | null; raw: string }[]; left_raw: string | null; left_count: number; can_rerun: boolean;
+  ended: "finished" | "stopped" | "not_started" | "unfinished";
+}
+export interface AppRef { name: string; folder: string }
+export interface Odd { kind: "edited" | "paused" | "refused"; say: string; record?: "edited" | "unsigned"; places?: string[] }
+export interface NeedAction {
+  id: "go_on" | "stop" | "start_again" | "put_back" | "accept" | "roll_back" | "not_trusted" | "open_pr" | "open" | "seen" | "continue" | "wrong_call" | "put_staging" | "put_live" | "take_back" | "open_app" | "off" | "on" | "run_once"; label: string; primary: boolean; method: "POST" | "LINK"; path: string;
+  body: Record<string, unknown> | null; ask: { name: string; label: string; required: boolean }[]; confirm: string | null; instead: string | null;
+}
+/** The four lines, the odd thing and the actions the server sent for one run; lines is null for a run that has not ended. */
+export const getResult = (source: string, run: string): Promise<{ lines: ResultLines | null; odd: Odd | null; actions: NeedAction[] }> => get(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/result`);
+/** Take one action the server offered: POST its path with its body and what the page asked for; resolves with the sentence to show. A LINK is opened by the page, never here. */
+export async function doAction(a: NeedAction, asked: Record<string, string>): Promise<string> {
+  if (a.method === "LINK") return "";
+  const j = await sendJson<{ say?: string; message?: string; ok?: boolean }>("POST", a.path, { ...(a.body ?? {}), ...asked });
+  return j.say ?? j.message ?? "Done.";
+}
+
+// ---- What waits on the person who is signed in (server routes/needs.ts, #959). ----
+export type NeedKind = "question" | "approval" | "hold";
+export interface Need {
+  id: string; kind: NeedKind; title: string; about?: string; repo: string | null; why: string; at: string | null; link: string; run: { source_id: string; run_id: string } | null;
+  question: QuestionCard | null; items: { id: string; plain: string; file: string | null }[]; pr_url: string | null; goal: { program_id: string; repo: string; run_id: string | null; lines: string[] } | null;
+  lines?: ResultLines | null; actions?: NeedAction[]; odd?: Odd | null; steps: string[]; app: AppRef | null;
+  /** recurring jobs this card is about, each with its own buttons, and old schedules that became none */ jobs?: { id: string; name: string; repo: string; when: string; what: string; note: string | null; actions: NeedAction[] }[]; left_out?: { repo: string; name: string; why: string }[];
+  /** the stored reading of a finished run (routes/needs.ts riskOf); null when the run has none: no reading is never "routine" */ risk?: RiskView | null;
+}
+/** How closely a change should be read (server risk_reading.ts). Copied from the engine's reading; the page never decides a tier. */
+export interface RiskView {
+  tier: "high" | "medium" | "low"; reading: "look" | "routine"; reasons: string[]; look: { path: string; line: number | null; why: string; href: string | null }[]; not_checked: string[]; kind: string;
+  record: { kind: string; calls: number; wrong: number }; mine: "too_high" | "too_low" | null; wrong_call: NeedAction;
+}
+export interface NeedsAnswer { /** the finished changes that have a reading, in the server's order; sent whole on the first page only */ changes?: Need[]; items: Need[]; total: number; next_cursor: string | null; can: { answer: boolean; /** may start work from this page; absent on an older server */ start?: boolean }; others: number; odd?: Need[] }
+/** Where a question's address leads (GET /v1/notices/question): waiting, or the sentence that says who answered or that nothing waits. */
+export interface QuestionState { state: "waiting" | "answered" | "gone"; by: string | null; at: string | null; say: string }
+export const getQuestionState = (source: string, run: string): Promise<QuestionState> => get<QuestionState>(`/v1/notices/question${filterQs({}, { source, run })}`);
+export const getNeeds = (cursor: string | null = null): Promise<NeedsAnswer> => get<NeedsAnswer>(`/v1/needs${filterQs({}, { cursor })}`);
+/** One action on a long goal (server routes/programs.ts). repo names its folder, because the same goal may be open in two. */
+export const actOnGoal = (id: string, verb: "steer" | "answer" | "stop", repo: string, body: object): Promise<{ applies?: string; effect?: string }> => postJson(`/v1/programs/${encodeURIComponent(id)}/${verb}`, { ...body, repo });
+
+// ---- Safety of a run, and what a goal was given leave to do (server routes/safety.ts, trust.ts, grants.ts; shapes as in the 13.3.0 contract) ----
+export interface WatchCounts { refused_hosts: number; refused_requests: number; denied_commands: number; credential_reads: number; far_edits: number }
+export interface RunSafety {
+  trace: { id: string | null; link: string | null };
+  agents: { agent_id: string; role: string; acts_for: string; stage: string | null; started: string; ended: string | null }[];
+  network: { reached: { host: string; count: number; bytes: number }[]; refused: { host: string; count: number }[]; commands: number; denied: number; sessions: number; log_sha256: string | null; source: "proxy" | "none" };
+  watch: { at: string; kind: "counts" | "noted" | "paused"; why: string | null; counts: WatchCounts | null; decided_by: "rule" | "model" | null }[];
+  trust: { state: "trusted" | "not_trusted"; why: string | null; by: string | null; at: string | null };
+}
+export const getRunSafety = (source: string, run: string): Promise<RunSafety> => get<RunSafety>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/safety`);
+/** The facts a run made are withdrawn, and the runs that used them are named. withdrawn and used_by are empty when the run's repository is not on this machine. */
+export const distrustRun = (source: string, run: string, why: string): Promise<{ ok?: boolean; withdrawn?: string[]; used_by?: string[] }> => postJson(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/distrust`, { why });
+export interface Grant { id: string; org_id: string | null; goal: string; actions: string[]; repos: string[]; targets: string[]; until: string; limit: number; limit_usd: number | null; used: number; used_usd: number; given_by: string; given_at: string; taken_back_at: string | null; taken_back_by: string | null }
+export interface GrantBody { goal: string; actions: string[]; repos: string[]; targets: string[]; until: string; limit: number; limit_usd?: number | null }
+export const listGrants = async (goal?: string): Promise<Grant[]> => { const r = await get<Grant[] | { grants: Grant[] }>(`/v1/grants${goal ? `?goal=${encodeURIComponent(goal)}` : ""}`); return Array.isArray(r) ? r : r.grants ?? []; };
+export const giveGrant = (body: GrantBody): Promise<Grant> => postJson("/v1/grants", body);
+export const takeBackGrant = (id: string): Promise<Grant> => postJson(`/v1/grants/${encodeURIComponent(id)}/take-back`, {});
+
+// ---- What Loki knows (server routes/knowledge.ts, #987; this machine's own, so the owner's). ----
+export type FactState = "current" | "stale" | "retired";
+export interface KnownSource { id: string; name: string; kind: "code" | "code_host" | "tracker" | "documents"; synced_at: string | null; commit: string | null; items: Record<FactState, number>; behind: boolean; note: string | null }
+export interface KnownFact { id: string; source: string; kind: string; title: string; text: string; date: string; commit: string | null; url: string | null; path: string | null; state: FactState; why_stale?: string }
+/** measured: what `loki knowledge check` counted last on planted cases; null when it never ran here. */
+export interface FactsAnswer { facts: KnownFact[]; total: number; next_cursor: string | null; measured: { at: string; stale: { cases: number; served: number }; leaks: { cases: number; served: number } } | null }
+export const getKnownSources = (): Promise<{ sources: KnownSource[] }> => get("/v1/knowledge");
+export const getFacts = (f: { source?: string; state?: string; q?: string }, cursor: string | null = null): Promise<FactsAnswer> => get(`/v1/knowledge/facts${filterQs({}, { ...f, cursor })}`);
+/** Reads one source again, or every one; resolves when it is done, which can take minutes. */
+export const syncKnowledge = (source: string | null): Promise<{ results: unknown }> => postJson("/v1/knowledge/sync", source ? { source } : {});
+
+// ---- What was put where, and how it held (server routes/ship.ts, #1016; the records of this machine, so the owner's). ----
+export type ShipEnvironment = "preview" | "staging" | "production";
+export interface Standing { target: string; environment: ShipEnvironment; commit: string | null; state: "live" | "held" | "unknown" | "empty"; healthy: boolean; url: string | null; at: string; verified: boolean; rehearsal: boolean; database: string | null }
+export interface DeployChecks { health: { status: string; url: string | null; note: string }; /** the app proof's own lines on the live address */ lines?: { run_id: string | null; note: string; lines: { n: number; line: string; state: LineState | "not_run"; reason: string }[] }; scripts: { script: string; ok: boolean; note: string }[]; errors: { state: string; note: string; new_errors?: number | null; allowed?: number | null } }
+/** One line of the ship record. data depends on the kind; every field may be missing on an older line. */
+export interface ShipLine {
+  id: string; kind: "deploy" | "rollback" | "accept" | "yes" | "approval" | "database" | "incident" | "program"; at: string; target: string | null; environment: ShipEnvironment | null; commit: string | null; by: string | null; /** its signature holds on this machine */ trusted: boolean;
+  data: { end?: string; verified?: boolean; rehearsal?: boolean; statement?: string; checks?: DeployChecks | null; decision?: { action?: string; reason?: string; by?: string } | null; data?: { note?: string } | null; rolled_back?: { ok?: boolean; to?: string | null; /** Loki put the earlier files back and cannot see when they run */ unseen?: boolean; data?: { note?: string } } | null; /** what accepting did to the data that waited for it */ data_back?: { note?: string } | null; reason?: string; class?: string; note?: string; link?: string; held_for?: string; finding?: { plain?: string }; withdrawn?: boolean; /** a yes: where it was said (for example slack:U123); present only when the person is a named approver */ via?: string };
+}
+/** One move or take-back of a change across repositories, as the signed record keeps it (loki-ts/src/ship/program_deploy.ts). A step names the folder it changes; ship is the id of that step's own line. */
+export interface ProgramRow { step: string; ship: string | null; end: string }
+export interface ShipProgram {
+  id: string; kind: "program"; at: string; target: string; environment: ShipEnvironment; by: string | null; trusted: boolean;
+  data: { program: string; order: string[]; moved: ProgramRow[]; rolled_back: ProgramRow[]; /** true: a take-back */ reverse: boolean; rehearsal: boolean; ok: boolean; /** the step whose new build is, or may be, there and was not accepted: the steps before it stayed */ waits?: string | null; /** started: it has not ended; the rows say how far it got */ end?: "started"; trace_id?: string | null };
+  /** each step in words, "." being the home repository (absent on an older Hub) */ titles?: Record<string, string>; /** it moves one repository in two steps, so only preview takes the whole change */ twice?: boolean;
+  /** its process is still there; a move that started, did not end and does not run was cut off */ running?: boolean;
+  /** on the newest move of a place: what each step's place holds today of the build it put there; gone: another build, or it was taken back by itself */ now?: Record<string, "live" | "held" | "unknown" | "empty" | "gone">;
+}
+/** One target's door (server routes/ship.ts): the best address, and the moves the record says may be asked. */
+export interface AppDoor { target: string; open: { environment: string; url: string } | null; actions: NeedAction[] }
+export interface ShipRepo { repo: string; environments: Standing[]; history: ShipLine[]; /** absent on a Hub from before the delivery release */ programs?: ShipProgram[]; /** absent on a Hub from before 13.13 */ door?: AppDoor[] }
+/** The plan of a move and how its provider was tried (GET /v1/ship/plan). */
+export interface PlanView { target: string; environment: string; provider: string; commit: string; keys_from: string; ok: boolean; changes: string[]; note: string; unsupported?: true; /** what is missing before this build can go there */ blocked?: string[]; /** the step a person can take now */ next?: "preview" | "staging" | "yes" | null; /** this build runs there now */ there?: true; tried: { adapter: string; mark: PartMark; words: string; against: string | null; checked_at: string | null } }
+export interface ShipPlanAnswer { plans: PlanView[]; digest: string; can_decide: boolean }
+export const getShipPlan = (repo: string, target: string, environment: string): Promise<ShipPlanAnswer> => get<ShipPlanAnswer>(`/v1/ship/plan${filterQs({}, { repo, target, environment })}`);
+export const getShipHistory = (): Promise<{ repos: ShipRepo[]; /** this viewer may accept, roll back and move a change here; the server decides it, as caps.act */ can_decide?: boolean }> => get("/v1/ship/history");
+/** One step of a program move, as `loki deploy program --json` prints it. repo_dir is a path on the machine and is never drawn. */
+export interface ProgramStepMove { step: string; repo_dir: string; commit: string; ship_id: string | null; end: "accepted" | "held" | "failed" | "rolled back" | "refused" | "not reached" | string; say: string[] }
+export interface ProgramMove { ok: boolean; program: string; target: string; environment: ShipEnvironment; order: string[]; moved: ProgramStepMove[]; rolled_back: ProgramStepMove[]; refused: string[]; rehearsal: boolean; waits?: string | null }
+export interface ProgramBody { repo: string; program: string; target: string; environment: ShipEnvironment; /** a take-back: the reason (1 to 300 characters) and, in production, the environment's name typed */ rollback?: true; reason?: string; confirm?: string }
+/** A move can take many minutes, so it runs on its own: moving says it goes on, and askMove(id) asks again. The refusal (409) of a program move is an answer: the
+ *  command's own sentence, the steps as far as they went, and the command a terminal would run. Every other failure throws HttpError. */
+export type ProgramAnswer = { ok: true; moving: true; id: string } | { ok: true; moving?: undefined; move: ProgramMove } | { ok: false; error: string; move: ProgramMove | null; command: string | null };
+export const moveProgram = async (body: ProgramBody): Promise<ProgramAnswer> => moveAnswer(await fetch(`${base()}/v1/ship/program`, { method: "POST", headers: authHeaders({ "content-type": "application/json" }), body: JSON.stringify(body) }));
+export const askMove = async (id: string): Promise<ProgramAnswer> => moveAnswer(await fetch(`${base()}/v1/ship/program/${encodeURIComponent(id)}`, { headers: authHeaders() }));
+async function moveAnswer(res: Response): Promise<ProgramAnswer> {
+  if (res.status === 409) {
+    const j = (await res.clone().json().catch(() => null)) as { error?: unknown; move?: unknown; command?: unknown } | null;
+    if (j && typeof j.error === "string") return { ok: false, error: j.error, move: j.move && typeof j.move === "object" ? (j.move as ProgramMove) : null, command: typeof j.command === "string" ? j.command : null };
+  }
+  await failIfNotOk(res);
+  const j = (await res.json()) as { moving?: true; id: string; move: ProgramMove };
+  return j.moving ? { ok: true, moving: true, id: j.id } : { ok: true, move: j.move };
+}
+
+// ---- The plan a long goal shows before it builds (server routes/programs.ts; this machine's owner only). ----
+export interface PlanLine { id: string; text: string; state: "open" | "proven" | "dropped" | string }
+/** shown: when and where the plan was shown, whether Loki waits, and until when; null before any plan was shown. waiting: it is waiting now. how: the words a person may write instead. */
+export interface GoalPlan { program_id: string; text: string; lines: PlanLine[]; shown: { at: string; on: "terminal" | "record"; waits: boolean; until: string | null } | null; waiting: boolean; how: string[] }
+export const getGoalPlan = (id: string, repo: string): Promise<GoalPlan> => get(`/v1/programs/${encodeURIComponent(id)}/plan?repo=${encodeURIComponent(repo)}`);
+export const sendGoalPlan = (id: string, repo: string, words: { go: true } | { change: string }): Promise<{ ok: true; applies?: string }> => postJson(`/v1/programs/${encodeURIComponent(id)}/plan`, { ...words, repo });
+
+// ---- An old system moved slice by slice (server routes/moves.ts, #1024). ----
+export interface MoveSlice {
+  slice: string; step: "planned" | "captured" | "held" | "proven"; tests: number | null; held_out: number | null; branch_pct: number | null; runtime: string | null; built: { run_id: string | null; verdict: string | null } | null;
+  proven: { compared: number; commit: string } | null; held: { at_step: string; reasons: string[] } | null; targets: { target: string; side: "old" | "new"; at: string; by: string }[];
+}
+export interface MoveOf { id: string; repo: string; to: string; branch: string; old_commit: string; started_at: string; pr_url: string | null; slices: MoveSlice[] }
+export const getMoves = (): Promise<{ moves: MoveOf[]; unread: { repo: string; id: string }[] }> => get("/v1/transforms");
+
+// ---- One stop for every runner (server routes/stop.ts). ----
+export interface StopReach { gates: number; boxes: number; items: number; not_reached: string[]; still_alive: string[] }
+export interface StopView { id: string; kind: "run" | "goal" | "org" | "all"; target: string; org_id: string | null; reason: string | null; by: string; at: string; lifted_at: string | null; lifted_by: string | null; reached: StopReach }
+export const getStops = (): Promise<{ stops: StopView[] }> => get<{ stops: StopView[] }>("/v1/stop");
+export const postStop = (scope: StopView["kind"], reason: string, target?: string): Promise<{ stop: StopView }> => postJson<{ stop: StopView }>("/v1/stop", { scope, reason, ...(target ? { target } : {}) });
+export const liftStopById = (id: string): Promise<{ stop: StopView }> => postJson<{ stop: StopView }>(`/v1/stop/${encodeURIComponent(id)}/lift`, {});
+
+// ---- Montrics: the one page of numbers (server routes/montrics.ts, drift.ts, safety.ts). Time is UTC. The browser prints these as sent and counts nothing. ----
+export type Whose = "the task" | "the setup" | "the change" | "a person" | "Loki" | "not known";
+export type MeasureId = "delivered" | "standing_known" | "standing" | "taken_back" | "too_early" | "pr_not_read" | "finished_no_pr" | "waiting" | "not_now" | "not_delivered" | "time_to_delivered" | "spent" | "unpriced" | "sessions" | "running" | "lost" | "deploys" | "rollbacks" | "deploys_held";
+export interface Period { from: string; to: string }
+export interface Scope { org?: string; team?: string; repo?: string; model?: string; person?: string; cause?: string; wait?: string }
+/** One count: the words to print, the note and the change under it, and the address of the rows it counted (n is the length of that list). */
+export interface Figure { id: MeasureId; name: string; value: number | null; n: number; of: number | null; text: string; note: string; change: string | null; rows: string; unmeasured: string | null }
+export interface Row { kind: "work" | "session" | "deploy"; id: string; piece_id: string | null; title: string; org: string | null; repo: string | null; result: string; tries: number; n: number | null; usd: number | null; priced: boolean; at: string | null; source_id: string | null; run_id: string | null; trace_id: string | null; pr_url: string | null; ms: number | null }
+export interface Week { from: string; to: string; delivered: number; not_delivered: number; spent_usd: number; so_far: boolean }
+export interface SplitRow { key: string; name?: string; delivered: Figure; not_delivered: Figure; waiting: Figure; spent: Figure; per_delivered: string; time: string }
+export interface ReadAt { runs: string; prs: string | null }
+export interface Late { what: string; last: string }
+export interface Difference { what: string; a: { where: string; value: string }; b: { where: string; value: string }; mend: "counted again from its events" | "send the missing lines" | "none"; mended: boolean; say: string }
+export interface DriftReport { checked_at: string; compared: number; not_compared: number; differences: Difference[]; say: string }
+export interface MontricsPage {
+  period: Period; before: Period; days: number; scope: Scope; tz: "UTC"; read_at: ReadAt; late: Late[]; say: string; six: Figure[]; cost_per_delivered: string;
+  activity: { sessions: Figure; pieces: number; running: Figure; lost: Figure; not_now?: Figure; repositories: number; people: number };
+  weeks: Week[]; causes: { cause: string; whose: Whose; n: number; rows: string }[]; waits: { on: string; n: number; oldest: string | null; rows: string }[];
+  deploys: { made: Figure; taken_back: Figure; held: Figure }; time_buckets: { label: string; n: number }[]; removed: string | null;
+  check: { checked_at: string | null; differences: number | null; say: string };
+  filters: { orgs: string[]; teams: string[]; repos: string[]; models: string[] }; /** id to the name people gave it */ names?: { orgs: Record<string, string>; teams: Record<string, string> }; people_names: boolean;
+  definitions: { id: MeasureId; name: string; say: string; rule: string; unmeasured: string }[];
+}
+export interface MontricsRows { measure: MeasureId; name: string; say: string; total: number; rows: Row[]; next_cursor: string | null }
+export interface RunTrace {
+  trace_id: string | null; link: string | null; goal_id: string | null; work_id: string | null;
+  spans: { id: string; parent: string | null; kind: "run" | "stage" | "session" | "model_call" | "tool" | "check" | "act"; name: string; start: string; end: string; /** null: not known yet */ ok: boolean | null; usd: number | null; model: string | null; agent: string | null; session: string | null }[];
+  missing: string[];
+}
+const mqs = (q: Record<string, string>): string => { const sp = new URLSearchParams(); for (const [k, v] of Object.entries(q)) if (v) sp.set(k, v); const s = sp.toString(); return s ? `?${s}` : ""; };
+export const getMontrics = (q: Record<string, string>): Promise<MontricsPage> => get<MontricsPage>(`/v1/montrics${mqs(q)}`);
+export const getMontricsSplit = (q: Record<string, string>, by: string): Promise<{ by: string; rows: SplitRow[]; note: string }> => get(`/v1/montrics/split${mqs({ ...q, by })}`);
+/** The address is one a figure carried (/v1/montrics/rows?...): nothing else is asked, because it comes from the page's own hash. */
+export const getMontricsRows = (address: string): Promise<MontricsRows> => (/^\/v1\/montrics\/rows\?[^#]*$/.test(address) ? get<MontricsRows>(address) : Promise.reject(new Error("This link names no list of rows.")));
+export const getRunTrace = (source: string, run: string): Promise<RunTrace> => get<RunTrace>(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/trace`);
+export const getMontricsCheck = (): Promise<DriftReport> => get<DriftReport>("/v1/montrics/check");
+export const runMontricsCheck = (): Promise<DriftReport> => sendJson<DriftReport>("POST", "/v1/montrics/check", {});
+export const setPeopleNames = (on: boolean): Promise<{ ok: true }> => sendJson<{ ok: true }>("PUT", "/v1/montrics/settings", { people_names: on });
+/** The page's figures as a file the browser saves (a plain link would carry no sign-in). path is /v1/montrics.csv or /v1/montrics/rows.csv with the page's filters. */
+export async function downloadMontricsCsv(path: string, name = "montrics.csv"): Promise<void> {
+  const res = await fetch(`${base()}${path}`, { headers: authHeaders() });
+  await failIfNotOk(res);
+  const url = URL.createObjectURL(await res.blob());
+  try { const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+}
+
+// Connections (Settings, Connections): every outside part, read from the server, which asks the loki command (release 13.11.0, contract C6).
+export type PartKind = "code-host" | "deploy" | "database" | "secrets" | "notices" | "model";
+export type PartMark = "real" | "stand-in" | "not run";
+export interface ConnectionRow {
+  id: string; kind: PartKind; name: string; title: string; is_default: boolean; stand_in: boolean; can: string[]; cannot: { call: string; why: string }[]; key_where: string | null;
+  mark: PartMark; mark_words: string; against: string | null; checked_at: string | null; last_answered_at: string | null; last_answer: "answered" | "did not answer" | null; last_note: string | null;
+  off: boolean; actions: ("test" | "remove" | "put_back")[]; remove_instead: string | null;
+}
+export interface Connections { rows: ConnectionRow[]; groups: { kind: PartKind; title: string }[]; read_at: string }
+export interface NoticeRecord { channel: string; outcome: "delivered" | "failed" | "unknown"; note: string; at: string; stand_in: boolean }
+export interface NoticeTest { results: NoticeRecord[]; none_set: boolean; /** set by a person and still sent nothing, with the reason */ silent?: { channel: string; note: string }[] }
+const partPath = (r: { kind: string; name: string }): string => `/v1/connections/${encodeURIComponent(r.kind)}/${encodeURIComponent(r.name)}`;
+export const getConnections = (): Promise<Connections> => get<Connections>("/v1/connections");
+export const testConnection = (r: { kind: string; name: string }): Promise<{ id: string; ok: boolean; note: string; at: string }> => sendJson("POST", `${partPath(r)}/test`, {});
+export const removeConnection = (r: { kind: string; name: string }): Promise<{ id: string; off: true; note: string }> => sendJson("DELETE", partPath(r), {});
+export const restoreConnection = (r: { kind: string; name: string }): Promise<{ id: string; off: false; note: string }> => sendJson("POST", `${partPath(r)}/restore`, {});
+export const testNotices = (channel?: string): Promise<NoticeTest> => sendJson("POST", "/v1/notices/test", channel ? { channel } : {});
+
+
+// ---- Recurring jobs: work that starts by itself (server routes/lines.ts). ----
+export interface LineRun { firing: string; due_at: string; fired_at: string | null; cause: "schedule" | "webhook" | "once"; late: boolean; state: "fired" | "refused" | "skipped_off"; note: string | null; by: string | null; run: { source_id: string; run_id: string } | null; label: string | null; usd: number | null }
+export interface LineView {
+  id: string; name: string; repo: string; file: string; sha256: string; when: string; what: string; where: string; leave: string; owner: string; stand_in: string; off: boolean; off_by: string | null; off_at: string | null;
+  /** its file waits for a person's yes */ waits: "moved" | "new" | "changed" | null; /** who turned this version on */ on_by: string | null; next_due: string | null;
+  lamp: "green" | "red" | "off" | "new" | "waits"; lamp_word: string; lamp_why: string; runs: LineRun[]; runs_total: number; usd_total: number | null; usd_runs: number; pace_usd_week: number | null; pace_say: string;
+  /** where a sender posts to, for a job that starts from a web call */ call: string | null; moved_from: string | null; trace_id: string | null; actions: NeedAction[];
+}
+export interface LinesAnswer { jobs: LineView[]; bad: { repo: string; file: string; why: string }[]; read_at: string; keeper: { alive: boolean; last_tick_at: string | null } }
+export const getLines = (): Promise<LinesAnswer> => get<LinesAnswer>("/v1/jobs");
+
+// ---- Where a person is told (server routes/connections.ts, notices.ts). ----
+export interface NoticeChoice {
+  person: string; /** why this Hub tells this person nothing itself, or null */ say?: string | null; channels: string[]; available: { channel: string; set: boolean; off: boolean; where: string; stand_in: boolean }[];
+  record: { question_key: string; channel: string; outcome: "delivered" | "failed" | "unknown"; note: string | null; stand_in: boolean; at: string; run: { source_id: string; run_id: string } | null }[];
+}
+export const getNoticeChoice = (): Promise<NoticeChoice> => get<NoticeChoice>("/v1/notices/choice");
+export const putNoticeChoice = (channels: string[]): Promise<NoticeChoice> => sendJson("PUT", "/v1/notices/choice", { channels });

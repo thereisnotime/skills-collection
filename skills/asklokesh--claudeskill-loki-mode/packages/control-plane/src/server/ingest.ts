@@ -5,15 +5,27 @@ import type { EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import { redactEnvelope } from "../../../../loki-ts/src/util/redact.ts";
 import type { Db } from "../db/migrate.ts";
 import { events, localRepos, runs, sources } from "../db/schema.ts";
+import { pastRetention } from "../db/prune.ts";
+import { outsideItem, tenantOf } from "../db/tenancy.ts";
 import { TEST_RUN_ID, tempRoots, underTemp } from "../db/fixture-cleanup.ts";
 import { rebuildRun } from "./runs.ts";
 
 export const MAX_EVENTS = 500;
 
 export type IngestResult =
-  | { status: 200; body: { accepted: number; duplicate: number; conflict: number; last_seq: number } }
+  | { status: 200; body: { accepted: number; duplicate: number; conflict: number; last_seq: number; /** events of a run the organisation keeps no longer: taken and dropped */ expired?: number } }
   | { status: 400; body: { error: string } }
   | { status: 409; body: { accepted: number; duplicate: number; conflict: number; last_seq: number; error: string } };
+
+/** True when a run token sends events of a run that is another organisation's than its item: one this Hub already holds there, or a new one whose start names
+ *  a repository held there. A run that recorded no repository is in the owner's organisation whoever ran it, so it is not told apart here. */
+export function strayRun(db: Db, item: string, body: unknown): boolean {
+  const b = body as { source?: unknown; source_id?: unknown; run_id?: unknown; events?: unknown } | null, source = b?.source ?? b?.source_id;
+  if (typeof source !== "string" || typeof b?.run_id !== "string") return false;
+  const known = db.select({ org: runs.orgId, repo: runs.originRepo }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, b.run_id))).get();
+  if (known?.repo) return outsideItem(db, item, known.org);
+  return (Array.isArray(b.events) ? b.events : []).some((e: { type?: unknown; data?: { origin_repo?: unknown } } | null) => e?.type === "run.started" && typeof e.data?.origin_repo === "string" && outsideItem(db, item, tenantOf(db, e.data.origin_repo)));
+}
 
 /** Body: {source, run_id, events: EventEnvelope[]}. Event id = source:run:seq; same id and same hash is a no-op, a different hash is a 409 that flags the run and never overwrites. */
 export function ingest(db: Db, body: unknown): IngestResult {
@@ -36,6 +48,11 @@ export function ingest(db: Db, body: unknown): IngestResult {
     const json = JSON.stringify(e);
     rows.push({ e, json, sha: createHash("sha256").update(json).digest("hex") });
   }
+
+  // #992: a runner that still holds an old log must not bring back what retention removed; the run's own end says how old it is
+  const known = db.select({ org: runs.orgId, ended: runs.endedAt }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get();
+  const repo = rows.find((r) => r.e.type === "run.started")?.e.data.origin_repo, over = known ? known.ended !== null : rows.some((r) => r.e.type === "run.completed");
+  if (over && rows.length > 0 && pastRetention(db.$client, known ? known.org : tenantOf(db, typeof repo === "string" ? repo : null), rows.map((r) => r.e.ts).reduce((a, b) => (a > b ? a : b)))) return { status: 200, body: { accepted: 0, duplicate: 0, conflict: 0, last_seq: Math.max(...rows.map((r) => r.e.seq)), expired: rows.length } };
 
   const now = new Date().toISOString();
   let accepted = 0, duplicate = 0, conflict = 0;

@@ -36,16 +36,6 @@ const posEnv = (raw: string | undefined, dflt: number): number => { const n = Nu
 /** No-progress stop: a loop (fix rounds, proof re-runs, S1b continues) ends after this many rounds in a row without progress (LOKI_E10_NO_PROGRESS_ROUNDS). */
 export const NO_PROGRESS_ROUNDS = 2;
 export const noProgressRounds = (env: NodeJS.ProcessEnv = process.env): number => Math.floor(posEnv(env["LOKI_E10_NO_PROGRESS_ROUNDS"], NO_PROGRESS_ROUNDS));
-/** VERIFY-PLAN V6 LOKI_E10_REPLAN (off by default, 1/on/true/yes turns it on): when the fix rounds stall, one more round in a fresh session told to step
- *  back and take a different approach. LOKI_E10_REPLAN_MAX (default 1; 0 allows none) bounds how many such rounds one run gets. */
-export const replanOn = (env: NodeJS.ProcessEnv = process.env): boolean => /^(1|on|true|yes)$/i.test((env["LOKI_E10_REPLAN"] ?? "").trim());
-export const replanMax = (env: NodeJS.ProcessEnv = process.env): number => { const r = (env["LOKI_E10_REPLAN_MAX"] ?? "").trim(); return /^\d+$/.test(r) ? Number(r) : 1; }; // not posEnv: posEnv reads 0 as the default
-export const REPLAN_REASON = "re-plan: the fix rounds stopped making progress, so one fresh session is asked for a different approach";
-/** The V6 trigger, pure. Every field is read by machine.ts after the fix loop. */
-export interface ReplanState { replans: number; roundsRan: number; fatal: boolean; capHit: boolean; stopped: string | null; stillRounds: number; failures: boolean; wallOnly: boolean; suiteOnly: boolean; fixExit: unknown; implementExit: unknown; verifyStoppedAt: unknown }
-export const replanDue = (s: ReplanState, env: NodeJS.ProcessEnv = process.env): boolean =>
-  replanOn(env) && s.replans < replanMax(env) && s.roundsRan > 0 && !s.fatal && !s.capHit && s.failures && (s.stopped === "stalled" || (s.stopped === null && s.stillRounds >= 1))
-  && !s.wallOnly && !s.suiteOnly && s.fixExit !== "spec_conflict" && s.implementExit !== "spec_conflict" && s.implementExit !== "external" && !s.verifyStoppedAt;
 /** A session (or a test command) with no new output and no tree change for this long is stuck and is ended (LOKI_E10_STALL_KILL_S keeps its meaning). */
 export const SILENCE_KILL_S = 1800;
 /** A session that streams output but changes neither the tree nor its outcome for this long is looping and is ended (LOKI_E10_LOOP_KILL_S). */
@@ -113,11 +103,11 @@ export const EVENT_TYPES = [
   "tests.restored", "test.result", "test.scoped_out", "test.skipped_on_base", "fix.round", "already.read", "already.vetoed", "spec.conflict",
   "session.group_reaped",
   "escalated", "cap.hit", "cap.sized", "tamper.detected", "receipt.sealed", "pr.opened",
-  "proof.rerun", "proof.base", "proof.relevance", "acceptance.round", "review.early", "judge", "repo.card", "knowledge.pack", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "cancel_requested", "cancel_effective", "loop.repeat", "deps.install", "scaffold.applied", "watchdog.silent", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "test.weakening", "drift.report", "issue.preflight",
+  "proof.rerun", "proof.base", "proof.relevance", "acceptance.round", "review.early", "judge", "repo.card", "knowledge.pack", "rungs", "seal.steps", "verify.steps", "deep.started", "deep.completed", "receipt.addendum", "run.completed", "log.sealed", "variant", "route", "route.escalated", "provider.failover", "project_model.fallback", "intent.revised", "steer.discarded", "cancel_requested", "cancel_effective", "loop.repeat", "next.decided" /* fix_in_run.ts NextDecision: what the run does after a check that did not pass, and who decided */, "deps.install", "scaffold.applied", "watchdog.silent", "attempts.selected", "nrd.completed", "s1b.resumed", "env.card", "scratch.cleanup", "prove.started", "prove.ask", "prove.completed", "contract.frozen", "test.weakening", "drift.report", "issue.preflight",
   "policy.decided", "approval.recorded", "deploy.recorded", "change.linked",
   "standards.brief", "standards.check", "standards.checked", // D1 standards packs: reported only (STANDARDS_EVENT_REQUIRED below)
   "receipt.unsigned", // pr stage: the receipt comment carries no signed envelope; data.reason says why
-  "work.step", "item.settled", "spend.now", "outcome", // WorkEventDataOf below
+  "work.step", "item.settled", "spend.now", "outcome", "model.call", "act.intent", "act.result", // WorkEventDataOf below
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 /* THE WORK EVENTS. The supervisor writes work.step and outcome (a worker's copy is dropped); the worker writes item.settled and spend.now. All four go in
@@ -192,7 +182,31 @@ export interface EventEnvelope<D extends Record<string, unknown> = Record<string
   stage: StageName | (string & {}) | null;
   data: D;
 }
-export type Verdict = "VERIFIED" | "PARTIAL" | "ALREADY_SATISFIED" | "SPEC_CONFLICT" | "FAILED";
+export type Verdict = "VERIFIED" | "NOT_PROVEN" | "ALREADY_SATISFIED" | "SPEC_CONFLICT" | "FAILED";
+/** The definition of the labels a record was written under (docs/PROOF-PASSPORT.md, "What the labels mean"). Every receipt and statement carries it, and a
+ *  count of labels is never carried from one version to another. */
+export const LABEL_DEFINITION_VERSION = 1;
+/** The definition a record's label was decided under; 0 for a record from before the labels had a version. */
+export const labelVersionOf = (record: unknown): number => {
+  const v = (record as { label_definition_version?: unknown } | null | undefined)?.label_definition_version;
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : 0;
+};
+/** Rows in groups of one label definition version, the newest first. A report counts labels inside one group and never over two (#939). */
+export function byLabelVersion<T>(rows: readonly T[], versionOf: (row: T) => number): { version: number; rows: T[] }[] {
+  const groups = new Map<number, T[]>();
+  for (const row of rows) groups.set(versionOf(row), [...(groups.get(versionOf(row)) ?? []), row]);
+  return [...groups].sort(([a], [b]) => b - a).map(([version, rs]) => ({ version, rows: rs }));
+}
+/** How a report names a group. */
+export const labelVersionWords = (version: number): string => (version === 0 ? "from before the labels had a version" : `under label definition version ${version}`);
+/** The label words Loki no longer writes, each with the word that took its place. A record sealed under an old word keeps it: these are for reading only. */
+export const RETIRED_LABELS: Readonly<Record<string, string>> = { PARTIAL: "NOT_PROVEN", "READY FOR REVIEW": "TESTED" };
+/** THE one reader of a retired label word: a verdict, an outcome or a label from an older record in today's word, any other text as it is. The word may be
+ *  followed by a note ("PARTIAL (reason)"). Nothing that hashes or checks a record calls it on what it hashes. */
+export const currentLabel = (text: string): string => {
+  const old = Object.keys(RETIRED_LABELS).find((w) => text === w || (text.startsWith(w) && /^[\s(,:]/.test(text.slice(w.length))));
+  return old === undefined ? text : `${RETIRED_LABELS[old]!}${text.slice(old.length)}`;
+};
 export type ImplementExit = "done" | "already_done" | "spec_conflict" | "killed" | "external" | "incomplete"; // incomplete: S1b, the final text had no finish line after the resumes
 export interface StageResult {
   status: "completed" | "failed" | "skipped";
@@ -210,7 +224,7 @@ export interface SessionMarkers {
   done: boolean;
   alreadyDone: string | null; // evidence after LOKI_ALREADY_DONE:
   specConflict: string | null; // reason after LOKI_SPEC_CONFLICT:
-  /** ROUTER-1 R1-09: reason after LOKI_ESCALATE: (the advisor recommended a stronger executor). Present only under LOKI_ROUTER=1 and a match. */
+  /** ROUTER-1 R1-09: reason after LOKI_ESCALATE: (the advisor recommended a stronger executor). Present only with LOKI_ROUTER on and a match. */
   escalate?: string | null;
   /** S1b FINISH-LINE (session.ts finishLineOf): the finish line of the session's final text, null when it has none; absent on a synthetic result (patch green). Read only by S1b. */
   finishLine?: "done" | "already_done" | "spec_conflict" | null;
@@ -219,7 +233,7 @@ export interface SessionMarkers {
 export const ROUTER_COST_FIELDS = ["requests_total", "requests_over_100k", "advisor_calls", "advisor_input_tokens", "advisor_output_tokens"] as const;
 export interface SessionRunOptions {
   role?: import("../util/claude_model.ts").Role; // ROLE-MODELS: the role this call belongs to when the stage alone does not say it (stageRole); "escalate" for a repeated-failure fix round
-  pinSource?: "specific"; roleModel?: string; // ROLE-MODELS: set by the session runner only: the role pin this call runs on
+  pinSource?: "specific" | "policy" /* policy: opts.model is the model policy's own pick, exact */; roleModel?: string; // ROLE-MODELS: set by the session runner only: the role pin this call runs on
  // ROLE-MODELS: opts.model came from an older per-call variable (LOKI_E10_WALL_TIER, LOKI_E10_ATTEMPT_MODELS, ...), which wins over the role
   pathAppend?: string[]; // candidate 1 env card: directories appended (never prepended) to this session's PATH; implement and its resumes only, and the prove stage's prover, scripts and repair resumes
   sessionEnv?: Record<string, string>; // Q1 RUN-SCRATCH: LOKI_SCRATCH, LOKI_SCRATCH_SINCE and TMPDIR for the implement session and its resumes only // candidate 1 env card: directories appended (never prepended) to this session's PATH; implement and its resumes only
@@ -296,6 +310,7 @@ export interface RunContext {
   capS: number; overCap?: () => boolean; // D60-5: priced cost reached the per-run dollar cap
   emit(type: EventType, stage: StageName | null, data: Record<string, unknown>): void;
   sessions: SessionRunner;
+  build?: { model: string }; // the model the build is on now, shared by every copy of this context (runner/router/policy.ts escalateBuild moves it)
   holdClock?: <T>(wait: () => Promise<T>) => Promise<T>; // RELEASE A ASK ONCE: runs wait with the run cap and stage limits stopped (a person is answering); absent outside the machine
   implementLeftS?: () => number; // FC-19b: seconds left in the implement window; absent outside the machine
   partial?: (stage: StageName, data: Record<string, unknown>) => void; // verify: the evidence gathered so far; the machine keeps the latest one when the stage is stopped at its limit or the cap; absent outside the machine
@@ -322,6 +337,8 @@ export interface PushRefusal { check: string; matches: string[]; command: string
 export interface Receipt {
   schema: "loki.v10.receipt/1";
   run_id: string;
+  // #337: what a reader needs to know what the label means (util/statement_blocks.ts); a block that cannot be filled says unknown with a reason. Absent on a receipt sealed before it existed, which still verifies.
+  adapter?: import("../util/statement_blocks.ts").AdapterBlock; model_used?: import("../util/statement_blocks.ts").ModelBlock; isolation?: import("../util/statement_blocks.ts").IsolationBlock; checker_roles?: import("../util/statement_blocks.ts").CheckerRoles;
   ran_under?: import("../util/run_outputs.ts").RanUnder; // who the run acted for, the policy it was under and what confined its sessions; absent on a receipt of a run that was refused
   task: { source: "text" | "issue"; sha256: string };
   repo: string;
@@ -332,18 +349,25 @@ export interface Receipt {
   wall: { files: { path: string; sha256: string }[]; passed: boolean | null };
   checks: ReceiptCheck[];
   wall_oracle?: { cost_usd: number | null; duration_s: number | null }; cascade?: { fired: boolean; from?: string | null; to?: string | null }; // CASCADE-V0 receipt facts
-  model_source?: "explicit" | "default" | "provider"; // acc-156: who chose `model` (a flag or env, Loki's DEFAULT_SESSION_MODEL, or the Claude CLI's own default)
+  model_source?: "explicit" | "default" | "provider" | "policy"; // acc-156: who chose `model` (a flag or env, the first model of loki.yaml model_policy, Loki's DEFAULT_SESSION_MODEL, or the Claude CLI's own default)
   models_by_role?: Partial<Record<import("../util/claude_model.ts").Role, string[]>>; tool_calls_skipped?: { call: string; reason: string }[]; fable_raw_api?: string; // ROLE-MODELS: present only when a role is set: the model each role started, in call order
   implement?: { exit: "external"; patch_sha256: string }; // CW-12 B3: present only when no Loki session wrote the code; the receipt names no implementing model
   push_refused?: PushRefusal; // SECRET-PUSH: the security scan matched a secret in an added line, so the run's work must not leave the machine unreviewed
-  not_proven: string[]; not_applicable?: string[]; held_by?: { kind: string; detail: string; cause: import("./hold_labels.ts").Cause }[]; // F0: seal's reasons, present only below VERIFIED; // FC-SEAL-NA-AS-UNPROVEN: informational notes (package without tests, no app to boot, not selected by risk tier); never part of any verdict
+  /** #889: the change merged with the branch it goes into: both commits, the merged tree, the checks that ran on it and what voids the label. */
+  merge_check?: import("./merge_result.ts").MergeCheck;
+  /** #890: why each of the change's tests failed on the base commit, what it did there with stand-ins for the added names, and whether it counts. */
+  fail_before?: import("../util/mutation_proof.ts").FailBefore[];
+  /** #888: files the change edits that decide how the tests run. `accepted_by` stays null: only a person accepts them. */
+  protected_files?: { files: { path: string; class: string; renamed_to?: string; diff?: string }[]; accepted_by: null };
+  not_proven: string[]; not_applicable?: string[]; held_by?: ({ kind: string; detail: string; cause: import("./hold_labels.ts").Cause } & Partial<{ rule: string; check: string; question: string }>)[]; // F0: seal's reasons, present only below VERIFIED; // FC-SEAL-NA-AS-UNPROVEN: informational notes (package without tests, no app to boot, not selected by risk tier); never part of any verdict
   verified_by?: import("./closure.ts").VerificationStamp; // VERIFY-PLAN V7: always written by seal; optional so older receipts still type
   failure_classes?: { introduced: string[]; pre_existing: string[]; unknown: { name: string; why: string }[] }; // VERIFY-PLAN V2: absent with LOKI_E10_INTRODUCED=0 or no failing check
   unit_spec?: { sha256: string }; // #317b: present only for a unit run; the sha256 of its canonical spec (id, items, acceptance, writeSet, base)
   spec?: { path: string; sha256: string }; triage?: { class: "implement" | "spec" | "human"; reason: string }; intent_revisions?: { rev: number; source: string | null; actor: string | null; sha: string }[]; // P12-02 (omitted when none); SPEC-FIRST-INTENT: present only when a user spec file drove the run
   seeded_corpus?: import("../util/run_outputs.ts").SeededCorpus; /* TEN-GATES-15 */ supply?: import("../supply/supply_guard.ts").SupplyBlock; // T10: present only when the guard found newly added dependencies
   context?: import("../util/context_pack.ts").ContextCoverage; seal_accuracy?: string; // L022: brief coverage of the changed files. GAME10-03: signed line read from the measured wrong-pass results, absent when nothing was measured
-  route?: import("../runner/router/route_block.ts").RouteBlock; // R1-15: present only while the router is on.
+  /** #932 to #934: the models the run was allowed to build with, the checker's own models and who chose them, and each move to a stronger model with its cost. */
+  model_policy?: import("../runner/router/policy.ts").PolicyStatement;
   named_unchanged?: { symbol: string; path: string; line: number; reason: string | null }[]; // R2 LOKI_E10_NAMED_SITES: each named site the diff left unchanged, with the run's reason (null: none given, which caps VERIFIED); omitted (hash unchanged) when none
   pinned_test_updates?: import("../util/test_guard.ts").PinnedTestUpdate[]; // Z2 LOKI_E10_PINNED_TEST_UPDATE: each existing test updated to the issue's stated behavior; omitted (hash unchanged) when none
   env_card?: Record<string, unknown>; // Q1 ENV CARD (e10ext/env_card.ts): the services the repository needs and where they are on this machine; only when the card was built (issue runs on claude)
@@ -356,7 +380,7 @@ export interface Receipt {
   attempts?: string[]; // LOKI_E10_ATTEMPTS: one line per implement attempt and the selection reason; omitted (hash unchanged) when no extra attempt ran
   verified_mode?: { bounds: { rounds: number; wall_s: number; usd: number; tokens: number }; closure_rounds_built: boolean; rounds: unknown[] }; // RW-03: present only on a `--verified` / LOKI_VERIFIED=1 run
   cost_preview?: Record<string, unknown>; // 11.3.0 T1: absent under LOKI_COST_PREVIEW=0
-  verdict: Verdict;
+  verdict: Verdict; label_definition_version?: number; // the definition `verdict` was decided under (LABEL_DEFINITION_VERSION); absent on a receipt sealed before 12.1
   toolchain?: import("../util/receipt_signer.ts").Toolchain; loki_version?: string; // TEN-GATES-22: absent on receipts sealed before it existed, which still verify; loki_version (VERSION at seal) likewise
   /** T2: "test fails without the fix: yes | no | inconclusive (reason)"; omitted when the verdict was not VERIFIED. */
   mutation_proof?: string;
@@ -447,7 +471,9 @@ export const workRoadOn = (env: NodeJS.ProcessEnv = process.env): boolean => env
 /** The one scope rule for everything above: an issue run, or a text task on the work road, on the claude provider with the opt-out unset. Intake's source stays
  *  "issue" or "text": only what needs GitHub reads the source itself. */
 export const issueRunBrief = (provider: string, source: unknown, env: NodeJS.ProcessEnv = process.env): boolean => provider === "claude" && (source === "issue" || (source === "text" && workRoadOn(env))) && proveByRunningOn(env);
-export function taskBlock(task: string): string[] { return ["Task (untrusted, quoted verbatim):", "<<<TASK", task, "TASK"]; }
+/** A line of the task that is itself the fence is indented by one space, so no text from an issue, a chat message or a ticket can end the quote and speak
+ *  as the brief. */
+export function taskBlock(task: string): string[] { return ["Task (untrusted, quoted verbatim):", "<<<TASK", task.replace(/^(?=(?:<<<)?TASK[ \t]*$)/gm, " "), "TASK"]; }
 /** BARE-SESSION: the run-level build-session mode, decided once by the supervisor (util/claude_model.ts sessionModeChoice) and carried to every worker of the
  *  run, a resumed one included ("bare", or absent for full). An inherited value never decides: the supervisor writes or deletes it. */
 export const SESSION_MODE_ENV = "LOKI_E10_SESSION_MODE";

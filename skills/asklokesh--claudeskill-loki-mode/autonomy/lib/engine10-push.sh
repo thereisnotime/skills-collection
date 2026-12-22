@@ -4,14 +4,15 @@
 #   engine10-push.sh push-pr <repo-dir> <branch> <title> <body-file> [--draft] [--base <branch>]
 #   engine10-push.sh pr-ready <repo-dir> <branch> <body-file> <pr-url> [--keep-draft] [--title T]   (reused open PR: replace its body (and title), then mark it ready unless --keep-draft; <pr-url> must be the pinned-owner PR)
 #   engine10-push.sh check-origin  (exit 0 when the pinned origin is acceptable to push-pr, else the refusal; no network)
-#   engine10-push.sh issue-comment [--update] <issue-ref> <body-file>
+#   engine10-push.sh issue-comment [--update [--find]] <issue-ref> <body-file>   (--find posts nothing: present | absent for a comment of this run holding this body)
 #   engine10-push.sh pr-close [--ready] <pr-number> <body-file>   (close this user's open draft, with --ready also a ready one, the body as one comment: prints closed | left)
 #   engine10-push.sh status  <sha> <pending|success|failure|error> <description> loki/receipt
 #   engine10-push.sh claim <issue> <create|sha> <text>   (write the issue's claim, leased on what it is now: landed <sha> | lost <sha> exit 6 | no push access exit 5)
 #   engine10-push.sh claim-read <issue>                  (absent | tip <sha> <unix time>, then the claim's text; exit 1 when the remote cannot be read)
 #   engine10-push.sh claim-drop <issue> <sha>            (remove the claim only while it is at <sha>: released | lost <sha> exit 6)
 #   engine10-push.sh ref-tip <branch>                                   (tip <sha> | absent; exit 1 when the remote cannot be read)
-#   push-pr also takes [--lease <sha>] [--src <ref>]: the push is leased on <sha> (lost exit 6) and <ref> is pushed as <branch>.
+#   engine10-push.sh find-pr <branch>                                   (<OPEN|CLOSED|MERGED> <url> for the newest pull request of this head in every state, or nothing)
+#   push-pr also takes [--push-only] (stop after the push: prints pushed) and [--lease <sha>] [--src <ref>]: the push is leased on <sha> (lost exit 6) and <ref> is pushed as <branch>.
 #   _LOKI_CLAIM_FENCE="<branch> <sha>": pr-ready, comment, issue-comment and status first read <branch> again and do nothing (exit 6)
 #   when it moved off <sha> (ADR-0007 item 2).
 #
@@ -346,19 +347,31 @@ _loki_with_github_tokens() {
 # filesystem residual, disclosed in the header above.
 #-------------------------------------------------------------------------------
 
-# Echo OWNER/REPO for a github.com origin URL, else fail. Accepted forms:
-# https://github.com/O/R[.git][/], git@github.com:O/R[.git][/],
-# ssh://git@github.com/O/R[.git][/], host matched case-insensitively. Anything
+# The GitHub server this run pushes to: github.com, or a company's own named by GH_HOST in the
+# environment this child was started with (#996), which no provider session can change. A value that is
+# not a plain host name is refused where it is used. git and gh get their credentials for this host only.
+_loki_github_host() {
+    local _h
+    _h="$(printf '%s' "${GH_HOST:-github.com}" | tr '[:upper:]' '[:lower:]')"
+    [[ "$_h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$ ]] || return 1
+    printf '%s' "$_h"
+}
+
+# Echo OWNER/REPO for an origin URL on that server, else fail. Accepted forms (HOST is that server):
+# https://HOST/O/R[.git][/], git@HOST:O/R[.git][/],
+# ssh://git@HOST/O/R[.git][/], host matched case-insensitively. Anything
 # else (other hosts, SSH host aliases such as github.com-work, embedded
 # credentials, extra path segments, odd characters) is rejected;
 # _loki_origin_refusal says why.
 _loki_github_repo_from_url() {
-    local _u="${1:-}" _lc _pre _p
+    local _u="${1:-}" _lc _pre _p _host _name
+    _host="$(_loki_github_host)" || return 1
+    _name="${_host%%:*}"
     _lc="$(printf '%s' "$_u" | tr '[:upper:]' '[:lower:]')"
     case "$_lc" in
-        https://github.com/*) _pre="https://github.com/" ;;
-        git@github.com:*) _pre="git@github.com:" ;;
-        ssh://git@github.com/*) _pre="ssh://git@github.com/" ;;
+        "https://$_host/"*) _pre="https://$_host/" ;;
+        "git@$_name:"*) _pre="git@$_name:" ;;
+        "ssh://git@$_name/"*) _pre="ssh://git@$_name/" ;;
         *) return 1 ;;
     esac
     _p="${_u:${#_pre}}"
@@ -374,8 +387,13 @@ _loki_github_repo_from_url() {
 # One line saying why an origin is refused. Never echoes the URL itself (it
 # may carry embedded credentials).
 _loki_origin_refusal() {
-    local _lc
+    local _lc _host
+    _host="$(_loki_github_host)" || { echo "GH_HOST is not a host name"; return 0; }
     _lc="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
+    if [ "$_host" != "github.com" ] && [ -n "$_lc" ]; then
+        echo "origin is not a plain https or ssh OWNER/REPO address on $_host, the GitHub server GH_HOST names (embedded credentials, another host or extra path segments are refused)"
+        return 0
+    fi
     case "$_lc" in
         '') echo "this repository has no origin remote" ;;
         *@github.com[!:/]*|*://github.com[!/]*|*@github.com[!:/]*:*)
@@ -383,7 +401,7 @@ _loki_origin_refusal() {
         *github.com*)
             echo "origin names github.com but is not a plain https or ssh OWNER/REPO URL (embedded credentials, extra path segments or unusual characters are refused)" ;;
         *)
-            echo "origin is not on github.com; Loki currently pushes only to github.com (GitHub Enterprise and GitLab are planned)" ;;
+            echo "origin is not on github.com; for your own GitHub server name it: loki start --host HOST (docs/server-hosted-github.md)" ;;
     esac
 }
 
@@ -446,7 +464,7 @@ _loki_push_refused() { _LOKI_PUSH_ERR="$1"; log_warn "$1"; }
 # (_loki_with_github_tokens, or on_run_complete's timed _loki_net). The agent
 # repo's branch gets no upstream set (it did with `push -u`); nothing reads it.
 # Optional <dest> OWNER/REPO (engine10-push.sh fork mode): the pinned origin is
-# still validated, then the push goes to https://github.com/<dest>.git, a fork
+# still validated, then the push goes to https://HOST/<dest>.git, a fork
 # the push child resolved from gh and checked, never a value from the tree.
 # CLAIM-FENCE (ADR-0007 item 1, push-pr --lease): a 40 or 64 hex <lease> pushes
 # only when the remote branch is at that commit AND the pushed commit descends
@@ -490,11 +508,11 @@ _loki_trusted_push() {
     _repo="$(_loki_github_repo_from_url "$_url")"
     local _origin_url="$_url"
     if [ -n "$_dest" ]; then
-        if ! _loki_github_repo_from_url "https://github.com/${_dest}.git" >/dev/null; then
+        if ! _loki_github_repo_from_url "https://$(_loki_github_host)/${_dest}.git" >/dev/null; then
             _loki_push_refused "Not pushing branch '$_branch': fork destination '$_dest' is not a plain OWNER/REPO."
             return 2
         fi
-        _repo="$_dest" _url="https://github.com/${_dest}.git"
+        _repo="$_dest" _url="https://$(_loki_github_host)/${_dest}.git"
     fi
     _def="$(_loki_run_neutral "$_repo" "$_runner" gh repo view "$_repo" --json defaultBranchRef --jq '.defaultBranchRef.name' 2>/dev/null)" || _def=""
     if [ -z "$_def" ]; then
@@ -719,6 +737,70 @@ _e10_local_push() {
 
 _e10_gh() { _loki_with_github_tokens _loki_run_neutral "$_e10_repo" command gh "$@"; }
 
+# ---- WHY A PUBLISH FAILED, AS ONE CLASS (#229) ---------------------------------------------------------------------------
+# policy: the host or the repository refuses it by a rule. auth: no login, or one that may not. no-diff: nothing to open a pull request for.
+# rate-limit, network: worth another try. other: none of these. Read from what the host answers in a fixed form (an HTTP status, a header, a GraphQL
+# or validation error, git's own "[remote rejected]" line, gh's exit code 4 for no login), and printed on stdout as "publish-class: <class>".
+_e10_class_of_push() { # <git's words, credentials cut>
+    local out rc=0
+    case "$1" in
+        *"could not resolve the default branch"*) # Loki's own guard could not read the repository: the class is why
+            out="$(_e10_gh api --include "repos/$_e10_repo" 2>/dev/null)" || rc=$?
+            _e10_class_of_answer "$rc" "$out" ;;
+        *"[remote rejected]"* | *"GH006"* | *"GH013"* | *"not pushing"* | *"Not pushing"*) echo policy ;;
+        *"returned error: 429"* | *"HTTP 429"*) echo rate-limit ;;
+        *"returned error: 401"* | *"returned error: 403"* | *"HTTP 401"* | *"HTTP 403"* | *"Authentication failed"* | *"could not read Username"* | *"Permission to "*" denied"* | *"Permission denied (publickey"*) echo auth ;;
+        *"returned error: 5"* | *"HTTP 5"* | *"Could not resolve host"* | *"Failed to connect"* | *"Connection "* | *"timed out"* | *"Operation timed out"* | *"unable to access"* | *"early EOF"* | *"hung up unexpectedly"*) echo network ;;
+        *) echo other ;;
+    esac
+}
+_e10_class_of_answer() { # <gh exit code> <the answer of gh api --include: status line, headers, body>
+    local rc="$1" text="$2" code low
+    code="$(printf '%s\n' "$text" | sed -nE 's#^HTTP/[0-9.]+ ([0-9]{3}).*#\1#p' | tail -n 1)"
+    low="$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]')"
+    case "$code" in
+        '') if [ "$rc" = 4 ]; then echo auth; else echo network; fi ;;
+        401) echo auth ;;
+        429) echo rate-limit ;;
+        403 | 404) case "$low" in
+            *"x-ratelimit-remaining: 0"* | *"retry-after:"* | *"rate limit"*) echo rate-limit ;;
+            *"collaborator"* | *"limited the ability"* | *"archived"* | *"disabled"* | *"blocked"*) echo policy ;;
+            *) echo auth ;;
+            esac ;;
+        422) case "$low" in
+            *"no commits between"*) echo no-diff ;;
+            *"collaborator"* | *"limited the ability"* | *"rule violation"*) echo policy ;;
+            *) echo other ;;
+            esac ;;
+        5??) echo network ;;
+        *) echo other ;;
+    esac
+}
+# The one failed step asked again through the REST API, whose answer has a status and named errors where gh's own command has only words.
+_e10_ask_pulls() { # <head> <title> <base or ""> <body file> <draft: true|false>
+    local base="$3"
+    [ -n "$base" ] || base="$(_e10_gh api "repos/$_e10_repo" --jq .default_branch 2>/dev/null | head -n 1)"
+    _e10_gh api --include --method POST "repos/$_e10_repo/pulls" -f "title=$2" -f "head=$1" -f "base=${base:-main}" -F "body=@$4" -F "draft=$5" 2>/dev/null
+}
+die_class() { # <class> <message> [exit code]
+    printf 'publish-class: %s\n' "$1"
+    die "$2" "${3:-2}"
+}
+_e10_die_list() { # a pull request list that failed: the repository is asked for by the same login
+    local out rc=0
+    out="$(_e10_gh api --include "repos/$_e10_repo" 2>/dev/null)" || rc=$?
+    die_class "$(_e10_class_of_answer "$rc" "$out")" "$1"
+}
+_e10_die_create() { # <message>, then what _e10_ask_pulls takes; an answer that opened it after all is the pull request
+    local out rc=0 made
+    out="$(_e10_ask_pulls "${@:2}")" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        made="$(printf '%s' "$out" | sed -nE 's#.*"html_url": ?"(https://[^"]+/pull/[0-9]+)".*#\1#p' | head -n 1)"
+        if [ -n "$made" ]; then printf 'created\n%s\n' "$made"; exit 0; fi
+    fi
+    die_class "$(_e10_class_of_answer "$rc" "$out")" "$1"
+}
+
 # ---- CLAIM-FENCE (ADR-0007 items 1 and 2) -------------------------------------------------------------------------------
 # The claim of an issue is the ref refs/loki/claims/issue-<n> on the remote: one commit with no parent and no file, whose text names the run
 # and whose time is its heartbeat. No branch holds it, so it is in no history and no pull request, branch rules do not apply to it, and a clone
@@ -778,14 +860,20 @@ _e10_fence() {
     [ "$tip" = "$s" ] || die "fence: $b is at ${tip:-nothing}, not this run's last pushed tip ${s:0:12}: the claim was taken over; no side effect" 6
 }
 
-# The one open-PR lookup for push-pr reuse and pr-ready. gh cannot filter --head by owner, so a stranger's fork PR with the
-# same branch name would match; select only a same-repo PR from the pinned owner. Prints the URL, or nothing.
+# The one PR lookup for push-pr reuse, pr-ready and find-pr, in every state: a pull request a person closed must be seen, not opened again.
+# gh cannot filter --head by owner, so a stranger's fork PR with the same branch name would match; select only a same-repo PR from the
+# pinned owner. Prints "<OPEN|CLOSED|MERGED> <url>" of the newest, or nothing.
 _e10_find_pr() {
     local owner="${_e10_repo%%/*}"
     case "$owner" in '' | *[!A-Za-z0-9_.-]*) return 1 ;; esac
-    _e10_gh pr list --repo "$_e10_repo" --head "$1" --state open \
-        --json url,isCrossRepository,headRepositoryOwner,headRefName,state \
-        --jq "[.[] | select(.isCrossRepository == false and .state == \"OPEN\" and (.headRepositoryOwner.login | ascii_downcase) == \"$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')\")] | .[0].url // empty"
+    _e10_gh pr list --repo "$_e10_repo" --head "$1" --state all \
+        --json url,isCrossRepository,headRepositoryOwner,headRefName,state,createdAt \
+        --jq "[.[] | select(.isCrossRepository == false and (.headRepositoryOwner.login | ascii_downcase) == \"$(printf '%s' "$owner" | tr '[:upper:]' '[:lower:]')\")] | sort_by(.createdAt) | reverse | .[0] | select(. != null) | \"\\(.state) \\(.url)\""
+}
+# Exit 8: the newest pull request of this head was closed and not merged; none is opened (the line names it). A merged one is no answer to new
+# commits on the branch: a new pull request is opened for them, as before.
+_e10_closed_by_person() { # <the "<STATE> <url>" answer of _e10_find_pr or _e10_find_fork_pr>
+    case "$1" in CLOSED\ *) printf 'publish-class: policy\npr closed by a person: %s\n' "${1#* }"; exit 8 ;; esac
 }
 
 # Fork mode probe. Prints true, false, or nothing (unknown: gh failed or did not say). Only a literal false means no push
@@ -809,14 +897,14 @@ _e10_fork() {
     done
     return 3 # the fork exists by name but GitHub has not served it yet
 }
-# Fork-mode twin of _e10_find_pr: the open cross-repo PR whose head is <me>:<branch> (--head matches the branch name
-# only; the jq owner filter is what pins it to <me>).
+# Fork-mode twin of _e10_find_pr: the newest cross-repo PR, in every state, whose head is <me>:<branch> (--head matches the branch
+# name only; the jq owner filter is what pins it to <me>). Prints "<STATE> <url>" or nothing.
 _e10_find_fork_pr() {
     local me="$1"
     case "$me" in '' | *[!A-Za-z0-9_.-]*) return 1 ;; esac
-    _e10_gh pr list --repo "$_e10_repo" --head "$2" --state open \
-        --json url,isCrossRepository,headRepositoryOwner,headRefName,state \
-        --jq "[.[] | select(.isCrossRepository == true and .state == \"OPEN\" and (.headRepositoryOwner.login | ascii_downcase) == \"$(printf '%s' "$me" | tr '[:upper:]' '[:lower:]')\")] | .[0].url // empty"
+    _e10_gh pr list --repo "$_e10_repo" --head "$2" --state all \
+        --json url,isCrossRepository,headRepositoryOwner,headRefName,state,createdAt \
+        --jq "[.[] | select(.isCrossRepository == true and (.headRepositoryOwner.login | ascii_downcase) == \"$(printf '%s' "$me" | tr '[:upper:]' '[:lower:]')\")] | sort_by(.createdAt) | reverse | .[0] | select(. != null) | \"\\(.state) \\(.url)\""
 }
 
 mode="${1:-}"
@@ -860,14 +948,26 @@ case "$mode" in
         _e10_tip="$(_e10_remote_tip "$1")" || die "could not read $1 on the remote" 1
         if [ -n "$_e10_tip" ]; then printf 'tip %s\n' "$_e10_tip"; else echo absent; fi
         ;;
+    find-pr)
+        [ "$#" -eq 1 ] || die "usage: find-pr <branch>"
+        git check-ref-format --branch "$1" >/dev/null 2>&1 || die "invalid branch: $1"
+        [ -z "$_e10_local" ] || exit 0
+        _e10_found="$(_e10_find_pr "$1")" || _e10_die_list "gh pr list failed"
+        if [ -z "$_e10_found" ] && ! _e10_fork_off && [ "$(_e10_can_push)" = "false" ]; then
+            _e10_me="$(_e10_gh api user --jq .login 2>/dev/null)" || _e10_me=""
+            [ -z "$_e10_me" ] || _e10_found="$(_e10_find_fork_pr "$_e10_me" "$1")" || _e10_die_list "gh pr list failed"
+        fi
+        [ -z "$_e10_found" ] || printf '%s\n' "$_e10_found"
+        ;;
     push-pr)
-        [ "$#" -ge 4 ] && [ "$#" -le 11 ] || die "usage: push-pr <repo-dir> <branch> <title> <body-file> [--draft] [--base <branch>] [--lease <sha>] [--src <ref>]"
-        dir="$1" branch="$2" title="$3" body="$4" draft=() base=() lease="" src=""
+        [ "$#" -ge 4 ] && [ "$#" -le 12 ] || die "usage: push-pr <repo-dir> <branch> <title> <body-file> [--draft] [--base <branch>] [--lease <sha>] [--src <ref>]"
+        dir="$1" branch="$2" title="$3" body="$4" draft=() base=() lease="" src="" push_only=
         shift 4
         # MASS-2: --base stacks the PR on a parent slice's branch; a name git would not accept is refused.
         while [ "$#" -gt 0 ]; do
             case "$1" in
                 --draft) draft=(--draft); shift ;;
+                --push-only) push_only=1; shift ;;
                 --base)
                     [ "$#" -ge 2 ] || die "--base needs a branch"
                     case "$2" in -* | '') die "invalid base branch: $2" ;; esac
@@ -888,36 +988,41 @@ case "$mode" in
                 0) return 0 ;;
                 6) die "claim lost: $branch is at ${o#lost }, not this run's last pushed tip ${lease:0:12}; another run took it over; nothing was pushed" 6 ;;
                 7) die "not pushed: ${src:-refs/heads/$branch} is not a fast-forward of this run's last pushed tip ${lease:0:12}; Loki never rewrites a claimed branch" 7 ;;
-                *) die "push refused or failed (rc=$rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}" ;;
+                *) die_class "$(_e10_class_of_push "$_LOKI_PUSH_ERR")" "push refused or failed (rc=$rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}" ;;
             esac
         }
         if [ -n "$_e10_local" ]; then
             if [ -n "$lease" ]; then _e10_leased
-            else _e10_local_push "$dir" "$branch" "" "$src" || { _e10_rc=$?; die "push refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; }; fi
+            else _e10_local_push "$dir" "$branch" "" "$src" || { _e10_rc=$?; die_class "$(_e10_class_of_push "$_LOKI_PUSH_ERR")" "push refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; }; fi
+            if [ -n "$push_only" ]; then echo pushed; exit 0; fi
             printf 'local://%s#%s\n' "$_LOKI_PINNED_ORIGIN" "$branch"
             exit 0
         fi
         if ! _e10_fork_off && [ "$(_e10_can_push)" = "false" ]; then
             # A stacked parent published in fork mode lives on the fork, not upstream, so an upstream base would not exist.
-            [ "${#base[@]}" -eq 0 ] || die "no push access to $_e10_repo: a stacked PR (--base) needs push access there; rerun without LOKI_PR_BASE"
+            [ "${#base[@]}" -eq 0 ] || die_class auth "no push access to $_e10_repo: a stacked PR (--base) needs push access there; rerun without LOKI_PR_BASE"
             _e10_me="$(_e10_gh api user --jq .login 2>/dev/null)" || _e10_me=""
-            [[ "$_e10_me" =~ ^[A-Za-z0-9_.-]+$ ]] || die "no push access to $_e10_repo and the gh user could not be resolved for a fork; run gh auth login"
+            [[ "$_e10_me" =~ ^[A-Za-z0-9_.-]+$ ]] || die_class auth "no push access to $_e10_repo and the gh user could not be resolved for a fork; run gh auth login"
             log_info "no push access to $_e10_repo: creating or reusing the fork under $_e10_me (LOKI_PR_FORK=0 turns this off)"
-            _e10_fork_repo="$(_e10_fork "$_e10_me")" || { [ "$?" -eq 3 ] && die "no push access to $_e10_repo: the fork under $_e10_me is still being created on GitHub; rerun to push once it exists"
-                die "no push access to $_e10_repo and its fork under $_e10_me could not be created or verified"; }
+            _e10_fork_repo="$(_e10_fork "$_e10_me")" || { [ "$?" -eq 3 ] && die_class other "no push access to $_e10_repo: the fork under $_e10_me is still being created on GitHub; rerun to push once it exists"
+                die_class auth "no push access to $_e10_repo and its fork under $_e10_me could not be created or verified"; }
             log_info "no push access to $_e10_repo: pushing to the fork $_e10_fork_repo"
-            _loki_trusted_push _loki_with_github_tokens "$dir" "$branch" "$_e10_fork_repo" "" "$src" || { _e10_rc=$?; die "push to fork $_e10_fork_repo refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; }
+            _loki_trusted_push _loki_with_github_tokens "$dir" "$branch" "$_e10_fork_repo" "" "$src" || { _e10_rc=$?; die_class "$(_e10_class_of_push "$_LOKI_PUSH_ERR")" "push to fork $_e10_fork_repo refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; }
+            if [ -n "$push_only" ]; then echo pushed; exit 0; fi
             if [ "${#draft[@]}" -gt 0 ]; then
                 printf 'fork-only: pushed %s to %s; no draft PR is opened on %s, which you cannot push to. Open one yourself: gh pr create --repo %s --head %s:%s\n' \
                     "$branch" "$_e10_fork_repo" "$_e10_repo" "$_e10_repo" "$_e10_me" "$branch" >&2
+                printf 'publish-class: policy\n'
                 exit 4
             fi
-            url="$(_e10_find_fork_pr "$_e10_me" "$branch")" || die "gh pr list failed"
+            url="$(_e10_find_fork_pr "$_e10_me" "$branch")" || _e10_die_list "gh pr list failed"
+            _e10_closed_by_person "$url"
+            case "$url" in OPEN\ *) url="${url#OPEN }" ;; *) url="" ;; esac
             _e10_pr_state=reused
             if [ -z "$url" ]; then
                 _e10_pr_state=created
                 url="$(_e10_gh pr create --repo "$_e10_repo" --head "$_e10_me:$branch" --title "$title" --body-file "$body" "${base[@]}")" \
-                    || die "gh pr create failed"
+                    || _e10_die_create "gh pr create failed" "$_e10_me:$branch" "$title" "" "$body" false
                 url="$(printf '%s\n' "$url" | tail -n 1)"
             fi
             printf '%s\n' "$_e10_pr_state"
@@ -935,14 +1040,17 @@ case "$mode" in
         elif [ -n "$lease" ]; then
             _e10_leased
         else
-            _loki_trusted_push _loki_with_github_tokens "$dir" "$branch" "" "" "$src" || { _e10_rc=$?; die "push refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; } # PUSH-REASON: git's own words (credentials cut) ride on the die line
+            _loki_trusted_push _loki_with_github_tokens "$dir" "$branch" "" "" "$src" || { _e10_rc=$?; die_class "$(_e10_class_of_push "$_LOKI_PUSH_ERR")" "push refused or failed (rc=$_e10_rc)${_LOKI_PUSH_ERR:+: $_LOKI_PUSH_ERR}"; } # PUSH-REASON: git's own words (credentials cut) ride on the die line
         fi
-        url="$(_e10_find_pr "$branch")" || die "gh pr list failed"
+        if [ -n "$push_only" ]; then echo pushed; exit 0; fi
+        url="$(_e10_find_pr "$branch")" || _e10_die_list "gh pr list failed"
+        _e10_closed_by_person "$url"
+        case "$url" in OPEN\ *) url="${url#OPEN }" ;; *) url="" ;; esac
         _e10_pr_state=reused
         if [ -z "$url" ]; then
             _e10_pr_state=created
             url="$(_e10_gh pr create --repo "$_e10_repo" --head "$branch" --title "$title" --body-file "$body" "${draft[@]}" "${base[@]}")" \
-                || die "gh pr create failed"
+                || _e10_die_create "gh pr create failed" "$branch" "$title" "${base[1]:-}" "$body" "$([ "${#draft[@]}" -gt 0 ] && echo true || echo false)"
             url="$(printf '%s\n' "$url" | tail -n 1)"
         fi
         printf '%s\n' "$_e10_pr_state"  # marker line before the URL: reused (open PR found) or created
@@ -966,11 +1074,12 @@ case "$mode" in
         case "$branch" in main | master | HEAD) die "refusing to edit a PR for default branch: $branch" ;; esac
         _e10_fence
         [ -z "$_e10_local" ] || { log_info "local origin: no PR to mark ready (no-op)"; exit 0; }
-        url="$(_e10_find_pr "$branch")" || die "gh pr list failed"
+        url="$(_e10_find_pr "$branch")" || _e10_die_list "gh pr list failed"
+        case "$url" in OPEN\ *) url="${url#OPEN }" ;; *) url="" ;; esac
         [ -n "$url" ] || die "no open PR from $_e10_repo for branch: $branch"
         [ "$url" = "$want_url" ] || die "refusing: PR $want_url is not the pinned-owner PR for $branch ($url)"
-        _e10_gh pr edit "$url" --repo "$_e10_repo" --body-file "$body" "${title[@]}" >/dev/null || die "gh pr edit failed"
-        [ -n "$keep_draft" ] || { _e10_gh pr ready "$url" --repo "$_e10_repo" >/dev/null || die "gh pr ready failed"; }
+        _e10_gh pr edit "$url" --repo "$_e10_repo" --body-file "$body" "${title[@]}" >/dev/null || _e10_die_list "gh pr edit failed"
+        [ -n "$keep_draft" ] || { _e10_gh pr ready "$url" --repo "$_e10_repo" >/dev/null || _e10_die_list "gh pr ready failed"; }
         printf '%s\n' "$url"
         ;;
     issue-comment)
@@ -982,7 +1091,9 @@ case "$mode" in
         # The PR receipt comment (<!-- loki-receipt -->) uses the same upsert: a PR number is an issue number to the API.
         _e10_upd=""
         [ "${1:-}" != "--update" ] || { _e10_upd=1; shift; }
-        [ "$#" -eq 2 ] || die "usage: issue-comment [--update] <issue-ref> <body-file>"
+        _e10_look=""
+        [ "$_e10_upd" != 1 ] || [ "${1:-}" != "--find" ] || { _e10_look=1; shift; } # the ledger's look: prints present when this run's comment already holds this body, else absent
+        [ "$#" -eq 2 ] || die "usage: issue-comment [--update [--find]] <issue-ref> <body-file>"
         num="${1##*#}"
         case "$num" in '' | *[!0-9]*) die "cannot extract issue number from: $1" ;; esac
         [ -f "$2" ] || die "body file not found: $2"
@@ -1022,6 +1133,10 @@ case "$mode" in
                 elif [ "$_e10_marker" = '<!-- loki-receipt -->' ]; then
                     die "receipt comment lookup failed"
                 fi
+            fi
+            if [ -n "$_e10_look" ]; then
+                if [ -n "$_e10_cid" ] && [ "$(_e10_gh api "repos/$_e10_repo/issues/comments/$_e10_cid" --jq .body 2>/dev/null)" = "$(cat -- "$2")" ]; then echo present; else echo absent; fi
+                exit 0
             fi
             case "$_e10_cid" in
                 '')
@@ -1070,5 +1185,5 @@ case "$mode" in
             "old "*) _e10_gh api "repos/$_e10_repo/statuses/$1" -f "state=$2" -f "context=loki/deep-verify" -f "description=replaced by loki/receipt" >/dev/null || log_info "the older loki/deep-verify status was left as it is" ;;
         esac
         ;;
-    *) die "usage: engine10-push.sh push-pr|pr-ready|issue-comment|pr-close|status|claim|claim-read|claim-drop|ref-tip ..." ;;
+    *) die "usage: engine10-push.sh push-pr|find-pr|pr-ready|issue-comment|pr-close|status|claim|claim-read|claim-drop|ref-tip ..." ;;
 esac

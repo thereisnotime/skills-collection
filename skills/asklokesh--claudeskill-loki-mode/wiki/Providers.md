@@ -1,6 +1,6 @@
 # Providers
 
-Loki is provider-agnostic: the autonomy loop is the product, and the coding CLI underneath is swappable. Supported providers: Claude Code (including the Anthropic Agent SDK path for API-key users) and opencode (any model, including OpenRouter).
+Loki is provider-agnostic: the autonomy loop is the product, and the coding CLI underneath is swappable. Supported providers: Claude Code (including the Anthropic Agent SDK path for API-key users) opencode (any model, including OpenRouter), and Loki's own loop (any model behind an API, with no agent program).
 
 ---
 
@@ -10,15 +10,16 @@ Loki is provider-agnostic: the autonomy loop is the product, and the coding CLI 
 |----------|--------|-----------|----------|-----|---------|----------|
 | **Claude** (`--provider claude`) | Active (Tier 1, Full, E2E-verified) | Yes | Yes | Yes | 1M | No |
 | **opencode** (`--provider opencode`) | Active (model-agnostic, OpenRouter) | No | No | Yes | varies | No |
+| **Loki's own loop** (`--provider loki`) | New (any OpenAI-style or Anthropic-style API, in a container) | No | No | Yes | the model's | No |
 
 Source: `providers/*.sh` (`PROVIDER_HAS_PARALLEL`, `PROVIDER_MAX_PARALLEL`, `PROVIDER_HAS_MCP`, `PROVIDER_CONTEXT_WINDOW`, `PROVIDER_DEGRADED`).
 
 **Anthropic API key, no CLI login:** the claude provider also runs through the Anthropic Agent SDK (`@anthropic-ai/claude-agent-sdk`, `@anthropic-ai/sdk`). Set `ANTHROPIC_API_KEY` and keep `--provider claude`.
 
-**Removed providers:** codex, cline, aider and gemini are no longer supported. `--provider <name>` or `LOKI_PROVIDER=<name>` for any of them exits 2 with one line:
+**Removed providers:** cline and aider are no longer supported. `--provider <name>` or `LOKI_PROVIDER=<name>` for any of them exits 2 with one line:
 
 ```
-loki: provider 'codex' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK) and opencode (any model, including OpenRouter via OPENROUTER_API_KEY). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
+loki: provider 'cline' is no longer supported. Supported providers: claude (Claude Code CLI, or an Anthropic API key through the Agent SDK), opencode (any model, including OpenRouter via OPENROUTER_API_KEY), codex and gemini (in a container, through the Agent Client Protocol), and loki (Loki's own loop, any model behind an API, in a container). Switch with --provider claude or --provider opencode, or unset LOKI_PROVIDER.
 ```
 
 ---
@@ -154,8 +155,14 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 ### Invocation
 
 ```bash
-opencode run --auto -m <provider/model> "<prompt>"
+opencode run --auto -m <provider/model> --format json "<prompt>"
 ```
+
+opencode has no sandbox of its own, so each session runs in a container and
+Docker must be running (`loki sandbox build` makes the image). The session sees
+the repository, not your home folder or your deploy, registry or GitHub logins,
+and reaches only its model's endpoint and the public package registries. Without
+Docker the run is refused with one line and nothing is run.
 
 ### Configuration
 

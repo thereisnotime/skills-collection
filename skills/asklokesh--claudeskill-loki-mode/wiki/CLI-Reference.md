@@ -83,7 +83,7 @@ loki start [SPEC_FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `--provider {claude\|opencode}` | Select AI provider (default: claude). codex, cline, aider and gemini were removed and exit 2 |
+| `--provider {claude\|opencode\|codex\|gemini\|loki}` | Select AI provider (default: claude). codex and gemini run in a container and are limited. loki is Loki's own loop, on any model behind an API, in a container. cline and aider were removed and exit 2 |
 | `--parallel K` | With `--label` or several issue refs: K issues at once (a bare `--parallel` is refused) |
 | `--bg, --background` | Run in background (same as `--detach`) |
 | `--github` | With `--deploy`: run `loki github publish` after a good deploy (refused without `--deploy`) |
@@ -108,8 +108,8 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 # Run in the background
 loki start ./prd.md --background
 
-# Run in its own git worktree
-loki start ./prd.md --isolation worktree
+# Work in this checkout (the default is a git worktree of the run's own)
+loki start ./prd.md --isolation checkout
 
 # Set a $5 budget limit
 loki start ./prd.md --budget 5.00
@@ -167,15 +167,12 @@ loki demo --dry-run   # estimate only, never spends
 
 ---
 
-### `loki mcp` (v7.30.0)
+### `loki mcp`
 
 Launch the Loki Mode MCP server (43 tools) over stdio from any project
-directory. Checks python3 and the MCP SDK; when dependencies are missing it
-offers a consent-gated bootstrap into the project-local `.loki/mcp-venv`
-(interactive terminals only: non-TTY and CI runs never install, printing the
-manual command and exiting 2; opt out with `LOKI_NO_INSTALL_OFFER=1`;
-relocate the venv with `LOKI_MCP_VENV`). The server resolves the project's
-`.loki` from your current directory.
+directory. The server is TypeScript and part of the `loki` bundle: there is no
+Python SDK, virtualenv or bootstrap. The server resolves the project's `.loki`
+from your current directory. The tool list is `docs/dev/mcp-capabilities.md`.
 
 Engine tools for v10 runs: `loki_v10_run(ref, repo_path)` starts a Loki 10 run in the
 background and returns `run_id`, `pid` and `log_path` without blocking (`ref` may be a task, an issue
@@ -187,21 +184,12 @@ is BLOCKED;
 `loki_v10_verify(receipt_path | repo_path)` runs `loki verify` and returns its
 exit code and output summary. Paths must be inside the project root.
 
-MCP clients (Claude Desktop and similar) spawn the server non-interactively
-over piped stdio, so the same non-TTY gate that protects CI also stops a
-first-run bootstrap there: a cold launch on a machine without the SDK exits 2.
-Set `LOKI_MCP_AUTO_BOOTSTRAP=1` in your MCP client config to authorize the
-one-time venv bootstrap in that non-interactive context. Writing the flag into
-the config IS the consent: it is explicit, per-client, and reversible. When it
-runs, all bootstrap progress goes to stderr only so stdout stays a clean
-JSON-RPC channel; the server execs once the SDK is importable. On a terminal the
-flag also skips the consent prompt (consent already given).
-`LOKI_NO_INSTALL_OFFER=1` always wins (explicit no beats explicit yes) and a
-one-line precedence note is logged.
-
 ```bash
 loki mcp                       # launch over stdio (default)
 loki mcp --transport http      # launch over HTTP, bound to 127.0.0.1:8421
+loki mcp --read-only           # offer only the 20 read tools
+loki mcp lsp                   # language-server proxy (symbols, references, diagnostics)
+loki mcp install --client cursor --print
 loki mcp --help
 ```
 
@@ -214,23 +202,6 @@ transport is unaffected by this variable.
 | Environment variable | Effect |
 |----------------------|--------|
 | `LOKI_MCP_AUTH_TOKEN=<token>` | Optional; `--transport http` only. When set, every HTTP request must send `Authorization: Bearer <token>` or gets `401`. When unset, the HTTP server is loopback-only and unauthenticated (unchanged). No effect on stdio. |
-| `LOKI_MCP_VENV=/abs/path` | Use a custom venv location instead of `.loki/mcp-venv`. |
-| `LOKI_NO_INSTALL_OFFER=1` | Never install; print the manual command and exit 2. Wins over `LOKI_MCP_AUTO_BOOTSTRAP`. |
-| `LOKI_MCP_AUTO_BOOTSTRAP=1` | Written consent for a non-interactive (MCP client) bootstrap. Progress on stderr only; skips the TTY prompt. Accepts `1`/`true`/`yes`/`on` (case-insensitive). |
-
-Example MCP client config entry that authorizes the bootstrap:
-
-```json
-{
-  "mcpServers": {
-    "loki-mode": {
-      "command": "npx",
-      "args": ["loki-mode", "mcp"],
-      "env": { "LOKI_MCP_AUTO_BOOTSTRAP": "1" }
-    }
-  }
-}
-```
 
 ---
 
@@ -692,8 +663,17 @@ loki memory [SUBCOMMAND] [OPTIONS]
 | `search QUERY` | Search learnings |
 | `stats` | Show statistics |
 | `export [FILE]` | Export learnings to JSON |
-| `clear {patterns\|mistakes\|successes\|all}` | Clear learnings |
+| `clear [patterns\|mistakes\|successes]` | Delete one type of learnings; with no type, all of them (needs `LOKI_AUTO_CONFIRM=true`) |
 | `dedupe` | Remove duplicate entries |
+| `index [rebuild]` | Show or rebuild the memory index |
+| `timeline` | Show the memory timeline |
+| `consolidate [--since-hours N]` | Fold recent episodes into patterns |
+| `retrieve TEXT [--top N]` | Task-aware retrieval |
+| `episode ID`, `pattern [ID]`, `skill [ID]` | Show one stored item; `pattern` and `skill` with no ID list them |
+| `ingest --from-stdin` | Store a session summary |
+| `lessons`, `brief`, `learn`, `promote`, `forget` | Lessons from merged pull requests and what a run reads |
+
+The command is TypeScript and works on the store files on disk; it needs the Bun engine. `economics`, `vectors`, `namespace`, `replay`, `enable-hook`, `disable-hook` and `compound` were removed and exit 2 with a line naming the replacement.
 
 **Examples:**
 
@@ -750,8 +730,20 @@ command.
 
 ## Modernization Commands (grouped surface)
 
-The CLI consolidation (Phase B) groups the legacy-modernization commands under a
-single `loki modernize` noun. Each subcommand forwards 1:1 to the original
+`loki modernize <repo> --to "<target>"` moves an existing system in slices, each
+proven equal to what the old code did before it is switched over
+([guide](https://github.com/asklokesh/loki-mode/blob/main/docs/v10/GUIDE-MODERNIZE.md)).
+No real system has been moved with it yet.
+
+```bash
+loki modernize . --to "Python 3.12" --dry-run   # inventory and slices; runs and changes nothing
+loki modernize . --to "Python 3.12"             # record, build, prove; one pull request
+loki modernize status                           # each slice: tests, result, where its new code runs
+loki modernize cutover <slice> --target staging # switch one proven slice over; asks for a yes
+loki modernize rollback <slice> --target staging
+```
+
+The same noun holds two older commands. Each one forwards 1:1 to the original
 top-level command; the old names still work as deprecated aliases (see
 [Deprecated Command Aliases](#deprecated-command-aliases)).
 
@@ -1007,7 +999,7 @@ loki projects remove my-saas-app
 
 ### `loki enterprise`
 
-Manage enterprise features: organisations, users and scoped API tokens (with `LOKI_TENANCY=1`). OIDC login is not implemented.
+Organisations, people, roles, sign-in through an identity provider, scoped API tokens, retention and spend caps of the Hub.
 
 ```bash
 loki enterprise [SUBCOMMAND]
@@ -1018,8 +1010,10 @@ loki enterprise [SUBCOMMAND]
 | Command | Description |
 |---------|-------------|
 | `status` | Show enterprise status |
-| `token generate NAME [OPTIONS]` | Without `LOKI_TENANCY=1`: writes `~/.loki/dashboard/tokens.json`, which no server reads |
-| `org`, `user`, `member`, `token create` | With `LOKI_TENANCY=1`: organisations, users, memberships and scoped Control Plane tokens (see `docs/authentication.md`) |
+| `org`, `user`, `member`, `team`, `token` | Organisations, users, memberships and scoped Control Plane tokens (see `docs/authentication.md`) |
+| `sign-in set\|show\|remove ORG` | Sign-in through an identity provider, OIDC or SAML |
+| `retention ORG` | For how many days runs, logs, audit rows and facts are kept |
+| `cap ORG` | What a person or a project may spend in a month |
 | `token list [--all]` | List tokens |
 | `token revoke {ID\|NAME}` | Revoke token |
 | `token delete {ID\|NAME}` | Delete token |
@@ -1031,8 +1025,8 @@ loki enterprise [SUBCOMMAND]
 # Check enterprise feature status
 loki enterprise status
 
-# With LOKI_TENANCY=1: a read-only service token for one organisation (expires in 30 days)
-LOKI_TENANCY=1 loki enterprise token create ci-bot --org acme --role viewer --expires 30
+# A read-only service token for one organisation (expires in 30 days)
+loki enterprise token create ci-bot --org acme --role viewer --expires 30
 
 # List all tokens
 loki enterprise token list
@@ -1067,9 +1061,8 @@ working tree (HEAD) against a base ref by computing the PR-style delta,
 that change set. Emits a single verdict plus a machine-readable evidence
 document. Designed as a CI gate: the exit code maps to the verdict.
 
-This MVP is DETERMINISTIC-ONLY. There is no LLM code review in this slice; the
-single-reviewer LLM stage is sequenced for a later phase. The evidence document records `llm_review.status = "skipped"`
-honestly.
+The verdict comes from programs only. A model may read the diff beside them; what
+it says is recorded and never changes the verdict or the exit code.
 
 ```bash
 loki verify [<base-ref>] [options]
@@ -1088,7 +1081,11 @@ loki verify [<base-ref>] [options]
 | `--base <ref>` | -- | Explicit form of the positional base-ref. |
 | `--out <dir>` | `.loki/verify` | Output directory for `evidence.json` and `report.md`. |
 | `--block-on <list>` | `critical,high` | Comma list of severities that BLOCK the verdict. |
-| `--no-llm` | -- | Accepted for forward-compatibility; LLM is already off in this MVP. |
+| `--no-llm` | -- | Do not ask a model to read the diff. The verdict is the same either way. |
+| `--json` | -- | Print the evidence document on stdout; the lines for people go to stderr. |
+| `--fast` | -- | Only the checks that need no model and no network, in milliseconds. |
+| `--explain` | -- | Print every gate, what ran it and how it ended before the verdict. |
+| `--check-fresh` | -- | Check nothing again: does the earlier evidence still hold for this commit and tree? |
 | `-h, --help` | -- | Show help. |
 
 **Deterministic gates (reproducible by construction):**
@@ -1097,10 +1094,12 @@ loki verify [<base-ref>] [options]
 |------|--------------|
 | `build` | runs when a build command is detectable (npm/go/cargo) |
 | `tests` | vitest / jest / mocha / pytest / go test / cargo test |
-| `static_analysis` | syntax check of changed files (node / tsc / py_compile / bash -n) |
+| `static_analysis` | syntax check of changed files (node / tsc or bun / python / bash -n) |
+| `nomock` | finds a rendered list or table whose rows are made up in the source |
 | `secret_scan` | gitleaks if installed, else a high-confidence regex fallback over the diff |
 | `dependency_audit` | npm audit / pip-audit when a lockfile exists |
-| `spec_drift` | runs when a spec lock exists (`.loki/spec/spec.lock`); a drifted spec yields a Medium `SPEC_DRIFT` finding (CONCERNS). See `loki spec`. Graceful no-op (skipped) when there is no lock. |
+| `runtime` | starts a project that serves HTTP, asks for a page and stops it (`LOKI_RUNTIME_GATE=0` leaves it out) |
+| `spec_drift` | runs when a spec lock exists (`.loki/spec/spec.lock`); a drifted spec yields a High `SPEC_DRIFT` finding (BLOCKED). See `loki spec`. Graceful no-op (skipped) when there is no lock. |
 
 **Verdict model:**
 
@@ -1174,12 +1173,12 @@ jobs:
           path: .loki/verify/
 ```
 
-**Notes and limitations (MVP):**
+**Notes and limitations:**
 
 - The diff is the COMMITTED delta `merge-base(base, HEAD)..HEAD` (PR semantics).
   Uncommitted working-tree changes are not verified; commit them first.
-- An empty diff yields CONCERNS (nothing to verify), never VERIFIED.
-- No LLM review in this slice (deterministic gates only).
+- An empty diff yields CONCERNS (nothing to verify, exit 3), never VERIFIED.
+- It needs bun, as every Loki 10 command does.
 
 ### `loki spec`
 
@@ -1307,7 +1306,7 @@ loki grill --apply prd.md
 
 ### `loki trust-metrics` (removed)
 
-`loki trust-metrics` read the event log the legacy loop wrote (`.loki/metrics/trust-events.jsonl`). Nothing writes it since that loop was removed, so the command was removed too and exits 2 with a pointer to `loki status --json`. `loki trust detail` was its grouped form and is gone with it: `loki trust` now prints the trust trajectory from the receipts Loki 10 seals, and `detail` is an unknown argument there (exit 1).
+`loki trust-metrics` read the event log the legacy loop wrote (`.loki/metrics/trust-events.jsonl`). Nothing writes it since that loop was removed, so the command was removed too and exits 2 with a pointer to `loki status --json`. `loki trust detail` was its grouped form and is gone with it: `loki trust` prints the per-path record behind an earned merge, and `detail` is an unknown argument there (exit 1).
 
 ---
 
@@ -1319,8 +1318,8 @@ top-level command; the old names still work (see [Deprecated Command
 Aliases](#deprecated-command-aliases)).
 
 ```bash
-loki report session          # session statistics      (was: loki stats)
-loki report metrics prometheus  # Prometheus text from the Control Plane (was: loki metrics)
+loki report scorecard        # what became of the changes Loki labelled, by kind
+loki report metrics          # the same as loki metrics
 loki report cost             # token cost breakdown     (was: loki cost)
 loki report export json      # export session data      (was: loki export)
 
@@ -1335,22 +1334,16 @@ machine stream.
 
 ---
 
-## report kpis (Bun route only)
+## report scorecard
 
-`loki report kpis` reports single-run accuracy and efficiency KPIs. (`loki kpis`
-is the deprecated alias; both reach the same handler.) It is implemented in the
-Bun runtime and is NOT ported to bash: it reuses the canonical cost arithmetic
-in the Bun runner (the pricing map plus `calculateCostFromRecords`, the cost
-single-source-of-truth), so a bash re-implementation would duplicate that
-arithmetic and risk drift. Under `LOKI_LEGACY_BASH=1` (or on a machine without
-Bun installed), both `loki report kpis` and `loki kpis` print an honest
-requirement message (and `{"available": false, ...}` for `--json`) and exit 1
-rather than the generic "Unknown command".
+`loki report scorecard` shows, for each kind of change, what became of the pull requests Loki opened and labelled, beside the changes people merged in
+the same repository over the same time. `--all` covers every repository on this machine, `--sample N` lists closed changes to check by hand. What it
+counts and which four reports it replaces: `docs/metrics.md`. `loki kpis`, `loki report kpis` and `loki report session` were removed and exit 2 with a
+pointer here.
 
 ```bash
-loki report kpis     # Bun route: accuracy + efficiency KPI snapshot (canonical)
-loki report kpis --json
-loki kpis            # deprecated alias of `report kpis` (prints a stderr pointer)
+loki report scorecard
+loki report scorecard --all --json
 ```
 
 ---
@@ -1367,12 +1360,9 @@ the live table.
 
 | Deprecated form | Canonical form |
 |---|---|
-| `loki stats` | `loki report session` |
-| `loki metrics` | `loki report metrics` |
 | `loki cost` | `loki report cost` |
 | `loki export` | `loki report export` |
 | `loki share` | `loki receipt share <run id>` (the session report it shared was removed) |
-| `loki kpis` | `loki report kpis` |
 | `loki run` | `loki start <issue-ref>` |
 | `loki serve` | `loki api start` |
 | `loki cp` | `loki checkpoint` |
@@ -1406,10 +1396,11 @@ loki audit test                                                                #
 
 ### `loki metrics`
 
-`loki metrics prometheus` prints the Control Plane's Prometheus text
-(`/v1/metrics`). The session productivity report `loki metrics` used to print
-read the removed legacy loop's state files and is gone; run figures are
-`loki report kpis` and `loki runs`.
+`loki metrics` prints the six numbers of the Montrics page: from the Hub when
+one is set or running, else from this checkout's own runs, saying which numbers
+need the Hub. `--days`, `--from`, `--to` and `--repo` narrow it; `--json` and
+`--csv` change the form. `loki metrics prometheus` prints the Hub's Prometheus
+text (`/v1/metrics`).
 
 **Examples:**
 
@@ -1556,7 +1547,7 @@ loki receipt <subcommand> [args]
 | `open <run_id>` | Open the receipt file |
 | `share <run_id>` | Publish the receipt bundle (receipt, event log, public key, VERIFY.md) as a GitHub Gist after a secret scan |
 | `md <run_id>` | Paste-able Markdown summary for a PR comment or Slack |
-| `badge <run_id>` | Print a copy-paste "Verified by Loki" markdown badge |
+| `badge <run_id>` | Print a copy-paste markdown badge with the receipt's label |
 | `bundle <run_id>` | Write a portable receipt bundle for offline verification |
 
 An id that has no receipt (for example a proof id from a release before
@@ -1583,13 +1574,13 @@ loki receipt share --public --yes <run_id>
 loki receipt badge <run_id>
 ```
 
-### Shareable "Verified by Loki" badge
+### Shareable badge
 
 `loki receipt badge <run_id>` prints a copy-paste markdown badge, and
 `loki receipt share <run_id>` and `loki receipt md <run_id>` print the same
 badge, linked to the gist after a share. The badge is printed only when the
-receipt's signature verifies and its verdict is `VERIFIED` (green "Verified by
-Loki") or `ALREADY_SATISFIED` (blue "Already satisfied"); for anything else
+receipt's signature verifies and its verdict is `VERIFIED` (green "VERIFIED")
+or `ALREADY_SATISFIED` (blue "ALREADY DONE"); for anything else
 `badge` prints why and exits 1.
 
 The badge uses a shields.io static-badge image URL
@@ -1729,7 +1720,7 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 | `LOKI_TELEMETRY_DISABLED` | (unset) | Set to `true` to hard-disable all anonymous diagnostics (always wins). |
 | `DO_NOT_TRACK` | (unset) | Community convention: set to `1` to hard-disable all anonymous diagnostics. |
 | `LOKI_TELEMETRY_ENDPOINT` | https://us.i.posthog.com | Override the analytics endpoint (used whenever telemetry is enabled). |
-| `LOKI_OTEL_ENDPOINT` | (none) | Self-hosted OpenTelemetry trace endpoint (no default; never egresses to us). |
+| `LOKI_TRACE_ENDPOINT` | (none) | Your own trace collector, OTLP over HTTP (no default; never egresses to us). |
 
 ### Telemetry and privacy
 

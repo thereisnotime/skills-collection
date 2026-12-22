@@ -27,6 +27,7 @@ import { computeReceiptHash } from "../../../../../loki-ts/src/engine10/verify_c
 import { wallChild } from "../../../../../loki-ts/src/util/check_result.ts";
 import { githubRepoFromUrl, readOriginUrl } from "../../../../../loki-ts/src/util/engine_origin.ts";
 import { policyGate, type PolicyGate } from "../../../../../loki-ts/src/util/run_outputs.ts";
+import { stopOrderOf } from "../../../../../loki-ts/src/util/run_control.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { audit } from "../audit.ts";
 import { isLoopbackHost, runInOrg } from "../auth.ts";
@@ -61,7 +62,7 @@ export interface DecisionDeps {
   publish?: (argv: string[], cwd: string) => Promise<{ exit: number | null; stdout: string; stderr: string }>;
 }
 /** The labels whose run the publish route will publish: a sealed result Loki stands behind. FAILED, TAMPERED and the rest are never published. */
-export const PUBLISHABLE: readonly string[] = ["VERIFIED", DISPLAY_READY, "PARTIAL"];
+export const PUBLISHABLE: readonly string[] = ["VERIFIED", DISPLAY_READY, "NOT_PROVEN"];
 /** A pull request link in what the publish command printed: the last github.com pull request URL on its own, else null. */
 export function prUrlIn(text: string): string | null {
   const all = [...text.matchAll(/https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}\/pull\/[1-9][0-9]{0,9}(?![0-9A-Za-z/])/g)].map((m) => m[0]);
@@ -110,7 +111,7 @@ function decisionsOf(sql: Database, source: string, run: string, receipt: string
   return rows.map((r) => ({ id: r.id, item_id: r.item_id, item_kind: r.item_kind, item_file: r.item_file, decision: r.decision, note: r.note, by: r.actor, at: r.created_at, receipt_sha256: r.receipt_sha256, stale: r.receipt_sha256 !== receipt }));
 }
 /** The latest decision per holding item on the current receipt, and whether every holding item is decided fair. No items never reads as all fair. */
-function itemState(sql: Database, v: RunView) {
+export function itemState(sql: Database, v: RunView) {
   const latest = new Map<string, DecisionRow>();
   if (v.receipt) for (const r of sql.query("select * from run_decisions where source_id = ? and run_id = ? and receipt_sha256 = ? order by id asc").all(v.source, v.run, v.receipt) as DecisionRow[]) latest.set(r.item_id, r);
   const items = v.items.map((i) => { const r = latest.get(i.id); return { ...i, decision: (r?.decision ?? null) as Decision | null, decided_by: r?.actor ?? null, decided_at: r?.created_at ?? null, note: r?.note ?? null }; });
@@ -135,7 +136,7 @@ export function acceptedComment(who: string, receipt: string, items: readonly { 
   const line = (i: { kind: string; file: string | null; plain: string }) => `- ${quiet(i.plain, 200)}${i.file ? ` (${quiet(i.file, 160)})` : ""}: decided fair`;
   who = quiet(who, 200);
   return [`Loki Hub: ${who} checked ${items.length === 1 ? "the item" : `the ${items.length} items`} that held this pull request and accepted ${items.length === 1 ? "it" : "them"} on ${at.slice(0, 10)}, for receipt sha256:${receipt.slice(0, 12)}.`, "", ...items.map(line), "",
-    "The signed receipt is unchanged (its verdict stays PARTIAL). The loki/receipt status stays pending: it is ready to merge on your review."].join("\n");
+    "The signed receipt is unchanged (its verdict stays NOT PROVEN). The loki/receipt status stays pending: it is ready to merge on your review."].join("\n");
 }
 
 export type SealedHead = { head: string; wallFiles: { path: string; sha256: string }[] };
@@ -210,7 +211,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
   const scopedRefusal = (c: Context, source: string, run: string, need: "runs:read" | "runs:write"): Response | null => {
     const a = currentActor();
     if (!a || a.kind === "owner") return null;
-    if (!runInOrg(db, source, run, a.orgId)) return c.json({ error: "run not found", code: "run_not_found" }, 404);
+    if (!runInOrg(db, source, run, a, need === "runs:write")) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     if (!a.scopes.includes(need)) return c.json({ error: `this token lacks the ${need} scope`, code: "scope_missing" }, 403);
     return null;
   };
@@ -261,19 +262,19 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     const v = runView(db, k.source, k.run);
     if (!v) return done(404, "refused", { error: "run not found", code: "run_not_found" });
     if (!v.ended) return done(409, "refused", { error: "the run has not finished", code: "run_not_finished" });
-    if (v.label !== DISPLAY_READY) return done(409, "refused", { error: `only a run labelled ${DISPLAY_READY} takes decisions; this one reads ${v.label ?? "no label"}`, code: "not_ready_for_review", display_label: v.label });
+    if (v.label !== DISPLAY_READY) return done(409, "refused", { error: `only a run labelled ${DISPLAY_READY} takes decisions; this one reads ${v.label?.replace(/_/g, " ") ?? "no label"}`, code: "not_ready_for_review", display_label: v.label });
     if (!v.receipt) return done(409, "refused", { error: "the run has no sealed receipt", code: "no_receipt" });
     const r = resolveItem(v.items, want);
     if ("error" in r) return done(r.error === "item_ambiguous" ? 409 : 422, "refused", { error: r.error === "item_ambiguous" ? "more than one holding item matches; send its id" : "no item that holds this run's label matches", code: r.error, ...(r.candidates ? { candidates: r.candidates } : {}), items: v.items.map((i) => ({ id: i.id, kind: i.kind, file: i.file })) });
-    const who = actorLabel("local"), at = now().toISOString(), it = r.item;
+    const caller = currentActor(), named = !caller || caller.kind === "owner" ? stopOrderOf(b) : null; // #956: the entry from chat holds the owner's token and names the person who said yes
+    const who = named ? `${named.by} (${named.from})` : actorLabel(), at = now().toISOString(), it = r.item;
     // Idempotent: the same person sending the same decision and note on the same receipt again changes nothing and is answered as before.
     const last = sql.query("select * from run_decisions where source_id = ? and run_id = ? and receipt_sha256 = ? and item_id = ? order by id desc limit 1").get(k.source, k.run, v.receipt, it.id) as DecisionRow | null;
     let row: DecisionRow, existing = false;
     if (last && last.decision === decision && last.actor === who && (last.note ?? null) === note) { row = last; existing = true; }
     else {
-      sql.query("insert into run_decisions (source_id, run_id, receipt_sha256, item_id, item_kind, item_file, item_raw, decision, note, actor, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .run(k.source, k.run, v.receipt, it.id, it.kind.slice(0, 200), it.file, it.raw.slice(0, 4000), decision, note, who, at);
-      row = sql.query("select * from run_decisions where id = last_insert_rowid()").get() as DecisionRow;
+      row = sql.query("insert into run_decisions (source_id, run_id, receipt_sha256, item_id, item_kind, item_file, item_raw, decision, note, actor, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) returning *")
+        .get(k.source, k.run, v.receipt, it.id, it.kind.slice(0, 200), it.file, it.raw.slice(0, 4000), decision, note, who, at) as DecisionRow;
     }
     const st = itemState(sql, v);
     const body: Record<string, unknown> = { ok: true, existing, decision: { id: row.id, item_id: row.item_id, item_kind: row.item_kind, item_file: row.item_file, decision: row.decision, note: row.note, by: row.actor, at: row.created_at, receipt_sha256: row.receipt_sha256 }, all_fair: st.all_fair };
@@ -304,7 +305,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     // A pull request an earlier publish opened (published-pr.json; the signed log is never appended, so v.prUrl stays null) is answered as success.
     const already = runDetail(db, k.source, k.run)?.delivery.published?.url ?? null;
     if (already) return done(200, "unchanged", { ok: true, existing: true, pr_url: already, command: PUBLISH_ARGV("loki", k.run).slice(1).join(" ") }, `already published ${already}`);
-    if (!PUBLISHABLE.includes(String(v.label ?? ""))) return done(409, "refused", { error: `only a run labelled VERIFIED, ${DISPLAY_READY} or PARTIAL is published; this one reads ${v.label ?? "no label"}`, code: "not_publishable", display_label: v.label });
+    if (!PUBLISHABLE.includes(String(v.label ?? ""))) return done(409, "refused", { error: `only a run labelled VERIFIED, ${DISPLAY_READY} or NOT PROVEN is published; this one reads ${v.label?.replace(/_/g, " ") ?? "no label"}`, code: "not_publishable", display_label: v.label });
     const repo = runFolderOf(db, k.source, k.run) ?? ""; // local_repos, else the record index (a run in a Loki-managed worktree)
     if (!repo) return done(404, "refused", { error: notLocalSentence("publish"), code: "repo_not_local" });
     const key = `publish:${k.source}/${k.run}`;
@@ -383,7 +384,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
         if (!r.ok) return done(502, "error", { error: `the pull request was not marked ready: ${clean(r.reason, 300)}`, code: "github_failed" });
       }
       // The owner's name on this Hub is the computer's account name, which is nobody's business on GitHub; the comment is posted with the owner's own GitHub login anyway.
-      const who = actorLabel("owner"), a = currentActor(), shown = !a || a.kind === "owner" ? "the owner of this Loki Control Plane" : who, at = now().toISOString();
+      const who = actorLabel(), a = currentActor(), shown = !a || a.kind === "owner" ? "the owner of this Loki Control Plane" : who, at = now().toISOString();
       // A retry redoes only what failed before: a comment already posted is never posted twice.
       let commented = prev?.comment_posted === 1;
       if (!commented) {

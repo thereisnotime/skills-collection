@@ -30,9 +30,10 @@
 # VERSION, then commits the result itself.
 #
 # RELEASE GATE: --ship runs the fast local checks (syntax, typecheck, version-consistency,
-# release-notes) and refuses on a failure. The full tests under tests/min/ run locally
-# (bash scripts/local-ci.sh); run them before cutting a release. GitHub runs no
-# test workflow, and publishing never waits on a test job.
+# release-notes) and refuses on a failure. What to run by hand before a ship, and the
+# full tests (bash scripts/local-ci.sh) that run beside the next one, are in
+# docs/dev/release-checklist.md. GitHub runs no test workflow, and publishing never
+# waits on a test job.
 #
 # Files intentionally NOT bumped by this script (left to the maintainer):
 #   - vscode-extension/package.json: CLAUDE.md marks this DEPRECATED since
@@ -206,22 +207,25 @@ Options:
                exit 4 (SHIP_NO_CALIBRATION, SHIP_CALIBRATION_*) otherwise. --ship runs it.
   --check-false-verified --notes FILE
                Run tests/min/false-verified.sh (known-wrong changes through verify and seal on the
-               stub) and exit 4 (SHIP_FALSE_VERIFIED*) unless it passes and FILE carries its
-               sentence as a '- ' bullet. Prints the known gaps either way and records the result
+               stub) and exit 4 (SHIP_FALSE_VERIFIED) unless it passes. Prints the known gaps either way and records the result
                (commit, time, sentence, gaps) under ~/.loki-dev/release-evidence/false-verified/.
                --ship runs it only when false-verified is required (--require-evidence).
   --check-evidence --notes FILE
-               Run the required evidence checks, then print FILE with the '### Evidence' section
-               --ship appends: for this candidate, a full local suite pass, a false VERIFIED set
+               Run the required evidence checks, then print FILE with an '### Evidence' section
+               (--ship keeps it on this machine, never in the notes): for this candidate, a full local suite pass, a false VERIFIED set
                result, a blind score and real runs, each "yes, on <commit> at <time>" or "not run on this
                candidate". With --verbose, where each was read on this machine goes to stderr.
   --require-evidence LIST
                Comma list of evidence kinds --ship (and --check-evidence) must have, else exit 4
-               (SHIP_EVIDENCE_MISSING): suite, false-verified, score, real-run (at least 5 rows for
-               the version being shipped). Default: the list in ~/.loki-dev/release-require-evidence
-               (absent or empty: report only).
+               (SHIP_EVIDENCE_MISSING): suite, false-verified, score (with its set name), real-run (at
+               least 5 rows for the version being shipped), prediction (benchmarks/sets/PREDICTIONS.json
+               committed with every bar a count). Default: the list in ~/.loki-dev/release-require-evidence;
+               absent or empty, the gate rows are required: suite, score, real-run, prediction. Every missing
+               row is named in one refusal. --check-evidence is the dry run of this gate. 'none' only reports:
+               the release goes out and its record under ~/.loki-dev/release-evidence/shipped/ names every
+               row that was not run on it.
   --truth-notes FILE
-               Print FILE with the '### Truth meter' section --ship would append (the blind
+               Print FILE with the '### Truth meter' section (the blind
                score measured on identical runtime files, or "not measured"). No writes.
   --check-clean  Run after the release commit: exit 1 naming any tracked file
                still modified (E-151: a version file left out of the commit).
@@ -407,6 +411,11 @@ bump_all_version_files() {
         "^  \"version\": \"${new}\"" \
         "plugin.json version"
 
+    update_version_slot "$ROOT_DIR/packages/loki-seal/.claude-plugin/plugin.json" \
+        "s/^(  \"version\": \")${digits}(\",?)\$/\\1${new}\\2/" \
+        "^  \"version\": \"${new}\"" \
+        "loki-seal plugin.json version"
+
     # server.json has two version slots: top-level (2-space indent) and
     # packages[loki-mode].version (6-space indent in the current layout).
     update_version_slot "$ROOT_DIR/server.json" \
@@ -433,11 +442,6 @@ bump_all_version_files() {
         "s/^(__version__ = \")${digits}(\")\$/\\1${new}\\2/" \
         "^__version__ = \"${new}\"\$" \
         "dashboard/__init__.py __version__"
-
-    update_version_slot "$ROOT_DIR/mcp/__init__.py" \
-        "s/^(__version__ = ')${digits}(')\$/\\1${new}\\2/" \
-        "^__version__ = '${new}'\$" \
-        "mcp/__init__.py __version__"
 
     update_version_slot "$ROOT_DIR/docs/INSTALLATION.md" \
         "s/^(\*\*Version:\*\* v)${digits}\$/\\1${new}/" \
@@ -505,7 +509,7 @@ bump_all_version_files() {
 # Files staged into the release commit. Kept as its own list, sourced from
 # the same set bump_all_version_files touches, so the commit can never ship
 # a partially-bumped tree (some files updated on disk but left unstaged).
-RELEASE_COMMIT_FILES="VERSION package.json SKILL.md docker/Dockerfile docker/Dockerfile.sandbox plugins/loki-mode/.claude-plugin/plugin.json server.json CLAUDE.md dashboard/__init__.py mcp/__init__.py docs/INSTALLATION.md wiki/Home.md wiki/_Sidebar.md wiki/API-Reference.md README.md deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml docs/CLI-REFERENCE.md docs/CLI-INVENTORY.md CHANGELOG.md .github/workflows/loki-issue-to-pr.yml docs/examples/loki-issue-to-pr.yml.example docs/v10/GUIDE.md .github/workflows/loki-verify-pr.yml docs/verify-pr.md"
+RELEASE_COMMIT_FILES="VERSION package.json SKILL.md docker/Dockerfile docker/Dockerfile.sandbox plugins/loki-mode/.claude-plugin/plugin.json packages/loki-seal/.claude-plugin/plugin.json server.json CLAUDE.md dashboard/__init__.py docs/INSTALLATION.md wiki/Home.md wiki/_Sidebar.md wiki/API-Reference.md README.md deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml docs/CLI-REFERENCE.md docs/CLI-INVENTORY.md CHANGELOG.md .github/workflows/loki-issue-to-pr.yml docs/examples/loki-issue-to-pr.yml.example docs/v10/GUIDE.md .github/workflows/loki-verify-pr.yml docs/verify-pr.md"
 
 # --- Release gate ---------------------------------------------------------
 # Workflow names whose failed run at the cut SHA refuses a release. Empty: the
@@ -642,7 +646,6 @@ ship_generator_dirty() {
 
 ship_refuse() {
     log_error "$1: $2"
-    [ -z "${SHIP_TRUTH_TMP:-}" ] || rm -f "$SHIP_TRUTH_TMP"
     if [ -n "$SHIP_COMMITTED" ]; then
         log_error "The local release commit $SHIP_COMMITTED was NOT pushed and is left in place."
     fi
@@ -741,13 +744,13 @@ if vals["false_verified"][0] > vals["false_verified"][1] or vals["verifier_right
 }
 
 # FALSE VERIFIED SET (GitHub issue 771, exit 4). Runs tests/min/false-verified.sh on every --ship, never gated on a file list:
-# 10 known-wrong changes and 2 correct controls through the real verify and seal path on the stub provider. Refuses when a wrong
+# 10 known-wrong changes and 3 correct controls (and the same 10 with 2 controls on the default route) through the real verify and seal path on the stub provider. Refuses when a wrong
 # change Loki caught before now reads VERIFIED or ALREADY_SATISFIED (or is held by a different rule), when a control is not
-# VERIFIED, when a known gap starts being caught without the set being updated, when a row is invalid, or when the notes do not
-# carry the set's measured sentence as a '- ' bullet. The known gaps are printed on every path. LOKI_RELEASE_FV_CMD is a test-only
+# VERIFIED, when a known gap starts being caught without the set being updated, or when a row is invalid. The result is recorded on
+# this machine and never goes in the notes. The known gaps are printed on every path. LOKI_RELEASE_FV_CMD is a test-only
 # override for the command (tests/min/release-notes.sh); run_ship clears it.
 ship_require_false_verified() {
-    local notes="$1" log line gaps fails rc=0 cmd="${LOKI_RELEASE_FV_CMD:-bash $ROOT_DIR/tests/min/false-verified.sh}"
+    local log line gaps fails rc=0 cmd="${LOKI_RELEASE_FV_CMD:-bash $ROOT_DIR/tests/min/false-verified.sh}"
     log="$(mktemp "${TMPDIR:-/tmp}/loki-ship-fv.XXXXXX")" || ship_refuse SHIP_FALSE_VERIFIED "could not create a log file"
     # shellcheck disable=SC2086 # cmd is a command line on purpose
     env -u FV_ONLY -u FV_PLANT_ENV $cmd >"$log" 2>&1 || rc=$?
@@ -758,7 +761,6 @@ ship_require_false_verified() {
     fails="$(awk '/^  (FAIL|INVALID):/ && n < 3 { printf "%s ", $0; n++ }' "$log")"
     [ "$rc" = 0 ] || ship_refuse SHIP_FALSE_VERIFIED "${fails}(exit $rc, full log $log)"
     [ -n "$line" ] || ship_refuse SHIP_FALSE_VERIFIED "the set printed no count line (full log $log)"
-    { [ -f "$notes" ] && grep -qxF -- "- $line" "$notes"; } || ship_refuse SHIP_FALSE_VERIFIED_NOTES "the release notes must carry this bullet: - $line"
     log_info "False VERIFIED set: $line"
     rm -f "$log"
 }
@@ -781,20 +783,28 @@ ship_record_false_verified() { # ship_record_false_verified <exit> <count senten
 # The evidence kinds a release must have: --require-evidence LIST when given, else the file
 # ${LOKI_RELEASE_REQUIRE_EVIDENCE_FILE:-~/.loki-dev/release-require-evidence} (kinds separated by commas, spaces or lines; '#' starts a
 # comment). Absent or empty: nothing is required and the Evidence section only reports. An unknown kind refuses.
-SHIP_EVIDENCE_KINDS="suite false-verified score real-run"
+SHIP_EVIDENCE_KINDS="suite false-verified score real-run prediction"
+# The gate rows (issue 776): the full suite on the commit, the blind score with its set name, the founder's real cases and the prediction
+# file with its bars. Required when nothing else is given. `none` reports only: tests run after the release, and the evidence record of the release says which rows were not run.
+SHIP_EVIDENCE_DEFAULT="suite score real-run prediction"
+# --require-evidence none: this release goes out before its tests.
+ship_tests_after() { [ "$REQUIRE_EVIDENCE_SET" = "true" ] && [ "$REQUIRE_EVIDENCE" = "none" ]; }
 ship_required_evidence() {
-    local raw k out=""
+    local raw k out="" waived=""
     if [ "$REQUIRE_EVIDENCE_SET" = "true" ]; then
         raw="$REQUIRE_EVIDENCE"
     else
         raw="$(sed 's/#.*//' "${LOKI_RELEASE_REQUIRE_EVIDENCE_FILE:-$HOME/.loki-dev/release-require-evidence}" 2>/dev/null || true)"
     fi
+    [ -n "$(printf '%s' "$raw" | tr -d ' ,\n\t')" ] || raw="$SHIP_EVIDENCE_DEFAULT"
     for k in $(printf '%s\n' "$raw" | tr ',' ' '); do
+        case "$k" in none) waived=yes; continue ;; esac
         case " $SHIP_EVIDENCE_KINDS " in
             *" $k "*) case " $out " in *" $k "*) ;; *) out="$out $k" ;; esac ;;
-            *) ship_refuse SHIP_EVIDENCE_UNKNOWN "unknown evidence kind '$k' (known: $SHIP_EVIDENCE_KINDS)" ;;
+            *) ship_refuse SHIP_EVIDENCE_UNKNOWN "unknown evidence kind '$k' (known: $SHIP_EVIDENCE_KINDS, or none to only report)" ;;
         esac
     done
+    [ -z "$waived" ] || out=""
     printf '%s\n' "${out# }"
 }
 
@@ -802,20 +812,23 @@ ship_required_evidence() {
 # which records its result); every other kind must already read "yes" for this candidate (ship_evidence_lines), else
 # SHIP_EVIDENCE_MISSING names the kind and its line.
 ship_require_evidence() { # ship_require_evidence <notes> <version being shipped>
-    local notes="$1" version="$2" req k lines st
+    local notes="$1" version="$2" req k lines st missing
     req="$(ship_required_evidence)" || exit 4 # ship_refuse inside $(...) exits only the subshell
     [ -n "$req" ] || { log_info "Evidence: nothing required (report only)"; return 0; }
     log_info "Evidence required: $req"
     case " $req " in *" false-verified "*) ship_require_false_verified "$notes" ;; esac
     lines="$(ship_evidence_lines "$version")"
+    missing=""
     for k in $req; do
         [ "$k" != false-verified ] || continue
         st="$(awk -F'\t' -v k="$k" '$1 == k { print $2 "\t" $3; exit }' <<< "$lines")"
         case "$st" in
             yes*) log_info "Evidence $k: ${st#*	}" ;;
-            *) ship_refuse SHIP_EVIDENCE_MISSING "$k is required and missing: ${st#*	}" ;;
+            *) missing="$missing${missing:+; }$k is required and missing: ${st#*	}" ;;
         esac
     done
+    # every missing row is named in one refusal (a dry run, --check-evidence, shows the whole gate at once)
+    [ -z "$missing" ] || ship_refuse SHIP_EVIDENCE_MISSING "$missing"
 }
 
 # One line per evidence kind, "<kind>\t<yes|no>\t<bullet>\t<where on this machine>", computed for HEAD of ${LOKI_RELEASE_EVIDENCE_REPO:-the release repository}
@@ -907,9 +920,29 @@ for f in sorted(glob.glob(os.path.join(sdir, "*.json"))):
         sc.append(d)
 if sc:
     d = max(sc, key=lambda x: x["engine"].get("frozen_utc") or "")
-    rows.append(("score", "yes", "Blind score: yes, on %s at %s: %s" % ((d["engine"].get("sha") or "")[:9], d["engine"].get("frozen_utc") or "an unrecorded time", d["line"]), d["file"]))
+    sname = d.get("set") if isinstance(d.get("set"), str) and d["set"].strip() else ""
+    when = "on %s at %s" % ((d["engine"].get("sha") or "")[:9], d["engine"].get("frozen_utc") or "an unrecorded time")
+    if sname:
+        rows.append(("score", "yes", "Blind score: yes, set %s, %s: %s" % (sname, when, d["line"]), d["file"]))
+    else:
+        rows.append(("score", "no", "Blind score: measured %s but its set name is not recorded (the score file needs a \"set\" field)." % when, d["file"]))
 else:
     rows.append(("score", "no", "Blind score: %s." % nr, sdir))
+pf = "benchmarks/sets/PREDICTIONS.json"
+pr = git("show", "HEAD:" + pf)
+try:
+    gates = json.loads(pr.stdout).get("gates") if pr.returncode == 0 else None
+except ValueError:
+    gates = None
+is_count = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0
+bars_ok = lambda g: isinstance(g, dict) and isinstance(g.get("bars"), dict) and g["bars"] and all(isinstance(b, dict) and b and all(is_count(v) for v in b.values()) for b in g["bars"].values())
+if isinstance(gates, list) and gates and all(bars_ok(g) for g in gates):
+    owed = [str(g.get("gate")) for g in gates if g.get("owed")]
+    rows.append(("prediction", "yes", "Prediction file: yes, %d gate(s) with their bars written as counts, committed on %s%s." % (len(gates), head[:9], "; bars still owed for gate " + ", ".join(owed) if owed else ""), pf))
+elif pr.returncode != 0:
+    rows.append(("prediction", "no", "Prediction file: not committed on this candidate (%s)." % head[:9], pf))
+else:
+    rows.append(("prediction", "no", "Prediction file: committed on %s but a gate has no bars or a bar is not a count." % head[:9], pf))
 try:
     runs = list(csv.DictReader(open(ledger, newline="")))
 except (OSError, csv.Error):
@@ -926,8 +959,8 @@ for k, st, b, src in rows:
 EVIDENCEPY
 }
 
-# Print the path of the notes to ship with a '### Evidence' section appended (the bullets of ship_evidence_lines for <version>), as
-# ship_truth_section does. Never fails: any error keeps the original notes.
+# For --check-evidence only: print the path of a copy of the notes with a '### Evidence' section appended (the bullets of
+# ship_evidence_lines for <version>). --ship never puts it in the notes. Never fails: any error keeps the original notes.
 ship_evidence_section() {
     local notes="$1" version="$2" body tmp
     if grep -q '^### Evidence' "$notes" 2>/dev/null; then
@@ -942,12 +975,7 @@ ship_evidence_section() {
         printf '%s\n' "$notes"
         return 0
     fi
-    if [ -z "$version" ] || ship_check_notes_format "$tmp" "$version"; then
-        printf '%s\n' "$tmp"
-    else
-        rm -f "$tmp"
-        printf '%s\n' "$notes"
-    fi
+    printf '%s\n' "$tmp"
     return 0
 }
 
@@ -1127,7 +1155,7 @@ sys.exit(1 if any(r.get("status") != "completed" for r in runs) else 0)
 }
 
 run_ship() {
-    local notes="$SHIP_NOTES" current new f staged hit waited dirty cl_top ev_notes
+    local notes="$SHIP_NOTES" current new f staged hit waited dirty cl_top ev_dir
     local max_wait="${LOKI_RELEASE_SHIP_WAIT:-300}" poll="${LOKI_RELEASE_SHIP_POLL:-10}"
     case "$max_wait" in '' | *[!0-9]*) max_wait=300 ;; esac
     case "$poll" in '' | *[!0-9]* | 0) poll=10 ;; esac
@@ -1143,14 +1171,9 @@ run_ship() {
     ship_header_is "$notes" 1 "$new" \
         || ship_refuse SHIP_NOTES_HEADER "the first line of $notes must be '## v$new ...'"
     LOKI_RELEASE_FV_CMD='' ship_require_evidence "$notes" "$new"
-    notes="$(ship_truth_section "$notes" "$new")"
-    [ "$notes" = "$SHIP_NOTES" ] || SHIP_TRUTH_TMP="$notes"
-    ev_notes="$(ship_evidence_section "$notes" "$new")"
-    if [ "$ev_notes" != "$notes" ]; then
-        [ -z "${SHIP_TRUTH_TMP:-}" ] || rm -f "$SHIP_TRUTH_TMP"
-        notes="$ev_notes"
-        SHIP_TRUTH_TMP="$notes"
-    fi
+    # What was checked on this candidate is kept on this machine. The notes are for users and never say it (founder, 2026-12-22).
+    ev_dir="${LOKI_RELEASE_EVIDENCE_DIR:-$HOME/.loki-dev/release-evidence}/shipped"
+    { mkdir -p "$ev_dir" && ship_evidence_lines "$new" >"$ev_dir/v$new.txt"; } 2>/dev/null || log_warn "The evidence record of v$new could not be written"
     # FC-RELEASE-NOTES-FORMAT-UNCHECKED-LOCALLY: CI's release-notes.sh rejects a section
     # with no '### ' subsection AFTER npm has published, skipping the tag and GitHub
     # release. Run the same validator on the notes before any write. Not bypassable.
@@ -1181,7 +1204,11 @@ run_ship() {
     [ -z "$dirty" ] || ship_refuse SHIP_DIRTY_RELEASE_FILES "differ from HEAD: $(printf '%s' "$dirty" | tr '\n' ' ') (commit them through review or git restore them)"
     ship_require_ancestor
     ship_require_ci_green
-    ship_require_calibration
+    if ship_tests_after; then
+        log_warn "Tests after the release (--require-evidence none): the label replay is not required here"
+    else
+        ship_require_calibration
+    fi
 
     ship_phase "bump version files"
     # Tracked generator outputs already dirty before the bump are the user's own
@@ -1198,7 +1225,6 @@ run_ship() {
 
     ship_phase "write CHANGELOG section"
     ship_write_changelog "$notes" || ship_refuse SHIP_CHANGELOG_WRITE "could not write CHANGELOG.md"
-    [ "$notes" = "$SHIP_NOTES" ] || { rm -f "$notes"; SHIP_TRUTH_TMP=""; }
     cl_top="$(ship_changelog_top_line "$ROOT_DIR/CHANGELOG.md")" \
         || ship_refuse SHIP_CHANGELOG_NO_HEADER "CHANGELOG.md has no '## v' section header after the insert"
     ship_header_is "$ROOT_DIR/CHANGELOG.md" "$cl_top" "$new" \

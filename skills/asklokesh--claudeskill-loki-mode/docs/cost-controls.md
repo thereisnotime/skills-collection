@@ -128,7 +128,7 @@ cap:
 
 - The edits are committed on `loki/<runId>` and your checkout returns to the branch you
   started on, untouched. The run prints where the work is.
-- If the cap is crossed while implement is running or after it, the outcome is `PARTIAL`
+- If the cap is crossed while implement is running or after it, the outcome is `NOT_PROVEN`
   (exit 6) with `Reason: cost/time cap reached`. If it is crossed before any change exists,
   the outcome is `FAILED` (exit 1) with the same reason and there is nothing to keep.
   `tests/min/engine10-e2e-stub.sh` pins the first case.
@@ -266,7 +266,10 @@ One table in `loki-ts/src/providers/provider_guard.ts` (`CAPABILITIES`) records 
 | provider | engine | cost | budget kill | cancel (pgroup) | sandbox flags | receipt | resume | guard scan | kill blocking |
 |---|---|---|---|---|---|---|---|---|---|
 | claude | engine10 | measured | post-iteration | yes | none | yes | yes | native | native |
-| opencode | engine10 | none | none | yes | none | yes | no | post-iteration | none |
+| opencode | engine10 | estimated | none | yes | none | yes | no | post-iteration | none |
+| codex | engine10 | estimated | none | yes | none | yes | no | post-iteration | none |
+| gemini | engine10 | estimated | none | yes | none | yes | no | post-iteration | none |
+| loki | engine10 | estimated | none | yes | none | yes | yes | post-iteration | none |
 
 ### Parallel units and groups
 

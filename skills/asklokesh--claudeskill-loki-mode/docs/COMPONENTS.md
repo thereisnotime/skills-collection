@@ -14,11 +14,10 @@ gates. It runs on Claude Code (CLI or Anthropic Agent SDK) and opencode (any mod
 |---|---|---|
 | `autonomy/` | Bash + Python | CLI and orchestration engine (RARV loop) |
 | `loki-ts/` | TypeScript (Bun) | Modern runner: CLI, runner, council, providers, metrics |
-| `memory/` | Python | Episodic/semantic/procedural memory with vector search |
 | `providers/` | Bash + Python | Multi-provider config and model registry |
 | `dashboard/` | Python (FastAPI) | Web dashboard API and control plane |
 | `packages/control-plane/` | TypeScript | Control Plane (browser UI and service) |
-| `mcp/` | Python | MCP server (tools, resources, prompts) |
+| `loki-ts/src/mcp/` | TypeScript | MCP server (`loki mcp`: tools, resources, prompts) and the language-server proxy (`loki mcp lsp`) |
 | `events/` | Python + TS + Bash | Unified event bus |
 | `agents/` | Python + JSON | Agent type registry and hub install |
 | `skills/` | Markdown | On-demand skill modules (progressive disclosure) |
@@ -44,8 +43,8 @@ management.
 - `crash.sh`, `grill.sh`, `docker-run.sh` - Crash capture, spec interrogation
   and containerized runs.
 - `hooks/` - Lifecycle hooks: `migration-hooks.sh` (healing safety gates),
-  `quality-gate.sh`, `store-episode.sh`, `track-metrics.sh`, `validate-bash.sh`.
-- `lib/` - Helper library: proof verification (`proof-verify.py`, `proof-pr.sh`,
+  `quality-gate.sh`, `track-metrics.sh`, `validate-bash.sh`.
+- `lib/` - Helper library: proof text (`proof-pr.sh`,
   `proof_redact.py`), crash redaction (`crash_capture.py`, `crash_redact.py`),
   claude flags, MCP config and launch kit.
 - `issue-parser.sh`, `issue-providers.sh` - GitHub issue import.
@@ -61,7 +60,6 @@ management.
 
 **Dependencies:**
 - `providers/` for provider-aware invocation and model selection.
-- `memory/` for episodic trace storage and context retrieval.
 - `events/` for event emission.
 - `loki-ts/` as the default modern runner (bash route is the fallback via
   `LOKI_LEGACY_BASH=1`).
@@ -98,44 +96,6 @@ provider abstraction, and metrics.
 
 ---
 
-## memory/
-
-The memory system: episodic interaction traces, generalized semantic patterns,
-learned procedural skills, with optional vector search and cross-project recall.
-
-**Purpose:** Persist and retrieve task-relevant context across iterations and
-across projects.
-
-**Key files:**
-- `engine.py` - Memory orchestrator.
-- `schemas.py` - Pydantic schemas (includes healing `FrictionPoint`,
-  `FailureMode`).
-- `storage.py` - File-based storage backend (`.loki/memory/`).
-- `retrieval.py` - Task-aware retrieval.
-- `consolidation.py` - Episodic-to-semantic consolidation pipeline.
-- `token_economics.py` - Discovery vs read token accounting.
-- `embeddings.py`, `vector_index.py` - Optional embedding-based similarity.
-- `cross_project.py`, `knowledge_graph.py` - Cross-project
-  recall, knowledge graph, and RAG prompt injection (v7.1.0+).
-- `error_log.py`, `ingest.py`, `namespace.py`, `replay.py`,
-  `unified_access.py` - Supporting modules.
-- `layers/` - Progressive disclosure (index, timeline, full detail).
-- `managed_memory/` - Managed memory client, gated on
-  `LOKI_MANAGED_MEMORY=true`.
-- `tests/` - Memory test suite.
-
-**Public interface:**
-- `loki memory index|timeline|consolidate|economics|retrieve|episode|pattern|skill|vectors`.
-- REST endpoints at `/api/memory/*` (via the API/dashboard layers).
-- Python package API consumed by the runner and MCP server.
-
-**Dependencies:**
-- Consumed by `autonomy/` (trace storage bridge), `mcp/`, `dashboard/`,
-  and `api/`.
-- Optional `sentence-transformers` for vector search.
-
----
-
 ## providers/
 
 Multi-provider support. Shell-sourceable provider configs and a model registry
@@ -149,9 +109,8 @@ shared by both the bash route and loki-ts.
 - Non-Claude engine10 sessions run under `loki-ts/src/providers/provider_guard.ts` (timeout, budget stop, post-iteration diff scan with revert).
 - `loader.sh` - Provider loader utility.
 - `models.sh`, `model_catalog.json` - Model name registry and catalog.
-- `managed.py` - Managed provider client.
 
-Note: codex, cline, aider and gemini were removed; selecting one exits 2 with a
+Note: cline and aider were removed; selecting one exits 2 with a
 one-line migration message (`loki_removed_provider_message` in `loader.sh`).
 
 **Public interface:**
@@ -177,8 +136,7 @@ runs, plus auth, tenancy, telemetry, and migration tooling.
   multi-tenancy, secret storage.
 - `database.py`, `models.py`, `registry.py` - Persistence and models.
 - `activity_logger.py`, `audit.py`, `telemetry.py` - Logging and telemetry.
-- `failure_extractor.py`, `prompt_optimizer.py`, `migration_engine.py`,
-  `rigour_integration.py` - Failure analysis, prompt tuning, healing/migration.
+- `migration_engine.py`, `rigour_integration.py` - Healing and migration.
 - `static/` - Built frontend (`index.html`, served by the API).
 - `frontend/` - Frontend source assets.
 - `run.py`, `Dockerfile`, `docker-compose.yml`, `requirements.txt` - Runtime.
@@ -189,7 +147,6 @@ runs, plus auth, tenancy, telemetry, and migration tooling.
 - Served by `loki web` / `loki start --api`.
 
 **Dependencies:**
-- `memory/` for memory views.
 - `events/` for live event streaming.
 - `.loki/` state from `autonomy/` runs.
 
@@ -201,32 +158,32 @@ The legacy browser UI source and its bundle were deleted in CPE-24. The browser 
 
 ---
 
-## mcp/
+## loki-ts/src/mcp/
 
-The Model Context Protocol server. Exposes Loki capabilities (including code
-search) to MCP clients.
+The Model Context Protocol server, TypeScript, started by `loki mcp`. Exposes Loki
+capabilities (memory, project state, runs, code search, Control Plane data) to MCP
+clients. The full tool list is `docs/dev/mcp-capabilities.md`.
 
 **Purpose:** Make Loki's memory, tools, and search available over MCP.
 
 **Key files:**
-- `server.py` - MCP server (43 tools: 27 in-file + 7 magic + 1 gated managed + 8 cp; plus
-  3 resources, 2 prompts).
-- `magic_tools.py` - Magic Modules tools.
-- `cp_tools.py` - Read-only Control Plane data tools (`cp_*`, GET only; the CP URL
-  and token come from the MCP child env and are never returned).
-- `managed_tools.py` - Managed-memory tool (`loki_memory_redact`, gated on
-  `LOKI_MANAGED_AGENTS=true` and `LOKI_MANAGED_MEMORY=true`).
-- `lsp_proxy.py` - LSP proxy (find references, go to definition, symbol lookup).
-- `learning_collector.py` - Learning signal collection.
-- `_sdk_loader.py` - Bootstraps the Python MCP SDK on first run.
-- `tests/` - MCP test suite.
+- `server.ts` - the server (43 tools, 3 resources, 2 prompts), stdio and loopback HTTP.
+- `contract.ts` - the result contract and path containment every tool runs under.
+- `registry.ts` - the one tool list; `server.json` carries the same names.
+- `tools_memory.ts`, `memory_store.ts` - memory tools and the files under `.loki/memory`.
+- `tools_project.ts`, `tools_run.ts`, `tools_code.ts`, `tools_magic.ts` - project state, runs
+  and receipts, code search and graph query, Magic Modules.
+- `tools_cp.ts` - Read-only Control Plane data tools (`cp_*`, GET only; the Hub URL
+  and token come from the server's env and are never returned).
+- `lsp.ts`, `lsp_server.ts` - the language-server proxy (`loki mcp lsp`).
+- `telemetry.ts` - the tool-call event and learning signals each call leaves behind.
 
 **Public interface:**
-- MCP tools, resources, and prompts. Launched via `loki mcp`.
+- MCP tools, resources, and prompts. Launched via `loki mcp`; registered in a client with `loki mcp install`.
 
 **Dependencies:**
-- `memory/` for memory tools.
-- ChromaDB for code search.
+- `bun` (the server is part of the `loki` bundle; nothing else to install).
+- ChromaDB and the `chromadb` Python client for code search.
 - On-PATH language servers for the LSP proxy.
 
 ---
@@ -261,7 +218,6 @@ phase.
 **Key files:**
 - `agents/types.json` - Agent type definitions (agent types across 8 domains).
 - `hub_install.py` - Agent hub install.
-- `managed_registry.py` - Managed agent registry.
 
 **Public interface:**
 - Agent type definitions consumed during prompt construction.

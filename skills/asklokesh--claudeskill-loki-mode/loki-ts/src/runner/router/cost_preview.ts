@@ -1,12 +1,12 @@
 // What a run is likely to cost, said before it spends: the lowest, the typical (median) and the highest cost of the runs that finished in this repository, failed
 // and stopped ones included, because those cost money too. Nothing else is quoted: with no finished run of a measured cost here the line says so. Once the run's one size is
 // known the band is that size's, when enough runs of it finished (SIZE_RUNS). LOKI_COST_PREVIEW=0 turns every quote off.
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoKey } from "../../engine10/cache.ts";
 import { readEvents } from "../../engine10/events.ts";
 import { readOriginUrl } from "../../util/engine_origin.ts";
-import { recordDir, repoId } from "../../util/repo_record.ts";
+import { repoRuns } from "../../util/repo_record.ts";
 import { resolveRunProvider } from "../state.ts";
 import { REMOVED_PROVIDERS, VALID_PROVIDERS, unsupportedProviderMessage } from "../types.ts";
 import { appendRunOutcome, shapeKeyForRepo, WALL_KIND, type RunOutcome } from "./history.ts";
@@ -14,11 +14,13 @@ import { appendRunOutcome, shapeKeyForRepo, WALL_KIND, type RunOutcome } from ".
 /** A band of one size is quoted from at least this many finished runs of that size; with fewer, every finished run is. */
 export const SIZE_RUNS = 3;
 const WINDOW = 50;
+/** #795: a quote built from fewer finished runs than this, or one whose recent quotes mostly missed, says it is a guess (three of three real quotes missed the real cost on 2026-12-10). */
+export const GUESS_RUNS = 5, TRACK_LAST = 5, TRACK_MIN = 3;
 export const NOT_RECORDED = "NOT RECORDED";
 export type Env = Record<string, string | undefined>;
 export interface Estimate { runs: number; usd: [number, number]; usd_mid: number; wall_s: [number, number] | null; wall_mid_s: number | null } // wall_s null: no run carries a time that can be trusted
 /** by_size and size travel with the estimate from the start to the plan stage and the seal, so every surface quotes the same runs. */
-export type EstimateResult = { by_size?: Record<string, Estimate>; size?: string } & ({ ok: true; est: Estimate } | { ok: false; reason: string });
+export type EstimateResult = { by_size?: Record<string, Estimate>; size?: string; track?: { n: number; within: number } /* #795: how many of the last quotes in this repository held */ } & ({ ok: true; est: Estimate } | { ok: false; reason: string });
 export const previewOn = (env: Env): boolean => env["LOKI_COST_PREVIEW"] !== "0";
 
 export interface FinishedRun { run: string; usd: number | null /* not measured */; wallS: number | null; size?: string }
@@ -35,11 +37,9 @@ export function finishedRun(dir: string): FinishedRun | null {
     return { run: start.run, usd, wallS: num(r?.time?.total_s) ?? (ev.some((e) => e.type === "run.resumed") ? null : num((Date.parse(end.ts) - Date.parse(start.ts)) / 1000)), ...(size ? { size } : {}) };
   } catch { return null; }
 }
-/** The newest finished runs of a repository: this checkout's, and the copies its record keeps of runs in managed worktrees. */
+/** The newest finished runs of a repository, those that worked in a worktree of their own included. */
 export function finishedRuns(repoDir: string, env: Env = process.env): FinishedRun[] {
-  const at = new Map<string, string>(), add = (root: string): void => { try { for (const id of readdirSync(root)) if (!at.has(id)) at.set(id, join(root, id)); } catch { /* no runs there */ } };
-  add(join(repoDir, ".loki", "runs")); try { add(join(recordDir(repoId(repoDir), env as NodeJS.ProcessEnv), "runs")); } catch { /* no record */ }
-  return [...at.keys()].sort().slice(-WINDOW).flatMap((id) => finishedRun(at.get(id)!) ?? []);
+  return repoRuns(repoDir, undefined, env as NodeJS.ProcessEnv).slice(-WINDOW).flatMap((r) => finishedRun(r.dir) ?? []);
 }
 const median = (v: number[]): number => { const a = [...v].sort((x, y) => x - y), m = a.length >> 1; return a.length % 2 ? a[m]! : (a[m - 1]! + a[m]!) / 2; };
 export function bandOf(runs: readonly FinishedRun[]): Estimate | null {
@@ -52,17 +52,26 @@ export function estimateFrom(runs: readonly FinishedRun[]): EstimateResult {
   const by_size: Record<string, Estimate> = {}; for (const size of new Set(runs.flatMap((r) => r.size ?? []))) { const b = bandOf(runs.filter((r) => r.size === size)); if (b) by_size[size] = b; }
   return { ok: true, est, by_size };
 }
-export const estimateFor = (repoDir: string): EstimateResult => estimateFrom(finishedRuns(repoDir));
+export function estimateFor(repoDir: string): EstimateResult {
+  const r = estimateFrom(finishedRuns(repoDir)), t = quoteAccuracy(repoRuns(repoDir).map((x) => x.dir), TRACK_LAST);
+  return r.ok && t.n >= TRACK_MIN ? { ...r, track: { n: t.n, within: t.within_range } } : r;
+}
+/** Why a quote is a guess, or null when it is not: too few finished runs behind it, or the last quotes here mostly missed the real cost. */
+export function guessReason(b: Estimate, track?: { n: number; within: number }): string | null {
+  if (b.runs < GUESS_RUNS) return `only ${b.runs} finished run${b.runs === 1 ? "" : "s"} behind it, and the next run can cost more than the highest`;
+  return track && track.n >= TRACK_MIN && track.within * 5 < track.n * 4 ? `the last ${track.n} quotes here held for ${track.within}` : null;
+}
 
 const fmtUsd = (v: number): string => (v < 0.005 ? "<$0.01" : `$${v.toFixed(2)}`), minutes = (s: number): number => Math.max(1, Math.round(s / 60));
 /** The band in force: the run's size's when SIZE_RUNS of it finished, else every run's; null with no history. */
 const bandFor = (r: EstimateResult): { band: Estimate; size: string | null } | null => { if (!r.ok) return null; const s = r.size ? r.by_size?.[r.size] : undefined; return s && s.runs >= SIZE_RUNS ? { band: s, size: r.size! } : { band: r.est, size: null }; };
+const guessNote = (b: Estimate, track?: { n: number; within: number }): string => { const g = guessReason(b, track); return g ? `; this is a guess: ${g}` : ""; };
 export function startText(r: EstimateResult, capUsd = 0): string {
   const f = bandFor(r); if (!r.ok || !f) return `estimate: no history here${r.ok ? "" : `: ${r.reason}`}, so the cost is not known${capUsd > 0 ? "" : "; --max-cost <usd> sets a limit"}`;
   const { band: b, size } = f, few = r.size && !size ? `; ${r.by_size?.[r.size]?.runs ?? 0} of them ${r.size}, like this one` : "", w = b.wall_s;
   const span = (lo: string, hi: string, mid: string, unit = ""): string => (lo === hi ? `${lo}${unit}` : `${lo} to ${hi}${unit}, typically ${mid}`);
   const time = w ? `, in ${span(String(minutes(w[0])), String(minutes(w[1])), String(minutes(b.wall_mid_s ?? w[0])), " min")}` : "";
-  return `estimate: ${size ? `${size} ` : ""}runs here cost ${span(fmtUsd(b.usd[0]), fmtUsd(b.usd[1]), fmtUsd(b.usd_mid))}${time} (${b.runs} finished run${b.runs === 1 ? "" : "s"}, failed and stopped ones included${few})${capUsd > 0 && b.usd[1] > capUsd ? `; WARNING the highest is above your cap of $${capUsd.toFixed(2)}` : ""}`;
+  return `estimate: ${size ? `${size} ` : ""}runs here cost ${span(fmtUsd(b.usd[0]), fmtUsd(b.usd[1]), fmtUsd(b.usd_mid))}${time} (${b.runs} finished run${b.runs === 1 ? "" : "s"}, failed and stopped ones included${few})${guessNote(b, r.track)}${capUsd > 0 && b.usd[1] > capUsd ? `; WARNING the highest is above your cap of $${capUsd.toFixed(2)}` : ""}`;
 }
 
 /** The estimate as carried from the supervisor to the worker (LOKI_E10_COST_ESTIMATE), or null when the preview is off. */
@@ -78,20 +87,20 @@ export function receiptBlock(env: Env, usd: number | null, unmetered: boolean, w
   if (!previewOn(env)) return {};
   const r = carriedEstimate(env["LOKI_E10_COST_ESTIMATE"]) ?? { ok: false as const, reason: "no estimate carried from the run start" }, f = bandFor(r);
   return { cost_preview: {
-    estimate: f ? { runs: f.band.runs, ...(f.size ? { size: f.size } : {}), usd_low: f.band.usd[0], usd_high: f.band.usd[1], usd_mid: f.band.usd_mid, wall_low_s: f.band.wall_s?.[0] ?? NOT_RECORDED, wall_high_s: f.band.wall_s?.[1] ?? NOT_RECORDED, wall_mid_s: f.band.wall_mid_s ?? NOT_RECORDED } : `NOT AVAILABLE (${r.ok ? "" : r.reason})`,
+    estimate: f ? { runs: f.band.runs, ...(f.size ? { size: f.size } : {}), usd_low: f.band.usd[0], usd_high: f.band.usd[1], usd_mid: f.band.usd_mid, wall_low_s: f.band.wall_s?.[0] ?? NOT_RECORDED, wall_high_s: f.band.wall_s?.[1] ?? NOT_RECORDED, wall_mid_s: f.band.wall_mid_s ?? NOT_RECORDED, ...(guessReason(f.band, r.ok ? r.track : undefined) ? { guess: guessReason(f.band, r.ok ? r.track : undefined) } : {}) } : `NOT AVAILABLE (${r.ok ? "" : r.reason})`,
     actual: { usd: usd === null || unmetered ? NOT_RECORDED : usd, wall_s: wallS === null || wallS <= 0 ? NOT_RECORDED : wallS },
   } };
 }
 
 /**
- * The history row for a sealed run, or null when none is recorded. VERIFIED is an accepted pass and PARTIAL a not_proven row (the estimator reads both, so the quote counts every finished run).
+ * The history row for a sealed run, or null when none is recorded. VERIFIED is an accepted pass and NOT PROVEN a not_proven row (the estimator reads both, so the quote counts every finished run).
  * FAILED is a code-owned loss (router evidence for expectedCost). A not_proven row never counts for the route (isCodeLoss, routeScore, haikuFloorExecutor skip it). SPEC_CONFLICT and ALREADY_SATISFIED get no history row.
  */
 export function outcomeFor(shape: string, model: string, verdict: string, usd: number, wallS: number): RunOutcome | null {
   const executor = /haiku/i.test(model) ? "haiku" : "sonnet";
   if (verdict === "VERIFIED") return { shape, executor, verdict: "pass", owner: null, escalated: false, usd, wallS, wallKind: WALL_KIND };
   if (verdict === "FAILED") return { shape, executor, verdict: "fail", owner: "code", escalated: false, usd, wallS, wallKind: WALL_KIND };
-  if (verdict === "PARTIAL") return { shape, executor, verdict: "not_proven", owner: null, escalated: false, usd, wallS, wallKind: WALL_KIND };
+  if (verdict === "NOT_PROVEN") return { shape, executor, verdict: "not_proven", owner: null, escalated: false, usd, wallS, wallKind: WALL_KIND };
   return null;
 }
 
@@ -110,14 +119,12 @@ export function recordRun(env: Env, repoDir: string, model: string, verdict: str
 }
 
 export interface QuoteAccuracy { n: number; within_range: number; median_abs_pct_error: number | null }
-/** How accurate the quote was over the newest `last` sealed runs (receipt.json cost_preview). Receipts with no numeric estimate or no metered actual are skipped, never counted as 0. */
-export function quoteAccuracy(runsDir: string, last = 50): QuoteAccuracy {
+/** How accurate the quote was over the last `last` of these run folders (receipt.json cost_preview). Receipts with no numeric estimate or no metered actual are skipped, never counted as 0. */
+export function quoteAccuracy(runDirs: readonly string[], last = 50): QuoteAccuracy {
   const res: QuoteAccuracy = { n: 0, within_range: 0, median_abs_pct_error: null }, errs: number[] = [];
-  let ids: string[];
-  try { ids = readdirSync(runsDir).sort().slice(-last); } catch { return res; }
-  for (const id of ids) {
+  for (const dir of runDirs.slice(-last)) {
     let cp: Record<string, unknown> | undefined;
-    try { cp = (JSON.parse(readFileSync(join(runsDir, id, "receipt.json"), "utf8")) as { cost_preview?: Record<string, unknown> }).cost_preview; } catch { continue; }
+    try { cp = (JSON.parse(readFileSync(join(dir, "receipt.json"), "utf8")) as { cost_preview?: Record<string, unknown> }).cost_preview; } catch { continue; }
     const est = cp?.["estimate"] as Record<string, unknown> | undefined, actual = (cp?.["actual"] as Record<string, unknown> | undefined)?.["usd"], lo = est?.["usd_low"], hi = est?.["usd_high"], mid = est?.["usd_mid"];
     if (typeof lo !== "number" || typeof hi !== "number" || typeof actual !== "number" || !(actual > 0)) continue;
     res.n++;

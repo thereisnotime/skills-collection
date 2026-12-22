@@ -3,7 +3,7 @@ name: loki-mode
 description: Runs an autonomous software factory that knows what it is supposed to deliver and proves it did, with a signed receipt. Use when the user says Loki Mode or asks to build, fix or verify software autonomously.
 ---
 
-# Loki Mode v12.0.0
+# Loki Mode v13.12.1
 
 **What this skill does.** It hands the user's task to the Loki 10 engine, follows the run until it ends, and tells the user the outcome, the pull request (if any) and the signed receipt in plain words. The engine does the work: it derives a delivery contract from the task, writes checks from the task alone before touching code, implements, verifies, and seals a signed receipt at `.loki/runs/<run-id>/receipt.json`. This session does not plan, write code for the task, or run its own build loop; the engine owns the run. Guide: `docs/v10/GUIDE.md`.
 
@@ -45,7 +45,7 @@ Flags the engine accepts on this path:
 | `--max-time DUR` | Outer time limit, seconds or `90m` / `2h` |
 | `--provider opencode` | Use opencode instead of Claude Code |
 
-The engine refuses `--model` and `--parallel` with exit 2 (`--isolation worktree` runs the whole run in its own git worktree, leaving the user's checkout untouched; `--isolation container`, also spelled `docker`, runs each agent session in a fresh container). Use only the flags above unless the user names another one; check it with `loki route start` first.
+The engine refuses `--model` and `--parallel` with exit 2 (by default a run works in its own git worktree, leaving the user's checkout untouched, with Claude Code's sessions on this machine; `--isolation checkout` works in the checkout, `--isolation container` runs the sessions and checks in containers). Use only the flags above unless the user names another one; check it with `loki route start` first.
 
 **MCP alternative.** When the loki-mode MCP server is connected, `loki_v10_run(ref, repo_path)` starts the same engine in the background (it runs `loki <ref>` in `repo_path`, which must be inside the server's project root) and returns `run_id`, `pid` and `log_path` without blocking. `ref` is task text or an issue ref (`owner/repo#N` or an issue URL); a PRD file is not accepted there, so start a PRD with `loki start --detach ./prd.md`.
 
@@ -63,7 +63,7 @@ loki status --json     # fields: run_id, state, stage, outcome, pr_url, receipt_
 While it runs:
 
 - Do not edit the repository or anything under `.loki/` yourself. The engine seals the diff it made; a later change to a sealed file makes `loki verify` read UNCHECKED (head drift).
-- **BLOCKED run:** the engine stops and asks one question when the task cannot be met as written. The question is in `blockers` (`loki status` prints it on its `Blockers:` line; MCP returns it as `blocked_question`). Show it to the user in plain words, then pass their answer with `loki answer [run-id] "<text>"` (or `--choice <n>`). `--decide` lets Loki decide from the issue and the project; the run is then labelled PARTIAL until a person confirms. The run continues under the same run id.
+- **BLOCKED run:** the engine stops and asks one question when the task cannot be met as written. The question is in `blockers` (`loki status` prints it on its `Blockers:` line; MCP returns it as `blocked_question`). Show it to the user in plain words, then pass their answer with `loki answer [run-id] "<text>"` (or `--choice <n>`). `--decide` lets Loki decide from the issue and the project; the run is then labelled NOT PROVEN until a person confirms. The run continues under the same run id.
 - **Stop:** `loki cancel` writes a cancel request the engine reads at the next stage boundary.
 
 ## Step 4: Report the outcome and the receipt
@@ -80,22 +80,22 @@ loki verify <run-id>   # or bare: loki verify (newest run)
 |---------|------|-----------------|
 | VERIFIED | 0 | Done, and the checks prove it. |
 | ALREADY_SATISFIED | 0 | The code already does what was asked; nothing changed. |
-| PARTIAL | 6 | The work is done but not fully proven; name what is not proven. |
+| NOT PROVEN | 6 | The work is done but not fully proven; name what is not proven. |
 | FAILED | 1 | The run failed; name the checks still failing. |
 | BUDGET_STOP | 3 | A cost or time cap ended the run. |
 | BLOCKED | 4 | The task cannot be met as written; relay the question and answer it to continue. |
 | STALLED | 5 | A fix round left the same failures, so fixing stopped. |
 | CANCELLED | 130 | Someone stopped the run. |
 
-Give the pull request link from `pr_url`; when it is empty, say the branch stayed local. A VERIFIED run opens a ready PR, a PARTIAL run a draft titled `[PARTIAL]`, and a FAILED run with committed work a draft titled `[FAILED: <check>]`, unless `--no-pr` was set.
+Give the pull request link from `pr_url`; when it is empty, say the branch stayed local. A VERIFIED run opens a ready PR, a NOT PROVEN run a draft titled `[NOT PROVEN]`, and a FAILED run with committed work a draft titled `[FAILED: <check>]`, unless `--no-pr` was set.
 
-Run outcomes and receipt verdicts are two vocabularies: the receipt seals one of VERIFIED, PARTIAL, ALREADY_SATISFIED, SPEC_CONFLICT or FAILED. For anything short of VERIFIED, read the receipt's `not_proven` and `checks` fields and name what was not proven; do not soften it. Full table: `docs/exit-codes.md`. Receipts and keys: `docs/SIGNED-RECEIPTS.md`.
+Run outcomes and receipt verdicts are two vocabularies: the receipt seals one of VERIFIED, NOT PROVEN, ALREADY_SATISFIED, SPEC_CONFLICT or FAILED. For anything short of VERIFIED, read the receipt's `not_proven` and `checks` fields and name what was not proven; do not soften it. Full table: `docs/exit-codes.md`. Receipts and keys: `docs/SIGNED-RECEIPTS.md`.
 
 ---
 
 ## Providers
 
-Claude Code (the `claude` CLI) is the default. With only `ANTHROPIC_API_KEY` set and no CLI login, the same `--provider claude` runs on the bundled Anthropic Agent SDK. `--provider opencode` runs opencode, which reaches any model, including OpenRouter: set `LOKI_OPENCODE_MODEL=openrouter/<vendor>/<model>` and `OPENROUTER_API_KEY`. To keep the Claude harness on another endpoint, set `LOKI_MODEL_ROUTE=<kind>/<id>`. codex, cline, aider and gemini were removed and exit 2 with a migration line. Details: [providers.md](skills/providers.md).
+Claude Code (the `claude` CLI) is the default. With only `ANTHROPIC_API_KEY` set and no CLI login, the same `--provider claude` runs on the bundled Anthropic Agent SDK. `--provider opencode` runs opencode, which reaches any model, including OpenRouter: set `LOKI_OPENCODE_MODEL=openrouter/<vendor>/<model>` and `OPENROUTER_API_KEY`. To keep the Claude harness on another endpoint, set `LOKI_MODEL_ROUTE=<kind>/<id>`. cline and aider were removed and exit 2 with a migration line. Details: [providers.md](skills/providers.md).
 
 The previous bash loop was removed: `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line, and every input runs on Loki 10.
 
@@ -111,4 +111,4 @@ Commands (generated from `loki-ts/src/cli/registry.ts`; full reference in `docs/
 
 ---
 
-**v12.0.0 | [Autonomi](https://www.autonomi.dev/) flagship product | core skill**
+**v13.12.1 | [Autonomi](https://www.autonomi.dev/) flagship product | core skill**

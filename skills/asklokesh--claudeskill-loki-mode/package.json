@@ -1,7 +1,7 @@
 {
   "name": "loki-mode",
   "mcpName": "io.github.asklokesh/loki-mode",
-  "version": "12.0.0",
+  "version": "13.12.1",
   "description": "An autonomous software factory that knows what it is supposed to deliver, and proves it did.",
   "keywords": [
     "agent",
@@ -93,14 +93,12 @@
     "packages/control-plane/package.json",
     "packages/control-plane/dist/server.js",
     "packages/control-plane/dist/ask-tools-server.js",
+    "packages/control-plane/dist/pg-worker.js",
     "packages/control-plane/ui/dist/",
     "events/",
-    "memory/",
-    "learning/",
     "magic/",
     "templates/",
     "dashboard/*.py",
-    "mcp/",
     "state/",
     "integrations/",
     "completions/",
@@ -114,7 +112,7 @@
   "scripts": {
     "postinstall": "node bin/loki-postinstall.js || exit 0",
     "prepack": "find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null; find . -name '*.pyc' -delete 2>/dev/null; if command -v bun >/dev/null 2>&1; then (cd loki-ts && bun install --production && bun run build) || { echo 'FATAL: loki-ts build failed; refusing to pack without loki-ts/dist' >&2; exit 1; }; else echo 'WARN: bun not on PATH, packing without loki-ts/dist (loki builds it on first run from a git clone; the registry package needs bun at publish)' >&2; fi; find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null; find . -name '*.pyc' -delete 2>/dev/null; node tools/normalize-package-permissions.mjs .",
-    "prepublishOnly": "cd packages/control-plane && bun install --frozen-lockfile && bun run build:all && test -f ui/dist/index.html && test -f dist/server.js && test -f dist/ask-tools-server.js",
+    "prepublishOnly": "cd packages/control-plane && bun install --frozen-lockfile && bun run build:all && test -f ui/dist/index.html && test -f dist/server.js && test -f dist/ask-tools-server.js && test -f dist/pg-worker.js",
     "test": "bash scripts/local-ci.sh"
   },
   "engines": {
@@ -125,7 +123,6 @@
     "linux"
   ],
   "optionalDependencies": {
-    "@anthropic-ai/claude-agent-sdk": "0.3.336",
     "@oven/bun-darwin-aarch64": "1.4.2",
     "@oven/bun-darwin-x64": "1.4.2",
     "@oven/bun-linux-aarch64": "1.4.2",

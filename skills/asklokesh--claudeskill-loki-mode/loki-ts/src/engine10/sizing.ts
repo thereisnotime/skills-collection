@@ -1,10 +1,12 @@
-// E-45 cost path: deterministic task sizing (no model call) and knobs; missing intake inputs size "normal". E-64: the small-task lean path (skip Plan+Wall) and the sonnet-then-escalate model cascade.
+// A run's size is the model's, read once by the understand call (#971: job kind and S, M, L or XL); the word rule here (sizeTask) is only what stands in when that call gave no answer. And knobs; missing intake inputs size "normal". E-64: the small-task lean path (skip Plan+Wall).
 import { cascadeV0On } from "../util/wall_knobs.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { readRepoMapCache, repoCacheDir, repoKey } from "./cache.ts";
 import { speedLikelyFiles } from "../features/speed/lean_select.ts"; import { deliverables } from "../features/decompose.ts";
-import { resolveClaudeModel, roleModel } from "../util/claude_model.ts"; import { presetExecutor, routerPreset } from "../runner/router/flag.ts"; import { envOverride } from "../runner/router/decision.ts"; import { isTestFile } from "../util/test_file_text.ts"; import { wallConcurrent } from "../util/wall_knobs.ts";
+import { resolveClaudeModel, resolveLabelModel } from "../util/claude_model.ts"; import { policyInForce } from "../runner/router/policy.ts"; import { isTestFile } from "../util/test_file_text.ts"; import { wallConcurrent } from "../util/wall_knobs.ts";
+import { jobOf, type JobKind, type JobSize } from "../util/intent_card.ts";
+import { readEvents } from "./events.ts";
 import type { RepoMap } from "./repomap.ts";
 import type { TestMap, TestRef } from "./types.ts";
 import { escapeRegex } from "../util/regex_escape.ts";
@@ -53,14 +55,15 @@ export function sizeTask(task: string, map: RepoMap | null, tests: TestMap | nul
 
 /** The understand call's size (stages/plan.ts understandFor; plan_or_skip is "plan" only for large), in <runDir>/judged-size.json with the task_sha256 it was read from, so
  *  plan, wall and implement read one size. It is the run's size whenever there is one; sizeTask is only the fallback for a call that was off or gave no answer. */
-export interface JudgedSize { size: TaskSize; plan_or_skip: "plan" | "skip"; reason: string; pieces?: number /* #815: how many independent deliverables a large task holds, when the judge counted them */; program?: true /* #827: a large task that needs discovery before its parts can be named, or more ordered runs than one run holds (asked only when the answer is already large) */; title?: string /* CLEAN-TITLE: a short plain title for a free-text task (util/term_width.ts taskTitle) */ }
+export interface JudgedSize { size: TaskSize; plan_or_skip: "plan" | "skip"; reason: string; pieces?: number /* #815: how many independent deliverables a large task holds, when the judge counted them */; program?: true /* #827: a large task that needs discovery before its parts can be named, or more ordered runs than one run holds (asked only when the answer is already large) */; title?: string /* CLEAN-TITLE: a short plain title for a free-text task (util/term_width.ts taskTitle) */; job?: { kind: JobKind; size: JobSize } /* #971: what kind of work the model read this as, and its size S to XL */ }
 export const JUDGED_SIZE_FILE = "judged-size.json";
 export function judgedSizeOf(v: unknown): JudgedSize | null {
   const o = v as Record<string, unknown> | null, size = o?.["size"], pos = o?.["plan_or_skip"], reason = o?.["reason"];
   if ((size !== "small" && size !== "normal" && size !== "large") || (pos !== "plan" && pos !== "skip") || typeof reason !== "string" || !reason.trim()) return null;
   const pc = o?.["pieces"], pieces = size === "large" && typeof pc === "number" && Number.isInteger(pc) && pc >= 2 ? pc : undefined, program = size === "large" && o?.["program"] === true ? true as const : undefined;
   const t = typeof o?.["title"] === "string" ? (o["title"] as string).trim().replace(/^["'`]+|["'`.]+$/g, "").trim() : "", title = t && t.length <= 70 && t.split(/\s+/).length <= 10 && !/[\x00-\x1f\x7f]/.test(t) ? t : undefined; // CLEAN-TITLE: one plain line, short; anything else is dropped
-  return { size, plan_or_skip: pos, reason: reason.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300), ...(pieces ? { pieces } : {}), ...(program ? { program } : {}), ...(title ? { title } : {}) };
+  const jo = jobOf({ reason, ...(o?.["job"] as Record<string, unknown> | undefined) }), job = jo ? { kind: jo.kind, size: jo.size } : undefined;
+  return { size, plan_or_skip: pos, reason: reason.replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 300), ...(pieces ? { pieces } : {}), ...(program ? { program } : {}), ...(title ? { title } : {}), ...(job ? { job } : {}) };
 }
 /** #815 TEXT SPLIT: off by default (the one measured split, FireLater#24, did worse than the whole run); LOKI_TEXT_SPLIT=1 or `loki start --split` turns it on. */
 export const TEXT_SPLIT_ENV = "LOKI_TEXT_SPLIT";
@@ -70,6 +73,7 @@ export const SPLIT_PART_ENV = "LOKI_SPLIT_PART";
 /** With the split off: what the run says before the build when the understand call reads a text task as several deliverables. No extra model call. */
 export function splitSuggestion(j: JudgedSize | null): string | null {
   if (!j || j.size !== "large") return null;
+  if (j.program) return "Loki reads this as a goal too large for one run (XL); it is building it as one. Start it with --program to have it planned, built part by part and shown line by line.";
   return `Loki reads this as ${j.pieces ? String(j.pieces) : "several"} separate pieces of work; it is building them as one. Start it with --split to build them as ordered parts.`;
 }
 /** The suggestion, kept in the run directory by the supervisor so the plan stage puts it on its event (the Hub's Promised card reads it there). */
@@ -87,6 +91,33 @@ export function readJudgedSize(runDir: string | undefined): JudgedSize | null {
 /** sizeTask with the run's recorded judgment applied (effectiveSize): plan, wall and implement call this so the run has one size. */
 export const sizeFor = (runDir: string | undefined, task: string, map: RepoMap | null, tests: TestMap | null): { size: TaskSize; reasons: string[] } => effectiveSize(sizeTask(task, map, tests), readJudgedSize(runDir));
 
+/** #971: how a size compares with what the finished change turned out to be: the source files it changed, cut where the word rule cuts named files (2 and
+ *  LARGE_NAMED_FILES). A run that sealed no file count says nothing. */
+export const sizeOfChange = (files: number): TaskSize => (files > LARGE_NAMED_FILES ? "large" : files > 2 ? "normal" : "small");
+export interface SizingAgreement { runs: number; model_agrees: number; rule_agrees: number; rows: { run_id: string; model: TaskSize; rule: TaskSize; files: number; outcome: TaskSize }[] }
+/** Of these run folders, the runs whose size a model read and whose receipt says how many files the change touched, each with the size the word rule gives
+ *  the same request on the same repository map. `loki stats --outcomes` prints it: the measure behind keeping the rule only as the fallback. */
+export function sizingAgreement(runDirs: readonly string[]): SizingAgreement {
+  const out: SizingAgreement = { runs: 0, model_agrees: 0, rule_agrees: 0, rows: [] };
+  const json = (p: string): Record<string, unknown> | null => { try { return JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>; } catch { return null; } };
+  for (const dir of runDirs) {
+    const judged = readJudgedSize(dir);
+    const receipt = judged ? json(join(dir, "receipt.json")) : null;
+    const files = (receipt?.["context"] as { changed_files?: unknown } | undefined)?.changed_files;
+    const intake = receipt ? readEvents(join(dir, "events.jsonl")).findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data : undefined;
+    const task = intake?.["task"];
+    if (!judged || typeof files !== "number" || files < 1 || typeof task !== "string") continue; // no counted file: only new files or tests changed, which the receipt does not count
+    const map = loadRepoMap(join(dir, "repomap.json"));
+    const rule = sizeTask(task, map, { runners: ["unknown"], tests: [] } as unknown as TestMap).size; // a runner is assumed: its absence is about the repository, not the request
+    const outcome = sizeOfChange(files);
+    out.rows.push({ run_id: basename(dir), model: judged.size, rule, files, outcome });
+    out.runs++;
+    if (judged.size === outcome) out.model_agrees++;
+    if (rule === outcome) out.rule_agrees++;
+  }
+  return out;
+}
+
 /** A task that names more distinct non-test files than this is hard (between the "normal" bar of 2 and the "large" bar of LARGE_NAMED_FILES). */
 export const HARD_NAMED_FILES = 4;
 /** Distinct non-test files the task names, as written: each path the task spells out (as a whole token, so "src/index.ts" inside
@@ -99,9 +130,11 @@ export function namedDistinct(task: string, map: RepoMap | null): number {
   const spelledBase = new Set([...spelled].map((f) => basename(f)));
   return spelled.size + new Set(named.map((f) => basename(f)).filter((b) => !spelledBase.has(b))).size;
 }
-/** Why a task is hard, from task evidence only, never repo size (a truncated repo map is repo size, so it never counts): sized large (deliverables() or more than LARGE_NAMED_FILES distinct named files), or the task naming more than HARD_NAMED_FILES distinct non-test files. Null otherwise. */
-export function hardReason(size: TaskSize, map: RepoMap | null, task: string): string | null {
+/** Why a task is hard: sized large. With no model reading of the request (`judged` false) the word rule stands in: a task naming more than HARD_NAMED_FILES
+ *  distinct non-test files is hard too, from task evidence only, never repo size. Null otherwise. */
+export function hardReason(size: TaskSize, map: RepoMap | null, task: string, judged = false): string | null {
   if (size === "large") return "task sized large";
+  if (judged) return null;
   const n = namedDistinct(task, map);
   return n > HARD_NAMED_FILES ? `task names ${n} distinct non-test files > ${HARD_NAMED_FILES}` : null;
 }
@@ -137,29 +170,21 @@ export const planMode = (env = process.env): "auto" | "always" | "never" =>
   knob(env.LOKI_E10_PLAN, ["0", "off", "never", "false"]) ? "never" : knob(env.LOKI_E10_PLAN, ["1", "on", "always", "true"]) ? "always" : "auto";
 /** EVAL-2026-11-05-3: the single-attempt Wall session lost to no Wall (merge-ready 9/20 vs 11/20, 1 false VERIFIED vs 0, higher cost per merge-ready), so it is OFF unless LOKI_E10_WALL=1/on/true opts in. The code stays reachable for a parallel-attempt selector. */
 export const wallEnabled = (env = process.env): boolean => knob(env.LOKI_E10_WALL, ["1", "on", "true"]) || (cascadeV0On(env) && !knob(env.LOKI_E10_WALL, ["0", "off", "false"])); // CASCADE-V0: the oracle needs the Wall
+/** LOKI_E10_WALL=blind or blind2 (#939): no Wall before the build; after the run has ended, label definition version 2 is measured beside the sealed label with one
+ *  or two blind test writers (engine10/label_v2.ts). 0 for every other value, so nothing changes unless it is asked for. */
+export const blindWritersAfterRun = (env = process.env): 0 | 1 | 2 => (knob(env.LOKI_E10_WALL, ["blind"]) ? 1 : knob(env.LOKI_E10_WALL, ["blind2"]) ? 2 : 0);
 /** W1-S3: Wall session cap, 90s small / 180s normal; LOKI_E10_WALL_LIMIT_S overrides at any size (garbage, zero or negative falls back). */
 export const wallLimitS = (size: TaskSize, env = process.env): number => {
   const raw = env.LOKI_E10_WALL_LIMIT_S, n = Number(raw), dflt = size === "small" ? 90 : 180;
   if (Number.isFinite(n) && n > 0) return n; // NO-DEFAULT-BUDGET: a user value is never clamped (it was cut to 300)
   noteOnce("LOKI_E10_WALL_LIMIT_S", raw, `is not a positive number; using ${dflt}`); return dflt;
 };
-/** Engine Law L1 (supersedes D31's sonnet-first default; amended 2026-11-01: Haiku may execute when the user asks, LOKI_ROUTER=auto): the cascade is OFF unless LOKI_E10_CASCADE=1/on/true opts in. Off means implement and fix run on the run's own model, as a raw session would. Escalation only goes up. */
-export const cascadeEnabled = (env = process.env): boolean => knob(env.LOKI_E10_CASCADE, ["1", "on", "true"]);
 /** Resolves a cli_alias (e.g. "sonnet") to its catalog model id; an id already, or an unknown alias, passes through unchanged. */
 export const resolveModelAlias = resolveClaudeModel;
 /** LOKI_E10_WALL_TIER (alias or id, default sonnet) resolved via providers/model_catalog.json cli_aliases: the judge tier. The already-done confirmation and the Wall referee
- *  stay on it under LOKI_ROUTER=auto, since either one can end or reshape a run on a single call (a Haiku already-done claim is weak evidence). */
-export const wallPinModel = (env = process.env): string => resolveModelAlias(env.LOKI_E10_WALL_TIER || "sonnet");
-/** The Wall test author's model: wallPinModel, except under LOKI_ROUTER=auto with no LOKI_E10_WALL_TIER and no model pin, where it is the preset executor (Haiku under --haiku).
- *  Measured: benchmarks/h2h/results/2026-11-02-haiku-wall-916ddc95a.json (bench v2, Wall on Haiku: same pass rate, no false VERIFIED, about a tenth of the Sonnet Wall's cost). */
-export const wallModel = (env = process.env): string => (!env.LOKI_E10_WALL_TIER && roleModel("test", env) !== undefined ? roleModel("test", env)! : !env.LOKI_E10_WALL_TIER && routerPreset(env) && envOverride(env) === null ? resolveModelAlias(presetExecutor(env).model) : wallPinModel(env));
-/** COST-11: first Wall author rung. Haiku for small/normal tasks, re-authored once on wallModel() when the result is unusable (wall.ts runWall).
- *  Fail-safe: any pin (LOKI_E10_WALL_TIER, LOKI_MODEL_OVERRIDE), concurrent Wall (its base run is not validated at author time), or an unknown/large size uses wallModel() directly, so no escalation applies. */
-export const wallFirstModel = (size: TaskSize, env = process.env): string => {
-  if (env.LOKI_E10_WALL_TIER || env.LOKI_MODEL_OVERRIDE || wallConcurrent(env) || roleModel("test", env) !== undefined) return wallModel(env); // ROLE-MODELS: a test pin is exact, no Haiku first rung
-  return size === "small" || size === "normal" ? resolveModelAlias("haiku") : wallModel(env);
-};
-/** E-64: the cascade's first implement call pins to the same sonnet alias Wall already uses (E-45). */
-export const cascadeImplementModel = wallPinModel;
+ *  stay on it whatever model builds, since either one can end or reshape a run on a single call (a Haiku already-done claim is weak evidence). */
+export const wallPinModel = (env = process.env): string => resolveLabelModel(env.LOKI_E10_WALL_TIER || "sonnet");
+/** The model of the session that writes tests without seeing the change: the checker's own pinned one, whatever model builds (runner/router/policy.ts). */
+export const wallModel = (env = process.env): string => policyInForce("claude", "", env).checker["blind-writer"].model;
 
-export { capToRunTier, modelRank, escalationModel, cascadeDowngrade } from "../runner/model_rank.ts"; export { wallConcurrent, wallMaxTokens, wallOutputCap } from "../util/wall_knobs.ts"; // L1 model ordering and the Wall knobs live outside the engine10 line budget
+export { capToRunTier, modelRank } from "../runner/model_rank.ts"; export { wallConcurrent, wallMaxTokens, wallOutputCap } from "../util/wall_knobs.ts"; // L1 model ordering and the Wall knobs live outside the engine10 line budget

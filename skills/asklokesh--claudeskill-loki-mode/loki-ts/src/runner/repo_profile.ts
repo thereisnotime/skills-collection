@@ -23,6 +23,7 @@
 // DEFAULT OFF (LOKI_REPO_PROFILE). With the flag unset, profileFragment()
 // returns "" and nothing is read or written, so build_prompt parity is exact.
 
+import { checkCommand, sandboxRefused } from "./container_check.ts";
 import { armTimer, cmdSilenceS, defaultBudgetsOn } from "../engine10/types.ts"; import { MAX_STDOUT_BYTES, readStreamCapped } from "../util/shell.ts";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -415,15 +416,47 @@ const UI_DEPS = ["react-dom", "vue", "svelte", "@angular/core", "next", "nuxt", 
 const MAX_MODEL_PACKAGES = 200;
 const ORCHESTRATOR = /\b(nx|turbo|lerna|run-many|wsrun|ultra)\b|\bpnpm\b[^&|;]*\s(-r|--recursive|--filter|-F)\b|\byarn workspaces\b|\bnpm\b[^&|;]*\s(--workspaces|-ws)\b/;
 type RawCmd = { cmd: string; cwd: string; cite: string[] } | null;
-/** The test script, followed through up to 3 `<pm> run <script>` hops, fans out over the workspace. */
-function fansOut(scripts: Record<string, unknown>): boolean {
-  let body = scripts["test"];
+/** The line that fans out over the workspace: the test script, followed through up to 3 `<pm> run <script>` hops; null when none does. `hooked`: a script on the
+ *  way has a pre or post script (a build before the tests), which running the line alone would leave out. */
+function fanOut(scripts: Record<string, unknown>): { line: string; hooked: boolean } | null {
+  let body = scripts["test"], name = "test", hooked = false;
   for (let hop = 0; hop < 4 && typeof body === "string"; hop++) {
-    if (ORCHESTRATOR.test(body)) return true;
+    hooked ||= typeof scripts[`pre${name}`] === "string" || typeof scripts[`post${name}`] === "string";
+    if (ORCHESTRATOR.test(body)) return { line: body.trim(), hooked };
     const next = /^\s*(?:pnpm|npm|yarn|bun)(?:\s+run)?\s+([\w:.-]+)\s*$/.exec(body)?.[1];
     body = next && next !== "test" ? scripts[next] : undefined;
+    name = next ?? "";
   }
-  return false;
+  return null;
+}
+/** Every declared JS workspace member below the root. A member's package.json may be untracked (a generated or ignored manifest that pnpm still reads): any directory holding tracked files qualifies. */
+function workspaceMembers(repoDir: string, tracked: readonly string[], isFile: (rel: string) => boolean): string[] {
+  const wsPats = [...pkgWorkspaces(repoDir), ...pnpmWorkspaces(repoDir)];
+  if (wsPats.length === 0) return [];
+  const trackedDirs = new Set<string>();
+  for (const p of tracked) for (let d = dirname(p); d !== "." && !trackedDirs.has(d); d = dirname(d)) trackedDirs.add(d);
+  return [...trackedDirs].filter((d) => inWorkspace(wsPats, d) && isFile(`${d}/package.json`)).sort();
+}
+export interface WorkspaceMember { dir: string; name: string; /** The name nx knows it by: project.json's, else the package's. */ project: string; /** Directories of the members its manifest depends on. */ dependsOn: string[] }
+/** #805: a JS workspace as verify needs it to leave out packages a change cannot reach: its members with their edges, and the root's fan-out test line (null
+ *  when the root's test script does not fan out). Null when there is no workspace of at least two members. Read from the manifests; never throws. */
+export function jsWorkspace(repoDir: string): { fanOut: string | null; hooked: boolean; members: WorkspaceMember[] } | null {
+  try {
+    const tracked = safeGit(repoDir, ["ls-files", "-z"], { maxBuffer: 256 * 1024 * 1024 }).split("\0").filter(Boolean);
+    const json = (rel: string): Record<string, unknown> => { try { return JSON.parse(read(join(repoDir, rel))) as Record<string, unknown>; } catch { return {}; } };
+    const dirs = workspaceMembers(repoDir, tracked, (rel) => { try { return lstatSync(join(repoDir, rel)).isFile(); } catch { return false; } });
+    if (dirs.length < 2) return null;
+    const manifests = new Map(dirs.map((d) => [d, json(`${d}/package.json`)] as const));
+    const byName = new Map([...manifests].flatMap(([d, m]) => (typeof m["name"] === "string" && m["name"] ? [[m["name"], d] as const] : [])));
+    const members = [...manifests].map(([dir, m]): WorkspaceMember => {
+      const name = typeof m["name"] === "string" ? m["name"] : "";
+      const project = json(`${dir}/project.json`)["name"];
+      const deps = DEP_KEYS.flatMap((k) => Object.keys((m[k] as Record<string, unknown> | undefined) ?? {}));
+      return { dir, name, project: typeof project === "string" && project ? project : name, dependsOn: [...new Set(deps.map((x) => byName.get(x)).filter((d): d is string => d !== undefined && d !== dir))] };
+    });
+    const fan = fanOut((json("package.json")["scripts"] ?? {}) as Record<string, unknown>);
+    return { fanOut: fan?.line ?? null, hooked: fan?.hooked === true, members };
+  } catch { return null; }
 }
 export function manifestModel(repoDir: string): Record<string, unknown> | { fanOut: string } | null {
   let tracked: string[];
@@ -432,11 +465,8 @@ export function manifestModel(repoDir: string): Record<string, unknown> | { fanO
   const trackedSet = new Set(tracked), at = (dir: string, f: string): string => (dir === "." ? f : `${dir}/${f}`);
   const json = (dir: string): Record<string, unknown> | null => { try { const j = JSON.parse(read(join(repoDir, dir, "package.json"))) as unknown; return j && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null; } catch { return null; } };
   const isFile = (rel: string): boolean => trackedSet.has(rel) || (() => { try { return lstatSync(join(repoDir, rel)).isFile(); } catch { return false; } })();
-  const wsPats = [...pkgWorkspaces(repoDir), ...pnpmWorkspaces(repoDir)];
   const manifestDirs = [...new Set(tracked.filter((p) => PKG_MANIFESTS.includes(basename(p))).map((p) => dirname(p)))];
-  // A member's package.json may be untracked (a generated or ignored manifest that pnpm still reads): any directory holding tracked files qualifies.
-  const trackedDirs = new Set<string>(); for (const p of tracked) for (let d = dirname(p); d !== "." && !trackedDirs.has(d); d = dirname(d)) trackedDirs.add(d);
-  const members = wsPats.length === 0 ? [] : [...trackedDirs].filter((d) => inWorkspace(wsPats, d) && isFile(at(d, "package.json"))).sort();
+  const members = workspaceMembers(repoDir, tracked, isFile);
   const others = manifestDirs.filter((d) => d !== "." && !members.includes(d) && !d.split("/").some((seg) => SKIP_PKG_DIR.test(seg)));
   const rootHas = MANIFESTS.some((f) => trackedSet.has(f)) || trackedSet.has("setup.py");
   const dirs = [...(rootHas ? ["."] : []), ...members, ...others.sort()];
@@ -461,7 +491,7 @@ export function manifestModel(repoDir: string): Record<string, unknown> | { fanO
       commands: { test: cmdOf("test"), lint: cmdOf("lint"), build: cmdOf("build"), start: null }, ui: { present: boot !== null, boot, cite: boot ? boot.cite : [] }, install, ...js };
   });
   // A test script that fans out over the workspace (nx, turbo, lerna, recursive pnpm or yarn) names no one package's suite, so the manifests cannot answer; the caller is told why ({ fanOut }) and decides whether a session is worth it.
-  const fan = dirs.find((d) => fansOut((json(d)?.["scripts"] ?? {}) as Record<string, unknown>));
+  const fan = dirs.find((d) => fanOut((json(d)?.["scripts"] ?? {}) as Record<string, unknown>) !== null);
   if (fan !== undefined) return { fanOut: at(fan, "package.json") };
   if (!packages.some((p) => p.commands.test)) return null;
   const wsCite = trackedSet.has("pnpm-workspace.yaml") ? "pnpm-workspace.yaml" : packages[0]!.cite[0]!;
@@ -547,13 +577,13 @@ export function runFormattersRecord(repoDir: string, files: string[], env: NodeJ
     const rec: FormatRecord = { tool: fm.tool, cmd: fm.argv.join(" "), formatted: [], skipped: [], ...(fm !== fm0 ? { fallback: `${fm0.argv.join(" ")} could not start; used ${fm.argv.join(" ")}` } : {}) };
     const ok = check && fm.stdin ? own.filter((f) => {
       const b = safeGitSpawn(repoDir, ["show", `${baseSha}:${f}`], { encoding: "utf8" }); if (b.status !== 0) return true; // new on this run: nothing on base to protect
-      const [c, ...a] = fm.stdin!(f), r = spawnSync(c!, a, { cwd: repoDir, env, input: b.stdout, encoding: "utf8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
+      const [c, ...a] = fm.stdin!(f), at = checkCommand(c!, a, { cwd: repoDir, env, stdin: true, timeoutMs: 30000 }), r = spawnSync(at.cmd, at.args, { cwd: repoDir, env: at.env, input: b.stdout, encoding: "utf8", timeout: 30000, maxBuffer: 16 * 1024 * 1024 });
       if (r.error || r.status !== 0) { rec.skipped.push({ file: f, why: r.error ? `formatter not runnable (${(r.error as NodeJS.ErrnoException).code ?? "error"})` : `formatter check exited ${r.status} on the base text` }); return false; }
       if (r.stdout !== b.stdout) { rec.skipped.push({ file: f, why: "base text is not formatter-clean" }); return false; }
       return true;
     }) : own;
     if (ok.length) {
-      const r = spawnSync(fm.argv[0]!, [...fm.argv.slice(1), ...ok.map((f) => `./${f}`)], { cwd: repoDir, env, stdio: "ignore", timeout: 30000 });
+      const at = checkCommand(fm.argv[0]!, [...fm.argv.slice(1), ...ok.map((f) => `./${f}`)], { cwd: repoDir, env, timeoutMs: 30000 }), r = spawnSync(at.cmd, at.args, { cwd: repoDir, env: at.env, stdio: "ignore", timeout: 30000 });
       if (!r.error && r.status === 0) { rec.formatted = ok; formatted.push(...ok); } else rec.error = r.error ? `formatter not runnable: ${fm.argv[0]} (${(r.error as NodeJS.ErrnoException).code ?? "error"})` : `formatter exited ${r.status}`;
     }
     records.push(rec);
@@ -565,7 +595,7 @@ function startsOn(repoDir: string, stdin: (f: string) => string[], f: string, en
   let text: string | null = null;
   if (baseSha) { const b = safeGitSpawn(repoDir, ["show", `${baseSha}:${f}`], { encoding: "utf8" }); if (b.status === 0) text = b.stdout; }
   if (text === null) { try { text = readFileSync(join(repoDir, f), "utf8"); } catch { return false; } }
-  const [c, ...a] = stdin(f), r = spawnSync(c!, a, { cwd: repoDir, env, input: text, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  const [c, ...a] = stdin(f), at = checkCommand(c!, a, { cwd: repoDir, env, stdin: true, timeoutMs: 120_000 }), r = spawnSync(at.cmd, at.args, { cwd: repoDir, env: at.env, input: text, encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
   return !r.error && r.status === 0;
 }
 /** FF: the resolved formatter when it starts or has no fallback; else the first fallback that starts; else the resolved one (so its failure is what gets recorded). */
@@ -579,10 +609,12 @@ export function runFormatters(repoDir: string, files: string[], env: NodeJS.Proc
 
 /** Default runner: `sh -c` in repoDir, an explicit scoped env (token-free, no color, no bytecode litter), SIGKILL on timeout. */
 export const shellRunner: BaselineRunner = (cmd, cwd, timeoutMs) => {
-  if (!Number.isFinite(timeoutMs)) { const g = spawnGroupSync("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs }); return { code: g.status, timedOut: g.status === null, out: stripAnsi(g.output), missing: g.status === 127 }; } // NO-DEFAULT-BUDGET: no limit runs under the silence guard (spawnSync has none)
-  const r = spawnSync("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+  if (!Number.isFinite(timeoutMs)) { const g = spawnGroupSync("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs }); return { code: g.status, timedOut: g.status === null, out: stripAnsi(g.output), missing: g.status === 127 || sandboxRefused(g.output, g.status) }; } // NO-DEFAULT-BUDGET: no limit runs under the silence guard (spawnSync has none)
+  const at = checkCommand("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs });
+  const r = spawnSync(at.cmd, at.args, { cwd, env: at.env, encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
   const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || (r.status === null && r.signal === "SIGKILL");
-  return { code: r.status, timedOut, out: stripAnsi(`${r.stdout ?? ""}\n${r.stderr ?? ""}`), missing: r.status === 127 };
+  const out = stripAnsi(`${r.stdout ?? ""}\n${r.stderr ?? ""}`);
+  return { code: r.status, timedOut, out, missing: r.status === 127 || sandboxRefused(out, r.status) };
 };
 export const untracked = (repoDir: string): string[] => { try { return safeGit(repoDir, ["ls-files", "--others", "--exclude-standard"]).split("\n").map((l) => l.trim()).filter(Boolean); } catch { return []; } };
 /** Removes every untracked file not in `before` (a run's own byproducts; the diff must stay the agent's). */
@@ -714,7 +746,8 @@ export type AsyncBaselineRunner = (cmd: string, cwd: string, timeoutMs: number) 
 /** shellRunner without blocking the event loop (a stage limit or the run cap must be able to stop it): the same `sh -c`, the same scoped env, its own
  *  process group killed whole at the timeout or when `signal` aborts. A stopped run reads as timed out. */
 export const asyncShellRunner = (signal?: AbortSignal): AsyncBaselineRunner => async (cmd, cwd, timeoutMs) => {
-  const proc = Bun.spawn(["sh", "-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  const at = checkCommand("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs });
+  const proc = Bun.spawn([at.cmd, ...at.args], { cwd, env: at.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   let stopped = false; const kill = (): void => { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* gone */ } }, stop = (): void => { stopped = true; kill(); };
   // NO-DEFAULT-BUDGET: a base run with no limit (Infinity) arms no timer (Bun fires one at once) and stops only after cmdSilenceS() with no output.
   const timer = armTimer(stop, timeoutMs), open = !Number.isFinite(timeoutMs); let last = Date.now(); const touch = (): void => { last = Date.now(); };
@@ -722,7 +755,8 @@ export const asyncShellRunner = (signal?: AbortSignal): AsyncBaselineRunner => a
   if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
   try {
     const [o, e, code] = await Promise.all([open ? readStreamCapped(proc.stdout as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, touch) : new Response(proc.stdout).text(), open ? readStreamCapped(proc.stderr as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, touch) : new Response(proc.stderr).text(), proc.exited]);
-    return { code: stopped ? null : code, timedOut: stopped, out: stripAnsi(`${o}\n${e}`).slice(-8 * 1024 * 1024), missing: code === 127 };
+    const out = stripAnsi(`${o}\n${e}`).slice(-8 * 1024 * 1024);
+    return { code: stopped ? null : code, timedOut: stopped, out, missing: code === 127 || sandboxRefused(out, code) };
   } finally { timer.clear(); if (quiet) clearInterval(quiet); signal?.removeEventListener("abort", stop); kill(); }
 };
 /** FC-BASELINE-PER-PACKAGE: a baseline per full-suite command verify will run (`specs`: package_suite.ts fullSuiteSpecs, the one source), added to the
@@ -942,7 +976,7 @@ export function sameUnattributableRed(repoDir: string, baseSha: string, full: Fu
 }
 /** EXOGENOUS-RED (LOKI_E10_EXOGENOUS_RED, default on; =0/off/false/no opts out, which leaves only the stopped-verify rule of 11.162.0). A failing test or suite
  *  the run did not write (exogenous) makes the run FAILED only when it is attributed to the change. Otherwise Loki could not tell a failure the change caused
- *  from the ones already there, and the check holds the label at PARTIAL; it is never excused by this. One state per failing check, decided in this order, with
+ *  from the ones already there, and the check holds the label at NOT PROVEN; it is never excused by this. One state per failing check, decided in this order, with
  *  the evidence the receipt line prints:
  *    not started      no base record for this commit and command, or it never ran ("deferred", "not measured on base")
  *    cut              the base run was stopped (timed out, or the baseline budget ran out)
@@ -1007,11 +1041,11 @@ export function baseRedIds(repoDir: string, baseSha: string, cmd: string): Set<s
 /** True when the attribution blames the change: only then may an exogenous red make the run FAILED. A compared check that is still failing was not
  *  excused by the base comparison, so the comparison itself found against the change: a failing id not red on base (`fresh`), or, with every id red on
  *  base (`fresh` 0), an error that differs from base, an id that names a changed file, or an id that also fails in a targeted check that was not excused
- *  (whyFullSuiteNotExcused prints which). Only a base run that could not be compared holds PARTIAL. */
+ *  (whyFullSuiteNotExcused prints which). Only a base run that could not be compared holds NOT PROVEN. */
 export const attributedToChange = (a: Pick<ExogenousAttribution, "state" | "fresh" | "names_changed"> | undefined): boolean => !!a && (a.state === "compared" || a.names_changed);
 /** LOKI_E10_BASE_UNATTRIBUTED=0 (the opt-out 11.163.0 documented) keeps its meaning: it turns off the "unattributable" state alone, so such a check is FAILED again. */
 export const baseUnattributedOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_BASE_UNATTRIBUTED"] ?? "").trim());
-/** True when the record holds the label at PARTIAL: not attributed to the change, and not an unattributable check with that state turned off. The one predicate verify (the receipt line) and seal (the verdict) both read. */
+/** True when the record holds the label at NOT PROVEN: not attributed to the change, and not an unattributable check with that state turned off. The one predicate verify (the receipt line) and seal (the verdict) both read. */
 export const holdsPartial = (a: Pick<ExogenousAttribution, "state" | "fresh" | "names_changed">): boolean => !attributedToChange(a) && !(a.state === "unattributable" && !baseUnattributedOn());
 /** UNRUNNABLE-CHECK (LOKI_E10_UNRUNNABLE_CHECK, default on; =0/off/false/no opts out). Founder decision 2026-11-20: a check that cannot run on the base commit
  *  or on the change, for the same reason, gives no evidence either way and does not block VERIFIED, when the change's own test fails before the change and
@@ -1071,7 +1105,7 @@ export function missingTool(reason: string, cmd: string, which: (tool: string) =
   if (!cmd.split(/[\s;&|()]+/).includes(tool)) return null;
   try { return which(tool) === null ? tool : null; } catch { return null; }
 }
-export const exogenousHeldLine = (name: string, a: Pick<ExogenousAttribution, "state" | "evidence">): string => `not attributed to this change, so it holds the label at PARTIAL and is not excused: ${name}: base run ${a.state} (${a.evidence})`;
+export const exogenousHeldLine = (name: string, a: Pick<ExogenousAttribution, "state" | "evidence">): string => `not attributed to this change, so it holds the label at NOT PROVEN and is not excused: ${name}: base run ${a.state} (${a.evidence})`;
 export const SAME_RED_NOTE = "excused as red on base in the identical kind (same command, same exit code, the same unparseable output shape; no failing id could be compared)";
 export function attributeFullSuite(repoDir: string, baseSha: string, full: FullCheck[], blocked: string[], changed: string[], symbols: readonly string[] = [], shownIds: ReadonlySet<string> = new Set()): Attribution {
   const same = sameUnattributableRed(repoDir, baseSha, full);
@@ -1315,17 +1349,19 @@ export function repoReadiness(p: CommandProfile, host?: ReadinessHost, verify: r
   return { score, grade: score >= 90 ? "A" : score >= 80 ? "B" : score >= 70 ? "C" : score >= 50 ? "D" : "F", findings };
 }
 
-/** The one-line Readiness notice for a run, or null when this repo already showed the same score (marker under .loki/state); a first run or a changed score returns it. */
+/** The one line a run prints about the repository's own setup, or null when nothing is to fix or this repo already showed the same score (marker under
+ *  .loki/state). It carries no score and no grade: beside a run that was stopped or failed, a grade reads as the run's (#852). `loki doctor --repo` has both. */
 export function readinessNotice(repoDir: string, r: Readiness): string | null {
   const marker = join(repoDir, ".loki", "state", "readiness-shown");
   let shown: string | null = null;
   try { shown = readFileSync(marker, "utf8").trim(); } catch { /* no marker: first run */ }
   if (shown === String(r.score)) return null;
   try { mkdirSync(join(marker, ".."), { recursive: true }); atomicWriteFileSync(marker, `${r.score}\n`); } catch { /* an unwritable marker only repeats the line */ }
-  return `Readiness: ${r.score}/100 (${r.grade})${r.findings.length ? ` - run \`loki doctor --repo\` for ${r.findings.length} fix(es)` : ""}`;
+  const n = r.findings.length;
+  return n === 0 ? null : `loki: ${n === 1 ? "one thing" : `${n} things`} in this repository's own setup can keep a run from VERIFIED; loki doctor --repo lists ${n === 1 ? "it" : "them"}`;
 }
 
-export const readinessLines = (r: Readiness): string[] => [`  Readiness: ${r.score}/100 (${r.grade})`, ...(r.findings.length ? ["  Fix:", ...r.findings.map((f) => `    - ${f.fix}`)] : [])];
+export const readinessLines = (r: Readiness): string[] => [`  Repository readiness: ${r.score}/100 (${r.grade})`, ...(r.findings.length ? ["  Fix:", ...r.findings.map((f) => `    - ${f.fix}`)] : [])];
 
 export function renderProfile(p: CommandProfile | null, host?: ReadinessHost, verify: readonly ProfileCommand[] = []): string {
   if (!p) return "repo profile: none yet (run `loki doctor --repo` to build it; LOKI_REPO_BASELINE=0 disables building)\n";

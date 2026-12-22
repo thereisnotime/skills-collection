@@ -1,6 +1,6 @@
 # CLI reference
 
-Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v12.0.0. Do not edit by hand.
+Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v13.12.1. Do not edit by hand.
 Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the full inventory.
 
 | Command | Description |
@@ -15,12 +15,28 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki receipt show` | Show a receipt |
 | `loki receipt open` | Open a receipt |
 | `loki receipt share` | Share a receipt |
-| `loki receipt badge` | Print the Verified by Loki badge |
+| `loki receipt badge` | Print a badge with the receipt's label |
 | `loki receipt md` | Print a Markdown summary of a receipt |
+| `loki receipt files` | Write the proof as files: the readable page, the signed statement and the pictures |
 | `loki receipt bundle` | Write a self-verifying receipt bundle |
 | `loki stop` | Stop execution immediately, or at the next stage boundary with --graceful |
 | `loki undo` | Plan or apply an undo of a run |
-| `loki deploy` | Deploy the built product |
+| `loki deploy` | Deploy the built product, or put it at a live preview link |
+| `loki deploy environments` | What is in preview, staging and production of each target |
+| `loki deploy to` | Move a build to preview, staging or production |
+| `loki deploy yes` | Say yes to a target, by a named person |
+| `loki deploy program` | Deploy a change across repositories in its order, or take it back in reverse |
+| `loki deploy holds` | What a named person must answer for in a change |
+| `loki deploy approve` | Answer a hold, as the approver named for it |
+| `loki deploy accept` | Take a build that is held in an environment, by a named person with a reason |
+| `loki deploy secrets` | Values a deploy needs, kept outside every agent session |
+| `loki deploy plan` | What a deploy would change; it changes nothing |
+| `loki deploy database` | Create the database of an environment |
+| `loki deploy rollback` | Take the last deploy of an environment back, code and data |
+| `loki deploy incident` | Link an incident to the build that caused it |
+| `loki deploy history` | Every deploy, check and rollback |
+| `loki deploy previews` | The live previews of this project |
+| `loki deploy down` | Remove a live preview and its database |
 | `loki doctor` | System prerequisites health check; --json, --fix, --requirements, --repo (repo profile with a 0-100 readiness score and fixes) |
 | `loki config` | Manage configuration |
 | `loki config show` | Show config |
@@ -30,12 +46,15 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki config path` | Print config path |
 | `loki config set` | Set a value |
 | `loki config get` | Get a value |
-| `loki control` | Dashboard and Control Plane (open, serve, backfill, prune, stop, status) |
+| `loki control` | Dashboard and Control Plane (open, serve, backfill, prune, stop, status, jobs) |
+| `loki control notify` | Send a test notice through each channel that is set |
 | `loki control open` | Open the dashboard in your browser (starts it when needed) |
 | `loki control serve` | Run the control plane and UI |
 | `loki control backfill` | Ship DIR/.loki/runs to the control plane |
 | `loki control prune` | Delete matching runs |
 | `loki control stop` | Stop the running control plane; with --all, the kill switch (same as loki stop --all): mark every open program stopped and stop every live Loki 10 run |
 | `loki control status` | Show control plane reachability |
+| `loki control jobs` | Recurring jobs, work that starts by itself: list them with when each starts, how it is doing, last start, cost and pace; add one; turn one on or off; run one now; move the old schedules over |
 | `loki control runners` | Experimental: the receipt keys Hub runners reported (keys), and the owner's trust or revocation of one (trust, revoke <runner-id> <kid>); a loki start --program --hub part counts only under a trusted key |
+| `loki control grants` | What a goal may do without asking again: list the grants, give one, take one back (a person only) |
 | `loki control unattended` | Opt-in login helper that continues open programs after a reboot or logout |

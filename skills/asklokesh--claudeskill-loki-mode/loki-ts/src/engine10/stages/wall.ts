@@ -1,10 +1,9 @@
 // E-15: Wall author (ENGINE.md 4). One provider session, cwd a fresh temp dir holding only task.md and repomap.txt (never sees the code), writes loki_wall_* tests, copied into the repo (never on abort/kill/timeout, E-54) and
 // sealed under <runDir>/wall/ (sha256 each); wall.sealed before Implement; clean base-tree pass short-circuits to already_satisfied. E-64: skipped outright on the small-task lean path (plan.ts logs the same decision).
 import type { ServedRun } from "../../util/mutation_proof.ts";
-import { specificPin } from "../../util/claude_model.ts";
 import { wallOnLeanOn } from "../../util/wall_knobs.ts";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { authorFolder } from "../../util/withheld.ts";
 import { goPackagePath } from "../../runner/repo_profile.ts";
 import { wallRequiredCases } from "../../features/self_review.ts";
 import { basename, dirname, join, relative } from "node:path";
@@ -14,11 +13,12 @@ import { unitSpec } from "../../features/speed/unit_mode.ts";
 import type { ReadOnlyFile } from "./implement.ts";
 import { withStagePrefix } from "../../features/lean_prefix.ts";
 import { RUNNER_HINT, wallManifestFor } from "../../e10ext/wall_hints.ts";
-import { hasRelevantTests, isTinyGreenfield, WALL_TINY_BOUND, loadRepoMap, namedFiles, planMode, repoMapText, sizeFor, sizeTask, smallTaskPath, wallEnabled, wallFirstModel, wallLimitS, wallOutputCap, wallModel, capToRunTier } from "../sizing.ts";
+import { hasRelevantTests, isTinyGreenfield, WALL_TINY_BOUND, loadRepoMap, namedFiles, planMode, repoMapText, sizeFor, sizeTask, smallTaskPath, wallEnabled, wallLimitS, wallOutputCap } from "../sizing.ts"; import { checkerPin, policyInForce } from "../../runner/router/policy.ts";
 import { sha256, wallGreenOnBaseOf } from "./seal.ts"; import { publishSealed, removeHoldout, sealStageDir, stashHoldout, wallHoldoutRatio } from "../../util/holdout.ts";
 import { clauseEvidenceBlock, evidenceOf, ingestWallCases, wallCasesBrief, wallCasesRunner, withUnreproducedEvidence, type WallEvidence } from "../../util/wall_cases.ts"; import { commandFor } from "./verify.ts"; import { guessRunner, harnessRunners, missingStackTool, projectInterpreter, type EngineTestMap } from "../testmap.ts";
 import type { ProjectApi } from "../../project_model/api.ts"; import { loadProjectApi } from "../../project_model/resolve.ts";
-import { proofExcerpt, sealedWallDir, assertionFailure, proofGoPanicOn, proofDidNotRaiseOn, pytestDidNotRaiseOnly, pytestFailedCaseTexts, baseAssertFrames, reportedNeedsSource, type ReportedErrors, baseJobs, classify, plannedGoDir, goPackageBrief, goPackageClash, corroboratePass, corroborateGoPassSync, goRunner, harnessSkipCode, classifyCheck, mapPool, NO_RUNNER_REASON, notRunReason, plainTestEnv, spawnCollect, spawnGroupSync, stripAnsi } from "../../util/check_result.ts";
+import { failIds } from "../failures.ts";
+import { baseFailureClass, type FailureClass, proofExcerpt, sealedWallDir, assertionFailure, proofGoPanicOn, proofDidNotRaiseOn, pytestDidNotRaiseOnly, pytestFailedCaseTexts, baseAssertFrames, reportedNeedsSource, type ReportedErrors, baseJobs, classify, plannedGoDir, goPackageBrief, goPackageClash, corroboratePass, corroborateGoPassSync, goRunner, harnessSkipCode, classifyCheck, mapPool, NO_RUNNER_REASON, notRunReason, plainTestEnv, spawnCollect, spawnGroupSync, stripAnsi } from "../../util/check_result.ts";
 import { conventionViolation, conventionsBrief, dotenvFileRead, outOfRepoReask, outOfRepoTarget, phantomReason, phantomRepoPaths, readPackageConventions, rustArities, rustCallClash, vacuousCheck } from "../../project_model/conventions.ts"; // FC-23
 
 import { dotnetTestProject } from "../../util/stack_tools.ts";
@@ -42,6 +42,9 @@ export { classify, notRunReason, pytestCollectionIsRed } from "../../util/check_
 export class RealBaseTestRunner implements BaseTestRunner {
   lastNotRunFiles: NotRunRow[] = []; lastFailLines: Record<string, string[]> = {}; // AWE-2: each failing file's own output lines (proofExcerpt), read by the proof card; never a verdict input
   lastAssertFrames: Record<string, number[][] | null> = {}; lastDnrCases: Record<string, string[] | null> = {}; // PROOF-DID-NOT-RAISE: per file whose base failure counted only through DID NOT RAISE, its failing test cases (pytestFailedCaseTexts); a verdict input (seal.ts failThenPass) // RELEVANCE-PER-CASE: unlike lastFailLines, a verdict input: per file whose base failure counted as an assertion, the frame lines of each assertion block in that file (baseAssertFrames), read by seal.ts proofRelevance
+  lastIds: Record<string, string[]> = {}; // #873: the failing cases each file printed; seal.ts measures the lines those cases run
+  lastOut: Record<string, string> = {}; // #938: the end of each red file's own output; engine10/label_v2.ts compares its assertion between runs
+  lastClass: Record<string, FailureClass> = {}; // #890: why each file that did not pass failed; a verdict input (util/mutation_proof.ts asks for a stub run by it)
   constructor(private readonly api?: ProjectApi | null, private readonly timeoutMs: number = baseRunTimeoutMs(), private readonly extraEnv: Record<string, string> = {}, private readonly trustSystem = false, private readonly reported: ReportedErrors = { observed: [], wanted: [] }) {} // trustSystem: the repo declares no Python environment, so the system interpreter IS its interpreter and its base result counts (seal.ts failThenPass; the Wall path never sets it). FC-01: undefined = load the repo's cached Project Model per run
   /** The same runner with `env` added to its extra env (mutation_proof.ts editableBaseEnv). */
   withEnv(env: Record<string, string>): RealBaseTestRunner { return new RealBaseTestRunner(this.api, this.timeoutMs, { ...this.extraEnv, ...env }, this.trustSystem, this.reported); }
@@ -53,10 +56,16 @@ export class RealBaseTestRunner implements BaseTestRunner {
   }
   run(repoDir: string, files: TestRef[]): { pass: number; fail: number; not_run: number; assertFail: number } {
     this.lastNotRunFiles = []; this.lastFailLines = {}; this.lastAssertFrames = {}; this.lastDnrCases = {};
+    this.lastClass = {};
+    this.lastIds = {};
+    this.lastOut = {};
     let pass = 0, fail = 0, not_run = 0, assertFail = 0; const not_run_files: NotRunRow[] = []; const api = this.api === undefined ? loadProjectApi(repoDir) : this.api; for (const f of files) {
       const { cmd, args, interpreter, cwd } = commandFor(f, repoDir, api);
       const r = this.given ?? spawnGroupSync(cmd, f.runner === "pytest" ? [...args, "-rfE"] : args, { cwd, timeoutMs: Math.max(1000, this.timeoutMs), env: { ...plainTestEnv(), ...this.extraEnv } }); // FC-69: plain env in, ANSI stripped out; group-kill launcher reaps a grandchild runner
       const status = r.status, out = stripAnsi(r.output), base = classify(f, status, out, repoDir, this.trustSystem ? undefined : interpreter);
+      if (status !== 0) this.lastIds[f.path] = failIds(out);
+      if (status !== 0) this.lastOut[f.path] = out.slice(-65536);
+      if (status !== 0) this.lastClass[f.path] = baseFailureClass(f.runner, out, status, this.reported, ((): string => { try { return readFileSync(join(repoDir, f.path), "utf8"); } catch { return ""; } })());
       const result = base === "not_run" && status === 0 && f.runner === "go" && interpreter !== "system" && corroborateGoPassSync(classifyCheck({ kind: "test", ok: true, out, ...goRunner(cmd, args) }), out, cmd, args.filter((a, k) => a !== "-run" && args[k - 1] !== "-run"), { cwd, env: plainTestEnv() }).result === "pass" ? "pass" : base; // same Go exit 0 corroboration as runEach, synchronous
       if (result === "pass") pass++; else if (result === "fail") { fail++; this.lastFailLines[f.path] = proofExcerpt(out, [repoDir, (() => { try { return realpathSync(repoDir); } catch { return repoDir; } })()]); if (assertionFailure(f.runner, out, this.reported, reportedNeedsSource(this.reported) || (f.runner === "go" && proofGoPanicOn()) ? (() => { /* REPORTED-KIND: an observed type alone needs the test source too (pyjwt read src "" and never counted) */ try { return readFileSync(join(repoDir, f.path), "utf8"); } catch { return ""; } })() : "")) { assertFail++; this.lastAssertFrames[f.path] = baseAssertFrames(f.runner, out, f.path); if (f.runner === "pytest" && proofDidNotRaiseOn() && pytestDidNotRaiseOnly(out)) this.lastDnrCases[f.path] = pytestFailedCaseTexts((() => { try { return readFileSync(join(repoDir, f.path), "utf8"); } catch { return ""; } })(), out); } } else { not_run++; not_run_files.push({ file: f.path, reason: notRunReason(status, interpreter), ...(interpreter === "system" ? { interpreter } : {}) }); }
     }
@@ -121,7 +130,7 @@ function wallTargetDir(repoDir: string, existingTests: TestRef[], runners: Runne
 }
 /** Runner for a generated file: extension decides for Python/Go, a JS/TS file takes the repo's detected JS runner; anything else never guesses (unselectable). */
 
-/** WC-01a: what wallAuthor hands installWall. Sealed copies live under <runDir>/wall; nothing here touches repoDir. */
+/** WC-01a: what wallAuthor hands installWall. Sealed copies live in check_result.ts sealedWallDir; nothing here touches repoDir. */
 export interface WallAuthored { kind: "authored"; staged?: boolean; execSpec?: Record<string, unknown>; model?: string; iterationId?: string; task: string; sizeName: string; runners: RunnerName[]; targetDir: string; generated: string[]; contents: Map<string, string>; discarded: { file: string; reason: string }[]; manifestSha256?: string; holdoutDir?: string; clauses?: ClauseSet; evidence?: WallEvidence; }
 export type WallAuthorOutcome = { kind: "done"; result: StageResult } | WallAuthored;
 
@@ -143,8 +152,8 @@ export function wallRoute(ctx: Pick<RunContext, "repoDir" | "externalPatch" | "t
 export const execSpecCall = (ctx: Pick<RunContext, "repoDir" | "runId" | "sessions">, task: string, runners: RunnerName[], existingTests: string[], signal: AbortSignal): Parameters<typeof execSpecAuthor>[0] =>
   ({ task, repoDir: ctx.repoDir, runners, existingTests, sessions: ctx.sessions as never, iterationId: `${ctx.runId}-execspec`, signal, ...(nrdEnabled() ? { probe: nrdProbeIntake() } : tournamentEnabled() ? { probe: probeIntake } : {}) });
 
-/** Session plus compile check. Writes only <runDir>/wall (sealed copies); repoDir is read, never written. */
-export async function wallAuthor(ctx: RunContext, signal: AbortSignal, retry?: { model: string; suffix: string; note?: string | undefined }): Promise<WallAuthorOutcome> {
+/** Session plus compile check. Writes only the sealed copies; repoDir is read, never written. */
+export async function wallAuthor(ctx: RunContext, signal: AbortSignal, retry?: { suffix: string; note?: string | undefined }): Promise<WallAuthorOutcome> {
   const done = (result: StageResult): WallAuthorOutcome => ({ kind: "done", result });
   if (signal.aborted) return done({ status: "failed", data: {}, reason: "aborted before wall started" });
   const WALL_OFF = "Wall session off (default; LOKI_E10_WALL=1 turns it on)";
@@ -181,38 +190,38 @@ export async function wallAuthor(ctx: RunContext, signal: AbortSignal, retry?: {
   const readText = (f: string): string | undefined => { try { return readFileSync(f, "utf8"); } catch { return undefined; } };
   // A Wall file the target's own compiler would reject is discarded before it reaches the tree (never a fix round, never a block): a module-system clash or a Go package clause the directory cannot build with. A Rust argument-count clash depends on the code implement writes, so installCore decides it after implement (wallInstallReject).
   const reject = (name: string, content: string): string | null => conventionViolation(conv, name, content) ?? goPackageClash(targetDir, name, content);
-  const cwd = mkdtempSync(join(tmpdir(), "loki-e15-wall-"));
+  const own = authorFolder(`${ctx.runId}-wall`), cwd = own.dir; // the author's folder: closed to every other session, the builder that works beside it included
   const wm = wallManifestFor(ctx.repoDir, tree, task); // D77: flag-gated, null (as if off) on any failure
   for (const [n, c] of [["task.md", task], ["repomap.txt", repomapText], ...(wm ? [["wall_manifest.txt", wm.text]] : [])] as [string, string][]) writeFileSync(join(cwd, n), c, "utf8");
 
   const clauseSet = extractClauses(task), evidence = evidenceOf(prior.intake?.runtime_evidence);
-  const model = retry?.model ?? wallFirstModel(sz.size), iterationId = `${ctx.runId}-wall${retry?.suffix ?? ""}`; // COST-11
+  const model = policyInForce(ctx.provider, ctx.model).checker["blind-writer"].model, pin = checkerPin("blind-writer", ctx.provider, ctx.model), iterationId = `${ctx.runId}-wall${retry?.suffix ?? ""}`; // the checker's own model, whatever model builds
   const session = await ctx.sessions.run({
     stage: "wall",
     brief: buildWallBrief(task, repomapText, runners, !!wm, conventionsBrief(conv), [...(unitSpec()?.acceptance ?? []), ...wallRequiredCases(ctx.runDir, task)], relative(ctx.repoDir, targetDir), clauseSet, evidence, isTinyGreenfield(sz.size, task, testMap)) + wallCasesBrief(runners) + goPackageBrief(ctx.repoDir, targetDir, runners, srcTexts, (d) => goPackagePath(readText, ctx.repoDir, d)) + (retry?.note ? `\n\n${retry.note}` : ""), // CCR-06: "" unless LOKI_E10_WALL_CASES=1 on a Python repo
-    // E-45: pinned cheaper model; development tier because the planning tier yields to the LOKI_SESSION_MODEL=opus pin.
     tier: "development",
-    model, ...specificPin("test", "LOKI_E10_WALL_TIER"), // ROLE-MODELS: LOKI_E10_WALL_TIER is narrower than the test role
+    ...pin,
     iterationId,
     limitS: wallLimitS(sz.size), maxOutputTokens: wallOutputCap(), // W1-S3
     signal,
     cwd,
+    sessionEnv: own.env,
   });
   if (session.killed || session.exit === null) { rmSync(cwd, { recursive: true, force: true }); return done({ status: "failed", data: { iteration_ids: [iterationId], model }, reason: "wall session aborted, killed, or timed out", killed: true }); } // E-54: also covers killed-from-outside (exit:null, "killed before exiting" per types.ts)
   const casesBad = ingestWallCases(cwd, runners, ctx.repoDir); if (casesBad) { rmSync(cwd, { recursive: true, force: true }); return done({ status: "failed", data: { iteration_ids: [iterationId], model }, reason: casesBad }); } // CCR-06: invalid structured output fails closed with a named reason, never free-form code
   const planText = typeof prior.plan?.plan === "string" ? prior.plan.plan : null, repoFiles = repoMap?.files ?? [];
   const goPkgPath = goPackagePath(readText, ctx.repoDir, targetDir), planned = runners.includes("go") ? plannedGoDir(ctx.repoDir, srcTexts) : null, goTested = planned?.pkg && planned.dir !== targetDir ? goPackagePath(readText, ctx.repoDir, planned.dir) : undefined; // the Wall directory's import path, and the package under test when the Wall sits elsewhere (a black-box tests/ package)
   const oor = (): { name: string; why: string }[] => readdirSync(cwd).filter((f) => f.startsWith(WALL_PREFIX)).flatMap((name) => { const text = readFileSync(join(cwd, name), "utf8"), why = outOfRepoTarget(text) ?? dotenvFileRead(text) ?? vacuousCheck(name, text, goPkgPath, goTested) ?? phantomReason(phantomRepoPaths(text, name, targetDir, ctx.repoDir, planText, task), repoFiles, relative(ctx.repoDir, targetDir), pkg?.root ?? "", task); return why ? [{ name, why }] : []; });
-  const bad1 = oor(); if (bad1.length > 0 && !wallCasesRunner(runners) && !signal.aborted && !ctx.overCap?.()) await ctx.sessions.run({ stage: "wall", brief: withStagePrefix(outOfRepoReask("Rewrite these Wall files in place, keeping the same names and acceptance coverage.", bad1)), tier: "development", model, ...specificPin("test", "LOKI_E10_WALL_TIER"), iterationId: `${iterationId}-oor`, limitS: wallLimitS(sz.size), maxOutputTokens: wallOutputCap(), signal, cwd }); // FC-WALL-OUT-OF-REPO-TARGET: re-ask once in the same directory with the precise reason
+  const bad1 = oor(); if (bad1.length > 0 && !wallCasesRunner(runners) && !signal.aborted && !ctx.overCap?.()) await ctx.sessions.run({ stage: "wall", brief: withStagePrefix(outOfRepoReask("Rewrite these Wall files in place, keeping the same names and acceptance coverage.", bad1)), tier: "development", ...pin, iterationId: `${iterationId}-oor`, limitS: wallLimitS(sz.size), maxOutputTokens: wallOutputCap(), signal, cwd, sessionEnv: own.env }); // FC-WALL-OUT-OF-REPO-TARGET: re-ask once in the same directory with the precise reason
   const oorBad = new Map(oor().map((b) => [b.name, b.why])), all = readdirSync(cwd).filter((f) => f.startsWith(WALL_PREFIX)), held = stashHoldout({ runId: ctx.runId, repoDir: ctx.repoDir, srcDir: cwd, targetDir, names: all.filter((n) => !oorBad.has(n) && !reject(n, readFileSync(join(cwd, n), "utf8"))), runnerOf: (n) => guessRunner(n, runners) }), generated = all.filter((n) => !held?.names.has(n)); // P12-05: the held-out subset never reaches the repo, runDir or the implementer
-  const sealedDir = sealStageDir(ctx.runId, ctx.repoDir); rmSync(sealedDir, { recursive: true, force: true }); // staged outside the repo tree; publishSealed moves it to <runDir>/wall at install
-  if (generated.length > 0) mkdirSync(sealedDir, { recursive: true });
+  const sealedDir = sealStageDir(ctx.runId, ctx.repoDir); rmSync(sealedDir, { recursive: true, force: true }); // staged where no build session can read it; publishSealed moves it to the run's withheld files at install
+  if (generated.length > 0) mkdirSync(sealedDir, { recursive: true, mode: 0o700 });
 
   const contents = new Map<string, string>();
   const discarded: { file: string; reason: string }[] = []; // FC-23: a file the package's own compiler would reject is harness-owned: sealed copy only, never in the tree
   for (const name of generated) {
     const content = readFileSync(join(cwd, name), "utf8"), oorWhy = oorBad.get(name), bad = oorWhy ?? reject(name, content);
-    writeFileSync(join(sealedDir, name), content, "utf8");
+    writeFileSync(join(sealedDir, name), content, { mode: 0o600 });
     if (oorWhy) discarded.push({ file: name, reason: `${oorWhy}; wall test discarded after one rewrite request` }); else if (bad) discarded.push({ file: name, reason: `${bad}; wall test did not compile under the package config` }); else contents.set(name, content);
   }
   rmSync(cwd, { recursive: true, force: true });
@@ -231,8 +240,8 @@ async function execSpecWall(ctx: RunContext, signal: AbortSignal, task: string, 
   const spent = out.runner ? { iteration_ids: [iterationId] } : {}; // a generator session ran: its spend reaches the ledger
   const sealedFiles = [...(out.file && out.targetRel ? [{ rel: out.targetRel, text: out.file }] : []), ...(out.relation ? [{ rel: out.relation.targetRel, text: out.relation.file }] : [])]; // the generated spec and the harness's relation cases share one package directory
   if (out.status !== "sealed" || sealedFiles.length === 0) return { kind: "done", result: { status: "skipped", data: { size: sizeName, exec_spec: summary, ...spent }, reason: `${leanWhy}; ${out.reason}` } };
-  const sealedDir = sealStageDir(ctx.runId, ctx.repoDir); rmSync(sealedDir, { recursive: true, force: true }); mkdirSync(sealedDir, { recursive: true });
-  for (const f of sealedFiles) writeFileSync(join(sealedDir, basename(f.rel)), f.text, "utf8");
+  const sealedDir = sealStageDir(ctx.runId, ctx.repoDir); rmSync(sealedDir, { recursive: true, force: true }); mkdirSync(sealedDir, { recursive: true, mode: 0o700 });
+  for (const f of sealedFiles) writeFileSync(join(sealedDir, basename(f.rel)), f.text, { mode: 0o600 });
   return { kind: "authored", staged: true, execSpec: summary, model: execSpecModel(), iterationId, task, sizeName, runners: [out.runner as RunnerName], targetDir: join(ctx.repoDir, dirname(sealedFiles[0]!.rel)), generated: sealedFiles.map((f) => basename(f.rel)), contents: new Map(sealedFiles.map((f) => [basename(f.rel), f.text])), discarded: [] };
 }
 
@@ -248,7 +257,7 @@ export async function installWallAsync(ctx: RunContext, a: WallAuthored, baseDir
   return g.next(jobs > 1 && y.runner.runEach && y.tests.length > 1 ? await y.runner.runEach(baseDir, y.tests, jobs) : null).value as StageResult; } // LOKI_E10_BASE_JOBS > 1 and a runner with runEach: concurrent base run
 function* installCore(ctx: RunContext, a: WallAuthored, baseDir: string, opts: WallOptions): Generator<{ runner: BaseTestRunner; tests: TestRef[] }, StageResult, BaseEachResult[] | null> {
   const { generated, contents, discarded, targetDir, runners } = a;
-  if (generated.length > 0) { mkdirSync(targetDir, { recursive: true }); if (!publishSealed(ctx.runId, ctx.repoDir, ctx.runDir) && a.staged) return { status: "failed", data: {}, reason: "wall sealed copies missing: the staged Wall directory in the system temp directory was removed before install" }; } const sealedFiles: WallSealedFile[] = [], readOnlyFiles: ReadOnlyFile[] = [], wallTests: TestRef[] = [];
+  if (generated.length > 0) { mkdirSync(targetDir, { recursive: true }); if (!publishSealed(ctx.runId, ctx.repoDir, ctx.runDir) && a.staged) return { status: "failed", data: {}, reason: "wall sealed copies missing: the staged Wall directory was removed before install" }; } const sealedFiles: WallSealedFile[] = [], readOnlyFiles: ReadOnlyFile[] = [], wallTests: TestRef[] = [];
   const late = wallInstallReject(ctx.repoDir, a.task, runners, baseDir !== ctx.repoDir);
   for (const name of generated) {
     const content = contents.get(name); if (content === undefined) continue; // discarded: sealed copy only
@@ -306,19 +315,18 @@ export async function runWall(ctx: RunContext, signal: AbortSignal, opts: WallOp
   const t0 = Date.now(), a = await wallAuthor(ctx, signal);
   const first = a.kind === "done" ? a.result : await installWallAsync(ctx, a, ctx.repoDir, opts);
   if (a.kind === "authored" && a.execSpec) return first; // an exec spec is never re-authored by a Wall session: its cases were already filtered on base
-  // COST-11: a cheaper first rung is re-authored exactly once on wallModel() when its result cannot be trusted: nothing usable (nothing written, all discarded or not_run), a killed or timed-out session (N3), or a Wall already green on the base tree (B1: a haiku test that passes before the change may be vacuous, so the sonnet result decides already_satisfied). Never loops. Any doubt escalates.
-  const cheap = a.kind === "authored" ? a.model : (first.data.model as string | undefined) ?? "", killed = a.kind === "done" && first.killed === true, usable = a.kind === "authored" && first.status === "completed";
-  const unusable = usable && ((first.data.files as unknown[] | undefined) ?? []).length === 0, green = usable && !unusable && (first.data.already_satisfied === true || first.data.reproduction_green_on_base === true || wallGreenOnBaseOf({ wall: first.data })); // same green test seal applies
-  const nrf = (first.data.not_run_files as NotRunRow[] | undefined) ?? [], noInterp = nrf.length > 0 && nrf.every((x) => x.interpreter === "system"); // every not_run is "ran under the system interpreter": no rewrite can run without a project interpreter, so re-authoring only adds cost
-  const dropped = unusable && ((Number(((first.data.base_run ?? {}) as Record<string, unknown>).not_run ?? 0) > 0 && !noInterp) || ((first.data.discarded as unknown[] | undefined) ?? []).length > 0); // a Wall test was written and then dropped (no real base result or did not compile), as opposed to nothing written
+  // Written again exactly once, with the base run's results, when a test was written and then dropped (no real base result, or it did not compile). Nothing
+  // written, a stopped session or a Wall already green on the base stands as it is: the same model would say the same again.
+  const usable = a.kind === "authored" && first.status === "completed", unusable = usable && ((first.data.files as unknown[] | undefined) ?? []).length === 0;
+  const nrf = (first.data.not_run_files as NotRunRow[] | undefined) ?? [], noInterp = nrf.length > 0 && nrf.every((x) => x.interpreter === "system"); // every not_run is "ran under the system interpreter": no rewrite can run without a project interpreter
+  const dropped = unusable && ((Number(((first.data.base_run ?? {}) as Record<string, unknown>).not_run ?? 0) > 0 && !noInterp) || ((first.data.discarded as unknown[] | undefined) ?? []).length > 0);
   const budgetLeft = !defaultBudgetsOn() || wallStageLimitS() * 1000 - (Date.now() - t0) >= wallRungS() * 1000; // with budgets the retry must fit its own session plus base run inside the stage limit, from the same sizes; without, there is no stage limit to fit
-  if (!(unusable || green || killed) || !cheap || signal.aborted || (cheap === wallModel() && !dropped) || (noInterp && !dropped && !killed && !green)) return first; /* no project interpreter and nothing dropped: no second Wall can run either, so none is bought */ // a same-model rung re-authors only when a written Wall test was dropped and none ran (the rewrite gets the base-run results); a green or killed same-model result stands
-  if (!budgetLeft) return green && first.data.reproduction_green_on_base !== true ? { ...first, data: distrustGreenBase(first.data) } : first; // fail closed: an unchecked cheap-rung green must not stand as already_satisfied
+  if (!dropped || signal.aborted || !budgetLeft) return first;
   if (a.kind === "authored") { for (const f of (first.data.files as { path: string }[] | undefined) ?? []) rmSync(f.path, { force: true }); rmSync(sealedWallDir(ctx.runDir), { recursive: true, force: true }); ctx.wallSealed = false; } // drop the abandoned attempt's installed copies, sealed copies and held-out tests so none leak into the retry
   removeHoldout(ctx.runId, ctx.repoDir);
-  const r2Model = capToRunTier(wallModel(), ctx.model, ["LOKI_E10_WALL_TIER", "LOKI_MODEL_OVERRIDE"]);
-  ctx.emit("wall.reauthor", "wall", { from_model: cheap, to_model: r2Model, reason: killed ? "first author session killed or timed out" : green ? "first author green on the base tree" : "no usable test from the first author" });
-  const b = await wallAuthor(ctx, signal, { model: r2Model, suffix: "-r2", note: dropped ? reauthorNote(first.data) : undefined }), second = b.kind === "done" ? b.result : await installWallAsync(ctx, b, ctx.repoDir, opts);
+  const model = policyInForce(ctx.provider, ctx.model).checker["blind-writer"].model;
+  ctx.emit("wall.reauthor", "wall", { from_model: model, to_model: model, reason: "no usable test from the first author" });
+  const b = await wallAuthor(ctx, signal, { suffix: "-r2", note: reauthorNote(first.data) }), second = b.kind === "done" ? b.result : await installWallAsync(ctx, b, ctx.repoDir, opts);
   const ids = [...((first.data.iteration_ids as string[] | undefined) ?? []), ...((second.data.iteration_ids as string[] | undefined) ?? [])];
   const still = second.status === "completed" && ((second.data.files as unknown[] | undefined) ?? []).length === 0; // the one re-author is spent: a second empty Wall is disclosed, never retried
   return { ...second, data: { ...second.data, iteration_ids: ids, reauthored: true, ...(still ? { not_proven: [...((second.data.not_proven as string[] | undefined) ?? []), WALL_REAUTHOR_EXHAUSTED] } : {}) } }; // both tiers' spend reaches the ledger via iteration_ids
@@ -327,7 +335,7 @@ export async function runWall(ctx: RunContext, signal: AbortSignal, opts: WallOp
 export const wallStage: Stage = {
   name: "wall",
   targetS: 45,
-  get limitS() { return wallStageLimitS(); }, // B2: room for both rungs (each a session at the wallLimitS cap plus a base run), so the sonnet retry is never cut off by the stage ceiling; read per run so a user's Wall limit sizes it
+  get limitS() { return wallStageLimitS(); }, // B2: room for both rungs (each a session at the wallLimitS cap plus a base run), so the retry is never cut off by the stage ceiling; read per run so a user's Wall limit sizes it
   run: (ctx, signal) => runWall(ctx, signal),
 };
 /** WC-01b: the split halves, read by the machine unless LOKI_E10_WALL_CONCURRENT=0. */

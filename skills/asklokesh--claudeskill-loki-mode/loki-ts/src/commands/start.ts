@@ -2,9 +2,10 @@
 // one engine10 run, N attempts (--attempts), a spec run (--spec / --spec-first) or a preview
 // (--dry-run). bin/loki sends a start here only for --attempts 2..5, --spec, --dry-run, and the
 // calls autonomy/route.sh leaves to this command (--help, the --workspace/--deploy front end);
-// every other start is routed straight to engine10 by route.sh. --workspace and --deploy are
-// handed to the bash front end (autonomy/loki) unchanged.
+// every other start is routed straight to engine10 by route.sh. --workspace and --deploy run in
+// ship/front.ts: the build first, the workspace run, and the deploy as its own step after both.
 
+import { inOwnFolder } from "../runner/providers.ts";
 import { parseDurationS, TIME_FLAGS } from "../util/run_cap.ts";
 import { SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
 import { accessSync, constants as fsConstants, existsSync as pathExists, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -13,9 +14,11 @@ import { spawnSync } from "node:child_process";
 import { basename, join, resolve } from "node:path";
 import type { ProviderName, SessionTier } from "../runner/types.ts";
 import { resolveRunProvider } from "../runner/state.ts";
+import { cleanHost } from "../util/code_host.ts";
 import { tokenFreeEnv, safeGitRun } from "../util/safe_git.ts";
-import { REPO_ROOT } from "../util/paths.ts";
+import { hasFrontFlag } from "../ship/front.ts";
 import { SPEC_INLINE_MAX, specTaskText } from "../util/spec_file.ts";
+import { policyPreview } from "../runner/router/policy.ts";
 import { GENERIC_TIERS, ROLE_FLAG_ENV, rolePreview, roleSettings, VALID_TIERS } from "../util/claude_model.ts";
 import { applyCostProfile, COST_PROFILES, routerKeptNote } from "../util/cost_profile.ts";
 import { lokiYamlTexts, yamlKey } from "../util/yaml_key.ts";
@@ -47,17 +50,19 @@ const VALUE_FLAGS = new Set([
   "--brief", // one-liner spec text
   "--cost", // TEN-COST-01: cost profile (lean|off); also LOKI_COST_PROFILE
   "--max-time", // NO-DEFAULT-BUDGET: the user's outer time limit (LOKI_RUN_DEADLINE_S)
+  "--host", // #996: the GitHub server owner/repo#N means, exported as GH_HOST
   "--verify-max-time", // NO-DEFAULT-BUDGET: the user's verify time limit (LOKI_E10_VERIFY_MAX_S)
 ]);
 
 // TEN-STABILITY-33: free-text value flags. A missing, empty or dash-leading value is an error (use --flag=-x for a dash-leading value).
 // TEN-UX-48: --provider, --session-model, --cost and --spec take a required value too.
-const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--provider", "--session-model", "--session", "--cost", "--spec", ...ROLE_FLAGS.keys()]);
+const TEXT_VALUE_FLAGS = new Set(["--prd", "--brief", "--provider", "--session-model", "--session", "--cost", "--spec", "--host", ...ROLE_FLAGS.keys()]);
 
 // Boolean env-mapping flags: no value token; each sets an env var engine10 reads. The legacy loop's
 // --simple, --complex, --skip-memory and --allow-haiku are not here: autonomy/route.sh refuses them on a plain start.
 const BOOL_ENV_FLAGS = new Map<string, [string, string]>([
   ["--fresh", ["LOKI_NO_RESUME", "1"]], // SB-12: skip the interrupted-run offer; engine10 reads LOKI_NO_RESUME
+  ["--allow-unpinned-agent", ["LOKI_ALLOW_UNPINNED_AGENT", "1"]], // #945: run on an agent other than the one its adapter was tested with
   ["--base-current", ["LOKI_BASE_CURRENT", "1"]], // PR-BASE: build on the current branch; the pull request targets that branch (util/base_guard.ts prBasePlan)
 ]);
 
@@ -81,6 +86,7 @@ const ATTEMPTS_VALUE_FLAGS = new Set([
   "--brief",
   "--cost",
   "--attempts", // N independent attempts in separate worktrees (1-5)
+  "--host",
   "--max-time",
   "--verify-max-time",
 ]);
@@ -138,28 +144,31 @@ export interface ParsedStartOpts {
 
 export const START_USAGE =
   "usage: loki start <spec> [--budget-limit USD] [--max-time DUR] [--verify-max-time DUR]\n" +
-  "                        [--provider claude|opencode] [--session-model small|medium|high|opus|sonnet|haiku] [--session full|bare|auto]\n" +
-  "                        [--prd FILE | --brief TEXT] [--cost lean|off] [--haiku]\n" +
+  "                        [--provider claude|opencode|codex|gemini|loki] [--session-model small|medium|high|opus|sonnet|haiku] [--session full|bare|auto]\n" +
+  "                        [--prd FILE | --brief TEXT] [--cost lean|off] [--haiku] [--host HOST]\n" +
   "                        [--spec FILE | --spec-first] [--dry-run]\n" +
   "                        [--plan-model M] [--dev-model M] [--test-model M] [--review-model M] [--advisor-model M]\n" +
   "                        [--helper-model M] [--escalate-model M] [--models plan=M,dev=M,...]\n" +
   "                        [--workspace NAME | --deploy [--health-url URL [--health-match STR]] [--auto-rollback]\n" +
   "                                  [--destination preview|staging|production] [--canary] [--env-file FILE] [--domain HOST] [--github]]\n" +
   "  <spec> = a PRD path, an issue ref, or a one-line brief. Every spec runs on the Loki 10\n" +
-  "  engine; --workspace and --deploy go through the bash front end (autonomy/loki start).\n" +
+  "  engine; --workspace and --deploy can be combined: the deploy runs as its own step after the build, with its credentials held back from it.\n" +
   "  --workspace NAME  run the loki.yaml workspace NAME for the brief; --deploy deploys after the run through the gated loki deploy --execute\n" +
   "  --cost lean|off   opt-in cost profile (also LOKI_COST_PROFILE=lean): sets LOKI_ROUTER=auto, LOKI_E10_TRIM=1, LOKI_E10_SMALL_NO_RUNNER=1 and LOKI_E10_SMALL_MAX_CHARS=1200 unless already set; recorded in .loki/cost-profile.json\n" +
-  "  --haiku          opt in to Haiku for implement and fix (LOKI_ROUTER=auto, the lean levers, plus LOKI_COST_FIRST=1). A failed check climbs to Sonnet. Without it the model is the provider default, same as a raw session\n" +
+  "  --haiku          opt in to Haiku for implement and fix (LOKI_ROUTER=auto and the lean levers). Work that stalls moves to Sonnet, then Opus. Without it the model is the provider default, same as a raw session\n" +
   "  Proof            A change to code is not VERIFIED when its own tests also pass on the old code. Tool logs are trimmed before the next turn; LOKI_E10_TRIM=0 turns that off\n" +
   "  --plan-model M ... --models plan=M,dev=M,test=M,review=M,advisor=M,helper=M,escalate=M\n" +
   "                pick the model per role (M = haiku|sonnet|opus|fable or a model id; an opencode id on opencode). Roles: plan (the plan session),\n" +
-  "                dev (implement, fix, extra attempts), test (Wall tests, exec spec, prove), review (cross-review, acceptance check, attempt pick,\n" +
-  "                referee), advisor (consult and the router advisor), helper (intake checks), escalate (a fix round after a repeated failure).\n" +
-  "                Also LOKI_ROLE_<ROLE> or LOKI_MODELS. A set role is exact: never capped, downgraded or climbed; a dev pin escalates only to\n" +
-  "                --escalate-model. Unset roles keep Loki's choice. Older per-call variables (LOKI_E10_WALL_TIER, LOKI_E10_CONSULT_MODEL, ...) still win\n" +
+  "                dev (implement, fix, extra attempts), test (the proof and the tests written without seeing the change), review (cross-review, acceptance check, attempt pick,\n" +
+  "                referee), advisor (consult and the router advisor), helper (intake checks), escalate (where work that stalls moves).\n" +
+  "                Also LOKI_ROLE_<ROLE> or LOKI_MODELS. A set role is exact: never capped, downgraded or climbed; a dev pin moves only to\n" +
+  "                --escalate-model. Unset roles keep Loki's choice; loki.yaml model_policy names the allowed models for good. The model that proves the change does\n" +
+  "                not follow the one that builds it: --test-model and --review-model set it, and the statement then says so. Older per-call variables (LOKI_E10_WALL_TIER, LOKI_E10_CONSULT_MODEL, ...) still win\n" +
   "                --advisor-model picks the advisor's model only; it does not turn the advisor on. Turn it on with LOKI_E10_OPUS_CONSULT=1 (the consult)\n" +
   "                or LOKI_ADVISOR=1 (the advisor tool alone; LOKI_ROUTER=1 or auto also attaches it)\n" +
+  "  --host HOST   owner/repo#N is on your own GitHub Enterprise Server at HOST (also GH_HOST); its token is GH_ENTERPRISE_TOKEN or gh's login there. See docs/server-hosted-github.md\n" +
   "  --fresh       skip the offer to resume an interrupted or cancelled run (also LOKI_NO_RESUME=1); without it, loki start offers to resume or start fresh itself; on an issue whose open Loki draft a rerun would continue, it starts over and the new pull request names the one it replaces\n" +
+  "  --allow-unpinned-agent  run on the agent you have installed when it is not the version Loki was tested with; the statement says unpinned agent\n" +
   "  --base-current  build on the branch you are on and open the pull request into that branch (also LOKI_BASE_CURRENT=1); without it, a run started on a branch that is not in the pull request's target starts from the target, so the pull request holds only this change\n" +
   "  --dry-run     validate every flag, run the preflight and print the provider, model and cost cap this run would use, then exit 0 without spending a token\n" +
   "  --spec-first  write the acceptance criteria to .loki/specs/<slug>.md and stop, so you can edit them\n" +
@@ -175,7 +184,8 @@ export const START_USAGE =
   "\nExamples:\n" +
   "  loki start \"build a todo app\"      # brief\n" +
   "  loki start ./prd.md                 # PRD file\n" +
-  "  loki start owner/repo#123           # GitHub issue ref\n";
+  "  loki start owner/repo#123           # GitHub issue ref\n" +
+  "  loki start --host ghe.example.com owner/repo#123   # the same on your own GitHub server\n";
 
 // Parse the reconciled flag surface into RunnerOpts (+ apply env-mapping flags to
 // process.env), or return an error/terminal exit code. Value 0 = handled+exit
@@ -244,9 +254,9 @@ export function parseStartArgs(
         seenValueFlags.add(name);
       }
       const boolEnv = BOOL_ENV_FLAGS.get(name);
-      if (name === "--haiku") { // the lean profile's levers plus LOKI_COST_FIRST; explicit env wins
+      if (name === "--haiku") { // the lean profile's levers; explicit env wins
         const kept = routerKeptNote("--haiku", process.env); if (kept) err(kept + "\n");
-        for (const [k, v] of Object.entries({ ...COST_PROFILES.lean, LOKI_COST_FIRST: "1" })) {
+        for (const [k, v] of Object.entries(COST_PROFILES.lean!)) {
           if (process.env[k] === undefined || process.env[k] === "") applyEnv(k, v);
         }
         continue;
@@ -322,6 +332,15 @@ export function parseStartArgs(
   // Export the pin translated (e.g. high -> planning), as the former run.sh did, so
   // the provider's opus pin and every child process read the same value.
   if (tierRaw) applyEnv("LOKI_SESSION_MODEL", tierRaw);
+  const host = argVal(args, "--host");
+  if (host !== undefined) {
+    const clean = cleanHost(host);
+    if (clean === null) {
+      err("start: --host needs the host name of your GitHub server, such as ghe.example.com, with an optional port: no scheme, user or path\n");
+      return 2;
+    }
+    applyEnv("GH_HOST", clean);
+  }
   const sessionMode = argVal(args, "--session"); if (sessionMode !== undefined) applyEnv("LOKI_SESSION", sessionMode); // BARE-SESSION: validated in one place, engine10/supervisor.ts
   // ROLE-MODELS: --plan-model, --dev-model, --test-model, --review-model, --advisor-model, --helper-model, --escalate-model and --models.
   const roleEnv: Record<string, string> = {};
@@ -500,17 +519,6 @@ export function textSpecPath(spec: string, cwd: string, env: NodeJS.ProcessEnv =
   return { path: resolve(out) };
 }
 
-/** FC-BINARY-SPEC-READ-AS-UTF8: the bash-diverted start (--workspace/--deploy) takes its spec as a positional arg; every .pdf/.docx arg is swapped for its extracted text path, so the bash front end (autonomy/loki start) never reads binary bytes. */
-export function textifyBashArgs(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = process.env): { args: string[] } | { error: string } {
-  const out: string[] = [];
-  for (const a of args) {
-    const t = a.startsWith("-") ? null : textSpecPath(a, cwd, env);
-    if (t && "error" in t) return t;
-    out.push(t ? t.path : a);
-  }
-  return { args: out };
-}
-
 /** `loki internal spec-text <path>`: prints the text path for a .pdf/.docx (or the path itself for any other file), so non-TS readers (the MCP server) share this one extractor. Exit 2 with the error on stderr when it cannot be read as text. */
 export function runInternalSpecText(args: readonly string[], cwd: string = process.cwd(), env: NodeJS.ProcessEnv = process.env): number {
   const spec = args[0];
@@ -568,12 +576,6 @@ async function spawnEngine(cwd: string, argv: string[], env: NodeJS.ProcessEnv):
   });
 }
 
-/** PATH slice: --workspace / --deploy (and their --health-url / --auto-rollback modifiers) are bash-route orchestration. Alone they divert to autonomy/loki; with --attempts or --spec they fall through and are refused loudly. */
-export function isBashOnlyStart(args: readonly string[]): boolean {
-  if (hasAttemptsFlag(args) || hasSpecFlag(args)) return false;
-  return args.some((a) => a === "--workspace" || a.startsWith("--workspace=") || a === "--deploy");
-}
-
 /** TEN-DEPLOY-19: --health-url must be http(s) with a host and --domain a bare hostname; null when valid or absent (a missing value is left to the bash parser). */
 export function deployFlagError(args: readonly string[]): string | null {
   const val = (name: string): string | undefined => {
@@ -627,17 +629,6 @@ export function deployFlagError(args: readonly string[]): string | null {
   return null;
 }
 
-const START_ENV_NAMES = new Set(["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "TMPDIR", "LANG", "TZ", "CI", "NO_COLOR", "SSH_AUTH_SOCK", "LOKI_RUN_TMP"]);
-const START_ENV_PREFIXES = ["LOKI_", "LC_", "XDG_", "NODE_", "BUN_", "ANTHROPIC_", "CLAUDE_", "OPENAI_", "GEMINI_", "GOOGLE_", "OPENROUTER_", "OLLAMA_", "AWS_", "AZURE_", "GH_", "GITHUB_"];
-/** Scoped child env for the bash divert: an explicit allowlist (plan section 3), never the whole env plus unrelated secrets. */
-export function scopedStartEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(env)) {
-    if (v !== undefined && (START_ENV_NAMES.has(k) || START_ENV_PREFIXES.some((p) => k.startsWith(p)))) out[k] = v;
-  }
-  return out;
-}
-
 /** TEN-UX-45: what `loki start --dry-run` prints; runs the real preflight (read-only: an uninitialised folder is reported, never git-initialised) and spends nothing. Returns the exit code. */
 export async function dryRunStart(o: ParsedStartOpts, repoDir: string, env: NodeJS.ProcessEnv, out: (s: string) => void = (s) => process.stdout.write(s), err: (s: string) => void = (s) => process.stderr.write(s)): Promise<number> {
   const rp = resolveRunProvider(o.provider, env, repoDir), provider = rp.provider; // the saved project choice counts here too, so the preview names the provider the run would use
@@ -660,7 +651,9 @@ export async function dryRunStart(o: ParsedStartOpts, repoDir: string, env: Node
   // one line per role; rolePreview is also what `loki internal role-preview` prints for an issue reference (autonomy/route.sh), so both forms agree.
   const rp2 = rolePreview(env as NodeJS.ProcessEnv, provider);
   if ("error" in rp2) { err(`start: ${rp2.error}\n`); return 2; }
-  for (const l of rp2.lines) out(`${l}\n`);
+  const pp = policyPreview({ ...env, ...(o.sessionModel ? { LOKI_SESSION_MODEL: o.sessionModel } : {}) }, provider, repoDir);
+  if ("error" in pp) { err(`start: ${pp.error}\n`); return 2; }
+  for (const l of [...rp2.lines, ...pp.lines]) out(`${l}\n`);
   out("dry-run: flags valid, preflight passed, nothing was run and no tokens were spent\n");
   return 0;
 }
@@ -715,7 +708,8 @@ export async function runStart(args: readonly string[]): Promise<number> {
       return runVerifyPr(pr.argv);
     }
   }
-  if (isBashOnlyStart(args)) {
+  if (hasFrontFlag(args) && !hasAttemptsFlag(args) && !hasSpecFlag(args) && !args.includes("--help") && !args.includes("-h")) {
+    // --workspace and --deploy: the build, the workspace run and the deploy as its own step (ship/front.ts)
     if (args.includes("--dry-run")) {
       process.stderr.write("start: --dry-run is not supported with --workspace or --deploy\n");
       return 2;
@@ -725,14 +719,7 @@ export async function runStart(args: readonly string[]): Promise<number> {
       process.stderr.write(deployErr);
       return 2;
     }
-    const textual = textifyBashArgs(args, process.cwd(), process.env);
-    if ("error" in textual) { process.stderr.write(textual.error); return 2; }
-    const { spawn } = await import("node:child_process");
-    return await new Promise<number>((resolveExit) => {
-      const child = spawn("bash", [`${REPO_ROOT}/autonomy/loki`, "start", ...textual.args], { env: scopedStartEnv(process.env), stdio: "inherit" });
-      child.on("error", () => resolveExit(1));
-      child.on("close", (code) => resolveExit(code ?? 1));
-    });
+    return (await import("../ship/front.ts")).runFront(args);
   }
   { // a bare `loki start` (no spec) goes on with the newest stopped run before it asks for a spec
     const errs: string[] = [], probe = parseStartArgs(args, (e) => { errs.push(e); }, () => {}, () => {});
@@ -775,7 +762,7 @@ export async function runStart(args: readonly string[]): Promise<number> {
       // Token-free: attempts never push (forced --no-pr; only push-pr after all attempts has credentials), so no attempt process needs GH_TOKEN or SSH_AUTH_SOCK.
       const env = tokenFreeEnv({ ...process.env, LOKI_DIR: `${wt}/.loki`, LOKI_KEEP_RUN_BRANCH: "1", LOKI_NO_RESUME: "1" }); // each attempt is a new run; the attempts runner removes each attempt's worktree and branch itself
       delete env["LOKI_RUN_TMP"];
-      return runEngine10(wt, attemptOpts, env, true);
+      return runEngine10(wt, attemptOpts, { ...env, LOKI_ISOLATION: inOwnFolder(env) }, true);
     },
     { noPr: runnerOpts.noPr === true },
   );

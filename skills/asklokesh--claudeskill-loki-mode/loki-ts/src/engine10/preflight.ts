@@ -3,24 +3,26 @@ import { join } from "node:path";
 import { truthy } from "../runner/providers.ts"; // E-36 first-run preflight (docs/v10/ENGINE.md); cases: tests/min/newcomer-path.sh. Terse: engine10's own budget test caps this dir at 5,000 lines.
 import { safeGitRun } from "../util/safe_git.ts"; import { canonicalSessionPin } from "../util/claude_model.ts";
 import { claudeLoginProbeDetailed, claudeSignInNote, claudeSdkReady, ghAuthProbeCached, providerAuthPath, providerLoginIssue, requirementFix, sdkBinaryPresent } from "../commands/doctor.ts";
-import { initEmptyRepo, NOT_A_REPO } from "../util/first_run_repo.ts";
-import { probePublish, recordPublish } from "../util/engine_origin.ts";
+import { initEmptyRepo, NOT_A_REPO } from "../util/first_run_repo.ts"; import { inSandboxImage } from "../runner/types.ts";
+import { probePublish, recordPublish } from "../util/engine_origin.ts"; import { GITHUB, ghHost, loginCommand, slugOnHost } from "../util/code_host.ts";
 import { run, type ShellOpts, type ShellResult } from "../util/shell.ts"; import { noteRefusal, type PreflightBlocker } from "../util/funnel.ts";
 export const CLI_ENV_VAR: Record<string, string> = { claude: "LOKI_CLAUDE_CLI", opencode: "LOKI_OPENCODE_CLI" }; // provider name doubles as its default CLI
-const GITHUB_ORIGIN_RE = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)/;
 export interface PreflightOptions { repoDir: string; provider: string; pr: boolean; env?: Record<string, string | undefined>; runDir?: string; statfs?: (path: string) => { bavail: number | bigint; bsize: number | bigint } }
 export interface PreflightResult { fatal: string | null; warnings: string[]; blocker?: PreflightBlocker; blockers?: PreflightBlocker[] } // AN-08: blocker is the first refusing check's class; L035: blockers lists every one, in fatal's numbered order
 async function sh(argv: readonly string[], opts: ShellOpts): Promise<ShellResult> { try { return await run(argv, opts); } catch { return { stdout: "", stderr: "", exitCode: 127 }; } } // run() throws (Bun.spawn) when argv[0] does not resolve at all; treated as a failed check, never a crash
 /** TEN-STABILITY-36: free MB on the repo volume (same statfsSync math as doctor checkDisk), null when unreadable. */
 function freeMb(dir: string, statfs: NonNullable<PreflightOptions["statfs"]>): number | null { try { const s = statfs(dir); return (Number(s.bavail) * Number(s.bsize)) / (1024 * 1024); } catch { return null; } }
 /** gh installed and logged in. TEN-SPEED-08: 10-min cache of a passing probe. */
-export const ghReady = (env: Record<string, string>): Promise<boolean> => ghAuthProbeCached(env, async () => (await sh(["gh", "--version"], { env, timeoutMs: 5000 })).exitCode === 0 && (await sh(["gh", "auth", "status"], { env, timeoutMs: 10000 })).exitCode === 0);
+export function ghReady(env: Record<string, string>): Promise<boolean> {
+  const host = ghHost(env) ?? GITHUB, ask = host === GITHUB ? [] : ["--hostname", host]; // #996: a login on another server says nothing about this one
+  return ghAuthProbeCached(env, async () => (await sh(["gh", "--version"], { env, timeoutMs: 5000 })).exitCode === 0 && (await sh(["gh", "auth", "status", ...ask], { env, timeoutMs: 10000 })).exitCode === 0);
+}
 export async function checkPreflight(o: PreflightOptions): Promise<PreflightResult> {
   const env = (o.env ?? process.env) as Record<string, string>; const warnings: string[] = []; const git = (a: string[]) => safeGitRun(o.repoDir, a, { env, timeoutMs: 10000 }); // FC-25: the supervisor holds the token; the repo config is untrusted
   const reads = () => Promise.all([git(["rev-parse", "--is-inside-work-tree"]), git(["config", "user.name"]), git(["config", "user.email"]), git(["rev-parse", "--verify", "-q", "HEAD^{commit}"])]); // TEN-SPEED-14: all four git reads start together; TEN-STABILITY-35: git init with nothing committed has no HEAD and dies later in worktree creation
   let [wt, name, email, head] = await reads(); let initFatal: string | undefined; // TEN-UX-01: only a truly empty folder is initialised
   if (wt.exitCode !== 0 || wt.stdout.trim() !== "true") { const i = await initEmptyRepo(o.repoDir, env); if (i.notice) { warnings.push(i.notice); [wt, name, email, head] = await reads(); } else initFatal = i.fatal; } // re-read only when auto-init ran
-  const envVar = CLI_ENV_VAR[o.provider]; const cli = (envVar && env[envVar]?.trim()) || o.provider; const cliOk = envVar ? !!Bun.which(cli, { PATH: env.PATH ?? process.env.PATH ?? "" }) : true; // resolve against the given env's PATH, never the process's
+  const envVar = CLI_ENV_VAR[o.provider], inImage = inSandboxImage(o.provider); /* that agent is in the sandbox image; the container check before this one refused a machine without it */ const cli = (envVar && env[envVar]?.trim()) || o.provider; const cliOk = envVar ? !!Bun.which(cli, { PATH: env.PATH ?? process.env.PATH ?? "" }) : true; // resolve against the given env's PATH, never the process's
   const sdk = o.provider === "claude" && !cliOk && claudeSdkReady(env); // L034: a key plus the bundled SDK binary runs claude with no CLI (session.ts uses the SDK unless LOKI_E10_INVOKER=cli)
   let pinErr: string | undefined; if (o.provider === "claude") { try { canonicalSessionPin(env["LOKI_SESSION_MODEL"]); } catch (e) { pinErr = `${(e as Error).message}; run: unset LOKI_SESSION_MODEL (or set a valid value; the run would otherwise drop the pin and use the provider default model)`; } } // FC-ENGINE10-IGNORES-SESSION-MODEL-PIN: refuse, never substitute
   // L035: every blocker in one pass, in the order the fixes apply (identity before the first commit). AN-08: each names its own class.
@@ -29,8 +31,8 @@ export async function checkPreflight(o: PreflightOptions): Promise<PreflightResu
   add(!repoOk, "not_a_repo", initFatal ?? NOT_A_REPO(o.repoDir));
   add(!name.stdout.trim() || !email.stdout.trim(), "git_identity", `git identity is not set; run: git config user.name "you" && git config user.email "you@example.com"`);
   add(repoOk && head.exitCode !== 0, "other", "repository has no commits; run: git add . && git commit -m init");
-  add(!envVar, "unsupported_flag", `the v10 engine has no ${o.provider} invoker yet; run with --provider claude`);
-  add(envVar && o.provider !== "claude" && truthy(env["LOKI_HOST_GUARD"]), "other", `LOKI_HOST_GUARD=1 is set but provider '${o.provider}' has no enforced PreToolUse hook; unset LOKI_HOST_GUARD or use --provider claude`);
+  add(!envVar && !inImage, "unsupported_flag", `the v10 engine has no ${o.provider} invoker yet; run with --provider claude`);
+  add((envVar || inImage) && o.provider !== "claude" && truthy(env["LOKI_HOST_GUARD"]), "other", `LOKI_HOST_GUARD=1 is set but provider '${o.provider}' has no enforced PreToolUse hook; unset LOKI_HOST_GUARD or use --provider claude`);
   add(pinErr, "other", pinErr ?? "");
   add(!cliOk && !sdk, "no_provider", `provider CLI '${cli}' is not on PATH; install it or set ${envVar} to its path${requirementFix(o.provider) ? `. Fix: ${requirementFix(o.provider)}` : ""}${o.provider === "claude" && sdkBinaryPresent(env) ? " (or export ANTHROPIC_API_KEY=<your key> to run on the bundled Agent SDK)" : ""}`);
   try { accessSync(o.repoDir, fsc.W_OK); } catch { add(true, "other", `${o.repoDir} is not writable; run: chmod u+w "${o.repoDir}" (or run loki from a writable checkout)`); } // TEN-UX-55: a read-only checkout otherwise fails mid-run on the first write
@@ -47,8 +49,8 @@ export async function checkPreflight(o: PreflightOptions): Promise<PreflightResu
     } else { const pl = providerLoginIssue(o.provider, cli, env, o.repoDir); if (pl?.fatal) { probe = "failed"; add(true, "not_logged_in", pl.fatal); } else if (pl?.warn) warnings.push(pl.warn); } // TEN-ADOPTION-34
   }
   if (o.runDir && hits.every(([b]) => b === "not_logged_in")) { try { mkdirSync(o.runDir, { recursive: true }); writeFileSync(join(o.runDir, "preflight.json"), JSON.stringify({ provider: o.provider, auth_path, probe }) + "\n"); } catch { /* the record is evidence, never a gate */ } }
-  if (o.pr && repoOk && GITHUB_ORIGIN_RE.test((await git(["config", "--get", "remote.origin.url"])).stdout.trim())) {
-    if (!(await ghReady(env))) add(true, "other", "gh (GitHub CLI) is missing or not authenticated; run: gh auth login (or pass --no-pr)");
+  if (o.pr && repoOk && slugOnHost((await git(["config", "--get", "remote.origin.url"])).stdout, env) !== null) {
+    if (!(await ghReady(env))) add(true, "other", `gh (GitHub CLI) is missing or not authenticated; run: ${loginCommand(ghHost(env))} (or pass --no-pr)`);
     else if (!hits.length) {
       const plan = await probePublish((await git(["config", "--get", "remote.origin.url"])).stdout.trim(), env); // R100-022: read at intake, never discovered after the work
       if (plan) { if (plan.warning) warnings.push(plan.warning); if (o.runDir) recordPublish(o.runDir, plan); }

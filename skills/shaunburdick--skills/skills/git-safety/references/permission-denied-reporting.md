@@ -94,7 +94,8 @@ during git operations. Specifically:
 - ❌ **NEVER** include secret contents in orchestration handoffs, verification
   reports, or session transcripts.
 - ✅ **ALWAYS** check `.gitattributes` for `git-crypt` entries before reading
-  any file that might be encrypted.
+  any file that might be encrypted — only when the repository has one
+  (`test -f .gitattributes`).
 - ✅ **ALWAYS** treat `git-crypt` encrypted files as opaque — reference them
   by path only, never by content.
 

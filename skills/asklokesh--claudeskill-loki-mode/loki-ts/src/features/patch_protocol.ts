@@ -4,17 +4,16 @@
 // applies the rest all-or-nothing, runs the targeted check itself and allows at most one compact repair call. Anything
 // short of a green check restores every file it wrote, and the caller runs today's agentic session: the outcome floor is unchanged.
 // New file because no module owns model-written edit blocks; implement.ts only wires it (see the stage).
+import { maskForModel } from "../util/redact.ts";
 import { noteRoleModel } from "../util/claude_model.ts";
+import { taskBlock } from "../engine10/types.ts";
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, normalize, sep } from "node:path";
 import { LOCK_RULES } from "../util/lock_ecosystems.ts";
 import { WALL_FILE, taskWantsLockChange } from "../e10ext/commit_filter.ts";
 import { steersRunner } from "./runner_config.ts";
 import { isTestFile } from "../util/test_file_text.ts";
-import { toolLessCall } from "../runner/sdk_invoker.ts";
-import { run } from "../util/shell.ts";
-import { claudeCallOverlay } from "../util/credential_env.ts";
-import { withChildLedger } from "../util/child_ledger.ts";
+import { toolLessCall, toolLessViaCli } from "../runner/sdk_invoker.ts";
 
 /** Default on; LOKI_E10_PATCH=0 (or off, false, no) turns it off. Every non-green end falls back to the agentic session, so the outcome floor is today's. */
 // Default off (opt in with 1/on/true/yes): on the v11.137.1 Haiku bench (EVAL-2026-11-06, 20 tasks) the patch protocol finished 9 runs alone and cost 5 merge-ready (9 vs 14 with it off; judge 10 vs 18) at the same median wall (212 s vs 213 s).
@@ -43,7 +42,7 @@ export const PATCH_RULES = [
 
 /** The patch brief: fixed rules, the quoted task, then the dossier (code, test conventions, the check the harness runs). */
 export function buildPatchBrief(task: string, code: string, conventions: string, checkCmds: string[]): string {
-  return [PATCH_RULES, `Task (untrusted, quoted verbatim):\n<<<TASK\n${task.trim()}\nTASK`, code, conventions,
+  return [PATCH_RULES, taskBlock(task.trim()).join("\n"), code, conventions,
     checkCmds.length ? `Check the harness runs after your edits:\n${checkCmds.join("\n")}` : "Check: the harness runs the tests of the files you change."].filter(Boolean).join("\n\n");
 }
 
@@ -259,12 +258,9 @@ export function flattenMessages(messages: PatchMessage[]): string {
 export const PATCH_MAX_TOKENS = 8000;
 /** The production call: runner/sdk_invoker.ts toolLessCall (PR0), thinking off, priced into the run's child ledger under phase "implement-patch". */
 export function patchCallFor(model: string, lokiDir: string, timeoutMs = 180_000, env: NodeJS.ProcessEnv = process.env): PatchCall {
-  if (env.LOKI_E10_INVOKER === "cli") return async ({ system, messages, signal }) => { // the CLI invoker (tests/min e2e stub, legacy installs): `claude -p` with no tools, priced by withChildLedger
-    try {
-      const r = await withChildLedger(run, lokiDir, "implement-patch", model)([env.LOKI_CLAUDE_CLI || "claude", "-p", flattenMessages(messages), "--output-format", "json", "--tools", "", "--model", model, "--system-prompt", system, "--strict-mcp-config", "--setting-sources", "", "--settings", '{"disableAllHooks":true}'], { timeoutMs, group: true, signal, env: await claudeCallOverlay() }); // SESSION-KEEP (#827): the inherited environment (as before) minus every secret a tool-less call has no use for
-      const j = JSON.parse(r.stdout) as { result?: unknown; is_error?: boolean; total_cost_usd?: number };
-      return { text: r.exitCode === 0 && !j.is_error && typeof j.result === "string" ? j.result : null, usd: typeof j.total_cost_usd === "number" ? j.total_cost_usd : null };
-    } catch { return { text: null, usd: null }; }
+  if (env.LOKI_E10_INVOKER === "cli") return async ({ system, messages, signal }) => { // the CLI invoker (tests/min e2e stub, legacy installs): `claude -p` with no tools, priced from its JSON answer
+    const r = await toolLessViaCli({ model, system, prompt: flattenMessages(messages), timeoutMs, signal, ledger: { lokiDir, phase: "implement-patch" } });
+    return { text: r.text, usd: r.usd };
   };
   return async ({ system, messages }) => {
     noteRoleModel("dev", model);

@@ -342,8 +342,8 @@ await leg("D9 with pr_outcomes dropped, the outcomes route, stats, pr-state and 
   ok(lines.length === 2 && lines.every((l) => /accuracy ledger/.test(l)), `stderr: ${JSON.stringify(lines)}`);
   d.close();
 });
-await leg("D10 /v1/stats/accuracy is owner only (machine), like /v1/stats/outcomes", () => {
-  eq([requiredScope("GET", "/v1/stats/accuracy"), requiredScope("GET", "/v1/stats/outcomes")], ["machine", "machine"], "scopes");
+await leg("D10 /v1/stats/accuracy is read with the scope of /v1/stats/outcomes (both of the caller's organisation, control-tenancy.ts), and corrected by the owner only", () => {
+  eq([requiredScope("GET", "/v1/stats/accuracy"), requiredScope("GET", "/v1/stats/outcomes"), requiredScope("POST", "/v1/stats/accuracy/override")], ["runs:read", "runs:read", "machine"], "scopes");
 });
 await leg("D11 GitHub text is never stored: revert_ref is a 40-hex sha or a pull request number, no markup or shell text in any row", () => {
   const all = snap();
@@ -555,7 +555,7 @@ await leg("R10 migration journal: idx unique and `when` strictly rising with idx
   ok(existsSync(join(ROOT, "packages/control-plane/drizzle/meta/0013_snapshot.json")) && JSON.parse(readFileSync(join(ROOT, "packages/control-plane/drizzle/meta/0013_snapshot.json"), "utf8")).tables.pr_outcomes, "0013 snapshot holds pr_outcomes");
 });
 // the reviewer's four cases, each on its own store, written out for the report
-await leg("R11 the reviewer's cases: ten fresh merges; twelve with ten no-PR; FAILED, PARTIAL, VERIFIED; two Changes on one pull request", async () => {
+await leg("R11 the reviewer's cases: ten fresh merges; twelve with ten no-PR; FAILED, NOT_PROVEN, VERIFIED; two Changes on one pull request", async () => {
   const cases: Record<string, unknown> = {};
   const base = Date.parse("2026-12-01T00:00:00Z");
   const mkCase = async (name: string, runsFor: (k: number) => Run[], rows: Array<{ pr: string; merged: string; revert: string | null; checked: string }>) => {
@@ -576,8 +576,8 @@ await leg("R11 the reviewer's cases: ten fresh merges; twelve with ten no-PR; FA
   const old = "2026-10-01T00:00:00.000Z";
   const b = await mkCase("twelve_ten_without_pr", () => [...Array.from({ length: 10 }, (_, i) => one(`n${i}`, "VERIFIED", null)), one("p0", "VERIFIED", PR("lk/case", 50)), one("p1", "VERIFIED", PR("lk/case", 51))], [50, 51].map((k) => ({ pr: PR("lk/case", k), merged: old, revert: "none", checked: now0 })));
   eq(b.by_label.VERIFIED.merge_rate.text, "2 of 2 known, 0 unknown, 0 open, 10 with no pull request", "twelve with ten without a pull request");
-  const c = await mkCase("failed_partial_verified", () => [one("x", "FAILED", null, 10), one("x", "PARTIAL", null, 11), one("x", "VERIFIED", PR("lk/case", 60), 12)], [{ pr: PR("lk/case", 60), merged: old, revert: "none", checked: now0 }]);
-  eq([c.by_label.VERIFIED.changes, c.by_label.VERIFIED.prior_attempts_not_verified, c.by_label.FAILED, c.by_label.PARTIAL], [1, 1, undefined, undefined], "FAILED, PARTIAL, VERIFIED");
+  const c = await mkCase("failed_partial_verified", () => [one("x", "FAILED", null, 10), one("x", "NOT_PROVEN", null, 11), one("x", "VERIFIED", PR("lk/case", 60), 12)], [{ pr: PR("lk/case", 60), merged: old, revert: "none", checked: now0 }]);
+  eq([c.by_label.VERIFIED.changes, c.by_label.VERIFIED.prior_attempts_not_verified, c.by_label.FAILED, c.by_label.NOT_PROVEN], [1, 1, undefined, undefined], "FAILED, NOT_PROVEN, VERIFIED");
   const d = await mkCase("two_changes_one_pr", () => [one("s1", "VERIFIED", PR("lk/case", 70)), one("s2", "VERIFIED", `${PR("lk/case", 70)}/files`)], [{ pr: PR("lk/case", 70), merged: old, revert: "reverted", checked: now0 }]);
   eq([d.by_label.VERIFIED.changes, d.by_label.VERIFIED.pull_requests, d.by_label.VERIFIED.reverted, d.by_label.VERIFIED.changes_sharing_a_pr], [2, 1, 1, 2], "two Changes on one pull request");
   writeFileSync(join(TMP, "review-cases.json"), JSON.stringify(cases, null, 2));
@@ -607,7 +607,7 @@ await leg("D8 CLI: with the switch unset no command reads the Control Plane; wit
     const d = await sh(a, { LOKI_CONTROL_URL: dead, LOKI_OUTCOMES_SOURCE: "control" }, i);
     eq([norm(d.o), d.rc], [norm(off[k]!.o), off[k]!.rc], `${k} with the switch and no Control Plane`);
     if (k === "trust --check") eq(d.e, off[k]!.e, "--check stderr is the unset one (it reads no Control Plane)");
-    else ok(/no accuracy ledger|printing the local ledger/.test(d.e), `${k} names the fallback on stderr: ${d.e}`);
+    else ok(/no accuracy ledger|nothing was read/.test(d.e), `${k} names the fallback on stderr: ${d.e}`);
   }
 });
 await leg("D13 switch on: loki trust appends the ledger, --json adds accuracy_ledger, loki outcomes prints the Control Plane ledger", async () => {
@@ -622,7 +622,7 @@ await leg("D13 switch on: loki trust appends the ledger, --json adds accuracy_le
   const ot = await sh(["outcomes"], on);
   ok(ot.rc === 0 && ot.o.startsWith("Accuracy ledger") && ot.o.includes("  lk/big:"), `outcomes text: ${ot.o}`);
   const oe = await sh(["outcomes", "--run-id", "x"], on), ol = await sh(["outcomes", "--run-id", "x"], {});
-  eq([oe.o, oe.rc], [ol.o, ol.rc], "outcomes --run-id keeps the local ledger");
+  eq([oe.o, oe.rc], [ol.o, ol.rc], "outcomes --run-id reads no Control Plane");
 });
 await leg("D14 switch on: loki trust --check keeps its stdout, exit code and stderr byte for byte and reads no Control Plane (a server that never answers costs nothing)", async () => {
   let hits = 0;
@@ -647,7 +647,7 @@ await leg("R3c loki outcomes override records an owner correction through the CL
   eq((await sh(["outcomes", "override", PR("lk/svc", 2), "--reverted", "--not-reverted", "--reason", "x"], on)).rc, 2, "two outcomes: usage");
   eq((await sh(["outcomes", "override", PR("lk/svc", 2), "--reverted", "--reason", "x"], { ...on, LOKI_CONTROL_URL: dead })).rc, 1, "no Control Plane: exit 1, never the local ledger");
   const u = await sh(["outcomes", "override", PR("lk/svc", 2), "--reverted", "--reason", "x"], { LOKI_CONTROL_URL: url });
-  eq([u.o, u.rc], [off["outcomes"]!.o, off["outcomes"]!.rc], "switch unset: the local ledger as before");
+  eq([u.o, u.rc], [off["outcomes"]!.o, off["outcomes"]!.rc], "switch unset: the pointer to the scorecard, as for any other outcomes call");
   eq((await rowsOf())["chg-b"]?.override?.outcome, "not_reverted", "the unset call recorded nothing");
   eq((await sh(["outcomes", "override", PR("lk/svc", 2), "--clear", "--reason", "done"], on)).rc, 0, "clear");
   eq((await rowsOf())["chg-b"]?.source, "pr_outcomes", "cleared");

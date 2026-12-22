@@ -52,7 +52,7 @@ const ident = (o: Record<string, unknown> = {}) => ({ id: ID, name: "laptop", ki
 /** A run in the store: run.started (with an origin repo), and run.completed when done. */
 const ingest = async (a: App, source: string, run: string, o: { repo?: string; done?: boolean } = {}) => {
   const ev = [makeEvent(run, 0, "run.started", null, { origin_repo: o.repo ?? "acme/api" })];
-  if (o.done) ev.push(makeEvent(run, 1, "run.completed", null, { verdict: "PARTIAL" }));
+  if (o.done) ev.push(makeEvent(run, 1, "run.completed", null, { verdict: "NOT_PROVEN" }));
   const r = await call(a, "POST", "/v1/ingest", { body: { source, run_id: run, events: ev } });
   eq(r.status, 200, `ingest ${run}`);
 };
@@ -106,7 +106,7 @@ await leg("RN4 tenant scoping: a scoped reader sees only runners and unnamed gro
   eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident(), source: SRC, run_id: "other" } })).status, 200, "r2");
   eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident({ id: B, name: "outsider" }), source: "bbbbbbbbbbbbbbbb", run_id: "x" } })).status, 200, "r3");
   await ingest(a, "bbbbbbbbbbbbbbbb", "x", { repo: "other/repo" });
-  const scoped = { kind: "user", label: "user:alice@acme", orgId: "acme", tokenId: "t1", userId: "alice", role: "member", scopes: ["runs:read"] };
+  const scoped = { kind: "user", label: "user:alice@acme", orgId: "acme", tokenId: "t1", userId: "alice", role: "member", scopes: ["runs:read"], repos: null, company: null };
   const r = await actorStore.run(scoped, () => call(a, "GET", "/v1/runners"));
   eq(r.status, 200, "scoped GET");
   const rows = r.body.runners as Record<string, unknown>[];
@@ -299,7 +299,7 @@ await leg("RN14 queue worker without LOKI_CONTROL_URL, discovered loopback Hub: 
 // ---- RELEASE C runner identity (legs written 2026-12-10, not run: the founder deferred suites to the final pass). Each names its planted defect.
 const ingestStarted = async (a: App, source: string, run: string, sd: Record<string, unknown>, o: { done?: boolean; ts?: string } = {}) => {
   const ev = [makeEvent(run, 0, "run.started", null, { origin_repo: "acme/api", ...sd })]; if (o.ts) (ev[0] as { ts: string }).ts = o.ts;
-  if (o.done) ev.push(makeEvent(run, 1, "run.completed", null, { verdict: "PARTIAL" }));
+  if (o.done) ev.push(makeEvent(run, 1, "run.completed", null, { verdict: "NOT_PROVEN" }));
   eq((await call(a, "POST", "/v1/ingest", { body: { source, run_id: run, events: ev } })).status, 200, `ingest ${run}`);
 };
 const RID = "rn_CCCCCCCCCCCCCCCCCCCCCC", LID = "rn_DDDDDDDDDDDDDDDDDDDDDD";
@@ -361,20 +361,20 @@ await leg("RN22 LOKI_RUNNER_ID: any stable string is hashed into a valid rn_ id,
 // Defects: runs.ts runFilterSql drops the claim and local branches (the runner filter misses a claimed run); work.ts ignores actor (all runs).
 await leg("RN23 the work and run lists filter by runner (recorded or claimed) and by person; a run row carries its runner, actor and started_by", async () => {
   const a = mk();
-  await ingestStarted(a, SRC, "rec-2", { runner: { id: RID, name: "pod-7", where: "pod", version: "11.218.0" }, actor: "ana", started_by: "hub:local" });
+  await ingestStarted(a, SRC, "rec-2", { runner: { id: RID, name: "pod-7", where: "pod", version: "11.218.0" }, actor: "ana", started_by: "hub:service:loki-hub" });
   await ingestStarted(a, SRC2, "other", { actor: "bo" });
   eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident(), source: SRC2, run_id: "other" } })).status, 200, "claim");
   const ids = async (qs: string) => ((await call(a, "GET", `/v1/work?bucket=all&${qs}`)).body.work as { latest: { run_id: string } }[]).map((w) => w.latest.run_id).sort();
   eq([await ids(`runner=${RID}`), await ids(`runner=${ID}`), await ids("actor=ana")], [["rec-2"], ["other"], ["rec-2"]], "filters");
   const row = ((await call(a, "GET", "/v1/runs?runner=" + RID)).body.runs as Record<string, unknown>[])[0]!;
-  eq([row.runner, row.actor, row.started_by], [{ id: RID, name: "pod-7", where: "pod", pool: null, version: "11.218.0" }, "ana", "hub:local"], "run row");
+  eq([row.runner, row.actor, row.started_by], [{ id: RID, name: "pod-7", where: "pod", pool: null, version: "11.218.0" }, "ana", "hub:service:loki-hub"], "run row");
   a.close();
 });
 // Defect: spawn.ts hubEnv drops LOKI_STARTED_BY (the child env has none); runner_report.ts startedBy accepts any text (a made-up value reads as given).
-await leg("RN24 a Hub start names who started the run: the child env carries LOKI_STARTED_BY=hub:local and run.started records it; anything else reads cli", async () => {
+await leg("RN24 a Hub start names who started the run: the child env carries LOKI_STARTED_BY=hub:service:loki-hub and run.started records it; anything else reads cli", async () => {
   const { hubEnv } = await import(join(CP, "server/spawn.ts"));
-  eq([hubEnv("http://127.0.0.1:47821/v1/start").LOKI_STARTED_BY, hubEnv("http://hub.example/v1/start").LOKI_STARTED_BY], ["hub:local", "hub:local"], "child env");
-  eq([RR.startedBy({ LOKI_STARTED_BY: "hub:local" }), RR.startedBy({ LOKI_STARTED_BY: "queue:q_1" }), RR.startedBy({ LOKI_STARTED_BY: "evil" }), RR.startedBy({})], ["hub:local", "queue:q_1", "cli", "cli"], "recorded");
+  eq([hubEnv("http://127.0.0.1:47821/v1/start").LOKI_STARTED_BY, hubEnv("http://hub.example/v1/start").LOKI_STARTED_BY], ["hub:service:loki-hub", "hub:service:loki-hub"], "child env");
+  eq([RR.startedBy({ LOKI_STARTED_BY: "hub:service:loki-hub" }), RR.startedBy({ LOKI_STARTED_BY: "queue:q_1" }), RR.startedBy({ LOKI_STARTED_BY: "evil" }), RR.startedBy({})], ["hub:service:loki-hub", "queue:q_1", "cli", "cli"], "recorded");
 });
 // Defects: fleet.ts counts every registry entry again (Projects reads 3); running reads the registered pid alone (Running reads 1 with no run.pid).
 await leg("RN25 the machine's project count skips folders that are gone or temporary, and running needs a live run.pid in the folder, not a recycled pid", async () => {

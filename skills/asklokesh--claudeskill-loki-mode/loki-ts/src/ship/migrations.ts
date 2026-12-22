@@ -1,0 +1,195 @@
+// Schema migrations proven forward and back on a copy of the data (#1009). A change that alters the schema carries each migration with its reversal, as
+// SQL. Loki takes a snapshot, runs the migration, its reversal and the migration again on a copy, compares every table before and after, and only then
+// touches the environment's own database. New file: transform/ moves code between stacks; no module ran a database change.
+import { createHash } from "node:crypto";
+import { safeGit } from "../util/safe_git.ts";
+import { MIGRATION_FILE, type Change } from "./change.ts";
+import { digest, type DatabaseFacts, type DatabasePlace, type DatabaseProvider } from "./providers.ts";
+import { productionPolicy } from "./targets.ts";
+
+export interface Migration { name: string; up: string; down: string }
+export interface MigrationPlan { migrations: Migration[]; problems: string[] }
+
+/** What the build brief asks for when the repository keeps migrations (engine10/stages/implement.ts), in the words this reader accepts. */
+export const MIGRATION_BRIEF = "If your change alters the database schema, write it as an SQL migration in this repository's migrations folder together with its reversal: name.up.sql and name.down.sql (or up and down sections in one file, where the repository's tool uses them). The reversal must bring back every table, column and row as they were, because both are run on a copy of the data before anything is deployed.";
+
+/** The line above for a repository that deploys through a target with a database (production.targets in its policy file), else "". Never throws. */
+export function migrationAsk(repoDir: string): string {
+  try {
+    return productionPolicy(repoDir).targets.some((t) => t.database) ? MIGRATION_BRIEF : "";
+  } catch {
+    return "";
+  }
+}
+
+const SECTIONS: [RegExp, RegExp][] = [
+  [/^--\s*migrate:up\b.*$/im, /^--\s*migrate:down\b.*$/im],
+  [/^--\s*\+goose\s+up\b.*$/im, /^--\s*\+goose\s+down\b.*$/im],
+  [/^--\s*up\s*$/im, /^--\s*down\s*$/im],
+];
+
+/** The two halves of a file that holds both, or null when it has no such sections. */
+export function sectionsOf(text: string): { up: string; down: string } | null {
+  for (const [up, down] of SECTIONS) {
+    const u = up.exec(text);
+    const d = down.exec(text);
+    if (u && d && d.index > u.index) return { up: text.slice(u.index + u[0].length, d.index).trim(), down: text.slice(d.index + d[0].length).trim() };
+  }
+  return null;
+}
+
+const DOWN = /(^|[/._-])down\.sql$/i;
+const UP = /(^|[/._-])up\.sql$/i;
+
+/** The migrations a change adds, in name order, and why any of them cannot be proven. `read` gives a file's text at the change's head. */
+export function migrationsOf(change: Change, read: (path: string) => string | null): MigrationPlan {
+  const files = change.files.filter((f) => MIGRATION_FILE.test(f.path) && f.status !== "deleted");
+  const plan: MigrationPlan = { migrations: [], problems: [] };
+  for (const f of [...files].sort((a, b) => (a.path < b.path ? -1 : 1))) {
+    if (/schema\.(prisma|rb|sql)$/i.test(f.path) || DOWN.test(f.path)) continue;
+    if (f.status === "modified") plan.problems.push(`${f.path} changes a migration that may already have run: write a new one instead`);
+    else if (!/\.sql$/i.test(f.path)) plan.problems.push(`${f.path} is not SQL, and Loki can prove only SQL migrations: add its up and down as SQL`);
+    else {
+      const text = read(f.path) ?? "";
+      const both = UP.test(f.path) ? { up: text, down: read(f.path.replace(/up\.sql$/i, "down.sql")) ?? "" } : sectionsOf(text);
+      if (!both || !both.down.trim()) plan.problems.push(`${f.path} has no reversal: write one, so the change can be taken back with its data`);
+      else if (!both.up.trim()) plan.problems.push(`${f.path} is empty`);
+      else plan.migrations.push({ name: f.path, up: both.up, down: both.down });
+    }
+  }
+  if (!plan.migrations.length && !plan.problems.length) {
+    const schema = files.find((f) => /schema\.(prisma|rb|sql)$/i.test(f.path));
+    if (schema) plan.problems.push(`${schema.path} changes the schema with no migration beside it`);
+  }
+  return plan;
+}
+
+export const readAt = (repoDir: string, commit: string) => (path: string): string | null => {
+  try {
+    return safeGit(repoDir, ["show", `${commit}:${path}`]);
+  } catch {
+    return null;
+  }
+};
+
+/** One hash for a set of migrations, so an answer or a proof is about these exact texts. */
+export const migrationsSha = (m: readonly Migration[]): string => createHash("sha256").update(JSON.stringify(m.map((x) => [x.name, x.up, x.down]))).digest("hex");
+
+/** Tables that differ between two states, each with what differs. */
+export function factsDiff(before: DatabaseFacts, after: DatabaseFacts): string[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].sort().flatMap((t) => {
+    const a = before[t];
+    const b = after[t];
+    if (!a) return [`table ${t} is still there`];
+    if (!b) return [`table ${t} is gone`];
+    if (a.schema !== b.schema) return [`table ${t} has other columns or indexes`];
+    if (a.rows !== b.rows) return [`table ${t} has ${b.rows} rows, before it had ${a.rows}`];
+    return a.data === b.data ? [] : [`table ${t} has other values in its rows`];
+  });
+}
+
+export interface MigrationProof {
+  proven: boolean;
+  sha256: string;
+  names: string[];
+  forward: { ok: boolean; note: string };
+  reversal: { ok: boolean; note: string };
+  tables: number;
+  rows: number; // how many rows the copy held: a proof on an empty copy says so
+  before: string;
+  after_reversal: string | null;
+  after?: string; // the copy with the migrations on it: the real database is the same only while nobody has written to it since the snapshot
+}
+const rowsIn = (f: DatabaseFacts): number => Object.values(f).reduce((n, t) => n + t.rows, 0);
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e)).split("\n")[0]!.slice(0, 200);
+
+async function runAll(db: DatabaseProvider, p: DatabasePlace, id: string, list: readonly { name: string; sql: string }[], ran: (n: number) => void = () => undefined): Promise<string | null> {
+  for (const [i, m] of list.entries()) {
+    try {
+      await db.run(p, id, m.sql);
+      ran(i + 1);
+    } catch (e) {
+      return `${m.name}: ${why(e)}`;
+    }
+  }
+  return null;
+}
+const forward = (m: readonly Migration[]): { name: string; sql: string }[] => m.map((x) => ({ name: x.name, sql: x.up }));
+const backward = (m: readonly Migration[]): { name: string; sql: string }[] => [...m].reverse().map((x) => ({ name: x.name, sql: x.down }));
+
+/** Runs the migrations, their reversal and the migrations again on a copy of a snapshot. Proven only when the reversal brings every table back exactly
+ *  and the migrations run a second time. The copy is dropped whatever happens; the environment's own database is not touched. */
+export async function proveOnCopy(db: DatabaseProvider, p: DatabasePlace, snapshot: string, m: readonly Migration[]): Promise<MigrationProof> {
+  const copy = await db.copyOf(p, snapshot);
+  try {
+    const start = await db.facts(p, copy);
+    const proof: MigrationProof = { proven: false, sha256: migrationsSha(m), names: m.map((x) => x.name), forward: { ok: false, note: "" }, reversal: { ok: false, note: "not run" }, tables: Object.keys(start).length, rows: rowsIn(start), before: digest(start), after_reversal: null };
+    const up = await runAll(db, p, copy, forward(m));
+    proof.forward = { ok: up === null, note: up ?? "ran on the copy" };
+    if (up) return proof;
+    const down = await runAll(db, p, copy, backward(m));
+    if (down) return { ...proof, reversal: { ok: false, note: down } };
+    const back = await db.facts(p, copy);
+    const diff = factsDiff(start, back);
+    if (diff.length) return { ...proof, after_reversal: digest(back), reversal: { ok: false, note: `it does not bring the data back: ${diff.slice(0, 5).join("; ")}` } };
+    const again = await runAll(db, p, copy, forward(m));
+    const reversal = again ? { ok: false, note: `after it the migration does not run again: ${again}` } : { ok: true, note: `brought back ${proof.tables} tables and ${proof.rows} rows as they were` };
+    return { ...proof, proven: again === null, after_reversal: digest(back), ...(again === null ? { after: digest(await db.facts(p, copy)) } : {}), reversal };
+  } finally {
+    await db.drop(p, copy).catch(() => undefined);
+  }
+}
+
+/** What a deploy did to the data, kept in its statement and read back by a rollback. */
+export interface DataStep { database: string; snapshot: string; proof: MigrationProof; applied: boolean; note: string; migrations: Migration[]; left?: true /* it stopped half way, and a person must look */ }
+
+/** Snapshot, proof on a copy of that snapshot, then the environment's own database. Not applied unless proven. */
+export async function applyMigrations(db: DatabaseProvider, p: DatabasePlace, id: string, m: readonly Migration[]): Promise<DataStep> {
+  const snapshot = await db.snapshot(p, id);
+  const proof = await proveOnCopy(db, p, snapshot, m);
+  const step: DataStep = { database: id, snapshot, proof, applied: false, note: "", migrations: [...m] };
+  if (!proof.proven) return { ...step, note: `not applied: ${proof.forward.ok ? `the reversal is not proven (${proof.reversal.note})` : `the migration fails on the copy (${proof.forward.note})`}` };
+  let ran = 0;
+  const failed = await runAll(db, p, id, forward(m), (n) => {
+    ran = n;
+  });
+  if (!failed) return { ...step, applied: true, note: `applied to ${p.environment}` };
+  // the one that failed left nothing, because each runs in one transaction; those before it go back by their proven reversal, so nothing people wrote
+  // since the snapshot is lost
+  const undone = await runAll(db, p, id, backward(m.slice(0, ran)));
+  if (!undone && !otherColumns(await db.facts(p, snapshot), await db.facts(p, id)).length) return { ...step, note: `it failed on ${p.environment} (${failed}); the schema is as it was and no row was lost` };
+  return { ...step, left: true, note: `it failed on ${p.environment} (${failed}) and ${undone ? `could not be taken back (${undone})` : "the schema is not as it was"}. The snapshot from before is ${snapshot}; it was not put back, because that would lose what was written since` };
+}
+
+const otherColumns = (before: DatabaseFacts, now: DatabaseFacts): string[] => Object.keys({ ...before, ...now }).filter((t) => before[t]?.schema !== now[t]?.schema);
+
+export interface DataBack { ok: boolean; how: "reversal" | "snapshot" | "none"; note: string; waits?: string[] /* the deploys whose data goes back only when a person accepts the rollback */ }
+/** What went away with a reversal: a table the deploy had added, with its rows, or rows of a table that stays. */
+const goneRows = (had: DatabaseFacts, now: DatabaseFacts): string[] => Object.keys(had).sort().flatMap((t) => {
+  const less = had[t]!.rows - (now[t]?.rows ?? 0);
+  return less > 0 ? [`${less} row${less === 1 ? "" : "s"} of ${t}`] : [];
+});
+
+/** Takes a deploy's data step back by its proven reversal. When that does not work the snapshot is put back only while the database still is what the
+ *  proof ended with, so nothing anybody wrote since can be lost; else the data stays and a person decides. Data somebody wrote is copied first. */
+export async function reverseData(db: DatabaseProvider, p: DatabasePlace, step: DataStep): Promise<DataBack> {
+  if (!step.applied) return { ok: true, how: "none", note: "the deploy changed no data" };
+  const before = await db.facts(p, step.snapshot);
+  const had = await db.facts(p, step.database);
+  const untouched = step.proof.after !== undefined && digest(had) === step.proof.after;
+  const copy = untouched ? "" : `; the data as it was before this rollback is kept as ${await db.snapshot(p, step.database)}`;
+  const failed = step.proof.proven ? await runAll(db, p, step.database, backward(step.migrations)) : "its reversal was never proven";
+  if (!failed) {
+    const now = await db.facts(p, step.database);
+    if (!otherColumns(before, now).length) {
+      const gone = untouched ? [] : goneRows(had, now);
+      const said = digest(before) === digest(now) ? "the reversal ran and every table is as it was before the deploy" : "the reversal ran; rows written since the deploy are kept";
+      return { ok: true, how: "reversal", note: `${gone.length ? `the reversal ran, and took ${gone.join(" and ")} with it` : said}${copy}` };
+    }
+  }
+  const reason = failed ?? "the reversal left other columns behind";
+  if (!untouched) return { ok: false, how: "none", note: `${reason}. The snapshot from before the deploy, ${step.snapshot}, was not put back, because that would lose what was written since${copy}` };
+  await db.restore(p, step.database, step.snapshot);
+  const same = digest(await db.facts(p, step.database)) === digest(before);
+  return { ok: same, how: "snapshot", note: `${reason}, so the snapshot was restored; nothing had been written since` };
+}

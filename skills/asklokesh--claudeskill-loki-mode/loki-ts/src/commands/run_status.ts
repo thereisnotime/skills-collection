@@ -1,5 +1,6 @@
 // CLI-MODERN-2: `loki status` on the Loki 10 engine. Reads only .loki/runs/<id>/events.jsonl (the
 // engine's own record), never STATUS.txt or any legacy state.
+import { decisionLine } from "../engine10/fix_in_run.ts";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { discoverControlUrl } from "../../../packages/control-plane/src/shipper/discover.ts";
@@ -11,7 +12,7 @@ import { STAGE_ORDER, controlRunLink, resultOfRun, statusNextStep, workItemBlock
 import { liveRun, liveRuns, readRunControl, stopRunNow, writeRunControl, type RunControlAction } from "../util/run_control.ts";
 import { readRunPid, runOwnerAlive } from "../util/run_pid.ts";
 import { isRunId } from "./undo.ts";
-import { registeredCheckouts } from "../util/repo_record.ts";
+import { registeredCheckouts, runsOfFolders } from "../util/repo_record.ts";
 import { cardWithIssueLines, INTENT_ANSWER_FILE, issueAcceptanceOf, renderIntent } from "../util/intent_card.ts";
 
 export const NO_RUN_HINT = "No Loki 10 runs here yet. Start one with: loki \"<task>\" or loki owner/repo#N";
@@ -118,7 +119,7 @@ export function pickRun(root: string, _nowMs: number): { id: string; events: Eve
   return null;
 }
 
-export function render(s: ModernStatus, r: RunResult | null = null, toProve: readonly { line: string; status?: string }[] = []): string {
+export function render(s: ModernStatus, r: RunResult | null = null, toProve: readonly { line: string; status?: string }[] = [], decided: readonly string[] = []): string {
   const cost = s.cost_usd === null ? "cost not measured" : `$${s.cost_usd.toFixed(2)}`;
   const lines = [
     r ? `Loki 10 run ${s.run_id}: ${labelOf(r.label).words}` : `Loki 10 run ${s.run_id}: ${s.state}${s.outcome !== null && s.outcome !== s.state && /^[A-Z_]+$/.test(s.outcome) ? ` (${s.outcome})` : ""}${s.stage ? `, ${s.stage}` : ""}`,
@@ -129,6 +130,7 @@ export function render(s: ModernStatus, r: RunResult | null = null, toProve: rea
   if (!r && s.last_event_seq !== null && s.last_event_ago_s !== null) lines.push(`  last event ${s.last_event_ago_s}s ago (seq ${s.last_event_seq})`);
   if (!r && s.blockers.length) lines.push(`  Blockers: ${s.blockers.join("; ")}`);
   if (toProve.length) lines.push("  To prove:", ...toProve.map((l) => `    ${l.status === "met" ? "proven" : l.status === "unmet" ? "not met" : "open"}  ${plainLine(l.line, 300)}`));
+  if (decided.length) lines.push("  Decisions:", ...decided.map((l) => `    ${plainLine(l, 300)}`));
   if (s.control_plane_url) lines.push(`  Control Plane: ${s.control_plane_url}`);
   if (s.control_plane_run_url) lines.push(`  Control Plane run: ${s.control_plane_run_url}`);
   return lines.join("\n");
@@ -139,6 +141,8 @@ export function toProveOf(events: readonly EventEnvelope[]): { line: string; sta
   const at = (st: string): Record<string, unknown> | undefined => events.findLast((e) => e.type === "stage.completed" && e.stage === st)?.data, rows = at("seal")?.["issue_acceptance"];
   return Array.isArray(rows) && rows.length ? (rows as { line?: unknown; status?: unknown }[]).map((x) => ({ line: String(x.line ?? ""), status: String(x.status ?? "") })) : issueAcceptanceOf(at("intake")).map((line) => ({ line }));
 }
+/** What the run did after each check that did not pass, and each move to a stronger model, one line each: the newest ones. */
+export const decisionsOf = (events: readonly EventEnvelope[], max = 12): string[] => events.flatMap((e) => decisionLine(e) ?? []).slice(-max);
 const CONTROL_DEFAULT_PORT = 47821; // mirrors commands/control.ts DEFAULT_PORT (and its LOKI_CONTROL_DEFAULT_PORT test knob, below)
 
 /** Fallback when instance.json is missing or stale (a CP started outside `loki control serve`): probe the configured loopback port and accept it only if /health says loki-control. */
@@ -153,7 +157,7 @@ async function probeConfiguredControl(env: NodeJS.ProcessEnv): Promise<string | 
   } catch { return null; }
 }
 
-export interface FollowLine { type: "stage" | "test" | "cost" | "run"; seq: number; ts: string; text: string; json: Record<string, unknown> }
+export interface FollowLine { type: "stage" | "test" | "cost" | "next" | "run"; seq: number; ts: string; text: string; json: Record<string, unknown> }
 
 /** Pure: the follow line for one event, or null for event types follow does not show. cost carries usd_so_far, the sum of measured cost events up to and including this one. */
 export function followLine(e: EventEnvelope, usdSoFar: number): FollowLine | null {
@@ -170,6 +174,8 @@ export function followLine(e: EventEnvelope, usdSoFar: number): FollowLine | nul
     const usd = typeof e.data.usd === "number" ? e.data.usd : null;
     return { type: "cost", ...base, text: usd === null ? `cost not measured, $${usdSoFar.toFixed(2)} so far` : `cost +$${usd.toFixed(2)}, $${usdSoFar.toFixed(2)} so far`, json: { type: "cost", ...base, usd, usd_so_far: usdSoFar } };
   }
+  const next = decisionLine(e);
+  if (next) return { type: "next", ...base, text: next, json: { type: "next", ...base, event: e.type, ...e.data } };
   if (e.type === "run.completed") {
     const verdict = typeof e.data.verdict === "string" ? e.data.verdict : "completed";
     return { type: "run", ...base, text: `run completed: ${verdict}`, json: { type: "run", ...base, verdict } };
@@ -217,7 +223,7 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     else if (a === "--follow") follow = true;
     else if (!a.startsWith("-") && wanted === null) wanted = a;
     else if (!a.startsWith("-")) { process.stderr.write(`loki status: too many arguments: expected one run id\n${usage}`); return 1; }
-    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Shows the current or latest Loki 10 run.\n  --follow  Print one line per event (stage, test, cost) until the run ends; Ctrl-C detaches and never stops the run.\n`); return 0; }
+    else if (a === "--help" || a === "-h") { process.stdout.write(`${usage}  Shows the current or latest Loki 10 run.\n  --follow  Print one line per event (stage, test, cost, what next) until the run ends; Ctrl-C detaches and never stops the run.\n`); return 0; }
     else { process.stderr.write(`loki status: unknown flag ${a}\n${usage}`); return 1; }
   }
   const repoDir = env.LOKI_E10_REPO_DIR ?? process.cwd();
@@ -260,7 +266,8 @@ export async function runModernStatus(argv: readonly string[], env: NodeJS.Proce
     } catch { return []; }
   })();
   const withDeploys = deploys.length === 0 ? null : json ? { ...s, deploys: deploys.map((l) => l.trim()) } : `\n  Deploys:\n${deploys.map((l) => `  ${l}`).join("\n")}`;
-  process.stdout.write(json ? `${JSON.stringify(withProg({ ...((withDeploys ?? s) as object), ...(result ? { result } : {}) }))}\n` : `${progText}${render(s, result, toProveOf(hit.events))}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${await otherFolders(repoDir)}`);
+  const ck = json ? null : await (await import("./status.ts")).checkpointStatusLine(join(root, hit.id), env); // the run's newest checkpoint, when it has one
+  process.stdout.write(json ? `${JSON.stringify(withProg({ ...((withDeploys ?? s) as object), ...(result ? { result } : {}) }))}\n` : `${progText}${render(s, result, toProveOf(hit.events), decisionsOf(hit.events))}${next ? `\n  ${next}` : ""}${withDeploys ?? ""}\n${ck ? `  ${ck}\n` : ""}${await otherFolders(repoDir)}`);
   return 0;
 }
 
@@ -339,14 +346,21 @@ export function runStopAllVerb(env: NodeJS.ProcessEnv = process.env, cwd: string
 }
 
 /** `loki stop` (no --graceful) on a Loki 10 run: stops this folder's live run now (run_control.ts stopRunNow). 1 when no run is live or the signal failed. */
-export async function runStopVerb(env: NodeJS.ProcessEnv = process.env, repoDir: string = env.LOKI_E10_REPO_DIR ?? process.cwd()): Promise<number> {
+export async function runStopVerb(env: NodeJS.ProcessEnv = process.env, repoDir: string = env.LOKI_E10_REPO_DIR ?? process.cwd(), named?: string): Promise<number> {
+  const rn = await import("./runner.ts"), order = await rn.commandLinePerson(repoDir, env);
+  if (named !== undefined) { // #958: `loki stop <run id>`: this folder's run by name, else the same run on the runner it is on
+    const dir = join(runsRoot(env, repoDir), named), here = isRunId(named) && runOwnerAlive(dir) ? stopRunNow(dir, named, order) : null;
+    const r = here?.ok ? { ok: true, say: `Stopped run ${named} (SIGTERM to pid ${here.pid})` } : await rn.stopElsewhere(named, order, env);
+    (r.ok ? process.stdout : process.stderr).write(`${r.ok ? "" : "loki stop: "}${r.say}\n`);
+    return r.ok ? 0 : 1;
+  }
   try { // #827: an open program here is marked stopped first, so the unattended helper never resumes it; its driver then stops its own part runs
-    const rg = await import("../features/speed/run_group.ts"), p = rg.openProgramFor(repoDir);
+    const rg = await import("../plan/record.ts"), p = rg.openProgramFor(env.LOKI_FOLLOWED_FROM ?? repoDir); // cli.ts followRun moved a stop typed in the checkout into the run's worktree; the program is the checkout's
     if (p && (await import("./control.ts")).setProgramFields(p.path, p.rec.spec_sha256, { wanted: "stopped", stop_reason: "stopped by loki stop" })) process.stdout.write(`Program ${p.rec.spec_sha256.slice(0, 16)} marked stopped\n`);
   } catch { /* an unreadable record never blocks a stop */ }
   const live = liveRun(runsRoot(env, repoDir));
   if (live === null) { process.stderr.write("loki stop: no live Loki 10 run in this folder\n"); return 1; }
-  const r = stopRunNow(live.dir, live.id);
+  const r = stopRunNow(live.dir, live.id, order);
   if (!r.ok) { process.stderr.write(`loki stop: run ${live.id}: ${r.reason}\n`); return 1; }
   const pr = /^answer-(\d+)$/.exec(live.id)?.[1]; process.stdout.write(pr ? `Stopped the work on pull request #${pr}. Next: start again; it goes on with what is open there\n` : `Stopped run ${live.id} (SIGTERM to pid ${r.pid})\n`);
   return 0;
@@ -370,12 +384,14 @@ export function registeredProjects(env: NodeJS.ProcessEnv): Array<{ name: string
   return out;
 }
 
-/** One row per run in every registered project, newest first (run ids embed a sortable UTC timestamp). */
+/** One row per run in every registered project, those that worked in a worktree of their own included, newest first (run ids embed a sortable UTC timestamp). */
 export function collectRuns(env: NodeJS.ProcessEnv, nowMs: number): RunRow[] {
   const rows: RunRow[] = [];
-  for (const proj of registeredProjects(env)) {
-    const root = join(proj.path, ".loki", "runs"); // never LOKI_DIR: one env path cannot name N projects
-    for (const id of listRunIds(root)) {
+  const projects = registeredProjects(env);
+  const found = runsOfFolders(projects.map((p) => p.path), env); // never LOKI_DIR: one env path cannot name N projects
+  for (const proj of projects) {
+    for (const { id, dir } of found.get(proj.path) ?? []) {
+      const root = dirname(dir);
       const events = readEvents(eventsPath(root, id));
       if (events.length === 0) continue;
       const s = summarize(id, events, root, nowMs);

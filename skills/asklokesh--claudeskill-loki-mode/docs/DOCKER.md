@@ -23,6 +23,8 @@ loki docker status
 loki docker --dry-run start prd.md
 ```
 
+For a container that stays on and takes work while your machine is closed, see [runner.md](runner.md).
+
 What it does for you automatically:
 
 - Bind-mounts the current folder to `/workspace`, so `.loki/` state (memory, session, queue, checkpoints) persists on the host. Resume and continuity behave exactly like the local `loki` CLI. Stop a build and run `loki docker start prd.md` again later and it resumes with full memory and session continuity.
@@ -233,7 +235,7 @@ Claude is the default provider and the only CLI pre-installed in this image.
 | Claude Code | Tier 1 (default) | Yes | Full feature support (subagents, parallel, Task tool, MCP) |
 | opencode | Model-agnostic | No | Any model, including OpenRouter. Install the CLI in a derived image. |
 
-codex, cline, aider and gemini were removed; `LOKI_PROVIDER` set to one of them exits 2 with a migration line.
+cline and aider were removed; `LOKI_PROVIDER` set to one of them exits 2 with a migration line.
 
 To use opencode, build a derived image that installs its CLI, then set `LOKI_PROVIDER` and the relevant API key. Example skeleton:
 

@@ -22,6 +22,11 @@ COPY loki-ts/src/ /src/loki-ts/src/
 COPY loki-ts/data/ /src/loki-ts/data/
 # routes/config.ts imports schemas/loki-yaml.schema.json (resolves to /src/schemas).
 COPY schemas/ /src/schemas/
+COPY autonomy/lib/secret-paths.json /src/autonomy/lib/secret-paths.json
+# The Hub bundles loki-ts modules that import packages of their own (the agent protocol, the signer), so loki-ts gets its packages too.
+# --ignore-scripts: its postinstall installs the Hub's packages, which are here already.
+COPY loki-ts/package.json loki-ts/bun.lock /src/loki-ts/
+RUN bun install --frozen-lockfile --ignore-scripts --cwd /src/loki-ts
 RUN bun run build:all
 
 FROM oven/bun:${BUN_VERSION}-slim AS runtime
@@ -39,6 +44,7 @@ WORKDIR /app
 # under the repository root, which util/paths.ts resolves to three levels above dist/ (here /app). Without the
 # last two the server exits 1 with ENOENT before it listens. Only these data files are copied, no source.
 COPY --from=build /src/packages/control-plane/dist/server.js ./packages/control-plane/dist/server.js
+COPY --from=build /src/packages/control-plane/dist/pg-worker.js ./packages/control-plane/dist/pg-worker.js
 COPY --from=build /src/packages/control-plane/drizzle ./packages/control-plane/drizzle
 COPY --from=build /src/packages/control-plane/ui/dist ./packages/control-plane/ui/dist
 COPY --from=build /src/loki-ts/data ./loki-ts/data
