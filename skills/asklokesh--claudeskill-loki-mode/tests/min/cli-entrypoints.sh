@@ -193,18 +193,20 @@ for n in $(rb 'import { SETTINGS } from "./src/cli/registry.ts"; console.log(SET
 done
 [ -z "$set_unread" ] && ok "every supported setting is read by code" || bad "settings listed but read by no code:$set_unread"
 set_count="$(cd "$ROOT/loki-ts" && bun scripts/gen-command-lists.ts settings-count 2>&1 | sed -n 's/^LOKI_ names read by the code: \([0-9]*\);.*/\1/p')"
-SET_CEILING=1248 # 1241, the name of a followed run (LOKI_FOLLOWED_FROM) and the names of the plan wait (LOKI_PLAN_WAIT) and of the secret stores (LOKI_SECRET_ and its five endings); scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
+SET_CEILING=1279 # 1279 adds, on purpose, LOKI_CONTROL_DB_CHECK_MS (how often the Hub looks whether its database file is still there); 1278 adds, on purpose, LOKI_DEBUG (the details behind a plain "something stopped" line); 1277 adds, on purpose, the names of known holes (LOKI_HOLE_SCANNER, _COMMAND, _STANDIN, LOKI_OSV_URL, LOKI_EXPLOITED_LIST, _STANDIN, _URL), of code hosts and pushing (LOKI_CODE_HOSTS, LOKI_FORGEJO_TOKEN, LOKI_GITLAB_TOKEN, LOKI_PUSH_TOKEN), of the served Hub (LOKI_CONTROL_TLS_CERT, _KEY, LOKI_CONTROL_SHARE_FILE, LOKI_CONTROL_FROM_SOURCE, LOKI_SSO_SECRET), of one change in many repositories (LOKI_WIDE_ID, _ITEM, _LAUNCHER, _WAY_SHA256), of the hang watch (LOKI_E10_HANG_SAMPLE_S, _WATCH_S), LOKI_E10_ASKED_READER and LOKI_JOURNEYS_EVERY, less the three LOKI_EARNED_MERGE names; before that 1241, the names 13.11.0 and 13.12.0 came with (jobs that repeat: LOKI_JOB, LOKI_JOB_FIRING, LOKI_JOBS_TICK_MS, LOKI_LINE, LOKI_WORK_ID; notices by mail and Teams: LOKI_SMTP_URL, LOKI_TEAMS_WEBHOOK_URL, LOKI_NOTIFY_*; LOKI_PARTS_ROOT), less the three label settings 13.13.0 took out, the name of a followed run (LOKI_FOLLOWED_FROM) and the names of the plan wait (LOKI_PLAN_WAIT) and of the secret stores (LOKI_SECRET_ and its five endings); scripts/ is counted too (the verify limits live there); lowered when names are deleted (the legacy shim went in 12.0.0); a new name raises the count and fails here until it is registered or the ceiling is raised on purpose
 [ -n "$set_count" ] && [ "$set_count" -le "$SET_CEILING" ] && ok "the code reads $set_count LOKI_ names (ceiling $SET_CEILING)" || bad "the code reads ${set_count:-?} LOKI_ names, above the ceiling $SET_CEILING: register the new one in SETTINGS or lower the others"
 # The first-hour pages name no renamed or removed command, say Bun is required, and show the result block the terminal prints (endOfRun).
 gone_names="$(rb 'import { REGISTRY } from "./src/cli/registry.ts"; console.log(REGISTRY.filter((c) => (c.cls === "FOLD" || c.cls === "REMOVED") && c.name !== "verify-pr").flatMap((c) => [c.name, ...(c.aliases ?? []).filter((a) => !a.startsWith("-"))]).join("|"))')"
 doc_gone="$(cd "$ROOT" && for f in README.md docs/QUICKSTART.md docs/INSTALLATION.md; do grep -noE "loki ($gone_names)([ \`.,)]|$)" "$f" | sed "s|^|$f:|"; done | head -5 | tr '\n' ' ')"
 [ -z "$doc_gone" ] && ok "README, QUICKSTART and INSTALLATION name no renamed or removed command" || bad "docs name a command that is renamed or removed: $doc_gone"
 sed -n '/^Required:/,/^Needed for/p' "$ROOT/README.md" | grep -q 'Bun 1.3+' && ! sed -n '/^Optional:/,/^macOS/p' "$ROOT/README.md" | grep -q 'Bun' && ok "README lists Bun under Required, not Optional" || bad "README does not list Bun as required"
-qs_want="$(rb 'import { endOfRun } from "./src/engine10/output.ts"; import { runResultOf } from "./src/engine10/hold_labels.ts"; const ev = (type: string, data: object) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "r", type, stage: null, data }), url = "https://github.com/you/repo/pull/12"; process.stdout.write(endOfRun(runResultOf({ runId: "<run-id>", events: [ev("run.started", {}), ev("pr.opened", { url, draft: false }), ev("run.completed", { verdict: "VERIFIED", pr_url: url })], receipt: { verdict: "VERIFIED", run_id: "<run-id>", issue_acceptance: [1, 2, 3].map((n) => ({ line: "line " + n, status: "met", evidence: "ran" })) } }), { cost: "$0.42", more: ".loki/review/HANDOFF.md" }).join("\n"))')"
+qs_want="$(rb 'import { endOfRun } from "./src/engine10/output.ts"; import { runResultOf } from "./src/engine10/hold_labels.ts"; const ev = (type: string, data: object) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "r", type, stage: null, data }), url = "https://github.com/you/repo/pull/12"; process.stdout.write(endOfRun(runResultOf({ runId: "<run-id>", events: [ev("run.started", {}), ev("pr.opened", { url, draft: false }), ev("run.completed", { verdict: "VERIFIED", pr_url: url })], receipt: { verdict: "VERIFIED", run_id: "<run-id>", proof: { candidates: [{ id: "t", reading: "old-test", author: "old", before: "assertion", standin: "not needed", after: "pass", statement: null, rests_on: null, kept_lines_ran: null }] }, issue_acceptance: [1, 2, 3].map((n) => ({ line: "line " + n, status: "met", evidence: "ran" })) } }), { cost: "$0.42", more: ".loki/review/HANDOFF.md" }).join("\n"))')"
 qs_have="$(sed -n '/<!-- generated:summary -->/,/<!-- \/generated -->/p' "$ROOT/docs/QUICKSTART.md" | sed '1,2d;$d' | sed '$d')"
 [ -n "$qs_want" ] && [ "$qs_have" = "$qs_want" ] && ok "the first-hour page shows exactly the result block the terminal prints (endOfRun)" || bad "QUICKSTART summary block differs from endOfRun: '$qs_have' vs '$qs_want'"
 ev_bad="$(rb 'import { REGISTRY, FEATURES, GLOBAL_FLAGS, evidenceOf } from "./src/cli/registry.ts"; const ok = ["real-run", "suite", "code-only"]; const out = []; const walk = (c, p) => { const n = p ? p + " " + c.name : c.name; if (!ok.includes(evidenceOf(c).cls) || !evidenceOf(c).basis) out.push(n); for (const f of c.flags ?? []) if (!ok.includes(evidenceOf(f).cls) || !evidenceOf(f).basis) out.push(n + " " + f.name); for (const s of c.subcommands ?? []) walk(s, n); }; REGISTRY.forEach((c) => walk(c, "")); for (const f of FEATURES) if (!ok.includes(f.evidence.cls) || !f.evidence.basis || !["live", "prev", "none"].includes(f.state)) out.push(f.part); console.log(out.join(" | "))')"
 [ -z "$ev_bad" ] && ok "registry: every command, flag and feature has one of the three evidence classes and a basis" || bad "registry entries with a bad evidence class or no basis: $ev_bad"
+ev_old="$(rb 'import { REGISTRY, FEATURES, evidenceOf } from "./src/cli/registry.ts"; const now = Number((await Bun.file("../VERSION").text()).split(".")[0]); const out = new Set(); const see = (e, n) => { if (e.cls === "suite" && [...e.basis.matchAll(/(\d+)\.\d+\.\d+/g)].some((m) => Number(m[1]) < now)) out.add(n); }; const walk = (c, p) => { const n = p ? p + " " + c.name : c.name; see(evidenceOf(c), n); for (const f of c.flags ?? []) see(evidenceOf(f), n + " " + f.name); for (const s of c.subcommands ?? []) walk(s, n); }; REGISTRY.forEach((c) => walk(c, "")); for (const f of FEATURES) see(f.evidence, f.part); console.log([...out].join(" | "))')"
+[ -z "$ev_old" ] && ok "registry: no page says that something was last tested on a release of an older major version" || bad "registry entries whose tests name an older major version: $ev_old"
 hub_real="$(cd "$ROOT/packages/control-plane/ui" && bun -e 'import { REAL, REAL_FEATURES, realGroups } from "./src/lib/pages.ts"; import { FEATURES } from "../../../loki-ts/src/cli/registry.ts"; const g = realGroups(REAL); const same = REAL.length + REAL_FEATURES.length === FEATURES.length && FEATURES.every((f) => [...REAL, ...REAL_FEATURES].some((r) => r.part === f.part && r.evidence === f.evidence.cls && r.state === f.state)); console.log(same, g.experimental.every((r) => r.evidence === "code-only" && r.state !== "none"), g.proven.every((r) => r.evidence !== "code-only"))' 2>&1)"
 [ "$hub_real" = "true true true" ] && ok "Hub What is real today reads every registry feature, code-only released parts only under Experimental" || bad "Hub real page vs registry: $hub_real"
 # Every registered start flag is in loki start --help, and the Experimental section of that help lists only code-only flags.
@@ -285,9 +287,14 @@ printf 'const { test } = require("node:test");\nconst assert = require("node:ass
 vcc base; git -C "$VC" checkout -qb feat
 vcv main >/dev/null; [ $? = 3 ] && ok "VC1 an empty change exits 3, never VERIFIED" || bad "VC1 an empty change: $(tail -2 "$T/vc.err")"
 printf 'module.exports = 1;\n' > "$VC/src/one.js"; vcc one
+vcv main --no-llm > "$T/vc.none"; vc_rc=$?
+[ "$vc_rc" = 1 ] && [ "$(vcf 'd["verdict"], g["tests"]["status"], d["proof"]["stands"]')" = "('CONCERNS', 'pass', False)" ] && grep -q 'no check was run both without the change and with it\|no check shows the change' "$T/vc.none" \
+    && ok "VC1b a change whose tests pass and that no test fails without reads CONCERNS (1) and says why" || bad "VC1b rc $vc_rc: $(tail -4 "$T/vc.none")"
+git -C "$VC" checkout -q main; mkdir -p "$VC/src"; printf 'exports.add = (a, b) => a - b;\n' > "$VC/src/add.js"; vcc "base add"; git -C "$VC" checkout -q -B feat main
+printf 'exports.add = (a, b) => a + b;\n' > "$VC/src/add.js"; printf 'const { test } = require("node:test");\nconst assert = require("node:assert");\nconst { add } = require("../src/add.js");\ntest("adds two and three", () => { assert.equal(add(2, 3), 5); });\n' > "$VC/test/add.test.js"; vcc fix
 vc_out="$(vcv main --no-llm)"; vc_rc=$?
 [ "$vc_rc" = 0 ] && grep -q '^VERDICT: VERIFIED (scoped: ' <<< "$vc_out" && [ "$(vcf 'd["verdict"], d["exit_code"], g["tests"]["status"], g["tests"]["runner"], d["llm_review"]["status"], d["verification"]["execution"]["status"]')" = "('VERIFIED', 0, 'pass', 'node-test', 'skipped', 'fresh')" ] && [ -f "$VC/.loki/verify/report.md" ] \
-    && ok "VC2 a sound change is VERIFIED (0), its label names what did not run, and both documents are written" || bad "VC2 rc $vc_rc: $(tail -4 <<< "$vc_out")"
+    && ok "VC2 a sound change with a test that fails without it is VERIFIED (0), its label names what did not run, and both documents are written" || bad "VC2 rc $vc_rc: $(tail -4 <<< "$vc_out")"
 vc_json="$(vcv main --no-llm --json --explain | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["verdict"])' 2>&1)"
 [ "$vc_json" = VERIFIED ] && grep -q '^VERDICT: ' "$T/vc.err" && ok "VC2b --json prints the document alone on stdout, --explain and the verdict line on stderr" || bad "VC2b --json gave: $vc_json"
 vcv --check-fresh > "$T/vc.fresh"; vc_a=$?; printf 'x\n' > "$VC/src/new.txt"; vcv --check-fresh >> "$T/vc.fresh"; vc_b=$?; rm "$VC/src/new.txt"; vcv --check-fresh --out "$T/none" >> "$T/vc.fresh"; vc_c=$?
@@ -303,6 +310,18 @@ git -C "$VC" checkout -q -B feat main; printf 'const { test } = require("node:te
 vcv main --no-llm >/dev/null; vc_rc=$?
 [ "$vc_rc" = 1 ] && [ "$(vcf 'g["tests"]["status"], d["verification"]["modified_tests"]["files"]')" = "('inconclusive', [{'path': 'test/a.test.js', 'change': 'modified'}])" ] \
     && ok "VC5 a suite that ran no test is inconclusive: CONCERNS (1), and the record names the test the change took apart" || bad "VC5 rc $vc_rc: $(vcf 'g["tests"]')"
+# The same count read from both lists node prints (TAP up to node 22, its own list from node 23 on), so the answer does not hang on the node of this machine.
+# Plant: read only the TAP lines again: VC5 is red on node 23 and later, VC5b everywhere.
+vc_none="$(cd "$ROOT/loki-ts" && VC="$VC" bun -e 'const { ranNoTests } = await import("./src/verify/gates.ts"); const t = process.env.VC, f = "test/a.test.js";
+const tap = (n) => `TAP version 13\nok 1 - ${n}\n  ---\n  type: "test"\n1..1\n# tests 1\n# pass 1\n`, list = (n) => `\u2714 ${n} (59.46ms)\n\u2139 tests 1\n\u2139 pass 1\n`;
+console.log([tap(f), tap(`${t}/${f}`), list(f), `\u001b[32m${list(f)}`, tap("adds"), list("adds"), `\u25b6 g\n  \u2714 in (0.1ms)\n\u2714 g (0.2ms)\n\u2139 tests 1\n`, "a shape nobody knows"].map((o) => ranNoTests("node-test", o, t)).join(" "))' 2>&1)"
+[ "$vc_none" = "true true true true false false false false" ] && ok "VC5b a file with no test in it is told from a test in both lists node prints" || bad "VC5b gave: $vc_none"
+# A suite whose tests were all skipped ran none either; one test that ran is enough. Plant: ranNoTests without its COUNTED lines: every "true" before the bar turns false.
+vc_skip="$(cd "$ROOT/loki-ts" && VC="$VC" bun -e 'const { ranNoTests } = await import("./src/verify/gates.ts"), t = process.env.VC;
+const none = { "node-test": "TAP version 13\nok 1 - adds # SKIP\n# tests 1\n# pass 0\n# fail 0\n# cancelled 0\n# skipped 1\n", jest: "Tests:       2 skipped, 2 total\n", vitest: " Test Files  1 skipped (1)\n      Tests  2 skipped (2)\n", pytest: "===== 1 skipped in 0.00s =====\n", "cargo-test": "running 1 test\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured\n", "go-test": "ok  \tx/none\t0.091s [no tests to run]\n", unittest: "Ran 1 test in 0.000s\n\nOK (skipped=1)\n" };
+const some = { "node-test": "# pass 0\n# fail 0\n# pass 3\n# fail 0\nok 1 - adds\n", jest: "Tests:       2 skipped, 1 passed, 3 total\n", vitest: "      Tests  1 passed | 2 skipped (3)\n", pytest: "===== 1 passed, 1 skipped in 0.00s =====\n", "cargo-test": "test result: ok. 10 passed; 0 failed; 1 ignored\ntest result: ok. 0 passed; 0 failed\n", "go-test": "ok  \tx/none\t0.091s [no tests to run]\nok  \tx/a\t0.1s\n", unittest: "Ran 2 tests in 0.000s\n\nOK (skipped=1)\n" };
+console.log([none, some].map((o) => Object.entries(o).map(([r, x]) => ranNoTests(r, x, t)).join(" ")).join(" | "))' 2>&1)"
+[ "$vc_skip" = "true true true true true true true | false false false false false false false" ] && ok "VC5c a suite whose tests were all skipped ran no test, in the words of each runner; one that ran a test did" || bad "VC5c gave: $vc_skip"
 vcv main other >/dev/null; vc_a=$?; vcv --no-such >/dev/null; vc_b=$?; vcv --base >/dev/null; vc_c=$?; mkdir -p "$T/vc-plain"; (cd "$T/vc-plain" && bash "$ROOT/bin/loki" verify --no-llm >/dev/null 2>&1 </dev/null); vc_d=$?
 [ "$vc_a $vc_b $vc_c $vc_d" = "64 64 64 2" ] && ok "VC6 usage errors exit 64 (an option with no value too), a folder that is no repository exits 2" || bad "VC6 gave $vc_a $vc_b $vc_c $vc_d"
 if command -v lsof >/dev/null 2>&1; then
@@ -313,18 +332,23 @@ if command -v lsof >/dev/null 2>&1; then
     LOKI_APP_PORT="$vc_port" VC_BOOT=1 vcv main --no-llm >/dev/null
     [ "$(vcf 'g["runtime"]["status"]')" = pass ] && [ -z "$(lsof -ti "tcp:$vc_port" -sTCP:LISTEN)" ] && grep -q '"S_KEY"' "$VC/.loki/setup-recipe.json" && ! grep -q abc "$VC/.loki/setup-recipe.json" \
         && ok "VC7 an app that hides behind a daemon is booted, answered and stopped; the recipe holds the names of its settings and no value" || bad "VC7 runtime: $(vcf 'g.get("runtime")') port holder: $(lsof -ti "tcp:$vc_port" -sTCP:LISTEN)"
+    # A daemon that is not listening yet when the start command ends is stopped too. Plant: stopApp only ending what listens on the port: the process stays.
+    printf 'require("fs").writeFileSync("late.pid", String(process.pid));\nsetTimeout(() => require("http").createServer((q, r) => r.end("ok")).listen(process.env.PORT), 8000);\n' > "$VC/s.js"; vcc late
+    LOKI_APP_PORT="$vc_port" VC_BOOT=1 vcv main --no-llm >/dev/null; vc_late="$(cat "$VC/late.pid" 2>/dev/null)"; sleep 0.5
+    if [ -n "$vc_late" ] && ! kill -0 "$vc_late" 2>/dev/null; then ok "VC7b an app daemon that is not listening yet when its start command ends is stopped too"; else bad "VC7b the late daemon was left running or never started: pid '$vc_late'"; [ -n "$vc_late" ] && kill "$vc_late" 2>/dev/null; fi
+    rm -f -- "$VC/late.pid"
 fi
 # Ways a check could pass without having looked.
 vc_find() { vcf 'sorted((f["severity"], f["file"]) for f in d["findings"])'; }
-git -C "$VC" checkout -q -B feat main; mkdir -p "$VC/sub"; printf 'x\n' > "$VC/sub/note.txt"; printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/src/key.js"; vcc sub
+git -C "$VC" checkout -q -B feat main; mkdir -p "$VC/sub" "$VC/src"; printf 'x\n' > "$VC/sub/note.txt"; printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/src/key.js"; vcc sub
 (cd "$VC/sub" && LOKI_RUNTIME_GATE=0 bash "$ROOT/bin/loki" verify main --no-llm --out "$VC/.loki/verify" </dev/null >/dev/null 2>&1); vc_rc=$?
 [ "$vc_rc" = 2 ] && [ "$(vc_find)" = "[('Critical', 'src/key.js')]" ] && ok "VC9 typed in a folder further down, the key elsewhere in the change is still found" || bad "VC9 rc $vc_rc: $(vc_find)"
 printf 'const apiKey = "%s";\n' "$vc_key" > "$VC/-x.js"
 vc_dash="$(cd "$VC" && bun -e 'process.env.PATH = "/usr/bin:/bin"; const { Findings, secretGate } = await import(process.argv[1] + "/loki-ts/src/verify/gates.ts"); const f = new Findings(); secretGate({ tree: ".", top: ".", mergeBase: "", names: ["-x.js"] }, f); console.log(f.rows[0].scanner, f.rows[0].status, f.found[0]?.file)' "$ROOT" 2>&1)"; rm -f -- "$VC/-x.js"
 [ "$vc_dash" = "regex-fallback fail -x.js" ] && ok "VC10 a key in a file whose name starts with a dash is found by the built-in patterns" || bad "VC10 gave: $vc_dash"
-git -C "$VC" checkout -q -B feat main; printf '{"name":"a","lockfileVersion":3,"packages":{}}\n' > "$VC/package-lock.json"; vcc lock
-printf '#!/bin/sh\n[ "$1" = audit ] && { echo "{\\"message\\":\\"request failed\\",\\"error\\":{}}"; exit 1; }\nexit 0\n' > "$T/vc-bin/npm"; chmod +x "$T/vc-bin/npm"
-PATH="$T/vc-bin:$PATH" vcv main --no-llm >/dev/null; vc_rc=$?
+git -C "$VC" checkout -q -B feat main; printf '{"name":"a","lockfileVersion":3,"packages":{"":{"dependencies":{"left-pad":"1.0.0"}},"node_modules/left-pad":{"version":"1.0.0","resolved":"https://registry.npmjs.org/left-pad/-/left-pad-1.0.0.tgz"}}}\n' > "$VC/package-lock.json"; vcc lock
+printf '{"mode":"fail","fail_kind":"network"}\n' > "$T/vc-bin/holes.json"
+LOKI_HOLE_SCANNER=standin LOKI_HOLE_STANDIN="$T/vc-bin/holes.json" vcv main --no-llm >/dev/null; vc_rc=$?
 [ "$vc_rc" = 1 ] && [ "$(vcf 'g["dependency_audit"]["status"]')" = inconclusive ] && ok "VC11 an audit that could not reach the registry is inconclusive: CONCERNS (1), never a pass" || bad "VC11 rc $vc_rc: $(vcf 'g["dependency_audit"]')"
 git -C "$VC" checkout -q -B feat main; printf '{"scripts":{"start":"node s.js","test":"node --test"}}\n' > "$VC/package.json"
 printf 'const http = require("http");\nhttp.createServer((q, r) => r.end("ok")).listen(process.env.PORT);\n' > "$VC/s.js"; vcc held
@@ -344,7 +368,7 @@ for p in glob.glob(sys.argv[1] + "/*.json"):
     json.dump(d, open(p, "w"))
 PY
 vcv --fast --json > "$T/vf3"; vc_c=$?; vcv --fast --bogus >/dev/null; vc_d=$?; vcv --fast --path "$T/none" >/dev/null; vc_e=$?; unset LOKI_FAST_VERIFY_CACHE_DIR
-[ "$vc_a $vc_c $vc_d $vc_e" = "1 1 64 2" ] && [ "$(python3 -I -c 'import json,sys; a,b,c=[json.load(open(p)) for p in sys.argv[1:]]; print(a["findings"] == b["findings"] == c["findings"], a["findings"][0]["rule"], b["files_from_cache"] == b["files_scanned"] > 0, c["files_from_cache"])' "$T/vf1" "$T/vf2" "$T/vf3")" = "True assertionless_test True 0" ] \
+[ "$vc_a $vc_c $vc_d $vc_e" = "1 1 64 2" ] && [ "$(python3 -I -c 'import json,sys; a,b,c=[json.load(open(p)) for p in sys.argv[1:]]; print(a["findings"] == b["findings"] == c["findings"], a["findings"][0]["rule"], b["files_from_cache"] == b["files_scanned"] > 0, c["files_scanned"] - c["files_from_cache"])' "$T/vf1" "$T/vf2" "$T/vf3")" = "True assertionless_test True 1" ] \
     && ok "VC8 --fast finds a test that cannot fail (1), reads nothing twice, and an altered cache entry is read again; unknown option 64, no such folder 2" || bad "VC8 --fast gave $vc_a $vc_c $vc_d $vc_e: $(cat "$T/vf3")"
 [ ! -e "$T/rm-empty/.loki" ] && ok "removed commands create no .loki state" || bad "a removed command created .loki"
 
@@ -366,8 +390,8 @@ ui_out="$(run bin/loki ui)"; ui_rc=$?
 db_help="$(run bin/loki dashboard --help)"; db_rc=$?
 [ "$db_rc" = "0" ] && grep -q "open the Control Plane" <<< "$db_help" && ok "loki dashboard --help exits 0 and opens the Control Plane" || bad "loki dashboard --help exit $db_rc"
 ui_hits="$(grep -rn "loki ui\b" "$ROOT/autonomy/loki" "$ROOT/autonomy/lib" "$ROOT/bin/loki" "$ROOT/loki-ts/src" "$ROOT/dashboard" 2>/dev/null | head -5)"
-# The hints that remain after #677: the dashboard url miss, the LOKI_LEGACY_DASHBOARD refusal, and the metrics prometheus miss.
-db_hint="$(grep -cE 'Start it with: loki dashboard|Unset it and run: loki dashboard' "$ROOT/autonomy/loki")"
+# The hints that remain after #677: the dashboard url miss, the LOKI_LEGACY_DASHBOARD refusal, and the metrics prometheus miss (in TypeScript since 13.7.0).
+db_hint="$(cat "$ROOT/autonomy/loki" "$ROOT/loki-ts/src/commands/metrics.ts" | grep -cE 'Start it with: loki dashboard|Unset it and run: loki dashboard')"
 [ -z "$ui_hits" ] && [ "$db_hint" -ge 3 ] && ok "CLI hints point at loki dashboard, never the unknown loki ui ($db_hint dashboard hints)" || bad "CLI still hints loki ui or lost the dashboard hint ($db_hint): $ui_hits"
 
 # #677 one backend: no command starts the classic Python dashboard server; its files are gone; its flags refuse (rc 2) and start nothing.
@@ -379,6 +403,12 @@ for refusal in "dashboard start --tls-cert c.pem" "dashboard start --host 0.0.0.
     # shellcheck disable=SC2086
     r_out="$(cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" $refusal </dev/null)"; r_rc=$?
     [ "$r_rc" = 2 ] && grep -q 'not supported' <<< "$r_out" && [ ! -e "$HOME/.loki/control/instance.json" ] && [ ! -e "$HOME/.loki/dashboard/dashboard.pid" ] && ok "loki $refusal refuses with rc 2 and starts nothing" || bad "loki $refusal: rc $r_rc: $(head -c 300 <<< "$r_out")"
+done
+# The network, the service, a new link and connecting a computer are words of loki dashboard too; a wrong flag exits 2 and starts nothing.
+for word in share service link connect; do
+    w_help="$(cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" dashboard "$word" --help </dev/null)"; h_rc=$?
+    w_bad="$(cd "$T" && LOKI_CONTROL=0 run bash "$ROOT/bin/loki" dashboard "$word" --nope --nope </dev/null)"; w_rc=$?
+    [ "$h_rc" = 0 ] && grep -q "loki dashboard $word" <<< "$w_help" && [ "$w_rc" = 2 ] && [ ! -e "$HOME/.loki/control/instance.json" ] && ok "loki dashboard $word has its help, refuses a wrong flag with rc 2 and starts nothing" || bad "loki dashboard $word: help $h_rc, wrong flag $w_rc: $(head -c 300 <<< "$w_help$w_bad")"
 done
 # A leftover ~/.loki/dashboard/dashboard.pid (nothing writes it any more) that names an unrelated live process is never signalled.
 mkdir -p "$HOME/.loki/dashboard"; sleep 60 & sp=$!; echo "$sp" > "$HOME/.loki/dashboard/dashboard.pid"
@@ -423,6 +453,17 @@ co2="$(dash control open)"
 db1="$(dash dashboard)"
 [ "$(sed -n 1p <<< "$db1")" = "$co_url" ] && grep -q '^Give it work:' <<< "$db1" && [ "$(dash_pid)" = "$co_pid" ] && ok "loki dashboard is the same path: it prints the same URL and starts no second server" || bad "loki dashboard printed: $(head -c 300 <<< "$db1")"
 grep -q 'Sign in with: *http://127.0.0.1:[0-9]*/open/' <<< "$db1" && ok "loki dashboard goes through control open: it prints the private sign-in link, not the bare address alone" || bad "loki dashboard printed no sign-in link: $(head -c 300 <<< "$db1")"
+# The Hub for other people (share, service, link, connect): the flags parse, a wrong one is exit 2, and none of it starts or changes anything here.
+for c in share service link connect; do
+    h_out="$(dash control "$c" --help)"; h_rc=$?
+    [ "$h_rc" = 0 ] && grep -q "^Usage: loki dashboard $c" <<< "$h_out" && [ "$(dash_pid)" = "$co_pid" ] && ok "loki control $c --help prints its usage and touches no Hub" || bad "loki control $c --help: rc $h_rc: $(head -c 200 <<< "$h_out")"
+done
+for c in "share --port x" "share --cert /nonexistent.pem" "share off --port 1" "service nonsense" "link --nonsense" "connect"; do
+    # shellcheck disable=SC2086
+    b_out="$(dash control $c 2>&1)"; b_rc=$?
+    [ "$b_rc" = 2 ] && [ "$(dash_pid)" = "$co_pid" ] && [ ! -e "$HOME/.loki/control/share.json" ] && [ ! -e "$HOME/.loki/credentials/hub.json" ] && ok "loki control $c is refused with exit 2 and changes nothing" || bad "loki control $c: rc $b_rc: $(head -c 200 <<< "$b_out")"
+done
+! grep -q 'If it asks you to sign in' <<< "$db1" && ok "loki dashboard no longer tells a person to sign in again by hand when the browser opened" || bad "loki dashboard still prints the old sign-in sentence"
 # #677: the former classic-server commands reuse the same Control Plane (same URL, same process); nothing else is started.
 for c in "api start" "serve" "dashboard start --no-open"; do
     # shellcheck disable=SC2086
@@ -507,9 +548,13 @@ if [ -n "$k_url" ]; then
     k_ds="$(kdash dashboard stop)"
     for _ in $(seq 1 30); do kill -0 "$k_wrap" 2>/dev/null || break; sleep 0.2; done
     [ -n "$k_wrap" ] && ! kill -0 "$k_wrap" 2>/dev/null && ok "loki dashboard stop stops the Control Plane" || { bad "loki dashboard stop left pid $k_wrap: $k_ds"; }
-    # a server that crashes as it starts: 5 restarts, then the wrapper gives up with a stated reason
+    # a database that cannot be opened: the server says so and stops, and the wrapper does not start it again
     mkdir -p "$T/db-is-a-dir"
-    (cd "$T/dash-cwd" && LOKI_CONTROL=1 LOKI_CONTROL_PORT=0 LOKI_CONTROL_AUTOINGEST=0 LOKI_CONTROL_RESTART_BACKOFF_MS=100 LOKI_CONTROL_DB="$T/db-is-a-dir" timeout 90 bash "$ROOT/bin/loki" control serve </dev/null >"$T/crash.log" 2>&1); k_rc=$?
+    (cd "$T/dash-cwd" && LOKI_CONTROL=1 LOKI_CONTROL_PORT=0 LOKI_CONTROL_AUTOINGEST=0 LOKI_CONTROL_RESTART_BACKOFF_MS=100 LOKI_CONTROL_DB="$T/db-is-a-dir" timeout 90 bash "$ROOT/bin/loki" control serve </dev/null >"$T/nodb.log" 2>&1); k_rc=$?
+    [ "$k_rc" = 2 ] && ! grep -q 'restarting it in' "$T/nodb.log" && grep -q 'it could not start (unable to open database file' "$T/nodb.log" && ok "a database that cannot be opened: one plain sentence, exit 2, no restart" || bad "database that cannot be opened: rc $k_rc: $(tail -3 "$T/nodb.log")"
+    # a server that crashes as it starts (a preload ends it, and only it): 5 restarts, then the wrapper gives up with a stated reason
+    echo 'if (process.argv.some((a) => /control-plane.*serve/.test(a))) process.exit(9);' > "$T/die.ts"
+    (cd "$T/dash-cwd" && BUN_OPTIONS="--preload=$T/die.ts" LOKI_CONTROL=1 LOKI_CONTROL_PORT=0 LOKI_CONTROL_AUTOINGEST=0 LOKI_CONTROL_RESTART_BACKOFF_MS=100 LOKI_CONTROL_DB="$T/crash.db" timeout 90 bash "$ROOT/bin/loki" control serve </dev/null >"$T/crash.log" 2>&1); k_rc=$?
     k_lines="$(grep -c 'restarting it in' "$T/crash.log")"; k_st="$(kdash control status --json)"; k_text="$(kdash control status)"
     [ "$k_rc" = 1 ] && [ "$k_lines" = 5 ] && grep -q 'stopped after 5 restarts in 10 minutes' <<< "$(jget "$k_st" failed.reason)" && grep -q 'down: stopped after 5 restarts' <<< "$k_text" && ok "a server that crashes at start is restarted 5 times, then the wrapper exits 1 and status says why" || bad "crash loop: rc $k_rc, $k_lines restart lines, status $k_st / $k_text: $(tail -3 "$T/crash.log")"
     # the wrapper killed with SIGKILL: its server notices and exits by itself
@@ -1032,7 +1077,7 @@ printf '{"run_id":"e10-old","verdict":"NOT_PROVEN"}\n' > "$T/rs856/.loki/runs/e1
 printf '{"run_id":"e10-new","verdict":"VERIFIED"}\n' > "$T/rs856/.loki/runs/e10-new/receipt.json"; touch -t 202602010000 "$T/rs856/.loki/runs/e10-new/receipt.json"
 rs_o="$(ht "$T/rs856" '"$L" receipt show --json')"; rs_l="$(ht "$T/rs856" '"$L" receipt list --json')"
 [[ "$rs_o" == *'"run_id":"e10-new"'*$'\nrc=0' ]] && [[ "$rs_l" == *'"id": "e10-new"'* ]] && ok "receipt show with no run id prints the newest sealed receipt (the first row of receipt list)" || bad "receipt show with no id: $rs_o"
-rs_e="$(ht "$T/rs856-empty" '"$L" receipt show')"; mkdir -p "$T/rs856-empty"; rs_e="$(ht "$T/rs856-empty" '"$L" receipt show')"
+mkdir -p "$T/rs856-empty"; rs_e="$(ht "$T/rs856-empty" '"$L" receipt show')"
 [[ "$rs_e" == *"Missing run id"*$'\nrc=2' ]] && ok "receipt show with no run id and no receipts still says Missing run id (exit 2)" || bad "receipt show with no receipts: $rs_e"
 # ---- LAUNCH lane legs end ----
 
@@ -1047,5 +1092,284 @@ parts_j="$(ht "$T/parts" 'HOME="'"$T"'/parts/home" LOKI_PARTS_ROOT="'"$T"'/parts
 parts_d="$(ht "$T/parts" 'HOME="'"$T"'/parts/home" LOKI_PARTS_ROOT="'"$T"'/parts/work/install" "$L" doctor --parts deploy/basic --off')"
 [[ "$parts_d" == *"cannot be removed"*$'\nrc=1' ]] && ok "loki doctor --parts <default part> --off is refused" || bad "doctor --parts default --off: $parts_d"
 # ---- parts legs end ----
+
+# ---- source checkout leaves the installed Hub alone ----
+# From a source checkout, while instance.json names another install that exists, Loki starts no Hub, stops none and rewrites no record; --from-source or
+# LOKI_CONTROL_FROM_SOURCE=1 is as before; no record starts as before; `control serve --help` prints help and leaves nothing. Throwaway HOME, a port that is not 47821.
+# Plant: in loki-ts/src/commands/control.ts make mayOwnHub return { ok: true } first; the no-start and no-stop legs fail.
+mkdir -p "$T/hubguard/other" "$T/hubguard/home-a/.loki/control" "$T/hubguard/home-b" "$T/hubguard/home-c"
+cat > "$T/hubguard/leg.ts" <<'TS'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [root, base] = process.argv.slice(2) as [string, string];
+const ctl = await import(join(root, "loki-ts/src/commands/control.ts"));
+const out: string[] = [];
+const leg = (name: string, pass: boolean, why: unknown = ""): void => { out.push(`${pass ? "PASS" : "FAIL"} ${name}${pass ? "" : `: ${JSON.stringify(why)}`}`); };
+const envOf = (home: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({ ...process.env, HOME: home, LOKI_CONTROL: "1", LOKI_CONTROL_DEFAULT_PORT: "47993", LOKI_CONTROL_START_WAIT_MS: "150", ...extra });
+const rec = join(base, "home-a/.loki/control/instance.json");
+writeFileSync(rec, `${JSON.stringify({ install_path: join(base, "other"), url: "http://127.0.0.1:47993", version: "0.0.1" })}\n`);
+const before = readFileSync(rec, "utf8");
+leg("HG0 this tree is a source checkout", ctl.isSourceCheckout() === true);
+let starts = 0;
+const stub = (): undefined => { starts++; return undefined; };
+let blocked = "";
+try { await ctl.ensureControlPlane(envOf(join(base, "home-a")), { cwd: root, waitMs: 150, startImpl: stub }); } catch (e) { blocked = (e as Error).message; }
+leg("HG1 another install's Hub on record and a checkout: no start, the sentence is the reason", starts === 0 && blocked.startsWith("This is a source checkout, and the Hub on this machine belongs to the Loki installed at ") && blocked.endsWith("so it is left alone. To run a Hub from here, add --from-source."), { starts, blocked });
+const stopRc = await ctl.runControl(["stop"], envOf(join(base, "home-a")));
+leg("HG2 control stop from the checkout exits 2 and leaves the record and the service file alone", stopRc === 2 && readFileSync(rec, "utf8") === before && !existsSync(join(base, "home-a/.loki/control/service.json")), { stopRc });
+const serveRc = await ctl.runControl(["serve"], envOf(join(base, "home-a")));
+leg("HG3 a typed control serve without --from-source exits 2", serveRc === 2, { serveRc });
+leg("HG4 the record is not rewritten", readFileSync(rec, "utf8") === before);
+let named = "";
+try { await ctl.ensureControlPlane(envOf(join(base, "home-a"), { LOKI_CONTROL_FROM_SOURCE: "1" }), { cwd: root, waitMs: 150, startImpl: stub }); } catch (e) { named = (e as Error).message; }
+leg("HG5 LOKI_CONTROL_FROM_SOURCE=1 starts as before", starts === 1 && !named.startsWith("This is a source checkout"), { starts, named });
+leg("HG6 mayOwnHub by name, and with no other install recorded, is ok", ctl.mayOwnHub(envOf(join(base, "home-a")), true).ok === true && ctl.mayOwnHub(envOf(join(base, "home-b")), false).ok === true);
+let fresh = "";
+try { await ctl.ensureControlPlane(envOf(join(base, "home-b")), { cwd: root, waitMs: 150, startImpl: stub }); } catch (e) { fresh = (e as Error).message; }
+leg("HG7 no record on the machine starts as before", starts === 2 && !fresh.startsWith("This is a source checkout"), { starts, fresh });
+const helpRc = await ctl.runControl(["serve", "--help"], envOf(join(base, "home-c")));
+leg("HG8 control serve --help prints help, exits 0 and leaves no instance file", helpRc === 0 && !existsSync(join(base, "home-c/.loki/control/instance.json")) && starts === 2, { helpRc });
+// the installed Hub was stopped: its record is gone, and service.json still names it. Then the checkout may not end the stop the person asked for.
+const homeD = join(base, "home-d"), svc = join(homeD, ".loki/control/service.json"), stopped = `${JSON.stringify({ stopped: { at: "2026-12-22T10:00:00Z", by: "person" }, failed: null, restarts: [], install_path: join(base, "other") })}\n`;
+mkdirSync(join(homeD, ".loki/control"), { recursive: true }); writeFileSync(svc, stopped);
+leg("HG9 a stopped Hub of another install is still that install's", ctl.mayOwnHub(envOf(homeD), false).ok === false && ctl.mayOwnHub(envOf(homeD), true).ok === true);
+const kept = await ctl.keepControlPlane(envOf(homeD), { repoDir: root, why: "start", throwaway: false, waitMs: 150, startImpl: stub }), left = readFileSync(svc, "utf8") === stopped;
+const openRc = ctl.mayOwnHub(envOf(homeD), false).ok ? -1 : await ctl.runControl(["open", "--no-open"], envOf(homeD)); // asked only when it is refused: it would start a real Hub
+leg("HG10 a refused open or start leaves the stop the person asked for", openRc === 2 && left && starts === 2 && readFileSync(svc, "utf8") === stopped, { openRc, left, starts, kept });
+const has = (p: string): boolean => p.endsWith("/.git"), clone = join(homeD, ".claude/skills/loki-mode");
+leg("HG11 the documented clone at the skill path is an install, a clone anywhere else is a checkout", ctl.isSourceCheckout(clone, has, homeD) === false && ctl.isSourceCheckout(join(homeD, "git/loki-mode"), has, homeD) === true);
+console.log(out.join("\n"));
+TS
+hg_res="$(HOME="$T/hubguard/home-c" bun --no-env-file "$T/hubguard/leg.ts" "$ROOT" "$T/hubguard" 2>&1)"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done <<< "$hg_res"
+[ "$(grep -c '^PASS ' <<< "$hg_res")" = 12 ] || bad "hub guard: expected 12 legs: $(tail -6 <<< "$hg_res")"
+# ---- hub guard legs end ----
+# ---- known holes legs (lane 7): stand-in scanner and stand-in Hub, no network, a throwaway HOME ----
+mkdir -p "$T/holes/home" "$T/holes/repo"
+cat > "$T/holes/leg.ts" <<'TS'
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const root = process.argv[2]!, base = process.argv[3]!, home = join(base, "home"), repo = join(base, "repo");
+const h = await import(join(root, "loki-ts/src/commands/holes.ts")), pb = await import(join(root, "loki-ts/src/engine10/pr_body.ts"));
+const out: string[] = [], leg = (n: string, ok: boolean, why: unknown = ""): void => { out.push(`${ok ? "PASS" : "FAIL"} ${n}${ok ? "" : ` ${JSON.stringify(why)}`}`); };
+const env = { HOME: home, PATH: process.env["PATH"] ?? "", LOKI_HOLE_SCANNER: "none", LOKI_EXPLOITED_LIST: "none" } as NodeJS.ProcessEnv;
+const run = async (args: string[], e = env, extra = {}): Promise<{ rc: number; o: string; e: string }> => { let o = "", er = ""; const rc = await h.holesCmd(args, e, { out: (s: string) => { o += s; }, err: (s: string) => { er += s; }, cwd: repo, ...extra }); return { rc, o, e: er }; };
+mkdirSync(repo, { recursive: true }); Bun.spawnSync(["git", "init", "-q", repo]);
+writeFileSync(join(repo, "package-lock.json"), JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { "left-pad": "1.0.0" } }, "node_modules/left-pad": { version: "1.0.0" } } }));
+const help = await run([]);
+leg("KH1 help names the six commands", help.rc === 0 && ["scan", "list", "fix", "decide", "rule", "report"].every((w) => help.o.includes(`  ${w}`)), help.o);
+const none = await run(["list"]);
+leg("KH2 list with nothing kept says to scan and exits 1", none.rc === 1 && none.e.includes("holes scan"), none);
+const off = await run(["scan"]);
+leg("KH3 a scanner that is off is a failure, never zero holes", off.rc === 1 && /did not run/.test(off.e) && !/0 known hole/.test(off.o), off);
+const agent = await run(["decide", "hf_x", "accept", "--reason", "r", "--until", "2027-01-01"], { ...env, LOKI_AGENT_ROLE: "builder" }, { hub: { url: "http://stand-in", call: async () => ({ status: 200, body: {} }) } });
+leg("KH4 an agent's session cannot decide", agent.rc === 1 && /person/.test(agent.e), agent);
+let calls: string[] = [];
+const hub = { url: "http://stand-in", call: async (m: string, p: string) => { calls.push(`${m} ${p}`); return { status: 200, body: {} }; } };
+const dec = await run(["decide", "hf_x", "does-not-apply", "--reason", "not imported"], { ...env, LOKI_AGENT_ROLE: "" }, { hub });
+leg("KH5 a person's decision goes to the Hub route of that finding", dec.rc === 0 && calls.join() === "POST /v1/holes/hf_x/decide", { dec, calls });
+const needs = await run(["decide", "hf_x", "accept", "--reason", "r"], env, { hub });
+leg("KH6 accept without an end date is refused", needs.rc === 2, needs);
+calls = [];
+const item = await h.scanItem({ url: "http://stand-in", call: async (m: string, p: string) => { calls.push(`${m} ${p}`); return { status: 404, body: {} }; } }, repo, "o/r", env);
+leg("KH7 a scan item whose scanner cannot answer puts nothing to the Hub and fails with its kind", item.ok === false && !calls.some((c) => c.startsWith("PUT")), { item, calls });
+leg("KH8 no holes block gives no section", pb.holesSection(null) === "" && pb.holesSection({ supply: {} }) === "");
+const sec = pb.holesSection({ supply: { holes: { scanner: "standin", source_at: "2026-12-01T00:00:00Z", asked: ["CVE-2020-1"], gone: ["CVE-2020-1|npm|left-pad|package-lock.json"], stays: [], came: [], accepted: [], not_listed_before: [], unasked: [], moved_breaking: [], version_down: [], reads: { base: [], head: [{ path: "yarn.lock", state: "partial" }] }, only_dependency_files: true, stands: true, lowers: "none", why: "" } } });
+leg("KH9 the section names what is gone and what was not read in full", /Gone after this change: left-pad/.test(sec) && /Not read in full: yarn\.lock/.test(sec) && /scan stands/.test(sec), sec);
+console.log(out.join("\n"));
+TS
+kh_res="$(HOME="$T/holes/home" bun --no-env-file "$T/holes/leg.ts" "$ROOT" "$T/holes" 2>&1)"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done <<< "$kh_res"
+[ "$(grep -c '^PASS ' <<< "$kh_res")" = 9 ] || bad "known holes: expected 9 legs: $(tail -6 <<< "$kh_res")"
+# ---- known holes legs end ----
+
+# ---- delivery and journeys (13.23.0) ----
+mkdir -p "$T/deliver/home" "$T/deliver/repo"
+git init -q "$T/deliver/repo"
+dl() { (cd "$T/deliver/repo" && HOME="$T/deliver/home" env -u LOKI_DIR "$@" 2>&1); }
+dl_lines() { find "$T/deliver/home" -name ship.jsonl -exec cat {} + 2>/dev/null | wc -l | tr -d ' '; }
+for dl_cmd in "deliver on" "journeys confirm sign-in"; do
+  dl_out="$(dl env LOKI_E10_STAGE=build "$ROOT/bin/loki" $dl_cmd --by "A Person")"; dl_rc=$?
+  { [ "$dl_rc" != 0 ] && [ "$(dl_lines)" = 0 ]; } && ok "an agent session cannot run loki $dl_cmd, and no line is written" || bad "loki $dl_cmd in an agent session: rc $dl_rc, $(dl_lines) line(s): $dl_out"
+done
+dl_out="$(dl "$ROOT/bin/loki" deliver status --json)"
+printf '%s' "$dl_out" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d["ok"] and d["state"]["on"] is False and d["can"]==["on"] else 1)' && ok "loki deliver status --json says off where no line exists" || bad "loki deliver status --json gave: $dl_out"
+# ---- delivery and journeys end ----
+
+# ---- CRASH-FUZZ (13.23.3): broken states x commands on the stand-in, no network. Every cell ends in words: never a stack frame, a Traceback, a raw
+# error code, or a non-zero exit that says nothing, and no VERIFIED where the clean state does not say VERIFIED. A new crash adds one state or one
+# command to these lists. Plant: remove the excepthook line in autonomy/loki (_PY_BOOT), or the endPlainly call in loki-ts/src/runner/crash.ts.
+CF="$T/fuzz"; mkdir -p "$CF/home" "$CF/base" "$CF/nogit-bin" "$CF/out"
+cf_env() { env -u LOKI_DIR LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$ROOT/tests/min/fixtures/e2e/bin/claude" "$@"; }
+( cd "$CF/base" && git init -q -b main && git config user.name t && git config user.email t@example.com \
+  && printf 'export const add = (a: number, b: number) => a + b;\n' > calc.ts \
+  && printf 'import { expect, test } from "bun:test";\nimport { add } from "./calc.ts";\ntest("add", () => expect(add(1, 2)).toBe(3));\n' > calc.test.ts \
+  && printf '{"name":"c","type":"module"}\n' > package.json && git add -A && git commit -qm base \
+  && HOME="$CF/home" cf_env "$ROOT/bin/loki" start "add a multiply function to calc.ts" > "$CF/start.log" 2>&1 )
+CF_RUN="$(ls "$CF/base/.loki/runs" 2>/dev/null | grep -m1 '^e10-')"
+grep -q '^Outcome:' "$CF/start.log" && [ -n "$CF_RUN" ] && ok "CRASH-FUZZ: the base run is there to break" || bad "CRASH-FUZZ: no base run: $(tail -3 "$CF/start.log")"
+# PATH without git: every program of the usual places but git and gh
+for cf_d in $(printf '%s' "$PATH" | tr ':' ' '); do
+    for cf_p in "$cf_d"/*; do
+        cf_n="${cf_p##*/}"
+        case "$cf_n" in git | git-* | gh) continue ;; esac
+        [ -x "$cf_p" ] && [ ! -e "$CF/nogit-bin/$cf_n" ] && ln -s "$cf_p" "$CF/nogit-bin/$cf_n" 2>/dev/null
+    done
+done
+CF_STATES="clean nogit plaindir empty nocommit detached lokifile lokiro homero homemissing homefile cut tailcut emptied array string object null binary dead nogitbin"
+cf_json() { find "$1/.loki" -type f \( -name '*.json' -o -name '*.jsonl' \) 2>/dev/null; }
+cf_state() { # $1 state: makes $CF/$1/repo and $CF/$1/home
+    local d="$CF/$1" f n
+    mkdir -p "$d/home"
+    case "$1" in
+        plaindir) mkdir -p "$d/repo" && printf 'x\n' > "$d/repo/a.txt" ;;
+        empty) mkdir -p "$d/repo" ;;
+        nocommit) mkdir -p "$d/repo" && git init -q "$d/repo" ;;
+        *) cp -R "$CF/base" "$d/repo" && cp -R "$CF/home/." "$d/home/" ;;
+    esac
+    case "$1" in
+        nogit) rm -rf -- "$d/repo/.git" ;;
+        detached) git -C "$d/repo" checkout -q --detach ;;
+        lokifile) rm -rf -- "$d/repo/.loki" && printf 'x\n' > "$d/repo/.loki" ;;
+        lokiro) chmod -R a-w "$d/repo/.loki" ;;
+        homero) chmod -R a-w "$d/home" ;;
+        homemissing) rm -rf -- "$d/home" ;;
+        homefile) rm -rf -- "$d/home" && printf 'x\n' > "$d/home" ;;
+        dead) f="$d/repo/.loki/runs/$CF_RUN/events.jsonl"; grep -v '"type":"run.completed"' "$f" > "$f.n"; mv "$f.n" "$f" ;;
+        cut | tailcut | emptied | array | string | object | null | binary)
+            cf_json "$d/repo" | while IFS= read -r f; do
+                case "$1" in
+                    cut) n=$(wc -c < "$f"); head -c $((n / 2)) "$f" > "$f.n" ;;
+                    tailcut) n=$(wc -c < "$f"); head -c $((n > 7 ? n - 7 : 0)) "$f" > "$f.n" ;;
+                    emptied) : > "$f.n" ;;
+                    array) printf '[]\n' > "$f.n" ;;
+                    string) printf '"x"\n' > "$f.n" ;;
+                    object) printf '{}\n' > "$f.n" ;;
+                    null) printf 'null\n' > "$f.n" ;;
+                    binary) printf '\377\376{\n' > "$f.n" ;;
+                esac
+                mv "$f.n" "$f"
+            done ;;
+    esac
+}
+cf_cells() { # $1 state: each command of the list in that state; one line per bad cell in $CF/out/$1
+    local d="$CF/$1" cmd rc out why path="$PATH" at="$CF/$1/repo"
+    [ "$1" = nogitbin ] && path="$CF/nogit-bin"
+    while IFS= read -r cmd; do
+        [ -n "$cmd" ] || continue
+        out="$(cd "$at" && HOME="$d/home" PATH="$path" cf_env perl -e 'alarm shift; exec @ARGV' 90 "$ROOT/bin/loki" ${cmd//RUN/$CF_RUN} 2>&1 </dev/null)"; rc=$?
+        why=""
+        grep -qE '^ +at .*(\(|:[0-9]+:[0-9]+)|Traceback \(most recent|(^|[^A-Za-z_])(ENOENT|EACCES|ENOTDIR|EISDIR|EROFS|EPIPE|EPERM)[:,]|line [0-9]+: .*: (unbound variable|command not found|Permission denied|No such file)' <<< "$out" && why="raw error"
+        [ "$rc" != 0 ] && [ -z "$out" ] && why="exit $rc with no words"
+        [ "$rc" -ge 142 ] && why="did not end (exit $rc)"
+        [ "$1" != clean ] && [[ "$cmd" == *verify* ]] && grep -qE '^ *verdict: VERIFIED' <<< "$out" && ! grep -qxF "$cmd" "$CF/clean-verified" && why="VERIFIED where the clean state is not"
+        [ "$1" = clean ] && grep -qE '^ *verdict: VERIFIED' <<< "$out" && printf '%s\n' "$cmd" >> "$CF/clean-verified"
+        [ -z "$why" ] || printf '%s | %s | %s: %s\n' "$1" "$cmd" "$why" "$(head -3 <<< "$out" | tr '\n' ' ' | cut -c1-200)"
+    done > "$CF/out/$1" <<CMDS
+$(case "$1" in clean | lokifile | lokiro | homefile | homero | binary | nogitbin) echo doctor ;; esac)
+status
+status --json
+status RUN
+receipt list
+receipt show RUN
+receipt show RUN --json
+receipt md RUN
+receipt verify RUN
+verify RUN
+verify
+review
+review --staged
+review --risk
+report cost
+cost --json
+report scorecard
+report release-notes HEAD~1..HEAD
+memory
+memory list
+config show
+own
+intent
+stop
+pause
+resume
+cancel
+export json
+help
+version
+CMDS
+}
+: > "$CF/clean-verified"
+cf_state clean; cf_cells clean
+cf_i=0
+for cf_s in $CF_STATES; do
+    [ "$cf_s" = clean ] && continue
+    ( cf_state "$cf_s"; cf_cells "$cf_s" ) &
+    cf_i=$((cf_i + 1)); [ $((cf_i % 10)) = 0 ] && wait
+done
+wait
+chmod -R u+w "$CF" 2>/dev/null
+cf_n=0; for cf_s in $CF_STATES; do [ -f "$CF/out/$cf_s" ] && cf_n=$((cf_n + 1)); done
+[ "$cf_n" = 21 ] && ok "CRASH-FUZZ: all 21 states were run" || bad "CRASH-FUZZ: $cf_n of 21 states ran"
+cf_bad="$(cat "$CF"/out/*)"
+[ -z "$cf_bad" ] && ok "CRASH-FUZZ: every command in every broken state ends in words" || bad "CRASH-FUZZ: $(printf '%s\n' "$cf_bad" | wc -l | tr -d ' ') bad cell(s):
+$cf_bad"
+# ---- CRASH-FUZZ end ----
+
+# A VERIFIED label stands on the receipt: with receipt.json gone, status says UNCHECKED. Plant: util/run_outputs.ts resultOfRun returns r unchanged.
+cp -R "$CF/base" "$CF/norec" && rm -f -- "$CF/norec/.loki/runs/$CF_RUN/receipt.json"
+nr="$(cd "$CF/norec" && HOME="$CF/home" cf_env "$ROOT/bin/loki" status 2>&1; cd "$CF/norec" && HOME="$CF/home" cf_env "$ROOT/bin/loki" status --json 2>/dev/null)"
+grep -q "^Loki 10 run $CF_RUN: UNCHECKED" <<< "$nr" && grep -q '"outcome":"UNCHECKED"' <<< "$nr" && ! grep -qE ': VERIFIED|"(label|outcome|verdict)":"VERIFIED"|^ +proven ' <<< "$nr" \
+    && ok "status with no receipt shows no VERIFIED label" || bad "status with no receipt: $(head -c 400 <<< "$nr")"
+
+# Damaged learnings lines survive a dedupe and are counted; a memory file that cannot be read is said, never "No matches".
+# Plant: commands/memory.ts dedupe skips a line that does not parse; searchMemory drops the unread push.
+MD="$T/memdedupe"; mkdir -p "$MD/home/.loki/learnings" "$MD/work/.loki/decisions"
+printf '{"description":"a"}\nnot json\n{"description":"a"}\n' > "$MD/home/.loki/learnings/patterns.jsonl"
+md="$(cd "$MD/work" && HOME="$MD/home" LOKI_CONTROL=0 "$ROOT/bin/loki" memory dedupe 2>&1)"
+grep -qx 'not json' "$MD/home/.loki/learnings/patterns.jsonl" && grep -q 'patterns: 1 line(s) could not be read; they are kept' <<< "$md" && grep -q 'removed 1 duplicates' <<< "$md" \
+    && ok "memory dedupe keeps damaged lines and says how many" || bad "memory dedupe: $md"
+printf 'needle\n' > "$MD/work/.loki/decisions/d.md"; chmod 000 "$MD/work/.loki/decisions/d.md"
+ms="$(cd "$MD/work" && HOME="$MD/home" LOKI_CONTROL=0 "$ROOT/bin/loki" memory search needle 2>&1)"; msrc=$?
+chmod 600 "$MD/work/.loki/decisions/d.md"
+[ "$(id -u)" = 0 ] || { [ "$msrc" = 1 ] && grep -q 'could not be read' <<< "$ms" && ! grep -q '^No matches' <<< "$ms" && ok "memory search says a file could not be read" || bad "memory search: rc $msrc: $ms"; }
+
+# GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE of another repository are dropped by bin/loki; those of this folder's own (a git hook) are kept.
+# Plant: bin/loki, drop the `unset GIT_DIR ...` line.
+GE="$T/gitenv"; mkdir -p "$GE/a" "$GE/b" "$GE/home"
+for ge_r in a b; do git -C "$GE/$ge_r" init -q -b main && git -C "$GE/$ge_r" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$ge_r"; done
+git -C "$GE/a" worktree add -q -b side "$GE/wt"
+ge_block="$(sed -n '/^if \[ -n "${GIT_DIR:-}${GIT_WORK_TREE:-}${GIT_INDEX_FILE:-}" \]; then$/,/^fi$/p' "$ROOT/bin/loki")"
+ge() { # ge <folder> VAR=value...: the three variables as the block leaves them
+    local at="$1"; shift
+    (cd "$at" && env "$@" bash -c 'set -euo pipefail; eval "$1"; printf "%s|%s|%s\n" "${GIT_DIR:-}" "${GIT_WORK_TREE:-}" "${GIT_INDEX_FILE:-}"' _ "$ge_block")
+}
+ge_other="$(ge "$GE/a" GIT_DIR="$GE/b/.git" GIT_WORK_TREE="$GE/b" GIT_INDEX_FILE="$GE/b/.git/index"; ge "$GE/a" GIT_INDEX_FILE="$GE/b/.git/index"; ge "$GE/a" GIT_WORK_TREE="$GE/b")"
+ge_own="$(ge "$GE/a" GIT_DIR=.git GIT_INDEX_FILE="$GE/a/.git/next-index-1.lock")"
+ge_wt="$(ge "$GE/wt" GIT_DIR="$GE/a/.git/worktrees/wt" GIT_INDEX_FILE="$GE/a/.git/worktrees/wt/index")"
+[ "$ge_other" = $'||\n||\n||' ] && [ "$ge_own" = ".git||$GE/a/.git/next-index-1.lock" ] && [ "$ge_wt" = "$GE/a/.git/worktrees/wt||$GE/a/.git/worktrees/wt/index" ] \
+    && ok "git environment: another repository's is dropped, a hook's own is kept" || bad "git environment: other [$ge_other] own [$ge_own] worktree [$ge_wt]"
+ge_v="$(cd "$GE/a" && HOME="$GE/home" LOKI_CONTROL=0 GIT_DIR="$GE/b/.git" "$ROOT/bin/loki" verify 2>&1 | grep '^revision:')"
+[[ "$ge_v" == "revision: $(git -C "$GE/a" rev-parse --short=7 HEAD) "* ]] && ok "loki verify reads this folder under another repository's GIT_DIR" || bad "verify under a foreign GIT_DIR: $ge_v"
+
+# A full disk: a run whose log ends in a half-written line still reads as one the next start goes on with, and the sentence is said once.
+# Plant: util/run_outputs.ts stagesResumable reads the raw log; runner/crash.ts endPlainly drops the SAID test.
+cp -R "$CF/base" "$CF/torn" && ft="$CF/torn/.loki/runs/$CF_RUN/events.jsonl" && ft_n="$(grep -n '"type":"stage.started","stage":"implement"' "$ft" | head -1 | cut -d: -f1)"
+head -n "${ft_n:-1}" "$ft" > "$ft.n" && printf '{"v":1,"se' >> "$ft.n" && mv "$ft.n" "$ft"
+ft_o="$(cd "$CF/torn" && HOME="$CF/home" cf_env "$ROOT/bin/loki" status 2>&1)"
+grep -q 'goes on with it from where it stopped' <<< "$ft_o" && ! grep -q 'begins a new run' <<< "$ft_o" && ok "status after a half-written last line says the next start goes on with the run" || bad "status on a torn log: $ft_o"
+fd_o="$(cd "$ROOT/loki-ts" && HOME="$CF/home" bun --no-env-file -e 'const c = await import("./src/runner/crash.ts"); const e = Object.assign(new Error("x"), { code: "ENOSPC" }); c.endPlainly(e); c.saidByWorker(28); c.endPlainly(e);' 2>&1)"
+[ "$(grep -c 'the disk is full' <<< "$fd_o")" = 1 ] && ok "a full disk is said once when the worker said it" || bad "full disk: $fd_o"
+
+# Whatever bytes a provider ends its session with, "Left" holds printable characters only. Plant: engine10/hold_labels.ts runResultOf `clean` returns noLocalPaths alone.
+pb="$(cd "$ROOT/loki-ts" && bun --no-env-file -e 'const { runResultOf } = await import("./src/engine10/hold_labels.ts"); const ev = (type, stage, data) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00.000Z", run: "e10-x", type, stage, data }); const r = runResultOf({ runId: "e10-x", receipt: null, events: [ev("run.started", null, {}), ev("session.ended", "implement", { exit: "error", error_line: "boom \u001b[2J\u0007\u009b\u202e\ufffd\ufffd end" }), ev("run.completed", null, { verdict: "FAILED", not_proven: [] })] }); const t = r.left.map((i) => i.what + i.raw).join(" "); console.log(t.includes("boom"), /[\u0000-\u001f\u007f-\u009f\u202e\ufffd]/.test(t));' 2>&1)"
+[ "$pb" = "true false" ] && ok "a provider's unsafe characters do not reach Left" || bad "provider bytes in Left: $pb"
+
+# A learnings file that cannot be read is said, never counted as 0: a damaged one with no line left that parses, and one that is a folder. A file that is
+# not there still counts 0. Plant: commands/memory.ts learned() drops the damaged-file rule (Patterns reads 0).
+ML="$T/memlist"; mkdir -p "$ML/home/.loki/learnings/successes.jsonl" "$ML/work"
+printf 'not json\nnot json either\n' > "$ML/home/.loki/learnings/patterns.jsonl"
+ml="$(cd "$ML/work" && HOME="$ML/home" LOKI_CONTROL=0 "$ROOT/bin/loki" memory list --json 2>/dev/null)"; mlrc=$?
+[ "$mlrc" = 1 ] && [ "$(jq -c '[.patterns, .mistakes, .successes]' <<< "$ml" 2>/dev/null)" = "[null,0,null]" ] \
+    && ok "memory list: a damaged or unreadable learnings file has no count, a missing one counts 0" || bad "memory list: rc $mlrc: $(head -c 300 <<< "$ml")"
 
 finish

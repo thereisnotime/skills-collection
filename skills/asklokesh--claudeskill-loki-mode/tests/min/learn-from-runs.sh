@@ -45,10 +45,10 @@
 #              no patch; LOKI_REPO_CARD=0 runs nothing. No services: the setup is plain bash.
 #   default:   with neither LOKI_PR_LESSONS nor LOKI_WORKED_EXAMPLE set (the default, rule 6), the same similar task gets
 #              no worked example and no run-lessons block, and the run still records its lesson. Every other leg opts in.
-#   loop:      (loki improve loop, metrics/improve_loop.ts) the driver tests/min/fixtures/improve/loop.ts holds C1 to C10 on fixture runs (propose,
+#   loop:      (loki improve loop, metrics/improve_loop.ts) the driver tests/min/fixtures/improve/loop.ts holds C1 to C18 on fixture runs (propose,
 #              count, step cost, modes, keep and roll back, the text, the brief, advice only, history, never breaks a run, secrets) in its own
-#              HOME. Then on real stub runs with LOKI_PR_LESSONS unset: runs with no loop started write no improve data (record or legacy store);
-#              `loki improve loop` proposes one lesson from two failed runs on two tasks; a watched lesson is recorded as observe and never shown;
+#              HOME. Then on real stub runs with LOKI_PR_LESSONS unset: with nobody starting it, the run ends make the ledger and apply nothing;
+#              `loki improve loop` shows the one lesson from two failed runs on two tasks; a watched lesson is recorded as observe and never shown;
 #              each run end steps the loop by itself (ready after two matched runs); `promote` puts it on trial; the next brief carries that one
 #              line, records it as applied, and the run end counts it in the trial tally.
 #   approval:  (R3, LOKI_PR_LESSONS_APPROVAL default on) a lesson `memory learn` stores from a merged PR is proposed, bound to its text by
@@ -92,7 +92,8 @@
 #  R3-10. pr_lessons.ts FORBID_RE: put `leave|leaving|keep` back in the leading words (approval-negated fails: "do not leave/keep `validateInput`" proposes forbidding it).
 #  L1. (loop) improve_loop.ts proposals: drop the distinct-task test (C1 same task five times fails).
 #  L3. (loop) improve_loop.ts transitions: let observe mode move ready to trial by itself (C3 observe fails).
-#  L4. (loop) improve_loop.ts didNotGetWorse: drop the came-back-less-often test (C4 rolled back legs fail).
+#  L4. (loop) improve_loop.ts holdsUp: drop the came-back-less-often test (C4 rolled back legs fail).
+#  L4b. (loop) improve_loop.ts holdsUp: ignore the pull request results (C12 and C14 fail).
 #  L5. (loop) improve_loop.ts liveLessonCandidates: ignore mode off (C3 off fails).
 #  L8. (loop) improve_loop.ts transitions: let an advice candidate become ready (C6 fails).
 #  L12. (loop) pr_lessons.ts loopLessons and improve_loop.ts liveLessonCandidates: drop the guards (C9 a throwing loop fails).
@@ -440,11 +441,11 @@ has "example: loki memory lessons shows the replay key" "$lst" "replay key: task
 # related run carries that lesson in its brief and its use tag is marked recurred (a fixture with no failing check, so no check-failed lesson outranks it).
 new_repo "$T/repo-weak"
 TASK_W="add a divide(a, b) function to calc.ts"
-run_engine 30 "$TASK_W" E2E_STUB_MODE=done E2E_STUB_TEST_EDIT=delete LOKI_EXOGENOUS_PROOF=0
+run_engine 30 "$TASK_W" E2E_STUB_MODE=done E2E_STUB_TEST_EDIT=delete
 [ "$(verdict)" = "NOT_PROVEN" ] && ok "weakened: run 1 is capped NOT_PROVEN" || { bad "weakened: run 1 verdict is '$(verdict)', not NOT PROVEN"; dump; }
 has "weakened: run 1 wrote an edited-existing-test lesson naming calc.test.ts" "$(lq '[(l["category"], l["files"]) for l in L]')" "('edited-existing-test', ['calc.test.ts'])"
 RIDW1="$RID"
-run_engine 31 "$TASK_W" E2E_STUB_MODE=done E2E_STUB_TEST_EDIT=delete LOKI_EXOGENOUS_PROOF=0
+run_engine 31 "$TASK_W" E2E_STUB_MODE=done E2E_STUB_TEST_EDIT=delete
 RIDW2="$RID"; BW="$(block "$PROMPTS.implement0")"
 has "weakened: run 2 brief carries the edited-existing-test lesson led by the test file" "$BW" "- calc.test.ts: do not weaken this existing test"
 has "weakened: run 2's use tag on the lesson is marked recurred" "$(lq '[(u["run_id"], u.get("recurred")) for l in L if l["category"]=="edited-existing-test" for u in l["uses"]]')" "('$RIDW2', True)"
@@ -662,17 +663,20 @@ d=json.load(open(p[0])) if len(p)==1 else None
 print(eval(sys.argv[2]) if d is not None else "no-ledger:%d" % len(p))' "$HOME" "$1" 2>&1; }
 lk_loop() { (cd "$REPO" && LOKI_NO_COMPLETIONS=1 LOKI_IMPROVE_MIN_OBSERVE=2 env -u LOKI_PR_LESSONS -u LOKI_WORKED_EXAMPLE bash "$ROOT/bin/loki" improve loop "$@" 2>&1); }
 UNSET=(-u LOKI_PR_LESSONS -u LOKI_WORKED_EXAMPLE)
+# Earlier legs' repositories have ledgers of their own by now; LOOPJ reads the one ledger of this HOME, so start it from none.
+find "$T" "$HOME/.loki/repos" -type f \( -name loop.json -o -name history.jsonl \) -path '*/improve/*' -delete 2>/dev/null
+find "$HOME/.loki/improve" -depth -type d -empty -delete 2>/dev/null # an earlier leg leaves the folder empty; one that holds anything still reads as the legacy store
 new_repo "$T/repo-loop"
 run_engine L1 "add a multiply(a, b) function to calc.ts" E2E_STUB_MODE=wrong E2E_STUB_FIX=noprogress LOKI_IMPROVE_MIN_OBSERVE=2
 echo "    L1 $RID $(outcome)"
 run_engine L2 "add a divide(a, b) function to calc.ts" E2E_STUB_MODE=wrong E2E_STUB_FIX=noprogress LOKI_IMPROVE_MIN_OBSERVE=2
 echo "    L2 $RID $(outcome)"
-# storeDir creates the record's improve/ folder (0700, empty) when it resolves the path, by design; what must not exist is any file in it or the legacy store.
-LDEF="$(find "$HOME/.loki/repos" -path '*/improve/*' -type f 2>/dev/null)"
-[ -z "$LDEF" ] && [ ! -e "$HOME/.loki/improve" ] && ok "loop-default: two runs with no loop started write no file in the record's improve store and create no legacy ~/.loki/improve" || bad "loop-default: improve data exists before any loki improve loop: ${LDEF:-$HOME/.loki/improve}"
+# The loop starts by itself at a run end: the ledger is there before any command, it has moved nothing past observe, and the legacy store stays absent.
+LDEF="$(LOOPJ 'sorted(set(c["state"] for c in d["candidates"]))')"
+[ "$LDEF" = "['observe']" ] && ok "loop-default: two runs with nobody starting the loop make the ledger, and nothing is past observe" || bad "loop-default: ledger states before any loki improve loop: $LDEF"
 LO="$(lk_loop)"; printf '%s\n' "$LO" | sed 's/^/    | /'
 CID="$(LOOPJ '[c["id"] for c in d["candidates"] if c["kind"]=="lesson" and c["state"]=="observe"][0] if [c for c in d["candidates"] if c["kind"]=="lesson"] else "none"')"
-case "$CID" in c-*) ok "loop-start: loki improve loop on two failed runs proposes one lesson candidate ($CID)" ;; *) bad "loop-start: no lesson candidate: $CID" ;; esac
+case "$CID" in c-*) ok "loop-start: two failed runs give one lesson candidate ($CID)" ;; *) bad "loop-start: no lesson candidate: $CID" ;; esac
 run_engine L3 "add a subtract(a, b) function to calc.ts" E2E_STUB_MODE=wrong E2E_STUB_FIX=noprogress LOKI_IMPROVE_MIN_OBSERVE=2
 R3="$RID"; B3="$(block "$PROMPTS.implement0")"
 OBS3="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("improve"))' "$REPO/.loki/runs/$R3/lessons-injected.json" 2>&1)"
@@ -785,9 +789,18 @@ for s in economics vectors namespace replay enable-hook disable-hook; do
     out="$(ms "$s")"; rc=$?
     [ "$rc" = 2 ] && grep -q "'loki memory $s' was removed" <<< "$out" && ok "store: memory $s exits 2 and says what to use" || bad "store: memory $s gave $rc: $out"
 done
-for c in memory rollback crash trust; do
+for c in memory rollback crash; do
     out="$(cd "$MS/repo" && env -i HOME="$MS/home" PATH=/usr/bin:/bin LOKI_TELEMETRY_DISABLED=true LOKI_TS_ENTRY="$T/none.js" bash "$ROOT/autonomy/loki" "$c" list </dev/null 2>&1)"; rc=$?
     [ "$rc" = 1 ] && grep -q "loki $c: needs the Bun engine" <<< "$out" && ok "store: with no engine loki $c says so and exits 1" || bad "store: no engine, loki $c gave $rc: $out"
 done
+# loki trust is retired: with or without the engine it exits 2 and names what replaced it, and starts nothing.
+out="$(cd "$MS/repo" && env -i HOME="$MS/home" PATH=/usr/bin:/bin LOKI_TELEMETRY_DISABLED=true LOKI_CONTROL=0 bash "$ROOT/bin/loki" trust list </dev/null 2>&1)"; rc=$?
+[ "$rc" = 2 ] && grep -q "'loki trust' was removed. Use: loki merge policy, which shows the record of each kind of change" <<< "$out" && ok "store: loki trust exits 2 and names loki merge policy" || bad "store: loki trust gave $rc: $out"
+
+# Update and check again (fixtures/update-head.ts): a pull request behind its target, against a local bare repository and a stub run.
+mkdir -p "$T/update-head/home"
+res="$(HOME="$T/update-head/home" bun "$ROOT/tests/min/fixtures/update-head.ts" "$ROOT" "$T/update-head" 2>&1)"
+while IFS= read -r l; do case "$l" in PASS\ *) ok "update: ${l#PASS }" ;; FAIL\ *) bad "update: ${l#FAIL }" ;; esac; done <<< "$res"
+[ "$(grep -c '^PASS ' <<< "$res")" = 21 ] || bad "update: expected 21 legs: $(tail -5 <<< "$res")"
 
 finish

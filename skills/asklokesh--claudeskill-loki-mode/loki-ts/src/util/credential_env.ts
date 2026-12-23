@@ -8,13 +8,14 @@
 //   - GIT_TERMINAL_PROMPT=0 and GCM_INTERACTIVE=never, so nothing falls back to a prompt.
 // Measured with gh on this host: GH_CONFIG_DIR alone leaves `gh auth token` exit 0 (keyring); the sentinel alone leaves a
 // direct hosts.yml read; both together make `gh auth status` report a failed login. The pure-git leg needs the helper reset.
-import { closeSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, lstatSync, readdirSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, statSync, lstatSync, readdirSync, realpathSync, readFileSync, readSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { blindPaths } from "./withheld.ts";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { protocolKeyName } from "../runner/types.ts";
+import { escapeRegex } from "./regex_escape.ts";
 import secretPaths from "../../../autonomy/lib/secret-paths.json" with { type: "json" };
 
 export const GITHUB_TOKEN_VARS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"] as const;
@@ -304,7 +305,7 @@ export function credentialStorePaths(env: NodeJS.ProcessEnv = process.env, cwd?:
  *  paths. A tracked one is the project's own text and is in every clone; an untracked one is a person's, so a confined session never reads it. */
 export function untrackedSecretFiles(cwd: string): string[] {
   const rules = secretPaths.rules as { kind: string; glob?: string; name?: string }[];
-  const file = rules.flatMap((r) => (r.kind === "file" && r.glob ? [new RegExp(`^${r.glob.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*")}$`)] : []));
+  const file = rules.flatMap((r) => (r.kind === "file" && r.glob ? [new RegExp(`^${r.glob.split("*").map(escapeRegex).join("[^/]*")}$`)] : []));
   const dirs = new Set(rules.flatMap((r) => (r.kind === "dir" && r.name ? [r.name] : [])));
   const r = spawnSync("git", ["-C", cwd, "-c", "core.fsmonitor=false", "ls-files", "-z", "--others", "--", ":(exclude,glob)**/node_modules/**"], { encoding: "utf8", timeout: 30_000, maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
   if (r.status !== 0) return [];
@@ -352,11 +353,29 @@ export function hubUrl(env: NodeJS.ProcessEnv, url: string): string {
   const u = hubAt(url), port = LOOPBACK_HUB.exec(u)?.[1];
   return (port && ownHubs(env).find((h) => LOOPBACK_HUB.exec(h)?.[1] === port)) || u;
 }
-/** The token a call to the Hub at `url` carries: LOKI_CONTROL_TOKEN when set (a Hub on another machine, or a run token), else the person's own token,
- *  and that one only for a Hub this person started on this machine (ownHubs), at the address hubUrl gives. Any other address gets nothing, so a program
- *  another user left listening on the Hub's port never receives it. */
+/** Where the network switch is kept (share.json, beside the token, 0600): the Hub's keeper hands this path, never a token, to the server. */
+export const hubShareFile = (env: NodeJS.ProcessEnv = process.env): string => join(dirname(hubTokenFile(env)), "share.json");
+/** The Hub this computer was connected to with `loki dashboard connect` (the record is a 0600 file under ~/.loki/credentials, a withheld path). */
+export const hubRecordFile = (env: NodeJS.ProcessEnv = process.env): string => join(env["HOME"] || homedir(), ".loki", "credentials", "hub.json");
+/** The connected Hub's address, the personal token the Hub gave this computer and the person it acts as, or null when none is kept or it is not whole. */
+export function hubRecord(env: NodeJS.ProcessEnv = process.env): { url: string; token: string; person: string | null } | null {
+  try {
+    const r = JSON.parse(readFileSync(hubRecordFile(env), "utf8")) as { url?: unknown; token?: unknown; person?: unknown };
+    return typeof r.url === "string" && /^https?:\/\/[^\s/]+/i.test(r.url) && typeof r.token === "string" && r.token ? { url: hubAt(r.url), token: r.token, person: typeof r.person === "string" ? r.person : null } : null;
+  } catch { return null; }
+}
+/** The Hub a person named for this computer: LOKI_CONTROL_URL, else the shared Hub it was connected to; null when they named none (then a command looks for
+ *  the Hub running here). For commands that ask a Hub something as a person. What ships a run or starts a Hub does not ask this: runs stay with this computer's own. */
+export const namedHub = (env: NodeJS.ProcessEnv): string | null => (env["LOKI_CONTROL_URL"] ? hubUrl(env, env["LOKI_CONTROL_URL"]) : hubRecord(env)?.url ?? null);
+/** What to add when that Hub answers 401 to this computer: its sign-in there ended, and how to get a new one. Empty for any other Hub or answer. */
+export const connectAgain = (env: NodeJS.ProcessEnv, url: string, status: number): string => (status === 401 && !env["LOKI_CONTROL_TOKEN"] && hubRecord(env)?.url === hubAt(url) ? `. This computer's sign-in to ${url} ended. Get a new one: loki dashboard connect ${url}` : "");
+/** The token a call to the Hub at `url` carries: LOKI_CONTROL_TOKEN when set (a Hub on another machine, or a run token), else the token kept by
+ *  `loki dashboard connect` for exactly that address, else the person's own token, and that one only for a Hub this person started on this machine
+ *  (ownHubs), at the address hubUrl gives. Any other address gets nothing, so a program another user left listening on the Hub's port never receives it. */
 export function hubToken(env: NodeJS.ProcessEnv, url: string): string | undefined {
   if (env["LOKI_CONTROL_TOKEN"]) return env["LOKI_CONTROL_TOKEN"];
+  const kept = hubRecord(env);
+  if (kept && hubAt(url) === kept.url) return kept.token;
   if (!ownHubs(env).includes(hubAt(url))) return undefined;
   try { return readFileSync(hubTokenFile(env), "utf8").trim() || undefined; } catch { return undefined; }
 }
@@ -378,6 +397,21 @@ export function splitForHandOver(env: NodeJS.ProcessEnv): { open: NodeJS.Process
   }
   return { open, handed };
 }
+/** One line of a descriptor, or all of it when it ends without one. */
+function lineFrom(fd: number): string {
+  const parts: Buffer[] = [], part = Buffer.alloc(65_536);
+  for (;;) {
+    let n = 0;
+    try { n = readSync(fd, part); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EAGAIN") throw e;
+      Bun.sleepSync(5); // nothing there yet
+      continue;
+    }
+    const end = part.subarray(0, n).indexOf(10);
+    parts.push(Buffer.from(part.subarray(0, end < 0 ? n : end)));
+    if (n === 0 || end >= 0) return Buffer.concat(parts).toString("utf8");
+  }
+}
 /** Reads what was handed over into `env`; a name the process was started with keeps its value. Says why when the pipe held nothing that can be read. */
 export function takeHandedOver(env: NodeJS.ProcessEnv = process.env): string | null {
   const fd = Number(env[HANDED_FD_ENV]);
@@ -385,7 +419,7 @@ export function takeHandedOver(env: NodeJS.ProcessEnv = process.env): string | n
   delete env[HANDED_FD_ENV];
   if (!Number.isInteger(fd) || fd < 3) return `${HANDED_FD_ENV} does not name a descriptor`;
   try {
-    const got = JSON.parse(readFileSync(fd, "utf8")) as Record<string, unknown>;
+    const got = JSON.parse(lineFrom(fd)) as Record<string, unknown>;
     for (const [name, value] of Object.entries(got)) if (env[name] === undefined && typeof value === "string") env[name] = value;
     return null;
   } catch {

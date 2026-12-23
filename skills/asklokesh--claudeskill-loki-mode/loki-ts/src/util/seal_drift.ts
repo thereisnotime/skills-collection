@@ -6,8 +6,8 @@ import { createHash, createPublicKey, sign, verify, type KeyObject } from "node:
 import { atomicWriteText } from "./atomic.ts";
 import { sealedWallDir } from "./check_result.ts";
 import { kidOf, loadSigningKey, pubFor } from "./receipt_signer.ts";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { EventEnvelope } from "../engine10/types.ts";
 
 const EMPTY_SHA = createHash("sha256").digest("hex");
@@ -96,15 +96,30 @@ function fabricatedPass(receiptPath: string, r: Obj): string | null {
 }
 
 /** The current spec the sealed task sha256 is compared with: the run's issue.json (issue source), or the file named by LOKI_VERIFY_TASK_FILE (text source). Null when none is available. */
-function currentTaskSha(runDir: string, source: unknown, env: NodeJS.ProcessEnv): string | null {
-  const f = source === "issue" ? join(runDir, "issue.json") : env["LOKI_VERIFY_TASK_FILE"];
-  return f && existsSync(f) ? sha(readFileSync(f)) : null;
+function currentTaskSha(runDir: string, source: unknown, env: NodeJS.ProcessEnv): { sha: string | null } | { unreadable: string } {
+  const named = source === "issue" ? undefined : env["LOKI_VERIFY_TASK_FILE"], f = source === "issue" ? join(runDir, "issue.json") : named;
+  if (!f || (!named && !existsSync(f))) return { sha: null }; // no current spec to compare with; a file the person named must be readable
+  try { return { sha: sha(readFileSync(f)) }; } catch (e) { return { unreadable: `intent drift not checked: ${f} could not be read (${(e as NodeJS.ErrnoException).code ?? "read error"}). Make it readable, then verify again` }; }
 }
 
 /** <repo>/.loki/runs/<id>/receipt.json -> <repo>; null for any other layout (a copied receipt has no workspace to drift from). */
 function repoOf(receiptPath: string): string | null {
   const runs = dirname(dirname(receiptPath));
   return basename(runs) === "runs" && basename(dirname(runs)) === ".loki" ? dirname(dirname(runs)) : null;
+}
+
+/** True when `dir` or a parent holds .git: the folder is a checkout, so git must be able to answer for it. Read from disk, so it holds when git cannot run. */
+function inCheckout(dir: string): boolean {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, ".git"))) return true;
+    if (dirname(d) === d) return false;
+  }
+}
+
+const LOOSE_FILE = /^(?!(?:package|composer|deno|tsconfig)\.json$).*\.(?:jsonl?|jwk|pem|pub|txt|log)$/i;
+/** True when `repo` holds anything but .loki, dot entries and loose data files beside it: a project folder, however deep its code is, not a receipt handed over alone. A folder that cannot be listed counts as one. */
+function holdsProject(repo: string): boolean {
+  try { return readdirSync(repo, { withFileTypes: true }).some((e) => !e.name.startsWith(".") && (!e.isFile() || !LOOSE_FILE.test(e.name))); } catch { return true; }
 }
 
 /** Paths changed since the seal (head_sha..HEAD) that the sealed diff (base_sha..head_sha) also touched. A moved HEAD with no overlap is benign (empty list).
@@ -142,12 +157,13 @@ export function onlyWallPublish(repo: string, r: Obj, sealedHead: string, head: 
 }
 
 /** Any commit after the sealed head that carries this run's Wall trailer. Such a commit must pass onlyWallPublish; other later commits keep the TEN-GATES-16 sealed-path overlap rule. */
-function claimsWallPublish(repo: string, r: Obj, sealedHead: string, head: string): boolean {
-  try { return typeof r["run_id"] === "string" && safeGit(repo, ["log", "--format=%B", `${sealedHead}..${head}`]).split("\n").includes(`Loki-Wall-Publish: ${r["run_id"]}`); } catch { return false; }
+function claimsWallPublish(repo: string, r: Obj, sealedHead: string, head: string): boolean | null {
+  if (typeof r["run_id"] !== "string") return false;
+  try { return safeGit(repo, ["log", "--format=%B", `${sealedHead}..${head}`]).split("\n").includes(`Loki-Wall-Publish: ${r["run_id"]}`); } catch { return null; } // null: git cannot say
 }
 
-/** True when `head` contains `commit` (commit is an ancestor of or equal to head). Message-only: never changes a verdict. */
-const containsCommit = (repo: string, commit: string, head: string): boolean => { try { safeGit(repo, ["merge-base", "--is-ancestor", commit, head], { stdio: "ignore" }); return true; } catch { return false; } };
+/** True when `head` contains `commit` (commit is an ancestor of or equal to head); null when git cannot say. Message-only: never changes a verdict. */
+const containsCommit = (repo: string, commit: string, head: string): boolean | null => { try { safeGit(repo, ["merge-base", "--is-ancestor", commit, head], { stdio: "ignore" }); return true; } catch (e) { return (e as { status?: unknown }).status === 1 ? false : null; } };
 
 export function sealDrift(given: string, r: Obj, env: NodeJS.ProcessEnv = process.env): Drift | null {
   let receiptPath = given;
@@ -156,19 +172,30 @@ export function sealDrift(given: string, r: Obj, env: NodeJS.ProcessEnv = proces
   if (fab) return { verdict: "TAMPERED", reason: fab };
   try { const log = join(dirname(receiptPath), "events.jsonl"); if (existsSync(log) && tornTail(readFileSync(log, "utf8"))) return { verdict: "UNCHECKED", reason: "events.jsonl ends in a torn, unterminated line (an append cut mid-write); every complete line is intact but the log is not whole" }; } catch { /* unreadable log: checkEventLog owns that */ }
   const task = (r["task"] ?? {}) as { source?: unknown; sha256?: unknown };
-  const cur = currentTaskSha(dirname(receiptPath), task.source, env);
+  const spec = currentTaskSha(dirname(receiptPath), task.source, env);
+  if ("unreadable" in spec) return { verdict: "UNCHECKED", reason: spec.unreadable };
+  const cur = spec.sha;
   if (cur !== null && typeof task.sha256 === "string" && task.sha256 !== "" && cur !== task.sha256) return { verdict: "UNCHECKED", reason: `intent drift: sealed task sha256 ${task.sha256} differs from the current spec ${cur}` };
-  const repo = repoOf(receiptPath);
-  if (repo && env["LOKI_VERIFY_ALLOW_HEAD_DRIFT"] !== "1" && typeof r["head_sha"] === "string") {
-    let head = "";
-    try { head = safeGit(repo, ["rev-parse", "HEAD"]).trim(); } catch { return null; }
-    if (head !== "" && head !== r["head_sha"] && !onlyWallPublish(repo, r, r["head_sha"], head)) {
-      if (claimsWallPublish(repo, r, r["head_sha"], head)) return { verdict: "UNCHECKED", reason: `head drift: HEAD ${head} carries a Loki-Wall-Publish commit for this run that is not exactly its sealed Wall files (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` }; // a trailer is a claim; a forged or hook-widened child is never benign
-      const hit = overlap(repo, r["base_sha"], r["head_sha"], head);
-      if (hit === null) return { verdict: "UNCHECKED", reason: `head drift: receipt head_sha ${r["head_sha"]} is not the current HEAD ${head} (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` };
-      if (hit.length && !containsCommit(repo, r["head_sha"], head)) return { verdict: "UNCHECKED", reason: `head drift: the checkout (HEAD ${head}) does not contain the sealed head ${r["head_sha"]}, so sealed path(s) differ: ${hit.join(", ")}; check out the run's branch or PR head to verify it (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` }; // run-end cleanup returns the user to their starting branch; name that instead of claiming an edit
-      if (hit.length) return { verdict: "UNCHECKED", reason: `head drift: HEAD ${head} changed sealed path(s) after the seal: ${hit.join(", ")} (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` };
-    }
+  if (env["LOKI_VERIFY_ALLOW_HEAD_DRIFT"] === "1" || typeof r["head_sha"] !== "string") return null;
+  // the folder as given and as it really is: a .loki that is a link to a store elsewhere still belongs to the checkout it is reached through
+  for (const repo of new Set([repoOf(receiptPath), repoOf(resolve(given))])) { const d = repo ? headDrift(repo, r, r["head_sha"]) : null; if (d) return d; }
+  return null;
+}
+
+/** The receipt against the checkout at `repo`: null when HEAD is the sealed head, or moved without touching what was sealed. */
+function headDrift(repo: string, r: Obj, sealed: string): Drift | null {
+  let head = "";
+  try { head = safeGit(repo, ["rev-parse", "HEAD"]).trim(); } catch { /* head stays empty */ }
+  // A receipt handed over alone, in no checkout and beside no project, is read as before. In a checkout, or a project folder that lost its .git, a HEAD nobody can read is never "no drift".
+  if (head === "") return inCheckout(repo) || holdsProject(repo) ? { verdict: "UNCHECKED", reason: `the checkout could not be read (git did not run, could not answer, or the folder has no .git), so this receipt was not compared with it. Run "git -C ${repo} rev-parse HEAD" to see why, then verify again (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` } : null;
+  if (head !== sealed && !onlyWallPublish(repo, r, sealed, head)) {
+    const claims = claimsWallPublish(repo, r, sealed, head);
+    if (claims === null) return { verdict: "UNCHECKED", reason: `head drift: the commits between the sealed head ${sealed} and HEAD ${head} could not be read (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` };
+    if (claims) return { verdict: "UNCHECKED", reason: `head drift: HEAD ${head} carries a Loki-Wall-Publish commit for this run that is not exactly its sealed Wall files (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` }; // a trailer is a claim; a forged or hook-widened child is never benign
+    const hit = overlap(repo, r["base_sha"], sealed, head);
+    if (hit === null) return { verdict: "UNCHECKED", reason: `head drift: receipt head_sha ${sealed} is not the current HEAD ${head} (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` };
+    if (hit.length && containsCommit(repo, sealed, head) === false) return { verdict: "UNCHECKED", reason: `head drift: the checkout (HEAD ${head}) does not contain the sealed head ${sealed}, so sealed path(s) differ: ${hit.join(", ")}; check out the run's branch or PR head to verify it (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` }; // run-end cleanup returns the user to their starting branch; name that instead of claiming an edit
+    if (hit.length) return { verdict: "UNCHECKED", reason: `head drift: HEAD ${head} changed sealed path(s) after the seal: ${hit.join(", ")} (LOKI_VERIFY_ALLOW_HEAD_DRIFT=1 accepts)` };
   }
   return null;
 }

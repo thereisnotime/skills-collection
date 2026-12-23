@@ -25,6 +25,7 @@ import { runDirFor } from "../diffstat.ts";
 import { runDetail } from "../runs.ts";
 import { probeAllowed, type RouteCtx } from "./index.ts";
 import { sameOrigin } from "./session_control.ts";
+import { escapeRegex } from "../../../../../loki-ts/src/util/regex_escape.ts";
 
 const PAGE_ID = /^[0-9a-f]{32}$/;
 const VIDEO = /^line-\d{1,4}-(?:here|live)\.webm$/;
@@ -41,12 +42,11 @@ const LOCAL_ADDRESS = /\b(?:https?|wss?):\/\/(?:localhost|127\.\d+\.\d+\.\d+|0\.
 /** The same with no scheme, as a failed connection prints it ("ECONNREFUSED 127.0.0.1:5432"). 10.x and 172.x need a port: without one they read as a version. */
 const BARE_LOCAL = /(?<![\w.-])(?:localhost:\d+|(?:127\.\d+|192\.168)\.\d+\.\d+(?::\d+)?|0\.0\.0\.0(?::\d+)?|\[?::1\]?:\d+|(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+:\d+)/gi;
 const LOGIN_IN_ADDRESS = /(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi;
-const escaped = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** Text as a stranger may read it: no secret or token, no path of this machine, no address that only answers here. `folders`: this run's own folders. */
 export function publicText(s: string, folders: readonly string[] = []): string {
   let out = maskOutbound(stripInvisible(s));
   for (const f of folders.filter((x) => x.length > 3).sort((a, b) => b.length - a.length)) {
-    out = out.replace(new RegExp(`${escaped(f)}[^\\s"'\`<>()[\\]{},;]*`, "g"), "[path removed]");
+    out = out.replace(new RegExp(`${escapeRegex(f)}[^\\s"'\`<>()[\\]{},;]*`, "g"), "[path removed]");
   }
   return out.replace(LOGIN_IN_ADDRESS, "$1").replace(LOCAL_ADDRESS, "[local address]").replace(BARE_LOCAL, "[local address]").replace(MACHINE_PATH, "[path removed]").replace(WINDOWS_PATH, "[path removed]");
 }
@@ -140,7 +140,7 @@ const LABEL_MEANS: Record<PublicProof["label"], string> = {
   "NOT PROVEN": "Something is unfinished or was not shown to work.",
   FAILED: "The build broke something, or could not be made.",
 };
-// The Hub's own colours (ui/src/styles.css), written here because the page has to stand alone as one file.
+// The Hub's own colours (ui/src/styles/tokens.css), written here because the page has to stand alone as one file.
 const CSS = `:root{--bg:#F1F1F4;--panel:#fff;--line:#E6E6EC;--fg:#111018;--fg2:#4A4958;--sunk:#E9E9EF;--ac:#5B47F0;--ok:#0F7446;--okbg:#DDF5E8;--warn:#9A5B06;--warnbg:#FDEFD3;--bad:#C22F25;--badbg:#FDE5E2;--tbg:#ECE9FF;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#121118;--panel:#1B1A24;--line:#2A2937;--fg:#F2F1F8;--fg2:#B3B2C2;--sunk:#252431;--ac:#9C8CFF;--ok:#5FD39A;--okbg:#143424;--warn:#F0B24A;--warnbg:#3A2A0E;--bad:#FF8A7F;--badbg:#42201C;--tbg:#2A2552}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}

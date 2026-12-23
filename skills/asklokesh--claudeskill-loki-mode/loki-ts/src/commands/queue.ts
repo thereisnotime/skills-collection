@@ -11,7 +11,7 @@
 import { inOwnFolder } from "../runner/providers.ts";
 import { instructionProblem } from "../util/redact.ts";
 import { mintRunToken } from "../../../packages/control-plane/src/db/tenancy.ts";
-import { closeSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { hostname } from "node:os";
 import { processStartTime } from "../util/run_pid.ts";
@@ -19,7 +19,7 @@ import { rawHostId, takeLockFile } from "../util/outbox.ts";
 import { join, resolve } from "node:path";
 import { atomicWriteText } from "../util/atomic.ts";
 import { envCredential, ghHost, GITHUB, hostUrl, pageRe, tokenVars } from "../util/code_host.ts";
-import { HANDED_FD_ENV, hubHeaders, hubUrl, splitForHandOver } from "../util/credential_env.ts";
+import { HANDED_FD_ENV, hubHeaders, namedHub, splitForHandOver } from "../util/credential_env.ts";
 import { withheldKey } from "../util/withheld.ts";
 import { REPO_ROOT } from "../util/paths.ts";
 import { suggestWord } from "../cli/registry.ts";
@@ -531,11 +531,12 @@ export function queueStartArgs(ref: string, pr: boolean): string[] {
   return ["start", ref, pr ? "--pr" : "--no-pr"];
 }
 
-/** Writes what a child reads once and closes this end, so the child sees the end of it. A child that is gone already reads nothing. The pipe takes 8 KiB at a
- *  time on macOS and says EAGAIN when it is full, so the rest is written as the child reads. */
+/** Writes what a child reads once: one line, whose end tells the child that it has everything. The descriptor stays Bun's, which closes it with the child: closed here as
+ *  well, its number may by then belong to another file or connection of this worker, and closing that ended the whole worker. A child that is gone already reads
+ *  nothing. The pipe takes 8 KiB at a time on macOS and says EAGAIN when it is full, so the rest is written as the child reads. */
 export async function handTo(fd: unknown, handed: Record<string, string>, gone: () => boolean): Promise<void> {
   if (typeof fd !== "number") return;
-  const all = Buffer.from(JSON.stringify(handed));
+  const all = Buffer.from(`${JSON.stringify(handed)}\n`);
   for (let at = 0; at < all.length;) {
     try {
       at += writeSync(fd, all, at);
@@ -544,7 +545,6 @@ export async function handTo(fd: unknown, handed: Record<string, string>, gone: 
       await Bun.sleep(5);
     }
   }
-  try { closeSync(fd); } catch { /* closed with the child */ }
 }
 export function makeDefaultRunner(lokiDir: string, bin: string = resolve(REPO_ROOT, "bin", "loki")): QueueDeps["runner"] {
   return async (ref, opts) => {
@@ -648,10 +648,10 @@ export interface Cp { url: string; call: (method: string, path: string, body?: u
 
 const QUEUE_WORK_FLAGS = ["--no-pr", "--max-total-cost", "--once", "--any-repo"] as const;
 
-/** The Control Plane to use, or the reason there is none. LOKI_CONTROL_URL is the operator's choice; else the running instance this install
+/** The Control Plane to use, or the reason there is none. LOKI_CONTROL_URL is the operator's choice, else the shared Hub this computer is connected to; else the running instance this install
  *  recorded (never started or replaced from here). The queue answers only on a server started with LOKI_QUEUE=control. */
 export async function controlPlane(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Cp | string> {
-  let url: string | null = env.LOKI_CONTROL_URL ? hubUrl(env, env.LOKI_CONTROL_URL) : null;
+  let url: string | null = namedHub(env);
   if (!url) {
     if (env.LOKI_CONTROL === "0") return "LOKI_CONTROL=0 and no LOKI_CONTROL_URL is set";
     try {
@@ -1078,7 +1078,7 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
   let spent = 0, last = 0, held: string | null = null, end: string | null = null, busy = 0;
   const lockId = `${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
   // HUB-QUEUE: a start worker leases start and answer items; a Hub older than answer items refuses that list (400), and the worker then leases start only
-  let leaseKinds: string[] = o.task ? ["task"] : ["start", "answer", "part"]; // fleet lane 5: part items too (one attempt of a program part whose driver runs elsewhere)
+  let leaseKinds: string[] = o.task ? ["task"] : ["start", "answer", "part", "scan"]; // fleet lane 5: part items too (one attempt of a program part whose driver runs elsewhere); known holes: scan items, which only a worker of this release asks for by name
   let lastHolder: string | null = null, taskLoki: string | null = null;
   // Runner registry: with LOKI_CONTROL_URL set, or a discovered Hub on a loopback address (RELEASE C), the worker reports itself (capacity 1, the item it holds) on its own timer, idle included; else nothing
   const discovered = runnerReportsOn(o.env) ? null : await import("../../../packages/control-plane/src/shipper/discover.ts").then((m) => m.discoverControlUrl(o.env)).catch(() => null);
@@ -1137,7 +1137,7 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
       if (again) lr = { status: 200, body: { item: again.item, lease_token: again.lease_token, ...(again.lease_epoch === undefined ? {} : { lease_epoch: again.lease_epoch }) } };
       else try {
         lr = await cp.call("POST", "/v1/queue/lease", o.task ? { owner, kinds: ["task"], lease_seconds: leaseSec } : { owner, kinds: leaseKinds, ...(anyRepo ? {} : { repo }), lease_seconds: leaseSec });
-        if (!o.task && lr.status === 400 && leaseKinds.length > 1) { leaseKinds = leaseKinds.length > 2 ? leaseKinds.slice(0, -1) : ["start"]; lr = await cp.call("POST", "/v1/queue/lease", { owner, kinds: leaseKinds, ...(anyRepo ? {} : { repo }), lease_seconds: leaseSec }); }
+        if (!o.task && lr.status === 400 && leaseKinds.length > 1) { leaseKinds = leaseKinds.includes("scan") ? leaseKinds.filter((k) => k !== "scan") : leaseKinds.length > 2 ? leaseKinds.slice(0, -1) : ["start"]; lr = await cp.call("POST", "/v1/queue/lease", { owner, kinds: leaseKinds, ...(anyRepo ? {} : { repo }), lease_seconds: leaseSec }); }
       }
       catch (e) { lr = { status: 0, body: { error: e instanceof Error ? e.message : String(e) } }; }
       if (lr.status !== 200 || !(lr.body.item && lr.body.lease_token)) dropCheckoutLock(d.lokiDir, lockId);
@@ -1211,6 +1211,16 @@ async function controlWork(cp: Cp, args: readonly string[], d: QueueDeps, repo: 
       endBeat = () => { clearInterval(hb); if (stepEnd) clearTimeout(stepEnd); stop.signal.removeEventListener("abort", onStop); };
       runAbort.signal.addEventListener("abort", () => clearInterval(hb), { once: true }); // review 2 item 3: no beat once the run is being stopped
       void beat(); // the first beat goes out before any clone or fetch: the lease is not left to run down while the work is placed
+      // known holes: a scan item reads the dependency files of this checkout, sends the result to the Hub and completes; no run, no clone
+      if (!o.task && item.kind === "scan") {
+        const sc = await (await import("./holes.ts")).scanItem({ url: cp.url, call: cp.call }, join(d.lokiDir, ".."), item.repo, o.ci.env ?? process.env).catch((e: unknown) => ({ ok: false as const, error: e instanceof Error ? e.message : String(e), kind: "network" }));
+        const end = sc.ok ? "complete" : "fail";
+        if (!lost) { try { await cp.call("POST", `/v1/queue/items/${encodeURIComponent(item.id)}/${end}`, leased(token, epoch, sc.ok ? { result: sc.result } : { error: sc.error, failure_kind: sc.kind })); } catch { /* the lease expires */ } }
+        d.err(`loki queue ${name}: ${item.id}: scan ${sc.ok ? "done" : `failed (${sc.kind}): ${sc.error}`}\n`);
+        free(); dropCheckoutLock(d.lokiDir, lockId); last = sc.ok ? 0 : 1;
+        if (once) break;
+        continue;
+      }
       // review M2: the store only takes issue refs for start items; the worker checks again before anything reaches `loki start`, and fails an
       // item whose ref is not an issue reference (owner/repo#N or #N, never dash-leading) instead of running it.
       // HUB-QUEUE: an answer item runs `loki answer <run>` in this checkout; a run that is not here is handed back for another worker

@@ -1,12 +1,13 @@
 // The engine's four lines for a finished run, for the Hub. New file: no file owns turning a stored run (its events and receipt) into the lines the engine words.
 // Nothing here words a result: runResultOf builds it from what the run stored, fourLines and LABELS say it, and the Hub shows those words as they are.
 import { and, eq } from "drizzle-orm";
-import { fourLines, HOLD_LABELS, labelOf, leftLine, NO_RERUN_NEXT, plainHold, runResultOf } from "../../../../loki-ts/src/engine10/hold_labels.ts";
+import { fourLines, HOLD_LABELS, labelOf, leftLine, NO_RERUN_NEXT, plainHold, runResultOf, WORDS_PR_NEXT } from "../../../../loki-ts/src/engine10/hold_labels.ts";
 import type { Db } from "../db/migrate.ts";
 import { prState, runs } from "../db/schema.ts";
 import { effectiveVerdict } from "./integrity.ts";
 import { readRunJson, runDirFor } from "./diffstat.ts";
-import { loadEvents } from "./runs.ts";
+import { wordsFolder } from "./repos.ts";
+import { loadEvents, loweredFacts } from "./runs.ts";
 
 export type Who = "you" | "loki" | "nobody";
 export interface ResultLines {
@@ -25,13 +26,14 @@ const cache = new Map<string, ResultLines>();
 /** The four lines of a run that has ended; null for a run that has not (or one this Hub does not know). Cached per run, end time and what the Hub found out about its record.
  *  pr: the state of the pull request of the piece of work when the caller read it; without it, the state of the run's own. */
 export function resultLines(db: Db, source: string, run: string, pr?: string | null): ResultLines | null {
-  const row = db.select({ endedAt: runs.endedAt, verdict: runs.verdict, tampered: runs.tampered, attested: runs.attested, sigChecked: runs.sigChecked, prUrl: runs.prUrl }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get();
+  const row = db.select({ endedAt: runs.endedAt, verdict: runs.verdict, tampered: runs.tampered, attested: runs.attested, sigChecked: runs.sigChecked, reread: runs.reread, prUrl: runs.prUrl }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get();
   if (!row?.endedAt) return null;
   const state = pr !== undefined ? pr : row.prUrl ? db.select({ state: prState.state }).from(prState).where(eq(prState.prUrl, row.prUrl)).get()?.state ?? null : null;
   const tampered = row.tampered === 1, attested = row.attested === 1, checked = row.sigChecked === 1;
   const verdict = String(effectiveVerdict({ verdict: row.verdict, tampered, attested, sig_checked: checked }) ?? "");
-  const key = `${source}/${run}/${row.endedAt}/${row.tampered}${row.attested}${row.sigChecked}`, hit = cache.get(key);
-  if (hit) return afterPr(hit, verdict, state);
+  const key = `${source}/${run}/${row.endedAt}/${row.tampered}${row.attested}${row.sigChecked}${row.reread ?? "?"}`, hit = cache.get(key);
+  const shown = (l: ResultLines): ResultLines => { const x = afterPr(l, verdict, state); return x.can_rerun && noNewStart(db, source, run, state) ? { ...x, can_rerun: false } : x; }; // never offered where it would open a second pull request
+  if (hit) return shown(hit);
   let lines: ResultLines;
   try {
     const dir = runDirFor(db, source, run);
@@ -39,7 +41,7 @@ export function resultLines(db: Db, source: string, run: string, pr?: string | n
     const mergeState = dir ? readRunJson(dir.runDir, "merge-state.json") : null;
     // the engine knows a changed log by its own event; the Hub found the change by reading the log, so it says so the same way
     const events = [...loadEvents(db, source, run), ...(tampered ? [{ type: "tamper.detected", data: {} }] : [])];
-    const r = runResultOf({ runId: run, events: events as never, receipt, mergeState, ...(dir ? { repoDir: dir.repoReal } : {}) });
+    const r = runResultOf({ runId: run, events: events as never, receipt, mergeState, ...(row.reread && !receipt ? { facts: loweredFacts(row.reread) } : {}), ...(dir ? { repoDir: dir.repoReal } : {}) });
     const four = new Map(fourLines(r)), command = r.next.command;
     // a run a person stopped goes on when it is started again, though the engine says the turn is theirs; one stopped by a limit needs a new limit first
     const goesOn = r.ended === "stopped" && !!command && command.startsWith("loki start") && !command.includes("<");
@@ -57,7 +59,7 @@ export function resultLines(db: Db, source: string, run: string, pr?: string | n
   else if (/^(VERIFIED|ALREADY_SATISFIED) \(/.test(verdict)) lines = { ...lines, label: verdict.replace(/_/g, " "), done: `${lines.done}; this Hub holds no key to check the signature` };
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
   cache.set(key, lines);
-  return afterPr(lines, verdict, state);
+  return shown(lines);
 }
 
 /** The lines are the run's own, written before a person merged or closed its pull request: after that nobody has anything to do. A record that does not hold and a question stay as they are. */
@@ -65,6 +67,16 @@ function afterPr(lines: ResultLines, verdict: string, state: string | null): Res
   if ((state !== "merged" && state !== "closed") || /^(TAMPERED|UNVERIFIED|SPEC_CONFLICT)/.test(verdict)) return lines;
   const next = state === "merged" ? "Nothing to do: the pull request was merged" : "Nothing to do: the pull request was closed without a merge";
   return { ...lines, who: "nobody", next, command: null, can_rerun: state === "closed" && lines.can_rerun };
+}
+
+/** Why this Hub does not start this run again, or null when it may: it was started from words, it has ended, its pull request is not merged or closed, and this machine
+ *  has no record of it, so a start here would begin from nothing and open a second one. On the machine it ran on it goes on with that pull request.
+ *  pr: the state of the pull request when the caller read it. */
+export function noNewStart(db: Db, source: string, run: string, pr?: string | null): string | null {
+  const row = db.select({ endedAt: runs.endedAt, issueRef: runs.issueRef, prUrl: runs.prUrl, originRepo: runs.originRepo }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get();
+  if (!row?.endedAt || !row.prUrl || row.issueRef) return null;
+  const state = pr !== undefined ? pr : db.select({ state: prState.state }).from(prState).where(eq(prState.prUrl, row.prUrl)).get()?.state;
+  return state === "merged" || state === "closed" || wordsFolder(db, source, run, row.originRepo) ? null : WORDS_PR_NEXT;
 }
 
 /** Whose turn it is, by the cheap rule that counts every piece of work: the verdict, the pull request and the run's outcome event, nothing else read. */

@@ -11,6 +11,7 @@ import { declaredBy, type Declared } from "./edges.ts";
 import { parseSymbol, readScip } from "./scip.ts";
 import { INDEX_FILE } from "./store.ts";
 import { builtInSearch, zoektSearch, SEARCH_INDEX, type Hit, type TextSearch } from "./text_search.ts";
+import { escapeRegex } from "../util/regex_escape.ts";
 
 export type { Hit };
 export { SEARCH_INDEX };
@@ -80,7 +81,7 @@ export class CodeIndex {
   constructor(readonly dir: string, readonly env: NodeJS.ProcessEnv = process.env) {
     if (dir !== ":memory:") mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.db = new Database(dir === ":memory:" ? dir : join(dir, INDEX_FILE), { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
+    this.db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
     this.db.exec(`create table if not exists occurrences (source_id text not null, pkg text not null, name text not null, tail text not null, path text not null, line integer not null, def integer not null);
       create index if not exists occurrences_name on occurrences (name, def);
       create index if not exists occurrences_symbol on occurrences (pkg, tail, def);
@@ -304,7 +305,7 @@ export class CodeIndex {
         }
       }
     }
-    const word = new RegExp(`(^|[^\\w])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w])`);
+    const word = new RegExp(`(^|[^\\w])${escapeRegex(name)}($|[^\\w])`);
     const out: Hit[] = [];
     for (const h of this.search.search([...pkgs.keys()], name, MAX_NAME_HITS) ?? []) {
       if (!files.get(h.source_id)?.has(h.path) || !word.test(h.snippet ?? "")) continue;

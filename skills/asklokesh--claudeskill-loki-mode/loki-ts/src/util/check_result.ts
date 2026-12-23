@@ -8,7 +8,7 @@ import { isDeployCredential } from "../ship/credentials.ts";
 import { gradleInitScript, repoTestCommand } from "./stack_tools.ts";
 import { dotnetBuildFailedBeforeAnyTest, dotnetFullCmd, dotnetSummary, dotnetTestCmd } from "./dotnet_test.ts";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { killGroup, SAFE_BUN_FLAGS } from "../runner/worker_proc.ts";
+import { hangGuard, HANG_KIT_SRC, killGroup, SAFE_BUN_FLAGS, type HungInfo } from "../runner/worker_proc.ts";
 import { createHash } from "node:crypto";
 import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readlinkSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -18,7 +18,7 @@ import { siteFor } from "../project_model/resolve.ts";
 import { guideFile, guideSuite } from "../project_model/guides.ts";
 import type { ProjectApi } from "../project_model/api.ts";
 import { CARGO_TEST_FILE_RE, isTestFile } from "../engine10/testmap.ts";
-import type { RunnerName, TestRef } from "../engine10/types.ts"; import { armTimer, cmdSilenceS } from "../engine10/types.ts"; import type { FailureGroup } from "../engine10/failures.ts";
+import type { RunnerName, TestRef } from "../engine10/types.ts"; import { armTimer, cmdSilenceS, hangSampleS, hangWatchS } from "../engine10/types.ts"; import type { FailureGroup } from "../engine10/failures.ts";
 import { declaresPythonDep } from "./lock_ecosystems.ts";
 import { UNITTEST_DISCOVER_ARGS } from "./python_build_check.ts";
 import { safeGit, safeGitSpawn, tokenFreeEnv } from "./safe_git.ts";
@@ -996,8 +996,11 @@ export const hasExogenousProof = (checks: ReadonlyArray<{ name?: string; result?
   checks.some((c) => isExecutedProof(c) && ((p) => p !== "agent_authored" && p !== "llm_judge")(checkProvenance(c.name ?? "", ctx)));
 /** FC-LEAN-VERIFIED-WITHOUT-CHANGED-SYMBOL: the extensions testmap.ts maps (JS/TS, Python, Go); verify and seal share it. */
 export const CODE_FILE_EXT = /\.(?:[cm]?[jt]sx?|py|go)$/;
+/** Source of the languages whose declarations no reader here splits in full. */
+export const OTHER_CODE_EXT = /\.(?:rs|java|kts?|scala|groovy|cs|fs|vb|rb|php|swift|mm?|c|cc|cpp|cxx|h|hh|hpp|dart|exs?|erl|hs|clj[cs]?|lua|pl|pm|r|jl|zig|nim)$/i;
 const DECL_RE = /\b(?:function\*?|def|class|fn|func|fun|type|interface|struct|enum|trait|object)\s+([A-Za-z_$][\w$]*)/g;
 const VAR_DECL_RE = /^(?:export\s+(?:default\s+)?(?:declare\s+)?)?(?:const|let|var|val)\s+([A-Za-z_$][\w$]*)/; // only at column 0: an indented const/let/var is a local, not a changed symbol
+const EXPORT_DECL_RE = /^(?:module\.)?exports\.([A-Za-z_$][\w$]*)\s*=(?!=)/; // a CommonJS module declares the name it hands out (declaredNames reads it the same way)
 /** Drops comment text so a word in a comment is never a symbol or a test reference. Over-stripping only costs a false NOT PROVEN. */
 const stripComments = (src: string): string =>
   src.replace(/\/\*[\s\S]*?\*\//g, " ").split("\n").map((l) => (/^\s*\*/.test(l) ? "" : l.replace(/\/\/.*$/, "").replace(/(^|\s)#.*$/, "$1"))).join("\n");
@@ -1056,6 +1059,13 @@ function mapPieces(src: string, path: string, on: OnPiece): string {
 const blank = (t: string): string => t.replace(/[^\n]/g, " ");
 /** A source with its comments blanked and every line kept in place, strings untouched ("http://a" is no comment): what decides whether a line holds code. */
 export const blankComments = (src: string, path: string): string => mapPieces(src, path, (t, comment) => (comment ? blank(t) : t));
+/** A source with its comments and the inside of its strings blanked and every character kept in place. The code inside a template or an f-string stays: it runs. */
+export function codeText(src: string, path: string): string {
+  const quoted = (t: string): string => (/^(["'`])[\s\S]*\1$/.test(t) && t.length > 1 ? `${t[0]}${blank(t.slice(1, -1))}${t.at(-1)}` : blank(t));
+  if (!path.endsWith(".py")) return mapPieces(src, path, (t, comment) => (comment ? blank(t) : quoted(t)));
+  return src.replace(TEXT_OR_COMMENT_PY, (t: string, at: number) => (t[0] === "#" ? blank(t) : /[fF][rR]?$/.test(src.slice(Math.max(0, at - 2), at)) ? blank(t).split("").map((c, i, all) => (inBraces(t, i) ? t[i]! : all[i] ?? c)).join("") : quoted(t)));
+}
+const inBraces = (t: string, i: number): boolean => { const open = t.lastIndexOf("{", i - 1), close = t.indexOf("}", i); return open > 0 && t[open - 1] !== "{" && close > 0 && !t.slice(open, i).includes("}") && !t.slice(open + 1, i).includes("{"); };
 /** A comment the compiler, the runtime or a check acts on: changing one changes what is built, run or checked, so it is not a change of words. */
 const DIRECTIVE = new RegExp([
   String.raw`^//(?:go:|export |line |/\s*<)|^/\*line |^#!`,
@@ -1085,7 +1095,7 @@ const declNames = (line: string): string[] => {
   const out: string[] = [];
   const code = stripComments(line);
   for (const re of [DECL_RE, GO_METHOD_RE]) for (const m of code.matchAll(re)) out.push(m[1]!);
-  const v = VAR_DECL_RE.exec(code);
+  const v = VAR_DECL_RE.exec(code), ex = EXPORT_DECL_RE.exec(code); if (ex) out.push(ex[1]!);
   if (v) out.push(v[1]!);
   const m = METHOD_RE.exec(code);
   if (m) out.push(m[1]!);
@@ -1119,6 +1129,20 @@ export function changedSymbols(diffU0: string, readNew?: (path: string) => strin
   flush();
   return [...out];
 }
+const declaredIn = new Map<string, Set<string>>();
+/** The names a source declares: its functions, classes, types, members and top-level values. A name it only uses, or writes in a comment or a text, is not one. */
+export function declaredNames(path: string, src: string): Set<string> {
+  const had = declaredIn.get(src);
+  if (had) return had;
+  const code = codeText(src, path), out = new Set(symbolSpans(path, src).map((x) => x.name.split(".").pop()!));
+  for (const m of code.matchAll(DECL_RE)) out.add(m[1]!);
+  for (const re of [/\bfunc\s+\([^)]*\)\s*(\w+)/g, /^(?:export\s+(?:default\s+)?(?:declare\s+)?)?(?:const|let|var|val)\s+([A-Za-z_$][\w$]*)/gm, /^[ \t]*(?:(?:async|static|get|set|public|private|protected|readonly)\s+)*([A-Za-z_$][\w$]*)\s*(?:\([^()\n]*\)\s*(?::[^{=\n]+)?\{|:\s*(?:async\s+)?(?:function\b|\([^()\n]*\)\s*=>))/gm, /\bexports\.([\w$]+)\s*=/g, ...(path.endsWith(".py") ? [/^([A-Za-z_]\w*)\s*(?::[^=\n]+)?=(?!=)/gm] : [])]) for (const m of code.matchAll(re)) out.add(m[1]!);
+  for (const m of code.matchAll(/\bexport\s*\{([^}]*)\}/g)) for (const x of m[1]!.split(",")) { const n = x.trim().split(/\s+as\s+/).pop(); if (n) out.add(n); }
+  if (declaredIn.size > 200) declaredIn.clear();
+  declaredIn.set(src, out);
+  return out;
+}
+export const declaresName = (path: string, src: string, name: string): boolean => declaredNames(path, src).has(name);
 /** PROOF-TEST-SIDE: the code files in which the diff declares or modifies no symbol: changedSymbols on each file's own `git diff -U0` (path -> its diff, null when that
  *  diff could not be read, which counts as no symbol). Each diff holds one file, so its `+++` line is rewritten to the key before changedSymbols reads it: git ends that path
  *  with a tab when it has a space and C-quotes it when it has a non-ASCII byte, and either way the head file was never read for the enclosing declaration (seal.ts proofSupport). */
@@ -1303,12 +1327,13 @@ export const proofGoPkgOn = (env: NodeJS.ProcessEnv = process.env): boolean => !
  *  call closure plus every callee name of a covered node. Untouched callers are not followed in this version (callerFiles with the pub-gap bounds is the follow-up). */
 export function reachesChanged(targets: readonly string[], testSrc: string, files: readonly { path: string; src: string }[], onBase: ReadonlySet<string>, testPath?: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (targets.length === 0 || files.length === 0) return false;
-  const named = identifierSet(testSrc), imported = identifierSet(testSrc, true), byName = new Map<string, Set<string>[]>(), seeds: string[] = [];
+  const named = identifierSet(testSrc), imported = identifierSet(testSrc, true), byName = new Map<string, Set<string>[]>(), seeds: string[] = [], callable = new Set(files.flatMap((f) => { const ls = f.src.split("\n"); return symbolSpans(f.path, f.src).filter((x) => { const t = ls.slice(x.start - 1, x.end).join("\n"); return !/^\s*(?:export\s+|pub\s+)*(?:const|let|var|static)\b/.test(t) || /=>|\bfunc(?:tion)?\b|\bfn\b/.test(t); }).map((x) => x.name.split(".").pop()!); }));
+  const values = targets.filter((t) => !callable.has(t)); // a changed constant is read, never called
   const goDir = testPath !== undefined && testPath.endsWith(".go") && proofGoPkgOn(env) ? dirname(testPath) : null; // PROOF-GO-PKG: the test's own package directory
   for (const f of files) {
     const samePkg = goDir !== null && f.path.endsWith(".go") && dirname(f.path) === goDir, lines = f.src.split("\n"), viaImport = samePkg || imported.has(moduleToken(f.path));
     for (const x of symbolSpans(f.path, f.src)) {
-      const name = x.name.split(".").pop()!, called = calledNames(codeOnly(lines.slice(x.start - 1, x.end).join("\n"))); // the whole span, header line included (a one-line `def make(n): return Box(n)` holds its body there; start is 1-based), stripped on its own so a multi-line string never shifts it
+      const name = x.name.split(".").pop()!, body = lines.slice(x.start - 1, x.end).join("\n"), reads = values.length ? identifierSet(body) : null, called = new Set([...calledNames(codeOnly(body)), ...values.filter((v) => reads!.has(v))]); // the whole span, header line included (a one-line `def make(n): return Box(n)` holds its body there; start is 1-based), stripped on its own so a multi-line string never shifts it
       (byName.get(name) ?? byName.set(name, []).get(name)!).push(called);
       if (viaImport && (!x.name.includes(".") || samePkg) && named.has(name) && onBase.has(name)) seeds.push(name); // a Go method is a top-level declaration of the package, not a member inside a class span
     }
@@ -1650,9 +1675,11 @@ export function wallPathProblem(repoDir: string, relPath: string): string | null
   const rel = normalize(relPath);
   if (isAbsolute(rel) || rel.split(sep).includes("..")) return `Wall path outside the repo: ${relPath}`;
   let cur = repoDir;
-  for (const part of dirname(rel) === "." ? [] : dirname(rel).split(sep)) { cur = join(cur, part); try { const st = lstatSync(cur); if (st.isSymbolicLink() || !st.isDirectory()) return `Wall path crosses a symlink or non-directory: ${relPath}`; } catch { return null; } }
-  try { return lstatSync(join(repoDir, rel)).isSymbolicLink() ? `Wall path is a symlink: ${relPath}` : null; } catch { return null; }
+  for (const part of dirname(rel) === "." ? [] : dirname(rel).split(sep)) { cur = join(cur, part); try { const st = lstatSync(cur); if (st.isSymbolicLink() || !st.isDirectory()) return `Wall path crosses a symlink or non-directory: ${relPath}`; } catch (e) { return unreadWall(e, relPath); } }
+  try { return lstatSync(join(repoDir, rel)).isSymbolicLink() ? `Wall path is a symlink: ${relPath}` : null; } catch (e) { return unreadWall(e, relPath); }
 }
+/** A path that is not there yet is safe to write; one that cannot be looked at is not. */
+const unreadWall = (e: unknown, relPath: string): string | null => ((e as NodeJS.ErrnoException).code === "ENOENT" ? null : `Wall path cannot be checked (${(e as NodeJS.ErrnoException).code ?? "error"}): ${relPath}`);
 export interface SealedWallFile { rel: string; bytes: Buffer; runner?: RunnerName }
 /** Reads a unit's sealed Wall as the receipt recorded it: each sealed copy (sealedWallCopy) must hash to receipt.wall.files[].sha256, else a problem (the caller treats it as a failing Wall). Same sources as publishableWall and verify's wallTamperProblem. */
 export function loadSealedWall(runDir: string, unitRepoDir: string): { files: SealedWallFile[]; problems: string[]; receiptMissing?: true } {
@@ -2294,22 +2321,6 @@ function pytestFailureKinds(out: string): string[] | null {
   if (f.length === 0) return null;
   return f.every((r) => r !== "" && !r.endsWith("...")) ? f : [...out.matchAll(proofDidNotRaiseOn() ? /^E\s+((?:assert\b|Failed: DID NOT RAISE\b|[A-Za-z_.]*(?:Error|Exception))\S*)/gm : /^E\s+((?:assert\b|[A-Za-z_.]*(?:Error|Exception))\S*)/gm)].map((m) => m[1]!); // a narrow terminal cuts the " - reason" from the summary line, or ends it in "..." ("AssertionEr..."): read the traceback's E lines instead
 }
-/** PROOF-DID-NOT-RAISE: the base run of a pytest file red only by DID NOT RAISE and plain assertions, with at least one DID NOT RAISE (a file the old reading never counted). */
-export const pytestDidNotRaiseOnly = (out: string): boolean => { const k = pytestFailureKinds(stripAnsi(out)); return k !== null && pytestDidNotRaise(k) && !pytestKindsAreAssertion(k); };
-/** PROOF-DID-NOT-RAISE: each failing pytest test of a base run (FAILED/SUBFAILED node ids) as its own def line and body, after the file's top-level import lines, so relevance
- *  reads that test and not a neighbour that names the changed code. null when a failing test's function cannot be found in `src`. */
-export function pytestFailedCaseTexts(src: string, output: string): string[] | null {
-  const names = [...new Set([...stripAnsi(output).matchAll(/^(?:SUB)?FAILED(?:\([^)\n]*\))?\s+\S*::(\w+)(?:\[[^\n]*?\])?(?:\s|$)/gm)].map((m) => m[1]!))];
-  if (names.length === 0) return null;
-  const lines = src.split("\n"), imports = lines.filter((l) => /^(?:import|from)\s/.test(l)).join("\n"), out: string[] = [];
-  for (const n of names) {
-    const at = lines.findIndex((l) => new RegExp(`^(\\s*)(?:async\\s+)?def\\s+${escapeRegex(n)}\\s*\\(`).test(l)); if (at < 0) return null;
-    const ind = /^(\s*)/.exec(lines[at]!)![1]!.length, body = [lines[at]!];
-    for (const l of lines.slice(at + 1)) { if (l.trim() !== "" && /^(\s*)/.exec(l)![1]!.length <= ind && !/^\s*[)\]]/.test(l)) break; body.push(l); }
-    out.push(`${imports}\n${body.join("\n")}`);
-  }
-  return out;
-}
 /** True only when a red test file failed on assertions: every reported failure is an assertion (vitest also counts a file whose failing cases are assertions beside absent-value errors, see PROOF-PER-CASE), and none is an import, collection, attribute, type or reference error (a test that calls code the base lacks fails that way for ANY change, so it proves nothing about the fix). Only pytest and vitest output is read; every other runner is false (fail-closed: the run reads NOT PROVEN).
  *  `reported` (pytest; reportedErrors of the issue) and `src` (the test file): a failure that is not an assertion still counts when its exception type and message are exactly an error the issue shows as observed, the failed test asserts a result (assertsResult) (more-itertools#1277: the issue quotes "RuntimeError: input already opened" and the base raises exactly that), every other failure is an assertion or a reported error, and none is a missing-API error. An exception the issue does not report stays not-proof. */
 export function assertionFailure(runner: string, output: string, reported: ReportedErrors = { observed: [], wanted: [] }, src = ""): boolean {
@@ -2330,7 +2341,7 @@ export function assertionFailure(runner: string, output: string, reported: Repor
   }
   if (runner === "vitest") { const c = proofPerCaseOn() ? vitestCases(out) : null, bare = proofBareErrorOn() && (c?.some((x) => x.bare) ?? false); return (vitestErrorsAreAssertion(out) && !bare) || (c !== null && casesRedByAssertion(c.map((x) => x.cls))); } // PROOF-BARE-ERROR: a failure block with no error-kind line disqualifies the file when the section parses
   if (runner === "go") return goAssertionFailure(out) || (proofGoPanicOn() && goTestPanic(out, src)) || (reportedKindOn() && goReportedPanic(out, reported.panics ?? []));
-  if ((runner === "node" || runner === "jest" || runner === "mocha") && assertJsOn()) return jsAssertionFailure(out);
+  if ((runner === "node" || runner === "jest" || runner === "mocha" || runner === "bun") && assertJsOn()) return jsAssertionFailure(out);
   if (runner === "unittest" && assertUnittestOn()) return unittestAssertionFailure(out);
   return false;
 }
@@ -2338,10 +2349,16 @@ export function assertionFailure(runner: string, output: string, reported: Repor
  *  there. timeout: it did not end. crash: anything else (an error the code threw, a process that died, a build that failed). */
 export type FailureClass = "assertion" | "missing name" | "crash" | "timeout";
 const MISSING_NAME_RE = /\bis not a (?:function|constructor)\b|\bis not defined\b|does not provide an export named|[Ee]xport named '[^']+' not found|is not exported (?:by|from)|Cannot find (?:module|package)|Failed to resolve import|Failed to load url|cannot import name|No module named|has no attribute '|\bundefined: \w|cannot find (?:function|value|type|symbol|method)|\bundefined \(type .* has no field or method/i;
+/** A call that does not fit the declaration it names, in the words of each language: what is missing is a parameter, and the first group is whose. */
+export const CALL_DOES_NOT_FIT: readonly RegExp[] = [
+  /\b([A-Za-z_]\w*)\(\) (?:got an unexpected keyword argument|takes (?:no|from \d+ to \d+|\d+) (?:keyword |positional )?arguments?|missing \d+ required)/g, /(?:not enough|too many) arguments in call to ([\w.]+)/g,
+  /error\[E0061\](?:(?!error\[)[\s\S])*?defined here(?:(?!error\[)[\s\S])*?\bfn (\w+)/g, /\b(?:constructor|method) (\w+) in \w+ [\w.$<>,?]+ cannot be applied to given types/g,
+  /'(?:[\w.]+\.)?(\w+)' does not contain a constructor that takes/g, /No overload for method '(\w+)' takes/g,
+];
 /** The class of one failure's text: a report's message, or a whole run whose runner is not read by assertionFailure. */
 export function failureClassOf(text: string): FailureClass {
   const t = stripAnsi(text);
-  if (MISSING_NAME_RE.test(t)) return "missing name";
+  if (MISSING_NAME_RE.test(t) || CALL_DOES_NOT_FIT.some((re) => t.search(re) >= 0)) return "missing name";
   if (/\btest timed out\b|exceeded timeout of|\bTimeoutError\b|^E?\s*Failed: Timeout/im.test(t)) return "timeout";
   return /\bAssertionError\b|\bERR_ASSERTION\b|^E?\s*assert\b|\bexpect(?:ed)?\b|_test\.go:\d+: |DID NOT RAISE|assertion .* failed/im.test(t) ? "assertion" : "crash";
 }
@@ -2350,7 +2367,7 @@ export function baseFailureClass(runner: string, output: string, status: number 
   if (status === null) return "timeout";
   if (assertionFailure(runner, output, reported, src)) return "assertion";
   const read = failureClassOf(output);
-  return read === "assertion" && runner !== "bun" ? "crash" : read; // a runner assertionFailure reads was not red by assertion; bun it does not read
+  return read === "assertion" ? "crash" : read; // assertionFailure already said it was not red by assertion
 }
 /** SPAWN-NOT-RUN (LOKI_E10_SPAWN_NOT_RUN, default on, =0 opts out): the tool a failed check could not start, or null. A wrapper that could not spawn its tool
  *  (`uv run -- ruff`: "error: Failed to spawn: `ruff`"), a shell that could not find it (exit 127, "ruff: command not found"), or node's "spawn ruff ENOENT",
@@ -2405,11 +2422,7 @@ const VT_ABSENT = /^\s*TypeError: .*(?:\bis not a function\b|\bCannot read prope
  *  "Unknown Error: boom") disqualifies the file when the "Failed Tests" section parses, as a sibling named DatabaseError already does. The old whole-file reader only sees names matching [A-Za-z]*Error, so it read
  *  an assertion case beside such a block as red by assertion. =0 restores the 11.195.0 reader exactly; LOKI_E10_PROOF_PER_CASE=0 still restores 11.194.0. */
 export const proofBareErrorOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_PROOF_BARE_ERROR"] ?? "").trim());
-/** RELEVANCE-PER-CASE (LOKI_E10_RELEVANCE_PER_CASE, default on, =0 opts out; #734): a base-red, head-green vitest file leaves the fail-then-pass proof only when EVERY case that failed on the base by assertion is
- *  shown to be about something the change invented: its case text neither names nor reaches a changed symbol, and its failing statement names a symbol the change invented. Any case that cannot be read, or fails either
- *  test, keeps the whole-file rule for the file, so the rule only removes a file (it can never make a run VERIFIED that the whole-file rule does not). =0 restores the 11.195.0 relevance exactly. */
-export const relevancePerCaseOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_RELEVANCE_PER_CASE"] ?? "").trim());
-export interface VitestCase { cls: CaseClass; asserted: boolean; bare: boolean; frames: { path: string; line: number }[] }
+export interface VitestCase { cls: CaseClass; bare: boolean }
 /** vitest's default reporter, engine stream order (stdout then stderr): one record per failure block of the "Failed Tests" section, or null when the output is not that shape. asserted: a FAIL block whose error-kind lines are all AssertionError (with or without "Caused by:"); bare: no error-kind line at all; frames: its stack-frame lines. */
 export function vitestCases(text: string): VitestCase[] | null {
   const lines = stripAnsi(text).split("\n"), at = lines.findIndex((l) => /^\s*\u23af+\s*Failed Tests \d+\s*\u23af+\s*$/.test(l));
@@ -2422,20 +2435,10 @@ export function vitestCases(text: string): VitestCase[] | null {
   return blocks.map((b) => {
     const first = b.find((l) => l.trim() !== "") ?? "", k = b.join("\n").match(VT_KIND) ?? [], fail = /^\s*FAIL\s/.test(first), allAssert = k.every((l) => /^\s*AssertionError:/.test(l));
     const cls: CaseClass = !fail || k.length === 0 || b.some((l) => /^\s*Caused by:/.test(l)) ? "other" : allAssert ? "assert" : k.every((l) => VT_ABSENT.test(l)) ? "missing" : "other";
-    const frames = b.flatMap((l) => { const f = /^\s*\u276f\s+(?:\S.*\s)?(\S+?):(\d+):\d+\s*$/.exec(l); return f ? [{ path: f[1]!, line: Number(f[2]) }] : []; });
-    return { cls, asserted: fail && k.length > 0 && allAssert, bare: k.length === 0, frames };
+    return { cls, bare: k.length === 0 };
   });
 }
 export const vitestCaseClasses = (text: string): CaseClass[] | null => vitestCases(text)?.map((c) => c.cls) ?? null;
-const samePath = (a: string, b: string): boolean => a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`); // a frame's path is relative to the package dir; the repo path may carry the package prefix
-/** The stack-frame line numbers inside `relPath` of every base failure block that failed by assertion, one array per block; null when the runner is not vitest, the output does not parse, there is no such block, or one has no frame in the file (a verdict input: seal.ts proofRelevance). */
-export function baseAssertFrames(runner: string, output: string, relPath: string): number[][] | null {
-  if (runner !== "vitest") return null;
-  const c = vitestCases(output); if (!c) return null;
-  const a = c.filter((x) => x.asserted); if (a.length === 0) return null;
-  const out = a.map((x) => x.frames.filter((f) => samePath(f.path, relPath)).map((f) => f.line));
-  return out.some((l) => l.length === 0) ? null : out;
-}
 const CASE_CHAIN = new Set(["only", "skip", "todo", "each", "for", "concurrent", "sequential", "fails", "runIf", "skipIf"]); // test.extend is NOT a case: it returns a test function
 interface CaseSpan { start: number; end: number; l0: number; l1: number }
 const bracketsBalance = (m: string): boolean => { let d = 0; for (const ch of m) { if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") { d--; if (d < 0) return false; } } return d === 0; };
@@ -2461,85 +2464,8 @@ function caseSpans(src: string, m: string): CaseSpan[] | null {
   }
   return spans;
 }
-/** #736 ONE PREPARATION PER FILE: the masked source, its lines, the source lines and the recognized cases, computed once per file and read by every failing block (before, each block masked and split the
- *  whole file again: about 7x per doubling, 10 s at 400 failing cases). null: not JS/TS, or the source does not split cleanly. */
-interface CasePrep { src: string; masked: string; maskedLines: string[]; srcLines: string[]; spans: CaseSpan[] }
-function casePrep(path: string, src: string): CasePrep | null {
-  if (langOf(path) !== "ts") return null;
-  const masked = maskCode(src, "ts"), spans = caseSpans(src, masked); if (!spans) return null;
-  return { src, masked, maskedLines: masked.split("\n"), srcLines: src.split("\n"), spans };
-}
-/** The first span whose last line is at or after `l` (spans are in source order and do not overlap, so l0 and l1 both only grow); the spans holding `l` start there. */
-const firstFrom = (spans: readonly CaseSpan[], l: number): number => { let lo = 0, hi = spans.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (spans[mid]!.l1 < l) lo = mid + 1; else hi = mid; } return lo; };
-/** The indexes (ascending) of the recognized cases that hold one of `lines`. */
-function ownCases(p: CasePrep, lines: readonly number[]): number[] {
-  const own = new Set<number>();
-  for (const l of lines) for (let k = firstFrom(p.spans, l); k < p.spans.length && p.spans[k]!.l0 <= l; k++) own.add(k);
-  return [...own].sort((a, b) => a - b);
-}
-/** Each span's text with every character but a newline blanked, in one pass over the spans (in source order). */
-const blankSpans = (s: string, spans: readonly CaseSpan[]): string => { const parts: string[] = []; let k = 0; for (const x of spans) { parts.push(s.slice(k, x.start), s.slice(x.start, x.end).replace(/[^\n]/g, " ")); k = x.end; } parts.push(s.slice(k)); return parts.join(""); };
-const QSTR = `(?:"[^"\\n]*"|'[^'\\n]*')`;
-const IMPORT_DECL = new RegExp(`^[ \\t]*import\\b(?:\\s+type\\b)?\\s*(?:[\\w$*{},\\s]+?\\bfrom\\s*)?${QSTR}[ \\t]*;?`, "gm");
-const REQUIRE_DECL = new RegExp(`^[ \\t]*(?:export\\s+)?(?:const|let|var)\\s+(?:\\{[^}=]*\\}|[\\w$]+)\\s*=\\s*(?:await\\s+)?(?:require|import)\\s*\\(\\s*${QSTR}\\s*\\)[ \\t]*;?`, "gm");
-/** Every import declaration (and every `const x = require("m")` / `await import("m")` declaration) reduced to its module string, so a binding name is not a mention; an aliased binding contributes its original name when the rest of the text uses the alias.
- *  `m` is the masked text of `src`: the caller passes the file's one mask with the same cases blanked (masking and blanking commute on whole cases; unit cell T16), so the file is masked once. */
-function reduceImports(src: string, m: string): string {
-  const cuts: [number, number][] = [], alias: [string, string][] = [];
-  for (const re of [IMPORT_DECL, REQUIRE_DECL]) {
-    re.lastIndex = 0;
-    for (let x = re.exec(m); x; x = re.exec(m)) {
-      cuts.push([x.index, x.index + x[0].length]);
-      for (const a of src.slice(x.index, x.index + x[0].length).matchAll(re === IMPORT_DECL ? /([\w$]+)\s+as\s+([\w$]+)/g : /([\w$]+)\s*:\s*([\w$]+)/g)) if (a[1] !== "*") alias.push([a[1]!, a[2]!]);
-    }
-  }
-  let out = src;
-  for (const [a, b] of cuts.sort((p, q) => q[0] - p[0])) { const st = out.slice(a, b), q = new RegExp(`${QSTR}[\\s);]*$`).exec(st)!; out = out.slice(0, a) + st.slice(0, q.index).replace(/[^\n]/g, " ") + st.slice(q.index) + out.slice(b); }
-  const used = identifierSet(out);
-  return out + alias.filter(([, l]) => used.has(l)).map(([o]) => `\n${o};`).join("");
-}
-/** The smallest run of whole lines around `line`, inside [lo, hi], whose brackets balance on the masked source: "a-b", or "" when none does. */
-function statementRange(masked: string[], line: number, lo: number, hi: number): string {
-  let a = line, b = line;
-  for (let guard = 0; guard < 400; guard++) {
-    let d = 0, neg = false; for (const ch of masked.slice(a - 1, b).join("\n")) { if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") { d--; if (d < 0) { neg = true; break; } } }
-    if (!neg && d === 0) return `${a}-${b}`;
-    if (neg) { if (a <= lo) return ""; a--; } else { if (b >= hi) return ""; b++; }
-  }
-  return "";
-}
-/** The case text for a set of own cases: the file with every OTHER recognized case blanked and its imports reduced. */
-function fullText(p: CasePrep, own: readonly number[]): string {
-  const ownSet = new Set(own), others = p.spans.filter((_, k) => !ownSet.has(k));
-  return reduceImports(blankSpans(p.src, others), blankSpans(p.masked, others));
-}
-/** The failing statements: the smallest balanced whole-line run around each frame line inside the first own case that holds it. */
-function stmtText(p: CasePrep, lines: readonly number[]): string {
-  return lines.flatMap((l) => { const k = firstFrom(p.spans, l), o = p.spans[k]; if (!o || o.l0 > l) return []; const r = statementRange(p.maskedLines, l, o.l0, o.l1); if (r === "") return []; const [a, b] = r.split("-").map(Number) as [number, number]; return [p.srcLines.slice(a - 1, b).join("\n")]; }).join("\n");
-}
-/** The text a failing case runs against: the file with every OTHER recognized case blanked and every import reduced to its module string (hooks, helpers and module-level code stay), and the failing statements (full = text, stmt = the smallest balanced whole-line run around each frame line inside its own case). null: not JS/TS, the source does not split cleanly, or no recognized case holds one of `lines`. */
-export function caseText(path: string, src: string, lines: readonly number[]): { full: string; stmt: string } | null {
-  const p = casePrep(path, src); if (!p) return null;
-  const own = ownCases(p, lines); if (own.length === 0) return null;
-  return { full: fullText(p, own), stmt: stmtText(p, lines) };
-}
-export type RelevanceMode = "off" | "file" | "case";
-/** Whether a base-red, head-green test file still counts as the fail-then-pass proof (pure; seal.ts failThenPass, the unit cells). `rel` is today's whole-file test (symbolGap or reach) and runs first, so this can only remove a
- *  file. `frames` (baseAssertFrames, via the base runner) places each base assertion failure in a case; `invented` is the changed symbols the base lacks and the task does not name. A file is removed only when every such case is
- *  irrelevant: its case text fails `rel` and its failing statement names an invented symbol (with `viaStandIns`, the statement alone decides). Anything unreadable keeps the file (mode "file").
- *  #736: the file is prepared once, and the case text and `rel` run once per distinct set of own cases (blocks in one case share both); per block only its failing statement is read. Same answers. */
-export function proofRelevance(path: string, src: string, frames: number[][] | null | undefined, rel: (t: string) => boolean, invented: readonly string[], env: NodeJS.ProcessEnv = process.env, viaStandIns = false): { counts: boolean; whole: boolean; mode: RelevanceMode; blocks: number; irrelevant: number } {
-  const whole = rel(src);
-  if (!whole) return { counts: false, whole, mode: "file", blocks: 0, irrelevant: 0 };
-  if (!relevancePerCaseOn(env)) return { counts: true, whole, mode: "off", blocks: 0, irrelevant: 0 };
-  if (!frames || frames.length === 0) return { counts: true, whole, mode: "file", blocks: 0, irrelevant: 0 };
-  const p = casePrep(path, src), owns = p ? frames.map((l) => ownCases(p, l)) : [];
-  if (!p || owns.some((o) => o.length === 0)) return { counts: true, whole, mode: "file", blocks: 0, irrelevant: 0 };
-  const relOf = new Map<string, boolean>();
-  const irrelevant = frames.filter((l, k) => { const key = owns[k]!.join(","); let r = relOf.get(key); if (r === undefined) { r = rel(fullText(p, owns[k]!)); relOf.set(key, r); } if (r && !viaStandIns) return false; const ids = identifierSet(stmtText(p, l)); return invented.some((s) => ids.has(s)); }).length; // viaStandIns (#890): the base run of this file was repeated with stand-ins for the added names and its frames come from that run, so a statement naming an invented symbol fails whatever the change did to the kept symbol beside it
-  return { counts: irrelevant < frames.length, whole, mode: "case", blocks: frames.length, irrelevant };
-}
-export const relevantProof = (...a: Parameters<typeof proofRelevance>): boolean => proofRelevance(...a).counts;
+/** The first and last line of every recognized test case of a JS or TS source, in order; null for any other source and one that does not split cleanly. */
+export const caseLines = (path: string, src: string): [number, number][] | null => (langOf(path) !== "ts" ? null : caseSpans(src, maskCode(src, "ts"))?.map((x): [number, number] => [x.l0, x.l1]) ?? null);
 export const vitestCasesRedByAssertion = (text: string): boolean => { const c = vitestCaseClasses(text); return c !== null && casesRedByAssertion(c); };
 /** TEN-SPEED-18: LOKI_E10_VERIFY_JOBS, an integer 1..8; unset, invalid or below 1 means 1. */
 export const verifyJobs = (): number => { const n = Number.parseInt(process.env["LOKI_E10_VERIFY_JOBS"] ?? "", 10); return Number.isFinite(n) && n >= 1 ? Math.min(n, 8) : 1; };
@@ -2559,39 +2485,39 @@ function startWatchdog(pgid: number | undefined): ChildProcess | undefined {
   try { const w = spawn(bin!, a, { detached: true, stdio: "ignore", env: { PATH: process.env["PATH"] ?? "" } }); w.on("error", () => {}); w.unref(); return w; } catch { return undefined; }
 }
 // Bun's spawnSync ignores `detached`, so the sync path cannot lead its own process group. It runs the command through this launcher (a child of the same runtime) which does lead one, kills the whole group at the timeout and prints {status, output}. The test env travels on stdin and the launcher itself gets only PATH, so the command never inherits the parent env.
-const GROUP_LAUNCHER = `const { spawn } = require("node:child_process"); const fs = require("node:fs"); const [cmd, args, cwd, ms, wd, env, sil] = JSON.parse(fs.readFileSync(0, "utf8")); const MAX = 1048576; let out = "", err = "", to = false, fin = false, last = Date.now();
+const GROUP_LAUNCHER = `const { spawn } = require("node:child_process"); const fs = require("node:fs"); const [cmd, args, cwd, ms, wd, env, sil, kit, watchS, sampleS] = JSON.parse(fs.readFileSync(0, "utf8")); const MAX = 1048576; let out = "", err = "", to = false, fin = false, last = Date.now(), tot = 0, hung = null;
 const c = spawn(cmd, args, { cwd: cwd || undefined, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 let w; try { const a = wd.slice(1); a[a.length - 1] = a[a.length - 1].replace("__O__", String(process.pid)).replace("__G__", String(c.pid)); w = spawn(wd[0], a, { detached: true, stdio: "ignore", env: { PATH: process.env.PATH || "" } }); w.on("error", () => {}); } catch {}
 const kill = (s) => { try { process.kill(-c.pid, s); } catch { try { c.kill(s); } catch {} } };
-const done = (code, sig) => { if (fin) return; fin = true; kill("SIGKILL"); try { w.kill("SIGKILL"); } catch {} const b = Buffer.from(JSON.stringify({ status: to || sig ? null : code, output: out + "\\n" + err })); for (let i = 0; i < b.length;) { try { i += fs.writeSync(1, b, i); } catch (e) { if (e.code !== "EAGAIN") break; } } process.exit(0); };
-const expire = () => { to = true; kill("SIGTERM"); setTimeout(() => done(null, 1), 1000); }; if (ms) setTimeout(expire, Math.min(ms, 2147483647)); if (sil) { const q = setInterval(() => { if (Date.now() - last >= sil) { clearInterval(q); expire(); } }, Math.min(30000, Math.max(50, Math.floor(sil / 4)))); }
+const done = (code, sig) => { if (fin) return; fin = true; kill("SIGKILL"); try { w.kill("SIGKILL"); } catch {} const b = Buffer.from(JSON.stringify({ status: to || sig ? null : code, output: out + "\\n" + err, hung })); for (let i = 0; i < b.length;) { try { i += fs.writeSync(1, b, i); } catch (e) { if (e.code !== "EAGAIN") break; } } process.exit(0); };
+const expire = () => { to = true; kill("SIGTERM"); setTimeout(() => done(null, 1), 1000); }; if (ms) setTimeout(expire, Math.min(ms, 2147483647)); if (sil) { try { eval(kit)(require).guard({ pgid: c.pid, bytes: () => tot, stretchS: watchS, sampleS, onHung: (v) => { hung = v; expire(); }, onUnsure: () => { if (Date.now() - last >= sil) expire(); } }); } catch {} }
 const over = () => { if (out.length > MAX || err.length > MAX) { to = true; kill("SIGKILL"); } };
-c.stdout.on("data", (d) => { last = Date.now(); out += d; over(); }); c.stderr.on("data", (d) => { last = Date.now(); err += d; over(); });
+c.stdout.on("data", (d) => { last = Date.now(); tot += d.length; out += d; over(); }); c.stderr.on("data", (d) => { last = Date.now(); tot += d.length; err += d; over(); });
 c.on("error", () => done(null, 1)); c.on("close", done); c.on("exit", (a, b) => setTimeout(() => done(a, b), 500)); `;
 /** Sync twin of spawnCollect with the same group-kill and timeout contract (status null on spawn error, signal or timeout). */
-export function spawnGroupSync(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number }): { status: number | null; output: string } {
+export function spawnGroupSync(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number }): { status: number | null; output: string; hung?: HungInfo } {
   const at = checkCommand(cmd, args, { ...o, env: o.env ?? plainTestEnv() });
   const fin = Number.isFinite(o.timeoutMs); // NO-DEFAULT-BUDGET: no limit (Infinity) runs under the silence guard alone (JSON would turn Infinity into null, a 0 ms timer)
-  const r = spawnSync(process.execPath, [...SAFE_BUN_FLAGS, "-e", GROUP_LAUNCHER], { input: JSON.stringify([at.cmd, at.args, o.cwd ?? "", fin ? o.timeoutMs : 0, watchdogArgv(), at.env, fin ? 0 : cmdSilenceS() * 1000]), env: { PATH: process.env["PATH"] ?? "" }, encoding: "utf8", ...(fin ? { timeout: o.timeoutMs + 5000 } : {}), killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 });
-  try { return JSON.parse(r.stdout) as { status: number | null; output: string }; } catch { return { status: null, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` }; }
+  const r = spawnSync(process.execPath, [...SAFE_BUN_FLAGS, "-e", GROUP_LAUNCHER], { input: JSON.stringify([at.cmd, at.args, o.cwd ?? "", fin ? o.timeoutMs : 0, watchdogArgv(), at.env, fin ? 0 : cmdSilenceS() * 1000, HANG_KIT_SRC, hangWatchS(), hangSampleS()]), env: { PATH: process.env["PATH"] ?? "" }, encoding: "utf8", ...(fin ? { timeout: o.timeoutMs + 5000 } : {}), killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 });
+  try { const j = JSON.parse(r.stdout) as { status: number | null; output: string; hung?: HungInfo | null }; return { status: j.status, output: j.output, ...(j.hung ? { hung: j.hung } : {}) }; } catch { return { status: null, output: `${r.stdout ?? ""}\n${r.stderr ?? ""}` }; }
 }
 /** TEN-SPEED-19: async twin of the sync spawn used by RealBaseTestRunner: status is null on spawn error, signal or timeout; output is stdout and stderr merged by arrival. The child leads its own process group: SIGTERM at the timeout, then SIGKILL to the group 1s later, and the result resolves on exit plus a short drain grace, never waiting on a grandchild that holds the pipes. */
-export function spawnCollect(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal; maxBytes?: number }): Promise<{ status: number | null; output: string }> {
+export function spawnCollect(cmd: string, args: string[], o: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal; maxBytes?: number }): Promise<{ status: number | null; output: string; hung?: HungInfo }> {
   return new Promise((resolve) => {
     let out = "", err = "", error = false, done = false; const MAX = o.maxBytes ?? 1024 * 1024; // spawnSync parity: stdin EOF, default maxBuffer, "stdout\nstderr" join
-    const timers: NodeJS.Timeout[] = []; let main: { clear: () => void } | undefined, quiet: ReturnType<typeof setInterval> | undefined, lastByte = Date.now();
-    const fin = (status: number | null) => { if (!done) { done = true; timers.forEach(clearTimeout); main?.clear(); if (quiet) clearInterval(quiet); o.signal?.removeEventListener("abort", abort); killGroup(c.pid, "SIGKILL"); wd?.kill("SIGKILL"); resolve({ status: error ? null : status, output: `${out}\n${err}` }); } };
+    const timers: NodeJS.Timeout[] = []; let main: { clear: () => void } | undefined, stopGuard = (): void => {}, lastByte = Date.now(), total = 0, hung: HungInfo | undefined;
+    const fin = (status: number | null) => { if (!done) { done = true; timers.forEach(clearTimeout); main?.clear(); stopGuard(); o.signal?.removeEventListener("abort", abort); killGroup(c.pid, "SIGKILL"); wd?.kill("SIGKILL"); resolve({ status: error ? null : status, output: `${out}\n${err}`, ...(hung ? { hung } : {}) }); } };
     const at = checkCommand(cmd, args, { ...(o.cwd !== undefined ? { cwd: o.cwd } : {}), ...(o.env ? { env: o.env } : {}), timeoutMs: o.timeoutMs });
     const c = spawn(at.cmd, at.args, { cwd: o.cwd, env: at.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     const wd = startWatchdog(c.pid);
     const term = () => { try { process.kill(-c.pid!, "SIGTERM"); } catch { c.kill("SIGTERM"); } };
     const expire = (): void => { error = true; term(); timers.push(setTimeout(() => { killGroup(c.pid, "SIGKILL"); fin(null); }, 1000)); };
     main = armTimer(expire, o.timeoutMs); // spawn's own timeout would signal the direct child only; NO-DEFAULT-BUDGET: Infinity arms nothing and the silence guard below ends a silent command
-    if (!Number.isFinite(o.timeoutMs)) quiet = setInterval(() => { if (Date.now() - lastByte >= cmdSilenceS() * 1000) { clearInterval(quiet); expire(); } }, Math.min(30_000, Math.max(50, cmdSilenceS() * 250)));
+    if (!Number.isFinite(o.timeoutMs)) stopGuard = hangGuard({ pgid: c.pid, bytes: () => total, onHung: (v) => { hung = v; expire(); }, onUnsure: () => { if (Date.now() - lastByte >= cmdSilenceS() * 1000) expire(); } }); // a command that works is never stopped; only a hung one, or an unsure one that is also silent for cmdSilenceS()
     const abort = () => { error = true; term(); timers.push(setTimeout(() => { killGroup(c.pid, "SIGKILL"); fin(null); }, 1000)); }; // an aborted stage ends the whole group like the timeout does, never only the direct child
     if (o.signal?.aborted) abort(); else o.signal?.addEventListener("abort", abort, { once: true });
     const over = () => { if (out.length > MAX || err.length > MAX) { error = true; killGroup(c.pid, "SIGKILL"); } };
-    c.stdout?.on("data", (d) => { lastByte = Date.now(); out += d; over(); }); c.stderr?.on("data", (d) => { lastByte = Date.now(); err += d; over(); });
+    c.stdout?.on("data", (d) => { lastByte = Date.now(); total += d.length; out += d; over(); }); c.stderr?.on("data", (d) => { lastByte = Date.now(); total += d.length; err += d; over(); });
     c.on("error", () => { error = true; fin(null); }); c.on("close", (code, sig) => fin(sig ? null : code));
     c.on("exit", (code, sig) => { timers.push(setTimeout(() => fin(sig ? null : code), 500)); }); // drain grace; close normally wins
   });

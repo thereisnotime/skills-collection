@@ -1,10 +1,13 @@
 // Entry for `loki control serve` (bundled to dist/server.js). Config comes from env: PORT, LOKI_CONTROL_DB (a SQLite file, or a postgres:// URL).
 // Binds loopback unless LOKI_CONTROL_HOST is set (the container image sets 0.0.0.0). It binds PORT or nothing: a taken port is never swapped for a
 // random one. It exits 3 then (the wrapper decides: the Hub already running there is used, or one plain sentence says who holds the port).
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createApp } from "./app.ts";
+import { storeLabel } from "../db/migrate.ts";
+import { background, failureOf } from "./error_words.ts";
 import { queueOn } from "./routes/queue.ts";
+import { readShare } from "./routes/door.ts";
 import { bindRefusal, isLoopbackHost, tenancyOn } from "./auth.ts";
 import { hubTokenFile, keptToken } from "../../../../loki-ts/src/util/credential_env.ts";
 import { hubOwner } from "../../../../loki-ts/src/util/run_identity.ts";
@@ -17,6 +20,18 @@ if (refusal) {
   process.exit(2);
 }
 const bindHost = process.env.LOKI_CONTROL_HOST || "127.0.0.1";
+// An error nobody was waiting for never ends the Hub without a word: it is one line in the log and the Hub goes on. It ends only when it can no longer work.
+const storeName = storeLabel(process.env.LOKI_CONTROL_DB ?? "control.db");
+let hubDb: { query: (q: string) => { get: () => unknown } } | null = null;
+// exit 2: the wrapper does not start it again, so a removed database is never quietly replaced by an empty one
+const cannotWork = (why: string, err?: unknown): never => { console.error(`loki control: the Hub stopped: ${why}. Nothing was deleted by the Hub. Check the database file and its disk, then start it again with: loki control serve. ${process.env.LOKI_DEBUG === "1" ? String((err as Error | undefined)?.stack ?? "") : "To see the details, start it with LOKI_DEBUG=1."}`); process.exit(2); };
+const unexpected = (where: string) => (err: unknown): void => {
+  if (!hubDb) cannotWork(`it could not start (${String((err as Error | null)?.message ?? err).split("\n")[0]}; database ${storeName})`, err);
+  try { hubDb!.query("select 1 from sources limit 1").get(); } catch (e) { if (failureOf(e) !== null) cannotWork(`its database cannot be read (${(e as Error).message.split("\n")[0]})`, e); }
+  background(where, err);
+};
+process.on("uncaughtException", unexpected("background work"));
+process.on("unhandledRejection", unexpected("background work"));
 // A server whose install directory was deleted keeps answering /health from memory while every page fails, so nothing replaces it (one ran for 26 hours
 // after a test install was removed). It stops itself: on the first page request that finds the install gone, and on a timer.
 let leaving = false;
@@ -47,9 +62,35 @@ const start = (o: Parameters<typeof createApp>[0]): ReturnType<typeof createApp>
   // #835: a database URL connects, or the Hub says why in one line and does not start
   try { return createApp(o); } catch (e) { if (!/:\/\//.test(o.dbPath)) throw e; process.stderr.write(`loki control: ${(e as Error).message.split("\n")[0]}\n`); process.exit(2); }
 };
-const { app } = start({ startBin, latestVersion, service, installDir: import.meta.dir, onInstallGone: installGone, dbPath: process.env.LOKI_CONTROL_DB ?? "control.db", token, owner: hubOwner(process.env), tenancy: tenancyOn(process.env), queue: queueOn(process.env), accuracy: process.env.LOKI_CP_ACCURACY === "1", loopbackOnly: isLoopbackHost(bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost) });
+const loopbackBind = isLoopbackHost(bindHost.includes(":") && !bindHost.startsWith("[") ? `[${bindHost}]` : bindHost);
+// share.json (routes/door.ts) sits beside the token file; the keeper passes its place. A Hub with its own token in the environment (a service) is shared by its bind address, not by this file.
+const shareFile = process.env.LOKI_CONTROL_SHARE_FILE || (loopbackBind && !process.env.LOKI_CONTROL_TOKEN ? join(dirname(hubTokenFile(process.env)), "share.json") : null);
+// a certificate for the one listener of a service Hub (the share listener takes its own from share.json)
+const tlsPair = (cert: string, key: string) => ({ cert: Bun.file(cert), key: Bun.file(key) });
+const tlsOf = (cert: string | undefined, key: string | undefined): { cert: ReturnType<typeof Bun.file>; key: ReturnType<typeof Bun.file> } | undefined => {
+  if (!cert && !key) return undefined;
+  if (!cert || !key || !existsSync(cert) || !existsSync(key)) { console.error("loki-control: refusing to start: the certificate and its key must both be given, and both files must exist"); process.exit(2); }
+  return tlsPair(cert, key);
+};
+// the address people open this Hub on (a server, a container): links the Hub makes begin with it
+let publicUrl: string | null = null;
+if (process.env.LOKI_CONTROL_PUBLIC_URL) { try { publicUrl = new URL(process.env.LOKI_CONTROL_PUBLIC_URL).origin; } catch { console.error("loki-control: LOKI_CONTROL_PUBLIC_URL is not an address such as https://loki.example.com; it is not used"); } }
+const shareState: { problem: string | null } = { problem: null };
+const { app, db } = start({ shareFile, shareState, publicUrl, startBin, latestVersion, service, installDir: import.meta.dir, onInstallGone: installGone, dbPath: process.env.LOKI_CONTROL_DB ?? "control.db", token, owner: hubOwner(process.env), tenancy: tenancyOn(process.env), queue: queueOn(process.env), accuracy: process.env.LOKI_CP_ACCURACY === "1", loopbackOnly: loopbackBind });
+hubDb = db.$client;
+// A database file that is removed or replaced while the Hub runs still takes writes, into a file nobody can open again: the Hub says so and stops.
+const dbFile = process.env.LOKI_CONTROL_DB ?? "control.db";
+if (dbFile !== ":memory:" && !/:\/\//.test(dbFile)) {
+  const born = statSync(dbFile).ino;
+  setInterval(() => {
+    let now: number | null = null;
+    try { now = statSync(dbFile).ino; } catch { /* gone */ }
+    if (now !== born && !leaving) cannotWork(`its database file ${dbFile} was ${now === null ? "removed" : "replaced"} while it ran`);
+  }, Number(process.env.LOKI_CONTROL_DB_CHECK_MS) || 5000).unref();
+}
 // Bun ends a request that is silent for 10 seconds; a preview, a copy of a repository, an undo and a rollback take longer. 255 is the most it allows.
-const serve = (port: number) => Bun.serve({ port, idleTimeout: 255, hostname: process.env.LOKI_CONTROL_HOST || "127.0.0.1", fetch: app.fetch });
+const tls = loopbackBind ? undefined : tlsOf(process.env.LOKI_CONTROL_TLS_CERT, process.env.LOKI_CONTROL_TLS_KEY);
+const serve = (port: number) => Bun.serve({ port, idleTimeout: 255, hostname: process.env.LOKI_CONTROL_HOST || "127.0.0.1", fetch: app.fetch, ...(tls ? { tls } : {}) });
 let s: ReturnType<typeof serve>;
 try {
   s = serve(Number(process.env.PORT ?? 0));
@@ -59,3 +100,19 @@ try {
   process.exit(3); // PORT_IN_USE_EXIT in loki-ts/src/commands/control.ts
 }
 console.log(`loki-control listening on ${s.url}`);
+// Sharing on: a second listener on every address, served by a second app of this process. That app takes neither the owner token nor a browser's
+// sign-in made here, and answers only a Host that names this machine (routes/door.ts farHosts). The local listener above is as it was.
+const share = loopbackBind ? readShare(shareFile) : null;
+if (share?.on) {
+  try {
+    const far = start({ far: { names: share.names, public_url: share.public_url, shared: { db, sqlite: db.$client } }, startBin, latestVersion, service, installDir: import.meta.dir, onInstallGone: installGone, dbPath: process.env.LOKI_CONTROL_DB ?? "control.db", token, owner: hubOwner(process.env), tenancy: tenancyOn(process.env), queue: queueOn(process.env), loopbackOnly: false });
+    const { cert_file: cert, key_file: key } = share, gone = [cert, key].find((f) => f && !existsSync(f));
+    if (gone) throw new Error(`The certificate file ${gone} is not there any more.`); // never http where the owner asked for https; the Hub of this computer still starts
+    const secure = cert && key ? tlsPair(cert, key) : undefined;
+    const f = Bun.serve({ port: share.port, idleTimeout: 255, hostname: "0.0.0.0", fetch: far.app.fetch, ...(secure ? { tls: secure } : {}) });
+    console.log(`loki-control sharing on ${f.url}`);
+  } catch (e) {
+    shareState.problem = (e as { code?: string }).code === "EADDRINUSE" ? `Another program uses port ${share.port} on this computer.` : (e as Error).message.split("\n")[0]!;
+    console.error(`loki-control: not shared: ${shareState.problem}`);
+  }
+}

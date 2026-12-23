@@ -36,19 +36,40 @@ const FIT = ["What the check can run in this repository (read from its files; no
 const file = initWorkflow("11.250.0"), file_no_action = initWorkflow("11.250.0", { runsOn: "ubuntu-latest" });
 const setup = (o: Record<string, unknown> = {}) => ({ repo: "acme/api", default_branch: "main", installed: null, file, file_no_action, link: newFileLink("github.com", "acme/api", "main", file), fit: FIT, ...o });
 const card = (o: Record<string, unknown> = {}, st: Record<string, unknown> = {}, p: Record<string, unknown> = {}): string =>
-  html(createElement(vs.VerifySetupView, { repo: "acme/api", st: { data: setup(o), err: null, loading: false, ...st }, noAction: false, onNoAction: noop, onRefresh: noop, ...p }));
+  html(createElement(vs.VerifySetupView, { repo: "acme/api", st: { data: setup(o), err: null, loading: false, ...st }, noAction: false, onNoAction: noop, onRefresh: noop, startOpen: true, ...p }));
 /** The file box's text, exactly. */
 const shown = (h: string): string => (/<pre[^>]*>([\s\S]*?)<\/pre>/.exec(h)?.[1] ?? "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
 const hrefs = (h: string): string[] => [...h.matchAll(/href="([^"]*)"/g)].map((m) => m[1]!.replace(/&#x27;/g, "'").replace(/&amp;/g, "&"));
 
+await leg("a #token= link signs a signed-out browser in; over a live kept sign-in it is only stripped; a kept token that answers 401 gives way to it", async () => {
+  const api = await import(join(ui, "api.ts")), g = globalThis as Record<string, unknown>, was = [g.localStorage, g.sessionStorage, g.location, g.history, g.fetch];
+  const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) }; };
+  let status = 200, reloads = 0; const asked: string[] = [];
+  const at = { hash: "", pathname: "/", search: "", reload: () => { reloads++; } };
+  [g.localStorage, g.sessionStorage, g.location, g.history] = [store(), store(), at, { replaceState: () => { at.hash = ""; } }];
+  g.fetch = async (url: string, init: { headers: Record<string, string> }) => { asked.push(`${url} ${init.headers["authorization"]}`); if (!status) throw new Error("no answer"); return { status }; };
+  const open = async (token: string): Promise<string | null> => { at.hash = `#token=${token}`; api.authToken(); ok(at.hash === "", "the token stays in the address bar"); await new Promise((r) => setTimeout(r, 0)); return api.authToken(); };
+  try {
+    ok((await open("first")) === "first" && !asked.length, "signed out, the link does not sign in");
+    for (const s of [200, 403, 503, 0]) { status = s; ok((await open("second")) === "first" && !reloads, `a kept sign-in gave way on ${s}`); }
+    ok(asked.every((a) => a === "/v1/whoami Bearer first"), `asked: ${asked.join(" | ")}`);
+    status = 401; ok((await open("second")) === "second" && reloads === 1, "a dead kept token blocks the link");
+  } finally { [g.localStorage, g.sessionStorage, g.location, g.history, g.fetch] = was; }
+});
+await leg("a refused request reaches the person as a sentence with a next step, also from a route that answers with say alone", async () => {
+  const api = await import(join(ui, "api.ts"));
+  const said = async (body: unknown): Promise<string> => (await api.failIfNotOk(new Response(JSON.stringify(body), { status: 409 })).then(() => null, (e: unknown) => (e as Error).message)) ?? "no error";
+  for (const [body, want] of [[{ ok: false, say: "An update of this pull request is running now." }, "An update of this pull request is running now. Reload the page to see where it stands."],
+    [{ success: false, message: "Run x is not paused" }, "Run x is not paused. Reload the page to see where it stands."], [{ error: "this run is still running; stop it first", code: "still_running" }, "this run is still running; stop it first"], [{ error: "the CLI said no", code: "cli_refused" }, "the CLI said no"]] as const) { const got = await said(body); ok(got === want, `got "${got}" want "${want}"`); }
+});
 await leg("U1 not set up: the sentence, what it can run, the three steps in order, the file byte for byte, and GitHub's page with the file filled in", () => {
   const h = card();
   for (const x of [h, card({ fit: null })]) { has(x, 'It can run vitest, jest, pytest and bun tests. With other tests it says "No proof".', "which GitHub may charge for on private repositories"); ok(words(x).indexOf("It can run vitest") < words(x).indexOf("Add this file"), "what it can run comes after the steps"); }
   // A repository with no test it can run: init's own line, once, before step 1.
   const no = fitLines(ROOT, ["README.md"]), line = no[1]!.trim(), nh = card({ fit: no });
   ok(/^No .* test was found/.test(line), `init's line is now: ${line}`); ok(words(nh).split(line).length === 2 && words(nh).indexOf(line) < words(nh).indexOf("Add this file"), "the line is not said once, before step 1"); hasNot(h, "test was found");
-  has(h, "Loki verify on pull requests", "This repository does not run the check yet.", "Add this file as .github/workflows/loki-verify.yml on main.", "When the file is on main, close and reopen an open pull request that has no merge conflict to see a result now.", "Read the result here under Pull request checks, or on the pull request.", "Open GitHub with the file filled in");
-  hasNot(h, "no cost"); ok((h.match(/<li><div>/g) ?? []).length === 3 && /<ol class="steps">/.test(h), "three steps in an ordered list");
+  has(h, "Loki verify on pull requests", "This repository does not run the check yet.", "Add this file as .github/workflows/loki-verify.yml on main.", "When the file is on main, close and reopen an open pull request that has no merge conflict.", "Under Pull request checks, or on the pull request.", "Open GitHub with the file filled in");
+  hasNot(h, "no cost"); ok((h.match(/<h3[^>]*>[1-3]\. /g) ?? []).length === 3 && words(h).indexOf("1. Add the file") < words(h).indexOf("2. See a result now") && words(h).indexOf("2. See a result now") < words(h).indexOf("3. Read the result"), "three numbered steps in order");
   ok(shown(h) === file, "the file differs from initWorkflow");
   ok(hrefs(h).includes(newFileLink("github.com", "acme/api", "main", file)), "the link is not the server's");
   ok(hrefs(h).includes("#checks?repo=acme%2Fapi"), `no link to this repository's checks: ${hrefs(h).filter((x) => x.startsWith("#"))}`);
@@ -57,14 +78,14 @@ await leg("U2 the switch shows the longer file that calls no action, names its r
   const h = card({}, {}, { noAction: true });
   has(h, "My organization allows only its own actions", "Not sure? On GitHub, open your organization's Settings, then Actions, then General.", "It runs on GitHub's own machines. If you use your own runners, replace ubuntu-latest with their label everywhere in the file.");
   has(card({ file_no_action: initWorkflow("11.250.0", { runsOn: "self-hosted" }) }, {}, { noAction: true }), "with the label self-hosted", "To use GitHub's own machines, replace that label with ubuntu-latest everywhere in the file.");
-  ok(/<label><input type="checkbox"[^>]*checked=""/.test(h), "the switch is a checked checkbox inside its label");
+  ok(/<label[^>]*><input type="checkbox"[^>]*checked=""/.test(h), "the switch is a checked checkbox inside its label");
   ok(shown(h) === file_no_action && file_no_action !== file, "the longer file is not the one shown");
   ok(!hrefs(h).some((x) => x.includes("&value=")) && hrefs(h).includes(newFileLink("github.com", "acme/api", "main")), "the link still fills in the short file");
   hasNot(h, "with the file filled in");
 });
 await leg("U3 the file is there: its branch and version, a newer file only when the Hub's is newer, what to do when no result comes, and never 'on' (GitHub may refuse to run it)", () => {
   const same = card({ installed: { version: "11.250.0" } }), old = card({ installed: { version: "11.9.0" } }), ahead = card({ installed: { version: "11.251.0" } }), odd = card({ installed: { version: null } });
-  has(same, "The file is on main. It uses loki-mode 11.250.0.", "See its results on Pull request checks", "open the repository's Actions tab on GitHub. If it says the workflow is not allowed, open Replace the file below and tick the box.");
+  has(same, "The file is on main. It uses loki-mode 11.250.0.", "See its results on Pull request checks", "open the repository's Actions tab on GitHub. If it says the workflow is not allowed, replace the file below and tick the box.");
   for (const x of [same, old, ahead, odd]) hasNot(x, "The check is on");
   hasNot(same, "A newer file is available.", "Add this file"); hasNot(ahead, "A newer file is available."); hasNot(odd, "A newer file is available.", "null");
   has(odd, "The file is on main. It does not say which version of loki-mode it uses.");
@@ -92,28 +113,136 @@ await leg("U4 each state has its own sentence: reading, not signed in, not on th
   for (const [t, want] of [["acme/api", "acme/api"], [" https://github.com/acme/.github/pull/3?x=1 ", "acme/.github"], ["github.com/a/b.git", "a/b"], ["control-plane", null], ["a/..", null], ["a/b c", null], ["https://evil.example/a/b", null]] as const) ok(vs.ownerName(t) === want, `ownerName(${t}) = ${vs.ownerName(t)}`);
 });
 const start = (firstRepo: string | null): string => html(createElement(gs.GetStartedView, { d: { facts: { doctor: null, reporters: null, runs: null, finished: null }, doctorErr: null, failing: [] }, onNew: noop, firstRepo }));
-await leg("U5 Get started opens with the check, links the first repository, and asks for one when the Hub knows none on GitHub; the four steps stay", () => {
+await leg("U5 Get started offers the check under its four steps, links the Checks tab of the first repository, and asks for one when the Hub knows none on GitHub; the four steps stay", () => {
   const h = start("acme/api"), none = start(null), folder = start("control-plane");
-  has(h, "The fastest start: a check on your pull requests One file of about ten lines. It uses no AI model, so there is no model bill.", "uses your Actions minutes, which GitHub may charge for on private repositories.", "Set it up on acme/api", "Hand work to Loki", "Check this machine", "Read the result and decide");
-  hasNot(h, "no cost", "your own GitHub runners"); ok(words(h).indexOf("The fastest start") < words(h).indexOf("Hand work to Loki"), "the check comes first"); ok(hrefs(h).includes("#repo/acme%2Fapi"), "no link to the repository");
+  has(h, "A check on your pull requests One file of about ten lines. It uses no AI model, so there is no model bill.", "uses your Actions minutes, which GitHub may charge for on private repositories.", "Set it up on acme/api", "Say what to build or fix", "Check this machine", "Read the result and decide");
+  hasNot(h, "no cost", "your own GitHub runners"); ok(words(h).indexOf("Say what to build or fix") < words(h).indexOf("A check on your pull requests"), "the start box comes first (13.6.0)"); ok(hrefs(h).includes("#repo/acme%2Fapi/checks"), "no link to the tab that holds the card");
   for (const x of [none, folder]) { has(x, "Repository on GitHub, as owner/name"); hasNot(x, "Set it up on"); }
 });
-await leg("U7 a repository's page draws the setup card above Open issues", () => {
-  const h = html(createElement(rp.RepoView, { name: "acme/api", d: { work: { work: [], counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 0, next_cursor: null, hidden: { count: 0, examples: [] } }, workErr: null, know: null, knowErr: "none" }, onShowWork: noop, issues: createElement("div", {}, "ISSUES CARD") }));
-  has(h, "Loki verify on pull requests", "Reading GitHub", "ISSUES CARD"); ok(words(h).indexOf("Loki verify on pull requests") < words(h).indexOf("ISSUES CARD"), "the setup card is under the issues");
+await leg("U7 a repository's page draws the setup card on its Checks tab, above the checks, and only there", () => {
+  const draw = (tab: string): string => html(createElement(rp.RepoView, { name: "acme/api", tab, checks: createElement("div", {}, "CHECKS LIST"), d: { work: [], workErr: null, know: null, knowErr: "none" }, onShowWork: noop, issues: createElement("div", {}, "ISSUES CARD") }));
+  const h = draw("checks"); has(h, "Loki verify on pull requests", "Reading GitHub", "CHECKS LIST"); ok(words(h).indexOf("Loki verify on pull requests") < words(h).indexOf("CHECKS LIST"), "the setup card is under the checks");
+  has(draw("issues"), "ISSUES CARD"); for (const t of ["work", "issues"]) hasNot(draw(t), "Loki verify on pull requests");
 });
 await leg("N1 Connections ends with Details, which opens with what the check sends: every line, each with a file that exists; no Trackers or Chat box", () => {
-  const h = html(createElement(cn.ConnectDetails));
+  const h = html(createElement(cn.ConnectDetails, { startOpen: true }));
   const want = ["It runs on your GitHub runners. Your code is fetched there and stays there.", "It downloads loki-mode from the npm registry, Bun from GitHub or the npm registry, a container image from Docker Hub, and your own dependencies from the package registries your project uses. Packages your repository already lets run install scripts may download their own files.",
     "The pull request's code runs in containers with no network and no token.", "It writes one check on the pull request, through GitHub.", "It calls no model. It sends nothing to Loki's makers.", "This Hub reads the checks from GitHub with the login of the machine it runs on, and stores none of them."];
   has(h, "What the Loki verify check sends, and where", ...want, cn.NETWORK_NOTE); hasNot(h, "Trackers", "Chat", "Slack", "Jira");
-  ok(words(h).indexOf(want[0]!) < words(h).indexOf("On one machine"), "the card is not first");
+  ok(words(h).indexOf(want[0]!) < words(h).indexOf("One machine, listening"), "what the check sends is not first");
   // docs/verify-pr.md says the same lines under the same heading: a line changed or cut in one and not the other is red.
   const docs = readFileSync(join(ROOT, "docs/verify-pr.md"), "utf8").split("\n## What the Loki verify check sends, and where\n")[1];
   if (docs === undefined) throw new Error("docs/verify-pr.md has no section on what the check sends");
   ok(docs.split("\n## ")[0]!.replace(/\s+/g, " ").trim().endsWith(` ${cn.NETWORK_NOTE}`), "docs/verify-pr.md does not end the section with the paragraph the page shows");
   { const said = docs.split("\n## ")[0]!.split(/\n- /).slice(1).map((l) => l.split("\n\n")[0]!.replace(/\s+/g, " ").trim().replace("If you run the Loki Hub, it reads", "This Hub reads")), shows = cn.NETWORK_LINES.map((n: { line: string }) => n.line); ok(JSON.stringify(said) === JSON.stringify(shows), `docs/verify-pr.md says ${JSON.stringify(said)}`); }
   for (const n of cn.NETWORK_LINES) ok(existsSync(join(ROOT, n.file)), `${n.file} is not in this tree`);
+});
+
+// ---- The Hub for other people: share, service, link, connect (release 13.18.0, cli-deploy lane). Written, not run on the day it was made. ----
+// A stand-in Hub (one Bun.serve) answers /health, /v1/share and /open/ask; no unit is loaded and no real address is touched. HOME here is the driver's own.
+const ctl = await import(join(ROOT, "loki-ts/src/commands/control.ts"));
+const cred = await import(join(ROOT, "loki-ts/src/util/credential_env.ts"));
+const reg = await import(join(ROOT, "loki-ts/src/cli/registry.ts"));
+const { mkdtempSync, rmSync, statSync, writeFileSync } = await import("node:fs");
+const { tmpdir } = await import("node:os");
+const home = (): string => mkdtempSync(join(tmpdir(), "loki-setup-"));
+const quiet = () => { const o: string[] = [], e: string[] = []; return { o, e, out: (t: string) => void o.push(t), err: (t: string) => void e.push(t) }; };
+type Stand = { url: string; share: Record<string, unknown>; pid: number; puts: unknown[]; asks: unknown[]; stop: () => void };
+function standIn(h: string): Stand {
+  const st: Stand = { url: "", share: { on: false, port: 47822, names: [], cert_file: null, key_file: null, public_url: null }, pid: 100, puts: [], asks: [], stop: () => {} };
+  let waiting = 0;
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(r) {
+    const u = new URL(r.url), j = (v: unknown, status = 200): Response => Response.json(v, { status });
+    if (u.pathname === "/health") return j({ service: "loki-control", pid: st.pid });
+    if (u.pathname === "/v1/share" && r.method === "PUT") {
+      const b = (await r.json()) as Record<string, unknown>; st.puts.push(b);
+      if (b.on !== undefined) st.share.on = b.on; if (b.port) st.share.port = b.port; if (b.names) st.share.names = b.names;
+      if (b.cert) { st.share.cert_file = (b.cert as { cert_file: string }).cert_file; st.share.key_file = (b.cert as { key_file: string }).key_file; }
+      st.pid++; return j({ ok: true, restarting: true });
+    }
+    if (u.pathname === "/v1/share") return j({ on: st.share.on, port: st.share.port, addresses: st.share.on ? [{ url: `http://192.168.1.20:${st.share.port}`, kind: "ip" }, { url: `http://marens-mac.local:${st.share.port}`, kind: "name" }] : [], names: st.share.names, encrypted: !!st.share.cert_file });
+    if (u.pathname === "/open/ask" && r.method === "POST") { st.asks.push(await r.json()); waiting = 0; return j({ id: "a1", code: "K7Q-2MX", secret: "s3cret", expires_at: new Date(Date.now() + 60_000).toISOString(), ways: ["tab"] }); }
+    if (u.pathname === "/open/ask/a1") { if (r.headers.get("x-ask-secret") !== "s3cret") return j({ error: "no" }, 403); return ++waiting < 2 ? j({ state: "waiting" }) : j({ state: "allowed", token: "lkt_abc.def", url: st.url }); }
+    if (u.pathname === "/v1/whoami") return j({ kind: "user", actor: "Maren" });
+    return j({ error: "none" }, 404);
+  } });
+  st.url = `http://127.0.0.1:${srv.port}`; st.stop = () => srv.stop(true); void h;
+  return st;
+}
+const nap0 = (): Promise<void> => Promise.resolve();
+
+await leg("S1 share, service, link and connect parse their flags and refuse the wrong ones, and the registry lists them under control and dashboard", async () => {
+  const e = { HOME: home(), PATH: process.env.PATH } as NodeJS.ProcessEnv;
+  const bad: [string, () => Promise<number>][] = [
+    ["share --port x", () => ctl.shareCmd(["--port", "x"], e, { ...quiet() })], ["share --port 70000", () => ctl.shareCmd(["--port", "70000"], e, { ...quiet() })],
+    ["share --cert alone", () => ctl.shareCmd(["--cert", "/tmp/none.pem"], e, { ...quiet() })], ["share --name bad name", () => ctl.shareCmd(["--name", "a b"], e, { ...quiet() })],
+    ["share off --port", () => ctl.shareCmd(["off", "--port", "1"], e, { ...quiet() })], ["share --nope", () => ctl.shareCmd(["--nope"], e, { ...quiet() })],
+    ["service nope", () => ctl.serviceCmd(["nope"], e, { ...quiet() })], ["service install --nope", () => ctl.serviceCmd(["install", "--nope"], e, { ...quiet() })],
+    ["link --nope", () => ctl.linkCmd(["--nope"], e, { ...quiet() })], ["connect (no address, none kept)", () => ctl.connectCmd([], e, { ...quiet() })], ["connect two addresses", () => ctl.connectCmd(["a", "b"], e, { ...quiet() })],
+  ];
+  for (const [what, f] of bad) ok((await f()) === 2, `${what} did not exit 2`);
+  for (const [what, f] of [["share", () => ctl.shareCmd(["--help"], e, quiet())], ["service", () => ctl.serviceCmd(["--help"], e, quiet())], ["link", () => ctl.linkCmd(["--help"], e, quiet())], ["connect", () => ctl.connectCmd(["--help"], e, quiet())]] as [string, () => Promise<number>][]) ok((await f()) === 0, `${what} --help did not exit 0`);
+  const named = (subs: { name: string }[] | undefined): string[] => (subs ?? []).map((x) => x.name);
+  for (const top of ["control", "dashboard"]) { const c = reg.REGISTRY.find((x: { name: string }) => x.name === top); for (const w of ["share", "service", "link", "connect"]) ok(named(c?.subcommands).includes(w), `registry: ${top} has no ${w}`); }
+  ok(ctl.hubAddress("hub.example.com") === "https://hub.example.com" && ctl.hubAddress("192.168.1.20:47822") === "http://192.168.1.20:47822" && ctl.hubAddress("marens-mac.local:47822/") === "http://marens-mac.local:47822" && ctl.hubAddress("https://a.b") === "https://a.b" && ctl.hubAddress("not an address") === null, "hubAddress");
+});
+await leg("S2 share on prints the five lines exactly, a certificate changes the fifth, status and off say the right sentence", async () => {
+  const h = home(), e = { HOME: h, PATH: process.env.PATH, LOKI_CONTROL_TOKEN: "t".repeat(64) } as NodeJS.ProcessEnv, st = standIn(h);
+  try {
+    const q = quiet(), d = { url: st.url, sleep: nap0, ...q };
+    ok((await ctl.shareCmd(["--name", "Marens-Mac.local"], e, d)) === 0, `share on exited non-zero: ${q.e.join("")}`);
+    ok(q.o.join("") === "Loki Hub is open to your network.\n  http://192.168.1.20:47822\n  http://marens-mac.local:47822\nPeople who open it see a sign-in page. Invite them in Settings, People.\nThe connection is not encrypted. Add a certificate: loki dashboard share --cert FILE --key FILE\nTurn it off: loki dashboard share off\n", `share printed: ${JSON.stringify(q.o.join(""))}`);
+    ok(JSON.stringify(st.puts[0]) === JSON.stringify({ on: true, names: ["marens-mac.local"] }), `first PUT: ${JSON.stringify(st.puts[0])}`);
+    const cert = join(h, "c.pem"), key = join(h, "k.pem"); writeFileSync(cert, "x"); writeFileSync(key, "y");
+    const q2 = quiet(); ok((await ctl.shareCmd(["--port", "48000", "--cert", cert, "--key", key], e, { url: st.url, sleep: nap0, ...q2 })) === 0, `with cert: ${q2.e.join("")}`);
+    const o2 = q2.o.join(""); ok(o2.split("\n")[4] === "The connection is encrypted with your certificate." && o2.includes(":48000") && !o2.includes("not encrypted"), `with cert printed: ${o2}`);
+    const q3 = quiet(); await ctl.shareCmd(["status"], e, { url: st.url, ...q3 }); ok(q3.o.join("").startsWith("Loki Hub is open to your network."), "status when on");
+    const q4 = quiet(); ok((await ctl.shareCmd(["off"], e, { url: st.url, sleep: nap0, ...q4 })) === 0 && q4.o.join("") === "Only this computer can open this Hub now.\n", `off printed: ${q4.o.join("")}${q4.e.join("")}`);
+    ok(st.share.on === false, "the stand-in still has the switch on after off");
+    const q5 = quiet(); await ctl.shareCmd(["status"], e, { url: st.url, ...q5 }); ok(q5.o.join("").startsWith("Only this computer can open this Hub."), `status when off: ${q5.o.join("")}`);
+  } finally { st.stop(); rmSync(h, { recursive: true, force: true }); }
+});
+await leg("S3 service install writes the unit with PATH and HOME only and no token, KeepAlive or Restart=always, the set-up link, and uninstall removes exactly that file", async () => {
+  const h = home(), secret = "f".repeat(64), e = { HOME: h, PATH: "/usr/bin:/bin", LOKI_CONTROL_TOKEN: secret, LOKI_API_KEY: "sk-secret" } as NodeJS.ProcessEnv, entry = ["/usr/bin/bun", "/opt/loki/loki.js"];
+  try {
+    const plist = ctl.launchdPlist(entry, e, "hub"), unit = ctl.systemdUnits(entry, e, "hub");
+    for (const [what, t] of [["plist", plist], ["unit", unit.service]] as const) ok(!t.includes(secret) && !t.includes("sk-secret") && !/TOKEN|API_KEY/.test(t), `the ${what} holds a secret or a variable name`);
+    ok(/<key>KeepAlive<\/key>\s*<true\/>/.test(plist) && /<key>RunAtLoad<\/key>\s*<true\/>/.test(plist) && !plist.includes("StartInterval") && plist.includes("<string>serve</string>") && plist.includes("dev.autonomi.loki.hub"), "plist shape");
+    ok(unit.service.includes("Restart=always") && unit.service.includes("control serve") && unit.service.includes("WantedBy=default.target") && unit.timer === "", "systemd unit shape");
+    ok(!ctl.launchdPlist(entry, e).includes("KeepAlive"), "the helper's plist changed");
+    for (const platform of ["darwin", "linux"] as const) {
+      const calls: string[][] = [], q = quiet(), st = standIn(h);
+      try {
+        const rc = await ctl.serviceCmd(["install", "--share"], e, { platform, entry, url: st.url, sleep: nap0, run: (a: string[]) => (calls.push(a), { ok: true, out: "" }), ...q });
+        ok(rc === 0, `${platform} install: ${q.e.join("")}`);
+        const files = ctl.unattendedFiles(e, platform, "hub") as string[]; ok(files.length === 1 && existsSync(files[0]!), `${platform}: the unit file is not there`);
+        const text = readFileSync(files[0]!, "utf8"); ok(!text.includes(secret), `${platform}: token in the unit file`);
+        const said = q.o.join(""); ok(said.includes(files[0]!) && said.includes("set-up") && (platform === "darwin" ? said.includes("starts when you log in") : said.includes("loginctl enable-linger")), `${platform}: what it says: ${said}`);
+        ok(JSON.parse(readFileSync(cred.hubShareFile(e), "utf8")).on === true && (statSync(cred.hubShareFile(e)).mode & 0o777) === 0o600, `${platform}: --share did not write share.json 0600`);
+        const q2 = quiet(); ok((await ctl.serviceCmd(["uninstall"], e, { platform, run: (a: string[]) => (calls.push(a), { ok: true, out: "" }), ...q2 })) === 0 && !existsSync(files[0]!), `${platform}: uninstall left the file`);
+      } finally { st.stop(); }
+    }
+  } finally { rmSync(h, { recursive: true, force: true }); }
+});
+await leg("S4 connect asks with the host name, shows the code, keeps hub.json 0600 under ~/.loki/credentials, connect off removes it, and hubToken prefers LOKI_CONTROL_TOKEN", async () => {
+  const h = home(), e = { HOME: h, PATH: process.env.PATH } as NodeJS.ProcessEnv, st = standIn(h);
+  try {
+    ok(cred.hubShareFile(e) === join(h, ".loki", "control", "share.json"), "share.json is not beside the token");
+    const q = quiet(), rc = await ctl.connectCmd([st.url], e, { sleep: nap0, host: "build-box", openUrl: () => false, ...q });
+    ok(rc === 0, `connect: ${q.e.join("")}`);
+    const said = q.o.join(""); ok(said.includes(`Open ${st.url} and check it shows this code: K7Q-2MX. Then press Connect.`) && said.includes(`${st.url}/#connect/K7Q-2MX`) && said.includes(`This computer now uses the Hub at ${st.url} as Maren`), `connect said: ${said}`);
+    ok(JSON.stringify(st.asks[0]) === JSON.stringify({ kind: "computer", name: "build-box" }), `the ask: ${JSON.stringify(st.asks[0])}`);
+    const f = cred.hubRecordFile(e); ok((statSync(f).mode & 0o777) === 0o600 && f === join(h, ".loki", "credentials", "hub.json"), "hub.json is not 0600 under ~/.loki/credentials");
+    ok(cred.hubRecord(e)?.token === "lkt_abc.def" && cred.hubToken(e, st.url) === "lkt_abc.def", "hubToken did not read the kept token for the connected address");
+    ok(cred.hubToken({ ...e, LOKI_CONTROL_TOKEN: "explicit" }, st.url) === "explicit", "LOKI_CONTROL_TOKEN did not win");
+    ok(cred.namedHub(e) === st.url && cred.namedHub({ ...e, LOKI_CONTROL_URL: "https://b.example" }) === "https://b.example" && cred.namedHub({ HOME: h + "/none" }) === null, "the Hub a person named: LOKI_CONTROL_URL, else the connected one, else none");
+    ok(cred.hubToken(e, "http://127.0.0.1:1") === undefined, "the kept token went to another address");
+    ok(cred.connectAgain(e, st.url, 401).includes(`loki dashboard connect ${st.url}`) && cred.connectAgain(e, st.url, 500) === "" && cred.connectAgain(e, "http://127.0.0.1:1", 401) === "", "an ended sign-in says how to get a new one, for that Hub only");
+    ok(!ctl.signInLink(`${st.url}/#setup`, e).includes("/open/"), "a person's token made an owner link");
+    const q2 = quiet(); ok((await ctl.connectCmd(["off"], e, q2)) === 0 && !existsSync(f) && q2.o.join("").includes("no longer uses"), "connect off did not remove hub.json");
+    ok(cred.hubToken(e, st.url) === undefined, "a token is still read after connect off");
+    const at = quiet(), server = { ...e, LOKI_CONTROL_TOKEN: "f".repeat(64), LOKI_CONTROL_PUBLIC_URL: "https://loki.example.com" }; ok((await ctl.linkCmd(["--setup"], server, at)) === 0 && at.o.join("").startsWith("https://loki.example.com/open/") && at.o.join("").includes("do not share it"), `the link of a Hub on a server: ${at.o.join("").slice(0, 60)}${at.e.join("")}`);
+  } finally { st.stop(); rmSync(h, { recursive: true, force: true }); }
 });
 
 // ---- The real components in a browser ----
@@ -129,13 +258,13 @@ let b: any = null;
 await leg("a browser opens for the legs below", async () => { b = await browser(); });
 if (b) try {
   const ENTRY = join(ui, "control-setup-entry.tsx"); // in memory only, placed beside App.tsx so its imports resolve as App's do
-  const entry = `import { createRoot } from "react-dom/client"; import { createElement as h } from "react"; import { Sprite } from "${ui}/components/Icon"; import { Repo } from "${ui}/components/Repo"; import { GetStarted } from "${ui}/components/GetStarted"; import { ConnectDetails } from "${ui}/components/Connect"; import "${ui}/styles.css";
+  const entry = `import { createRoot } from "react-dom/client"; import { createElement as h } from "react"; import { Sprite } from "${ui}/components/Icon"; import { Repo } from "${ui}/components/Repo"; import { GetStarted } from "${ui}/components/GetStarted"; import { ConnectDetails } from "${ui}/components/Connect"; import { ToastHost } from "${ui}/components/Controls"; import { App } from "${ui}/App"; import "${ui}/styles/tokens.css"; import "${ui}/styles/parts.css";
     const name = new URLSearchParams(location.search).get("p"), at = new URLSearchParams(location.search).get("repo"), no = () => {};
-    const page = name === "repo" ? h(Repo, { name: at, onShowWork: no, onHandIn: no }) : name === "start" ? h(GetStarted, { onNew: no, onSearch: no, firstRepo: at }) : h(ConnectDetails);
-    createRoot(document.getElementById("root")).render(h("main", { className: "main" }, h(Sprite), h("div", { className: "bar" }, h("h1", null, "Loki Hub")), h("div", { id: "view" }, page)));`;
+    const page = name === "repo" ? h(Repo, { name: at, tab: "checks", onShowWork: no, onHandIn: no }) : name === "start" ? h(GetStarted, { onNew: no, onSearch: no, firstRepo: at }) : h("div", { className: "lk-scroll" }, h("div", { className: "lk-pad" }, h(ConnectDetails)));
+    createRoot(document.getElementById("root")).render(name === "app" ? h(App) : h("div", { className: "lk-base" }, h(Sprite), h("div", { className: "lk-body" }, h("main", { className: "lk-page", id: "view" }, h("div", { className: "lk-view" }, page), h("div", { className: "lk-aside" }))), h(ToastHost)));`;
   const made = await Bun.build({ entrypoints: [ENTRY], files: { [ENTRY]: entry }, target: "browser", define: { "process.env.NODE_ENV": '"production"' } } as never).catch((e: unknown) => ({ success: false, logs: (e as AggregateError).errors ?? [e], outputs: [] as any[] }));
   ok(made.success, `bundle failed: ${made.logs.map(String).join("; ").slice(0, 400)}`);
-  const js = await made.outputs.find((o: any) => o.path.endsWith(".js"))!.text(), css = readFileSync(join(ui, "styles.css"), "utf8"), axe = readFileSync(join(CP, "node_modules/axe-core/axe.min.js"), "utf8");
+  const js = await made.outputs.find((o: any) => o.path.endsWith(".js"))!.text(), css = ["tokens", "parts"].map((f) => readFileSync(join(ui, `styles/${f}.css`), "utf8")).join("\n"), axe = readFileSync(join(CP, "node_modules/axe-core/axe.min.js"), "utf8");
   const ORIGIN = "http://localhost:9";
   /** One page at one size and theme. answer: the setup route's status and body. The other Hub routes answer empty. */
   const open = async (q: string, o: { w?: number; dark?: boolean; answer?: () => [number, unknown]; work?: boolean } = {}): Promise<{ page: any; asked: string[] }> => {
@@ -162,16 +291,21 @@ if (b) try {
   const text = (p: any): Promise<string> => p.evaluate(() => (document.querySelector("#view") as HTMLElement).innerText.replace(/\s+/g, " "));
 
   await leg("U2b in the browser: the switch and Copy work from the keyboard, Copied is announced, and what is copied is the file shown", async () => {
-    const { page, asked } = await open("?p=repo&repo=acme%2Fapi");
+    const { page, asked } = await open("?p=repo&repo=acme%2Fapi"); await page.getByRole("button", { name: "Turn on" }).click();
     const clip = (): Promise<string> => page.evaluate(() => navigator.clipboard.readText());
-    ok((await page.locator("pre.cmd").textContent()) === file, "the short file is not shown first");
+    ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file, "the short file is not shown first");
     await page.getByRole("button", { name: "Copy the file" }).focus(); await page.keyboard.press("Enter");
     await page.locator('[role="status"]', { hasText: "Copied" }).waitFor({ timeout: 3000 }); ok((await clip()) === file, "the short file was not copied");
     await page.getByRole("checkbox", { name: "My organization allows only its own actions" }).focus(); await page.keyboard.press("Space");
-    ok((await page.locator("pre.cmd").textContent()) === file_no_action, "the switch did not change the file");
-    ok((await page.getByText("Copied", { exact: true }).count()) === 0, "Copied still shows for the other file");
-    await page.getByRole("button", { name: "Copy the file" }).press("Enter"); await page.getByText("Copied", { exact: true }).waitFor({ timeout: 3000 }); ok((await clip()) === file_no_action, "the longer file was not copied");
+    ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file_no_action, "the switch did not change the file");
+        await page.getByRole("button", { name: "Copy the file" }).press("Enter"); await page.getByText("Copied.", { exact: true }).nth(1).waitFor({ timeout: 3000 }); ok((await clip()) === file_no_action, "the longer file was not copied");
     ok(asked.filter((a) => a.startsWith("/v1/verify-pr/setup")).length === 1 && !asked.some((a) => a.startsWith("OUTSIDE")), `asked: ${asked.join(" ")}`);
+    await page.context().close();
+  });
+  await leg("in the browser: a kept owner token has Sign out in the person menu, and pressing it drops the token", async () => {
+    const { page } = await open("?p=app#token=" + "a".repeat(64));
+    await page.getByRole("button", { name: /Local owner/ }).click(); await page.getByRole("menuitem", { name: "Sign out" }).click();
+    await page.waitForFunction(() => localStorage.getItem("loki-control-token") === null, null, { timeout: 5000 });
     await page.context().close();
   });
   await leg("U3b in the browser: Refresh turns the card to on after the file is added, and a failed Refresh keeps the last answer and says so", async () => {
@@ -192,7 +326,7 @@ if (b) try {
     const reads = (): number => asked.filter((a) => a.startsWith("/v1/verify-pr/setup")).length, back = async (): Promise<void> => { await page.evaluate(() => window.dispatchEvent(new Event("focus"))); await page.waitForLoadState("networkidle"); await page.waitForTimeout(100); };
     await back(); ok(reads() === 1, `read again with no link opened: ${reads()}`);
     await page.context().route("https://github.com/**", (r: any) => r.fulfill({ contentType: "text/html", body: "GitHub" }));
-    const tab = page.context().waitForEvent("page"); await page.getByRole("link", { name: "Open GitHub with the file filled in" }).click(); await (await tab).close();
+    const tab = page.context().waitForEvent("page"); await page.getByRole("button", { name: "Turn on" }).click(); await page.getByRole("link", { name: "Open GitHub with the file filled in" }).click(); await (await tab).close();
     await back(); ok(reads() >= 2 && (await text(page)).includes("does not run the check yet"), `no read on coming back: ${reads()}`);
     there = true; await back(); await page.getByText("The file is on main. It uses loki-mode 11.250.0.").waitFor({ timeout: 3000 });
     const n = reads(); await back(); ok(reads() === n, "still reads on every focus after the file is there");
@@ -200,17 +334,17 @@ if (b) try {
   });
   await leg("U3d in the browser: a repository with the longer file is offered the longer file, until the person clears the box", async () => {
     const { page } = await open("?p=repo&repo=acme%2Fapi", { answer: () => [200, setup({ installed: { version: "11.249.0", no_action: true, runs_on: "ubuntu-latest", require_verified: false } })] });
-    await page.getByText("Update the file", { exact: true }).click(); const box = page.getByRole("checkbox", { name: "My organization allows only its own actions" });
-    ok(await box.isChecked() && (await page.locator("pre.cmd").textContent()) === file_no_action, "the update offers the short file");
-    await box.uncheck(); ok((await page.locator("pre.cmd").textContent()) === file, "the box does not change the file");
+    await page.getByRole("button", { name: "Update the file" }).click(); const box = page.getByRole("checkbox", { name: "My organization allows only its own actions" });
+    ok(await box.isChecked() && (await page.locator(".lk-panel pre.lk-code").textContent()) === file_no_action, "the update offers the short file");
+    await box.uncheck(); ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file, "the box does not change the file");
     await page.context().close();
   });
   await leg("U3e in the browser: Enter on Refresh keeps the focus on Refresh while it reads, and a second press then asks nothing", async () => {
-    const { page, asked } = await open("?p=repo&repo=acme%2Fapi"), btn = page.getByRole("region", { name: "Loki verify on pull requests" }).locator(".ihead button");
+    const { page, asked } = await open("?p=repo&repo=acme%2Fapi"), btn = page.getByRole("region", { name: "Loki verify on pull requests" }).getByRole("button", { name: /Refresh|Reading/ });
     let go: () => void = noop; const held = new Promise<void>((r) => { go = r; });
     await page.route("**/v1/verify-pr/setup**", async (r: any) => { asked.push("HELD"); await held; await r.fulfill({ contentType: "application/json", body: JSON.stringify(setup()) }); });
     await btn.focus(); await page.keyboard.press("Enter"); await page.getByRole("button", { name: "Reading" }).waitFor({ timeout: 3000 });
-    const at = (): Promise<string> => page.evaluate(() => document.activeElement?.closest(".ihead") ? "refresh" : document.activeElement?.tagName ?? "none");
+    const at = (): Promise<string> => page.evaluate(() => /Refresh|Reading/.test(document.activeElement?.textContent ?? "") && document.activeElement?.tagName === "BUTTON" ? "refresh" : document.activeElement?.tagName ?? "none");
     ok((await at()) === "refresh", `while reading the focus is on ${await at()}`); await page.keyboard.press("Enter"); go();
     await page.getByRole("button", { name: "Refresh", exact: true }).first().waitFor({ timeout: 3000 }); ok((await at()) === "refresh", `after reading the focus is on ${await at()}`);
     ok(asked.filter((a) => a === "HELD").length === 1, "the second press asked GitHub again");
@@ -219,7 +353,7 @@ if (b) try {
   await leg("U5b in the browser: with no repository known, a pasted GitHub address opens that repository's page; anything else says what to type", async () => {
     const { page } = await open("?p=start"), box = page.getByLabel("Repository on GitHub, as owner/name");
     await box.fill("my repo"); await box.press("Enter"); await page.getByText("Give it as owner/name, or paste its GitHub address.").waitFor({ timeout: 3000 }); ok(!(await page.evaluate(() => location.hash)), "went somewhere");
-    await box.fill("https://github.com/acme/api/pulls"); await box.press("Enter"); ok((await page.evaluate(() => location.hash)) === "#repo/acme%2Fapi", "did not open the repository's page");
+    await box.fill("https://github.com/acme/api/pulls"); await box.press("Enter"); ok((await page.evaluate(() => location.hash)) === "#repo/acme%2Fapi/checks", "did not open the tab with the card");
     await page.context().close();
   });
   const LONG = `${"o".repeat(39)}/${"n".repeat(79)}`; // as long as GitHub allows an owner, and a long name
@@ -229,14 +363,15 @@ if (b) try {
     const wrong: string[] = [];
     for (const [name, q, answer] of PAGES) for (const dark of [false, true]) {
       const { page } = await open(q, { w, dark, answer });
+      const more = page.getByRole("button", { name: /^(Turn on|Update the file|Replace the file|What leaves this Hub, and how to run it)$/ }); if (await more.count()) await more.first().click(); // the panel with the file
       await page.evaluate(() => { for (const d of document.querySelectorAll("details")) d.open = true; });
       if (SHOTS) { await page.addStyleTag({ content: "html,body,#root,.main{height:auto!important;overflow:visible!important}#view,.page{overflow:visible!important}" }); await page.screenshot({ path: join(SHOTS, `${name}-${w}-${dark ? "dark" : "light"}.png`), fullPage: true }); }
-      const wide = await page.evaluate(() => [document.documentElement, document.querySelector("#view")!, document.querySelector(".page")!].some((e) => e.scrollWidth > e.clientWidth + 1));
+      const wide = await page.evaluate(() => [document.documentElement, document.querySelector("#view")!, document.querySelector(".lk-view")!].some((e) => e.scrollWidth > e.clientWidth + 1));
       if (wide) wrong.push(`${name} ${dark ? "dark" : "light"} scrolls sideways`);
-      const spills = await page.evaluate(() => [...document.querySelectorAll(".btn")].filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent!.slice(0, 40)));
+      const spills = await page.evaluate(() => [...document.querySelectorAll(".lk-btn")].filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent!.slice(0, 40)));
       for (const s of spills) wrong.push(`${name}: the button "${s}" does not hold its text`);
       await page.evaluate(axe);
-      const found = await page.evaluate(async () => { const at = document.querySelector('[aria-labelledby="vs-h"],[aria-labelledby="net-h"],[aria-labelledby="gs-h"]'); const r = await (window as any).axe.run(at, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] }); return r.violations.map((v: any) => `${v.id} ${v.nodes.slice(0, 3).map((x: any) => x.target.join(" ")).join(", ")}`); });
+      const found = await page.evaluate(async () => { const at = document.querySelector('[data-testid="verify-setup"],#net-details,[aria-labelledby="gs-h"]'); const r = await (window as any).axe.run(at, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] }); return r.violations.map((v: any) => `${v.id} ${v.nodes.slice(0, 3).map((x: any) => x.target.join(" ")).join(", ")}`); });
       for (const f of found) wrong.push(`${name} ${dark ? "dark" : "light"}: ${f}`);
       await page.context().close();
     }

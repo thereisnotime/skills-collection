@@ -17,7 +17,9 @@ const cp = await import(join(ROOT, "loki-ts/src/commands/control.ts"));
 const control = { ...cp, liveControlPlane: (e, o = {}) => cp.liveControlPlane(e, { throwaway: false, ...o }), ensureControlPlane: (e, o = {}) => cp.ensureControlPlane(e, { throwaway: false, ...o }) };
 const HOME = process.env.HOME;
 if (!HOME || !/loki-min\./.test(HOME)) { process.stdout.write("FAIL setup: HOME is not the test's throwaway home\n"); process.exit(1); }
-const env = () => ({ HOME, PATH: process.env.PATH, LOKI_CONTROL: "1", LOKI_CONTROL_PORT: "0" });
+// These legs check what an install does with a Hub of another folder; a checkout leaves such a Hub alone unless told by name (cli-entrypoints.sh HG legs), so they say it.
+process.env.LOKI_CONTROL_FROM_SOURCE = "1";
+const env = () => ({ LOKI_CONTROL_FROM_SOURCE: "1", HOME, PATH: process.env.PATH, LOKI_CONTROL: "1", LOKI_CONTROL_PORT: "0" });
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const mine = []; // the sleep children started here: the only PIDs this file may signal
 const tmp = (name) => mkdtempSync(join(HOME, `${name}.`));
@@ -58,7 +60,7 @@ function sup(exits, o = {}) {
 // an explicit port). hubStart: a real `loki control serve` wrapper from this checkout, recorded in `mine` with its server. oldHub: /health exactly as
 // an 11.212.0 Hub answers it (no db), its keeper a process this file started; it stops answering once that keeper is gone.
 const freePort = () => { const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); const p = s.port; s.stop(true); return p === 47821 ? freePort() : p; };
-const denv = (port) => { if (port === 47821) throw new Error("a test must never use port 47821"); return { HOME, PATH: process.env.PATH, LOKI_CONTROL: "1", LOKI_CONTROL_DEFAULT_PORT: String(port), LOKI_CONTROL_AUTOINGEST: "0", LOKI_NO_BROWSER: "1", LOKI_CONTROL_ORPHAN_CHECK_MS: "500", LOKI_CONTROL_START_WAIT_MS: "30000" }; };
+const denv = (port) => { if (port === 47821) throw new Error("a test must never use port 47821"); return { LOKI_CONTROL_FROM_SOURCE: "1", HOME, PATH: process.env.PATH, LOKI_CONTROL: "1", LOKI_CONTROL_DEFAULT_PORT: String(port), LOKI_CONTROL_AUTOINGEST: "0", LOKI_NO_BROWSER: "1", LOKI_CONTROL_ORPHAN_CHECK_MS: "500", LOKI_CONTROL_START_WAIT_MS: "30000" }; };
 const health = async (url) => { try { const h = await (await fetch(`${url}/health`, { signal: AbortSignal.timeout(1000) })).json(); return h?.service === "loki-control" ? h : null; } catch { return null; } };
 const recPid = () => { try { return JSON.parse(readFileSync(join(HOME, ".loki/control/instance.json"), "utf8")).pid; } catch { return null; } };
 const cliArgv = (args) => ["bun", "--no-env-file", "--config=/dev/null", join(ROOT, "loki-ts/src/cli.ts"), ...args];
@@ -288,7 +290,7 @@ const legs = {
     const a = sup([0]), b = sup([2]);
     const [ca, cb] = [await cp.superviseChild(a.deps), await cp.superviseChild(b.deps)];
     if (ca !== 0 || a.spawns !== 1 || a.state.failed) return `exit 0: wrapper ${ca}, ${a.spawns} spawns`;
-    return cb === 2 && b.spawns === 1 && /refused its configuration/.test(b.state.failed?.reason ?? "") ? null : `exit 2: wrapper ${cb}, ${b.spawns} spawns, ${JSON.stringify(b.state.failed)}`;
+    return cb === 2 && b.spawns === 1 && /would not fix/.test(b.state.failed?.reason ?? "") && !/configuration/.test(b.state.failed.reason) ? null : `exit 2: wrapper ${cb}, ${b.spawns} spawns, ${JSON.stringify(b.state.failed)}`;
   },
   "a-requested-restart-is-not-a-crash": async () => {
     const r = sup([75, 75, 75, 75, 75, 75, 75, 0]);
@@ -633,6 +635,25 @@ const legs = {
       const h = n.url ? await health(n.url) : null;
       return n.url === `http://127.0.0.1:${P}` && h?.keeper_pid === n.pid && recPid() === n.pid ? null : `after: ${n.url} ${JSON.stringify(h)} record ${recPid()} ${n.why()}`;
     } finally { b.stop(); c.stop(); await hubStop(n); await hubStop(a); rmSync(join(HOME, ".loki/control/serve.log"), { force: true }); rmSync(svcMain, { force: true }); }
+  },
+  // A second tab, a second window and a restart of the Hub all read one sign-in: the browser holds its own lkb_ in localStorage (one origin, every tab), the Hub keeps its row, and the Hub's token is in no page.
+  "one browser sign-in reads in every tab and survives a restart": async () => {
+    const P = freePort(), e = denv(P), a = await hubStart(e, "control", "serve");
+    try {
+      if (!a.url) return `no Hub: ${a.why()}`;
+      const tok = readFileSync(join(HOME, ".loki/control/token"), "utf8").trim(), cp = await import(join(ROOT, "loki-ts/src/commands/control.ts")), au = await import(join(ROOT, "packages/control-plane/src/server/auth.ts"));
+      const page = await (await fetch(cp.signInLink(`${a.url}/`, e))).text(), lkb = /lkb_[0-9a-f]{12}\.[A-Za-z0-9_-]{43}/.exec(page)?.[0];
+      if (!lkb || page.includes(tok) || !page.includes("localStorage.setItem")) return `the page: ${page.slice(0, 200)}`;
+      const reads = async () => [(await fetch(`${a.url}/v1/runs`, { headers: { authorization: `Bearer ${lkb}` } })).status, (await fetch(`${a.url}/v1/runs`, { headers: { authorization: `Bearer ${lkb}` } })).status];
+      if (JSON.stringify(await reads()) !== "[200,200]") return `two tabs: ${await reads()}`;
+      const named = await fetch(`${a.url.replace("127.0.0.1", "localhost")}/some/page?x=1`, { redirect: "manual" });
+      if (named.status !== 307 || named.headers.get("location") !== `${a.url}/some/page?x=1`) return `localhost: ${named.status} ${named.headers.get("location")}`;
+      const again = await fetch(au.openLink(a.url, tok, ""), { redirect: "manual" });
+      if (again.status !== 200 || (await again.text()).includes(tok)) return "a fresh link did not make another sign-in without the token";
+      await hubStop(a); a.url = null;
+      const b = await hubStart(e, "control", "serve"); Object.assign(a, b);
+      return b.url && JSON.stringify(await reads()) === "[200,200]" ? null : `after a restart: ${b.url} ${b.why()}`;
+    } finally { await hubStop(a); rmSync(join(HOME, ".loki/control/serve.log"), { force: true }); }
   },
 };
 const out = [];

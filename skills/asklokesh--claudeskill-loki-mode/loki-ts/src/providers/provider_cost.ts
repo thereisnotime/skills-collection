@@ -182,6 +182,11 @@ export function withArchivedCosts(lokiRoot: string, ids: string[], keep: (archiv
 }
 /** D48: marker on a result-cost file and the cost event/receipt for a CLI-invoker session that has no provider-reported dollars (recorded as 0, never null). */
 export const UNMETERED = "cli-invoker-unmetered";
+/** The dollars a receipt recorded, or null: none, or the placeholder zero of a session nobody priced. */
+export function receiptUsd(cost: unknown): number | null {
+  const c = (cost ?? {}) as { usd?: unknown; source?: unknown };
+  return typeof c.usd === "number" && !(c.usd === 0 && c.source === UNMETERED) ? c.usd : null;
+}
 /** E-69 "never ran" shape of a result-cost file: a quota error result is always exactly $0, with all four usage counts 0 and source not the unmetered marker. Unreadable or any other shape is not it (an unknown cost must stay in the sum, flagged partial). */
 export function neverRan(path: string, unmeteredMarker: string): boolean {
   try {
@@ -207,4 +212,13 @@ export function stageMedianGapMs(lokiRoot: string, stage: string): number | null
     }
   } catch { return null; }
   return gaps.length > 0 ? median(gaps) : null;
+}
+
+/** Room for the agent program's own instructions in one call's input; a measure for oddInput, never a limit. */
+export const AGENT_FRAME_TOKENS = 50_000;
+/** A call whose input tokens (input + cache read + cache creation of ONE call) exceed what the characters Loki sent could hold plus the agent's own frame. One token never holds less than one character. */
+export const oddInput = (inputTokens: number, charsSent: number): boolean => inputTokens > charsSent + AGENT_FRAME_TOKENS;
+export interface OddInput { calls: number; input_tokens: number; chars_sent: number; phases: string[]; text: string }
+export function oddInputText(o: Omit<OddInput, "text">): string {
+  return `${o.calls} call${o.calls === 1 ? "" : "s"} reported ${o.input_tokens.toLocaleString("en-US")} input tokens for ${o.chars_sent.toLocaleString("en-US")} characters sent: as reported by the agent program, not explained by what Loki sent`;
 }

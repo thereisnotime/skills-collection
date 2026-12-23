@@ -61,12 +61,12 @@ async function proof(r: { dir: string; base: string; head: string }, runner: str
   const js = 'import test from "node:test";\nimport assert from "node:assert";\nimport { multiply } from "./mul.mjs";\ntest("multiply", () => assert.equal(multiply(2, 3), 6));\n';
   const added = await proof(repo({ "package.json": '{"type":"module"}\n' }, { "mul.mjs": mod, "mul.test.mjs": js }), "node", "mul.test.mjs", [{ path: "mul.mjs", base: null, head: mod }]);
   expect("FB3 javascript: a module the change adds gets a stand-in file, and its test counts", added.outcome === "yes" && added.failed?.[0] === "mul.test.mjs", added);
-  expect("FB4 a language stubs are not written in has no stub, and the receipt's words for it are fixed", st.stubLanguage("calc_test.go") === null && st.stubsFor([{ path: "calc.go", base: "", head: "package calc\nfunc Mul() {}\n" }]).length === 0 && st.NO_STUB_LANGUAGE === "stub run not supported", st.stubLanguage("calc_test.go"));
+  expect("FB4 a language stubs are not written in has no stub, and the receipt's words for it are fixed", st.stubLanguage("tests/calc.rs") === null && st.stubsFor([{ path: "calc.rs", base: "", head: "pub fn mul() {}\n" }]).length === 0 && st.NO_STUB_LANGUAGE === "stub run not supported", st.stubLanguage("tests/calc.rs"));
   if (Bun.which("go")) {
     const goSrc = "package calc\n\nfunc Mul(a, b int) int { return a * b }\n";
     const goTest = 'package calc\n\nimport "testing"\n\nfunc TestMul(t *testing.T) {\n\tif Mul(2, 3) != 6 {\n\t\tt.Fatal("wrong")\n\t}\n}\n';
     const g = await proof(repo({ "go.mod": "module calc\n\ngo 1.20\n", "doc.go": "package calc\n" }, { "mul.go": goSrc, "mul_test.go": goTest }), "go", "mul_test.go", [{ path: "mul.go", base: null, head: goSrc }]);
-    expect("FB7 go: a missing name reads 'stub run not supported' and does not count", g.fail_before?.[0]?.class === "missing name" && g.fail_before?.[0]?.with_stubs === "stub run not supported" && !g.fail_before?.[0]?.counted && !(g.failed ?? []).length, g);
+    expect("FB7 go: a package gets a stand-in for the function the change adds, and its test counts by what it asserts", g.fail_before?.[0]?.class === "missing name" && g.fail_before?.[0]?.with_stubs === "assertion" && g.fail_before?.[0]?.counted === true && g.failed?.[0] === "mul_test.go", g);
   } else {
     console.log("  PASS: FB7 skipped: go is not on this machine");
   }
@@ -134,5 +134,54 @@ async function proof(r: { dir: string; base: string; head: string }, runner: str
   const r = repo({ "a.test.ts": test("5") }, { "a.test.ts": test("61") });
   const ctx = { repoDir: r.dir, baseSha: r.base };
   expect("PF7 an acceptance line that holds the new value accepts the edited test; no line, or a line with another value, does not", taskAsksFor(ctx, "a.test.ts", "change add", ["add(2, 3) returns 61"]) && !taskAsksFor(ctx, "a.test.ts", "change add", []) && !taskAsksFor(ctx, "a.test.ts", "change add", ["add(2, 3) returns 610"]), "");
+}
+// EX: a line that gives an example is met only by a check that asks it (proof_rerun.ts exampleOf). Plant: exampleUnasked returns null; EX6 FAILS, and the rows K6 and XvalueL.
+{
+  const pr = await src("engine10/proof_rerun.ts");
+  const x = pr.exampleOf("multiply(-2, 3) returns -6"), asks = (t: string): boolean => pr.asksExample(x, t);
+  expect("EX1 a check that asks only for the type of the answer does not ask the example; one that compares with it does", !asks('process.exit(typeof multiply(-2,3)==="number"?0:1)') && asks("process.exit(multiply(-2,3)===-6?0:1)"), x);
+  expect("EX2 a short name, a table of cases and a list with the answer all ask it", [`const m = c.multiply; m(-2, 3) === -6`, `for (const [a, b, want] of [[-2, 3, -6]]) eq(multiply(a, b), want)`, `multiply; [-2,3]; [6,-6]`, `assert_eq!(multiply(-2i32, 3.0), -6_i64)`].every(asks), x);
+  expect("EX3 the sign is part of a number", !asks("multiply(-2,3) === 6") && !asks("multiply(2,3) === -6"), x);
+  const s = pr.exampleOf('1. `greet("Ann")` returns "hi Ann".');
+  expect("EX4 a string counts by its content, whatever the quotes; another string does not", !!s && pr.asksExample(s, "assert greet('Ann') == 'hi Ann'") && !pr.asksExample(s, "assert greet('Ann') == 'hi Bob'"), s);
+  expect("EX5 a line with no example is not held by this rule", ["total(a, b) has to round its sum", "go run . 0.1 0.2 prints 0.3", "f(2) returns a list", "when it starts, f(2) returns 3"].every((l) => pr.exampleOf(l) === null), "read as an example");
+  const b64 = (t: string): string => Buffer.from(t).toString("base64"), r = repo({ "calc.ts": "export const a = 1;\n" }, { "calc.ts": "export const a = 2;\n" });
+  const run = (code: string) => {
+    const argv = ["bun", "-e", code], shown = argv.join(" ").slice(0, 200);
+    const out = `LOKI-PROOF t RAN 1: 0 ${b64(r.dir)} ${b64(argv.map((a) => `${a}\0`).join(""))} \nLOKI-PROOF t PROVED 1: multiply(-2, 3) returns -6 | exit 0 | cmd: ${shown}| `;
+    return pr.ruleStatus(["multiply(-2, 3) returns -6"], { exit: 0, seconds: 1, proved: 1, failed: 0, tail: "", script_chars: 1, stopped: 0, left: 0, lines: pr.tallyProof(out, "t", r.dir) })[0];
+  };
+  const long = `/* ${"x".repeat(300)} */ process.exit(multiply(-2,3)===-6?0:1)`;
+  const met = run(long), unmet = run('process.exit(typeof multiply(1,1)==="number"?0:1)');
+  expect("EX6 the whole command is read, past the 200 characters of the printed one, and the description of a check asks nothing", met.status === "met" && unmet.status === "unmet" && /asks for what it states\. Write one that calls multiply with -2, 3 and compares with -6\./.test(unmet.reason ?? ""), [met, unmet]);
+  // A test run names no file: the tracked test files that hold the name are read, each alone. Plants: no git grep (EX7 reads unmet); comments kept (EX8 reads met); the files joined (EX10 reads met).
+  const said = (tests: Files, ...argv: string[]) => {
+    const t = repo({ "calc.js": "exports.multiply = () => 0;\n", ...tests }, { "calc.js": "exports.multiply = (a, b) => a * b;\n" });
+    const out = `LOKI-PROOF t RAN 1: 0 ${b64(t.dir)} ${b64(argv.map((a) => `${a}\0`).join(""))} \nLOKI-PROOF t PROVED 1: m | exit 0 | cmd: ${argv.join(" ")}| `;
+    return pr.ruleStatus(["multiply(-2, 3) returns -6"], { exit: 0, seconds: 1, proved: 1, failed: 0, tail: "", script_chars: 1, stopped: 0, left: 0, lines: pr.tallyProof(out, "t", t.dir), facts: { repo: t.dir, base: t.base } })[0].status;
+  };
+  const asking = { "test/calc.test.js": "assert.equal(multiply(-2, 3), -6);\n" };
+  const runs = [said(asking, "npm", "test"), said(asking, "node", "test/calc.test.js")];
+  expect("EX7 an untouched test that asks the example counts for `npm test` as it does when the file is named", runs.join() === "met,met", runs);
+  const comment = said({ "test/calc.test.js": "assert.ok(multiply);\n" }, "sh", "-c", "npm test # multiply -2 3 -6");
+  expect("EX8 what a shell comment of the command says is not asked", comment === "unmet", comment);
+  const other = said(asking, "bun", "-e", 'process.exit(typeof multiply(1,1)==="number"?0:1)');
+  expect("EX9 a command that runs no tests is not answered by a test file it did not run", other === "unmet", other);
+  const split = said({ "test/a.test.js": "multiply(-2, 1);\n", "test/b.test.js": "multiply(3, -6);\n" }, "npm", "test");
+  const under = said({ ...asking, "other/a.test.js": "add(1, 1);\n" }, "pytest", "other/");
+  expect("EX10 the example is not put together out of two files, and a test run of one folder does not read another's", split === "unmet" && under === "unmet", [split, under]);
+  // The command a step recorded is masked as what a run printed is: a key cut at the end of a line too. Plant: maskForModel in ranCommands.
+  const cut = ["sh", "-c", "curl -H x ghp_AbCd1234"], kept = JSON.stringify(pr.tallyProof(`LOKI-PROOF t RAN 1: 0 ${b64(r.dir)} ${b64(cut.map((a) => `${a}\0`).join(""))} \nLOKI-PROOF t PROVED 1: m | exit 0 | cmd: m| `, "t", r.dir)["1"].cmds);
+  expect("EX11 a cut key in a recorded command is masked", kept.includes("REDACTED") && !kept.includes("AbCd1234"), kept);
+  // A step that runs a function of the proof script is read with the function's body. Plant: tallyProof without functionBodies (EX12 reads unmet).
+  const inFn = (script: string): string => {
+    const out = `LOKI-PROOF t RAN 1: 0 ${b64(r.dir)} ${b64("m1\0")} \nLOKI-PROOF t PROVED 1: m | exit 0 | cmd: m1 | `;
+    return pr.ruleStatus(["multiply(-2, 3) returns -6"], { exit: 0, seconds: 1, proved: 1, failed: 0, tail: "", script_chars: 1, stopped: 0, left: 0, lines: pr.tallyProof(out, "t", r.dir, pr.scriptFunctions(script)), facts: { repo: r.dir, base: r.base } })[0].status;
+  };
+  const call = "bun -e 'process.exit(multiply(-2,3)===-6?0:1)'";
+  const own = [inFn(`m1() { ${call}; }\n`), inFn(`ask() {\n  ${call}\n}\nm1() {\n  ask\n}\n`)];
+  expect("EX12 a step that runs a function of the proof script asks what the function and the functions it runs hold", own.join() === "met,met", own);
+  const not = [inFn(`m1() { grep -q multiply calc.ts; }\n`), inFn(`m1() {\n  # multiply -2 3 -6\n  true # multiply -2 3 -6\n}\n`), inFn(`ask() { ${call}; }\nm1() { true; }\n`)];
+  expect("EX13 a function that does not hold the example, holds it in a comment only, or does not run the one that does, asks nothing", not.join() === "unmet,unmet,unmet", not);
 }
 console.log("RULES-DONE");

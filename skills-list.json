@@ -9666,8 +9666,8 @@
       "description": "|-",
       "path": "anthropics--skills/skills/claude-api/SKILL.md",
       "remote_path": "skills/claude-api/SKILL.md",
-      "lines": 641,
-      "words": 16215,
+      "lines": 666,
+      "words": 16298,
       "code_blocks": 3,
       "languages": [
         "python"
@@ -11897,7 +11897,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
       "lines": 723,
-      "words": 10410,
+      "words": 10427,
       "code_blocks": 4,
       "languages": []
     },
@@ -12347,8 +12347,8 @@
       "description": "\"Formats the final manuscript output to target journal style requirements\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/formatter_agent.md",
       "remote_path": "academic-paper/agents/formatter_agent.md",
-      "lines": 1074,
-      "words": 11793,
+      "lines": 1076,
+      "words": 11879,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -12437,8 +12437,8 @@
       "description": "\"Verifies citations against the target journals format requirements and flags non-compliant entries\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
-      "lines": 599,
-      "words": 8133,
+      "lines": 600,
+      "words": 8231,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -24989,7 +24989,7 @@
       "path": "neondatabase--agent-skills/skills/neon-realtime/SKILL.md",
       "remote_path": "skills/neon-realtime/SKILL.md",
       "lines": 209,
-      "words": 2083,
+      "words": 2087,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25003,7 +25003,7 @@
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3126,
+      "words": 3136,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25016,7 +25016,7 @@
       "path": "neondatabase--agent-skills/skills/neon-functions/SKILL.md",
       "remote_path": "skills/neon-functions/SKILL.md",
       "lines": 222,
-      "words": 2227,
+      "words": 2231,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25029,7 +25029,7 @@
       "path": "neondatabase--agent-skills/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "skills/neon-ai-gateway/SKILL.md",
       "lines": 339,
-      "words": 2943,
+      "words": 2951,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25042,7 +25042,7 @@
       "path": "neondatabase--agent-skills/skills/neon-auth/SKILL.md",
       "remote_path": "skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2148,
+      "words": 2152,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25055,7 +25055,7 @@
       "path": "neondatabase--agent-skills/skills/neon-object-storage/SKILL.md",
       "remote_path": "skills/neon-object-storage/SKILL.md",
       "lines": 230,
-      "words": 2163,
+      "words": 2167,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25068,7 +25068,7 @@
       "path": "neondatabase--agent-skills/skills/neon/SKILL.md",
       "remote_path": "skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3514,
+      "words": 3523,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25149,7 +25149,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-realtime/SKILL.md",
       "lines": 209,
-      "words": 2083,
+      "words": 2087,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25163,7 +25163,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3126,
+      "words": 3136,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25176,7 +25176,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-functions/SKILL.md",
       "lines": 222,
-      "words": 2227,
+      "words": 2231,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25189,7 +25189,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
       "lines": 339,
-      "words": 2943,
+      "words": 2951,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25202,7 +25202,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2148,
+      "words": 2152,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25215,7 +25215,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-object-storage/SKILL.md",
       "lines": 230,
-      "words": 2163,
+      "words": 2167,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25228,7 +25228,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3514,
+      "words": 3523,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25240,7 +25240,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-realtime/SKILL.md",
       "lines": 209,
-      "words": 2083,
+      "words": 2087,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25254,7 +25254,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3126,
+      "words": 3136,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25267,7 +25267,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-functions/SKILL.md",
       "lines": 222,
-      "words": 2227,
+      "words": 2231,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25280,7 +25280,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-ai-gateway/SKILL.md",
       "lines": 339,
-      "words": 2943,
+      "words": 2951,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25293,7 +25293,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2148,
+      "words": 2152,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25306,7 +25306,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-object-storage/SKILL.md",
       "lines": 230,
-      "words": 2163,
+      "words": 2167,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25319,7 +25319,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3514,
+      "words": 3523,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -25331,7 +25331,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-realtime/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-realtime/SKILL.md",
       "lines": 209,
-      "words": 2083,
+      "words": 2087,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -25345,7 +25345,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3126,
+      "words": 3136,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25358,7 +25358,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-functions/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-functions/SKILL.md",
       "lines": 222,
-      "words": 2227,
+      "words": 2231,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -25371,7 +25371,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
       "lines": 339,
-      "words": 2943,
+      "words": 2951,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25384,7 +25384,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-auth/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-auth/SKILL.md",
       "lines": 168,
-      "words": 2148,
+      "words": 2152,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25397,7 +25397,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-object-storage/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-object-storage/SKILL.md",
       "lines": 230,
-      "words": 2163,
+      "words": 2167,
       "code_blocks": 10,
       "languages": [
         "bash",
@@ -25410,7 +25410,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon/SKILL.md",
       "lines": 267,
-      "words": 3514,
+      "words": 3523,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -148765,8 +148765,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-ops/references/ci-demand-and-notifications.md",
       "remote_path": "github-ops/references/ci-demand-and-notifications.md",
-      "lines": 362,
-      "words": 3517,
+      "lines": 386,
+      "words": 3727,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -150049,7 +150049,7 @@
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "remote_path": "daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "lines": 620,
-      "words": 6872,
+      "words": 6933,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -152730,8 +152730,8 @@
       "description": ">",
       "path": "affaan-m--everything-claude-code/.kiro/skills/security-review/SKILL.md",
       "remote_path": ".kiro/skills/security-review/SKILL.md",
-      "lines": 498,
-      "words": 1680,
+      "lines": 512,
+      "words": 1788,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -159642,8 +159642,8 @@
       "description": "Security review checklist and patterns for adding authentication, handling user input, managing secrets, creating API endpoints, or implementing payment and sensitive features.",
       "path": "affaan-m--everything-claude-code/.agents/skills/security-review/SKILL.md",
       "remote_path": ".agents/skills/security-review/SKILL.md",
-      "lines": 609,
-      "words": 2757,
+      "lines": 623,
+      "words": 2865,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -164610,8 +164610,8 @@
       "description": "\u8a8d\u8a3c\u306e\u8ffd\u52a0\u3001\u30e6\u30fc\u30b6\u30fc\u5165\u529b\u306e\u51e6\u7406\u3001\u30b7\u30fc\u30af\u30ec\u30c3\u30c8\u306e\u64cd\u4f5c\u3001API\u30a8\u30f3\u30c9\u30dd\u30a4\u30f3\u30c8\u306e\u4f5c\u6210\u3001\u652f\u6255\u3044/\u6a5f\u5bc6\u6a5f\u80fd\u306e\u5b9f\u88c5\u6642\u306b\u3053\u306e\u30b9\u30ad\u30eb\u3092\u4f7f\u7528\u3057\u307e\u3059\u3002\u5305\u62ec\u7684\u306a\u30bb\u30ad\u30e5\u30ea\u30c6\u30a3\u30c1\u30a7\u30c3\u30af\u30ea\u30b9\u30c8\u3068\u30d1\u30bf\u30fc\u30f3\u3092\u63d0\u4f9b\u3057\u307e\u3059\u3002",
       "path": "affaan-m--everything-claude-code/docs/ja-JP/skills/security-review/SKILL.md",
       "remote_path": "docs/ja-JP/skills/security-review/SKILL.md",
-      "lines": 495,
-      "words": 1199,
+      "lines": 509,
+      "words": 1255,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -165486,8 +165486,8 @@
       "description": "Use this skill when adding authentication, handling user input, working with secrets, creating API endpoints, or implementing payment/sensitive features. Provides comprehensive security checklist and ",
       "path": "affaan-m--everything-claude-code/docs/zh-TW/skills/security-review/SKILL.md",
       "remote_path": "docs/zh-TW/skills/security-review/SKILL.md",
-      "lines": 495,
-      "words": 1305,
+      "lines": 509,
+      "words": 1358,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -165899,8 +165899,8 @@
       "description": "\uc778\uc99d \ucd94\uac00, \uc0ac\uc6a9\uc790 \uc785\ub825 \ucc98\ub9ac, \uc2dc\ud06c\ub9bf \uad00\ub9ac, API \uc5d4\ub4dc\ud3ec\uc778\ud2b8 \uc0dd\uc131, \uacb0\uc81c/\ubbfc\uac10\ud55c \uae30\ub2a5 \uad6c\ud604 \uc2dc \uc774 \uc2a4\ud0ac\uc744 \uc0ac\uc6a9\ud558\uc138\uc694. \ud3ec\uad04\uc801\uc778 \ubcf4\uc548 \uccb4\ud06c\ub9ac\uc2a4\ud2b8\uc640 \ud328\ud134\uc744 \uc81c\uacf5\ud569\ub2c8\ub2e4.",
       "path": "affaan-m--everything-claude-code/docs/ko-KR/skills/security-review/SKILL.md",
       "remote_path": "docs/ko-KR/skills/security-review/SKILL.md",
-      "lines": 505,
-      "words": 1720,
+      "lines": 519,
+      "words": 1826,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -166793,8 +166793,8 @@
       "description": "Usar este skill al agregar autenticaci\u00f3n, manejar entradas de usuario, trabajar con secretos, crear endpoints de API o implementar funcionalidades de pago/sensibles. Proporciona lista de verificaci\u00f3n ",
       "path": "affaan-m--everything-claude-code/docs/es/skills/security-review/SKILL.md",
       "remote_path": "docs/es/skills/security-review/SKILL.md",
-      "lines": 504,
-      "words": 1881,
+      "lines": 519,
+      "words": 2008,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -167713,8 +167713,8 @@
       "description": "Kimlik do\u011frulama eklerken, kullan\u0131c\u0131 girdisi i\u015flerken, secret'larla \u00e7al\u0131\u015f\u0131rken, API endpoint'leri olu\u015ftururken veya \u00f6deme/hassas \u00f6zellikler uygularken bu skill'i kullan\u0131n. Kapsaml\u0131 g\u00fcvenlik kontrol li",
       "path": "affaan-m--everything-claude-code/docs/tr/skills/security-review/SKILL.md",
       "remote_path": "docs/tr/skills/security-review/SKILL.md",
-      "lines": 496,
-      "words": 1677,
+      "lines": 510,
+      "words": 1776,
       "code_blocks": 22,
       "languages": [
         "bash",
@@ -170425,8 +170425,8 @@
       "description": "\u5728\u6dfb\u52a0\u8eab\u4efd\u9a8c\u8bc1\u3001\u5904\u7406\u7528\u6237\u8f93\u5165\u3001\u5904\u7406\u673a\u5bc6\u4fe1\u606f\u3001\u521b\u5efaAPI\u7aef\u70b9\u6216\u5b9e\u73b0\u652f\u4ed8/\u654f\u611f\u529f\u80fd\u65f6\u4f7f\u7528\u6b64\u6280\u80fd\u3002\u63d0\u4f9b\u5168\u9762\u7684\u5b89\u5168\u68c0\u67e5\u6e05\u5355\u548c\u6a21\u5f0f\u3002",
       "path": "affaan-m--everything-claude-code/docs/zh-CN/skills/security-review/SKILL.md",
       "remote_path": "docs/zh-CN/skills/security-review/SKILL.md",
-      "lines": 528,
-      "words": 1352,
+      "lines": 542,
+      "words": 1449,
       "code_blocks": 22,
       "languages": [
         "bash",

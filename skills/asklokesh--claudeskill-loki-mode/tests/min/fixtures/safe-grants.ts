@@ -24,7 +24,7 @@ app.use("*", (c, next) => {
   const actor = who === "owner" ? { kind: "owner", label: "owner:test" } : who === "user" ? { kind: "user", label: "user:ann", orgId: "o1", tokenId: "", userId: "u1", role: "admin", scopes: [], repos: null, company: null } : who === "stranger" ? { kind: "user", label: "user:bo", orgId: "o2", tokenId: "", userId: "u2", role: "admin", scopes: [], repos: null, company: null } : { kind: "service", label: who, orgId: "", tokenId: "", userId: null, role: "viewer", scopes: [], ...(who.startsWith("run:") ? { item: who.slice(4) } : {}), repos: null, company: null };
   return actorStore.run(actor, next);
 });
-mount({ app, act: app, db: { $client: sqlite }, sqlite, repoDir: process.cwd() });
+mount({ app, act: app, db: { $client: sqlite }, sqlite, repoDir: process.cwd(), peerIsLoopback: () => true });
 const call = async (method: string, path: string, body?: unknown, who = "owner") => {
   const r = await app.request(path, { method, headers: { "content-type": "application/json", "x-actor": who }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
   return { status: r.status, j: (await r.json()) as Record<string, any> };
@@ -34,6 +34,7 @@ const good = { goal: "g1", actions: ["pr.open"], repos: ["acme/app"], targets: [
 
 // pure rules
 check("production is never granted", G.neverGranted({ action: "deploy.preview", environment: "production" }) !== null);
+check("G-M1 a grant for merge:main is refused as an action no grant can cover", /is not one a grant can cover/.test(G.neverGranted({ action: "merge:main" }) ?? "") && !G.GRANT_ACTION_RE.test("merge:main"));
 check("a data change is never granted", G.neverGranted({ action: "merge:data-migration" }) !== null);
 check("an unknown action is never granted", G.neverGranted({ action: "frobnicate" }) !== null);
 check("pr.open is grantable", G.neverGranted({ action: "pr.open" }) === null);

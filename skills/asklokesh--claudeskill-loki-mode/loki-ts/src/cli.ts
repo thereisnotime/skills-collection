@@ -12,7 +12,7 @@
 import { runVersion } from "./commands/version.ts";
 import { runProvider } from "./commands/provider.ts";
 import { runKnowledge, runMemory } from "./commands/memory.ts";
-import { installCrashHandlers } from "./runner/crash.ts";
+import { endPlainly, endQuietly, installCrashHandlers, outputGone } from "./runner/crash.ts";
 
 async function dispatch(argv: readonly string[]): Promise<number> {
   const cmd = argv[0];
@@ -129,14 +129,6 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return 2;
     }
 
-    case "trust": {
-      // The per-path Seal record behind an earned merge, and the merge gate's own decision (--check). bash cmd_trust hands off here.
-      // D3: LOKI_OUTCOMES_SOURCE=control adds the Control Plane accuracy ledger; unset, the call below is the only one made
-      const { runTrust, runTrustControl, outcomesFromControl } = await import("./commands/trust.ts");
-      if (outcomesFromControl()) return runTrustControl(rest);
-      return runTrust(rest);
-    }
-
     case "rollback": {
       // v7.5.2: wire the checkpoint rollback API (was dead code per H4).
       const { runRollback } = await import("./commands/rollback.ts");
@@ -154,6 +146,10 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     case "receipt": {
       // The signed receipt of a run, by run id (.loki/runs/<run id>/receipt.json). The bash
       // cmd_proof hands these subcommands here and keeps only releases, passport and chain.
+      if (process.env["LOKI_E10_STAGE"] && ["show", "open", "share", "bundle", "md", "files"].includes(rest[0] ?? "")) {
+        process.stderr.write("loki receipt: refused: this shell is inside a Loki build session (LOKI_E10_STAGE is set), and a receipt says what the independent checks ran and printed\n");
+        return 2;
+      }
       const { runProof } = await import("./commands/proof.ts");
       return runProof(rest);
     }
@@ -203,10 +199,10 @@ async function dispatch(argv: readonly string[]): Promise<number> {
     }
 
     case "dashboard": {
-      // `loki dashboard` (also `dashboard open` and `dashboard start`) is `loki control open`; `dashboard stop` and `dashboard status` are `control stop|status`. bin/loki sends `dashboard` to the bash CLI,
+      // `loki dashboard` (also `dashboard open` and `dashboard start`) is `loki control open`; `dashboard stop|status|share|service|link|connect` are the same words of `control`. bin/loki sends `dashboard` to the bash CLI,
       // whose cmd_dashboard calls the same `control open` and keeps the classic server's stop/status/url; this arm serves the Bun entry run directly.
       const { runControl } = await import("./commands/control.ts");
-      if (rest[0] === "stop" || rest[0] === "status") return runControl(rest); // #743: `loki dashboard stop|status` are the Control Plane's
+      if (["stop", "status", "share", "service", "link", "connect"].includes(rest[0] ?? "")) return runControl(rest);
       return runControl(["open", ...rest.filter((a, i) => !(i === 0 && (a === "open" || a === "start")))]);
     }
 
@@ -262,6 +258,8 @@ async function dispatch(argv: readonly string[]): Promise<number> {
           "                  loki deploy status when delivery.json is set.",
           "  merge-policy    Which VERIFIED changes may merge without a reviewer. Driven by",
           "                  loki merge policy.",
+          "  journeys        The journeys a person confirmed. Driven by loki journeys.",
+          "  deliver         Delivery from pull request to live. Driven by loki deliver.",
           "",
           "These commands are wired into Loki's own commands and may change",
           "without notice. Do not script against them.",
@@ -360,6 +358,14 @@ async function dispatch(argv: readonly string[]): Promise<number> {
         const { runMergePolicyCli } = await import("./ship/cli.ts");
         return runMergePolicyCli(rest.slice(1));
       }
+      if (subcmd === "journeys") {
+        const { runJourneysCli } = await import("./ship/cli.ts");
+        return runJourneysCli(rest.slice(1));
+      }
+      if (subcmd === "deliver") {
+        const { runDeliverCli } = await import("./ship/cli.ts");
+        return runDeliverCli(rest.slice(1));
+      }
       process.stderr.write(`Unknown internal subcommand: ${subcmd}\n`);
       process.stderr.write(`Run 'loki internal --help' for the supported list.\n`);
       return 2;
@@ -425,6 +431,11 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       return runWorkspaceCli(rest);
     }
 
+    case "wide": {
+      const { runWide } = await import("./commands/wide.ts");
+      return runWide(rest);
+    }
+
     case "verify": {
       const { isReceiptForm, runVerify } = await import("./verify/command.ts");
       if (!isReceiptForm(rest)) return runVerify(rest);
@@ -475,7 +486,7 @@ async function dispatch(argv: readonly string[]): Promise<number> {
       // D3: `loki outcomes` is a bash command; autonomy/loki cmd_outcomes hands it here only with LOKI_OUTCOMES_SOURCE=control. Unset, it is
       // an unknown command here, as before.
       if (cmd === "outcomes" && process.env.LOKI_OUTCOMES_SOURCE === "control") {
-        const { runOutcomesControl } = await import("./commands/trust.ts");
+        const { runOutcomesControl } = await import("./commands/outcomes.ts");
         return runOutcomesControl(rest);
       }
       // Unknown command: print help and exit 2. Bash-owned commands are
@@ -516,19 +527,21 @@ const FILE_VERBS: ReadonlySet<string> = new Set(["proof", "receipt", "verify", "
 async function followRun(argv: readonly string[]): Promise<void> {
   if (argv[0] === "verify") return; // the change in this folder; a run's receipt is asked for as `engine10 verify`
   const [first, ...rest] = argv, args = first === "engine10" || first === "internal" ? rest : argv, verb = args[0] ?? "";
-  const asks = RUN_VERBS.has(verb) || (verb === "runner" && args[1] === "give"); // the run to hand over is where it worked
+  const isRun = (a: string | undefined): boolean => /^e10-[A-Za-z0-9-]+$/.test(a ?? ""), back = args.indexOf("--resume");
+  const goesOn = back >= 0 && ["engine10", "start", "quick"].includes(first ?? "") ? [args[back + 1], args[back - 1]].find(isRun) : undefined; // `loki start --resume <run>`, the command a finished run names when its pull request was not opened; bin/loki passes it on as `engine10 <run> --resume`
+  const asks = RUN_VERBS.has(verb) || goesOn !== undefined || (verb === "runner" && args[1] === "give"); // the run to hand over is where it worked
   if (verb === "app-proof" && ["safety", "accept"].includes(args[1] ?? "")) return; // about this folder's app, not about a run
   if (!asks || args.includes("--help") || args.includes("-h") || args.includes("--audit")) return; // --audit takes a commit range of this checkout, not a run
   const here = process.cwd(), named = process.env["LOKI_DIR"], { resolve } = await import("node:path");
   if (process.env["LOKI_E10_REPO_DIR"] || process.env["LOKI_ISOLATED_WORKTREE"] || (named && resolve(named) !== resolve(here, ".loki"))) return;
-  const { runHome } = await import("./util/repo_record.ts"), at = runHome(here, args.slice(1).find((a) => /^e10-[A-Za-z0-9-]+$/.test(a)));
+  const { runHome } = await import("./util/repo_record.ts"), at = runHome(here, goesOn ?? args.slice(1).find(isRun));
   if (!at) return;
   process.env["LOKI_DIR"] = at.loki;
   if (!at.dir || FILE_VERBS.has(verb)) return;
   process.env["LOKI_FOLLOWED_FROM"] = here; // the folder the person typed in: `loki stop` marks that folder's open program, not the run's worktree
   process.chdir(at.dir);
   process.env["PWD"] = at.dir;
-  if (verb === "answer" || verb === "resume") Object.assign(process.env, { LOKI_ISOLATED_WORKTREE: at.dir, LOKI_KEEP_RUN_BRANCH: "1" }); // the run goes on in its own worktree, never in one more
+  if (goesOn || verb === "answer" || verb === "resume") Object.assign(process.env, { LOKI_ISOLATED_WORKTREE: at.dir, LOKI_KEEP_RUN_BRANCH: "1" }); // the run goes on in its own worktree, never in one more
 }
 const ownsStop = (): boolean => (globalThis as Record<symbol, unknown>)[Symbol.for("loki.ownsStopSignals")] === true;
 process.on("SIGINT", () => { if (!ownsStop()) process.exit(130); });
@@ -544,6 +557,12 @@ if (!["completion", "version", "internal"].includes(Bun.argv[2] ?? "")) { // bin
   const { takeHandedOver } = await import("./util/credential_env.ts"), lost = takeHandedOver(); // #955: what this process may not show in its environment comes over a pipe
   if (lost !== null) process.stderr.write(`loki: ${lost}\n`);
 }
-await followRun(Bun.argv.slice(2));
-const code = await dispatch(Bun.argv.slice(2));
+let code = 0;
+try {
+  await followRun(Bun.argv.slice(2));
+  code = await dispatch(Bun.argv.slice(2));
+} catch (e) {
+  if (!outputGone(e)) process.exit(endPlainly(e));
+  endQuietly();
+}
 process.exit(code);

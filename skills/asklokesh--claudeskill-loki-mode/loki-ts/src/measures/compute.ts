@@ -1,10 +1,13 @@
 // Every figure is made here from the rows of its measure (defs.ts): n is always the length of rowsOf, so a number and the list behind it cannot differ.
 // Pure: facts in, numbers and words out. No database and no fetch.
 import { CHANGE_PCT_MIN, DAY_MS, MEASURES, PCT_MIN, pieceAt, SIX, STAY_DAYS } from "./defs.ts";
+import { costPerKept, KEPT_MIN, keptText } from "./kept.ts";
 import type { Deploy, Facts, Figure, MeasureId, Period, Piece, Row, Scope, Whose } from "./types.ts";
 
 /** The key a split uses for work that has no value for the dimension (no repository, no team, no model). */
 export const NONE = "(none)";
+/** What a row without that thing is called: NONE is its key in an address, never a word a person reads. */
+const NONE_NAME = { repo: "No repository", org: "No organisation", team: "No team", model: "Model not recorded", person: "Person not recorded" } as const;
 type Address = (id: MeasureId, more?: Record<string, string>) => string;
 
 const same = (v: string | null | undefined, want: string | undefined): boolean => want === undefined || want === "" || (want === NONE ? v == null || v === "" : (v ?? "").toLowerCase() === want.toLowerCase());
@@ -14,20 +17,21 @@ const teamIs = (p: Piece, want: string | undefined): boolean => want === undefin
  *  and how the work stands now (ended, waiting, running) is counted only where its newest try is. Pure; the newest answer for one
  *  set of facts is kept, because every figure of a page asks for the same one. */
 export function scoped(f: Facts, s: Scope): Facts {
-  const key = JSON.stringify([s.org, s.team, s.repo, s.model, s.person]), have = lastScope.get(f);
+  const key = JSON.stringify([s.org, s.team, s.repo, s.model, s.person, s.goal]), have = lastScope.get(f);
   if (have?.key === key) return have.facts;
-  let pieces: Piece[] = f.pieces.map((p) => ({ ...p, repo: p.repo === null ? null : p.repo.toLowerCase() })).filter((p) => same(p.org, s.org) && teamIs(p, s.team) && same(p.repo, s.repo));
+  let pieces: Piece[] = f.pieces.map((p) => ({ ...p, repo: p.repo === null ? null : p.repo.toLowerCase() })).filter((p) => same(p.org, s.org) && teamIs(p, s.team) && same(p.repo, s.repo) && same(p.goal_id, s.goal));
   if (s.model || s.person) {
     pieces = pieces.filter((p) => !p.run || (same(p.run.model, s.model) && same(p.run.person, s.person))).map((p) => { const tries = p.tries.filter((t) => same(t.model, s.model) && same(t.person, s.person)); return { ...p, tries, ...(tries[tries.length - 1] === p.tries[p.tries.length - 1] ? {} : { elsewhere: true }) }; }).filter((p) => p.tries.length > 0 || !!p.run);
   }
   const ids = new Set(pieces.map((p) => p.id)), repos = new Set(pieces.map((p) => p.repo));
   const keep = (d: Deploy): boolean => {
     if (!same(d.org, s.org) || !same(d.repo?.toLowerCase() ?? null, s.repo)) return false;
-    if (s.model || s.person) return d.piece_id !== null && ids.has(d.piece_id);
+    if (s.model || s.person || s.goal) return d.piece_id !== null && ids.has(d.piece_id);
     if (s.team) return repos.has(d.repo?.toLowerCase() ?? null);
     return true;
   };
-  const facts = { ...f, pieces, deploys: f.deploys.filter(keep).map((d) => ({ ...d, repo: d.repo?.toLowerCase() ?? null })) };
+  const delivered = f.delivered?.filter((d) => same(d.org, s.org) && same(d.repo?.toLowerCase() ?? null, s.repo) && (!(s.model || s.person || s.goal) || (d.piece_id !== null && ids.has(d.piece_id))) && (!s.team || repos.has(d.repo?.toLowerCase() ?? null)));
+  const facts = { ...f, pieces, deploys: f.deploys.filter(keep).map((d) => ({ ...d, repo: d.repo?.toLowerCase() ?? null })), ...(delivered ? { delivered: delivered.map((d) => ({ ...d, repo: d.repo?.toLowerCase() ?? null })) } : {}) };
   lastScope.set(f, { key, facts });
   return facts;
 }
@@ -73,6 +77,8 @@ const slowestTenth = (a: number[]): number | null => {
   return s[Math.min(s.length - 1, Math.ceil(s.length * 0.9) - 1)]!;
 };
 const microsOf = (rows: readonly Row[]): number => rows.reduce((n, r) => n + Math.round((r.usd ?? 0) * 1e6), 0);
+/** What these sessions cost in dollars, or null when none of them has a known price: that is not measured, never $0.00. */
+const moneyOf = (rows: readonly Row[]): number | null => (rows.some((r) => r.usd !== null && (r.priced || r.usd > 0)) ? microsOf(rows) / 1e6 : null);
 const tally = (rows: readonly Row[]): [string, number][] => {
   const m = new Map<string, number>();
   for (const r of rows) m.set(r.result, (m.get(r.result) ?? 0) + 1);
@@ -87,16 +93,25 @@ const before = (p: Period): { prev: Period; days: number } => {
 /** "Cost per delivered piece": the money spent in the period, failed work included, over the pieces delivered in it. */
 export function costPerDelivered(f: Facts, s: Scope, p: Period): string {
   const sf = scoped(f, s);
-  const delivered = MEASURES.delivered.rows(sf, s, p).length, spent = MEASURES.spent.rows(sf, s, p);
+  const delivered = MEASURES.delivered.rows(sf, s, p).length, spent = moneyOf(MEASURES.spent.rows(sf, s, p));
   if (delivered === 0) return "Nothing delivered";
-  return spent.length === 0 ? "Not measured" : usdText(microsOf(spent) / 1e6 / delivered);
+  return usdText(spent === null ? null : spent / delivered);
+}
+
+/** "Cost per such change": the money of every try of the settled changes over the ones merged as delivered and still standing. */
+export function costPerKeptText(f: Facts, s: Scope, p: Period): string {
+  const sf = scoped(f, s), settled = MEASURES.settled.rows(sf, s, p);
+  if (settled.length < KEPT_MIN) return "Not enough yet";
+  const usd = settled.some((r) => !r.priced || r.usd === null) ? null : microsOf(settled) / 1e6;
+  const per = costPerKept(usd, MEASURES.kept.rows(sf, s, p).length);
+  return per === null ? "Not measured" : usdText(per);
 }
 
 /** One number with the rows it counts. n === rowsOf(...).length always; a count never reads 0 where nothing was recorded at all. */
 export function figure(id: MeasureId, f: Facts, s: Scope, p: Period, address: Address): Figure {
   const m = MEASURES[id], sf = scoped(f, s), rows = m.rows(sf, s, p), n = rows.length;
   const base = { id, name: m.name, n, of: null as number | null, rows: address(id), change: null as string | null };
-  if (f.pieces.length === 0 && f.deploys.length === 0) return { ...base, value: null, text: "Nothing recorded yet", note: "", unmeasured: m.unmeasured };
+  if (f.pieces.length === 0 && f.deploys.length === 0 && id !== "person_acts" && id !== "opened_to_live") return { ...base, value: null, text: "Nothing recorded yet", note: "", unmeasured: m.unmeasured };
   const other = (x: MeasureId): Row[] => MEASURES[x].rows(sf, s, p);
   let value: number | null = n, text = String(n), note = "", unmeasured: string | null = null;
   switch (id) {
@@ -104,6 +119,17 @@ export function figure(id: MeasureId, f: Facts, s: Scope, p: Period, address: Ad
       const noPr = other("finished_no_pr").length, unread = other("pr_not_read").length;
       note = [noPr ? `${noPr} finished with no pull request` : "", unread ? `${unread} ${plural(unread, "pull request")} not read` : ""].filter(Boolean).join("; ");
       if (unread) unmeasured = m.unmeasured;
+      break;
+    }
+    case "kept": {
+      const settled = other("settled"), early = other("too_early").length;
+      const count = (result: string): number => settled.filter((r) => r.result === result).length;
+      const edited = count("merged after a person's edit"), back = count("taken back"), closed = count("closed without a merge"), unknown = count("merged, not compared with what Loki delivered");
+      base.of = settled.length;
+      value = settled.length === 0 ? null : n;
+      text = keptText(n, settled.length);
+      note = [edited ? `${edited} edited by a person first` : "", back ? `${back} taken back` : "", closed ? `${closed} closed without a merge` : "", unknown ? `${unknown} not compared` : "", early ? `${early} too early to say` : ""].filter(Boolean).join("; ");
+      if (settled.length === 0 || unknown || early) unmeasured = m.unmeasured;
       break;
     }
     case "standing_known": {
@@ -119,7 +145,7 @@ export function figure(id: MeasureId, f: Facts, s: Scope, p: Period, address: Ad
       break;
     }
     case "waiting":
-      note = n ? `oldest ${durText(rows[0]!.at === null ? null : Date.parse(f.now) - Date.parse(rows[0]!.at))}` : "nothing waits";
+      note = !n ? "nothing waits" : rows[0]!.at === null ? "since when is not recorded" : `oldest ${durText(Date.parse(f.now) - Date.parse(rows[0]!.at))}`;
       break;
     case "not_delivered": {
       const top = tally(rows)[0];
@@ -133,10 +159,24 @@ export function figure(id: MeasureId, f: Facts, s: Scope, p: Period, address: Ad
       note = value === null ? "no time to show" : `middle case; slowest tenth over ${durText(slowestTenth(ms))}`;
       break;
     }
+    case "person_acts": {
+      value = n === 0 ? null : rows.reduce((t, r) => t + r.n!, 0) / n;
+      text = value === null ? "not measured" : String(Math.round(value * 10) / 10);
+      note = n === 0 ? "" : `over ${n} ${plural(n, "change")} that went live`;
+      if (n === 0) unmeasured = m.unmeasured;
+      break;
+    }
+    case "opened_to_live": {
+      value = median(rows.map((r) => r.ms!));
+      text = durText(value);
+      note = value === null ? "" : "middle case";
+      if (value === null) unmeasured = m.unmeasured;
+      break;
+    }
     case "spent": {
       const cut = rows.filter((r) => r.result.toUpperCase().startsWith("TAMPERED")).length;
       const unpriced = other("unpriced").length;
-      value = n === 0 ? null : microsOf(rows) / 1e6;
+      value = moneyOf(rows);
       text = n === 0 ? "No sessions" : usdText(value);
       note = ["failed work included", unpriced ? `${unpriced} without a full price` : "", cut ? `the money of ${cut} edited ${plural(cut, "record")} left out` : ""].filter(Boolean).join("; ");
       if (unpriced || cut) unmeasured = m.unmeasured;
@@ -172,11 +212,11 @@ export function sentence(f: Facts, s: Scope, p: Period): string {
   const title = periodTitle(f, p);
   if (del.n === 0 && nd.n === 0 && wait.n === 0) return `Nothing was delivered in ${title}, and nothing is waiting.`;
   return `Loki delivered ${del.n} ${plural(del.n, "piece")} of work in ${title}, ${del.change}. `
-    + (wait.n ? `${wait.n} ${plural(wait.n, "waits", "wait")} on people; the oldest has waited ${wait.note.replace(/^oldest /, "")}. ` : "Nothing waits on people. ")
+    + (wait.n ? `${wait.n} ${plural(wait.n, "waits", "wait")} on people${wait.note.startsWith("oldest ") ? `; the oldest has waited ${wait.note.slice(7)}` : ""}. ` : "Nothing waits on people. ")
     + (nd.n ? `${nd.n} ${plural(nd.n, "was", "were")} not delivered${nd.note ? `, ${nd.note}` : ""}.` : "");
 }
 
-export interface Week { from: string; to: string; delivered: number; not_delivered: number; spent_usd: number; so_far: boolean }
+export interface Week { from: string; to: string; delivered: number; not_delivered: number; settled: number; kept: number; /** null: sessions ran and none of them has a known price */ spent_usd: number | null; so_far: boolean }
 /** The last `count` weeks (13 by default), each Monday to Monday in UTC, the one in progress last and marked. */
 export function weeks(f: Facts, s: Scope, count = 13): Week[] {
   const sf = scoped(f, s), now = Date.parse(f.now), d = new Date(now);
@@ -184,7 +224,8 @@ export function weeks(f: Facts, s: Scope, count = 13): Week[] {
   const out: Week[] = [];
   for (let i = count - 1; i >= 0; i--) {
     const from = thisMonday - i * 7 * DAY_MS, per = { from: new Date(from).toISOString(), to: new Date(from + 7 * DAY_MS).toISOString() };
-    out.push({ ...per, delivered: MEASURES.delivered.rows(sf, s, per).length, not_delivered: MEASURES.not_delivered.rows(sf, s, per).length, spent_usd: microsOf(MEASURES.spent.rows(sf, s, per)) / 1e6, so_far: from + 7 * DAY_MS > now });
+    const spent = MEASURES.spent.rows(sf, s, per);
+    out.push({ ...per, delivered: MEASURES.delivered.rows(sf, s, per).length, not_delivered: MEASURES.not_delivered.rows(sf, s, per).length, settled: MEASURES.settled.rows(sf, s, per).length, kept: MEASURES.kept.rows(sf, s, per).length, spent_usd: spent.length === 0 ? 0 : moneyOf(spent), so_far: from + 7 * DAY_MS > now });
   }
   return out;
 }
@@ -192,7 +233,7 @@ export function weeks(f: Facts, s: Scope, count = 13): Week[] {
 /** What the rows of a split mean, said under them. A piece two models worked on has sessions of both, and was delivered by both. */
 export const splitNote = (by: string): string => (by !== "model" && by !== "person" ? "Each row counts the same way as the page."
   : `Work that waits, runs or was not delivered is counted once, under the ${by} of its newest try. Delivered work is counted under each ${by} that worked on it, so those rows can add up to more than the page.`);
-export interface SplitRow { key: string; /** what people call it; the key when it has no other name */ name: string; delivered: Figure; not_delivered: Figure; waiting: Figure; spent: Figure; per_delivered: string; time: string }
+export interface SplitRow { key: string; /** what people call it; the key when it has no other name */ name: string; delivered: Figure; kept: Figure; not_delivered: Figure; waiting: Figure; spent: Figure; per_delivered: string; time: string }
 /** One row per repository, team, model, organisation or person; the most not delivered plus waiting first. */
 export function split(f: Facts, s: Scope, p: Period, by: "repo" | "team" | "model" | "org" | "person", address: Address): SplitRow[] {
   const sf = scoped(f, s), keys = new Set<string>();
@@ -205,7 +246,7 @@ export function split(f: Facts, s: Scope, p: Period, by: "repo" | "team" | "mode
   const out = [...keys].map((key) => {
     const sc: Scope = { ...s, [by]: key }, fig = (id: MeasureId): Figure => figure(id, f, sc, p, (i, more) => address(i, { ...more, [by]: key }));
     const time = fig("time_to_delivered");
-    return { key, name: (by === "team" ? f.names?.teams[key] : by === "org" ? f.names?.orgs[key] : undefined) ?? key, delivered: fig("delivered"), not_delivered: fig("not_delivered"), waiting: fig("waiting"), spent: fig("spent"), per_delivered: costPerDelivered(f, sc, p), time: time.text };
+    return { key, name: key === NONE ? NONE_NAME[by] : (by === "team" ? f.names?.teams[key] : by === "org" ? f.names?.orgs[key] : undefined) ?? key, delivered: fig("delivered"), kept: fig("kept"), not_delivered: fig("not_delivered"), waiting: fig("waiting"), spent: fig("spent"), per_delivered: costPerDelivered(f, sc, p), time: time.text };
   });
   return out.sort((a, b) => b.not_delivered.n + b.waiting.n - (a.not_delivered.n + a.waiting.n) || a.key.localeCompare(b.key));
 }

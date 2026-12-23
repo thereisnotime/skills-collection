@@ -32,7 +32,7 @@
 #   V7b closure.ts verificationStamp: drop the "none" fallback; S2j (proof true, no branch) fails.
 #   V7c verificationStamp: drop the !i.proof test; S2h fails.
 #   V7d verificationStamp: drop the wallPassed test; S2i fails.
-#   V7e verificationStamp: put the Wall branch before alreadyOk; S2a fails.
+#   V7e verificationStamp: read `there` before `alreadyOk`; S2a fails.
 #   V7f seal.ts: write observed entries into notProven (shown red by the V2 W2 cell in run-safety.sh, which reads seal.ts).
 #
 #   F849a receipt_surface.ts buildProofFolder: copy the screens without checkScreens; the altered-picture leg copies a changed file.
@@ -93,7 +93,7 @@
 #   M1e verifyAttestation: print the bundle's own decision and approval counts, not the disk's under the strongest prefix; the C1-23 downgrade,
 #       honest seal-time and export legs fail.
 #   M2a verifyAttestation: drop the generator.version shape test; C1-24 soc2-compliant reads VERIFIED.
-#   M2b verifyAttestation: drop the seal-bound loki_version equality; C1-24 9.9.9 on a seal-bound bundle reads VERIFIED.
+#   M2b verifyAttestation: drop the seal-bound loki_version test; C1-24 9.9.9 on a seal-bound bundle reads VERIFIED.
 #   M2c buildAttestation: drop the version test; C1-24 unknown version builds.
 #   M3a verifyAttestation: say only "no AI-BOM" again; C1-25 wording and C1-13 fail.
 #   M3b receipt_bundle.ts auditVerifyScript: drop the AI-BOM file test; C1-25 archive without an AI-BOM reads RESULT: OK.
@@ -154,6 +154,24 @@ cp "$W/receipt.json" "$W/e/receipt.json"
 r="$(verdict --pubkey "$W/pubkey.jwk" "$W/e/receipt.json")"
 [ "$r" = "1 TAMPERED" ] && ok "appended event: TAMPERED rc 1" || bad "edited events gave: $r"
 
+# CRASH-FREE: a git that cannot answer is never "no drift". The receipt sits in a checkout's .loki/runs; the git on PATH fails as a broken or missing one does.
+# Planted defect: util/seal_drift.ts sealDrift, return null when rev-parse fails; the first leg reads "0 VERIFIED".
+mkdir -p "$W/co/.git" "$W/co/.loki/runs/r1" "$W/alone/.loki/runs/r1" "$W/nogit"
+cp "$W/receipt.json" "$W/events.orig" "$W/co/.loki/runs/r1/"; mv "$W/co/.loki/runs/r1/events.orig" "$W/co/.loki/runs/r1/events.jsonl"
+cp "$W/co/.loki/runs/r1/receipt.json" "$W/co/.loki/runs/r1/events.jsonl" "$W/alone/.loki/runs/r1/"
+printf '#!/bin/sh\nexit 127\n' > "$W/nogit/git"; chmod +x "$W/nogit/git"
+r="$(PATH="$W/nogit:$PATH" verdict --pubkey "$W/pubkey.jwk" "$W/co/.loki/runs/r1/receipt.json")"
+[ "$r" = "2 UNCHECKED" ] && ok "git cannot run in a checkout: UNCHECKED rc 2 (never VERIFIED)" || bad "verify with a git that cannot run gave: $r"
+r="$(PATH="$W/nogit:$PATH" verdict --pubkey "$W/pubkey.jwk" "$W/alone/.loki/runs/r1/receipt.json")"
+[ "$r" = "0 VERIFIED" ] && ok "receipt handed over in no checkout: VERIFIED as before" || bad "a receipt in no checkout gave: $r"
+mkdir -p "$W/lost/packages/app/src"; cp -R "$W/alone/.loki" "$W/lost/"; echo 'export const a = 1;' > "$W/lost/packages/app/src/calc.ts"
+r="$(verdict --pubkey "$W/pubkey.jwk" "$W/lost/.loki/runs/r1/receipt.json")"
+[ "$r" = "2 UNCHECKED" ] && ok "a project folder that lost its .git: UNCHECKED rc 2 (never VERIFIED)" || bad "a project folder with no .git gave: $r"
+# a .loki that links to a store elsewhere: the head check still reads the checkout it is reached through
+mkdir -p "$W/linked"; cp -R "$W/alone/.loki" "$W/store"; ln -s ../store "$W/linked/.loki"; git -C "$W/linked" init -q; git -C "$W/linked" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+r="$(verdict --pubkey "$W/pubkey.jwk" "$W/linked/.loki/runs/r1/receipt.json")"
+[ "$r" = "2 UNCHECKED" ] && ok "a linked .loki in a checkout at another commit: UNCHECKED rc 2 (never VERIFIED)" || bad "a linked .loki gave: $r"
+
 # ---- FR08: proof passport, review queue, merge gate ----
 PP="$T/pp"
 mkdir -p "$PP/bin" "$PP/gh" "$PP/out"
@@ -168,6 +186,7 @@ mkdirSync(`${out}/.loki/runs/e10-fr08-r1`, { recursive: true });
 const r = JSON.parse(readFileSync(`${fx}/receipt.json`, "utf8"));
 r.run_id = "e10-fr08-r1"; delete r.log_seal; delete r.verification; delete r.receipt_sha256;
 if (process.env.MK_VERDICT) r.verdict = process.env.MK_VERDICT;
+r.proof = (await import(`${root}/tests/min/fixtures/proof.ts`)).PROOF;
 if (process.env.MK_LEAK) r.evidence = [process.env.MK_LEAK];
 if (process.env.MK_CANARY) { // R1 (#682): the evidence fields seal masks (acceptance rows, the proof tail, the own proof) built by seal's own helpers from output that held a token
   const sl = await import(`${root}/loki-ts/src/engine10/stages/seal.ts`), jwt = "ey" + "JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ey" + "JzdWIiOiJjYW5hcnkifQ." + "c2lnbmF0dXJlY2FuYXJ5", gh = "gh" + "p_" + "A1b2C3d4E5".repeat(4);
@@ -232,6 +251,8 @@ r="$(verdict --pubkey "$PP/good/pubkey.jwk" "$PP/good/flip.dsse.json")"
 [ "$r" = "1 TAMPERED" ] && ok "passport: one changed payload character is TAMPERED" || bad "flipped passport gave: $r"
 r="$(pp "$PP/bad" "$PP/k.pem")"
 case "$r" in MISSING*"not issued"*) ok "passport: a NOT PROVEN run gets none ($r)" ;; *) bad "NOT_PROVEN passport leg gave: $r" ;; esac
+r="$(cd "$ROOT/loki-ts" && env RUN="$T/old-passport/.loki/runs/e10-old" bun -e 'const fs = await import("node:fs"), b = await import("./src/util/receipt_bundle.ts"); fs.mkdirSync(process.env.RUN, { recursive: true }); fs.copyFileSync("../tests/min/fixtures/receipt-without-proof/receipt.json", process.env.RUN + "/receipt.json"); const p = await b.buildPassport(process.env.RUN, process.env); console.log(p.missing ?? "issued");' 2>&1 | tail -1)"
+case "$r" in "not issued: run outcome NOT_PROVEN (its receipt holds no record of a check that fails without the change"*) ok "passport: a run sealed VERIFIED with no proof record is told why it gets none" ;; *) bad "passport reason for an older VERIFIED run: $r" ;; esac
 r="$(pp "$PP/leak" "$PP/k.pem")"
 case "$r" in MISSING*"local paths"*) ok "passport: a receipt holding \$HOME is not published" ;; *) bad "leaked-path passport leg gave: $r" ;; esac
 r="$(pp "$PP/good" "$PP/k.pem" LOKI_PR_PASSPORT=0)"
@@ -350,6 +371,7 @@ const fx = `${root}/skills/fixtures/demo-receipt`, runId = `e10-if1-${verdict.to
 mkdirSync(dir, { recursive: true });
 const r = JSON.parse(readFileSync(`${fx}/receipt.json`, "utf8"));
 r.run_id = runId; r.verdict = verdict; r.log_seal = true; delete r.verification; delete r.receipt_sha256;
+r.proof = (await import(`${root}/tests/min/fixtures/proof.ts`)).PROOF;
 r.receipt_sha256 = v.computeReceiptHash(r);
 const sig = sg.signReceipt(runId, r.receipt_sha256); r.verification = { jwt: sig.jwt, kid: sig.kid };
 writeFileSync(`${dir}/receipt.json`, JSON.stringify(r, null, 2));
@@ -361,6 +383,7 @@ const ev = (type: string, stage: string | null, data: Record<string, unknown>): 
 const checkpoint = (): void => { const sha = h.copy().digest("hex"); add(ev("log.sealed", null, { kid, events_sha256: sha, tampered: false, sig: sign(null, Buffer.from(`${sha}:false`), key).toString("base64url") })); };
 for (const e of demo) { // the demo log up to the end of seal, with this receipt's hash on its receipt.sealed and the supervisor's signed checkpoint right after it (Supervisor.checkpoint)
   if (e["type"] === "run.completed") break;
+  if (e["type"] === "log.sealed") continue; // signed by the demo's own key: checkpoint() writes this run's
   add({ ...e, seq: seq++, ...(e["type"] === "receipt.sealed" ? { data: { ...(e["data"] as object), receipt_sha256: r.receipt_sha256 } } : {}) });
   if (e["type"] === "receipt.sealed") checkpoint();
 }
@@ -470,6 +493,10 @@ gate() { # gate <repoDir> <PR head sha> -> merge output
 out="$(gate "$PP/good" "$HEAD_SHA")"
 has "merge gate: a verified Loki 10 receipt for the PR head merges" "$out" "1: merged"
 grep -q "^pr merge 1 --squash --match-head-commit $HEAD_SHA$" "$GH_LOG" && ok "merge gate: gh pr merge is pinned to the PR head" || bad "merge gate log: $(cat "$GH_LOG")"
+# back on main after a run, the checkout does not hold the PR head: the merge names the commit, so it still merges, and only at that head
+mkdir -p "$PP/onmain"; cp -R "$PP/good/.loki" "$PP/onmain/"; git -C "$PP/onmain" init -q; git -C "$PP/onmain" -c user.name=t -c user.email=t@t.invalid commit -q --allow-empty -m x
+out="$(gate "$PP/onmain" "$HEAD_SHA")"
+grep -q "^pr merge 1 --squash --match-head-commit $HEAD_SHA$" "$GH_LOG" && ok "merge gate: from a checkout on another commit it merges, pinned to the PR head" || bad "merge gate from another commit: $out"
 out="$(gate "$PP/good" "$OTHER_SHA")"
 has "merge gate: a PR head the receipt does not name is refused" "$out" "gate: head"
 grep -q "^pr merge" "$GH_LOG" && bad "merge gate: merged a PR head with no receipt" || ok "merge gate: no gh pr merge for a stale head"
@@ -606,7 +633,7 @@ say("S2c", validate(missing));
 const emptyReason = { ...D, adapter: { ...D.adapter, version: { unknown: "" } } };
 say("S2d", validate(emptyReason));
 // S3 the fixture sealed before this change
-const fx = readFileSync(`${root}/skills/fixtures/demo-receipt/receipt.json`);
+const fx = readFileSync(`${root}/tests/min/fixtures/receipt-without-proof/receipt.json`);
 const F = JSON.parse(fx.toString());
 say("S3", [createHash("sha256").update(fx).digest("hex"), keys.some((k) => k in F)].join("|"));
 // S4 tamper each new block in a signed receipt: the signing key of the run is the one in the run's folder
@@ -651,8 +678,10 @@ r337="$(cd "$ROOT/loki-ts" && RT_ROOT="$ROOT" bun "$R337/chk.ts" "$HBW" "$HBD" 2
 g337() { sed -n "/^$1 /{s/^$1 //p;q;}" <<< "$r337"; }
 [ "$(g337 S1a)" = true ] && [ "$(g337 S1b)" = "claude-cli|true|true|1|0" ] && [[ "$(g337 S1c)" == "true|api.anthropic.com" ]] && ok "S1 a real receipt carries adapter, model_used, isolation, label_definition_version and checker_roles, and says what ran" || bad "S1 statement blocks: $(g337 S1a) / $(g337 S1b) / $(g337 S1c) / ${r337:0:300}"
 [ "$(g337 S2a)" = "true|true" ] && [ "$(g337 S2b)" = true ] && [ "$(g337 S2c)" = false ] && [ "$(g337 S2d)" = false ] && ok "S2 both stub receipts validate against schemas/statement.schema.json, a receipt with every block unknown validates, one without a block or with an empty reason does not" || bad "S2 schema: $(g337 S2a) / $(g337 S2b) / $(g337 S2c) / $(g337 S2d)"
-S3v="$(g337 S3)"; verdict --pubkey "$ROOT/skills/fixtures/demo-receipt/pubkey.jwk" "$ROOT/skills/fixtures/demo-receipt/receipt.json" > "$R337/s3.out"
-[ "$S3v" = "fb3c4c7b59eb951286108df9ee77dad9e2fbe6086542dcf26fba871cda2e5a1f|false" ] && [ "$(cat "$R337/s3.out")" = "0 VERIFIED" ] && ok "S3 the receipt sealed before this change (pinned fixture, file hash pinned) has none of the new blocks and still verifies VERIFIED rc 0" || bad "S3 pinned fixture: $S3v / $(cat "$R337/s3.out")"
+S3v="$(g337 S3)"; verdict --pubkey "$ROOT/tests/min/fixtures/receipt-without-proof/pubkey.jwk" "$ROOT/tests/min/fixtures/receipt-without-proof/receipt.json" > "$R337/s3.out"
+[ "$S3v" = "fb3c4c7b59eb951286108df9ee77dad9e2fbe6086542dcf26fba871cda2e5a1f|false" ] && [ "$(cat "$R337/s3.out")" = "4 NOT VERIFIED (run outcome NOT_PROVEN; receipt integrity intact)" ] && ok "S3 the receipt sealed before this change (pinned fixture, file hash pinned) has none of the new blocks: its integrity still checks, and with no proof record it reads NOT PROVEN rc 4" || bad "S3 pinned fixture: $S3v / $(cat "$R337/s3.out")"
+S3w="$(bash "$ROOT/bin/loki" verify --pubkey "$ROOT/tests/min/fixtures/receipt-without-proof/pubkey.jwk" "$ROOT/tests/min/fixtures/receipt-without-proof/receipt.json" 2>&1)"; S3rc=$?
+[ "$S3rc" = 4 ] && grep -qF "why: its receipt holds no record of a check that fails without the change" <<< "$S3w" && ok "S3 loki verify says why a run sealed VERIFIED with no proof record does not count" || bad "S3 no reason given: rc $S3rc: $S3w"
 s4_bad=""
 for k in $(g337 S4keys | tr ',' ' '); do
     r="$(verdict --pubkey "$R337/pub.jwk" "$R337/t-$k/receipt.json")"
@@ -677,31 +706,30 @@ S12="$(cd "$ROOT/loki-ts" && bun -e '
 import { ruleMode, verificationStamp } from "./src/engine10/closure.ts";
 const m = (v: string | undefined, d: "off" | "observe" | "enforce") => ruleMode("K", d, v === undefined ? {} : { K: v });
 console.log("S1", [m("", "observe"), m("0", "enforce"), m("OFF ", "enforce"), m("observe", "off"), m(" Observe", "off"), m("1", "off"), m("enforce", "off"), m("garbage", "enforce"), m(undefined, "off")].join(","));
-const base = { checks: [{ name: "test:calc.test.ts", result: "pass", n: 2 }, { name: "full suite (bun test)", result: "pass" }, { name: "lint:eslint", result: "pass" }], wallFiles: 0, proofRun: null, ownProof: null, ftp: null, alreadyOk: false, exoProof: false, noWall: true, strictProof: true, executed: false, proof: true, wallPassed: false };
+const base = { checks: [{ name: "test:calc.test.ts", result: "pass", n: 2 }, { name: "full suite (bun test)", result: "pass" }, { name: "lint:eslint", result: "pass" }], wallFiles: 0, proofRun: null, ownProof: null, ftp: null, alreadyOk: false, there: false, by: null };
+const c = (reading: string, author: string) => ({ id: "tests/old.test.ts", reading, author, before: "assertion", standin: "not needed", after: "pass", statement: null, rests_on: null, kept_lines_ran: null });
 const s = (o: object) => verificationStamp({ ...base, ...o } as never).proved_by;
-console.log("S2a", s({ alreadyOk: true, noWall: false, exoProof: true, wallPassed: true, ftp: { ok: true, files: ["x"] } }));
-console.log("S2b", s({ noWall: false, exoProof: true, wallPassed: true, wallFiles: 1 }));
-console.log("S2c", s({ exoProof: true }));
-console.log("S2d", s({ ftp: { ok: true, files: ["a.test.ts", "b.test.ts"] } }));
-console.log("S2e", s({ ownProof: { ok: true, steps: 2 } }));
-console.log("S2f", s({ strictProof: false, executed: true }));
-const none = verificationStamp({ ...base, checks: [], proof: false } as never);
+console.log("S2a", s({ alreadyOk: true, there: true, ftp: { ok: true, files: ["x"] } }));
+console.log("S2b", s({ by: c("wall", "separate"), wallFiles: 1 }));
+console.log("S2c", s({ there: true }));
+console.log("S2d", s({ by: c("own-test", "change"), ftp: { ok: true, files: ["a.test.ts", "b.test.ts"] } }));
+console.log("S2e", s({ by: c("own-step", "change"), ownProof: { ok: true, steps: 2 } }));
+console.log("S2f", s({ by: c("old-test", "old") }));
+const none = verificationStamp({ ...base, checks: [] } as never);
 console.log("S2g", none.proved_by, JSON.stringify(none.ran));
-console.log("S2h", s({ proof: false, ftp: { ok: true, files: ["x"] }, exoProof: true }));
-console.log("S2j", s({}));
-console.log("S2i", s({ noWall: false, wallFiles: 1, exoProof: true, wallPassed: false }));
+console.log("S2h", s({ ftp: { ok: true, files: ["x"] }, ownProof: { ok: true, steps: 2 } }));
+console.log("S2i", s({ wallFiles: 1, there: true }));
 console.log("S2ran", JSON.stringify(verificationStamp(base as never).ran));
 ' 2>&1)"
 has "V7 S1 ruleMode: empty is the default, 0/OFF off, observe in any case observe, 1/enforce enforce, anything else the default" "$S12" "S1 observe,off,off,observe,observe,enforce,enforce,enforce,off"
 has "V7 S2: Loki's own re-run of the kept proof on an unchanged tree wins over every other branch" "$S12" "S2a Loki's re-run of the kept proof script on the unchanged tree"
 has "V7 S2: a Wall that ran and passed is the Wall line" "$S12" "S2b a Wall test written from the issue before the code"
-has "V7 S2: an agent-independent pass with no Wall" "$S12" "S2c an agent-independent passing test"
+has "V7 S2: work that was already there: an agent-independent pass" "$S12" "S2c an agent-independent passing test"
 has "V7 S2: a fail-then-pass test names its files" "$S12" "S2d a test that fails on the base commit and passes on the change: a.test.ts, b.test.ts"
 has "V7 S2: an own-proof step" "$S12" "S2e a proof script step that fails without the change and passes with it"
-has "V7 S2: executed tests when LOKI_EXOGENOUS_PROOF=0" "$S12" "S2f executed tests (LOKI_EXOGENOUS_PROOF=0)"
+has "V7 S2: a test the change left alone that fails on the base commit is named" "$S12" "S2f a test the change did not touch, which fails on the base commit and passes on the change: tests/old.test.ts"
 has "V7 S2: nothing ran and nothing proved gives none and ran [none]" "$S12" 'S2g none ["none"]'
-has "V7 S2: proof true with no branch that names it falls back to none" "$S12" "S2j none"
-has "V7 S2: no proof gives none even with a passing fail-then-pass record and an exogenous pass" "$S12" "S2h none"
+has "V7 S2: with no check that stands for the last rule it says none, whatever the own test and the proof script records say" "$S12" "S2h none"
 has "V7 S2: a Wall that did not pass never reads as the Wall line" "$S12" "S2i an agent-independent passing test"
 has "V7 S2: ran lists targeted files, the full suite and static checks" "$S12" 'S2ran ["1 targeted test file(s)","full suite (bun test)","1 static check(s)"]'
 S3="$(python3 -I -c '
@@ -785,8 +813,8 @@ const v = await import(`${root}/loki-ts/src/engine10/verify_cmd.ts`), sg = await
 const fx = `${root}/skills/fixtures/demo-receipt`, rid = "c1-run", dir = `${out}/.loki/runs/${rid}`;
 mkdirSync(dir, { recursive: true });
 const all = readFileSync(`${fx}/events.jsonl`, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
-const pre = all.slice(0, 22), post = all.slice(22, 25);
-pre[0].data.change_id = process.env.C1_LEAKY === "1" ? "sk-ant-api03-" + "Z".repeat(30) : "CHG0030001"; pre[0].data.actor = can; pre[2].data.prompt = can;
+const at = all.findIndex((e) => e.type === "receipt.sealed"), pre = all.slice(0, at), post = [all[at], all.find((e, i) => i > at && e.type === "stage.completed"), all.find((e) => e.type === "run.completed")]; // no log.sealed: C1_SEALED writes its own
+pre[0].data.change_id = process.env.C1_LEAKY === "1" ? "sk-ant-api03-" + "Z".repeat(30) : "CHG0030001"; pre[0].data.actor = can; pre.find((e) => e.type === "session.started").data.prompt = can;
 const ev = (type: string, data: Record<string, unknown>) => ({ v: 1, seq: 0, ts: "2026-10-17T05:41:00.000Z", run: rid, type, stage: null, data });
 if (process.env.C1_LEAKY === "1") pre.push(ev("policy.decided", { action: "ghp_" + "A1b2C3d4E5".repeat(4), decision: "allow" }), ev("approval.recorded", { action: "deploy", decision: "approved", approver: "alice@example.com" }));
 if (process.env.C1_DECISIONS === "1") pre.push(ev("policy.decided", { action: "deploy", decision: "require_approval", reason: `because ${can}`, policy_revision: "a".repeat(64), inputs: { token: can } }), ev("approval.recorded", { action: "deploy", decision: "approved", approver: "alice@example.com", via: `cli ${can}`, reason: can }));
@@ -804,6 +832,7 @@ r.evidence = [`ran with ${can}`]; r.not_proven = [...(r.not_proven ?? []), can];
 r.events_sha256 = createHash("sha256").update(lines.slice(0, pre.length).join("\n") + "\n").digest("hex");
 if (process.env.C1_LEAKY === "1") { r.checks = [{ name: "run /Users/bob/work/secret.test.ts", result: "fail" }]; }
 if (process.env.C1_VERDICT) r.verdict = process.env.C1_VERDICT;
+r.proof = (await import(`${root}/tests/min/fixtures/proof.ts`)).PROOF;
 if (process.env.C1_NOTRUN === "1") r.checks = r.checks.map((c: Record<string, unknown>) => ({ ...c, result: "not_run" }));
 if (process.env.C1_REVIEW === "1") r.review = { provider: "claude", vendor_differs: false, level: "light", ran: "reviewer (claude-sonnet-5-5)" };
 if (sealed) r.log_seal = true;
@@ -856,6 +885,7 @@ if (edit === "hideunsigned") { st.predicate.unsignedChangeEvents = []; st.predic
 if (edit === "genver") st.predicate.generator.version = "soc2-compliant";
 if (edit === "nodigest") delete st.predicate.controls.mapping.digest;
 if (edit === "genver2") st.predicate.generator.version = "9.9.9";
+if (edit === "genver3") st.predicate.generator.version = "99.0.0";
 // toreceipt: an end-seal bundle re-bound to the receipt prefix, its later decisions moved to the listed events; downgrade: the same with linesSeen
 // lowered to that prefix (a seal-time shape); tolog: a seal-time bundle re-bound to the end seal, linesSeen kept.
 if (edit === "toreceipt" || edit === "downgrade" || edit === "tolog") {
@@ -918,7 +948,7 @@ r="$(c1pred "$A" '[st["_type"], st["predicateType"], p["changeId"], p["eventLog"
 r="$(c1v --pubkey "$C1/k.jwk" "$A")"
 case "$r" in "0 VERIFIED (head drift not checked: no checkout beside this file)|") ok "C1-2 loki verify <attestation file>: VERIFIED rc 0, and the verdict line says head drift was not checked (no checkout beside the file)" ;; *) bad "C1-2 attestation verify gave: $r" ;; esac
 out="$(cd "$C1" && bash "$ROOT/bin/loki" verify --pubkey "$C1/k.jwk" "$(RD on)/receipt.json" 2>&1)"; rc=$?
-[ "$rc" = 0 ] && grep -q '^  evidence bundle: VERIFIED (kid .*1 policy decision(s) and 1 approval(s) in the signed log on disk (lines 1-24, bound by receipt.events_sha256); 4 control row(s); absent: nothing; 0 change event(s) after its signed prefix listed, not counted; 0 more since the bundle was written, not counted; no rows, no coverage implied: AICPA 2017 Trust Services Criteria (With Revised Points of Focus, 2022) (source not read), ISO/IEC 27001:2022 Annex A (source not read)$' <<< "$out" && ok "C1-2 loki verify <receipt> checks the attestation beside it and says so" || bad "C1-2 receipt verify with attestation: rc $rc $(tr '\n' '|' <<< "$out")"
+[ "$rc" = 0 ] && grep -q '^  evidence bundle: VERIFIED (kid .*1 policy decision(s) and 1 approval(s) in the signed log on disk (lines 1-34, bound by receipt.events_sha256); 4 control row(s); absent: nothing; 0 change event(s) after its signed prefix listed, not counted; 0 more since the bundle was written, not counted; no rows, no coverage implied: AICPA 2017 Trust Services Criteria (With Revised Points of Focus, 2022) (source not read), ISO/IEC 27001:2022 Annex A (source not read)$' <<< "$out" && ok "C1-2 loki verify <receipt> checks the attestation beside it and says so" || bad "C1-2 receipt verify with attestation: rc $rc $(tr '\n' '|' <<< "$out")"
 
 # C1-3: an altered or missing referenced file, or an altered bundle, fails closed with the reason.
 c1copy() { rm -rf "${C1:?}/$1"; cp -R "$C1/on" "$C1/$1"; }
@@ -957,7 +987,7 @@ c1mk plain; c1hook plain LOKI_ATTEST=1 >/dev/null; c1mk late C1_LATE=1; c1hook l
 rows() { c1pred "$(RD "$1")/attestation.dsse.json" '",".join(r["control"] for r in p["controls"]["rows"])'; }
 [ "$(rows plain)" = "PO.3.3,PW.8.2" ] && [ "$(rows on)" = "PO.3.3,PO.4.2,PW.7.2,PW.8.2" ] && ok "C1-5 no decision and no review: no PO.4.2 and no PW.7.2 row; with both in the signed log, both rows" || bad "C1-5 rows: plain '$(rows plain)' on '$(rows on)'"
 r="$(c1pred "$(RD late)/attestation.dsse.json" '[len(p["policyDecisions"]), p["unsignedChangeEvents"], "policyDecisions" in p["evidence"]]')"
-[ "$r" = "[0, [{'seq': 22, 'type': 'policy.decided'}], False]" ] && [ "$(rows late)" = "PO.3.3,PW.8.2" ] && ok "C1-5 a decision after the signed prefix is listed as unsigned, counted 0, and claims no row" || bad "C1-5 late decision: $r rows $(rows late)"
+[ "$r" = "[0, [{'seq': $(grep -n '"type":"receipt.sealed"' "$FX/events.jsonl" | cut -d: -f1 | awk '{print $1 - 1}'), 'type': 'policy.decided'}], False]" ] && [ "$(rows late)" = "PO.3.3,PW.8.2" ] && ok "C1-5 a decision after the signed prefix is listed as unsigned, counted 0, and claims no row" || bad "C1-5 late decision: $r rows $(rows late)"
 r="$(c1pred "$A" '[(f["id"], f["status"]) for f in p["controls"]["frameworks"]]')"
 [ "$r" = "[('nist-ssdf', 'mapped'), ('soc2-tsc', 'source not read'), ('iso27001-2022', 'source not read')]" ] && ok "C1-5 the two frameworks whose official text was not read say 'source not read' in the bundle" || bad "C1-5 frameworks: $r"
 r="$(cd "$ROOT/loki-ts" && bun -e 'const d = await import("./src/features/receipt_dsse.ts"); const m = JSON.parse(await Bun.file("data/control-mapping.json").text()); const notRead = m.frameworks.filter((f: { status: string }) => f.status !== "mapped").map((f: { id: string }) => f.id); const shipped = m.rows.filter((x: { framework: string }) => notRead.includes(x.framework)).length; const fake = { ...m, rows: [...m.rows, { id: "soc2-tsc:X", framework: "soc2-tsc", control: "X", controlText: "", evidence: ["signedReceipt"], supports: "", doesNotShow: "" }, { id: "nowhere:Y", framework: "nowhere", control: "Y", controlText: "", evidence: ["signedReceipt"], supports: "", doesNotShow: "" }] }; const b = d.buildAttestation(process.argv[1], "export", "0.0.0", { mapping: { mapping: fake, sha256: "f".repeat(64) } }); console.log(notRead.join("+"), shipped, b.ok ? b.statement.predicate.controls.rows.filter((x: { framework: string }) => x.framework !== "nist-ssdf").length : b.error)' "$(RD on)" 2>&1)"
@@ -973,7 +1003,7 @@ r="$(c1v --pubkey "$C1/k.jwk" "$(RD f1)/attestation.dsse.json")"
 case "$r" in "1 TAMPERED|evidence bundle: its controls.rows does not match this verifier's control mapping") ok "C1-5 a signed bundle that claims PO.4.2 with no decision in the log: TAMPERED rc 1" ;; *) bad "C1-5 forged row gave: $r" ;; esac
 
 c1mk notrun C1_NOTRUN=1; c1hook notrun LOKI_ATTEST=1 >/dev/null
-[ "$(rows notrun)" = "PO.3.3" ] && [ "$(c1pred "$(RD notrun)/attestation.dsse.json" '[c["result"] for c in p["checks"]], "checks" in p["evidence"]')" = "(['not_run'], False)" ] && ok "C1-5 checks that never ran are listed but claim no testing row (no PW.8.2)" || bad "C1-5 not_run checks: rows $(rows notrun)"
+[ "$(rows notrun)" = "PO.3.3" ] && [ "$(c1pred "$(RD notrun)/attestation.dsse.json" '[c["result"] for c in p["checks"]], "checks" in p["evidence"]')" = "(['not_run', 'not_run'], False)" ] && ok "C1-5 checks that never ran are listed but claim no testing row (no PW.8.2)" || bad "C1-5 not_run checks: rows $(rows notrun)"
 
 # C1-6: no canary from the receipt's free text, event data (actor, prompt, reason, inputs) or the environment is in the bundle.
 r="$(cd "$ROOT/loki-ts" && env SOME_SECRET="$CANARY" bun -e 'const d = await import("./src/features/receipt_dsse.ts"), b = d.buildAttestation(process.argv[1], "export", "0.0.0"); console.log(b.ok ? JSON.stringify(b.statement) : b.error)' "$(RD on)" 2>&1)"
@@ -1057,7 +1087,7 @@ v="$(c1v --pubkey "$C1/k.jwk" "$(RD leaky)/attestation.dsse.json")"
 
 # C1-15 (review S7): the event log descriptor names the prefix its digest covers, and the mapping says Loki does not retain the log.
 r="$(c1pred "$A" '[p["eventLog"]["name"], p["eventLog"]["annotations"]["lines"], "not the whole file" in p["eventLog"]["annotations"]["digestOf"], [x["doesNotShow"] for x in p["controls"]["rows"] if x["control"] == "PO.4.2"][0].endswith("keeping it is the organization" + chr(39) + "s job.")]')"
-[ "$r" = "['events.jsonl#lines=1-24', 24, True, True]" ] && ok "C1-15 eventLog is named events.jsonl#lines=1-24 (the prefix its digest covers), and PO.4.2 says Loki does not retain the log" || bad "C1-15 eventLog name: $r"
+[ "$r" = "['events.jsonl#lines=1-34', 34, True, True]" ] && ok "C1-15 eventLog is named events.jsonl#lines=1-34 (the prefix its digest covers), and PO.4.2 says Loki does not retain the log" || bad "C1-15 eventLog name: $r"
 
 # C1-16 (review S8): the help says how to make and check an attestation.
 vh="$(cd "$C1" && bash "$ROOT/bin/loki" verify --help 2>&1)"; ph="$(cd "$C1" && bash "$ROOT/bin/loki" proof --help 2>&1)"
@@ -1128,16 +1158,16 @@ case "$r" in *"; 0 change event(s) after its signed prefix listed, not counted; 
 VER="$(cat "$ROOT/VERSION")"
 c1mk sx C1_SEALED=1 C1_DECISIONS=1 C1_MID=1 C1_AFTER=1 C1_HOLD=1 C1_LOKIVER="$VER"; c1hook sx LOKI_ATTEST=1 >/dev/null; cat "$C1/sx/rest.jsonl" >> "$(RD sx)/events.jsonl"
 r="$(summ "$(RD sx)/attestation.dsse.json")"; b="$(c1pred "$(RD sx)/attestation.dsse.json" '[p["eventLog"]["annotations"][k] for k in ("boundBy", "lines", "linesSeen")]')"
-case "$b|$r" in "['receipt.events_sha256', 24, 28]|"*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-29, bound by log.sealed); 1 decision(s) and 1 approval(s) entered the signed log after this bundle was written, not counted by it; "*"; 2 change event(s) after its signed prefix listed, not counted; 1 more since the bundle was written, not counted"*) ok "C1-23 an honest seal-time bundle on a run that later gained an end seal with a decision and an approval between the two prefixes (log grew from 28 to 31 lines): VERIFIED; the line counts under the end seal and says 1 decision and 1 approval entered the signed log after the bundle was written" ;; *) bad "C1-23 honest seal-time bundle: $b | $r" ;; esac
+case "$b|$r" in "['receipt.events_sha256', 34, 38]|"*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-39, bound by log.sealed); 1 decision(s) and 1 approval(s) entered the signed log after this bundle was written, not counted by it; "*"; 2 change event(s) after its signed prefix listed, not counted; 1 more since the bundle was written, not counted"*) ok "C1-23 an honest seal-time bundle on a run that later gained an end seal with a decision and an approval between the two prefixes (log grew from 38 to 41 lines): VERIFIED; the line counts under the end seal and says 1 decision and 1 approval entered the signed log after the bundle was written" ;; *) bad "C1-23 honest seal-time bundle: $b | $r" ;; esac
 (cd "$C1/sx" && LOKI_RECEIPT_SIGNING_KEY_FILE="$C1/k.pem" bash "$ROOT/bin/loki" proof bundle c1-run --attest --out "$C1/sxb" >/dev/null 2>&1)
 r="$(summ "$C1/sxb/attestation.dsse.json")"; b="$(c1pred "$C1/sxb/attestation.dsse.json" '[p["eventLog"]["annotations"][k] for k in ("boundBy", "lines", "linesSeen")] + [len(p["policyDecisions"]), len(p["approvals"])]')"
-case "$b|$r" in "['log.sealed', 29, 31, 2, 2]|"*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-29, bound by log.sealed); 3 control row(s);"*"; 1 change event(s) after its signed prefix listed, not counted; 0 more since the bundle was written, not counted"*) ok "C1-23 after the fact the bundle binds the end seal: the decision and approval it signs are counted" ;; *) bad "C1-23 export bundle: $b | $r" ;; esac
+case "$b|$r" in "['log.sealed', 39, 41, 2, 2]|"*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-39, bound by log.sealed); 3 control row(s);"*"; 1 change event(s) after its signed prefix listed, not counted; 0 more since the bundle was written, not counted"*) ok "C1-23 after the fact the bundle binds the end seal: the decision and approval it signs are counted" ;; *) bad "C1-23 export bundle: $b | $r" ;; esac
 rm -rf "$C1/sxr"; cp -R "$C1/sxb" "$C1/sxr"; (cd "$ROOT/loki-ts" && bun "$C1/resign.ts" "$C1/sxb/attestation.dsse.json" "$C1/sxr/attestation.dsse.json" "$C1/k.pem" toreceipt)
 r="$(c1v --pubkey "$C1/k.jwk" "$C1/sxr/attestation.dsse.json")"
 case "$r" in "1 TAMPERED|evidence bundle: its eventLog.annotations.boundBy \"receipt.events_sha256\" is not the binding the files show (\"log.sealed\")"*) ok "C1-23 an end-seal bundle re-signed as receipt-bound (decisions moved out of the count, linesSeen kept): TAMPERED, the binding named" ;; *) bad "C1-23 toreceipt gave: $r" ;; esac
 rm -rf "$C1/sxd"; cp -R "$C1/sxb" "$C1/sxd"; (cd "$ROOT/loki-ts" && bun "$C1/resign.ts" "$C1/sxb/attestation.dsse.json" "$C1/sxd/attestation.dsse.json" "$C1/k.pem" downgrade)
 r="$(summ "$C1/sxd/attestation.dsse.json")"
-case "$r" in *"(kid "*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-29, bound by log.sealed); 1 decision(s) and 1 approval(s) entered the signed log after this bundle was written, not counted by it; "*"0 change event(s) after its signed prefix listed, not counted; 3 more since the bundle was written, not counted"*) ok "C1-23 the same re-signed in seal-time shape (linesSeen lowered): it cannot be told from an honest seal-time bundle, so it verifies, but the line still shows all 2 signed decisions and 2 approvals the log holds, and the 1 and 1 the bundle does not count" ;; *) bad "C1-23 downgrade gave: $r" ;; esac
+case "$r" in *"(kid "*"; 2 policy decision(s) and 2 approval(s) in the signed log on disk (lines 1-39, bound by log.sealed); 1 decision(s) and 1 approval(s) entered the signed log after this bundle was written, not counted by it; "*"0 change event(s) after its signed prefix listed, not counted; 3 more since the bundle was written, not counted"*) ok "C1-23 the same re-signed in seal-time shape (linesSeen lowered): it cannot be told from an honest seal-time bundle, so it verifies, but the line still shows all 2 signed decisions and 2 approvals the log holds, and the 1 and 1 the bundle does not count" ;; *) bad "C1-23 downgrade gave: $r" ;; esac
 c1forge sx sxl "$(RD sx)/attestation.dsse.json" "$(RD sxl)/attestation.dsse.json" tolog
 r="$(c1v --pubkey "$C1/k.jwk" "$(RD sxl)/attestation.dsse.json")"
 case "$r" in "1 TAMPERED|evidence bundle: its eventLog.annotations.boundBy \"log.sealed\" is not the binding the files show (\"receipt.events_sha256\")"*) ok "C1-23 a seal-time bundle re-signed as end-seal-bound (linesSeen kept before the seal): TAMPERED, the binding named" ;; *) bad "C1-23 tolog gave: $r" ;; esac
@@ -1153,7 +1183,10 @@ r="$(summ "$(RD sx)/attestation.dsse.json")"
 case "$r" in "evidence bundle: VERIFIED (kid "*", made by Loki $VER, the version the signed receipt records); "*) ok "C1-24 a bundle bound at seal names the Loki version the signed receipt records" ;; *) bad "C1-24 seal-bound made-by: $r" ;; esac
 c1forge sx m2b "$(RD sx)/attestation.dsse.json" "$(RD m2b)/attestation.dsse.json" genver2
 r="$(c1v --pubkey "$C1/k.jwk" "$(RD m2b)/attestation.dsse.json")"
-case "$r" in "1 TAMPERED|evidence bundle: its generator.version \"9.9.9\" is not the loki_version \"$VER\" the signed receipt records"*) ok "C1-24 a seal-bound bundle re-signed with another version: TAMPERED, both versions named" ;; *) bad "C1-24 seal-bound other version gave: $r" ;; esac
+case "$r" in "1 TAMPERED|evidence bundle: its generator.version \"9.9.9\" is not the loki_version \"$VER\" the signed receipt records, or a later one"*) ok "C1-24 a seal-bound bundle re-signed with an earlier version: TAMPERED, both versions named" ;; *) bad "C1-24 seal-bound earlier version gave: $r" ;; esac
+c1forge sx m2d "$(RD sx)/attestation.dsse.json" "$(RD m2d)/attestation.dsse.json" genver3
+r="$(summ "$(RD m2d)/attestation.dsse.json")"
+case "$r" in "evidence bundle: VERIFIED (kid "*", made by Loki 99.0.0, later than the $VER the signed receipt records); "*) ok "C1-24 a bundle over the sealed prefix written by a later Loki verifies and names both versions" ;; *) bad "C1-24 seal-bound later version gave: $r" ;; esac
 rm -rf "$C1/m2c"; cp -R "$C1/sxb" "$C1/m2c"; (cd "$ROOT/loki-ts" && bun "$C1/resign.ts" "$C1/sxb/attestation.dsse.json" "$C1/m2c/attestation.dsse.json" "$C1/k.pem" genver2)
 r="$(summ "$C1/m2c/attestation.dsse.json")"
 case "$r" in "evidence bundle: VERIFIED (kid "*", made by Loki 9.9.9); "*) ok "C1-24 a bundle made after the fact by another Loki verifies and says which Loki made it" ;; *) bad "C1-24 after-the-fact made-by: $r" ;; esac
@@ -1305,7 +1338,7 @@ want='{"words":"NOT_PROVEN,TESTED,NOT_PROVEN (2 of 3),PARTIALLY,VERIFIED,NOT PRO
 [ "$r" = "$want" ] && ok "label version 1: composite, group and refusal receipts name it; a record sealed under a retired word still checks and is read in today's word" || bad "label version 1 gave: $r"
 
 # LABEL RULES (issue 770): every hold on a receipt names the rule, and the check that did not hold or the question for a person, never both and never neither;
-# and docs/dev/label-rules.md lists every rule the code has. Planted faults (each seen red, then restored): a row taken out of the list; basisOfItem giving {}.
+# and docs/dev/label-rules.md lists every rule the code has, with a row of its own for the hold on a dependency install. Planted faults (each seen red, then restored): a row taken out of the list; basisOfItem giving {}.
 r="$(cd "$ROOT/loki-ts" && ROOT="$ROOT" HBW="$HBW" bun -e '
 const { readFileSync } = await import("node:fs"), root = process.env.ROOT!, read = (p: string): string => readFileSync(`${root}/${p}`, "utf8");
 const h = await import("./src/engine10/hold_labels.ts"), closure = read("loki-ts/src/engine10/closure.ts"), seal = read("loki-ts/src/engine10/stages/seal.ts");
@@ -1314,10 +1347,12 @@ const sealed = [...seal.matchAll(/rz\("([^"]+)"/g), ...seal.matchAll(/kind: "([^
 const all = [...new Set([...rules, ...kinds, ...sealed, "review block", "review question", "branch does not merge", "pull request scope", "spec conflict", "implement stopped at its limit", "other"])];
 const listed = new Set(read("docs/dev/label-rules.md").split("\n").filter((l) => /^\| [^|]+ \| [^|]+ \|$/.test(l)).flatMap((l) => l.split("|")[1]!.split(";").map((x) => x.trim())));
 const one = (b: Record<string, unknown>): boolean => typeof b.rule === "string" && (typeof b.check === "string") !== (typeof b.question === "string") && String(b.check ?? b.question).trim() !== "";
+const i = await import("./src/project_model/install.ts"), c = await import("./src/engine10/closure.ts"), dep = c.ruleOf(i.depsBlockLine({ root: ".", cwd: ".", eco: "node", why: "npm ci exited 1" }));
+const depRow = read("docs/dev/label-rules.md").split("\n").some((l) => l.startsWith(`| ${dep}, when the dependencies the change names could not be installed |`));
 const line = { line: "a page lists the invoices", status: "unmet", reason: "a check failed in Loki\u0027s own run: 1 PROVED" };
 const w = JSON.parse(readFileSync(process.env.HBW!, "utf8")) as { held_by: Record<string, unknown>[] };
-console.log(JSON.stringify({ rules: all.length > 50, missing: all.filter((k) => !listed.has(k)), noBasis: all.filter((k) => !one(h.holdBasis(k, "x"))), run: w.held_by.length > 0 && w.held_by.every(one), failed: h.holdBasis("open note", `not addressed: ${line.line}`, [line]).check ?? null, unchecked: h.holdBasis("open note", `not addressed: ${line.line}`, [{ ...line, reason: "there is no proof script for Loki to run" }]).question ?? null }));' 2>&1 | tail -1)"
-want='{"rules":true,"missing":[],"noBasis":[],"run":true,"failed":"the checks of this line, run by Loki on the change","unchecked":"Is this done?"}'
+console.log(JSON.stringify({ deps: depRow, rules: all.length > 50, missing: all.filter((k) => !listed.has(k)), noBasis: all.filter((k) => !one(h.holdBasis(k, "x"))), run: w.held_by.length > 0 && w.held_by.every(one), failed: h.holdBasis("open note", `not addressed: ${line.line}`, [line]).check ?? null, unchecked: h.holdBasis("open note", `not addressed: ${line.line}`, [{ ...line, reason: "there is no proof script for Loki to run" }]).question ?? null }));' 2>&1 | tail -1)"
+want='{"deps":true,"rules":true,"missing":[],"noBasis":[],"run":true,"failed":"the checks of this line, run by Loki on the change","unchecked":"Is this done?"}'
 [ "$r" = "$want" ] && ok "label rules: every rule is in docs/dev/label-rules.md, and every hold of a real receipt names its rule and one check or one question" || bad "label rules gave: $r"
 
 # THE loki-seal PLUGIN'S LABELS (issue 893): one Stop per state, through the shipped hook with a throwaway repository. The hook runs in the session that writes
@@ -1433,6 +1468,7 @@ TS
 sfld="$(cd "$ROOT/loki-ts" && bun "$T/spec-fields.ts" "$ROOT" 2>&1)"
 [ "$sfld" = "$(printf 'receipt: \nreceipt-gone: \npull-request: \nlabel: ')" ] && ok "SPEC every field a receipt or a pull request check can carry has a row in the specification, and no row names a field that is gone" || bad "SPEC fields with no row (receipt, pull-request) or rows with no field (receipt-gone): $(tr '\n' '|' <<< "$sfld")"
 grep -q "^Licence: .*the repository's licence" <(tr '\n' ' ' < "$SPEC" | sed 's/Licence:/\nLicence:/') && ok "SPEC the specification says it is under the repository's licence" || bad "SPEC no licence line in the specification"
+grep -qF "holds no record of a check that fails without the change" <(tr -s ' \n' ' ' < "$SPEC") && ok "SPEC a third party is told that a VERIFIED with no proof record is not verified" || bad "SPEC the proof rule is missing from the specification"
 
 # F849: the proof as files (receipt_surface.ts buildProofFolder, proofFilesNote; loki receipt files).
 cat > "$T/proof-files.ts" <<'TS'
@@ -1508,5 +1544,65 @@ pfe="$(cd "$T/pfr" && LOKI_DIR="$T/pfr/.loki" bun "$ROOT/loki-ts/src/cli.ts" rec
 # The workflow has no bun on PATH, so the command goes through autonomy/loki: it must know the subcommand.
 grep -Eq '^        list\|show\|.*\|files\)$' "$ROOT/autonomy/loki" && ok "F849 loki receipt files is known without bun on PATH" || bad "F849 autonomy/loki does not hand receipt files to the engine"
 grep -q 'name: loki-proof' "$ROOT/.github/workflows/loki-verify-pr.yml" && grep -q 'name: loki-proof' "$ROOT/.github/workflows/loki-issue-to-pr.yml" && ok "F849 both workflows upload the loki-proof artifact and never write it to the branch" || bad "F849 workflows lack the loki-proof upload"
+
+# D1 (honest label, one rule for every reader of a stored word): a receipt of the old shape (no proof key) whose word is VERIFIED and whose not_proven holds a
+# first-time `cross-review flag (claude): DEFECT:` line reads NOT PROVEN through outcomeOf (loki verify, attempts, driver) and through the result the Hub reads
+# (displayFactsOf, displayLabel, runResultOf), with the reason named and the word DEFECT not shown; the same receipt with only LIMIT and INFO lines still reads
+# VERIFIED. Planted defects: D1a receipt_dsse.ts outcomeOf: return j["verdict"] again; the first outcome leg fails. D1b hold_labels.ts displayFactsOf: read
+# the stored word again; the Hub legs say VERIFIED.
+cat > "$T/defect-read.ts" <<'TS'
+const src = `${process.env.RT_ROOT}/loki-ts/src`;
+const { outcomeOf } = await import(`${src}/features/receipt_dsse.ts`);
+const { readVerdict, DEFECT_OPEN_LEAD } = await import(`${src}/util/label_gate.ts`);
+const { displayFactsOf, displayLabel, runResultOf } = await import(`${src}/engine10/hold_labels.ts`);
+const say = (k: string, v: unknown): void => console.log(`${k}=${String(v)}`);
+const cand = { id: "tests/ticketNotifications.test.ts: sends one notice", reading: "old-test", author: "old", before: "assertion", standin: "not needed", after: "pass", statement: { text: "expect(sent).toBe(1)", line: 12 }, rests_on: { kept: ["candidatesFor"], invented: [] }, kept_lines_ran: ["backend/src/jobs/processors/ticketNotifications.ts:40"] };
+const base = { schema: "loki.v10.receipt/1", run_id: "e10-d1", verdict: "VERIFIED", loki_version: "13.12.2", tree: "t".repeat(40), review: { level: "flag" }, proof: { stands: true, by: cand.id, why: "", candidates: [cand] } }; // a check that stands, so only the finding can lower it; no proof.defects key: the old shape
+const flag = "cross-review flag (claude): DEFECT: backend/src/jobs/processors/ticketNotifications.ts candidatesFor sends the notice twice for one ticket";
+const withDefect = { ...base, not_proven: [flag], review: { level: "flag", findings: ["DEFECT: backend/src/jobs/processors/ticketNotifications.ts candidatesFor sends the notice twice for one ticket"] } };
+const lesser = { ...base, not_proven: ["cross-review flag (claude): LIMIT: the batch size is fixed at 50", "cross-review flag (claude): INFO: the helper could be shared"], review: { level: "flag", findings: ["LIMIT: the batch size is fixed at 50", "INFO: the helper could be shared"] } };
+const ev = [{ type: "receipt.sealed", ts: "2026-12-22T16:56:45Z", data: { verdict: "VERIFIED" } }];
+const read = (r: Record<string, unknown>) => { const f = displayFactsOf(ev as never, r, "VERIFIED"), dl = displayLabel(f), res = runResultOf({ runId: "e10-d1", events: ev as never, receipt: r }); return { f, dl, res }; };
+say("outcomeDefect", outcomeOf(withDefect));
+say("whyDefect", readVerdict(withDefect).why?.startsWith(DEFECT_OPEN_LEAD) === true);
+const d = read(withDefect);
+say("hubVerdict", d.f.verdict);
+say("hubLabel", d.dl.label);
+say("hubReason", d.dl.reason);
+say("hubItem", d.dl.items.map((i: { kind: string; what: string; file: string | null; todo: string }) => `${i.kind} | ${i.what} | ${i.file} | ${i.todo}`).join(" ;; "));
+say("resultLabel", d.res.label);
+say("resultLeft", d.res.left.map((i: { what: string }) => i.what).join(" ;; "));
+say("noWordDefect", !/DEFECT/.test(JSON.stringify({ l: d.dl.items.map((i: { what: string; file: string | null; todo: string }) => [i.what, i.file, i.todo]), left: d.res.left.map((i: { what: string }) => i.what), next: d.res.next, reason: d.dl.reason })));
+say("outcomeLesser", outcomeOf(lesser));
+const l = read(lesser);
+say("lesserLabel", l.dl.label);
+say("lesserResult", l.res.label);
+// both as signed runs in a folder, for the commands a person types
+const { mkdirSync, writeFileSync } = await import("node:fs"), { createHash } = await import("node:crypto"), { computeReceiptHash } = await import(`${src}/engine10/verify_cmd.ts`), { signReceipt } = await import(`${src}/util/receipt_signer.ts`);
+for (const [id, r] of [["e10-d1open", withDefect], ["e10-d1less", lesser]] as const) {
+  const x: Record<string, unknown> = { ...r, run_id: id, head_sha: "a".repeat(40), base_sha: "b".repeat(40), time: { stages: {} }, events_sha256: createHash("sha256").digest("hex") }; x["receipt_sha256"] = computeReceiptHash(x); x["verification"] = { jwt: signReceipt(id, x["receipt_sha256"] as string).jwt };
+  const at = `${process.env.D1_DIR}/.loki/runs/${id}`; mkdirSync(at, { recursive: true }); writeFileSync(`${at}/receipt.json`, JSON.stringify(x));
+}
+TS
+d1o="$(cd "$ROOT/loki-ts" && RT_ROOT="$ROOT" D1_DIR="$T/d1r" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/d1.pem" bun "$T/defect-read.ts" 2>&1)"
+d1v() { printf '%s\n' "$d1o" | sed -n "s/^$1=//p"; }
+[ "$(d1v outcomeDefect)" = "NOT_PROVEN" ] && [ "$(d1v whyDefect)" = true ] && ok "D1 an old shape receipt that says VERIFIED with a first-time DEFECT line open reads NOT PROVEN through outcomeOf, and the reason is the open finding" || bad "D1 outcome: $d1o"
+[ "$(d1v hubLabel)" = "NOT_PROVEN" ] && [ "$(d1v resultLabel)" = "NOT_PROVEN" ] && case "$(d1v hubReason)" in "sealed VERIFIED by Loki 13.12.2; reads NOT PROVEN under today's rule") true ;; *) false ;; esac && ok "D1 the result the Hub reads says NOT PROVEN and that the record was sealed VERIFIED by an older Loki" || bad "D1 hub: $d1o"
+case "$(d1v hubItem)" in "review defect | a reviewer found a fault and it is still open | backend/src/jobs/processors/ticketNotifications.ts: "*"| Fix it in the pull request before you merge, or run loki start on this task again") ok "D1 the open finding is one item: the fault, its file, and what to do" ;; *) bad "D1 item: $d1o" ;; esac
+[ "$(d1v noWordDefect)" = true ] && ok "D1 no line a person reads holds the word DEFECT" || bad "D1 the word DEFECT is shown: $d1o"
+[ "$(d1v outcomeLesser)" = "VERIFIED" ] && [ "$(d1v lesserLabel)" = "VERIFIED" ] && [ "$(d1v lesserResult)" = "VERIFIED" ] && ok "D1 the same receipt with only LIMIT and INFO lines still reads VERIFIED" || bad "D1 lesser: $d1o"
+case "$(d1v hubItem)" in *LIMIT*|*INFO*) bad "D1 a lesser note leaked into the defect item" ;; esac
+d1c() { (cd "$T/d1r" && LOKI_DIR="$T/d1r/.loki" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/d1.pem" bun "$ROOT/loki-ts/src/cli.ts" receipt "$@" 2>&1); }
+d1b="$(d1c badge e10-d1open)"; d1m="$(d1c md e10-d1open)"; d1g="$(d1c badge e10-d1less)"; d1n="$(d1c md e10-d1less)"; d1l="$(d1c list)"
+case "$d1b$d1m" in *img.shields.io*) bad "D1 a receipt with a finding open gets the VERIFIED badge: $d1b / $d1m" ;; *) case "$d1m" in "**Loki receipt \`e10-d1open\`: NOT_PROVEN**"*) ok "D1 loki receipt badge and md: a receipt sealed VERIFIED with a finding open gets no badge and its headline says NOT PROVEN" ;; *) bad "D1 md of the open one: $d1m" ;; esac ;; esac
+case "$d1g" in *img.shields.io*VERIFIED*) case "$d1n" in "**Loki receipt \`e10-d1less\`: VERIFIED**"*img.shields.io*) ok "D1 loki receipt badge and md: a sound receipt keeps its badge and its headline" ;; *) bad "D1 md of the sound one: $d1n" ;; esac ;; *) bad "D1 badge of the sound one: $d1g" ;; esac
+grep 'e10-d1open' <<< "$d1l" | grep -q 'NOT_PROVEN' && grep 'e10-d1less' <<< "$d1l" | grep -q 'VERIFIED' && ok "D1 loki receipt list shows the same words" || bad "D1 list: $d1l"
+
+# A damaged signing key: the end of the run says beside its outcome that the receipt is not signed and how to mend the key; a signed one says nothing.
+# Plant: util/receipt_signer.ts unsignedNote returns null.
+mkdir -p "$T/badkey" && printf 'junk\n' > "$T/badkey/k.pem"
+usg="$(cd "$ROOT/loki-ts" && env -u LOKI_RECEIPT_SIGNING_KEY LOKI_RECEIPT_SIGNING_KEY_FILE="$T/badkey/k.pem" bun --no-env-file -e 'const { unsignedNote } = await import("./src/util/receipt_signer.ts"); const { endOfRun } = await import("./src/engine10/output.ts"); const r = { v: 1, run_id: "r", at: "", label: "VERIFIED", verdict: "VERIFIED", ended: "finished", cause: null, done: "d", left: [], who: "you", next: { say: "s", command: null }, pr_url: null, tree: null, cost_usd: null }; const note = unsignedNote({ verification: { jwt: null } }); console.log(endOfRun(r, { unsigned: note }).slice(0, 2).join(" / ")); console.log(unsignedNote({ verification: { jwt: "a.b.c" } }) === null);' 2>&1)"
+grep -q '^Outcome: *VERIFIED / Signed: *no: this receipt is not signed, so loki verify will not accept it (signing key is not a valid PEM private key). To mend the key, set LOKI_RECEIPT_SIGNING_KEY_FILE' <<< "$usg" && [ "$(tail -1 <<< "$usg")" = true ] \
+    && ok "an unsigned receipt is said beside the outcome, with how to mend the key" || bad "unsigned note: $usg"
 
 finish

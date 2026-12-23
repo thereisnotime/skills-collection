@@ -5,10 +5,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { coveredIssues, draftHolds } from "../../../../loki-ts/src/commands/issues_run.ts";
-import { findRun, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
+import { findRun, listRuns as listRecordRuns, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
 import { sourceId as shipSourceId } from "../shipper/ship.ts";
 import { appsDir, registryRepos } from "./spawn.ts";
-import { and, asc, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, sql, type SQL, inArray, lt } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { Db } from "../db/migrate.ts";
 import { changes, events, localRepos, prOutcomes, prState, runs } from "../db/schema.ts";
@@ -17,18 +17,55 @@ import { githubActionsObserver } from "../../../../loki-ts/src/integrations/gith
 import { ingest } from "./ingest.ts";
 import { displayFor, parseRun } from "./runs.ts";
 import { readRunJson, runDirFor } from "./diffstat.ts";
-import { discoverLocalRepos } from "../shipper/discover.ts";
+import { discoverLocalRepos, isThrowawayPath } from "../shipper/discover.ts";
 import { fitLines, initWorkflow, isBranchName, keptSettings, newFileLink } from "../../../../loki-ts/src/commands/verify_pr.ts";
 import { originSlug } from "./routes/workspace.ts";
 import { originOk } from "./routes/start.ts";
+import { CodeIndex } from "../../../../loki-ts/src/knowledge/code_index.ts";
+import { headOf } from "../../../../loki-ts/src/knowledge/facts.ts";
+import { Knowledge } from "../../../../loki-ts/src/knowledge/knowledge.ts";
+import { knowledgeDir, KnowledgeStore } from "../../../../loki-ts/src/knowledge/store.ts";
+import { ownerOrg } from "../db/tenancy.ts";
+import { actorLabel } from "./actor.ts";
 
-/** Upsert every locally discovered repo. Returns the number of repos known. */
+type RepoRow = { sourceId: string; realpath: string; name: string };
+/** The top folder of a git checkout of its own: a .git directory, or a .git file of a submodule or of a worktree whose main folder is gone. A linked worktree whose
+ *  main folder is here is listed under that main repository, not on its own. */
+function ownCheckout(dir: string): boolean {
+  try {
+    const g = join(dir, ".git");
+    if (statSync(g).isDirectory()) return true;
+    const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(g, "utf8"))?.[1]?.trim(), main = gitdir && /^(.*)[\\/]\.git[\\/]worktrees[\\/][^\\/]+$/.exec(resolve(dir, gitdir))?.[1];
+    if (!main) return true;
+    try { return !statSync(join(main, ".git")).isDirectory(); } catch { return true; }
+  } catch { return false; }
+}
+/** The one rule for which rows of local_repos are repositories of this computer to list: the folder is the top of a checkout of its own, is not the home folder and is
+ *  not a throwaway path (LOKI_CONTROL_ALLOW_TMP=1 lifts that, as for discovery); or it has runs that name no origin_repo, whose folder name is the only name that work has
+ *  (runs with an origin are listed by that origin, reposWithRuns). A throwaway path is never listed. */
+export function listedRepos(db: Db, env: NodeJS.ProcessEnv = process.env): RepoRow[] {
+  const unnamed = new Set(db.selectDistinct({ s: runs.sourceId }).from(runs).where(isNull(runs.originRepo)).all().map((x) => x.s));
+  return db.select({ sourceId: localRepos.sourceId, realpath: localRepos.realpath, name: localRepos.name }).from(localRepos).all().filter((r) => isListed(r, unnamed, env));
+}
+const isListed = (r: RepoRow, unnamed: ReadonlySet<string>, env: NodeJS.ProcessEnv): boolean => {
+  if (env["LOKI_CONTROL_ALLOW_TMP"] !== "1" && isThrowawayPath(r.realpath)) return false;
+  if (unnamed.has(r.sourceId)) return true;
+  const dir = realDir(r.realpath);
+  return !!dir && dir !== realDir(env["HOME"] || homedir()) && ownCheckout(dir);
+};
+
+/** Upsert every locally discovered folder, so a run's folder is always found by its source_id, and drop the rows whose folder is gone and that no run on this Hub
+ *  names. What a page lists of them is listedRepos. Runs, changes and events are never touched. Returns the number of folders found. */
 export function syncLocalRepos(db: Db, repoDir: string, env: NodeJS.ProcessEnv = process.env): number {
   const now = new Date().toISOString();
   const found = discoverLocalRepos(repoDir, env);
   for (const r of found) {
     db.insert(localRepos).values({ sourceId: r.sourceId, realpath: r.realpath, name: r.name, discoveredAt: now })
       .onConflictDoUpdate({ target: localRepos.sourceId, set: { realpath: r.realpath, name: r.name } }).run();
+  }
+  const withRuns = new Set(db.selectDistinct({ s: runs.sourceId }).from(runs).all().map((x) => x.s));
+  for (const r of db.select({ sourceId: localRepos.sourceId, realpath: localRepos.realpath }).from(localRepos).all()) {
+    if (!withRuns.has(r.sourceId) && !realDir(r.realpath)) db.delete(localRepos).where(eq(localRepos.sourceId, r.sourceId)).run();
   }
   return found.length;
 }
@@ -49,8 +86,52 @@ export function rememberRepo(db: Db, dir: string): { source_id: string; name: st
     .onConflictDoUpdate({ target: localRepos.sourceId, set: { realpath: real, name } }).run();
   return { source_id: sourceId, name, folder: real };
 }
+/** What knownToKnowledge did: how many checkouts this Hub knows, how many it connected now, and the ones it could not (name and one plain sentence, never a path). */
+export interface KnownRead { known: number; connected: number; unread: { name: string; why: string }[] }
+const reading = new Map<string, Promise<KnownRead>>();
+const unreadWhy = (e: unknown): string => {
+  const m = String((e as Error)?.message ?? e);
+  if (/already connected/.test(m)) return "Another repository with this name is already connected from a different folder.";
+  if (/not a git checkout/.test(m)) return "This folder is not a git checkout with a commit.";
+  return "Loki could not connect this folder.";
+};
+/** One list, not two: every folder of local_repos that is a checkout and is not yet a knowledge source is connected and read (k.connect, k.sync), so what the
+ *  Repositories page shows is what a search reads. `only`: just these folders. A second call while one runs for the same organisation waits for it. */
+export function knownToKnowledge(db: Db, k: Knowledge, o: { only?: readonly string[]; sync?: boolean } = {}): Promise<KnownRead> {
+  const key = `${k.store.tenant}|${(o.only ?? []).join(",")}`;
+  const going = reading.get(key);
+  if (going) return going;
+  const run = (async (): Promise<KnownRead> => {
+    const rows = listedRepos(db).map((r) => ({ real: r.realpath })), want = o.only ? new Set(o.only) : null;
+    const have = new Set(k.store.sources().filter((s) => s.kind === "code").map((s) => s.location));
+    const out: KnownRead = { known: 0, connected: 0, unread: [] };
+    for (const real of [...new Set(rows.map((r) => r.real))].sort()) {
+      if (want && !want.has(real)) continue;
+      if (!realDir(real) || headOf(real) === null) continue; // a folder that is gone, or no checkout with a commit, is not a repository to read
+      out.known++;
+      if (have.has(real)) continue;
+      try {
+        const s = k.connect(real);
+        out.connected++;
+        if (o.sync !== false) await k.sync(s);
+      } catch (e) {
+        out.unread.push({ name: basename(real), why: unreadWhy(e) });
+      }
+    }
+    return out;
+  })().finally(() => { reading.delete(key); });
+  reading.set(key, run);
+  return run;
+}
+/** The knowledge layer of this Hub's owner, over the Hub's own database; null when the Hub keeps its data elsewhere or the layer is off. The caller closes it. */
+function layerOf(db: Db, env: NodeJS.ProcessEnv): { k: Knowledge; close: () => void } | null {
+  const sqlite = (db as unknown as { $client?: import("bun:sqlite").Database }).$client;
+  if (!sqlite || /^(0|off|false|no)$/i.test((env["LOKI_KNOWLEDGE"] ?? "").trim())) return null;
+  const index = new CodeIndex(knowledgeDir(env), env);
+  return { k: new Knowledge(new KnowledgeStore(sqlite, knowledgeDir(env), ownerOrg(db) ?? "", undefined, actorLabel), index, { env }), close: () => index.close() };
+}
 /** POST /v1/repos/add: gh repo clone owner/name into <apps folder>/<name>, then record the folder so GET /v1/repos lists it and a start can use it. */
-export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; repo: string; folder: string } | { ok: false; status: 400 | 409; error: string }> {
+export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: true; repo: string; folder: string; searchable: boolean } | { ok: false; status: 400 | 409; error: string }> {
   const r = repo.trim(), parts = r.split("/"), name = parts[1] ?? "";
   if (!OWNER_NAME.test(r) || parts.length !== 2 || !/^[A-Za-z0-9]/.test(name)) return { ok: false, status: 400, error: "Name the repository as owner/name, such as acme/storefront, then press Add again." };
   const dest = join(appsDir(env), name);
@@ -64,11 +145,17 @@ export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.Pr
   const real = realDir(dest);
   if (!real) return { ok: false, status: 409, error: "gh finished, but the folder is not there. Press Add again." };
   rememberRepo(db, real);
-  return { ok: true, repo: r, folder: real };
+  // the same folder is read for search, so the next wide change finds it; a layer that cannot read it never fails the add
+  let searchable = false;
+  const layer = layerOf(db, env);
+  if (layer) {
+    try { const got = await knownToKnowledge(db, layer.k, { only: [real] }); searchable = got.unread.length === 0; } catch { searchable = false; } finally { layer.close(); }
+  }
+  return { ok: true, repo: r, folder: real, searchable };
 }
 /** Display names only, sorted and de-duplicated. */
-export function repoNames(db: Db): string[] {
-  return [...new Set(db.select({ name: localRepos.name }).from(localRepos).all().map((r) => r.name))].sort();
+export function repoNames(db: Db, env: NodeJS.ProcessEnv = process.env): string[] {
+  return [...new Set(listedRepos(db, env).map((r) => r.name))].sort();
 }
 
 /** GET /v1/repos. `act` is the loopback-only router; `peerIsLoopback` checks the real socket address. */
@@ -169,10 +256,10 @@ export const DELIVERY_PER_PASS = 10, DELIVERY_RETRY_MS = 60_000, OBSERVED_SOURCE
  *  workflow re-run that succeeds after a recorded failure is still read. */
 export function deliveryWhere(repoNames: string[], recheckFailedHours = 24, now: number = Date.now()): SQL | undefined {
   const cutoff = recheckFailedHours === 0 ? "9999-12-31T23:59:59Z" : new Date(now - recheckFailedHours * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
-  const st = sql`json_extract(${events.data}, '$.status')`;
-  const terminal = sql`(select json_extract(${events.data}, '$.change_id') from ${events} where ${events.type} = 'deploy.recorded' and ${events.sourceId} = ${OBSERVED_SOURCE_ID}
-    group by json_extract(${events.data}, '$.change_id') having sum(case when ${st} = 'succeeded' then 1 else 0 end) > 0
-    or (sum(case when ${st} = 'failed' then 1 else 0 end) > 0 and max(json_extract(${events.data}, '$.observed_at')) < ${cutoff}))`;
+  const st = sql`json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.status')`;
+  const terminal = sql`(select json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.change_id') from ${events} where ${events.type} = 'deploy.recorded' and ${events.sourceId} = ${OBSERVED_SOURCE_ID}
+    group by json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.change_id') having sum(case when ${st} = 'succeeded' then 1 else 0 end) > 0
+    or (sum(case when ${st} = 'failed' then 1 else 0 end) > 0 and max(json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.observed_at')) < ${cutoff}))`;
   const repos = sql.join(repoNames.map((r) => sql`lower(${changes.prUrl}) like ${`https://github.com/${r}/pull/%`}`), sql` or `);
   // an observation made under a run's old change id counts for the Change that run was joined to
   const joined = sql`(select change_id from runs where run_id in ${terminal} and change_id != run_id)`;
@@ -211,7 +298,7 @@ export async function observeDeploys(db: Db, gh: GhRunner, env: NodeJS.ProcessEn
     const run = obs.value?.run;
     if (!obs.value || !run) continue;
     const same = db.select({ n: sql<number>`count(*)` }).from(events).where(and(eq(events.sourceId, OBSERVED_SOURCE_ID), eq(events.type, "deploy.recorded"),
-      sql`json_extract(${events.data}, '$.change_id') = ${r.id} and json_extract(${events.data}, '$.pipeline_run_id') = ${run.id} and json_extract(${events.data}, '$.status') = ${run.status}`)).get()?.n ?? 0;
+      sql`json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.change_id') = ${r.id} and json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.pipeline_run_id') = ${run.id} and json_extract(case when json_valid(${events.data}) then ${events.data} end, '$.status') = ${run.status}`)).get()?.n ?? 0;
     if (same > 0) continue;
     const seq = (db.select({ m: sql<number | null>`max(${events.seq})` }).from(events).where(and(eq(events.sourceId, OBSERVED_SOURCE_ID), eq(events.runId, OBSERVED_RUN))).get()?.m ?? -1) + 1;
     const ts = new Date().toISOString().replace(/\.\d+Z$/, "Z");
@@ -249,6 +336,11 @@ export function prReader(db: Db, gh: GhRunner = defaultGh, now: () => number = D
     for (const u of urls) { const r = cached.get(u); if (r) states[u] = { state: r.state as PrKind, merged_at: r.mergedAt, checked_at: r.checkedAt, draft: r.draft === null ? null : r.draft === 1 }; }
     return { states, checking: inflight !== null };
   } };
+}
+/** Somebody waits for these pull requests: the next read asks GitHub about them again when their answer is older than a minute, not ten. */
+export function prSoon(db: Db, urls: readonly string[]): void {
+  if (urls.length === 0) return;
+  db.update(prState).set({ checkedAt: new Date(0).toISOString() }).where(and(inArray(prState.prUrl, [...urls]), eq(prState.state, "open"), lt(prState.checkedAt, new Date(Date.now() - PR_RETRY_MS).toISOString()))).run();
 }
 /** GET /v1/pr-state: `{ states: { <pr_url>: { state, merged_at, checked_at, draft } }, checking }` (draft is what GitHub said at checked_at, null when it was not asked). A url with no entry is unknown once checking is false. Loopback only. */
 export function mountPrState(act: Hono, peerIsLoopback: (c: Context) => boolean, prs: PrReader): void {
@@ -356,11 +448,12 @@ export function ghTrouble(stderr: string, code: number, what?: string): string {
 /** The folders a person ran Loki in for this repository (the record's checkouts/<id>.json, kind user, the folder still there and still a clone of
  *  this repository, the same checks the start route makes): the id the start route takes, the folder's name (never its path) and when Loki last
  *  saw it. Newest first. */
-export function userCheckouts(dir: string | null): { id: string; name: string; last_seen: string | null }[] {
+export const userCheckouts = (dir: string | null): { id: string; name: string; last_seen: string | null }[] => checkoutsOf(dir).map(({ path: _, ...x }) => x);
+function checkoutsOf(dir: string | null): { id: string; name: string; last_seen: string | null; path: string }[] {
   if (!dir) return [];
   let key = "";
   try { const id = (JSON.parse(readFileSync(join(dir, "record.json"), "utf8")) as { id?: unknown }).id; key = typeof id === "string" ? id : ""; } catch { return []; }
-  const out: { id: string; name: string; last_seen: string | null }[] = [];
+  const out: ReturnType<typeof checkoutsOf> = [];
   let files: string[] = [];
   try { files = readdirSync(join(dir, "checkouts")).filter((f) => /^[0-9a-f]{16}\.json$/.test(f)); } catch { return []; }
   for (const f of files) {
@@ -371,10 +464,19 @@ export function userCheckouts(dir: string | null): { id: string; name: string; l
       if (!real || shipSourceId(real) !== j.source_id) continue;
       let k = ""; try { k = repoId(real).key; } catch { k = ""; }
       if (k !== key) continue;
-      out.push({ id: j.source_id, name: basename(real), last_seen: typeof j.last_seen === "string" ? j.last_seen : null });
+      out.push({ id: j.source_id, name: basename(real), last_seen: typeof j.last_seen === "string" ? j.last_seen : null, path: real });
     } catch { /* unreadable: left out */ }
   }
   return out.sort((a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""));
+}
+/** The folder work a person gave in words is started again in, or null when this machine cannot go on with it: the folder it ran in, or, when it ran in a copy of
+ *  Loki's own, the checkout the person last used Loki in. Only the record of the machine it ran on knows its pull request (loki-ts issues_run.ts takeStep). */
+export function wordsFolder(db: Db, source: string, run: string, originRepo: string | null): string | null {
+  const at = runFolderOf(db, source, run);
+  if (at && !managedWorktree(at)) return at;
+  const key = originRepo ? parseRemote(`https://github.com/${originRepo}`)?.key ?? null : null, rec = key ? recordOf(key) : null;
+  if (!rec || !(at || listRecordRuns(rec).some((x) => x.start.run_id === run && x.start.source_id === source))) return null;
+  return checkoutsOf(rec)[0]?.path ?? null;
 }
 
 /** GET /v1/repos/issues row. updated_at is gh's updatedAt; leased_by is a live lease from the record (never its folder); last_run from the record's issue file. */

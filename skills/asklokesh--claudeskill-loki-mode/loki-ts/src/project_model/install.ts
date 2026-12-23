@@ -20,6 +20,7 @@ import { lokiYamlTexts, yamlKey } from "../util/yaml_key.ts";
 import { baselineCmdS, baselineSuites, rootManifestInstall, suiteBaselineBudgetS } from "../runner/repo_profile.ts";
 import { LOCK_RULES, has, inWorkspace, isYarnBerry, type LockRule } from "../util/lock_ecosystems.ts";
 import { armTimer, cmdSilenceS, defaultBudgetsOn, type RunContext, type RunnerName } from "../engine10/types.ts";
+import { hangGuard, hangReason, watchEnv, type HungInfo } from "../runner/worker_proc.ts";
 import { projectApi, type ProjectApi } from "./api.ts";
 import type { ProjectModel } from "./schema.ts";
 import { fullSuiteSpecs } from "./package_suite.ts";
@@ -52,6 +53,7 @@ export interface PrepareInput {
   timeoutMs: number; // the cap left; the install gets min(installCapMs(), this): Infinity means no limit
   env?: Record<string, string | undefined> | undefined;
   opts: { runId: string };
+  again?: boolean; // an install that has to run now, whatever this run installed before: the dependency files are other ones, or the last try failed
   intake?: boolean; // G2 INTAKE-VENV: only intakeDeps sets it; a .venv is never created outside intake (never during verify)
 }
 export interface PrepareResult {
@@ -68,7 +70,7 @@ const TAIL_BYTES = 65_536;
 const STATUS_MAX_BUFFER = 64 * 1024 * 1024;
 
 /** Test hook: forget the once-per-run memo. */
-export function resetInstallMemo(): void { memo.clear(); }
+export function resetInstallMemo(): void { memo.clear(); lastInstall.clear(); }
 
 const mergedEnv = (e?: Record<string, string | undefined>): Record<string, string> =>
   Object.fromEntries(Object.entries({ ...process.env, ...(e ?? {}) }).filter((kv): kv is [string, string] => typeof kv[1] === "string"));
@@ -130,7 +132,7 @@ function guardTree(repoDir: string, env: Record<string, string>, before: Snap | 
   return true;
 }
 
-interface RunOut { code: number | null; cut: "timeout" | "silent" | "abort" | null; err?: string; tail: string }
+interface RunOut { code: number | null; cut: "timeout" | "silent" | "abort" | null; err?: string; tail: string; hung?: HungInfo }
 
 /** Signals only the group this call spawned; a pid that is not a real positive id is never used (no kill(-0), no kill(-1)). */
 function signalGroup(pid: number | undefined, sig: NodeJS.Signals | 0): boolean {
@@ -141,26 +143,26 @@ async function groupGone(pid: number | undefined): Promise<void> {
   for (let k = 0; k < 40 && signalGroup(pid, 0); k++) await new Promise((r) => setTimeout(r, 50));
 }
 
-/** timeoutMs Infinity arms no timer; then the install stops only after `silenceMs` (default cmdSilenceS()) with no stdout or stderr byte. */
+/** timeoutMs Infinity arms no timer; then a hung install (the judge of runner/worker_proc.ts hangGuard) is stopped, and one it cannot judge only after `silenceMs` (default cmdSilenceS()) with no stdout or stderr byte. An install that works is never stopped. */
 export function runDetached(cmd: string, cwd: string, env: Record<string, string>, signal: AbortSignal, timeoutMs: number, silenceMs: number = cmdSilenceS() * 1000): Promise<RunOut> {
   return new Promise((resolve) => {
     let child;
     try { child = spawn("bash", ["-c", cmd], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { resolve({ code: null, cut: null, err: String(e), tail: "" }); return; }
     const pid = child.pid;
-    let cut: RunOut["cut"] = null, done = false, tail = "";
+    let cut: RunOut["cut"] = null, done = false, tail = "", hung: HungInfo | undefined, seen = 0;
     let lastByte = Date.now();
-    const keep = (c: Buffer): void => { lastByte = Date.now(); tail = (tail + c.toString("utf8")).slice(-TAIL_BYTES); };
+    const keep = (c: Buffer): void => { lastByte = Date.now(); seen += c.length; tail = (tail + c.toString("utf8")).slice(-TAIL_BYTES); };
     child.stdout?.on("data", keep); child.stderr?.on("data", keep);
     const killGroup = (): void => { if (!signalGroup(pid, "SIGKILL")) { try { child.kill("SIGKILL"); } catch { /* gone */ } } };
     const finish = async (r: Omit<RunOut, "tail">): Promise<void> => {
-      if (done) return; done = true; timer.clear(); if (quiet) clearInterval(quiet); signal.removeEventListener("abort", onAbort);
+      if (done) return; done = true; timer.clear(); quiet?.(); signal.removeEventListener("abort", onAbort);
       killGroup(); await groupGone(pid); // a backgrounded orphan must not write after the tree guard looks
       child.stdout?.destroy(); child.stderr?.destroy();
-      resolve({ ...r, tail });
+      resolve({ ...r, tail, ...(hung ? { hung } : {}) });
     };
     const onAbort = (): void => { cut = "abort"; killGroup(); };
     const timer = armTimer(() => { cut = "timeout"; killGroup(); }, timeoutMs); // Infinity arms nothing (a raw setTimeout would fire at once)
-    const quiet = Number.isFinite(timeoutMs) ? undefined : setInterval(() => { if (Date.now() - lastByte >= silenceMs) { cut = "silent"; killGroup(); } }, Math.min(30_000, Math.max(50, Math.floor(silenceMs / 4))));
+    const quiet = Number.isFinite(timeoutMs) ? undefined : hangGuard({ pgid: pid, bytes: () => seen, onHung: (v) => { hung = v; cut = "silent"; killGroup(); }, onUnsure: () => { if (Date.now() - lastByte >= silenceMs) { cut = "silent"; killGroup(); } }, env: watchEnv(silenceMs / 1000) });
     if (signal.aborted) onAbort(); else signal.addEventListener("abort", onAbort, { once: true });
     child.on("error", (e) => { void finish({ code: null, cut, err: String(e) }); });
     child.on("exit", (code) => { void finish({ code, cut }); });
@@ -338,7 +340,7 @@ export async function prepareDeps(input: PrepareInput): Promise<PrepareResult> {
   let left = input.timeoutMs;
   for (const root of roots) {
     const key = `${runId}\0${root}`;
-    if (memo.has(key)) continue;
+    if (!input.again && memo.has(key)) continue;
     memo.add(key);
     const mc = input.model?.installFor(root) ?? null;
     if (!mc) { res.notProven.push(`NOT PROVEN: package ${root} has no known install command, its dependencies were not installed`); continue; }
@@ -384,7 +386,7 @@ export async function prepareDeps(input: PrepareInput): Promise<PrepareResult> {
     left -= Date.now() - t0;
     if (!guardTree(input.repoDir, env, before, res)) res.notProven.push(`${name} tree guard not run (git status failed)`);
     if (r.code === 0 && !r.cut) { res.checks.push(mk("pass", dt)); continue; }
-    const why = r.cut === "timeout" ? `install timed out after ${(budget / 1000).toFixed(1)}s` : r.cut === "silent" ? `install stopped after ${cmdSilenceS()}s with no output` : r.cut === "abort" ? "aborted" : r.err ? `install could not start: ${r.err}` : `install exited ${r.code}`;
+    const why = r.cut === "timeout" ? `install timed out after ${(budget / 1000).toFixed(1)}s` : r.cut === "silent" ? (r.hung ? `install ${hangReason(r.hung)}` : `install stopped after ${cmdSilenceS()}s with no output`) : r.cut === "abort" ? "aborted" : r.err ? `install could not start: ${r.err}` : `install exited ${r.code}`;
     const ex = r.cut === "abort" ? "" : excerpt(r.tail), reason = ex ? `${why}: ${ex}` : why;
     res.checks.push(mk("not_run", dt, reason));
     res.notProven.push(`${reason} (${name}; harness-owned)`);
@@ -495,15 +497,73 @@ export async function intakeDeps(ctx: Pick<RunContext, "repoDir" | "runId" | "em
  *  11.200.0: a new npm package, "Cannot find package" in the PR's own test and in tsc) were never installed. Each install is an event and a record on the
  *  implement stage. Returns [] when nothing in the patch is a manifest or lockfile of a package with an install command. */
 const DEP_FILE_RE = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|requirements[\w.-]*\.txt|pyproject\.toml|uv\.lock|poetry\.lock|Pipfile(?:\.lock)?|go\.mod|go\.sum|Cargo\.(?:toml|lock)|Gemfile(?:\.lock)?|composer\.(?:json|lock))$/;
-export async function patchDepsInstall(ctx: Pick<RunContext, "repoDir" | "runId" | "emit">, changed: readonly string[], signal: AbortSignal): Promise<InstallCheck[]> {
-  const model = installApi(ctx.repoDir, loadProjectApi(ctx.repoDir)); if (!model) return [];
-  const dirOf = (f: string): string => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : ".");
-  const roots = [...new Set(changed.filter((f) => DEP_FILE_RE.test(f.slice(f.lastIndexOf("/") + 1))).map(dirOf))].filter((r) => model.installFor(r) !== null);
-  if (roots.length === 0) return [];
-  const r = await prepareDeps({ repoDir: ctx.repoDir, model, failed: roots.map((root) => ({ root, harnessOwned: true })), signal, timeoutMs: installCapMs(), opts: { runId: `${ctx.runId}-patch` } });
-  for (const c of r.checks) ctx.emit("deps.install", "implement", { ...c, patch: true });
-  return r.checks;
+export async function patchDepsInstall(ctx: DepsCtx, changed: readonly string[], signal: AbortSignal): Promise<InstallCheck[]> {
+  const model = installApi(ctx.repoDir, loadProjectApi(ctx.repoDir));
+  return model ? (await installRoots(ctx, model, depRoots(model, changed), signal)).checks : [];
 }
+type DepsCtx = Pick<RunContext, "repoDir" | "runId" | "emit"> & { outputs?: RunContext["outputs"] };
+const dirOfFile = (f: string): string => (f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : ".");
+/** The packages whose dependency file is in `files` and which have an install command. Go and Cargo build from the lockfile and have none here. */
+const depRoots = (model: ProjectApi, files: readonly string[]): string[] => [...new Set(files.filter((f) => DEP_FILE_RE.test(f.slice(f.lastIndexOf("/") + 1))).map(dirOfFile))].filter((r) => model.installFor(r) !== null);
+/** The dependency files a package is installed from, as they are now: those of its own folder and of the folder its install runs in. Null when none is left (the package was removed). */
+function depsSum(repoDir: string, root: string, cwd: string): string | null {
+  const sum = createHash("sha256"); let n = 0;
+  for (const d of new Set([root, cwd])) {
+    let names: string[] = []; try { names = readdirSync(join(repoDir, d)).filter((f) => DEP_FILE_RE.test(f)).sort(); } catch { /* no such folder */ }
+    for (const f of names) { n++; sum.update(`${d}/${f}\0`); try { sum.update(readFileSync(join(repoDir, d, f))); } catch { sum.update("-"); } sum.update("\0"); }
+  }
+  return n ? sum.digest("hex") : null;
+}
+/** Per run, checkout and package: the dependency files as the LAST install that was asked for left them, and how it ended. Only the last one, because it is
+ *  what the packages on disk are from: after A, B and A again the packages are those of B, whatever an earlier install of A said. */
+interface LastInstall { sum: string | null; ran: boolean; ok: boolean; why: string }
+const lastInstall = new Map<string, Map<string, LastInstall>>();
+const installsOf = (ctx: DepsCtx): Map<string, LastInstall> => { const k = `${ctx.runId}\0${ctx.repoDir}`; let m = lastInstall.get(k); if (!m) lastInstall.set(k, (m = new Map())); return m; };
+const cwdOf = (model: ProjectApi, root: string): string => model.installFor(root)?.cwd || ".";
+async function installRoots(ctx: DepsCtx, model: ProjectApi, roots: readonly string[], signal: AbortSignal): Promise<PrepareResult> {
+  const r = await prepareDeps({ repoDir: ctx.repoDir, model, failed: roots.map((root) => ({ root, harnessOwned: true })), signal, timeoutMs: installCapMs(), opts: { runId: ctx.runId }, again: true });
+  for (const c of r.checks) ctx.emit("deps.install", "implement", { ...c, patch: true });
+  for (const root of roots) {
+    const c = r.checks.find((x) => x.name === `install:${root}`), ok = c?.result === "pass";
+    installsOf(ctx).set(root, { sum: depsSum(ctx.repoDir, root, cwdOf(model, root)), ran: ok || (c?.duration_s ?? 0) > 0, ok, why: ok ? "" : r.skipped === "opt-out" ? "the install is switched off (LOKI_E10_INSTALL=0 or verify.install_deps: false)" : c ? `${c.cmd}: ${c.reason ?? "it did not run"}` : "the install did not run" });
+  }
+  return r;
+}
+
+/** A package whose dependency file changed and whose install did not pass for the files as they are now: the packages on disk are older ones, so a pass there
+ *  is a false pass and a failure sends a fix round after a fault the change does not have. Its checks are not run. `declined`: Loki never installs this one (a Python environment that is
+ *  there already, an install the repository does not declare), so no later try can pass: its checks run on what is there, and declinedInstallLine says so. */
+export interface DepsBlock { root: string; cwd: string; eco: string | null; why: string; declined: boolean }
+export interface DepsFresh { needed: boolean; fresh: boolean; ok: boolean; roots: string[]; key: string; blocked: DepsBlock[] }
+export const DEPS_NOT_INSTALLED = "the packages of the lockfile could not be installed";
+/** The install after an edit to a dependency file, before the checks run, so the checks run on the packages the lockfile names. needed: a dependency file of a
+ *  package with an install command changed, or was installed from in this run and is back as it was; fresh: the last install ran for the files as they are now;
+ *  ok: it passed. One that failed is tried again by the next verify. key: what the packages are from, for whoever reuses a check. */
+export async function depsFresh(ctx: DepsCtx, changed: readonly string[], signal: AbortSignal): Promise<DepsFresh> {
+  const model = installApi(ctx.repoDir, loadProjectApi(ctx.repoDir)), none: DepsFresh = { needed: false, fresh: true, ok: true, roots: [], key: "", blocked: [] };
+  if (!model) return none;
+  const had = installsOf(ctx), told = (ctx.outputs?.().verify?.deps_fresh as { roots?: unknown } | undefined)?.roots; // told: a resumed run knows which packages it installed, never that they are still good
+  const sumOf = (r: string): string | null => depsSum(ctx.repoDir, r, cwdOf(model, r));
+  const roots = [...new Set([...depRoots(model, changed), ...had.keys(), ...(Array.isArray(told) ? told.filter((x): x is string => typeof x === "string") : [])])].filter((r) => model.installFor(r) !== null && sumOf(r) !== null).sort();
+  if (roots.length === 0) return none;
+  const good = (r: string): boolean => { const l = had.get(r); return !!l && l.ok && l.sum === sumOf(r); };
+  const stale = roots.filter((r) => !good(r));
+  if (stale.length) await installRoots(ctx, model, stale, signal);
+  const blocked = roots.filter((r) => !good(r)).map((r) => ({ root: r, cwd: cwdOf(model, r), eco: ecoOfCmd(model.installFor(r)!.cmd) ?? ecoOfDir(ctx.repoDir, r), why: had.get(r)?.why || "the dependency files changed while they were installed", declined: (had.get(r)?.why ?? "").includes(UNDECLARED_INSTALL) }));
+  return { needed: true, fresh: roots.every((r) => had.get(r)?.ran === true), ok: blocked.length === 0, roots, key: roots.map((r) => `${r}=${had.get(r)?.sum}:${had.get(r)?.ok}`).join("|"), blocked };
+}
+/** The block a check falls under, or null: the same ecosystem (or one nobody can tell), and it runs in the package, below it, or as a whole suite above it. */
+export function depsBlockOf(blocked: readonly DepsBlock[], repoDir: string, c: { name: string; cwd: string; cmd: string }): DepsBlock | null {
+  if (/^lint:(?:bash-n|shellcheck)\b/.test(c.name)) return null; // they read the script and load no package
+  const at = isAbsolute(c.cwd) ? relative(repoDir, c.cwd) || "." : c.cwd || ".", file = c.name.slice(c.name.indexOf(":") + 1).trim();
+  const eco = ECO_PREFIX.find(([re]) => re.test(c.name))?.[1] ?? ecoOfCmd(c.cmd), under = (p: string, d: string): boolean => d === "." || p === d || p.startsWith(`${d}/`);
+  return blocked.find((b) => !b.declined && (!eco || !b.eco || eco === b.eco) && [b.root, b.cwd].some((d) => under(at, d) || under(file, d) || (/^(?:full suite|checklist)/.test(c.name) && under(d, at)))) ?? null;
+}
+export const depsCheckReason = (b: DepsBlock): string => `${DEPS_NOT_INSTALLED}, so this check was not run on older ones (${b.why})`;
+/** The line of the receipt for one package (closure.ts: it holds the label, whatever the install printed). */
+export const depsBlockLine = (b: DepsBlock): string => `${DEPS_NOT_INSTALLED}, so its checks were not run on older ones: ${b.why} (install:${b.root}; harness-owned)`;
+/** The line of an install Loki never makes, after an edit of its dependency files. It goes through unusedInstallNotes like the one of intake: disclosed when every check of its ecosystem passed, else a cap. */
+export const declinedInstallLine = (b: DepsBlock): string => `${b.why.slice(Math.max(0, b.why.indexOf(UNDECLARED_INSTALL)))}; the change edits its dependency files, so the checks ran on the packages that were there (install:${b.root}; harness-owned)`;
 
 /** A program lands a part by rerunning its checks in the integration worktree, a fresh checkout where nothing was ever installed. This installs what a run
  *  installs at intake: each package with no dependencies yet, and each one whose manifest or lockfile the landed part changed. `modelDir` is a checkout whose

@@ -20,9 +20,12 @@ export type Environment = (typeof ENVIRONMENTS)[number];
 export const isEnvironment = (v: unknown): v is Environment => (ENVIRONMENTS as readonly unknown[]).includes(v);
 
 /** accept: a named person took something Loki held. With a target it is the build held there; with none it is one finding of an app's safety list.
- *  program: one change across several repositories moved in its order, or taken back in reverse (ship/program_deploy.ts); it holds no commit of its own. */
-export type ShipKind = "deploy" | "rollback" | "accept" | "yes" | "approval" | "database" | "incident" | "program";
-const KINDS: readonly string[] = ["deploy", "rollback", "accept", "yes", "approval", "database", "incident", "program"];
+ *  program: one change across several repositories moved in its order, or taken back in reverse (ship/program_deploy.ts); it holds no commit of its own.
+ *  alone: a kind of change was allowed to merge without a reviewer, or that was taken back (ship/merge_policy.ts); it moved nothing.
+ *  journey: a named person confirmed, changed or removed a journey of the product (ship/journeys.ts); it moved nothing.
+ *  deliver: delivery was turned on, off or paused, or one of its acts on the code host was recorded (ship/merge_policy.ts). */
+export type ShipKind = "deploy" | "rollback" | "accept" | "yes" | "approval" | "database" | "incident" | "program" | "alone" | "journey" | "deliver";
+const KINDS: readonly string[] = ["deploy", "rollback", "accept", "yes", "approval", "database", "incident", "program", "alone", "journey", "deliver"];
 
 /** The ids an act belongs to; carried in data.ids of every new ship line, with data.trace_id beside them. A missing id is null, never made up. */
 export interface ActIds { goal: string | null; work: string | null; run: string | null; session: string | null }
@@ -134,6 +137,18 @@ export const nowOf = (l: ReadLine): Now | null => {
 /** A line that says what is in an environment. An acceptance is one: the same build is there, and it is not held any more. */
 export const isMove = (l: ReadLine): boolean => l.trusted && (l.kind === "deploy" || l.kind === "rollback" || l.kind === "accept") && l.target !== null && l.environment !== null;
 
+/** The build that was live in a place just before the first move that put `commit` there, or null when the record shows none. */
+export function liveBefore(lines: readonly ReadLine[], target: string, environment: Environment, commit: string): string | null {
+  let was: string | null = null;
+  for (const l of lines) {
+    if (!isMove(l) || l.target !== target || l.environment !== environment) continue;
+    const n = nowOf(l);
+    if (n?.commit === commit) return was;
+    if (n?.state === "live") was = n.commit;
+  }
+  return null;
+}
+
 /** What is in each environment of each target now: the newest signed move of each. */
 export function standings(lines: readonly ReadLine[]): Standing[] {
   const out = new Map<string, Standing>();
@@ -159,7 +174,8 @@ export const settled = <L extends ShipLine & { trusted?: boolean }>(lines: reado
     const over = newest.get(l.id);
     if (l.trusted !== false && (l.data["end"] !== "started" || !over || over.data["end"] === "started")) newest.set(l.id, l);
   }
-  return lines.filter((l) => l.data["end"] !== "started" || (newest.get(l.id) ?? l) === l);
+  // alone, journey and deliver moved nothing in an environment: merge_policy.ts and journeys.ts read them themselves
+  return lines.filter((l) => l.kind !== "alone" && l.kind !== "journey" && l.kind !== "deliver" && (l.data["end"] !== "started" || (newest.get(l.id) ?? l) === l));
 };
 /** The process that wrote the start of a move is still there. */
 export const alive = (pid: unknown): boolean => {

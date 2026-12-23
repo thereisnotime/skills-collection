@@ -197,7 +197,7 @@ Motion: 100 ms for hover and press, 200 ms for expand and collapse, 300 ms for o
 ## 7. Do
 
 - Use the accent once per page, on the primary action. The homepage is the exception: it fills orange on its two actions (Search and "Download skill packs") and uses it as a state colour for "Overdue" in the example result. Nothing else on it is orange.
-- Show real output before describing it. A featured example states where its data comes from (test data, a recorded run with its date, or a live run with its date) and is built from that source at build time, never typed in.
+- Show real output before describing it. A featured example states where its data comes from (test data, a recorded run with its date, or a live run with its date) and is built from that source at build time, never typed in. Beside it, in plain words: what it changes, what it needs, what was checked and what was not. An example generated from a run (the homepage gallery, `src/data/output-gallery.json`) is rerun by a test on every pull request; when the skill's output changes, the test fails until the example is regenerated or removed.
 - Separate with hairlines.
 - Set language in the sans and anything copied or compared in the mono.
 - Keep figures tabular; right-align numeric columns.
@@ -243,7 +243,7 @@ On Explore, filters collapse behind one "More filters" control on narrow screens
 
 A card on a phone shows its title and a one-line description. Other metadata sits behind a tap. No horizontal scroll; body copy never below `--text-sm`.
 
-Performance: the gzipped HTML of `/explore/` and `/skills/` stays under 250 KB each (`node scripts/check-performance.mjs --mobile`). Whole-site budgets live in the same script's `BUDGETS`, which is the authority for the numbers.
+Performance: `node scripts/check-performance.mjs` runs on every pull request (the required `marketplace-validation` job). It holds the whole-site budgets (`BUDGETS`) and, through `marketplace/scripts/check-page-weight.mjs`, the first-load weight of each landing page and the homepage's own rules: HTML at most 40 KB gzipped, at most 3 KB of JavaScript that only the homepage loads, and no image, video, audio or frame fetched before the visitor acts except the files on its media list (today, the film's poster). Those two files are the authority for the numbers. The gzipped HTML of `/explore/` and `/skills/` stays under 250 KB each (`--mobile`).
 
 ---
 
@@ -269,6 +269,16 @@ Follow marketplace/DESIGN.md. In short:
 ## Changelog
 
 Entries below are a record of past decisions. Where an entry disagrees with sections 1 to 9, the sections are current.
+
+- **2026-12-22, evening** — Homepage limits in CI, and three more events.
+  1. **The landing-page budgets now block a merge.** `check-page-weight.mjs` existed but ran only in `npm run validate:dist`, which no CI job calls. `check-performance.mjs`, already a step of the required job, now runs it. No workflow file changed.
+  2. **Homepage rules** (§ 9): HTML 40 KB gzipped (measured 12.2 KB), JavaScript only the homepage loads 3 KB (0.9 KB), and a media list for anything fetched before a click. The film's poster is the one entry (80 KB cap, 70.8 KB): a browser fetches a poster on load, so it is listed, not hidden. Anything else that loads media up front fails, and so does a list entry the page no longer uses.
+  3. **Events:** `demo_expand` {demo} when a visitor opens an example's "How we know this is right" or "How this was produced" (once per example per visit), and `install_copied` {source: home, step} on the homepage's two copy buttons, which sent nothing before. `task_shortcut` was already there. `tests/homepage-events.spec.ts` checks all three against a stubbed Umami.
+
+- **2026-12-22, later** — "See what the skills produce" replaces "Picks we run".
+  1. **Three real outputs on made-up data**, each from the skill's own scripts: which customer meetings never reached the CRM (`granola-crm-sync-auditor` on the Granola pack's fixtures and a made-up HubSpot export), a buyout model whose 247 formulas were recalculated outside Excel (`excel-lbo-modeler` on its example inputs), and the AI-vendor changes that will break a sample app (`mistral-model-sdk-drift-auditor` on its fixture repository). Each card shows the result table, a summary, and four facts: Changes, Needs, Checked, Not checked. "How this was produced" lists the exact commands, links the scripts and test data, and gives the SHA-256 of the output.
+  2. **Generated, never typed.** `scripts/generate-output-gallery.mjs` runs the scripts in a throwaway folder, refuses a result that differs from the skill's answer key, and writes `src/data/output-gallery.json`. The required `marketplace-validation` job runs it with `--check` and fails if the file is stale; `scripts/homepage-proof.test.mjs` checks every row, fact and hash appears on the built page. The step is in `validate-plugins.yml` because the Epic 1 scorecard counts a generated data file as gated only when a workflow runs its `--check`. An example whose plugin has no page is left out.
+  3. **Picked because a script can rebuild them exactly.** Langfuse was left out: its tests build their data in code, so there is no committed run to show. A skill whose answer comes from the model, not a script, needs a recorded run with its date instead.
 
 - **2026-12-22** — The header has one button, outlined.
   1. **"Get help setting up"** replaces the "Get help" link and the filled orange "Get Started" button. It links to the services page with the same `nav_teams` placement, so `services_click` counts carry on. It is outlined (`--ink` text and border; filled with `--ink` on hover) because § 4 allows one filled action per page and says services links are never filled; the filled header button broke both rules on every page.

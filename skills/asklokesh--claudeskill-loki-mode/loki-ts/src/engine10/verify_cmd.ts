@@ -11,6 +11,7 @@ import { readEvents } from "./events.ts"; import type { EventEnvelope } from "./
 import { isExecutedProof, printable, sealedWallCopy, sealedWallDir, withExplain, type ExplainRec } from "../util/check_result.ts";
 import { kidOf, loadSigningKey, receiptSha256, signReceipt } from "./stages/seal.ts";
 import { ATTEST_FILE, exportDsseReceipt, isAttestationFile, isEnvelope, outcomeOf, runIdGuard, verifyAttestation, verifyDsseReceipt } from "../features/receipt_dsse.ts";
+import { DEFECT_OPEN_LEAD, readVerdict } from "../util/label_gate.ts";
 import { verifyGroup } from "../features/speed/seal_group.ts"; import { composeComposite, compositeHash, compositeLines, isComposite, verifyComposite } from "../util/composite_seal.ts"; import { takePubkey } from "./keys_cmd.ts"; import { receiptScreensProblem } from "../features/visual_evidence.ts";
 export type Verdict = "VERIFIED" | "UNSIGNED" | "TAMPERED" | "UNCHECKED";
 export interface VerifyResult { verdict: Verdict; reasons: string[]; receiptSha256?: string; inFlight?: true } // inFlight: VERIFIED only up to the signed seal checkpoint (VerifyDeps.inFlight)
@@ -192,19 +193,25 @@ async function attestFileCmd(path: string, deps: VerifyDeps, rec: ExplainRec, ma
   let note = "";
   if (a.verdict === "VERIFIED") { // S3: the same seal-drift check verify by run id and by receipt make; with no checkout beside the file, say it was not made
     const rp = join(dirname(path), "receipt.json");
-    const drift = (() => { try { return sealDrift(rp, JSON.parse(readFileSync(rp, "utf8"))); } catch { return null; } })();
+    const drift = driftOf(rp);
     if (drift) a = { verdict: drift.verdict, reasons: [drift.reason] };
     else if (!checkoutOf(rp)) note = " (head drift not checked: no checkout beside this file)";
   }
   rec.verdict = a.verdict; rec.reasons = note ? [...a.reasons, note.slice(2, -1)] : a.reasons;
   if (a.verdict === "VERIFIED") {
-    const outcome = (() => { try { return outcomeOf(JSON.parse(readFileSync(join(dirname(path), "receipt.json"), "utf8"))); } catch { return "UNREADABLE"; } })();
-    if (outcome !== "VERIFIED" && outcome !== "ALREADY_SATISFIED") { rec.verdict = `NOT VERIFIED (run outcome ${outcome})`; process.stdout.write(`run: ${path}\nverdict: NOT VERIFIED (run outcome ${outcome}; evidence bundle integrity intact)${note}\n${a.summary ?? ""}\n`); return 4; }
+    const read = (() => { try { const j = JSON.parse(readFileSync(join(dirname(path), "receipt.json"), "utf8")) as Record<string, unknown>; return { outcome: outcomeOf(j), why: readVerdict(j).why }; } catch { return { outcome: "UNREADABLE", why: null }; } })();
+    const outcome = read.outcome, said = read.why !== null && read.why.startsWith(DEFECT_OPEN_LEAD) ? read.why.replace(/\bDEFECT\b/g, "fault") : `run outcome ${outcome}`; // an open reviewer finding is named as it is, not as an outcome
+    if (outcome !== "VERIFIED" && outcome !== "ALREADY_SATISFIED") { rec.verdict = `NOT VERIFIED (${said})`; process.stdout.write(`run: ${path}\nverdict: NOT VERIFIED (${said}; evidence bundle integrity intact)${note}\n${read.why && !read.why.startsWith(DEFECT_OPEN_LEAD) ? `why: ${printable(read.why)}\n` : ""}${a.summary ?? ""}\n`); return 4; }
   }
   process.stdout.write(`run: ${path}\nverdict: ${a.verdict}${note}\n`);
   for (const r of a.reasons) process.stdout.write(`  ${r}\n`);
   if (a.summary) process.stdout.write(`${a.summary}\n`);
   return EXIT_BY_VERDICT[a.verdict];
+}
+/** sealDrift for a receipt on disk. A check that could not run is UNCHECKED with the reason, never "no drift". */
+function driftOf(receiptPath: string): ReturnType<typeof sealDrift> {
+  try { return sealDrift(receiptPath, JSON.parse(readFileSync(receiptPath, "utf8"))); }
+  catch (e) { return { verdict: "UNCHECKED", reason: `the receipt could not be compared with this checkout: ${(e as Error).message.split("\n")[0]}` }; }
 }
 /** The checkout a run's receipt sits in (<repo>/.loki/runs/<id>/receipt.json with <repo>/.git present), or null: where seal drift can be compared. */
 function checkoutOf(receiptPath: string): string | null {
@@ -283,7 +290,7 @@ async function verifyMain(args: readonly string[], deps: VerifyDeps, rec: Explai
   if (isPath && (basename(receiptPath) === ATTEST_FILE || (basename(receiptPath) !== "receipt.json" && isAttestationFile(receiptPath)))) return attestFileCmd(receiptPath, deps, rec, ma.raw !== null); // C1: an attestation given as the file; that name is always the attestation verifier's, whatever it holds (S2)
   const bad = byRunId ? (runIdGuard(receiptPath, runId) ?? signedRunIdProblem(receiptPath, runId)) : null; // INTEL-1b: an envelope found under a run id must be for that run; a receipt must carry the run id it is found under
   if (bad) return (rec.verdict = "TAMPERED", rec.reasons = [bad], process.stdout.write(`run: ${runId}\nverdict: TAMPERED\n  ${bad}\n`), 1);
-  let result = await verifyReceipt(receiptPath, deps); if (result.verdict === "VERIFIED" || result.verdict === "UNSIGNED") { const d = (() => { try { return sealDrift(receiptPath, JSON.parse(readFileSync(receiptPath, "utf8"))); } catch { return null; } })(); if (d) result = { verdict: d.verdict, reasons: [d.reason] }; } // P12-01
+  let result = await verifyReceipt(receiptPath, deps); if (result.verdict === "VERIFIED" || result.verdict === "UNSIGNED") { const d = driftOf(receiptPath); if (d) result = { verdict: d.verdict, reasons: [d.reason] }; } // P12-01
   if (ma.raw !== null) result = applyMaxAge(result, receiptPath, ma.raw, ma.seconds, (deps.now ?? Date.now)());
   if ((result.verdict === "VERIFIED" || result.verdict === "UNSIGNED") && existsSync(join(dirname(receiptPath), ATTEST_FILE))) { // C1: an attestation beside the receipt is checked; none present changes nothing
     const a = await verifyAttestation(join(dirname(receiptPath), ATTEST_FILE), attestDeps(deps));
@@ -296,7 +303,7 @@ async function verifyMain(args: readonly string[], deps: VerifyDeps, rec: Explai
   // An intact (VERIFIED or UNSIGNED) receipt of a run that did not verify is never exit 0 and no flag changes that; unreadable fails closed.
   if (result.verdict === "VERIFIED" || result.verdict === "UNSIGNED") {
     const outcome = (() => { try { return outcomeOf(JSON.parse(readFileSync(receiptPath, "utf8"))); } catch { return "UNREADABLE"; } })();
-    if (outcome !== "VERIFIED" && outcome !== "ALREADY_SATISFIED") { rec.verdict = `NOT VERIFIED (run outcome ${outcome})`; rec.independent = independentCounts(receiptPath); process.stdout.write(`run: ${runId}\nverdict: NOT VERIFIED (run outcome ${outcome}; receipt integrity ${result.verdict === "UNSIGNED" ? "unattested" : "intact"})\n`); return 4; }
+    if (outcome !== "VERIFIED" && outcome !== "ALREADY_SATISFIED") { rec.verdict = `NOT VERIFIED (run outcome ${outcome})`; rec.independent = independentCounts(receiptPath); process.stdout.write(`run: ${runId}\nverdict: NOT VERIFIED (run outcome ${outcome}; receipt integrity ${result.verdict === "UNSIGNED" ? "unattested" : "intact"})\n`); const why = (() => { try { return readVerdict(JSON.parse(readFileSync(receiptPath, "utf8"))).why; } catch { return null; } })(); if (why) process.stdout.write(`why: ${printable(why.replace(/\bDEFECT\b/g, "fault"))}\n`); return 4; } // the reason an older VERIFIED does not count now (ship/gate.ts reads this line)
   }
   if (result.verdict === "VERIFIED" || result.verdict === "UNSIGNED") { const note = wallNotComparedNote(receiptPath); if (note) result = { ...result, reasons: [...result.reasons, note] }; }
   rec.verdict = result.verdict; rec.reasons = result.reasons; rec.receiptSha256 = result.receiptSha256 ?? null; rec.independent = independentCounts(receiptPath); process.stdout.write(`run: ${runId}\nverdict: ${result.verdict}\n`);

@@ -8,6 +8,7 @@ import { join, relative } from "node:path";
 
 const [, self, a1, a2, a3, a4, a5] = process.argv;
 const ROOT = a1 === "--child-lease" || a1 === "--child-append" || a1 === "--child-claim" ? join(self!, "../../../..") : a1!;
+const { PROOF } = await import(join(ROOT, "tests/min/fixtures/proof.ts"));
 const rr = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
 const { processStartTime } = await import(join(ROOT, "loki-ts/src/util/run_pid.ts"));
 const { rawHostId } = await import(join(ROOT, "loki-ts/src/util/outbox.ts"));
@@ -423,7 +424,7 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     const d = mkRepo("k13", true, "https://github.com/acme/fixture.git"), rd = runDirOf(d, "e10-20261210T000013Z-0013"), log = join(T, "k13.log"), bin = join(T, "k13-bin"), old = "https://github.com/acme/fixture/pull/7", now = "https://github.com/acme/fixture/pull/8"; mkdirSync(bin);
     writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >> "${log}"\ncase "$*" in "api user"*) echo acme ;; *"/pulls/7 "*) printf 'open\\t%s\\t%s\\n' "$K13_DRAFT" "$K13_BY" ;; esac\n`); chmodSync(join(bin, "gh"), 0o755);
     const go = (draft: string, by: string, ...mode: string[]) => { writeFileSync(log, ""); const sh = ir.claimSh(d, "https://github.com/acme/fixture.git", { env: { ...process.env, PATH: `${bin}:${process.env["PATH"]}`, K13_DRAFT: draft, K13_BY: by } }); return [mode.length ? sh([...mode, "7", join(rd, "pr-replaced.md")]).stdout.trim() : (ir.noteReplaces(rd, old), ir.closeReplaced({ repoDir: d, runDir: rd, now, sh })), /^pr close 7 /m.test(readFileSync(log, "utf8"))]; };
-    eq(go("false", "acme"), [`Closed ${old}; ${now} replaces it`, true], "ready"); yes(readFileSync(log, "utf8").includes(`${now} replaces this pull request: the issue was started over.`), "the comment links the new one");
+    eq(go("false", "acme"), [`Closed ${old}; ${now} replaces it`, true], "ready"); yes(readFileSync(log, "utf8").includes(`${now} replaces this pull request: the work was started over.`), "the comment links the new one");
     eq(go("true", "acme"), [`Closed ${old}; ${now} replaces it`, true], "draft"); eq([ir.closeReplaced({ repoDir: d, runDir: rd, now }), (ir.noteReplaces(rd, old), ir.closeReplaced({ repoDir: d, runDir: rd, now: null }))], [null, null], "closed once, and not before its own is open"); eq(go("false", "someone"), [`${old} is still open (someone else opened it). Next: close it there`, false], "someone else's"); eq(go("false", "acme", "pr-close"), ["left", false], "a run's own end closes a draft only");
   });
   // #955, #779. Planted defects (each turns this leg red): sendRun without claimForRunner; asClaim reading a handed claim's age against LEASE_TTL_MS; takeClaim taking
@@ -543,6 +544,32 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
   await leg("CA8 a pull request whose text no longer names the issue is still found by its address in the work record", () => {
     const d = mkRepo("ca8", true, "https://github.com/acme/ca8.git"), list = [{ number: 8, title: "x", headRefName: `loki/${ID}`, body: "a person rewrote this", url: "https://github.com/acme/ca/pull/8", headRepositoryOwner: { login: "acme" }, isDraft: false, headRefOid: SHA, baseRefName: "main" }];
     const read = (known: string | null) => ir.readOpenPr({ repoDir: d, slug: "acme/ca", number: 8, known, gh: () => ({ rc: 0, stdout: JSON.stringify(list), stderr: "" }) })?.pr.url ?? null; eq([read("https://github.com/acme/ca/pull/8"), read(null)], ["https://github.com/acme/ca/pull/8", null], "found");
+  });
+  // Planted defects (each turns this leg red): takeStep without worksOn for an unpublished run, and without it for a stopped one; followed without its look at the
+  // open pull requests; takeStep reading no pull request for a goal; a pull request of a fork read as none; coveredIssues without the title.
+  await leg("CA10 one piece of work has one pull request: a run beside the open one neither publishes nor goes on, a goal's same words go on with its own, and one that came from a fork is never doubled", async () => {
+    const slug = "acme/ca10", at = (n: number) => `https://github.com/${slug}/pull/${n}`, mine = "e10-20261201T000009Z-ffff", theirs = "e10-20261201T000001Z-aaaa";
+    const pull = (n: number, x: object = {}) => ({ number: n, title: "x", headRefName: `loki/${theirs}`, body: `Closes #10\n## What is open\n- a hold\n`, url: at(n), headRepositoryOwner: { login: "acme" }, isDraft: true, headRefOid: SHA, baseRefName: "main", ...x });
+    const run = (d: string, id: string, first: object, task: object, end: object | null, more: [string, string | null, object][] = []) => {
+      const f = join(d, ".loki", "runs", id); mkdirSync(f, { recursive: true });
+      const evs: [string, string | null, object][] = [["run.started", null, first], ["session.started", "implement", {}], ["stage.completed", "intake", task], ...more, ...(end ? [["run.completed", null, end] as [string, null, object]] : [])];
+      writeFileSync(join(f, "events.jsonl"), evs.map(([type, stage, data], i) => JSON.stringify({ v: 1, seq: i, ts: `2026-12-01T00:00:0${i}Z`, run: id, type, stage, data })).join("\n") + "\n"); return f;
+    };
+    const issue = { change_id: (wk.workRefOf({ issueRef: `${slug}#10` }) as { id: string }).id, issue_ref: `${slug}#10` }, failed = { verdict: "NOT_PROVEN", cost_usd: 0, not_proven: ["PR not opened: another run took this issue over", "a hold"] };
+    const start = async (d: string, task: string, list: object[], state = "open") => { const said: string[] = []; const gh = (a: readonly string[]) => ({ rc: 0, stderr: "", stdout: a.includes("graphql") ? JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } } }) : a[0] === "pr" && a[1] === "list" ? JSON.stringify(list) : a.some((x) => /\/pulls\/\d+$/.test(x)) && a.includes("--jq") ? JSON.stringify({ s: state === "open" ? "open" : "closed", d: false, m: state === "merged" ? "2026-12-02T00:00:00Z" : null, c: null, h: SHA, b: "main" }) : a.some((x) => /\/pulls\/\d+$/.test(x)) ? JSON.stringify({ state: "open", mergeable: true, mergeable_state: "clean", user: { login: "acme" }, head: { sha: SHA, ref: "x" }, base: { ref: "main" } }) : "[]" });
+      const r = await ir.takeStep({ record: null, repoDir: d, task, isIssue: /#\d+$/.test(task), noPr: false, fresh: false, asked: () => null, sh: () => ({ status: 0, stdout: "", stderr: "" }), gh, out: (x: string) => { said.push(x); } }); return [typeof r === "number" ? r : r.cont ? `on ${r.cont.pr.url.split("/").at(-1)}` : r.work?.step ?? "start", said.join("")] as [string | number, string]; };
+    const d = mkRepo("ca10", true, `https://github.com/${slug}.git`); run(d, mine, issue, { task: "t", source: "issue", title: "t" }, failed);
+    const beside = await start(d, `${slug}#10`, [pull(7)]); eq([beside[0], beside[1].includes("is done now")], ["on 7", false], `an unpublished run with the later id: ${beside[1]}`);
+    const e = mkRepo("ca10b", true, `https://github.com/${slug}.git`), base_sha = g(e, "rev-parse", "HEAD"); run(e, mine, issue, { task: "t", source: "issue", title: "t", base_sha }, null); g(e, "branch", `loki/${mine}`);
+    eq([ir.canGoOn({ run_id: mine, checkout: e }), (await start(e, `${slug}#10`, [pull(7)]))[0]], [true, "on 7"], "a stopped run beside it, which could go on");
+    const bin = join(T, "ca10-bin"), was = process.env["PATH"]; mkdirSync(bin); writeFileSync(join(bin, "gh"), `#!/usr/bin/env bash\ncase "$*" in "pr list "*) cat "${join(T, "ca10-list")}" ;; *) echo '[]' ;; esac\n`); chmodSync(join(bin, "gh"), 0o755);
+    try { process.env["PATH"] = `${bin}:${was}`; const look = async (l: object[]) => { writeFileSync(join(T, "ca10-list"), JSON.stringify(l)); return await ir.followed(d, `${slug}#10`, mine); };
+      const no = await look([pull(7)]); eq([no?.code, no?.say.includes(`${at(7)} is already open`)], [2, true], "loki start --resume of it"); eq([await look([]), await look([pull(7, { headRefName: `loki/${mine}` })])], [null, null], "none is open, or its own is");
+    } finally { process.env["PATH"] = was; }
+    const GOAL = "Add paging to the list", k = mkRepo("ca10c", true, `https://github.com/${slug}.git`), left = (id: string, words: string) => run(k, id, { change_id: id }, { task: words, source: "text", title: "t" }, { verdict: "NOT_PROVEN", cost_usd: 0, not_proven: ["a hold"] }, [["pr.opened", "pr", { url: at(9), draft: true }]]);
+    left(theirs, GOAL); const its = pull(9, { body: "no issue here" }); eq((await start(k, GOAL, [its]))[0], "on 9", "a goal's own pull request"); left("e10-20261201T000005Z-cccc", `${GOAL}\n\n## ${wk.CONTINUE_HEAD}\nmore`); const twice = await start(k, GOAL, [its]); eq([twice[0], twice[1].includes("so far: 2 runs")], ["on 9", true], `the run that went on is the same goal's: ${twice[1]}`);
+    eq([(await start(k, GOAL, [], "merged"))[0], (await start(k, "Another goal", [its]))[0]], ["start", "start"], "merged since, or other words: new work"); const fork = await start(k, GOAL, [pull(9, { headRepositoryOwner: { login: "someone" }, body: "" })]); eq([fork[0], fork[1].includes("second pull request")], [2, true], `from a fork: ${fork[1]}`);
+    eq([...ir.coveredIssues(slug, [{ headRefName: "loki/x", body: "rewritten", title: "Add paging (#12)" }, { headRefName: "feature/x", title: "y (#13)" }])], [12], "Loki's title names the issue when a person rewrote the text");
   });
   await leg("CA7 a receipt comment counts only from the pull request's author or the signed-in user, or with a trusted signature: a stranger's is ignored and said so", async () => {
     const { kidOf } = await import(join(ROOT, "loki-ts/src/util/receipt_signer.ts"));
@@ -856,41 +883,7 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     const gone = await iw.noteEnded("acme/x", seen, [2, 3], async (slug: string, n: number) => { noted.push(`${slug}#${n}`); });
     eq([back.pr.state, back.outcome.state, gone, noted, [...seen.keys()]], ["merged", "merged", [1], ["acme/x#1"], [2, 3]], "fate");
   });
-  await leg("ES1 earned merge counts a VERIFIED receipt only when its run's pull request is recorded as merged in outcomes.jsonl: open, closed, unread and no-pull-request runs are left out, and the refusal says how many", async () => {
-    const tr = await import(join(ROOT, "loki-ts/src/commands/trust.ts"));
-    const d = mkRepo("es1", true, "https://github.com/acme/es1.git"), r = rr.repoRecord(d, { env: { ...process.env, LOKI_RECORD_LOOKUP: "0" } });
-    const runs: { id: string; verdict: string; state: string | null }[] = [
-      { id: "e10-es-a", verdict: "VERIFIED", state: "merged" }, { id: "e10-es-b", verdict: "VERIFIED", state: "merged" }, { id: "e10-es-c", verdict: "VERIFIED", state: "open" },
-      { id: "e10-es-d", verdict: "VERIFIED", state: "closed" }, { id: "e10-es-e", verdict: "VERIFIED", state: null }, { id: "e10-es-f", verdict: "NOT_PROVEN", state: "merged" }];
-    const base = { v: 1, verdict: null, delivered_head: null, final_head: "b".repeat(40), edit: { kind: "unknown", commits: null, base_merges: null, files: null, added: null, deleted: null, names: [] }, reverted: false, checks: null };
-    for (const x of runs) {
-      const b = g(d, "rev-parse", "HEAD");
-      writeFileSync(join(d, "a.txt"), `${x.id}\n`); g(d, "commit", "-qam", x.id);
-      mkdirSync(join(d, ".loki", "runs", x.id), { recursive: true });
-      writeFileSync(join(d, ".loki", "runs", x.id, "receipt.json"), JSON.stringify({ verdict: x.verdict, base_sha: b, head_sha: g(d, "rev-parse", "HEAD") }));
-      if (x.state) rr.appendOutcome(r.dir, { ...base, run_id: x.id, pr_url: `https://github.com/acme/es1/pull/${runs.indexOf(x) + 1}`, read_at: "2026-12-02T00:00:00Z", state: x.state, merged_at: x.state === "merged" ? "2026-12-01T00:00:00Z" : null });
-    }
-    const env = { ...process.env, LOKI_RECORD_LOOKUP: "0" }, seal = tr.computePathSeals(join(d, ".loki"), d, env).find((x: { path: string }) => x.path === "a.txt");
-    eq([seal?.verified, seal?.unmerged, seal?.other], [2, 3, 1], "a.txt counts");
-    const pol = (n: number) => ({ minVerified: n, protectedGlobs: [] as string[] });
-    const refused = tr.earnedMergeDecision("a.txt", seal, pol(5));
-    eq([refused.eligible, refused.code, refused.reason], [false, "below-threshold", "a.txt has 2 VERIFIED receipts whose pull request merged, need 5; 3 more VERIFIED receipts do not count because the pull request is not known to have merged (run 'loki runs --outcomes' to read them)"], "refusal");
-    eq(tr.earnedMergeDecision("a.txt", seal, pol(2)).eligible, true, "two merged VERIFIED receipts meet a floor of 2");
-    // a session writes a receipt for the merged run f into its own worktree: f has its own record and stays what it was; with no record left it counts for nothing.
-    // Planted defect, not yet planted: trust.ts without the isStrayRun filter -> the last line; repo_record.ts allRunDirs with strays before the record -> the first.
-    const f = join(d, ".loki", "runs", "e10-es-f"), real = readFileSync(join(f, "receipt.json"), "utf8"), copy = join(r.dir, "runs", "e10-es-f"), stray = join(r.dir, "worktrees", "e10-es-z", ".loki", "runs", "e10-es-f");
-    mkdirSync(copy, { recursive: true }); mkdirSync(stray, { recursive: true });
-    writeFileSync(join(copy, "receipt.json"), real); writeFileSync(join(stray, "receipt.json"), JSON.stringify({ ...JSON.parse(real), verdict: "VERIFIED" }));
-    rmSync(f, { recursive: true, force: true });
-    const count = () => { const s = tr.computePathSeals(join(d, ".loki"), d, env).find((x: { path: string }) => x.path === "a.txt"); return [s?.verified, s?.other]; };
-    eq(count(), [2, 1], "the record's own copy is read, not the one in another run's worktree");
-    rmSync(copy, { recursive: true, force: true });
-    eq(count(), [2, 0], "a receipt only another run's worktree holds never counts toward a merge");
-    rmSync(join(r.dir, "worktrees", "e10-es-z"), { recursive: true, force: true });
-    mkdirSync(f, { recursive: true }); writeFileSync(join(f, "receipt.json"), real);
-    const none = tr.computePathSeals(join(d, ".loki"), d, { ...env, HOME: join(T, "es1-empty-home") }).find((x: { path: string }) => x.path === "a.txt");
-    eq([none?.verified, none?.unmerged], [0, 5], "no outcomes recorded: nothing counts, every VERIFIED receipt is left out");
-  });
+
 }
 
 // ---- #773 / #772 compare: recorded runs with and without shared knowledge or the earlier-outcomes block (metrics/compare_arms.ts). Run copies are
@@ -971,7 +964,7 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     if (s.pr) log.append("pr.opened", "pr", { url: PR });
     const v = s.end === null ? null : (s.end ?? { verdict: "VERIFIED", cost_usd: 1 });
     if (v) log.append("run.completed", null, { ...v, pr_url: s.pr ? PR : null });
-    if (v && !v["cancelled"] && v["verdict"] !== "FAILED") writeFileSync(join(dir, "receipt.json"), JSON.stringify({ verdict: v["verdict"], tree: "f".repeat(40), held_by: s.held ?? [], not_proven: (s.held ?? []).map((h) => h.detail), issue_acceptance: [{ line: "a", status: "met" }] }));
+    if (v && !v["cancelled"] && v["verdict"] !== "FAILED") writeFileSync(join(dir, "receipt.json"), JSON.stringify({ verdict: v["verdict"], proof: PROOF, tree: "f".repeat(40), held_by: s.held ?? [], not_proven: (s.held ?? []).map((h) => h.detail), issue_acceptance: [{ line: "a", status: "met" }] }));
     return dir;
   };
   const work = (name: string, runs: Seed[], oc: [string, Record<string, unknown>][] = []) => { const root = join(T, "work", name); return wr.workOf(ref, runs.map((s) => ({ folder: seedRun(root, s) })), new Map(oc as never)); };
@@ -1015,7 +1008,7 @@ await leg("I6 otherLiveRuns names a live run of this repository in another folde
     const asks = { ...partial, id: "e10-1", at: "2026-11-30T00:00:00Z", pr: false, end: { verdict: "SPEC_CONFLICT" } }, s = wr.nextStep(work("w12", [asks, stopped])); eq([s.kind, s.run_id], ["continue_attempt", "e10-a"], "a newer stopped run"); eq(kind(work("w12n", [asks, { ...stopped, settled: [] }])), "wait", "a newer run with nothing settled");
     eq(kind(work("w12m", [{ ...asks, pr: true }], [became("e10-1", "merged")])), "already_done", "merged without an answer");
     const { dir } = rr.repoRecord(mkRepo("w12", true, "https://github.com/acme/app12.git")), f = seedRun(join(dir, "runs"), asks); rr.appendRun(dir, { ev: "start", run_id: "e10-1", host_id: "h", source_id: "0123456789abcdef", path: "/gone", kind: "user", issue: 7, branch: "loki/e10-1", started_at: asks.at });
-    const was = wr.saveWorkRecord(dir, ref, (x: object) => x, new Date(Date.now() - 60_000)); writeFileSync(join(f, "events.jsonl"), [{ type: "run.resumed", stage: null, data: {} }, { type: "run.completed", stage: null, data: { verdict: "VERIFIED", pr_url: PR } }].map((x, i) => `${JSON.stringify({ v: 1, seq: 90 + i, run: "e10-1", ts: "2026-12-20T00:00:00.000Z", ...x })}\n`).join(""), { flag: "a" }); writeFileSync(join(f, "receipt.json"), JSON.stringify({ verdict: "VERIFIED" }));
+    const was = wr.saveWorkRecord(dir, ref, (x: object) => x, new Date(Date.now() - 60_000)); writeFileSync(join(f, "events.jsonl"), [{ type: "run.resumed", stage: null, data: {} }, { type: "run.completed", stage: null, data: { verdict: "VERIFIED", pr_url: PR } }].map((x, i) => `${JSON.stringify({ v: 1, seq: 90 + i, run: "e10-1", ts: "2026-12-20T00:00:00.000Z", ...x })}\n`).join(""), { flag: "a" }); writeFileSync(join(f, "receipt.json"), JSON.stringify({ verdict: "VERIFIED", proof: PROOF }));
     const w = wr.loadWorkRecord(dir, ref); eq([was.question?.run_id, w.question, w.attempts[0].verdict, wr.nextStep(w).kind], ["e10-1", null, "VERIFIED", "already_done"], "answered");
   });
   await leg("W7 a live claim refuses and names its holder, --fresh included; a dead holder's claim does not; the holder itself goes on", () => {

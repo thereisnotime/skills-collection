@@ -122,8 +122,13 @@ checks even if the target version is already running.
    report that the running version has yet to be checked. If the operation
    cannot converge, use a supported recovery path when safe and report the
    observed versions and remaining gap.
-   Verify the local client through the running App Server, then apply the
+   Verify the local client through the running App Server and complete the
    [fleet parity check](#verify-managed-fleet-parity) before closing the upgrade.
+   If the CLI and daemon have independent selectors, the verified CLI is on the
+   target release, and the fleet preflight passes, authorized worker work can
+   proceed while the App Server waits for an idle window. Before restarting,
+   apply the [work-preservation check](#bind-the-service-and-preserve-affected-work)
+   to any fleet job launched from the service.
 
 ## Verify managed fleet parity
 
@@ -166,6 +171,12 @@ unavailable or either parity check remains unverified.
    Preserve SID, cwd, latest turn, pending input, in-flight command handles and
    work/recovery locations. Check discovery pagination and truncation; report
    uncovered sessions instead of claiming the inventory is complete.
+   For an idle-window upgrade, bind the native session inventory to the exact
+   server, including active threads outside the recent-thread view. Use native
+   thread status to decide when the window opens. An active ephemeral thread
+   stays active when the server does not expose its turn history. Record that
+   detail as unavailable and keep waiting. Re-observe the same owner before
+   restarting if pagination or a status read fails.
 3. Confirm the current user's authorization covers this exact service and
    possible task interruption. For an official upgrade whose interruption the
    user accepts, notify affected writers and retain available recovery locations;
@@ -332,6 +343,13 @@ the lifecycle command is required before launching the worker.
 On timeout, disconnect or missing result, reconcile this same operation,
 selection and process before retrying. Do not launch a second update to find
 out whether the first one succeeded.
+
+When the user asks to wait for in-flight work, check which other upgrade jobs
+are children of the server being replaced. Finish and verify those jobs before
+the restart, or launch them independently from the start. Re-check server
+identity and active sessions just before the lifecycle call. Preserve the
+initiating turn's handoff too. The official lifecycle can interrupt that turn
+after the shutdown grace period, even when the other sessions have finished.
 
 ## Verify adoption, then each requested continuation
 

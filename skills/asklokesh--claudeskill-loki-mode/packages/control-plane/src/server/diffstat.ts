@@ -2,7 +2,7 @@
 // `git diff --numstat base head` in the run's discovered repo gives the per-file counts. Shas are validated as hex, git is
 // spawned without a shell and with an explicit env, and a failure of any step reads as null (unmeasured), never as zero files.
 import { safeGit } from "../../../../loki-ts/src/util/safe_git.ts";
-import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../db/migrate.ts";
@@ -19,7 +19,7 @@ export interface DiffStat {
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA = /^[0-9a-f]{40,64}$/;
-const MAX_RECEIPT_BYTES = 1024 * 1024;
+const MAX_RUN_JSON_BYTES = 64 * 1024 * 1024; // only so that a file which is no receipt is not read into memory: a long run's receipt is well over 1 MiB
 const GIT_TIMEOUT_MS = 5000;
 const cache = new Map<string, DiffStat>();
 // A git failure (timeout, unknown object) is remembered per run and range for a short while so a list refresh does not respawn git for every row.
@@ -40,19 +40,21 @@ export function parseNumstat(out: string): DiffStat["files"] {
   return files;
 }
 
-/** One JSON object file of a run directory, read through one descriptor and capped; null when absent, too large, not a file or not an object. */
-export function readRunJson(runDir: string, name: "receipt.json" | "merge-state.json" | "published-pr.json"): Record<string, unknown> | null {
+type RunJson = "receipt.json" | "merge-state.json" | "published-pr.json";
+/** One JSON object file of a run directory, read through one descriptor; null when it is not there, "unreadable" when it is there and cannot be read as one (no
+ *  right to open it, not a file, too large, cut off, not an object). A label asks for the difference: a receipt that is there and says nothing keeps no VERIFIED. */
+export function runJsonState(runDir: string, name: RunJson): Record<string, unknown> | "unreadable" | null {
   let fd: number;
-  try { fd = openSync(join(runDir, name), "r"); } catch { return null; }
+  try { fd = openSync(join(runDir, name), "r"); } catch (e) { return ["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "") ? null : "unreadable"; }
   try {
     const st = fstatSync(fd);
-    if (!st.isFile() || st.size > MAX_RECEIPT_BYTES) return null;
-    const buf = Buffer.alloc(st.size);
-    readSync(fd, buf, 0, st.size, 0);
-    const j = JSON.parse(buf.toString("utf8"));
-    return j && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
-  } catch { return null; } finally { closeSync(fd); }
+    if (!st.isFile() || st.size > MAX_RUN_JSON_BYTES) return "unreadable";
+    const j = JSON.parse(readFileSync(fd, "utf8"));
+    return j && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : "unreadable";
+  } catch { return "unreadable"; } finally { closeSync(fd); }
 }
+/** runJsonState for a reader that only shows what is there: null for a file that is absent or cannot be read. */
+export function readRunJson(runDir: string, name: RunJson): Record<string, unknown> | null { const j = runJsonState(runDir, name); return j === "unreadable" ? null : j; }
 
 /** The run's discovered repository and its run directory <repo>/.loki/runs/<run>, both realpaths, the run directory contained under the runs root
  *  (a symlinked run directory is refused). Null for an unsafe id, an undiscovered source or any path that does not resolve. */
@@ -109,13 +111,15 @@ export function mergeFor(db: Db, source: string, run: string): MergeFact | null 
   return { state: bm.state === true ? true : bm.state === false ? false : "unknown", target: typeof bm.target === "string" ? bm.target.slice(0, 200) : "", conflicts, behind };
 }
 
-/** One changed file's diff between the run's recorded base and head, for the checks view: at most DIFF_MAX_LINES lines and DIFF_MAX_BYTES bytes. */
+/** One changed file's diff between the run's recorded base and head, for the checks view: at most DIFF_MAX_LINES lines and DIFF_MAX_BYTES bytes
+ *  unless the caller asks for more lines (the change view's "show more"), which scales the byte cap with them. */
 export interface FileDiff { added: number; removed: number; truncated: boolean; lines: string[] }
 export const DIFF_MAX_LINES = 200, DIFF_MAX_BYTES = 20_000;
 const fileDiffCache = new Map<string, FileDiff>();
 /** A path is read only when it is relative, has no `..` segment, NUL or backslash, is one of the files git itself lists as changed between the
  *  receipt's base and head (diffStatFor), and, when it exists in the checkout, resolves inside the repository. Anything else is null (refused). */
-export function fileDiffFor(db: Db, source: string, run: string, file: string): FileDiff | null {
+export function fileDiffFor(db: Db, source: string, run: string, file: string, maxLines: number = DIFF_MAX_LINES): FileDiff | null {
+  const lineCap = Math.min(Math.max(Math.floor(maxLines) || DIFF_MAX_LINES, DIFF_MAX_LINES), 5000), byteCap = Math.max(DIFF_MAX_BYTES, lineCap * 100);
   if (typeof file !== "string" || !file || file.length > 500 || file.startsWith("/") || /[\\\0]/.test(file) || file.split("/").some((p) => p === ".." || p === "")) return null;
   const stat = diffStatFor(db, source, run);
   const entry = stat?.files.find((f) => f.path === file);
@@ -125,11 +129,11 @@ export function fileDiffFor(db: Db, source: string, run: string, file: string): 
   let onDisk: string | null = null;
   try { onDisk = realpathSync(join(loc.repoReal, file)); } catch { /* deleted at head or never checked out: git reads its objects */ }
   if (onDisk !== null && !onDisk.startsWith(loc.repoReal + sep)) return null;
-  const key = `${source}/${run}:${file}`;
+  const key = `${source}/${run}:${lineCap}:${file}`;
   const hit = fileDiffCache.get(key);
   if (hit) return hit;
   let out: string;
-  try { out = safeGit(loc.repoReal, ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", `${stat.base}..${stat.head}`, "--", file], { env: gitEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 }); } catch { return null; }
+  try { out = safeGit(loc.repoReal, ["--literal-pathspecs", "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--no-renames", `${stat.base}..${stat.head}`, "--", file], { env: gitEnv(), timeout: GIT_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024 }); } catch { return null; }
   const all = out.split("\n");
   const from = all.findIndex((l) => l.startsWith("@@"));
   const body = from < 0 ? [] : all.slice(from);
@@ -138,7 +142,7 @@ export function fileDiffFor(db: Db, source: string, run: string, file: string): 
   let bytes = 0;
   for (const l of body) {
     const size = Buffer.byteLength(l, "utf8") + 1;
-    if (lines.length >= DIFF_MAX_LINES || bytes + size > DIFF_MAX_BYTES) break;
+    if (lines.length >= lineCap || bytes + size > byteCap) break;
     lines.push(l); bytes += size;
   }
   const d: FileDiff = { added: entry.added ?? 0, removed: entry.removed ?? 0, truncated: lines.length < body.length, lines };

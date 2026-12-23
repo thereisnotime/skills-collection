@@ -14,7 +14,7 @@ interface, code) it shows:
 - per label: merged as delivered, edited first, not merged, reverted, checks that failed after the merge, rolled back or linked to an incident;
 - how many stayed: merged, and 14 days passed with no revert, rollback or incident. Younger ones are "too early to say";
 - wrong holds: a change held below VERIFIED that people merged as delivered and that stayed;
-- cost per change that stayed, questions per change and minutes to an answer;
+- cost per change merged as delivered and stayed, questions per change and minutes to an answer;
 - the revert rate with its upper 95% bound, beside the revert rate of the changes people merged in the same repository over the same time. Both
   count changes at least 14 days old and, for people, reverts within those 14 days.
 
@@ -24,11 +24,11 @@ changes. With a human rate of 2%, that takes about 150 changes with no revert. H
 ### Across organisations
 
 ```bash
-loki report scorecard --all --send    # send the rows of these repositories to the Hub; run it on a schedule
+loki report scorecard --all --send    # send the rows of these repositories to a Hub on another machine; a Hub reads its own machine's every 6 hours
 ```
 
 The Hub adds the rows up for each organisation and for the company they are in, with the definitions above: it runs the same code over more rows. They
-feed "Still standing" on the Hub's **Montrics** page, beside what was delivered, what waits, what was not delivered and what it cost. Open **Montrics** in the
+feed "Merged as delivered and still standing" on the Hub's **Montrics** page, beside what was delivered, what waits, what was not delivered and what it cost. Open **Montrics** in the
 Hub, run `loki metrics`, or ask `GET /v1/montrics`. Every figure in the answer has `rows`, the address that lists exactly what it counts, and
 [montrics.md](montrics.md) says how each one is counted.
 
@@ -45,8 +45,12 @@ read from them, and where it is now:
 |---|---|---|
 | `loki report kpis` | approval and unanimous rates of a review council; iterations, tokens and cost of the current folder | nothing writes council votes any more; cost per change is in the scorecard, tokens per run in `loki stats --outcomes` |
 | `loki report session` (`loki stats`) | gates passed, reviews approved, tokens and cost of a session | nothing writes gate or review files any more; per run in `loki stats --outcomes` |
-| `loki trust` (the trajectory) | labels over time, VERIFIED rate, check pass rate, cost | labels and what became of them in the scorecard; `loki trust` keeps the per-path record the merge gate reads |
+| `loki trust` (the trajectory) | labels over time, VERIFIED rate, check pass rate, cost | labels and what became of them in the scorecard; `loki trust` is gone and `loki merge policy` shows the record of each kind of change |
 | `loki outcomes` (the local ledger) | reverts, surviving lines and a change-failure rate from local commits | reverts, rollbacks and incidents per label in the scorecard; the Control Plane ledger stays under `LOKI_OUTCOMES_SOURCE=control` |
+
+## One rule for settled and kept
+
+The Hub, `loki metrics`, the scorecard and the merge policy count a settled change and one merged as delivered and still standing by one rule, in `loki-ts/src/measures/kept.ts`.
 
 ## Prometheus metrics
 

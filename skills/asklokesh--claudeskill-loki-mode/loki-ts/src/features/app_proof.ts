@@ -15,6 +15,7 @@ import { maskOutbound } from "../util/redact.ts";
 import { labelWords } from "../engine10/output.ts";
 import { secretShapedName } from "../util/credential_env.ts";
 import { signDeployRecord, signedRecordProblem } from "../util/receipt_signer.ts";
+import { type Candidate, label as mint, proofBlock, type Verified } from "../util/label_gate.ts";
 import { safetyText, safetyWords, type SafetyResult } from "./app_safety.ts";
 
 export const APP_PROOF_SCHEMA = "loki.app_proof/1";
@@ -25,7 +26,7 @@ export const NOT_DETECTED = "the script does not detect the missing behaviour";
 
 export type LineState = "shown" | "not_shown" | "not_runnable";
 export interface LineScript { n: number; line: string; kind: "http" | "browser"; routes: string[]; script: string | null }
-export interface Outcome { state: LineState; reason: string; recording: string | null }
+export interface Outcome { state: LineState; reason: string; recording: string | null; /** the script ended on a connection nobody answered, so its failure says nothing about the app */ unanswered?: true; /** the script failed and a connection it made was closed before the answer: the app may have failed, or something between it and Loki */ dropped?: true }
 export interface StubOut { result: "fails" | "passes" | "not_run"; reason: string }
 export interface LineRecord { n: number; line: string; kind: "http" | "browser"; routes: string[]; script_file: string | null; /** Of the script as it was run: a kept script that no longer matches is not run again. */ script_sha256: string | null; local: Outcome; stub_out: StubOut; live: Outcome | null; state: LineState; reason: string }
 export interface AppProof {
@@ -39,7 +40,7 @@ export interface AppProof {
   lines_from: string;
   lines: LineRecord[];
   safety: SafetyResult | null;
-  label: "VERIFIED" | "NOT_PROVEN";
+  label: Verified | "NOT_PROVEN";
   label_reason: string;
   made_at: string;
   signature?: unknown;
@@ -74,6 +75,37 @@ export function parseScripts(text: string | null, lines: readonly string[]): Lin
 }
 
 // ---- running one script ----
+// A connection that was made and then closed (ECONNRESET, UND_ERR_SOCKET) is not here: an app that answers and drops one route failed by itself. Whether it
+// answers at all is asked apart (appAnswers).
+const NO_CONNECTION = /\b(ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|ETIMEDOUT|UND_ERR_(CONNECT|HEADERS|BODY)_TIMEOUT|ERR_(CONNECTION_(REFUSED|TIMED_OUT)|NAME_NOT_RESOLVED|TIMED_OUT|ADDRESS_UNREACHABLE)\w*)\b/;
+/** A connection that was made and then closed. */
+const DROPPED = /\b(ECONNRESET|ECONNABORTED|EPIPE|UND_ERR_SOCKET|ERR_CONNECTION_(RESET|CLOSED|ABORTED)|ERR_EMPTY_RESPONSE)\b|\bsocket hang up\b|\bother side closed\b/;
+/** Loaded before a check script, so a fetch the script catches and says nothing of is still seen: it leaves a file in the script's own folder. */
+const WATCH_FETCH = `import { writeFileSync } from "node:fs"; const f = globalThis.fetch; globalThis.fetch = async (...a) => { try { return await f(...a); } catch (e) { if (${DROPPED}.test([e?.cause?.code, e?.cause?.message, e?.message].join(" "))) writeFileSync(process.env.RECORD_DIR + "/dropped", ""); throw e; } };`;
+/** Whether one of the routes that can be read without changing anything closes the connection now: a browser script does not always say so. */
+export async function routeDrops(url: string, routes: readonly string[], timeoutMs = 10_000): Promise<boolean> {
+  for (const r of routes) {
+    const path = /^(?:GET\s+)?(\/[^\s:]*)$/.exec(r.trim())?.[1];
+    if (path === undefined) continue;
+    try {
+      await (await fetch(new URL(url.replace(/\/+$/, "") + path), { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) })).arrayBuffer();
+    } catch (e) {
+      const c = e as { code?: string; message?: string; cause?: { code?: string; message?: string } };
+      if (DROPPED.test([c.code, c.message, c.cause?.code, c.cause?.message].join(" ")) || /socket connection was closed/i.test(String(c.message))) return true;
+    }
+  }
+  return false;
+}
+/** Whether anything answers at the app's address. No connection, no answer in ten seconds and 502, 503 or 504 (a door with nothing behind it) are no; any other answer, an error page too, is the app's own. */
+export async function appAnswers(url: string, timeoutMs = 10_000): Promise<boolean> {
+  try {
+    const r = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+    await r.body?.cancel();
+    return ![502, 503, 504].includes(r.status);
+  } catch {
+    return false;
+  }
+}
 export interface RunOptions { dir: string; timeoutMs?: number; env?: Record<string, string> }
 /** The environment a line script gets: the plain test environment without any variable that looks like a credential, by the rule a session's environment follows (secretShapedName: cloud account names, a URL that carries a password) and by name (KEY, TOKEN, SECRET, PASSWORD, CREDENTIAL, AUTH, SESSION). */
 export const scriptEnv = (base: NodeJS.ProcessEnv = process.env): Record<string, string> => Object.fromEntries(Object.entries(plainTestEnv(base)).filter(([k, v]) => !secretShapedName(k, v) && !/(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|AUTH|SESSION)/i.test(k)));
@@ -87,24 +119,25 @@ export function runScript(file: string, url: string, tag: string, n: number, o: 
   mkdirSync(recordDir, { recursive: true });
   return new Promise<Outcome>((resolve) => {
     let out = "", done = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const settle = (state: LineState, reason: string): void => {
+    const settle = (state: LineState, reason: string, unanswered = false): void => {
       if (done) return;
       done = true; if (timer) clearTimeout(timer);
       writeFileSync(`${rec}.log`, maskOutbound(tail(out, 20_000)) + (out.endsWith("\n") || out === "" ? "" : "\n"));
+      const dropped = state === "not_shown" && (DROPPED.test(out) || readdirSync(recordDir).includes("dropped"));
       const video = readdirSync(recordDir).filter((f) => f.endsWith(".webm")).sort().pop();
       let recording = `${APP_PROOF_DIR}/line-${n}.${tag}.log`;
       if (video) { copyFileSync(join(recordDir, video), `${rec}.webm`); recording = `${APP_PROOF_DIR}/line-${n}.${tag}.webm`; }
-      resolve({ state, reason: maskOutbound(reason).slice(0, 300), recording });
+      resolve({ state, reason: maskOutbound(reason).slice(0, 300), recording, ...(unanswered ? { unanswered: true as const } : {}), ...(dropped ? { dropped: true as const } : {}) });
     };
     let child;
-    try { child = spawn("node", [file], { cwd: o.dir, env: { ...scriptEnv(), ...(o.env ?? {}), APP_URL: url, RECORD_DIR: recordDir }, stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { settle("not_runnable", `could not start node: ${(e as Error).message}`); return; }
+    try { child = spawn("node", ["--import", `data:text/javascript,${encodeURIComponent(WATCH_FETCH)}`, file], { cwd: o.dir, env: { ...scriptEnv(), ...(o.env ?? {}), APP_URL: url, RECORD_DIR: recordDir }, stdio: ["ignore", "pipe", "pipe"] }); } catch (e) { settle("not_runnable", `could not start node: ${(e as Error).message}`); return; }
     child.stdout.on("data", (d: Buffer) => { out += d.toString("utf8"); });
     child.stderr.on("data", (d: Buffer) => { out += d.toString("utf8"); });
     child.on("error", (e) => settle("not_runnable", `could not start node: ${e.message}`));
     child.on("close", (code, sig) => {
       const said = lastLine(out);
       if (code === 0) settle("shown", said || "the script passed");
-      else if (code === 1) settle("not_shown", said || "the script failed");
+      else if (code === 1) settle("not_shown", said || "the script failed", NO_CONNECTION.test(out));
       else settle("not_runnable", sig ? `the script was stopped (${sig})` : `the script ended with exit code ${code}${said ? `: ${said}` : ""}`);
     });
     timer = setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* gone */ } settle("not_runnable", `the script did not finish in ${Math.round((o.timeoutMs ?? 30_000) / 1000)} seconds`); }, o.timeoutMs ?? 30_000);
@@ -159,12 +192,17 @@ export function lineState(local: Outcome, stub: StubOut, live: Outcome | null): 
   if (live && live.state === "not_runnable") return { state: "not_runnable", reason: `could not run on the live link: ${live.reason}` };
   return { state: "shown", reason: live ? `${local.reason} (also on the live link)` : local.reason };
 }
+/** One line as the last rule reads it (util/label_gate.ts): the checker that did not build the app wrote the script, and the run with the line's routes stubbed out is the app without it. */
+const lineCheck = (l: Pick<LineRecord, "n" | "local" | "stub_out" | "live">): Candidate => ({
+  id: `line ${l.n}`, reading: "app-script", author: "separate", before: l.stub_out.result === "fails" ? "assertion" : l.stub_out.result === "passes" ? "pass" : "not run", standin: "not needed",
+  after: (l.live ?? l.local).state === "shown" && l.local.state === "shown" ? "pass" : (l.live ?? l.local).state === "not_runnable" ? "not run" : "fail", statement: null, rests_on: null, kept_lines_ran: null,
+});
 /** The label follows the lines only: VERIFIED when there is at least one line and every one is shown; else NOT_PROVEN, and the reason names the first line that is not.
  *  The safety list blocks a publish; it does not move this label. */
-export function labelOf(lines: readonly Pick<LineRecord, "n" | "state" | "reason">[]): { label: "VERIFIED" | "NOT_PROVEN"; label_reason: string } {
+export function labelOf(lines: readonly Pick<LineRecord, "n" | "state" | "reason" | "local" | "stub_out" | "live">[]): { label: Verified | "NOT_PROVEN"; label_reason: string } {
   if (lines.length === 0) return { label: "NOT_PROVEN", label_reason: "there are no acceptance lines to show" };
-  const bad = lines.find((l) => l.state !== "shown");
-  return bad ? { label: "NOT_PROVEN", label_reason: `line ${bad.n} is ${bad.state === "not_shown" ? "not shown" : "not runnable"}: ${bad.reason}` } : { label: "VERIFIED", label_reason: `all ${lines.length} line${lines.length === 1 ? "" : "s"} shown by using the running app` };
+  const bad = lines.find((l) => l.state !== "shown"), parts = { children: lines.map((l) => proofBlock([lineCheck(l)])) }, label = mint(bad ? "NOT_PROVEN" : "VERIFIED", parts);
+  return bad ? { label: "NOT_PROVEN", label_reason: `line ${bad.n} is ${bad.state === "not_shown" ? "not shown" : "not runnable"}: ${bad.reason}` } : { label, label_reason: label !== "VERIFIED" ? proofBlock(parts).why : `all ${lines.length} line${lines.length === 1 ? "" : "s"} shown by using the running app` };
 }
 const sealed = (p: Omit<AppProof, "label" | "label_reason">): AppProof => ({ ...p, ...labelOf(p.lines) });
 

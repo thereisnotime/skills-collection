@@ -1,7 +1,7 @@
 // `loki stats`: --outcomes (this repository's runs, from their own event logs) and --metering (usage per period, read from the Control Plane).
 // The session panel this command used to print read files of the removed loop that nothing writes, so every gate and review in it was 0; what became of
 // Loki's changes is `loki report scorecard`.
-import { hubHeaders, hubUrl } from "../util/credential_env.ts";
+import { connectAgain, hubHeaders, namedHub } from "../util/credential_env.ts";
 import { join } from "node:path";
 import { lokiDir } from "../util/paths.ts";
 import { repoRuns } from "../util/repo_record.ts";
@@ -11,7 +11,7 @@ import { labelVersionOf, labelVersionWords } from "../engine10/types.ts";
 import { contextRecallMedian } from "../util/context_pack.ts";
 import { sizingAgreement } from "../engine10/sizing.ts";
 import { quoteAccuracy } from "../runner/router/cost_preview.ts";
-import { projectRun } from "../../../packages/control-plane/src/server/runs.ts";
+import { projectRun } from "../../../packages/control-plane/src/server/runs.ts"; import { runJsonState } from "../../../packages/control-plane/src/server/diffstat.ts";
 import { cacheReadShare, computeOutcomes, outcomesReport } from "../../../packages/control-plane/src/server/routes/stats.ts";
 import { effectiveVerdict } from "../../../packages/control-plane/src/server/integrity.ts";
 
@@ -34,7 +34,7 @@ function localRuns(found: readonly { id: string; dir: string }[], since: string 
   for (const { id, dir } of found) {
     const evs = readEvents(join(dir, "events.jsonl"));
     if (evs.length === 0) continue;
-    const row = projectRun(evs, "local", id);
+    const row = projectRun(evs, "local", id, () => runJsonState(dir, "receipt.json"));
     if (since === null || (row.startedAt !== null && row.startedAt >= since)) out.push({ ...row, labelVersion: labelVersionOf(evs.find((e) => e.type === "run.started")?.data) });
   }
   return out;
@@ -165,13 +165,13 @@ export async function runMetering(argv: readonly string[], env: NodeJS.ProcessEn
     return { exitCode: 2, stdout: "", stderr: `${key ? `${a} needs a value` : `Unknown option with --metering: ${a}`} (see: loki stats --help)` };
   }
   if (!json) q.set("format", "csv");
-  let url: string | null = env.LOKI_CONTROL_URL ? hubUrl(env, env.LOKI_CONTROL_URL) : null;
+  let url: string | null = namedHub(env);
   if (!url) { try { url = await (await import("../../../packages/control-plane/src/shipper/discover.ts")).discoverControlUrl(env); } catch { url = null; } }
   if (!url) return { exitCode: 1, stdout: "", stderr: "loki stats --metering: no Control Plane is reachable (set LOKI_CONTROL_URL or run `loki control serve`)" };
   try {
     const r = await fetchImpl(`${url.replace(/\/+$/, "")}/v1/cost/metering?${q}`, { headers: hubHeaders(env, url), signal: AbortSignal.timeout(15000) });
     const body = await r.text();
-    if (!r.ok) return { exitCode: r.status === 400 ? 2 : 1, stdout: "", stderr: `loki stats --metering: the Control Plane answered ${r.status}: ${body.slice(0, 300)}` };
+    if (!r.ok) return { exitCode: r.status === 400 ? 2 : 1, stdout: "", stderr: `loki stats --metering: the Control Plane answered ${r.status}${connectAgain(env, url, r.status) || `: ${body.slice(0, 300)}`}` };
     return { exitCode: 0, stdout: body.replace(/\n$/, "") };
   } catch (e) { return { exitCode: 1, stdout: "", stderr: `loki stats --metering: the Control Plane did not answer (${e instanceof Error ? e.message.split("\n")[0] : String(e)})` }; }
 }

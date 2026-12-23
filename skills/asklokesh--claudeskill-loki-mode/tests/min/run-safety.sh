@@ -153,9 +153,7 @@
 #  HR1. util/safe_git.ts withTrackedRestored: drop the tracked.has(path) test (the HARNESS-RESTORE cell reads "mine" in place of "theirs"); or return before the restore loop (it reads the rewritten config).
 #  RR1. proof_rerun.ts cachedRerun: drop the tree comparison (the RERUN-REUSE cell reads a reused result second, "[object Object]").
 #  RB1. e10ext/stop_restore.ts resumeOrigBranch: return cur on the run branch too (the RESUME-BRANCH cell reads "loki/e10-x" first).
-#  CP1. seal.ts proofTried: count a "yes" line as tried (the second tried value reads true: a change that only adds files would be held).
 #  CP2. proof_rerun.ts failsWithoutChange: drop the readersCount test (the CHANGE-PROOF cell reads ["doc","unit"] first).
-#  CP3. seal.ts: drop "|| proofCap" from verdict3a (no cell of this build sees it: add the engine leg when the founder allows runs).
 #  MW1. issues_run.ts managedCleanup: `worktree remove --force`; the MW argv leg fails (a remove ran with --force).
 #  MW2. issues_run.ts managedCleanup: skip the pushed check (no ls-remote, no tip compare); the MW not_pushed and push_differs legs fail (both removed).
 #  MW14. issues_run.ts finishManaged: always compare loki/<run id> (ignore continue.json); the MW continue leg fails (not_pushed, kept).
@@ -540,7 +538,7 @@ grep -qx 'fix_rounds 1' <<< "$SUM" && ok "mono: exactly one fix round on a Wall-
 grep -qx 'known_red 3' <<< "$SUM" && ok "mono: the 3 page tests red on base are known red (base run with the head's dependencies linked)" || bad "mono: known red page tests: $(printf '%s\n' "$SUM" | grep known_red)"
 grep -qx 'groups loki_wall_search.test.ts' <<< "$SUM" && ok "mono: the fix round is fed only the Wall failure, never the base-red page tests" || bad "mono: fix input: $(printf '%s\n' "$SUM" | grep groups)"
 grep -qx 'wall_set_aside True' <<< "$SUM" && ok "mono: the receipt names the Wall test set aside" || bad "mono: no set-aside note in the run's NOT PROVEN"
-per_file="$(grep -c '/frontend json=0 files=1$' "$T/vitest.log" 2>/dev/null)"; batch="$(grep -c '/frontend json=1 files=6$' "$T/vitest.log" 2>/dev/null)"
+per_file="$(grep -v '/loki-mutproof' "$T/vitest.log" 2>/dev/null | grep -c '/frontend json=0 files=1$')"; batch="$(grep -c '/frontend json=1 files=6$' "$T/vitest.log" 2>/dev/null)" # loki-mutproof: the last rule reads the tests that were there one file at a time, once, on the base commit
 [ "${per_file:-0}" = 0 ] && [ "${batch:-0}" -ge 1 ] && ok "mono: the 6 page tests run in one vitest process per verify, never one process per file" || bad "mono: frontend per-file runs ${per_file:-?}, 6-file batches ${batch:-?}: $(tr '\n' ';' < "$T/vitest.log" 2>/dev/null)"
 [ "$(git -C "$M" branch --show-current)" = loki/e10-20261101T000000Z-dead ] && ok "mono: checkout is back on its start branch although four tracked .loki files are deleted" || bad "mono: checkout is on '$(git -C "$M" branch --show-current)'"
 [ "$(git -C "$M" status --porcelain)" = "$BEFORE" ] && ok "mono: git status --porcelain is unchanged (no Wall file left untracked, the .loki deletions untouched)" || bad "mono: porcelain was [$BEFORE], now [$(git -C "$M" status --porcelain | tr '\n' ';')]"
@@ -752,8 +750,12 @@ const { resumeOrigBranch: f } = await import("./src/e10ext/stop_restore.ts"); co
 const d = process.env.RB, ev = (b) => [{ type: "stage.completed", stage: "intake", data: { pr_base: { start_branch: b } } }], run = "loki/e10-x";
 const onRun = [f(d, run, ev("main")), f(d, run, ev("gone")), f(d, run, []), f(d, run, ev(run))];
 spawnSync("git", ["-C", d, "checkout", "-q", "feature"]);
-console.log([onRun[0], f(d, run, ev("main")), onRun[1], onRun[2], onRun[3]].map(String).join(" "));' 2>&1)"
-[ "$RBO" = "main feature null null null" ] && ok "RESUME-BRANCH: a resume returns to the branch the run started on" || bad "RESUME-BRANCH gave: $RBO"
+const elsewhere = f(d, run, ev("main"));
+spawnSync("git", ["-C", d, "checkout", "-q", run]);
+const plain = { type: "stage.completed", stage: "intake", data: { start_branch: "main" } }; // no pull request target: no pr_base, only the name
+const noTarget = [f(d, run, [plain]), f(d, run, [{ type: "run.started", data: { start_branch: "main" } }]), f(d, run, [plain, ev(run)[0]])];
+console.log([onRun[0], elsewhere, onRun[1], onRun[2], onRun[3], ...noTarget].map(String).join(" "));' 2>&1)"
+[ "$RBO" = "main feature null null null main main main" ] && ok "RESUME-BRANCH: a resume returns to the branch the run started on" || bad "RESUME-BRANCH gave: $RBO"
 SG="$T/sd-guard"; mkdir -p "$SG/__snapshots__" "$SG/testdata" && git -C "$SG" init -q -b main && git -C "$SG" config user.name rs && git -C "$SG" config user.email rs@example.invalid
 printf 'exports[`a`] = 1;\n' > "$SG/__snapshots__/a.snap"; printf 'x\n' > "$SG/app.ts"; git -C "$SG" add -A . && git -C "$SG" commit -q -m base; BASE_G="$(git -C "$SG" rev-parse HEAD)"
 sd_guard() { # sd_guard <needs: none|cache>: dirty the snapshot, add a cache file, run the guard; print kept | dropped | snap | cache
@@ -1195,8 +1197,26 @@ r.push(rp.changedForLines(g, base, ["src/gateway.py", "tests/test_new.py", "test
 r.push(cr.loadErrorModule("error: Cannot find module \x27/private/var/T/loki-run.A/work/packages/core/src/x.ts\x27 from \x27/a\x27") + "|" + cr.loadErrorModule("error: Cannot find package \x27effect\x27 from \x27/b\x27"));
 console.log(r.join(" | "));' 2>&1)"
 XSIL='true:2 | true:2 | false:0 | false:0 | false:0 | false:0 | true:1 | false:0 | false:0 | false:0 | false:false | false:0/false:0/null | false:0/false:0/true:2/true:2 | false:0 | test/a.test.tsx::renders+test/a.test.tsx::other | 3 | 10001000000 | src/gateway.py+tests/test_old.py | src/x.ts|effect'
-RPS="$ROOT/loki-ts/src/runner/repo_profile.ts"; VFS="$ROOT/loki-ts/src/engine10/stages/verify.ts"
-[ "$ASIL" = "$XSIL" ] && grep -q 'baseSideFacts(repoDir, b, changedForLines(repoDir, baseSha, changed), symbols)) : { same: false, silent: 0 }; },' "$RPS" && grep -q 'if (sf.same) { out.sameError.push(c.name); if (sf.silent) out.silent\[c.name\] = sf.silent; }' "$VFS" && grep -q 'await runFullSuite(ctx, signal, { ...(reuseOn ? { reuse } : {}), changed, symbols, ' "$VFS" && [ "$(grep -c 'symbols, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES)' "$VFS")" = 1 ] && [ "$(grep -o 'symbols, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES)' "$VFS" | wc -l | tr -d ' ')" = 2 ] \
+VFS="$ROOT/loki-ts/src/engine10/stages/verify.ts"
+# The full suite through the real verify stage: red on base and on head with one id and no error line. On head it also prints a line that names the changed
+# file (SAY=file) or the changed function (SAY=name), or nothing about the change (SAY=none). Only the last is excused.
+cat > "$T/silent-verify.ts" <<'TS'
+const { writeFileSync, mkdirSync } = await import("node:fs"), { execFileSync } = await import("node:child_process"), ROOT = process.env.ROOT!, G = process.env.G!;
+const v = await import(ROOT + "/loki-ts/src/engine10/stages/verify.ts"), tm = await import(ROOT + "/loki-ts/src/engine10/testmap.ts"), rp = await import(ROOT + "/loki-ts/src/runner/repo_profile.ts");
+const git = (...a: string[]): string => execFileSync("git", ["-C", G, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).trim(), code = (n: number): string => "function routeAll() {\n  return " + n + ";\n}\nmodule.exports = { routeAll };\n";
+mkdirSync(G + "/src", { recursive: true }); writeFileSync(G + "/src/gateway.js", code(1)); writeFileSync(G + "/.gitignore", ".loki\n");
+writeFileSync(G + "/run.js", "const two = require('./src/gateway.js').routeAll() === 2, say = process.env.SAY; console.log('bun test v1.3\\n\\ntest/a.test.js:\\n(fail) old one [1.00ms]'); if (two && say !== 'none') console.log(say === 'name' ? 'warn: routeAll gave up' : 'warn: gave up in src/gateway.js'); console.log('\\n 0 pass\\n 1 fail\\nRan 1 tests across 1 files. [1.00s]'); process.exit(1);\n");
+writeFileSync(G + "/package.json", JSON.stringify({ name: "s", version: "1.0.0", scripts: { test: "node run.js" } }) + "\n");
+git("init", "-q"); git("add", "-A"); git("commit", "-qm", "base"); const base = git("rev-parse", "HEAD");
+mkdirSync(G + "/.loki/state", { recursive: true }); writeFileSync(G + "/.loki/state/repo-profile.json", JSON.stringify({ version: 1, revision: base, manifest_hash: "h", created_at: "t", commands: [], baseline: rp.runBaseline(G, [{ kind: "test", cmd: "npm test --silent" }]) }));
+writeFileSync(G + "/src/gateway.js", code(2)); const runDir = G + "/.loki/runs/r1"; mkdirSync(runDir, { recursive: true });
+const ctx = { runId: "r1", repoDir: G, runDir, baseSha: base, branch: "x", provider: "claude", model: "m", deep: false, capS: 0, emit() {}, sessions: {}, tests: new tm.RealTestMapProvider(), cost: {}, clock: { now: () => Date.now() }, outputs: () => ({}) };
+const d = (await v.stage.run(ctx as never, new AbortController().signal)).data as { pre_red_checks?: string[] };
+console.log((d.pre_red_checks ?? []).includes("full suite: npm") ? "excused" : "blocks");
+TS
+VSIL="$(for say in file name none; do mkdir -p "$T/silent-v-$say"; G="$T/silent-v-$say" ROOT="$ROOT" SAY="$say" bun --no-env-file --config=/dev/null "$T/silent-verify.ts" 2>&1 | tail -1; done | tr '\n' ' ')"
+[ "$VSIL" = "blocks blocks excused " ] && ok "silent ids in verify: a full suite red on both sides is excused only when the change's run prints nothing new about the changed file or function, also when no other check failed first" || bad "silent ids in verify gave: $VSIL"
+[ "$ASIL" = "$XSIL" ] && grep -q 'if (sf.same) { out.sameError.push(c.name); if (sf.silent) out.silent\[c.name\] = sf.silent; }' "$VFS" && [ "$(grep -c 'symbols, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES)' "$VFS")" = 1 ] && [ "$(grep -o 'symbols, CHANGE_LINES_MAX, PER_FILE_CUT_BYTES)' "$VFS" | wc -l | tr -d ' ')" = 2 ] \
     && ok "silent ids: ids red on both sides with no error line on either side are the same failure only when head prints nothing about the change that base did not print and no higher failed count; a new line naming a changed symbol or file, a frame of the changed file in another function, an error line on one side only, a different message, an output that may have been cut on either side and LOKI_E10_SILENT_IDS=0 are refused; a repeated bun name keeps its ids; a head-only id is dropped by the rerun only when the rerun shows it ran and passed, never when the rerun bailed, was cut or lost a line; an added test file is not read as the change; a load-error key is relative" \
     || bad "silent ids gave: $ASIL (want: $XSIL)"
 # EXOGENOUS-RED (closed-set-2, 11.158.0 to 11.164.0: hm155462, oc63960 and pw43305 seeds pass the hidden test and were sealed FAILED on suites and test files the
@@ -1253,7 +1273,7 @@ X6='not started | not started | cut | unattributable | not comparable | names-li
 [ "$A6" = "$X6" ] && ok "unit: a failing check the run did not write is FAILED when the base run passed, when head cannot load a module base loaded, when base printed ids and head none, when the base comparison did not excuse it (an id not red on base, or every id red on base with another error), when a package installed at intake is gone, or when a failure line names a changed file; a base run cut, not started, unreadable while red, or not comparable (a module head loads and base cannot, a pass with no test run, or fewer than half of head's tests while no test file changed, whether base was red or green) holds NOT_PROVEN; the run's own test, lint, an unrecorded check and the knobs off stay as they were" \
     || bad "exogenous-red unit gave: $A6 (want: $X6)"
 VBU="$ROOT/loki-ts/src/engine10/stages/verify.ts"
-grep -q '(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {})' "$VBU" && grep -q 'c.result !== "fail" || !c.ids?.length || preRed.names.includes(c.name) || targetNames.has(c.name) || wallNames0.has(c.name) || isHold(c) || changed.includes(t.path) || exoAttr\[c.name\]) continue;' "$VBU" && grep -q ', ...unrunSuitesCarried(ctx.outputs().verify?.not_proven, checks)\]), ...exoHeld,' "$VBU" && grep -q 'failOuts.set(check, attempt.out)' "$VBU" && grep -q 'names_changed: named(failOuts.get(c) ?? excerpts.get(c) ?? "")' "$VBU" && ! grep -q 'prev\[c.name\]' "$VBU" && grep -q ': headOnly && cmp ? { state: "compared"' "$VBU" && [ "$(grep -c 'withGone(' "$VBU")" = 2 ] && [ "$(grep -c 'depsGoneSince(' "$VBU")" = 1 ] && [ "$(grep -n 'const goneAtStart = new Map' "$VBU" | cut -d: -f1)" -lt "$(grep -n 'await runTests(split.first);' "$VBU" | cut -d: -f1)" ] && grep -q 'const gone = (cwd: string): string | null => goneAtStart.get(' "$VBU" && ok "exogenous-red wiring: verify records one attribution per failing suite or untouched test file it did not excuse (never a Wall, holdout or task-named test, never a file with no failing id), reads the changed-file flag from the whole output, carries no record from an earlier verify, blames a head-only load error only against a live base rerun, blames a package that was gone since intake when verify started (read before its first command, never after), and lists each held check under NOT PROVEN" || bad "exogenous-red wiring: verify does not record exogenous_attribution as the rule needs"
+grep -q '(Object.keys(exoAttr).length ? { exogenous_attribution: exoAttr } : {})' "$VBU" && grep -q 'c.result !== "fail" || !c.ids?.length || preRed.names.includes(c.name) || targetNames.has(c.name) || wallNames0.has(c.name) || isHold(c) || changed.includes(t.path) || exoAttr\[c.name\]) continue;' "$VBU" && grep -q ', ...unrunSuitesCarried(ctx.outputs().verify?.not_proven, checks)\]), ...exoHeld,' "$VBU" && grep -q 'failOuts.set(check, attempt.out)' "$VBU" && grep -q 'names_changed: named(failOuts.get(c) ?? excerpts.get(c) ?? "")' "$VBU" && ! grep -q 'prev\[c.name\]' "$VBU" && grep -q ': headOnly && cmp ? { state: "compared"' "$VBU" && [ "$(grep -c 'withGone(' "$VBU")" = 2 ] && [ "$(grep -c 'depsGoneSince(' "$VBU")" = 1 ] && [ "$(grep -n 'const goneAtStart = new Map' "$VBU" | cut -d: -f1)" -lt "$(grep -n 'await runTests(first);' "$VBU" | cut -d: -f1)" ] && grep -q 'const gone = (cwd: string): string | null => goneAtStart.get(' "$VBU" && ok "exogenous-red wiring: verify records one attribution per failing suite or untouched test file it did not excuse (never a Wall, holdout or task-named test, never a file with no failing id), reads the changed-file flag from the whole output, carries no record from an earlier verify, blames a head-only load error only against a live base rerun, blames a package that was gone since intake when verify started (read before its first command, never after), and lists each held check under NOT PROVEN" || bad "exogenous-red wiring: verify does not record exogenous_attribution as the rule needs"
 
 # UNRUNNABLE-CHECK (LOKI_E10_UNRUNNABLE_CHECK, default on; founder decision 2026-11-20). A check that could not run on the base commit or on the change, for
 # the same reason, does not hold the label when all hold: the change's own test fails before the change and passes after it; no changed file is in the check's
@@ -1459,16 +1479,13 @@ X10="1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 0 | yyynn | ok:1:1/1 | no:0:1/1
 [ "$A10" = "$X10" ] && ok "unit, own proof (F1 to F12, N, O1 to O15): a proof-script step is the change's own proof only when it ran repository code, passed on the change and in an untouched copy of the checkout, and printed FAILED in a copy without the change; stale build output is rebuilt in the copy; the user's tree is untouched" \
     || bad "own-proof unit gave: $A10 (want: $X10)"
 # STAGE-A (not yet run): expected string derived by reading the code on 2026-11-22.
-# CHANGE-PROOF (seal.ts needsChangeProof, proofTried; proof_rerun.ts failsWithoutChange readersCount): a run that could be VERIFIED and a changed
-# symbol ask for the change's own proof; the label is held only when a trial ran and said no; a step that only reads a file is the proof only when
-# readers count (a change with no code file).
+# CHANGE-PROOF (proof_rerun.ts failsWithoutChange readersCount): a step that only reads a file is the proof only when readers count (a change with no code file).
 CPF="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
-const { needsChangeProof: n, proofTried: t } = await import("./src/engine10/stages/seal.ts"); const { failsWithoutChange: f } = await import("./src/engine10/proof_rerun.ts");
+const { failsWithoutChange: f } = await import("./src/engine10/proof_rerun.ts");
 const ok = (what, kind) => ({ item: "1", what, ok: true, real: true, cmd: "x", kind }), bad = (what) => ({ item: "1", what, ok: false, exit: 1, out: "x | no match", printed: "no match" });
-const head = [ok("doc", "reader"), ok("unit", "runner")], ctl = [ok("doc", "reader"), ok("unit", "runner")], wo = [bad("doc"), bad("unit")];
-const tried = [t("test fails without the fix: no (warning: the Wall tests also pass on the old code)", null), t("test fails without the fix: yes", null), t("test fails without the fix: inconclusive (timeout)", null), t("", null), t("", { ok: false, checks_without: 19 }), t("", { ok: false, checks_without: 0 }), t("", { ok: true, checks_without: 19 })];
-console.log([[n(true, "VERIFIED", 2), n(true, "VERIFIED", 0), n(false, "VERIFIED", 2), n(true, "NOT_PROVEN", 2)].join(","), tried.join(","), JSON.stringify(f(head, ctl, wo, false)), JSON.stringify(f(head, ctl, wo, true)), JSON.stringify(f(head, ctl, wo))].join(" "));' 2>&1)"
-[ "$CPF" = 'true,false,false,false true,false,false,false,true,false,false ["unit"] ["doc","unit"] ["doc","unit"]' ] && ok "CHANGE-PROOF: a code change is held only when its proof was tried and showed nothing, and a file read is not that proof" || bad "CHANGE-PROOF gave: $CPF"
+const head = [ok("doc", "reader"), ok("unit", "runner")], wo = [bad("doc"), bad("unit")];
+console.log([f(head, head, wo, false), f(head, head, wo, true), f(head, head, wo)].map((x) => JSON.stringify(x)).join(" "));' 2>&1)"
+[ "$CPF" = '["unit"] ["doc","unit"] ["doc","unit"]' ] && ok "CHANGE-PROOF: a file read is no proof of a code change" || bad "CHANGE-PROOF gave: $CPF"
 
 # Base run budget (v131 STALLED tq runs): a suite that takes ~250 s on the change got 60 s on base, timed out, and its pre-existing red was blamed on the change.
 # A base run now gets the same 300 s its own run gets (bounded by a third of the run cap); a cut base run is recorded on the receipt line as "base run
@@ -1777,7 +1794,7 @@ ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-fil
 #   fixdel:  every default; the change breaks api.get and deletes a package; the fix round repairs api.get; the suite failure stands (verify 2 is complete).
 #   fixstuck: as fixdel, but the fix round changes nothing: fixing ends after that one round (11.221.0), and the complete verify's suite failure stands.
 #   fixdel0: the same as fixdel with LOKI_E10_COLLATERAL_RERUN=0: base-red p1 keeps verify 2 quick; it reruns api.test and p2 to p4 to a pass (cleared) and carries the suite;
-#            round 2 changes nothing, so fixing ends there with no re-verify (11.221.0) and the carried suite failure is the last word on the suite.
+#            round 2 changes nothing, so fixing ends there (11.221.0) and the one full pass runs the suite again: its failure is the last word.
 #   p8 only: p8 reaches lib/api only through a dynamic import, so only the full suite runs it; it is red on base with an AssertionError and the change makes
 #            it a TypeError. Ids alone would excuse the full suite (and seal VERIFIED); its errors differ, so it blocks.
 rv_fixture() { # rv_fixture <dir> <0: p1 and p2 red | 1: only p8 red | 2: only p1 red> <vitest dir> [dep: p9 imports an installed package | side: p10 reaches lib/side only by dynamic import]
@@ -1827,9 +1844,8 @@ print("suite_excused %s" % ("full suite: mono-web" in v.get("pre_red_checks", []
 print("suite_ran %s" % any(c.get("name") == "full suite: mono-web" and c.get("result") in ("pass", "fail") for c in v.get("checks", [])))
 print("verdict %s" % done.get("verdict"))
 print("suite_last %s" % next((c.get("result", "") + (" carried" if c.get("carried") else "") for c in v.get("checks", []) if c.get("name") == "full suite: mono-web"), "absent"))
-print("suite_np %s" % any(n.startswith("full suite: mono-web: failed in an earlier verify and not rerun since (carried from the complete verify)") for n in done.get("not_proven", [])))
 print("scope %s" % v.get("verify_scope"))
-q = next((x for x in reversed(vs) if x.get("verify_scope") == "quick"), {})
+q = next((x for x in reversed(vs) if x.get("verify_scope") == "round"), {})
 print("q_cleared %s" % ",".join(sorted(n.split("/")[-3] if "/app/" in n else n.split("/")[-1] for n in (c.get("name", "") for c in q.get("checks", []) if c.get("result") == "pass" and not c.get("carried")) if n.startswith("vitest:frontend/"))))
 print("q_indep %s" % q.get("independent_fail"))
 print("q_suite %s" % next((c.get("result", "") + (" carried" if c.get("carried") else "") for c in q.get("checks", []) if c.get("name") == "full suite: mono-web"), "absent"))
@@ -1915,9 +1931,9 @@ unit_rv() { # unit_rv <version> <case>
     LOKI_E10_COLLATERAL_RERUN=0 E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
         rv_run "$T/rv-$ver-fixdel0" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel0: /"
-    grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail carried' <<< "$RVS" \
-        && grep -qx 'suite_np True' <<< "$RVS" && grep -qx 'noop_held fix round 2' <<< "$RVS" \
-        && ok "real vitest $ver fixdel0: the quick re-verify after the fix round reran api.test and p2 to p4 to a pass and cleared them, and carried the suite failure it did not rerun; round 2 changed nothing, so fixing ended with no re-verify (11.221.0) and the carried suite failure is named in the receipt; not delivered" \
+    grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" \
+        && grep -qx 'noop_held fix round 2' <<< "$RVS" \
+        && ok "real vitest $ver fixdel0: the quick re-verify after the fix round reran api.test and p2 to p4 to a pass and cleared them, and carried the suite failure it did not rerun; round 2 changed nothing, which the receipt says, and the one full pass ran the suite again and found it; not delivered" \
         || { bad "real vitest $ver fixdel0: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     fixstuck)
@@ -1941,8 +1957,8 @@ unit_rv() { # unit_rv <version> <case>
     delpkg0)
     rv_fixture "$T/rv-$ver-delpkg0" 0 "$RVROOT/$ver" dep; LOKI_E10_COLLATERAL_RERUN=0 RVRM=frontend/node_modules/dep-x rv_run "$T/rv-$ver-delpkg0" "" 'export const del = (p: string): string => `DELETE ${p}`;'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver delpkg0: /"
-    grep -qx 'fix_rounds 1' <<< "$RVS" && grep -qx 'scope quick' <<< "$RVS" && grep -qx 'verdict FAILED' <<< "$RVS" && grep -qx 'suite_last fail carried' <<< "$RVS" && grep -qx 'suite_np True' <<< "$RVS" && grep -qx 'q_indep True' <<< "$RVS" \
-        && ok "real vitest $ver delpkg0: with LOKI_E10_COLLATERAL_RERUN=0 the base-red pages draw a fix round and the quick re-verify after it excuses them; the suite failure the complete verify saw is carried into its result (still an independent red) and the receipt, FAILED" \
+    grep -qx 'fix_rounds 1' <<< "$RVS" && grep -qx 'pre_red p1,p2' <<< "$RVS" && grep -qx 'scope complete' <<< "$RVS" && grep -qx 'verdict FAILED' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" && grep -qx 'q_indep True' <<< "$RVS" \
+        && ok "real vitest $ver delpkg0: with LOKI_E10_COLLATERAL_RERUN=0 the base-red pages draw a fix round and are excused after it; the suite failure the first verify saw is carried into the round's result (still an independent red), and the one full pass runs the suite again and finds it, FAILED" \
         || { bad "real vitest $ver delpkg0: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     esac
@@ -2015,6 +2031,9 @@ SCOPE_OK='(a: number, b: number, c = 0): number => a + b + c;'
 SCOPE_BREAK='(a: number, b: number, c = 0): number => a - b + c;' # core's own test goes red
 SCOPE_THROW='(a: number, b: number, c = 0): number => { if (a === b) throw new TypeError("boom"); return a + b + c; };' # only legacy's base-red test calls add(1, 1): a new error under the same id
 SCOPE_SHIFT='(a: number, b: number, c = 0): number => (a === b ? 5 : a + b + c);' # only legacy's base-red test calls add(1, 1): its assertion now receives "5" where base received "2", and no failure line names core.ts
+SCOPE_TEST='import { test, expect } from "bun:test";
+import { add } from "../src/core";
+test("add takes a third number", () => { expect(add(1, 2, 4)).toBe(7); });' # the change's own test: it fails on the base commit, which ignores c
 scope_run() { # scope_run <dir> <the new text of add> [env assignments...]
     local d="$1" snip="$2" ev; shift 2
     SCOUT="$(cd "$d" && env LOKI_E10_ONE_ROAD=0 E2E_STUB_MODE=stack E2E_STUB_TARGET=packages/core/src/core.ts E2E_STUB_SNIPPET="$snip" E2E_STUB_REPLACE="$SCOPE_OLD" \
@@ -2041,7 +2060,7 @@ print("fix_rounds %d" % sum(1 for e in ev if e["type"] == "fix.round"))
 print("failed %s" % ",".join(sorted(c["name"] for c in rec.get("checks", []) if c["result"] == "fail" and not c.get("pre_red"))))
 print("not_applicable %s" % " ;; ".join(n for n in rec.get("not_applicable", []) if "full suite" in n))
 print("stopped %s" % ",".join(e["data"].get("reason", "") for e in ev if e["type"] == "stage.failed" and e["stage"] == "verify"))
-print("quick_verifies %d" % sum(1 for x in vs if x.get("verify_scope") == "quick"))
+print("quick_verifies %d" % sum(1 for x in vs if x.get("verify_scope") == "round"))
 print("head_rerun %d" % sum(int(h.get("count") or 0) for x in vs for h in (x.get("head_rerun") or [])))
 print("rerun_disclosed %s" % any("passed when the same command was run again" in n for n in rec.get("not_proven", [])))
 if os.environ.get("RS_SHOW"):
@@ -2053,7 +2072,7 @@ scope_get() { printf '%s\n' "$SCS" | sed -n "s/^$1 //p"; }
 scope_want() { case " ${SCOPE_CASES:-clean detached ownerslow touched newerr limit limitearly carry norunner limitred links linksnewerr flaky} " in *" $1 "*) return 0 ;; esac; return 1; } # SCOPE_CASES="clean limit" runs a subset (planting a defect)
 unit_scope() {
 if scope_want clean; then
-SR="$T/scope-clean"; scope_fixture "$SR"; scope_run "$SR" "$SCOPE_OK"
+SR="$T/scope-clean"; scope_fixture "$SR"; scope_run "$SR" "$SCOPE_OK" E2E_STUB_TEST_FILE2=packages/core/test/third.test.ts E2E_STUB_TEST_APPEND2="$SCOPE_TEST"
 [ -n "${RS_SHOW:-}" ] && printf 'clean rc=%s\n%s\n%s\n' "$SCRC" "$SCS" "$(printf '%s\n' "$SCOUT" | tail -12)"
 [ "$(scope_get verdict)" = VERIFIED ] && ok "scope clean: a change to one package of a workspace with no origin remote is VERIFIED" || bad "scope clean: verdict $(scope_get verdict), want VERIFIED: $(printf '%s\n' "$SCOUT" | tail -6)"
 [ "$(scope_get ran)" = core ] && case "$(scope_get not_applicable)" in *"full suite: @ws/app"*"in scope only as a dependent"*) true ;; *) false ;; esac && case "$(scope_get not_applicable)" in *"full suite: @ws/legacy"*"in scope only as a dependent"*) true ;; *) false ;; esac \
@@ -2064,7 +2083,7 @@ SBM="$(scope_get base_ms)"; [ -n "$SBM" ] && [ "$SBM" != None ] && [ "$SBM" -lt 
 [ "$(git -C "$SR" symbolic-ref -q --short HEAD)" = main ] && ok "scope clean: the checkout is back on main" || bad "scope clean: the checkout is on $(git -C "$SR" symbolic-ref -q --short HEAD)"
 fi
 if scope_want detached; then
-SR="$T/scope-detached"; scope_fixture "$SR"; SBASE="$(git -C "$SR" rev-parse HEAD)"; git -C "$SR" checkout -q --detach; scope_run "$SR" "$SCOPE_OK"
+SR="$T/scope-detached"; scope_fixture "$SR"; SBASE="$(git -C "$SR" rev-parse HEAD)"; git -C "$SR" checkout -q --detach; scope_run "$SR" "$SCOPE_OK" E2E_STUB_TEST_FILE2=packages/core/test/third.test.ts E2E_STUB_TEST_APPEND2="$SCOPE_TEST"
 [ -n "${RS_SHOW:-}" ] && printf 'detached rc=%s\n%s\n%s\n' "$SCRC" "$SCS" "$(printf '%s\n' "$SCOUT" | tail -12)"
 [ "$(scope_get verdict)" = VERIFIED ] && ok "scope detached: a run started on a detached HEAD checkout ends VERIFIED" || bad "scope detached: verdict $(scope_get verdict), want VERIFIED: $(printf '%s\n' "$SCOUT" | tail -6)"
 [ "$(git -C "$SR" rev-parse HEAD)" = "$SBASE" ] && ! git -C "$SR" symbolic-ref -q HEAD >/dev/null && [ -z "$(git -C "$SR" status --porcelain --untracked-files=no)" ] && ok "scope detached: the checkout is left detached on the commit it started on, clean" || bad "scope detached: checkout ended on $(git -C "$SR" symbolic-ref -q --short HEAD || git -C "$SR" rev-parse --short HEAD) (started detached at ${SBASE:0:7}): $(git -C "$SR" status --porcelain --untracked-files=no | head -3)"
@@ -2136,7 +2155,7 @@ SR="$T/scope-norunner"; scope_fixture "$SR" norunner; scope_run "$SR" "$SCOPE_OK
 case "$(scope_get not_proven)" in *"the test command does not run in this checkout"*"preload not found"*) ok "scope norunner: the receipt says the test command does not run in this checkout, with the error" ;; *) bad "scope norunner: not disclosed: $(scope_get not_proven)" ;; esac
 fi
 if scope_want links; then
-SR="$T/scope-links"; scope_fixture "$SR" links; scope_run "$SR" "$SCOPE_OK"
+SR="$T/scope-links"; scope_fixture "$SR" links; scope_run "$SR" "$SCOPE_OK" E2E_STUB_TEST_FILE2=packages/core/test/third.test.ts E2E_STUB_TEST_APPEND2="$SCOPE_TEST"
 [ -n "${RS_SHOW:-}" ] && printf 'links rc=%s\n%s\n%s\n' "$SCRC" "$SCS" "$(printf '%s\n' "$SCOUT" | tail -8)"
 [ "$(scope_get verdict)" = VERIFIED ] && [ "$(scope_get excused)" = legacy ] && ok "scope links: in a workspace whose packages are linked through node_modules the base-red dependent suite is measured on base and excused (VERIFIED)" || bad "scope links: verdict $(scope_get verdict), excused: $(scope_get excused) (want VERIFIED, legacy): $(scope_get not_proven)"
 [ -z "$(git -C "$SR" status --porcelain)" ] && ok "scope links: the run leaves nothing behind in the checkout" || bad "scope links: left behind: $(git -C "$SR" status --porcelain | head -3)"
@@ -2652,9 +2671,12 @@ out.push(h(null), h({ tool: "Bash", elapsed_s: 95, what: "npm test" }), h({ tool
 console.log(out.join("|"));' 2>&1)"
 RM5S="$(cd "$ROOT/loki-ts" && RD="$T/rm5s" bun -e '
 import { createSessionRunner } from "./src/engine10/session.ts";
-import { mkdirSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
-const frames = `mkdir -p .loki/sessions; for i in $(seq 1 50); do printf "{\\"running\\":{\\"tool\\":\\"Bash\\",\\"elapsed_s\\":30,\\"what\\":\\"npm test\\",\\"at\\":%s000},\\"commands\\":[{\\"tool\\":\\"Bash\\",\\"seconds\\":120,\\"what\\":\\"npm test\\"}]}" $(date +%s) > .loki/sessions/e10-running-$LOKI_ITERATION.json; sleep 0.1; done`;
-const quiet = "sleep 5";
+import { mkdirSync, writeFileSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
+const framesJs = `${process.env.RD}-frames.js`; writeFileSync(framesJs, `const f = require("fs"), w = () => f.writeFileSync(".loki/sessions/e10-running-" + process.env.LOKI_ITERATION + ".json", JSON.stringify({ running: { tool: "Bash", elapsed_s: 30, what: "npm test", at: Math.floor(Date.now() / 1000) * 1000 }, commands: [{ tool: "Bash", seconds: 120, what: "npm test" }] })); w(); setInterval(w, 100); setTimeout(() => process.exit(0), 5000);`);
+const frames = `mkdir -p .loki/sessions; exec bun ${framesJs}`;
+// The hung session is one idle process, not `sleep` (which the hang judge knows to be waiting on purpose); the frames are written by the same idle process.
+const idle = (ms: number) => `exec bun -e "setTimeout(() => {}, ${ms})"`;
+const quiet = idle(5000);
 const one = async (name: string, script: string, env: Record<string, string | undefined>) => {
   const d = `${process.env.RD}-${name}`; mkdirSync(join(d, ".loki"), { recursive: true }); execSync("git init -q", { cwd: d });
   for (const [k, v] of Object.entries(env)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
@@ -2663,11 +2685,11 @@ const one = async (name: string, script: string, env: Record<string, string | un
   const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d });
   return { ev, res };
 };
-const base = { LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2" };
+const base = { LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_HANG_WATCH_S: "1", LOKI_E10_HANG_SAMPLE_S: "0.25" };
 const hb = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type === "heartbeat").map((e) => e.data);
 const stall = (r: Awaited<ReturnType<typeof one>>) => r.ev.filter((e) => e.type === "session.stalled").map((e) => Math.floor(Number(e.data["idle_s"])));
 const out: string[] = [];
-const q = await one("q", quiet, base), f = await one("f", frames + "; sleep 5", base);
+const q = await one("q", quiet, base), f = await one("f", frames, base);
 const strip = (d: Record<string, unknown>) => { const { elapsed_s: _e, ...rest } = d; return JSON.stringify(rest); };
 out.push(`quiet:${hb(q).every((d) => !("running" in d))}:${strip(hb(q)[0]!)}`);
 out.push(`frames:${hb(f).some((d) => (d["running"] as { tool?: string; what?: string } | undefined)?.tool === "Bash" && (d["running"] as { what?: string }).what === "npm test")}`);
@@ -2696,18 +2718,20 @@ IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 C3="$(cd "$ROOT/loki-ts" && RD="$T/c3" bun -e '
 import { createSessionRunner, loopKillFor } from "./src/engine10/session.ts";
 import { bareBashMaxMs } from "./src/runner/worker_proc.ts";
-import { mkdirSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
 const frame = (ago: number) => `mkdir -p .loki/sessions; printf "{\\"running\\":{\\"tool\\":\\"Bash\\",\\"elapsed_s\\":30,\\"what\\":\\"npm test\\",\\"at\\":%s000},\\"commands\\":[]}" $(( $(date +%s) - ${ago} )) > .loki/sessions/e10-running-$LOKI_ITERATION.json`;
-const fresh = `for i in $(seq 1 50); do ${frame(0)}; sleep 0.1; done`;
+const idle = (ms: number) => `exec bun -e "setTimeout(() => {}, ${ms})"`; // hung, as above: not `sleep`
+const freshJs = `${process.env.RD}-frames.js`; writeFileSync(freshJs, `const f = require("fs"), w = () => f.writeFileSync(".loki/sessions/e10-running-" + process.env.LOKI_ITERATION + ".json", JSON.stringify({ running: { tool: "Bash", elapsed_s: 30, what: "npm test", at: Math.floor(Date.now() / 1000) * 1000 }, commands: [] })); w(); setInterval(w, 100); setTimeout(() => process.exit(0), 5000);`);
+const fresh = `mkdir -p .loki/sessions; exec bun ${freshJs}`;
 const one = async (name: string, script: string, mode: string | undefined) => {
   const d = `${process.env.RD}-${name}`; mkdirSync(join(d, ".loki"), { recursive: true }); execSync("git init -q", { cwd: d });
-  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_HANG_WATCH_S: "1", LOKI_E10_HANG_SAMPLE_S: "0.25", LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
   const ev: { type: string; data: Record<string, unknown> }[] = [];
   const rn = createSessionRunner({ provider: "claude", lokiRoot: join(d, ".loki"), heartbeatMs: 200, emit: (type: string, _s: string | null, data: Record<string, unknown>) => ev.push({ type, data }), childCommand: ["bash", ["-c", script]] });
   const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d, sessionEnv: { LOKI_SCRATCH: d } });
   return `${res.killed}:${ev.some((e) => e.type === "session.stalled")}:${res.durationS < 3.5}`;
 };
-const out = [await one("a", fresh, "bare"), await one("b", "sleep 5", "bare"), await one("c", `${frame(80)}; sleep 5`, "bare"), await one("d", fresh, undefined)];
+const out = [await one("a", fresh, "bare"), await one("b", idle(5000), "bare"), await one("c", `${frame(80)}; ${idle(5000)}`, "bare"), await one("d", fresh, undefined)];
 const noLimit = bareBashMaxMs(Infinity, {}) / 1000;
 out.push(`${loopKillFor(3600, true, Infinity, {}) === 3600 + noLimit}:${loopKillFor(3600, false, Infinity, {})}:${loopKillFor(40, true, Infinity, { LOKI_E10_LOOP_KILL_S: "40" })}:${loopKillFor(0, true, 900, {})}`);
 console.log(out.join("|"));' 2>&1)"
@@ -2885,7 +2909,7 @@ const oc = s.childEnv(call, { provider: "opencode" }); out.push(`opencode=${"OPE
 console.log(out.join(" "));' 2>&1 | tail -1)"
 has "session env: secret-shaped names are withheld (count only) while toolchain, proxy, provider login and Loki's own names stay" "$SS" "toolchain=true withheld=6 gone=true auth=true registry=true:3 bedrock=true opencode=true"
 S10="$ROOT/loki-ts/src/engine10/session.ts" SUP="$ROOT/loki-ts/src/engine10/supervisor.ts"
-grep -qF '...runIsolation({ ...env, LOKI_PROVIDER: cfg.provider }), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -q 'launchSession(cfg.childCommand ? "process" : sessionExecutor(process.env, cfg.provider), cmd, args' "$S10" \
+grep -qF '...runIsolation({ ...env, LOKI_PROVIDER: cfg.provider }), secrets_withheld: secretsWithheldFrom(env), registry_credentials_kept: registryCredentialsKeptIn(env)' "$S10" && [ "$(grep -c 'spawn(cmd, args' "$S10")" = "1" ] && grep -qF 'const executor = cfg.childCommand ? "process" : sessionExecutor(process.env, cfg.provider);' "$S10" && grep -q 'launchSession(executor, cmd, args' "$S10" \
     && ok "session.started carries what confined the session (runIsolation: the tier, the network, the push rule, the names given) and the withheld count, and every session process starts through launchSession" || bad "session.started tier/count or launchSession wiring missing"
 grep -q 'process.stdout.write(`${headLines.join("\\n")}\\n${isoTier.line}\\n`)' "$SUP" \
     && grep -q 'if (isoTier.refuse) { process.stderr.write(`loki: ${isoTier.refuse}\\n`)' "$SUP" && ! grep -q 'engine legacy' "$SUP" \
@@ -3147,4 +3171,45 @@ const { plainTestEnv } = await import("./src/util/check_result.ts"), cp = await 
 const r = cp.spawnSync("/bin/sh", ["-c", "env"], { env: plainTestEnv(), encoding: "utf8" });
 console.log(!/VERCEL_TOKEN|vt-secret-1|NETLIFY_AUTH_TOKEN|nt-secret-2/.test(r.stdout), /(^|\n)ORDINARY_APP_MODE=keepme(\n|$)/.test(r.stdout), /(^|\n)PATH=/.test(r.stdout));' 2>&1)"
 [ "$dpl" = "true true true" ] && ok "deploy login: a check command started with no --deploy sees no VERCEL_TOKEN or other deploy login, and still gets PATH and an ordinary variable of the person's own" || bad "deploy login leaked to a check command or the plain env lost a name: $dpl"
+# HUNG-NOT-SLOW (honest-label C): a command that stopped working is told from one that is slow. Only the recorded group is stopped; one that works is never stopped; an
+# unsure reading is left alone. The hang watch is shortened (LOKI_E10_HANG_WATCH_S=2, one reading each quarter second): it is how long Loki looks, never a limit.
+# Planted defects: judgeHang without the processor-time test (the burner reads hung); without the named waits (the socket and the sleep read hung); hangGuard that stops a pid found by name
+# instead of reporting only (the bystander dies); shell.ts run without the guard's onUnsure limit (the no-group leg never stops).
+mkdir -p "$T/hg-home"
+hg="$(cd "$ROOT/loki-ts" && HOME="$T/hg-home" LOKI_E10_HANG_WATCH_S=2 LOKI_E10_HANG_SAMPLE_S=0.25 bun --no-env-file --config=/dev/null -e '
+import { spawn } from "node:child_process"; import { networkInterfaces } from "node:os";
+const wp = await import("./src/runner/worker_proc.ts"), sh = await import("./src/util/shell.ts");
+const bun = process.execPath, idle = "setInterval(() => {}, 1000)";
+const watch = (argv, ms) => new Promise((done) => {
+  const c = spawn(argv[0], argv.slice(1), { detached: true, stdio: "ignore" }); let r = "working";
+  const stop = wp.hangGuard({ pgid: c.pid, bytes: () => 0, onHung: (v) => { r = "hung:" + (v.waiting_on ?? ""); }, onUnsure: (w) => { r = "unsure:" + w; } });
+  setTimeout(() => { stop(); try { process.kill(-c.pid, "SIGKILL"); } catch {} done(r); }, ms);
+});
+const out = {};
+out.idle = await watch(["sh", "-c", `exec "${bun}" -e "${idle}"`], 5000);
+out.cpu = await watch([bun, "-e", "const e = Date.now() + 9000; while (Date.now() < e) {}"], 5000);
+out.sleep = await watch(["sh", "-c", "sleep 30"], 5000);
+out.watcher = await watch(["sh", "-c", `exec "${bun}" -e "${idle}" x --watch`], 5000);
+const lan = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+if (lan) {
+  const srv = spawn(bun, ["-e", `console.log(Bun.listen({ hostname: "0.0.0.0", port: 0, socket: { data() {} } }).port); ${idle}`], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const port = await new Promise((r) => srv.stdout.once("data", (d) => r(String(d).trim())));
+  out.net = await watch([bun, "-e", `await Bun.connect({ hostname: "${lan}", port: ${port}, socket: { data() {} } }); ${idle}`], 5000);
+  process.kill(-srv.pid, "SIGKILL");
+} else out.net = "unsure:no network interface";
+const by = spawn(bun, ["-e", idle], { detached: true, stdio: "ignore" });
+const r = await sh.run(["sh", "-c", `exec "${bun}" -e "${idle}"`], { group: true, timeoutMs: Infinity, silenceMs: 1800000 });
+let alive = true; try { process.kill(by.pid, 0); } catch { alive = false; } try { process.kill(-by.pid, "SIGKILL"); } catch {}
+out.run = `${r.hung ? "hung" : "nothung"} ${r.silent} ${r.timedOut} bystander=${alive}`;
+const nogroup = await sh.run(["sh", "-c", "exec sleep 30"], { timeoutMs: Infinity, silenceMs: 400 });
+out.nogroup = `${nogroup.silent === true} ${nogroup.hung === undefined}`;
+console.log(JSON.stringify(out));' 2>&1 | tail -1)"
+hgf() { printf '%s' "$hg" | python3 -c 'import json,sys; print(json.load(sys.stdin).get(sys.argv[1], "none"))' "$1" 2>/dev/null; }
+case "$(hgf idle)" in hung:) ok "hung command: a tree that sleeps with no output, no processor time and no socket is hung after the watched stretch, and nothing it waited on is named" ;; *) bad "hung command: an idle tree read '$(hgf idle)' ($hg)" ;; esac
+[ "$(hgf cpu)" = working ] && ok "working command: a tree that burns processor time with no output is working and is never judged hung (it ran past two stretches)" || bad "working command: a burner read '$(hgf cpu)'"
+[ "$(hgf sleep)" = working ] && ok "working command: a finite sleep is left alone until its own time has passed" || bad "working command: a finite sleep read '$(hgf sleep)'"
+case "$(hgf net)" in unsure:the\ network:*|unsure:no\ network\ interface) ok "unsure command: a tree with a connected socket to an address that is not loopback is left alone and the network is named ($(hgf net))" ;; *) bad "unsure command: a socket to a non loopback address read '$(hgf net)'" ;; esac
+case "$(hgf watcher)" in "hung:it is a watcher and waits for file changes") ok "hung command: a watcher run as a check (idle, kqueue or inotify watches, --watch) is hung and named" ;; *) bad "hung command: a watcher read '$(hgf watcher)'" ;; esac
+[ "$(hgf run)" = "hung true true bystander=true" ] && ok "hung command: run() stops only the recorded group, sets hung with silent and timedOut, and an idle process of another group lives on" || bad "hung command: run() read '$(hgf run)'"
+[ "$(hgf nogroup)" = "true true" ] && ok "unsure command: with no recorded group the old silence limit stops it, as before, and no hung verdict is made" || bad "unsure command: no-group leg read '$(hgf nogroup)'"
 finish

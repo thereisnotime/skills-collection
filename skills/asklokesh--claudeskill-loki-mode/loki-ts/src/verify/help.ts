@@ -67,15 +67,17 @@ GATES:
     static_analysis    syntax of the changed files (node, tsc or bun, python, bash -n)
     nomock             a list or table whose rows are made up in the source
     secret_scan        gitleaks when it is installed, else Loki's own key patterns
-    dependency_audit   npm audit and pip-audit, when there is a lockfile
+    dependency_audit   known holes the change brings, from its dependency files
     runtime            a project that serves HTTP is started, asked for a page and
                        stopped. LOKI_RUNTIME_GATE=0 leaves it out.
     spec_drift         the spec against its lock (loki spec lock)
 
 VERDICT:
-    VERIFIED   no finding, a change that is not empty, every gate conclusive
-    CONCERNS   findings under the blocking severity, or a gate that applied and
-               could not finish
+    VERIFIED   no finding, a change that is not empty, every gate conclusive, and a
+               test that fails on the code before the change and passes on it
+    CONCERNS   findings under the blocking severity, a gate that applied and
+               could not finish, or no test that shows the change (the line
+               "Shown by" says why)
     BLOCKED    a finding at or above the blocking severity
 
     A gate that does not apply is skipped and changes nothing. Only commits count:

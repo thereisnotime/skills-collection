@@ -120,6 +120,7 @@ import { join } from "node:path";
 const [ROOT, runsDir, runId, changeId, head, mode] = process.argv.slice(2) as string[];
 const { signReceipt, loadSigningKey } = await import(join(ROOT, "loki-ts/src/util/receipt_signer.ts"));
 const { computeReceiptHash } = await import(join(ROOT, "loki-ts/src/engine10/verify_cmd.ts"));
+const { proofBlock } = await import(join(ROOT, "loki-ts/src/util/label_gate.ts"));
 const d = join(runsDir, runId); mkdirSync(d, { recursive: true });
 if (mode === "hand") { writeFileSync(join(d, "receipt.json"), JSON.stringify({ head_sha: head })); writeFileSync(join(d, "events.jsonl"), JSON.stringify({ v: 1, seq: 0, ts: "2026-12-09T09:00:00.000Z", run: runId, type: "run.started", stage: null, data: { change_id: changeId } }) + "\n"); process.exit(0); }
 const lines: string[] = [];
@@ -127,7 +128,9 @@ const add = (type: string, stage: string | null, data: object) => lines.push(JSO
 add("run.started", null, { task_source: "text", provider: "claude", model: "sonnet", change_id: changeId });
 const repo = join(runsDir, "..", "..");
 const tree = execFileSync("git", ["-C", repo, "rev-parse", `${head}^{tree}`], { encoding: "utf8" }).trim();
-const r: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: runId, head_sha: head, tree, base_sha: head, diff_sha256: createHash("sha256").update("").digest("hex"), verdict: "VERIFIED", events_sha256: createHash("sha256").update(lines.join("\n") + "\n").digest("hex"), time: { stages: {} } };
+// the record a VERIFIED receipt carries, made by the product's own function as seal.ts does: one test that was there before, failed without the change and passes with it
+const proof = proofBlock([{ id: "test/app.test.js: greets", reading: "old-test", author: "old", before: "assertion", standin: "not needed", after: "pass", statement: { text: "assert.equal(greet(), 'hi')", line: 3 }, rests_on: { kept: ["greet"], invented: [] }, kept_lines_ran: ["app.js:1"] }], { defects: [], tree });
+const r: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: runId, head_sha: head, tree, base_sha: head, diff_sha256: createHash("sha256").update("").digest("hex"), verdict: "VERIFIED", proof, events_sha256: createHash("sha256").update(lines.join("\n") + "\n").digest("hex"), time: { stages: {} } };
 r.receipt_sha256 = computeReceiptHash(r);
 const s = signReceipt(runId, r.receipt_sha256 as string);
 r.verification = { jwt: mode === "badsig" ? s.jwt!.slice(0, -6) + "AAAAAA" : s.jwt, kid: s.kid };
@@ -394,7 +397,7 @@ done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "ship driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
 # a change across repositories (ship/program_deploy.ts), the deploy and database adapters and the three open targets (ship/adapters); every pass is a stand-in pass, and the
 # Postgres leg runs only with LOKI_TEST_POSTGRES_URL
-for f in ship-program ship-adapters ship-open-targets; do
+for f in ship-program ship-adapters ship-open-targets deliver-line; do
     mkdir -p "$T/$f/home"
     res="$(HOME="$T/$f/home" bun "$ROOT/tests/min/fixtures/$f.ts" "$ROOT" "$T/$f" 2>&1)"
     while IFS= read -r l; do
@@ -537,5 +540,49 @@ o="$(after_start 0)"
 grep -q "rc=0 url=$STUB_LINK" <<< "$o" && [ -f "$STUB_SITE/built.js" ] && grep -q "of ${BUILT:0:12} on Vercel" <<< "$o" && grep -q '"provider": "Neon Postgres"' <<< "$(pvstate "$R")" && [ ! -e "$R/built.js" ] \
     && ok "D17 after a start the preview is of the commit the run left, with the database that commit reads, and the checkout is not touched" || bad "D17 after a start: $(mask "$o") $(ls "$STUB_SITE")"
 kill "$SITE_PID" 2>/dev/null; wait "$SITE_PID" 2>/dev/null
+
+# H1 (honest label): a held reviewer finding in the words every surface prints, and at the deploy gate. A receipt of the old shape says VERIFIED with a first-time
+# DEFECT flag open: the console list and the pull request lines say "a reviewer found a fault and it is still open: <place>: <first sentence>", the pull request
+# keeps the whole finding with its id in a details block, no line holds the word DEFECT, and the deploy gate refuses the build with the open finding as the reason.
+# Planted defects: H1a pr_body.ts noteLines: drop the open-fault arm (the line is counted as a technical note); H1b ship/environments.ts verifiedReceipt: read
+# r["verdict"] again (the gate takes the build).
+H1="$T/h1"; mkdir -p "$H1/repo/.loki/runs/e10-h1" "$H1/rec"
+git -C "$H1/repo" init -q && git -C "$H1/repo" config user.email t@t && git -C "$H1/repo" config user.name t && printf 'x\n' > "$H1/repo/a.txt" && git -C "$H1/repo" add a.txt && git -C "$H1/repo" commit -q -m one
+H1C="$(git -C "$H1/repo" rev-parse HEAD)"; H1T="$(git -C "$H1/repo" rev-parse 'HEAD^{tree}')"
+cat > "$H1/gen.ts" <<'TS'
+import { writeFileSync } from "node:fs";
+const [out, commit, tree] = process.argv.slice(2) as [string, string, string];
+const flag = "cross-review flag (claude): DEFECT: backend/src/jobs/processors/ticketNotifications.ts candidatesFor sends the notice twice for one ticket";
+writeFileSync(out, JSON.stringify({ schema: "loki.v10.receipt/1", run_id: "e10-h1", verdict: "VERIFIED", loki_version: "13.12.2", head_sha: commit, tree, not_proven: [flag], review: { level: "flag", findings: [flag.slice(flag.indexOf("DEFECT:"))] } }) + "\n");
+TS
+bun "$H1/gen.ts" "$H1/repo/.loki/runs/e10-h1/receipt.json" "$H1C" "$H1T"
+cat > "$H1/read.ts" <<'TS'
+const src = `${process.env.DL_ROOT}/loki-ts/src`;
+const { readFileSync } = await import("node:fs");
+const { notProvenForDisplay } = await import(`${src}/engine10/output.ts`);
+const { noteLines, faultSection } = await import(`${src}/engine10/pr_body.ts`);
+const { verifiedReceipt } = await import(`${src}/ship/environments.ts`);
+const { readVerdict } = await import(`${src}/util/label_gate.ts`);
+const [dir, commit, rec] = process.argv.slice(2) as [string, string, string];
+const receipt = JSON.parse(readFileSync(`${dir}/.loki/runs/e10-h1/receipt.json`, "utf8")) as Record<string, unknown>;
+const say = (k: string, v: unknown): void => console.log(`${k}=${String(v)}`);
+const rv = readVerdict(receipt), line = `a reviewer's finding is open (D-0123456789ab, claude): DEFECT: ${(receipt["not_proven"] as string[])[0]!.split("DEFECT: ")[1]}`;
+const shown = notProvenForDisplay([line], "NOT_PROVEN", []), pr = noteLines([line]), sec = faultSection(receipt);
+say("verdict", rv.verdict);
+say("console", shown.holding.join(" ;; "));
+say("consoleHolds", shown.holding.length);
+say("pr", pr.join(" ;; "));
+say("section", sec.replace(/\n+/g, " / "));
+say("noWord", ![shown.holding.join(" "), shown.rest.join(" "), pr.join(" "), sec].join(" ").includes("DEFECT"));
+const gate = await verifiedReceipt(dir, rec, commit);
+say("gate", "why" in gate ? gate.why : "TAKEN");
+TS
+h1="$(cd "$ROOT/loki-ts" && DL_ROOT="$ROOT" bun "$H1/read.ts" "$H1/repo" "$H1C" "$H1/rec" 2>&1)"
+h1v() { printf '%s\n' "$h1" | sed -n "s/^$1=//p"; }
+[ "$(h1v verdict)" = "NOT_PROVEN" ] && [ "$(h1v consoleHolds)" = 1 ] && case "$(h1v console)" in "a reviewer found a fault and it is still open: backend/src/jobs/processors/ticketNotifications.ts: candidatesFor sends the notice twice for one ticket") true ;; *) false ;; esac && ok "H1 the console lists a held finding as a fault that is still open, with its place and first sentence" || bad "H1 console: $h1"
+case "$(h1v pr)" in "A reviewer found a fault and it is still open: backend/src/jobs/processors/ticketNotifications.ts: candidatesFor sends"*) ok "H1 the pull request line says the same, in the same words" ;; *) bad "H1 pull request line: $h1" ;; esac
+case "$(h1v section)" in *"<details>"*"Id: D-"*"candidatesFor sends the notice twice for one ticket"*"</details>"*) ok "H1 the pull request keeps the whole finding and its id in a details block" ;; *) bad "H1 details block: $h1" ;; esac
+[ "$(h1v noWord)" = true ] && ok "H1 no line of the console or the pull request holds the word DEFECT" || bad "H1 the word DEFECT is shown: $h1"
+case "$(h1v gate)" in *"a reviewer's finding is open: "*) ok "H1 the deploy gate does not take a build whose stored VERIFIED has a finding open, and says why" ;; *) bad "H1 gate: $h1" ;; esac
 
 finish

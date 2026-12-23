@@ -16,36 +16,66 @@
 // anyone else emits no receipt.sealed, so without this check the decisions would stay current and be applied to code the receipt never covered.
 // Storage: tables run_decisions and run_ready (migration 0015, declared in schema.ts too), read and written through the raw SQLite handle.
 import { spawnSync } from "node:child_process";
-import { closeSync, fstatSync, mkdtempSync, openSync, readSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import type { Context } from "hono";
 import { DISPLAY_READY, displayLabel } from "../../../../../loki-ts/src/engine10/hold_labels.ts";
 import { DEFAULT_PUSH_SH, runPrReady, runReceiptStatus } from "../../../../../loki-ts/src/engine10/stages/pr.ts";
-import { computeReceiptHash } from "../../../../../loki-ts/src/engine10/verify_cmd.ts";
-import { wallChild } from "../../../../../loki-ts/src/util/check_result.ts";
+import { headCovered, sealedHeadOf } from "../../../../../loki-ts/src/util/sealed_head.ts";
 import { githubRepoFromUrl, readOriginUrl } from "../../../../../loki-ts/src/util/engine_origin.ts";
 import { policyGate, type PolicyGate } from "../../../../../loki-ts/src/util/run_outputs.ts";
 import { stopOrderOf } from "../../../../../loki-ts/src/util/run_control.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { audit } from "../audit.ts";
+import type { Db } from "../../db/migrate.ts";
 import { isLoopbackHost, runInOrg } from "../auth.ts";
 import { defaultGh, notLocalSentence, runFolderOf, type GhRunner } from "../repos.ts";
-import { holdingItems, loadEvents, runDetail, type HoldingItem, displayFacts } from "../runs.ts";
+import { noNewStart } from "../result_lines.ts";
+import { holdingItems, loadEvents, runDetail, type HoldingItem, displayFactsFor } from "../runs.ts";
 import { PUBLISH_ARGV, runCollect } from "../spawn.ts";
 import type { RouteCtx } from "./index.ts";
 import { sameOrigin } from "./session_control.ts";
 
+export { headCovered, sealedHeadOf };
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const SHA256 = /^[0-9a-f]{64}$/, SHA1 = /^[0-9a-f]{40}$/;
 const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100})\/pull\/([1-9][0-9]{0,9})$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/;
-export const MAX_BODY = 8_000, MAX_ITEM = 300, MAX_NOTE = 1_000, MAX_RECEIPT_BYTES = 20_000_000;
+export const MAX_BODY = 8_000, MAX_ITEM = 300, MAX_NOTE = 1_000;
 export const DECISIONS = ["fair", "not_fair"] as const;
 export type Decision = (typeof DECISIONS)[number];
-/** Roles whose scoped token may mark a run ready (approve). The owner of this Control Plane always may. A member may decide items, not approve. */
-export const APPROVER_ROLES: readonly string[] = ["owner", "admin"];
+/** What a person may do from the Hub, by their role in the organisation: the one table every act asks, on the server, each time. The owner of this Hub always may; a viewer may none;
+ *  a member answers and decides items; an operator also stops, puts back and sees; an admin also publishes (marks a run ready, opens its pull request) and decides a deploy.
+ *  What is not in the row of a role is refused whatever its token's scopes say, so demoting a person narrows them at once. */
+export const ACTS = ["answer", "approve", "stop", "retry", "see", "publish", "deploy"] as const;
+export type Act = (typeof ACTS)[number];
+const ALLOWED: Readonly<Record<string, readonly Act[]>> = {
+  owner: ACTS, admin: ACTS,
+  operator: ["answer", "approve", "stop", "retry", "see"],
+  member: ["answer", "approve", "see"],
+  viewer: [],
+};
+/** An act that only a person's yes can give: a token that no person holds never counts as one, whatever its role. */
+const PERSON_ONLY: readonly Act[] = ["approve", "publish", "deploy"];
+export type ActRight = { ok: true; person: string; role: string } | { ok: false; why: string; code: "role_cannot" | "person_only"; role: string };
+/** Whether this actor may do this act. The owner on the Hub's own machine keeps all of them. An agent or a service token is never a person. */
+export function mayAct(actor: ReturnType<typeof currentActor>, act: Act): ActRight {
+  if (!actor || actor.kind === "owner") return { ok: true, person: actor?.label ?? "owner", role: "owner" };
+  if (PERSON_ONLY.includes(act) && (actor.kind === "service" || actor.userId === null)) return { ok: false, code: "person_only", role: actor.role, why: "A person gives this yes. A token that no person holds cannot give it." };
+  if (!(ALLOWED[actor.role] ?? []).includes(act)) return { ok: false, code: "role_cannot", role: actor.role, why: `A ${actor.role} may not ${ACT_WORDS[act]} here. Ask an admin of the organisation.` };
+  return { ok: true, person: actor.label, role: actor.role };
+}
+const ACT_WORDS: Readonly<Record<Act, string>> = { answer: "answer a question", approve: "decide an item", stop: "stop work", retry: "put work back or start it again", see: "mark work as seen", publish: "publish a change", deploy: "decide a deploy" };
+/** The act, checked on the server each time it is asked for. A refusal is written to the audit log with the person and the role, so the log shows who tried what; a yes is written by the
+ *  route that does the act, which names the same person. Null when it may go on, else the answer to send. */
+export function actRefusal(db: Db, act: Act, target: string): { status: 403; body: { error: string; code: string } } | null {
+  const r = mayAct(currentActor(), act);
+  if (r.ok) return null;
+  audit(db, { kind: `act.${act}`, target, result: "refused", detail: `${actorLabel()} as ${r.role}: ${r.code}` });
+  return { status: 403, body: { error: r.why, code: r.code } };
+}
 /** The loki/receipt description once a person accepted every item (receiptStatusOf has no human-accepted state, so the state stays pending). */
 export const acceptedDescription = (who: string): string => `items accepted by ${who}, ready to merge on your review`;
 
@@ -87,7 +117,7 @@ export function runView(db: RouteCtx["db"], source: string, run: string): RunVie
   const lastSeal = evs.findLast((e) => e.type === "receipt.sealed")?.data as Record<string, unknown> | undefined;
   const receipt = typeof lastSeal?.["receipt_sha256"] === "string" && SHA256.test(lastSeal["receipt_sha256"] as string) ? (lastSeal["receipt_sha256"] as string) : null;
   let dl: ReturnType<typeof displayLabel> | null = null;
-  try { dl = displayLabel(displayFacts(evs)); } catch { dl = null; }
+  try { dl = displayLabel(displayFactsFor(db, source, run, evs)); } catch { dl = null; }
   const items = holdingItems(d.not_proven_plain, dl?.items ?? []);
   return { source, run, label: d.display_label ?? null, receipt, ended: !!d.ended_at, prUrl: d.pr_url ?? null, prDraft: d.pr_draft ?? null, originRepo: d.origin_repo ?? null, items };
 }
@@ -139,68 +169,6 @@ export function acceptedComment(who: string, receipt: string, items: readonly { 
     "The signed receipt is unchanged (its verdict stays NOT PROVEN). The loki/receipt status stays pending: it is ready to merge on your review."].join("\n");
 }
 
-export type SealedHead = { head: string; wallFiles: { path: string; sha256: string }[] };
-/** The commit the run's receipt sealed, read from this server's own copy of the run (<repo>/.loki/runs/<run>/receipt.json, contained as the verify
- *  route contains it), never from the caller or GitHub. The receipt must hash to its own receipt_sha256, that sha must be the run's current receipt
- *  (the last receipt.sealed this server recorded), and it must name this run. Anything else is an error: ready fails closed. */
-export function sealedHeadOf(repoDir: string, run: string, receiptSha: string): SealedHead | { error: string } {
-  let file: string;
-  try {
-    const root = realpathSync(join(repoDir, ".loki", "runs")), runDir = realpathSync(join(root, run));
-    if (runDir !== join(root, run)) return { error: "the run directory is not where this server expects it" };
-    file = realpathSync(join(runDir, "receipt.json"));
-    if (!file.startsWith(runDir + sep)) return { error: "the receipt is outside the run directory" };
-  } catch { return { error: "the run's receipt.json is not on this machine" }; }
-  let text: string;
-  try {
-    const fd = openSync(file, "r");
-    try {
-      const size = fstatSync(fd).size;
-      if (size > MAX_RECEIPT_BYTES) return { error: "the run's receipt.json is too large" };
-      const buf = Buffer.alloc(size); let got = 0;
-      while (got < size) { const n = readSync(fd, buf, got, size - got, got); if (n <= 0) break; got += n; }
-      text = buf.subarray(0, got).toString("utf8");
-    } finally { closeSync(fd); }
-  } catch { return { error: "the run's receipt.json cannot be read" }; }
-  let r: Record<string, unknown>;
-  try { const p = JSON.parse(text) as unknown; if (!p || typeof p !== "object" || Array.isArray(p)) return { error: "the run's receipt.json is not a receipt" }; r = p as Record<string, unknown>; } catch { return { error: "the run's receipt.json is not valid JSON" }; }
-  let computed: string;
-  try { computed = computeReceiptHash(r); } catch { return { error: "the run's receipt.json cannot be hashed" }; }
-  if (r["receipt_sha256"] !== computed) return { error: "the run's receipt.json does not hash to its receipt_sha256" };
-  if (computed !== receiptSha) return { error: "the run's receipt.json is not the receipt this server recorded as current" };
-  if (r["run_id"] !== run) return { error: "the run's receipt.json names another run" };
-  const head = r["head_sha"];
-  if (typeof head !== "string" || !SHA1.test(head)) return { error: "the receipt names no commit" };
-  const w = (r["wall"] as { files?: unknown } | undefined)?.files;
-  const wallFiles = Array.isArray(w) ? (w as unknown[]).filter((f): f is { path: string; sha256: string } => !!f && typeof (f as { path?: unknown }).path === "string" && typeof (f as { sha256?: unknown }).sha256 === "string").map((f) => ({ path: f.path, sha256: f.sha256 })) : [];
-  return { head, wallFiles };
-}
-
-/** Read-only git in the run's checkout: argv only, no hooks or pager, GIT_* from the server's environment dropped. */
-function readGit(repoDir: string, args: readonly string[]): { out: string; code: number } {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_") && k !== "LOKI_CONTROL_TOKEN") env[k] = v;
-  env.GIT_TERMINAL_PROMPT = "0"; env.GIT_OPTIONAL_LOCKS = "0";
-  try {
-    const r = spawnSync("git", ["-C", repoDir, "-c", "core.hooksPath=/dev/null", "--no-pager", ...args], { env, encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL", maxBuffer: 64 * 1024 * 1024 });
-    return { out: r.stdout ?? "", code: r.status ?? 1 };
-  } catch { return { out: "", code: 1 }; }
-}
-
-/** Whether a pull request head is the commit the receipt sealed: the sealed head itself, or this run's Wall child of it (present in this checkout,
- *  one parent which is the sealed head, the Loki-Wall-Publish trailer of this run, and only the receipt's Wall files with their sealed bytes, which is
- *  the engine's own wallChild rule run against that commit). Anything else, a commit this checkout does not have included, is not covered. */
-export async function headCovered(repoDir: string, run: string, sealed: SealedHead, prHead: string): Promise<boolean> {
-  if (!SHA1.test(prHead)) return false;
-  if (prHead === sealed.head) return true;
-  if (sealed.wallFiles.length === 0) return false;
-  if (readGit(repoDir, ["cat-file", "-e", `${prHead}^{commit}`]).code !== 0) return false;
-  const parents = readGit(repoDir, ["rev-list", "--parents", "-n", "1", prHead]);
-  if (parents.code !== 0 || parents.out.trim() !== `${prHead} ${sealed.head}`) return false;
-  const at = (a: string): string => (a === "HEAD" ? prHead : a === "HEAD^" ? `${prHead}^` : a.startsWith("HEAD:") ? `${prHead}:${a.slice(5)}` : a);
-  return wallChild(async (args) => readGit(repoDir, args.map(at)), run, repoDir, sealed.wallFiles);
-}
-
 export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void {
   const { app, act, db } = ctx;
   const sql: Database = ctx.sqlite ?? (db as unknown as { $client: Database }).$client;
@@ -239,7 +207,9 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     const v = runView(db, k.source, k.run);
     if (!v) return c.json({ error: "run not found", code: "run_not_found" }, 404);
     const st = itemState(sql, v), ready = sql.query("select * from run_ready where source_id = ? and run_id = ? and receipt_sha256 = ?").get(k.source, k.run, v.receipt ?? "") as ReadyRow | null;
+    const noSendBack = noNewStart(db, k.source, k.run);
     return c.json({
+      ...(noSendBack ? { no_send_back: `${noSendBack}.` } : {}),
       source_id: v.source, run_id: v.run, display_label: v.label, decidable: v.ended && v.label === DISPLAY_READY && v.receipt !== null, receipt_sha256: v.receipt,
       pr_url: v.prUrl, items: st.items, all_fair: st.all_fair, decisions: decisionsOf(sql, k.source, k.run, v.receipt),
       ready: ready ? { by: ready.actor, at: ready.created_at, pr_url: ready.pr_url, head_sha: ready.head_sha, comment_posted: ready.comment_posted === 1, status_set: ready.status_set === 1 } : null,
@@ -253,6 +223,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     const w = writeRefusal(c); if (w) { audit(db, { kind: "run.decision", target, result: "refused", detail: "write guard" }); return w; }
     if (!k) return done(400, "refused", { error: "invalid run id", code: "invalid_run_id" });
     const refused = scopedRefusal(c, k.source, k.run, "runs:write"); if (refused) { audit(db, { kind: "run.decision", target, result: "refused", detail: `scoped ${refused.status}` }); return refused; }
+    const no = actRefusal(db, "approve", target); if (no) return c.json(no.body, no.status);
     const b = await readBody(c); if (b instanceof Response) return b;
     const decision = b.decision, rawItem = b.item, rawNote = b.note;
     if (typeof decision !== "string" || !(DECISIONS as readonly string[]).includes(decision)) return done(400, "refused", { error: `decision must be one of ${DECISIONS.join(", ")}`, code: "invalid_decision" });
@@ -278,7 +249,8 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     }
     const st = itemState(sql, v);
     const body: Record<string, unknown> = { ok: true, existing, decision: { id: row.id, item_id: row.item_id, item_kind: row.item_kind, item_file: row.item_file, decision: row.decision, note: row.note, by: row.actor, at: row.created_at, receipt_sha256: row.receipt_sha256 }, all_fair: st.all_fair };
-    if (decision === "not_fair") body.retry = retryPayload(k.source, k.run, it, note);
+    const noSendBack = decision === "not_fair" ? noNewStart(db, k.source, k.run) : null;
+    if (decision === "not_fair") Object.assign(body, noSendBack ? { no_send_back: `${noSendBack}.` } : { retry: retryPayload(k.source, k.run, it, note) });
     return done(200, existing ? "unchanged" : "ok", body, `${decision} item ${it.id} (${it.kind.slice(0, 80)}) receipt ${v.receipt.slice(0, 12)}`);
   });
 
@@ -295,7 +267,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     if (!k) return done(400, "refused", { error: "invalid run id", code: "invalid_run_id" });
     const refused = scopedRefusal(c, k.source, k.run, "runs:write"); if (refused) { audit(db, { kind: "run.publish", target, result: "refused", detail: `scoped ${refused.status}` }); return refused; }
     const actor = currentActor();
-    if (actor && actor.kind !== "owner" && !APPROVER_ROLES.includes(actor.role)) return done(403, "refused", { error: `a ${actor.role} may not open a pull request for a run; ask an admin`, code: "role_cannot_approve" });
+    const may = mayAct(actor, "publish"); if (!may.ok) return done(403, "refused", { error: may.why, code: may.code === "person_only" ? "person_only" : "role_cannot_approve" });
     const b = await readBody(c); if (b instanceof Response) return b;
     const v = runView(db, k.source, k.run);
     if (!v) return done(404, "refused", { error: "run not found", code: "run_not_found" });
@@ -335,7 +307,7 @@ export function registerDecisions(ctx: RouteCtx, deps: DecisionDeps = {}): void 
     if (!k) return done(400, "refused", { error: "invalid run id", code: "invalid_run_id" });
     const refused = scopedRefusal(c, k.source, k.run, "runs:write"); if (refused) { audit(db, { kind: "run.ready", target, result: "refused", detail: `scoped ${refused.status}` }); return refused; }
     const actor = currentActor();
-    if (actor && actor.kind !== "owner" && !APPROVER_ROLES.includes(actor.role)) return done(403, "refused", { error: `a ${actor.role} may decide items but not mark a run ready; ask an admin`, code: "role_cannot_approve" });
+    const may = mayAct(actor, "publish"); if (!may.ok) return done(403, "refused", { error: may.why, code: may.code === "person_only" ? "person_only" : "role_cannot_approve" });
     const b = await readBody(c); if (b instanceof Response) return b;
     const v = runView(db, k.source, k.run);
     if (!v) return done(404, "refused", { error: "run not found", code: "run_not_found" });

@@ -7,7 +7,7 @@
 //   P1 Goals.tsx lists a held part under Done: G1. P2 the rows keep the order they were read in: G2. P3 a dropped line counts as proven: G3. P4 a proof the
 //   Hub found changed still reads as proof: G3. P5 a part without a run gets a chip: G4. P6 an unpriced goal costs $0.00: G5. P7 the line that says long goals
 //   are new ignores the registry: G6. P8 a failed read says there is no goal: G7. P9 the parts done as a percent: G1, G8. P10 a goal somebody stopped still
-//   asks for an answer: G2, G8. P11 NewWork.tsx does not send the checkbox: G9. P12 the text box has no label: G10. P13 the focus does not follow an opened
+//   asks for an answer: G2, G8. P11 StartBox.tsx does not send the checkbox: G9. P12 the text box has no label: G10. P13 the focus does not follow an opened
 //   goal on a phone: G11. P14 an answer does not name its run: G12.
 // After the review (same way, run 2026-12-19; P1, P3, P4, P10, P11 and P14 were run again):
 //   P15 Continue drops the new limit: G14, G15. P16 a goal held at its limit goes on without a word about it: G15. P17 a part shows the record's own note: G1.
@@ -71,13 +71,17 @@ const wl = await import(join(UI, "src/components/WorkList.tsx"));
 const { listWork } = await import(join(CP, "src/server/routes/work.ts")), { goalBucket } = await import(join(CP, "src/server/routes/programs.ts")), noRuns = (await import(join(CP, "src/db/migrate.ts"))).openDb(":memory:").db;
 const placed = (g: O): O => ({ origin: null, ...g, bucket: goalBucket(g) });
 const listed = (goals: O[], q: O = {}): O => listWork(noRuns, { ...q, goals: goals.map(placed) } as never) as O;
-const rows = (goals: O[], list: string, q = "", repo?: string): string => renderToStaticMarkup(createElement(wl.GoalRows, { goals: listed(goals, { bucket: list, q, repo })["goals"] }));
+// The lists' own rules for goals (WorkList.tsx goalsOn, goalSummary), under the words of each tab's state.
+const TABS: Record<string, string> = { needs: "waiting", running: "running", delivered: "merged", history: "closed", all: "all" };
+const onTab = (goals: O[], list: string, q = "", repo?: string): O[] => wl.goalsOn(goals.map(placed), TABS[list], q, repo) as O[];
+const rowOf = (g: O): { title: string; facts: string; icon: string; href: string } => wl.goalSummary(placed(g));
+const record = (g: O, codeOnly = false): string => renderToStaticMarkup(createElement(gp.GoalRecord, { g, codeOnly }));
 const words = (html: string): string => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
-const rowsOf = (html: string): { id: string; chip: string; text: string }[] => [...html.matchAll(/<a class="row"[\s\S]*?<\/a>/g)].map((m) => ({ id: /data-goal="([^" ]+)/.exec(m[0])![1]!.replace(/0+$/, ""), chip: /<span class="(chip[^"]*)"/.exec(m[0])![1]!, text: words(m[0]) }));
-const one = (g: O, o: O = {}): string => { const h = draw({ list: read(answer([g])), id: g["program_id"], one: read(g), ...o }); return h.slice(h.indexOf('<section class="detail"')); };
-/** A card or section of the detail, from its heading to the next card. */
-const block = (html: string, title: string): string => { const i = html.indexOf(`<h3>${title}</h3>`); ok(i >= 0, `no section "${title}"`); const rest = html.slice(i), end = rest.search(/<(div|details) class="card/); return end > 0 ? rest.slice(0, end) : rest; };
-const li = (html: string, text: string): string => { const m = [...html.matchAll(/<li class="ln">[\s\S]*?<\/li>/g)].find((x) => x[0].includes(text)); ok(m, `no row "${text}"`); return m![0]; };
+const idsOf = (goals: O[]): string[] => goals.map((g) => (g["program_id"] as string).replace(/0+$/, ""));
+const one = (g: O, o: O = {}): string => draw({ list: read(answer([g])), id: g["program_id"], one: read(g), ...o });
+/** A section of the page, by its name. */
+const block = (html: string, title: string): string => { const i = html.indexOf(`<section class="lk-sect" aria-label="${title}"`); ok(i >= 0, `no section "${title}"`); return html.slice(i, html.indexOf("</section>", i)); };
+const li = (html: string, text: string): string => { const m = [...html.matchAll(/<li[\s>][\s\S]*?<\/li>|<tr data-row[\s\S]*?<\/tr>/g)].find((x) => x[0].includes(text.replace(/'/g, "&#x27;"))); ok(m, `no row "${text}"`); return m![0]; };
 
 await leg("G1 one row per goal: its first sentence, its repository, a chip in words and one plain sentence for every state", () => {
   const say = (k: keyof typeof G): string => gp.sentenceOf(G[k]);
@@ -87,59 +91,64 @@ await leg("G1 one row per goal: its first sentence, its repository, a chip in wo
   eq(say("stopped"), "Stopped: 3 rounds in a row proved nothing new.", "stopped with a reason"); eq(say("died"), "Stopped: nothing is working on it now.", "stopped with none recorded");
   eq(say("finished"), "Finished: 5 of 5 lines proven.", "finished"); eq(say("short"), "Finished with 2 lines not proven and 1 dropped.", "finished short");
   ok(/^Waiting for your AI provider's usage limit to reset, /.test(say("limit")), say("limit")); eq(say("login"), "Waiting for you: sign in to your AI provider again.", "login"); ok(say("unknown").includes("another computer (other-mac)"), say("unknown"));
+  // it waits for a person while its process lives: the row, the page's chip, its sentence and the next step say so, never "Running" or that it plans
+  const asks = (o: O): O => placed(goal("w1", { parts: doneParts, ...o })), waits = [asks({ plan_waits: true }), asks({ ledger: { lines: [], asks: { open: [{ id: "Q1", kind: "question", text: "Which currency?" }] } } })];
+  eq(waits.map((g) => [g["bucket"], gp.chipOf(g).word, gp.sentenceOf(g), rowOf(g).facts.split(" · ")[2]]), [["needs", "Needs you", "Waiting for you: its plan, before it builds.", "Waiting for you: its plan, before it builds."], ["needs", "Needs you", "Waiting for you: 1 question.", "Waiting for you: 1 question."]], "a goal that waits for a person");
+  for (const g of waits) hasNot(words(one(g)), "Planning the next parts");
   eq(say("planning"), "Planning the first parts.", "no part yet"); eq(gp.sentenceOf(goal("x", { parts: doneParts })), "Planning the next parts. 2 of 2 are done.", "between rounds");
   eq(gp.sentenceOf(goal("x", { parts: [PARTS[0], { ...PARTS[2], id: "q" }, PARTS[2]] })), "Working on parts 2 and 3 of 3.", "two at once");
   eq(["stopped by you (loki control stop --all, 2026-12-19T10:00:00Z)", "stopped by you in the Loki Hub", "cancelled; run loki start to continue", "stopped by a signal"].map((stop_reason) => gp.sentenceOf(goal("x", { state: "stopped", stop_reason }))), ["Stopped by you.", "Stopped by you.", "Stopped: cancelled.", "Stopped: the program working on it was ended."], "a reason without its command");
-  const r = rowsOf(rows([G.working], "running"))[0]!; eq(r.text, "Let teams share one account. LONG GOAL web · Working on it in parts.", "the row"); eq(r.chip, "chip run", "its chip");
-  eq([G.asking, G.finished, G.stopped].map((g) => rowsOf(rows([g], "all"))[0]!.chip), ["chip warn", "chip idle", "chip idle"], "a row's chip is its list's");
-  eq([G.asking, G.finished, G.short, G.stopped, G.stopping, G.changed].map((g) => [gp.chipOf(g).word, gp.chipOf(g).cls]), [["Needs you", "chip warn"], ["Finished", "chip ok"], ["Finished", "chip warn"], ["Stopped", "chip idle"], ["Stopping", "chip idle"], ["Finished", "chip warn"]], "the chips");
-  const p = block(one(G.working), "Parts"), groups = [...p.matchAll(/<h4[^>]*>([^<]+)<\/h4>/g)].map((m) => m[1]); eq(groups, ["Running", "Done", "Not started", "Needs another try"], "the parts in their groups");
-  ok(words(p).startsWith("Parts 2 of 8 done"), words(p).slice(0, 80)); const held = p.slice(p.indexOf("Needs another try")); has(held, "Let an owner remove a person"); has(words(held), "Its result was not proven, so Loki plans it again."); hasNot(p.slice(p.indexOf(">Done<"), p.indexOf("Not started")), "Let an owner remove a person");
+  const r = rowOf(G.working); eq([r.title, r.facts], ["Let teams share one account.", "Long goal · web · Working on it in parts."], "the row"); eq([r.icon, idsOf(onTab([G.working], "running"))], ["running", ["a1"]], "its mark and its tab");
+  eq([G.asking, G.finished, G.stopped].map((g) => rowOf(g).icon), ["needs", "closed", "closed"], "a row's mark is its list's: a finished goal is closed, never merged");
+  eq([G.asking, G.finished, G.short, G.stopped, G.stopping, G.changed].map((g) => [gp.chipOf(g).word, gp.chipOf(g).tone]), [["Needs you", "warn"], ["Finished", "ok"], ["Finished", "warn"], ["Stopped", "f3"], ["Stopping", "f3"], ["Finished", "warn"]], "the chips");
+  const p = block(one(G.working), "Parts"), groups = [...p.matchAll(/<tr class="lk-grouphead">\s*<td[^>]*>\s*<span class="lk-line">([^<]+?)\s*<span/g)].map((m) => m[1]!.trim()); eq(groups, ["Running", "Done", "Not started", "Needs another try"], "the parts in their groups");
+  ok(words(p).startsWith("Parts 2 of 8 done"), words(p).slice(0, 80)); const held = p.slice(p.indexOf("Needs another try")); has(held, "Let an owner remove a person"); has(words(held), "Its result was not proven, so Loki plans it again."); hasNot(p.slice(p.indexOf(">Done "), p.indexOf(">Not started ")), "Let an owner remove a person");
   has(words(p), "It needs Show who joined and when and Let an owner remove a person first, so Loki plans it again.");
   // each part's sentence comes from its state; the driver's own words stand under Details only
-  has(words(li(p, "Show a notice to new people")), "Finished and proven, but it did not fit with the other parts, so Loki builds it again."); has(words(li(p, "Keep a record of every change")), "Its work is no longer on the goal's branch, so Loki plans it again."); eq(words(li(p, "Store each team")), "Store each team's own settings VERIFIED", "a done part needs no note");
-  for (const raw of ["landed on", "refs/heads", "merged tree", "which did not land"]) hasNot(words(p), raw); has(words(one(G.working)), `What Loki wrote about the parts Store each team's own settings: ${LANDED}`); has(words(li(block(one(G.asking), "Parts"), "Let an owner remove a person")), "It needs your answer."); has(words(block(one(goal("f9", { state: "finished" })), "Parts")), "Left out of the result"); has(words(block(one(G.stopped), "Parts")), "Stopped midway Show who joined and when It stopped with the goal, and goes on when you continue it."); hasNot(p, "An earlier try"); has(words(p), "1 earlier part was planned again and is not listed.");
+  has(words(li(p, "Show a notice to new people")), "Finished and proven, but it did not fit with the other parts, so Loki builds it again."); has(words(li(p, "Keep a record of every change")), "Its work is no longer on the goal's branch, so Loki plans it again."); eq(words(li(p, "Store each team")), "Store each team's own settings Verified", "a done part needs no note");
+  for (const raw of ["landed on", "refs/heads", "merged tree", "which did not land"]) hasNot(words(p), raw); has(words(record(G.working)), `What Loki wrote about the parts Store each team's own settings: ${LANDED}`); has(words(li(block(one(G.asking), "Parts"), "Let an owner remove a person")), "It needs your answer."); has(words(block(one(goal("f9", { state: "finished" })), "Parts")), "Left out of the result"); has(words(block(one(G.stopped), "Parts")), "Stopped midway 1 Show who joined and when It stopped with the goal, and goes on when you continue it."); hasNot(p, "An earlier try"); has(words(p), "1 earlier part was planned again and is not listed.");
 });
 
 await leg("G2 each goal is a row on one list by the same names as a piece of work: Needs you while it waits on a person (a usage limit is the provider's wait), Delivered once finished, History once stopped, else Running; All holds every one", () => {
   const list = [G.finished, G.limit, G.working, G.stopped, G.askStopped, G.asking, G.login, G.stopping];
-  const on = (l: string): string[] => rowsOf(rows(list, l)).map((r) => r.id);
-  eq(on("needs"), ["b3", "b2", "c4"], "Needs you"); eq(on("running"), ["c3", "a1"], "Running"); eq(on("delivered"), ["f6"], "Delivered"); eq(on("history"), ["d4", "d7"], "History"); eq(on("all").length, 8, "All");
+  const on = (l: string): string[] => idsOf(onTab(list, l));
+  eq(on("needs"), ["b3", "b2", "c4"], "Needs you"); eq(on("running"), ["c3", "a1"], "Running"); eq(on("delivered"), [], "no goal is called merged: nothing has read its pull request"); eq(on("history"), ["f6", "d4", "d7"], "Closed holds the finished and the stopped"); eq(on("all").length, 8, "All");
   eq([G.limit, G.login, G.finished, G.asking].map((g) => gp.waitsFor(g) !== null), [false, true, false, true], "who waits on a person");
   eq(gp.waitsFor(goal("x", { state: "stopped", wanted: "held", stop_reason: "waiting for login: the provider login failed or expired" })).say, "sign in to your AI provider again", "a goal held for a sign-in"); has(gp.nextOf(G.login), "run claude auth login");
-  eq([rows(list, "needs", "BILLING").includes("Move the billing"), rows(list, "needs", "zebra"), rowsOf(rows(list, "all", "", "api")).map((r) => r.id)], [true, "", ["b2"]], "the search words and the repository pick leave goals out");
-  eq(listed(list)["counts"], { needs: 3, running: 2, delivered: 1, history: 2, all: 8 }, "counts: one for each goal on its list, and in All");
-  has(rows([G.asking], "needs"), `href="#goal/${idOf0(G.asking)}"`);
+  eq([idsOf(onTab(list, "needs", "BILLING")), idsOf(onTab(list, "needs", "zebra")), idsOf(onTab(list, "all", "", "api"))], [["b2"], [], ["b2"]], "the search words and the repository pick leave goals out");
+  eq(listed(list)["counts"], { needs: 4, running: 2, delivered: 1, history: 2, all: 8, held_deploys: 0, odd: 0 }, "counts: one for each goal on its list, and in All; Needs you counts what waits (13.6.0), and one of the three goals asks two questions");
+  eq([G.askStopped, G.asking, G.login].map((g) => (listed([g])["counts"] as O)["needs"]), [2, 1, 1], "what each of the three waits for");
+  eq(rowOf(G.asking).href, `#goal/${idOf0(G.asking)}`, "its row opens its page");
 });
 
 await leg("G3 a promised line is proven by a named part with a link to its run, or not proven yet, or dropped with the written reason; the count is of proven lines only", () => {
   const b = block(one(G.working), "What the goal promised"); ok(words(b).startsWith("What the goal promised 3 of 6 proven"), words(b).slice(0, 90));
-  const a = li(b, "Each team sees only its own settings"); has(words(a), "Proven Proven by Store each team's own settings"); has(a, 'href="#run/0123456789abcdef/e10-p1"'); has(a, "st ok");
-  const open = li(b, "The team page shows who joined"); has(words(open), "Not proven yet"); hasNot(open, "st ok"); const gone = li(b, "Invites work over text message"); has(words(gone), "Dropped Why: this project has no text message service"); hasNot(words(gone), "Proven");
+  const a = li(b, "Each team sees only its own settings"); has(words(a), "Proven by Store each team's own settings Proven"); has(a, 'href="#run/0123456789abcdef/e10-p1"');
+  const open = li(b, "The team page shows who joined"); has(words(open), "Not proven yet"); hasNot(open, "Proven by"); const gone = li(b, "Invites work over text message"); has(words(gone), "Why: this project has no text message service Dropped"); hasNot(words(gone), "Proven");
   has(words(li(block(one(G.short), "What the goal promised"), "An owner can remove a person")), "Not proven"); hasNot(words(block(one(G.short), "What the goal promised")), "yet");
-  has(words(one(G.changed)), "Finished, but 5 proofs were changed afterwards and need a check."); has(words(block(one(G.changed), "What the goal promised")), "0 of 5 proven, 5 to check"); eq(gp.chipOf(G.changed).cls, "chip warn", "the open goal's chip says the same");
+  has(words(one(G.changed)), "Finished, but 5 proofs were changed afterwards and need a check."); has(words(block(one(G.changed), "What the goal promised")), "0 of 5 proven, 5 to check"); eq(gp.chipOf(G.changed).tone, "warn", "the open goal's mark says the same");
   // an older Loki only counts the lines: the counts and the dropped ones, and where the words are
-  const { lines: _l, ...counted } = promised(LINES) as O & { lines: unknown }, c = words(block(one(goal("a1", { acceptance: counted })), "What the goal promised")); has(c, "3 of 6 proven"); has(c, "2 lines are not proven yet."); has(c, "Dropped Why: this project has no text message service");
+  const { lines: _l, ...counted } = promised(LINES) as O & { lines: unknown }, c = words(block(one(goal("a1", { acceptance: counted })), "What the goal promised")); has(c, "3 of 6 proven"); has(c, "2 lines are not proven yet."); has(c, "Why: this project has no text message service Dropped");
   // the Hub checks the receipt itself: a proof that was changed after sealing is not shown as proof
-  const broken = goal("a1", { parts: [done("p1", "Store each team's own settings", { run: run("e10-p1", "TAMPERED") }), ...PARTS.slice(1)] }), t = li(block(one(broken), "What the goal promised"), "Each team sees only its own settings"); has(words(t), "do not rely on it"); hasNot(t, "st ok"); has(words(block(one(broken), "What the goal promised")), "2 of 6 proven, 1 to check"); has(li(block(one(broken), "Parts"), "Store each team"), 'class="chip bad"');
+  const broken = goal("a1", { parts: [done("p1", "Store each team's own settings", { run: run("e10-p1", "TAMPERED") }), ...PARTS.slice(1)] }), t = li(block(one(broken), "What the goal promised"), "Each team sees only its own settings"); has(words(t), "do not rely on it"); hasNot(t, ">Proven<"); has(words(block(one(broken), "What the goal promised")), "2 of 6 proven, 1 to check"); has(li(block(one(broken), "Parts"), "Store each team"), 'data-proof="Failed"');
 });
 
 await leg("G4 a part without a run has no link and no chip; one with a run links to that run's page and carries its label", () => {
-  const p = block(one(G.working), "Parts"); for (const t of ["Write the help page", "Send a note when an invite is used"]) { const r = li(p, t); hasNot(r, "<a "); hasNot(r, "chip"); }
-  const held = li(p.slice(p.indexOf("Needs another try")), "Let an owner remove a person"), d = li(p, "Let an owner invite people"); has(d, 'href="#run/0123456789abcdef/e10-p2"'); has(d, '<span class="chip ok">VERIFIED</span>'); has(held, '<span class="chip warn">NOT PROVEN</span>'); has(li(block(one(goal("a1", { parts: PARTS.map((x) => ({ ...x, run: null })) })), "Parts"), "Let an owner invite people"), '<span class="chip ok">VERIFIED</span>'); // no Hub row: the receipt's own label
-  const lost = li(p, "Keep a record of every change"); hasNot(lost, "<a "); hasNot(lost, "chip"); hasNot(li(p, "Show who joined and when"), "chip"); // the Hub has no row for that run; a running part has no result yet
+  const p = block(one(G.working), "Parts"); for (const t of ["Write the help page", "Send a note when an invite is used"]) { const r = li(p, t); hasNot(r, "<a "); hasNot(r, 'data-proof'); }
+  const held = li(p.slice(p.indexOf("Needs another try")), "Let an owner remove a person"), d = li(p, "Let an owner invite people"); has(d, 'href="#run/0123456789abcdef/e10-p2"'); has(d, 'data-proof="Verified"'); has(held, 'data-proof="Not proven"'); has(li(block(one(goal("a1", { parts: PARTS.map((x) => ({ ...x, run: null })) })), "Parts"), "Let an owner invite people"), 'data-proof="Verified"'); // no Hub row: the receipt's own label
+  const lost = li(p, "Keep a record of every change"); hasNot(lost, "<a "); hasNot(lost, "data-proof"); hasNot(li(p, "Show who joined and when"), "data-proof"); // the Hub has no row for that run; a running part has no result yet
 });
 
 await leg("G5 the cost says not measured, or how many parts are priced, and never a zero", () => {
-  const cost = (o: O): string => { const h = one(goal("a1", o)); ok(!h.includes("$0.00"), "a zero price"); return words(/<dt>Cost so far<\/dt><dd>([\s\S]*?)<\/dd>/.exec(h)![1]!); };
+  const cost = (o: O): string => { const h = record(goal("a1", o)); ok(!h.includes("$0.00") && !one(goal("a1", o)).includes("$0.00"), "a zero price"); return words(/<dt>Cost so far<\/dt><dd>([\s\S]*?)<\/dd>/.exec(h)![1]!); };
   eq(cost({}), "$4.20 (3 of 5 parts priced)", "some priced"); eq(cost({ cost_measured: 5 }), "$4.20", "all priced"); eq(cost({ usd_so_far: null, cost_measured: 0 }), "not measured", "none priced"); eq(cost({ usd_so_far: null, cost_measured: 0, cost_runs: 0 }), "no part has run yet", "none run");
-  const h = one(G.working), outside = words(h.replace(/<details[\s\S]*?<\/details>/g, "")); for (const w of ["$", "4242", ".loki", "loki answer", "e10-"]) hasNot(outside, w); has(words(h), "2h 14m since the first part started"); has(words(h), "this computer (studio), process 4242, working now"); ok(!/<details[^>]* open/.test(h), "Details are closed");
+  const h = one(G.working), outside = words(h.replace(/<aside[\s\S]*?<\/aside>/g, "")), inside = words(record(G.working)); for (const w of ["$", "4242", ".loki", "loki answer", "e10-"]) hasNot(outside, w); has(inside, "2h 14m since the first part started"); has(inside, "this computer (studio), process 4242, working now"); ok(/<button[^>]*aria-expanded="false"[^>]*>(?:(?!<\/button>)[\s\S])*Details/.test(block(h, "Details")) && !/<details[^>]* open/.test(h), "Details are closed");
 });
 
 await leg("G6 the page says long goals are new exactly while the registry's evidence for them is code only", () => {
   const f = REGISTRY.find((c: { name: string }) => c.name === "start").flags.find((x: { name: string }) => x.name === "--program"); eq(gp.unprovenYet(), evidenceOf(f).cls === "code-only", "the registry's word");
   const was = f.evidence; try { f.evidence = { cls: "code-only", basis: "x" }; eq(gp.unprovenYet(), true, "code only"); f.evidence = { cls: "real-run", basis: "x" }; eq(gp.unprovenYet(), false, "a real run"); } finally { f.evidence = was; }
-  const NEW = "Long goals are new: no run on a real project has been recorded yet. Each finished part carries its own proof."; has(words(one(G.working, { codeOnly: true })), NEW); hasNot(words(one(G.working, { codeOnly: false })), "Long goals are new");
+  const NEW = "Long goals are new: no run on a real project has been recorded yet. Each finished part carries its own proof."; has(words(record(G.working, true)), NEW); hasNot(words(record(G.working)), "Long goals are new"); has(one(G.working, { codeOnly: true }), ">Preview</span>"); hasNot(one(G.working, { codeOnly: false }), ">Preview</span>");
 });
 
 await leg("G7 loading, an error, a goal that is gone and the wrong machine each have their own sentence and a way back to the list the goal was opened from", () => {
@@ -148,16 +157,16 @@ await leg("G7 loading, an error, a goal that is gone and the wrong machine each 
   const not = "Goals are read from the folders on the machine that serves the Hub, so open the Hub there."; has(t({ list: read(null, { error: "loopback only", status: 403 }), one: null }), not); hasNot(t({ list: read(null, { error: "loopback only", status: 403 }), one: null }), "loopback");
   has(t({ list: read(answer([G.working])), one: read(null, { status: 404, error: "x" }) }), "This goal is not shown on this machine now."); has(draw({ list: read(null), id: "zz", one: read(null, { status: 404, error: "x" }), back: { href: "#running", label: "Running" } }), 'href="#running"');
   const kept = draw({ list: read(answer([G.working]), { error: "The Hub did not answer.", status: 0 }), id: idOf0(G.working), one: read(G.working, { error: "The Hub did not answer.", status: 0 }) }); has(words(kept), "Working on part 3 of 8."); has(words(kept), "Could not read this goal again. The Hub did not answer.");
-  has(draw({ list: read(answer([G.working])), id: idOf0(G.working), one: read(G.working) }), 'class="back" href="#needs"');
+  has(draw({ list: read(answer([G.working])), id: idOf0(G.working), one: read(G.working) }), 'class="lk-btn lk-plain" href="#needs"');
 });
 
 await leg("G8 no percent, no sample text, no score and no estimate; a question is above everything else, and a finished goal has nothing to press", () => {
   for (const g of Object.values(G)) { const t = words(draw({ list: read(answer(Object.values(G))), id: g["program_id"], one: read(g), codeOnly: true })); const m = /.{0,20}(%|\bsample|\bdemo\b|lorem|\bscore|\blevel|estimate|remaining|time left).{0,20}/i.exec(t); ok(!m, `a word that does not belong: ${m?.[0]}`); ok(!/<progress|role="progressbar"/.test(draw({ list: read(answer([g])) })), "a progress bar"); }
-  const a = one(G.asking), order = ["Waiting on you", "What the goal promised", "Parts", "Details", "Step in"].map((x) => a.indexOf(`>${x}<`)); ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the order ${order.join()}`); has(words(a), "About the part: Let an owner remove a person"); has(a, ASK.question);
+  const a = one(G.asking), order = ["Waiting on you", "What the goal promised", "Parts", "Step in", "Details"].map((x) => a.indexOf(`aria-label="${x}"`)); ok(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!)), `the order ${order.join()}`); has(words(a), "About the part: Let an owner remove a person"); has(a, ASK.question);
   const two = words(one(G.askStopped)); has(two, "Also waiting Which languages should the help page have? Answer this one"); has(two, "Answer below, then continue the goal."); has(two, "Continue this goal");
-  const lone = one(goal("b4", { questions: [ASK2] })); has(words(lone), ASK2.question); has(lone, "Your answer<textarea"); const off = one(goal("b4", { state: "stopped", questions: [ASK] })); hasNot(one(G.stopping), "Continue this goal"); hasNot(one(G.stopping), "<textarea"); has(words(one(G.stopped)), "A limit you set before is not carried over, so set it again here if you want one."); hasNot(off, "Waiting on you"); has(words(off), "It left 1 question open: continue it first, then answer here.");
+  const lone = one(goal("b4", { questions: [ASK2] })); has(words(lone), ASK2.question); has(lone, "Your answer</label><textarea"); const off = one(goal("b4", { state: "stopped", questions: [ASK] })); hasNot(one(G.stopping), "Continue this goal"); hasNot(one(G.stopping), "<textarea"); has(words(one(G.stopped)), "A limit you set before is not carried over, so set it again here if you want one."); hasNot(off, "Waiting on you"); has(words(off), "It left 1 question open: continue it first, then answer here.");
   hasNot(one(G.working), "Waiting on you"); const f = one(G.finished); hasNot(f, "<textarea"); hasNot(f, "Step in"); has(f, "https://github.com/acme/docs/pull/31"); hasNot(one(G.working), "On GitHub"); hasNot(one(G.unknown), "<textarea");
-  const long = goal("a1", { goal: `Share an account. ${"More words about it. ".repeat(60)}` }); has(words(one(long)), "The whole goal Share an account. More words"); has(one(G.working), "Let teams share one account.</h2>"); has(words(one(G.working)), "Let teams share one account. Owners invite people, see who joined, and can remove them."); eq(words(one(G.working)).split("Let teams share one account.").length, 2, "its first sentence is not said twice");
+  const long = goal("a1", { goal: `Share an account. ${"More words about it. ".repeat(60)}` }); has(words(one(long)), "The whole goal Share an account. More words"); has(one(G.working), "Let teams share one account.</h1>"); has(words(block(one(G.working), "The goal")), "Owners invite people, see who joined, and can remove them."); eq(words(one(G.working)).split("Let teams share one account.").length, 2, "its first sentence is not said twice");
   const evil = one(goal("a1", { goal: "<img src=x onerror=alert(1)>", pull_request: { url: "javascript:alert(1)", draft: null } })); ok(!/<img|href="javascript/.test(evil), "markup from a record was drawn");
   const src = readFileSync(join(UI, "src/components/Goals.tsx"), "utf8") + readFileSync(import.meta.path, "utf8"); ok(!/[\u2013\u2014]|\p{Extended_Pictographic}/u.test(src), "a dash or picture character in the source");
 });
@@ -179,6 +188,27 @@ else await leg("G17 the real route's answer has every field the fixed data here 
     eq([...missing(G.working, got, ""), ...missing(G.working["acceptance"] as O, got["acceptance"] as O, "acceptance."), ...missing(PARTS[0]!, (got["parts"] as O[])[0]!, "parts[].")], [], "fields the page is drawn from here that the route does not send");
     const b = block(one(got), "The goal, line by line"); has(words(li(b, "Each team sees only its own settings")), "Shown by Store each team's own settings"); has(words(li(b, "An owner can invite a person by email")), "Not shown yet"); // this Loki sends its ledger; the page of a Loki that does not is drawn by the legs above
     await call(`/v1/programs/${id}/stop`, "POST"); for (const g of [((await call("/v1/programs"))["programs"] as O[])[0], await call(`/v1/programs/${id}`)]) eq([g?.["program_id"], g?.["wanted"], g?.["stop_reason"]], [id, "stopped", "stopped by you in the Loki Hub"], "a stopped goal is still there"); app.close();
+  } finally { process.env["HOME"] = was; rmSync(t, { recursive: true, force: true }); }
+});
+
+if (existsSync(ROUTES)) await leg("G18 a goal's stopped part is one card with its goal: Needs you, Work and the list by state count it once", async () => {
+  const t = realpathSync(mkdtempSync(join(tmpdir(), "loki-control-goals-one-"))), was = process.env["HOME"];
+  try {
+    process.env["HOME"] = join(t, "home"); const web = join(t, "web"), bin = join(t, "loki"), LK = join(ROOT, "loki-ts/src"); for (const d of [join(t, "home/.loki/dashboard"), web, join(t, "hub")]) mkdirSync(d, { recursive: true });
+    for (const d of [web, join(t, "hub")]) execFileSync("git", ["init", "-q", d]); writeFileSync(join(t, "home/.loki/dashboard/projects.json"), JSON.stringify({ projects: { web: { path: web } } })); writeFileSync(bin, `#!/bin/sh\nexec bun --no-env-file --config=/dev/null "${join(LK, "cli.ts")}" "$@"\n`, { mode: 0o755 });
+    const rg = await import(join(LK, "plan/record.ts")), { createApp } = await import(join(CP, "src/server/app.ts")), p = rg.openProgram(web, "Let teams share one account.");
+    rg.addAcceptance(p, 1, [{ text: "An owner can remove a person" }]); rg.addProgramWave(p, [{ id: "p1", title: "Let an owner remove a person", slice: "x" }]); rg.startPart(p, "p1", { run_id: "e10-p1", worktree: null });
+    Object.assign(rg.findPart(p.rec, "p1"), { state: "held", result: { verdict: "NOT_PROVEN", rc: 1, head_sha: null, receipt: ".loki/runs/e10-p1/receipt.json" } }); p.rec.wanted = "held"; rg.writeProgram(p.path, p.rec);
+    const app = createApp({ dbPath: join(t, "control.db"), repoDir: join(t, "hub"), answerDir: join(t, "answers"), loopbackOnly: true, startBin: bin }), id = p.rec.spec_sha256.slice(0, 16);
+    const call = async (path: string, body?: O): Promise<O> => { const a = await app.app.fetch(new Request(`http://127.0.0.1${path}`, { method: body ? "POST" : "GET", headers: { host: "127.0.0.1", "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }), { requestIP: () => ({ address: "127.0.0.1" }) }); ok(a.status === 200, `${path}: ${a.status}`); return (await a.json()) as O; };
+    const ev = (seq: number, type: string, data: O): O => ({ v: 1, seq, ts: new Date().toISOString(), run: "e10-p1", type, stage: null, data });
+    await call("/v1/ingest", { source: "s1", run_id: "e10-p1", events: [ev(0, "run.started", { provider: "claude", model: "haiku", task_source: "text", change_id: `program-${id}` }), ev(1, "run.completed", { verdict: "NOT_PROVEN" })] });
+    eq((((await call("/v1/programs"))["programs"] as O[])[0]!)["bucket"], "needs", "the goal waits on a person");
+    const needs = await call("/v1/needs"), list = await call("/v1/work"), byState = await call("/v1/work?state=all");
+    eq((needs["items"] as O[]).map((n) => n["id"]), [`goal:${id}`], "one card, the goal's");
+    eq([needs["total"], (list["counts"] as O)["needs"]], [1, 1], "Needs you and Work");
+    eq([(byState["work"] as O[]).length, (byState["states"] as O)["all"], (byState["states"] as O)["waiting"]], [0, 0, 0], "the list by state leaves the part to the goal's row");
+    app.close();
   } finally { process.env["HOME"] = was; rmSync(t, { recursive: true, force: true }); }
 });
 
@@ -214,8 +244,8 @@ try {
         return json({ ok: true, path: "x", resume: "" });
       }
       if (denied && p.startsWith("/v1/programs")) return json({ error: "loopback only" }, 403);
-      if (p === "/v1/programs") return json({ ...answer(programs.map((g) => ({ ...g, parts: (g["parts"] as O[]).map(({ run: _r, ...x }) => x) }))), read_at: new Date().toISOString() });
-      if (p.startsWith("/v1/programs/")) { const g = programs.find((x) => x["program_id"] === p.split("/")[3]); return g ? json(g) : json({ error: "no goal with this id on this machine", code: "program_not_found" }, 404); }
+      if (p === "/v1/programs") return json({ ...answer(programs.map(placed).map((g) => ({ ...g, parts: (g["parts"] as O[]).map(({ run: _r, ...x }) => x) }))), read_at: new Date().toISOString() });
+      if (p.startsWith("/v1/programs/")) { const g = programs.find((x) => x["program_id"] === p.split("/")[3]); return g ? json(placed(g)) : json({ error: "no goal with this id on this machine", code: "program_not_found" }, 404); }
       if (p === "/v1/runs/0123456789abcdef/e10-p4") return json({ question: CARD });
       if (p === "/v1/providers") return json({ providers: [{ id: "claude", installed: true }, { id: "opencode", installed: true }] });
       if (p === "/v1/repos") return json({ repos: ["web", "api"], default_repo: "web" });
@@ -237,30 +267,32 @@ try {
     };
     const idOf = (g: O): string => g["program_id"] as string;
 
-    await leg("G9 the New work checkbox sends program: true, and the dialog then leads to Running; without it nothing about a goal is sent", async () => {
-      const { page, close } = await open("desktop", "light", "running", ".nothing, .list .empty");
+    await leg("G9 the New work checkbox sends program: true, and the dialog then leads to All work, where the goal is in every state, and not to the run of one part; without it nothing about a goal is sent", async () => {
+      const { page, close } = await open("desktop", "light", "running", 'button[aria-label="Start"]');
+      const inParts = page.locator("dialog").getByLabel("Work on it in parts (a long goal)");
       try {
-        await page.click('button[aria-label="New work"]'); await page.fill("#nw-target", "Let teams share one account"); await page.waitForSelector('dialog select:has-text("web")');
-        await page.getByLabel("Work on this as a long goal, in parts").check(); if (shots) await page.screenshot({ path: join(shots, "desktop-light-new-work.png") });
+        await page.click('button[aria-label="Start"]'); eq(await page.evaluate("[...document.querySelectorAll('[id]')].map((e) => e.id).filter((id, i, all) => all.indexOf(id) !== i)"), [], "an empty Hub shows the box twice, and every id is still used once, so the dialog's label belongs to the dialog's box");
+        await page.fill('dialog textarea', "Let teams share one account"); await page.click('dialog [data-testid=select][aria-label="Where"]'); await page.click('.lk-menu [role^=menuitem]:has-text("web")');
+        await inParts.check(); if (shots) await page.screenshot({ path: join(shots, "desktop-light-new-work.png") });
         await page.evaluate(axeSrc); eq(await page.evaluate("axe.run(document.querySelector('dialog')).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes[0].html.slice(0, 120)))"), [], "axe on the dialog");
-        await page.click('button:text-is("Start the goal")'); await page.waitForSelector('dialog a:text-is("Follow it under Running")');
+        await page.click('button:text-is("Start the goal")'); eq(await page.getAttribute('dialog a:text-is("Follow it")', "href"), "#work", "where the goal is followed: the one list that holds it while it builds and while its plan waits for a go");
         eq(posts.at(-1), { path: "/v1/start", body: { target: "Let teams share one account", repo: "web", program: true } }, "what was sent");
-        await page.getByLabel("Work on this as a long goal, in parts").check(); await page.fill("#nw-target", "https://github.com/acme/web/issues/12"); await page.waitForSelector('dialog [role="alert"]:has-text("not as an issue link")'); ok(await page.isDisabled('button:text-is("Start the goal")'), "an issue is not a long goal"); await page.getByLabel("Work on this as a long goal, in parts").uncheck();
-        await page.fill("#nw-target", "Fix the footer"); await page.click('button:text-is("Start now")'); await page.waitForFunction("!document.querySelector('#nw-target').value"); eq(posts.at(-1)!.body, { target: "Fix the footer", repo: "web" }, "an ordinary start");
+        await inParts.check(); await page.fill('dialog textarea', "https://github.com/acme/web/issues/12"); await page.waitForSelector('dialog [role="alert"]:has-text("not as an issue link")'); ok(await page.isDisabled('button:text-is("Start the goal")'), "an issue is not a long goal"); await inParts.uncheck();
+        await page.fill('dialog textarea', "Fix the footer"); await page.click('dialog button:text-is("Start")'); await page.waitForFunction("!document.querySelector('dialog textarea').value"); eq(posts.at(-1)!.body, { target: "Fix the footer", repo: "web" }, "an ordinary start");
         await page.setViewportSize(SIZES.phone); if (shots) await page.screenshot({ path: join(shots, "phone-light-new-work.png") });
       } finally { await close(); programs = []; }
     });
     await leg("G10 axe-core finds nothing on the list with goals in it and on a goal, at desktop width and at 375 px, light and dark, Details closed and open; nothing scrolls sideways", async () => {
       const bad: string[] = [];
-      for (const size of ["desktop", "phone"] as const) for (const scheme of ["light", "dark"] as const) for (const [name, hash, ps] of [["list", "all", ALL], ["working", `goal/${idOf(G.working)}`, ALL], ["asking", `goal/${idOf(G.asking)}`, ALL], ["finished", `goal/${idOf(G.finished)}`, ALL], ["stopped", `goal/${idOf(G.stopped)}`, ALL], ["limit", `goal/${idOf(G.capped)}`, [...ALL, G.capped]], ["stopping", `goal/${idOf(G.stopping)}`, [...ALL, G.stopping]], ["none", "goals", []]] as const) {
+      for (const size of ["desktop", "phone"] as const) for (const scheme of ["light", "dark"] as const) for (const [name, hash, ps] of [["list", "all", ALL], ["working", `goal/${idOf(G.working)}`, ALL], ["asking", `goal/${idOf(G.asking)}`, ALL], ["finished", `goal/${idOf(G.finished)}`, ALL], ["stopped", `goal/${idOf(G.stopped)}`, ALL], ["limit", `goal/${idOf(G.capped)}`, [...ALL, G.capped]], ["stopping", `goal/${idOf(G.stopping)}`, [...ALL, G.stopping]], ["none", "all", []]] as const) {
         programs = [...ps];
-        const { page, errors, close } = await open(size, scheme, hash, name === "none" ? ".nothing" : name === "list" ? ".list a.row[data-goal]" : name === "asking" ? ".detail .qchoices" : ".detail h2"), where = `${size} ${scheme} ${name}`;
+        const { page, errors, close } = await open(size, scheme, hash, name === 'none' ? '[data-testid=startbox] textarea' : name === 'list' ? '[data-row^="goal:"], [data-testid=list-row]' : name === 'asking' ? '[aria-label="Answers to choose from"]' : '[data-testid=goal-page] h1'), where = `${size} ${scheme} ${name}`;
         try {
-          if (shots) { await page.screenshot({ path: join(shots, `${size}-${scheme}-${name}.png`) }); if (name !== "none" && !(name === "list" && size === "phone")) { const h = (await page.evaluate("document.querySelector('.detail').scrollHeight")) as number; await page.setViewportSize({ width: SIZES[size].width, height: Math.min(4000, h + 130) }); await page.screenshot({ path: join(shots, `${size}-${scheme}-${name}-whole.png`) }); await page.setViewportSize(SIZES[size]); } }
+          if (shots) { await page.screenshot({ path: join(shots, `${size}-${scheme}-${name}.png`) }); if (name !== "none" && !(name === "list" && size === "phone")) { const h = (await page.evaluate("document.querySelector('[data-testid=goal-page]').scrollHeight")) as number; await page.setViewportSize({ width: SIZES[size].width, height: Math.min(4000, h + 130) }); await page.screenshot({ path: join(shots, `${size}-${scheme}-${name}-whole.png`) }); await page.setViewportSize(SIZES[size]); } }
           await page.evaluate("document.querySelectorAll('details').forEach((d) => { d.open = true; })"); await page.evaluate(axeSrc);
-          const found = (await page.evaluate("axe.run(document.querySelector('.main')).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes.slice(0, 3).map((n) => n.html.slice(0, 90) + ' ' + (n.any[0] ? n.any[0].message : '')).join(' | ')))")) as string[];
+          const found = (await page.evaluate("axe.run(document.querySelector('main')).then((r) => r.violations.map((v) => v.id + ': ' + v.nodes.slice(0, 3).map((n) => n.html.slice(0, 90) + ' ' + (n.any[0] ? n.any[0].message : '')).join(' | ')))")) as string[];
           bad.push(...found.map((f) => `${where}: ${f}`));
-          const wide = await page.evaluate("[document.documentElement, ...document.querySelectorAll('.list, .detail, .page')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).join()");
+          const wide = await page.evaluate("[document.documentElement, ...document.querySelectorAll('.lk-scroll, .lk-split, .lk-pbody')].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className + ' ' + e.scrollWidth + '>' + e.clientWidth).join()");
           if (wide) bad.push(`${where}: sideways scroll ${wide}`); bad.push(...errors.map((e) => `${where}: page error ${e}`));
         } finally { await close(); }
       }
@@ -269,65 +301,65 @@ try {
     });
     await leg("G11 from the keyboard: j steps onto a goal row without opening it, Enter opens it, Escape goes back to the list it came from; on a phone the goal replaces the list and the arrows scroll", async () => {
       programs = [...ALL]; const hash = (p: { evaluate: (f: string) => Promise<unknown> }): Promise<unknown> => p.evaluate("location.hash");
-      const { page, close } = await open("desktop", "light", "all", ".list a.row[data-goal]");
+      const { page, close } = await open("desktop", "light", "all", '[data-row^="goal:"]');
       try {
-        await page.keyboard.press("j"); await page.waitForFunction("document.activeElement.dataset && document.activeElement.dataset.goal").catch(async () => { throw new Error(`j did not focus a goal row: active ${await page.evaluate("document.activeElement.outerHTML.slice(0, 120)")}, rows ${await page.evaluate("document.querySelectorAll('.list a.row').length")}`); }); eq(await hash(page), "#all", "j only moves the focus onto a goal row");
-        await page.keyboard.press("Enter"); await page.waitForSelector(".detail h2"); ok(String(await hash(page)).startsWith("#goal/"), "Enter opens it");
-        await page.keyboard.press("Escape"); await page.waitForFunction("location.hash === '#all'"); await page.waitForSelector(".list a.row[data-goal]");
-        await page.goto(`${url}#goal/${idOf(G.asking)}`); await page.waitForSelector(".detail h2"); await page.keyboard.press("ArrowDown"); eq(await hash(page), `#goal/${idOf(G.asking)}`, "an arrow does not change the goal");
+        await page.keyboard.press("j"); await page.waitForFunction("(document.activeElement.dataset.row || '').startsWith('goal:')").catch(async () => { throw new Error(`j did not focus a goal row: active ${await page.evaluate("document.activeElement.outerHTML.slice(0, 120)")}, rows ${await page.evaluate("document.querySelectorAll('tr[data-row]').length")}`); }); eq(await hash(page), "#all", "j only moves the focus onto a goal row");
+        await page.keyboard.press("Enter"); await page.waitForSelector('[data-testid=goal-page] h1'); ok(String(await hash(page)).startsWith("#goal/"), "Enter opens it");
+        await page.keyboard.press("Escape"); await page.waitForFunction("location.hash === '#work'"); await page.waitForSelector('[data-row^="goal:"]');
+        await page.goto(`${url}#goal/${idOf(G.asking)}`); await page.waitForSelector('[data-testid=goal-page] h1'); await page.keyboard.press("ArrowDown"); eq(await hash(page), `#goal/${idOf(G.asking)}`, "an arrow does not change the goal");
       } finally { await close(); }
     });
     await leg("G12 a question is answered on the page with the run's own offered answers, and a direction is sent; a refusal shows its sentence and keeps the text", async () => {
-      programs = [...ALL]; posts.length = 0; const id = idOf(G.asking), { page, close } = await open("desktop", "light", `goal/${id}`, ".detail .qchoices");
+      programs = [...ALL]; posts.length = 0; const id = idOf(G.asking), { page, close } = await open("desktop", "light", `goal/${id}`, '[aria-label="Answers to choose from"]');
       try {
-        await page.click('button:text-is("Write your own answer")'); await page.getByLabel("Your answer").fill("x"); await page.click('.qchoices button:text-is("Yes, keep them")'); await page.waitForSelector('.detail [role="status"]:has-text("Your answer was sent. Read before the next round of parts.")');
-        eq(posts, [{ path: `/v1/programs/${id}/answer`, body: { run_id: "e10-p4", text: "Yes, keep them", repo: "api" } }], "the goal's own answer route"); await page.waitForSelector('.detail .qsum:has-text("Working on part 3 of 8.")'); ok(await page.isVisible('.detail [role="status"]:has-text("Your answer was sent.")'), "what became of the answer stays after the question is gone");
+        await page.click('button:text-is("Write your own answer")'); await page.getByLabel("Your answer").fill("x"); await page.click('[aria-label="Answers to choose from"] button:text-is("Yes, keep them")'); await page.waitForSelector('[data-testid=goal-page] [role="status"]:has-text("Your answer was sent. Read before the next round of parts.")');
+        eq(posts, [{ path: `/v1/programs/${id}/answer`, body: { run_id: "e10-p4", text: "Yes, keep them", repo: "api" } }], "the goal's own answer route"); await page.waitForSelector('[data-testid=goal-result]:has-text("Working on part 3 of 8.")'); ok(await page.isVisible('[data-testid=goal-page] [role="status"]:has-text("Your answer was sent.")'), "what became of the answer stays after the question is gone");
         const box = page.getByLabel("Tell it something"), steer = `/v1/programs/${id}/steer`, refusal = "Another run is working in this folder, and it would read this too. Send it when that run ends."; says[steer] = () => Response.json({ error: refusal }, { status: 409 });
-        ok(await page.isDisabled('.detail button:text-is("Send")'), "nothing to send yet"); await box.fill("Keep the old invoices readable"); await page.click('.detail button:text-is("Send")'); await page.waitForSelector(`.detail [role="alert"]:has-text("${refusal}")`); eq(await box.inputValue(), "Keep the old invoices readable", "the text is kept");
-        delete says[steer]; await page.click('.detail button:text-is("Send")'); await page.waitForSelector('.detail [role="status"]:text-is("Sent. Read before the next round of parts.")'); eq(posts.at(-1), { path: steer, body: { text: "Keep the old invoices readable", repo: "api" } }, "the direction"); eq(await box.inputValue(), "", "the box is empty again");
+        ok(await page.isDisabled('[data-testid=goal-page] button:text-is("Send")'), "nothing to send yet"); await box.fill("Keep the old invoices readable"); await page.click('[data-testid=goal-page] button:text-is("Send")'); await page.waitForSelector(`[data-testid=goal-page] [role="alert"]:has-text("${refusal}")`); eq(await box.inputValue(), "Keep the old invoices readable", "the text is kept");
+        delete says[steer]; await page.click('[data-testid=goal-page] button:text-is("Send")'); await page.waitForSelector('[data-testid=goal-step-in] [role="status"]:has-text("Sent. Read before the next round of parts.")'); eq(posts.at(-1), { path: steer, body: { text: "Keep the old invoices readable", repo: "api" } }, "the direction"); eq(await box.inputValue(), "", "the box is empty again");
       } finally { await close(); }
     });
-    const again = async (page: { click: (q: string) => Promise<unknown>; waitForSelector: (q: string) => Promise<unknown> }): Promise<void> => { await page.click('button:text-is("Refresh"):enabled'); await page.waitForSelector('button:text-is("Refresh"):enabled'); };
+    const again = async (page: { click: (q: string) => Promise<unknown>; waitForSelector: (q: string) => Promise<unknown> }): Promise<void> => { await page.click('button:text-is("Refresh"):not([aria-disabled]):not([aria-busy])'); await page.waitForSelector('button:text-is("Refresh"):not([aria-disabled]):not([aria-busy])'); };
     await leg("G13 one answer for a question: its buttons are gone until the machine has read it; the question on screen and a half written answer stay when another question arrives", async () => {
       const q = goal("b2", { goal: "Move the billing code to the new provider", repo: "api", questions: [ASK2] }), id = idOf(q); programs = [q]; posts.length = 0; lag = true;
-      const { page, errors, close } = await open("desktop", "light", `goal/${id}`, ".detail textarea"), shown = '.detail .card.lead .qsum';
+      const { page, errors, close } = await open("desktop", "light", `goal/${id}`, '[data-testid=goal-page] textarea'), shown = '[data-testid=goal-waiting] p > b';
       try {
-        await page.getByLabel("Your answer").fill("English and Sp"); alter(id, () => ({ questions: [ASK, ASK2] })); await again(page); await page.waitForSelector('.detail :text("Also waiting")');
+        await page.getByLabel("Your answer").fill("English and Sp"); alter(id, () => ({ questions: [ASK, ASK2] })); await again(page); await page.waitForSelector('[data-testid=goal-page] :text("Also waiting")');
         eq([await page.textContent(shown), await page.getByLabel("Your answer").inputValue()], [ASK2.question, "English and Sp"], "nothing moved under the writer's hand");
-        await page.click('.detail button:text-is("Answer this one")'); await page.waitForSelector(".detail .qchoices"); eq(await page.textContent(shown), ASK.question, "the other one, when it is asked for"); await page.click(`.detail button[aria-label="Answer this one: ${ASK2.question}"]`); eq(await page.getByLabel("Your answer").inputValue(), "English and Sp", "the half written answer is kept");
-        await page.click(`.detail button[aria-label="Answer this one: ${ASK.question}"]`); await page.click('.qchoices button:text-is("Yes, keep them")'); await page.waitForSelector('.detail :text("You answered: Yes, keep them")'); await again(page);
-        eq([await page.textContent(shown), await page.locator(".detail .qchoices, .detail .card.lead textarea").count(), posts.length], [ASK.question, 0, 1], "the machine still lists it: nothing to press again"); ok(await page.isVisible('.detail .qsum:has-text("Waiting for you: 1 question.")'), "only the open one is counted"); if (shots) await page.screenshot({ path: join(shots, "desktop-light-answered.png") });
-        alter(id, () => ({ questions: [ASK2] })); await again(page); await page.waitForSelector(`${shown}:has-text("Which languages")`); eq(await page.getByLabel("Your answer").inputValue(), "English and Sp", "the next question, with what was written"); await page.click('button:text-is("Send the answer")'); await page.waitForSelector('.detail .qsum:has-text("Working on part 3 of 8.")');
+        await page.click('[data-testid=goal-page] button:text-is("Answer this one")'); await page.waitForSelector('[aria-label="Answers to choose from"]'); eq(await page.textContent(shown), ASK.question, "the other one, when it is asked for"); await page.click(`[data-testid=goal-page] button[aria-label="Answer this one: ${ASK2.question}"]`); eq(await page.getByLabel("Your answer").inputValue(), "English and Sp", "the half written answer is kept");
+        await page.click(`[data-testid=goal-page] button[aria-label="Answer this one: ${ASK.question}"]`); await page.click('[aria-label="Answers to choose from"] button:text-is("Yes, keep them")'); await page.waitForSelector('[data-testid=goal-page] :text("You answered: Yes, keep them")'); await again(page);
+        eq([await page.textContent(shown), await page.locator('[aria-label="Answers to choose from"], [data-testid=goal-waiting] textarea').count(), posts.length], [ASK.question, 0, 1], "the machine still lists it: nothing to press again"); ok(await page.isVisible('[data-testid=goal-result]:has-text("Waiting for you: 1 question.")'), "only the open one is counted"); if (shots) await page.screenshot({ path: join(shots, "desktop-light-answered.png") });
+        alter(id, () => ({ questions: [ASK2] })); await again(page); await page.waitForSelector(`${shown}:has-text("Which languages")`); eq(await page.getByLabel("Your answer").inputValue(), "English and Sp", "the next question, with what was written"); await page.click('button:text-is("Send the answer")'); await page.waitForSelector('[data-testid=goal-result]:has-text("Working on part 3 of 8.")');
         eq(posts.map((x) => [x.body["run_id"], x.body["text"]]), [["e10-p4", "Yes, keep them"], ["e10-p5", "English and Sp"]], "one answer each"); eq(errors, [], "page errors");
       } finally { lag = false; await close(); }
     });
     await leg("G14 Stop asks once and can be taken back; it says what still runs until that ends, then Continue is there; a stopped goal, also one Loki gave up on, is found again after a reload", async () => {
-      programs = [G.working]; posts.length = 0; const id = idOf(G.working), { page, errors, close } = await open("desktop", "light", `goal/${id}`, ".detail h2"), focus = (): Promise<unknown> => page.evaluate("document.activeElement.textContent");
+      programs = [G.working]; posts.length = 0; const id = idOf(G.working), { page, errors, close } = await open("desktop", "light", `goal/${id}`, '[data-testid=goal-page] h1'), focus = (): Promise<unknown> => page.evaluate("document.activeElement.textContent");
       try {
-        await page.click('.detail button:text-is("Stop")'); await page.waitForSelector("text=A part that is running finishes its own work first."); eq(await focus(), "Stop the goal", "the focus is on the question"); if (shots) await page.screenshot({ path: join(shots, "desktop-light-stop.png") });
+        await page.click('[data-testid=goal-page] button:text-is("Stop")'); await page.waitForSelector("text=A part that is running finishes its own work first."); eq(await page.evaluate("!!document.activeElement.closest('dialog[open]')"), true, "the focus is in the question"); if (shots) await page.screenshot({ path: join(shots, "desktop-light-stop.png") });
         await page.keyboard.press("Escape"); await page.waitForFunction("document.activeElement.textContent === 'Stop'"); eq([posts.length, await page.evaluate("location.hash")], [0, `#goal/${id}`], "taken back: nothing sent, still here");
-        await page.keyboard.press("Enter"); await page.click('button:text-is("Stop the goal")'); await page.waitForSelector('.detail .qsum:has-text("Stopping. Part 3 of 8 is still running.")'); eq(posts, [{ path: `/v1/programs/${id}/stop`, body: { repo: "web" } }], "one stop");
-        eq(await focus(), EFFECT, "the focus is on what the stop does, in the route's words"); eq(await page.locator('button:text-is("Continue")').count(), 0, "not before that part ends"); await again(page); ok(await page.isVisible('.detail .qsum:has-text("Stopping.")'), "still so after the machine was asked");
-        ended(id); await again(page); await page.waitForSelector('.detail .qsum:has-text("Stopped by you.")'); hasNot((await page.textContent(".detail"))!, EFFECT); await page.reload(); await page.waitForSelector('.detail .qsum:has-text("Stopped by you.")'); eq(await page.evaluate("location.hash"), `#goal/${id}`, "still here after a reload");
-        says["/v1/start"] = () => Response.json({ error: "Loki refused: a run is live in this folder.", code: "cli_refused" }, { status: 409 }); await page.click('button:text-is("Continue")'); await page.waitForSelector('.detail .msg.bad:has-text("a run is live in this folder")'); await page.waitForSelector('button:text-is("Continue"):enabled');
-        delete says["/v1/start"]; opening = 400; await page.locator(".detail").getByLabel("Stop at this cost (USD)").fill("12"); await page.click('summary:text-is("Provider and models")'); await page.locator(".detail").getByLabel("Provider").selectOption("claude"); await page.locator(".detail").getByLabel("Build model").selectOption("sonnet"); await page.click('button:text-is("Continue")'); await page.waitForSelector('.detail .qsum:has-text("Working on part 3 of 8.")');
+        await page.keyboard.press("Enter"); await page.click('button:text-is("Stop the goal")'); await page.waitForSelector('[data-testid=goal-result]:has-text("Stopping. Part 3 of 8 is still running.")'); eq(posts, [{ path: `/v1/programs/${id}/stop`, body: { repo: "web" } }], "one stop");
+        eq(await focus(), EFFECT, "the focus is on what the stop does, in the route's words"); eq(await page.locator('button:text-is("Continue")').count(), 0, "not before that part ends"); await again(page); ok(await page.isVisible('[data-testid=goal-result]:has-text("Stopping.")'), "still so after the machine was asked");
+        ended(id); await again(page); await page.waitForSelector('[data-testid=goal-result]:has-text("Stopped by you.")'); hasNot((await page.textContent('[data-testid=goal-page]'))!, EFFECT); await page.reload(); await page.waitForSelector('[data-testid=goal-result]:has-text("Stopped by you.")'); eq(await page.evaluate("location.hash"), `#goal/${id}`, "still here after a reload");
+        says["/v1/start"] = () => Response.json({ error: "Loki refused: a run is live in this folder.", code: "cli_refused" }, { status: 409 }); await page.click('button:text-is("Continue")'); await page.waitForSelector('[data-testid=goal-page] [role=alert]:has-text("a run is live in this folder")'); await page.waitForSelector('button:text-is("Continue"):not([aria-disabled]):not([aria-busy])');
+        delete says["/v1/start"]; opening = 400; await page.locator('[data-testid=goal-page]').getByLabel("Stop at this cost (USD)").fill("12"); await page.click('summary:text-is("Provider and models")'); await page.locator('[data-testid=goal-page]').getByLabel("Provider").selectOption("claude"); await page.locator('[data-testid=goal-page]').getByLabel("Build model").selectOption("sonnet"); await page.click('button:text-is("Continue")'); await page.waitForSelector('[data-testid=goal-result]:has-text("Working on part 3 of 8.")');
         eq(posts.at(-1), { path: "/v1/start", body: { target: G.working["goal"], repo: "web", provider: "claude", roles: { dev: "sonnet" }, budget: "12", program: true } }, "the same goal, with what was set"); ok(await page.evaluate("document.activeElement !== document.body"), "the focus is not lost"); eq(errors, [], "page errors");
-        programs = [G.stopped]; await page.goto(`${url}#goal/${idOf(G.stopped)}`); await page.reload(); await page.waitForSelector('.detail .qsum:has-text("Stopped: 3 rounds in a row proved nothing new.")'); ok(await page.isVisible('button:text-is("Continue"):enabled'), "one Loki gave up on can be continued");
-        denied = true; await page.reload(); await page.waitForSelector('.nothing:has-text("open the Hub there")');
+        programs = [G.stopped]; await page.goto(`${url}#goal/${idOf(G.stopped)}`); await page.reload(); await page.waitForSelector('[data-testid=goal-result]:has-text("Stopped: 3 rounds in a row proved nothing new.")'); ok(await page.isVisible('button:text-is("Continue"):not([aria-disabled]):not([aria-busy])'), "one Loki gave up on can be continued");
+        denied = true; await page.reload(); await page.waitForSelector('[data-testid=empty]:has-text("open the Hub there")');
       } finally { denied = false; opening = 0; await close(); }
     });
     await leg("G15 a goal held at its spending limit goes on only with a new limit or an explicit no limit, and the request carries it", async () => {
-      programs = [G.capped]; posts.length = 0; const { page, close } = await open("phone", "light", `goal/${idOf(G.capped)}`, ".detail h2"), box = page.getByLabel("New limit, in USD"), go = page.locator('button:text-is("Continue")');
+      programs = [G.capped]; posts.length = 0; const { page, close } = await open("phone", "light", `goal/${idOf(G.capped)}`, '[data-testid=goal-page] h1'), box = page.getByLabel("New limit, in USD"), go = page.locator('button:text-is("Continue")');
       try {
-        has((await page.textContent(".detail"))!, "What was spent under the old limit counts toward the new one"); ok(await go.isDisabled(), "not without a word about the limit"); await box.fill("a lot"); await page.waitForSelector('text=Write the limit as an amount in dollars'); ok(await go.isDisabled(), "not an amount"); await box.fill("7.50"); await go.click(); await page.waitForSelector('.detail .qsum:has-text("Working on part 3 of 8.")');
-        eq(posts.at(-1)!.body, { target: G.capped["goal"], repo: "pay", budget: "7.50", program: true }, "the new limit"); programs = [G.capped]; await page.reload(); await page.getByLabel("Go on with no limit").check(); await go.click(); await page.waitForSelector('.detail .qsum:has-text("Working on")'); eq(posts.at(-1)!.body, { target: G.capped["goal"], repo: "pay", program: true }, "no limit, because a person said so");
+        has((await page.textContent('[data-testid=goal-page]'))!, "What was spent under the old limit counts toward the new one"); ok(await go.isDisabled(), "not without a word about the limit"); await box.fill("a lot"); await page.waitForSelector('text=Write the limit as an amount in dollars'); ok(await go.isDisabled(), "not an amount"); await box.fill("7.50"); await go.click(); await page.waitForSelector('[data-testid=goal-result]:has-text("Working on part 3 of 8.")');
+        eq(posts.at(-1)!.body, { target: G.capped["goal"], repo: "pay", budget: "7.50", program: true }, "the new limit"); programs = [G.capped]; await page.reload(); await page.getByLabel("Go on with no limit").check(); await go.click(); await page.waitForSelector('[data-testid=goal-result]:has-text("Working on")'); eq(posts.at(-1)!.body, { target: G.capped["goal"], repo: "pay", program: true }, "no limit, because a person said so");
       } finally { await close(); }
     });
     await leg("G16 a goal started from the New work dialog shows as a row under Running once Loki has opened it, without a reload", async () => {
-      programs = []; opening = 1500; const { page, close } = await open("desktop", "light", "running", ".nothing, .list .empty");
+      programs = []; opening = 1500; const { page, close } = await open("desktop", "light", "running", 'button[aria-label="Start"]');
       try {
-        await page.click('button[aria-label="New work"]'); await page.fill("#nw-target", "Sell gift cards"); await page.waitForSelector('dialog select:has-text("web")'); await page.getByLabel("Work on this as a long goal, in parts").check(); await page.click('button:text-is("Start the goal")'); await page.click('dialog a:text-is("Follow it under Running")');
-        await page.waitForSelector('.list a.row[data-goal]:has-text("Sell gift cards")'); if (shots) await page.screenshot({ path: join(shots, "desktop-light-starting.png") });
+        await page.click('button[aria-label="Start"]'); await page.fill('dialog textarea', "Sell gift cards"); await page.locator("dialog").getByLabel("Work on it in parts (a long goal)").check(); await page.click('button:text-is("Start the goal")'); await page.click('dialog a:text-is("Follow it")');
+        await page.waitForSelector('[data-row^="goal:"]:has-text("Sell gift cards")'); if (shots) await page.screenshot({ path: join(shots, "desktop-light-starting.png") });
       } finally { opening = 0; await close(); }
     });
   }

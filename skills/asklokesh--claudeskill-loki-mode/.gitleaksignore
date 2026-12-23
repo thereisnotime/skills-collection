@@ -267,3 +267,19 @@ f9b62c3f111a8926d0611b0dc02ac44bd35ea461:tests/min/fixtures/risk-planted.ts:stri
 df3e6052d6f74cf88008702f115033c8387b9c26:tests/min/fixtures/risk-planted.ts:stripe-access-token:23
 b02568aabca90b0198489410a81b0f2e39845234:tests/min/fixtures/ship-open-targets.ts:generic-api-key:42
 7d90132c50b83402c16df5eb1f4c2a0a677c1888:tests/min/fixtures/ship-open-targets.ts:generic-api-key:42
+# a made-up key (sk-test-0123...) of the connections fixture and a plain line of the known holes fixture
+d98d7b75fa140470ea73b149ea74f984b41ffef1:tests/min/fixtures/control-connections.ts:generic-api-key:173
+4b87059b5025a0c097bda218233ea39087d4a55a:tests/min/fixtures/control-connections.ts:generic-api-key:173
+837dd932e7b68e31a8958db2c6c8f890f95caa6a:tests/min/fixtures/control-connections.ts:generic-api-key:173
+fbe8b6289fec1e9acae3e96d6a8064825b4b01c8:tests/min/fixtures/control-connections.ts:generic-api-key:173
+a28ddf3c61805f1bd7f1593fc3c7901efdc30509:tests/min/fixtures/control-connections.ts:generic-api-key:173
+284b310e5bde1c2a0148bb6cfcf496ca77a72cf5:tests/min/fixtures/holes-findings.ts:generic-api-key:54
+736ea53434e9767b7da3ff44f7019265a475b99c:tests/min/fixtures/holes-findings.ts:generic-api-key:54
+c21a714a339e58ca09fe2318cc1481cb97202620:skills/fixtures/demo-receipt/receipt.json:jwt:295
+c21a714a339e58ca09fe2318cc1481cb97202620:skills/fixtures/demo-receipt/events.jsonl:generic-api-key:27
+c21a714a339e58ca09fe2318cc1481cb97202620:tests/min/fixtures/receipt-without-proof/receipt.json:jwt:114
+c21a714a339e58ca09fe2318cc1481cb97202620:tests/min/fixtures/receipt-without-proof/events.jsonl:generic-api-key:6
+af1db07a98150eaba267bd268d4e581f3013b586:skills/fixtures/demo-receipt/receipt.json:jwt:295
+af1db07a98150eaba267bd268d4e581f3013b586:skills/fixtures/demo-receipt/events.jsonl:generic-api-key:27
+af1db07a98150eaba267bd268d4e581f3013b586:tests/min/fixtures/receipt-without-proof/receipt.json:jwt:114
+af1db07a98150eaba267bd268d4e581f3013b586:tests/min/fixtures/receipt-without-proof/events.jsonl:generic-api-key:6

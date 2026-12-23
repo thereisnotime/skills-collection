@@ -33,6 +33,7 @@ import type { IntentRevision } from "./steer.ts";
 import { REPO_ROOT } from "./paths.ts";
 import { actorOf, policyWords, type Actor } from "./run_identity.ts"; import { runIsolation } from "../providers/claude_flags.ts";
 import { getVersion } from "../version.ts";
+import { label, partsOf } from "./label_gate.ts";
 import { resolveClaudeModel } from "./claude_model.ts";
 import { currentLabel, LABEL_DEFINITION_VERSION, type EventEnvelope, type PushRefusal, type Verdict } from "../engine10/types.ts"; import { adapterIdentity } from "../runner/providers.ts";
 
@@ -485,7 +486,7 @@ async function signedReceiptFacts(runDir: string, runId: string, events: readonl
   const lastCancel = events.findLastIndex((e) => isCancelDone(e));
   if (lastCancel >= 0 && (jwt !== null || r["log_seal"] === true) && events[lastCancel + 1]?.type !== "log.sealed") return { problem: "the cancel run.completed is not followed by its log.sealed line; the seal was removed" };
   const v = currentLabel(String(r["verdict"] ?? "")), np = r["not_proven"];
-  return { receipt: r, trusted: (signed ? ck : sealedAt[0]!) + 1, verdict: v === "VERIFIED" || v === "NOT_PROVEN" || v === "ALREADY_SATISFIED" || v === "SPEC_CONFLICT" ? v : "FAILED", seal: { receipt_sha256: hash, head_sha: r["head_sha"], signed: jwt !== null, path: file, not_proven: Array.isArray(np) ? np.filter((x): x is string => typeof x === "string") : [] } };
+  return { receipt: r, trusted: (signed ? ck : sealedAt[0]!) + 1, verdict: v === "VERIFIED" ? label(v, partsOf([r])) /* a receipt sealed without the record of its check publishes as not proven */ : v === "NOT_PROVEN" || v === "ALREADY_SATISFIED" || v === "SPEC_CONFLICT" ? v : "FAILED", seal: { receipt_sha256: hash, head_sha: r["head_sha"], signed: jwt !== null, path: file, not_proven: Array.isArray(np) ? np.filter((x): x is string => typeof x === "string") : [] } };
 }
 
 /** The run branch must still sit on the sealed head_sha, or on commits that pass onlyWallPublish (this run's trailer, only sealed Wall files, byte-equal to the seal). Anything else was added after the seal.
@@ -628,7 +629,7 @@ function trustedLog(events: readonly EventEnvelope[], raw: string): { events: re
 function stagesResumable(repoDir: string, runId: string, events: readonly EventEnvelope[]): boolean {
   if (!branchExists(repoDir, runId) || cancelTailProblem(events)) return false;
   try {
-    const tl = trustedLog(events, readFileSync(join(repoDir, eventsRelPath(runId)), "utf8")), rp = resumePoint(tl.events, tl.raw);
+    const text = readFileSync(join(repoDir, eventsRelPath(runId)), "utf8"), tl = trustedLog(events, text.slice(0, text.lastIndexOf("\n") + 1)), rp = resumePoint(tl.events, tl.raw); // a half-written last line (a full disk) is cut by the next start (repairTornTail), so it is not counted here either
     if (!rp.ok || rp.skip.length === 0) return false;
     const base = tl.events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data["base_sha"];
     if (typeof base === "string" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(base)) safeGit(repoDir, ["cat-file", "-e", `${base}^{commit}`]);
@@ -844,7 +845,14 @@ export function noticeOf(repoDir: string, runDir: string, result: RunResult): im
 export function resultOfRun(runDir: string, runId: string): RunResult | null {
   const events = readEvents(join(runDir, "events.jsonl")); if (!events.length) return null;
   const kept = readRunResult(runDir, runId), end = events.findLast((e) => e.type === "run.completed" || e.type === "run.resumed");
-  return kept && end?.type === "run.completed" && kept.at === end.ts ? kept : resultFrom(runDir, runId, events);
+  const r = kept && end?.type === "run.completed" && kept.at === end.ts ? kept : resultFrom(runDir, runId, events);
+  return readReceiptJson(join(runDir, "receipt.json")) ? r : withoutReceipt(r);
+}
+/** A label that says the work is proven stands on the receipt: with receipt.json gone or unreadable the run reads UNCHECKED, as `loki verify` says. */
+function withoutReceipt(r: RunResult): RunResult {
+  if (!["VERIFIED", "TESTED", "ALREADY_SATISFIED"].includes(r.label)) return r;
+  const what = "the receipt of this run is missing or cannot be read";
+  return { ...r, label: "UNCHECKED", verdict: "UNCHECKED", done: "nothing is shown as proven without the receipt", left: [{ id: "no-receipt", kind: "no receipt", what, cause: null, raw: what }], who: "you", next: { command: null, say: "Put receipt.json back, or run the task again" } };
 }
 /** Writes result.json when nothing can change the result any more, and returns the result. Called at the end of a run and at the end of its last check. */
 export function settleResult(runDir: string, runId: string): RunResult | null {

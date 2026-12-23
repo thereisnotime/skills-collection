@@ -8,6 +8,7 @@
 // through one server process per file on a local disk: SQLite locking over a network volume is not relied on (the v1 bound, plan decision 3).
 // A lease is fenced by a token the server mints and returns once: heartbeat, complete and fail need it and state 'leased', so a worker whose
 // lease expired and was taken by another gets 409 and can change nothing.
+import { readCell } from "../../db/unreadable.ts";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { changeIdFor } from "../../../../../loki-ts/src/engine10/events.ts";
@@ -15,10 +16,11 @@ import { redactSecrets } from "../../../../../loki-ts/src/util/redact.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { recordAction } from "../audit.ts";
 import { reachedRepos } from "../../db/caps.ts";
-import { dbOf, hasTable } from "../../db/migrate.ts";
+import { dbOf, hasColumn, hasTable } from "../../db/migrate.ts";
 import { repoOrgOf, tenantOf } from "../../db/tenancy.ts";
 import { isLoopbackHost, tenancyOn } from "../auth.ts";
 import { campaignTick } from "./campaigns.ts";
+import { actRefusal } from "./decisions.ts";
 import type { RouteCtx } from "./index.ts";
 import { originOk } from "./start.ts";
 import { sameOrigin } from "./session_control.ts";
@@ -32,7 +34,7 @@ export const queueOn = (env: Record<string, string | undefined>): boolean => (en
 
 // HUB-QUEUE: "answer" is a BLOCKED answer saved on the Hub for a run that ran elsewhere; the worker of its repository runs `loki answer <run>`.
 // F5 (#828): "part" is one attempt of one part of a program whose driver runs on another machine (loki-ts/src/plan/driver.ts startProgram, remote).
-export const KINDS = ["start", "trigger.job", "task", "answer", "part"] as const;
+export const KINDS = ["start", "trigger.job", "task", "answer", "part", "scan"] as const;
 /** What a lease takes when it names no kinds: never a B2 campaign task, which only `loki queue campaign work` runs. */
 const DEFAULT_LEASE_KINDS = ["start", "trigger.job"] as const;
 /** B2: a campaign task item's ref, request and repository, as only the campaign pump writes them (enqueue with o.internal). */
@@ -144,10 +146,13 @@ function record(sqlite: Database, at: string, kind: string, id: string, result: 
 // reads the same value inside its own transaction and the history of who halted or capped is the audit trail. The retention sweep in enqueue
 // removes only queue.% rows, never these. No row: not halted and no cap (the server's own LOKI_QUEUE_MAX_OPEN still applies).
 const SETTINGS_KIND = "hub.queue_settings";
+const SETTINGS_LOST = "the queue settings could not be read; turn the halt off to hand work out again";
 export type QueueSettings = { halted: boolean; reason: string | null; max_open: number | null; at: string | null; by: string | null };
 export function queueSettings(sqlite: Database, target = "*"): QueueSettings {
   const r = sqlite.query("select ts, actor, detail from actions where kind = ? and target = ? order by id desc limit 1").get(SETTINGS_KIND, target) as { ts: string; actor: string; detail: string | null } | null;
   const d = (r ? parseJson(r.detail) : null) as { halted?: unknown; reason?: unknown; max_open?: unknown } | null;
+  // a setting that cannot be read hands nothing out: the Hub reads as halted, and an organisation takes nothing new, until it is saved again
+  if (r && typeof d?.halted !== "boolean") return { halted: target === "*", reason: target === "*" ? SETTINGS_LOST : null, max_open: target === "*" ? null : 0, at: r.ts, by: r.actor };
   const cap = d && Number.isInteger(d.max_open) && (d.max_open as number) >= 0 ? (d.max_open as number) : null;
   return { halted: d?.halted === true, reason: typeof d?.reason === "string" ? d.reason : null, max_open: cap, at: r?.ts ?? null, by: r?.actor ?? null };
 }
@@ -283,6 +288,9 @@ export function enqueue(sqlite: Database, b: EnqueueIn, o: { now?: Date; limits?
     if (typeof rq.change_id !== "string" || !/^program-[0-9a-f]{16}$/.test(rq.change_id) || typeof rq.provider !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(rq.provider)) return bad("a part item needs the program's change id and provider", "bad_part");
     if (!issue || typeof issue.title !== "string" || typeof issue.body !== "string" || issue.title.trim() === "" || typeof rq.slice !== "string" || rq.slice.trim() === "") return bad("a part item carries its task (slice) and its issue file (title and body, its tagged goal lines word for word)", "bad_part");
   }
+  if (kind === "scan") { // a scan of one repository's dependency files (routes/holes.ts); only a worker that asks for kind scan by name takes it
+    if (repo === null || repo.startsWith("checkout.local/") || ref !== `scan:${repo}`) return bad("a scan item needs ref scan:<owner/name> and that repository", "bad_scan");
+  }
   if (kind === "trigger.job") {
     const spec = (request as { spec?: unknown }).spec;
     if (typeof spec !== "string" || spec.trim() === "" || spec.trim().startsWith("-") || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(spec)) return bad("a trigger.job request needs a spec that does not begin with a dash and has no control characters", "bad_spec");
@@ -336,8 +344,7 @@ const endingCols = new WeakMap<Database, boolean>();
 export function hasEndings(sqlite: Database): boolean {
   let v = endingCols.get(sqlite);
   if (v === undefined) {
-    try { v = (sqlite.query("pragma table_info(queue_items)").all() as { name: string }[]).some((c) => c.name === "held_reason"); }
-    catch { v = !!sqlite.query("select 1 x from information_schema.columns where table_name = 'queue_items' and column_name = 'held_reason' and table_schema = current_schema()").get(); }
+    v = hasColumn(sqlite, "queue_items", "held_reason");
     endingCols.set(sqlite, v);
   }
   return v;
@@ -350,8 +357,7 @@ const epochCols = new WeakMap<Database, boolean>();
 export function hasLeaseEpoch(sqlite: Database): boolean {
   let v = epochCols.get(sqlite);
   if (v === undefined) {
-    try { v = (sqlite.query("pragma table_info(queue_items)").all() as { name: string }[]).some((c) => c.name === "lease_epoch"); }
-    catch { v = !!sqlite.query("select 1 x from information_schema.columns where table_name = 'queue_items' and column_name = 'lease_epoch' and table_schema = current_schema()").get(); }
+    v = hasColumn(sqlite, "queue_items", "lease_epoch");
     epochCols.set(sqlite, v);
   }
   return v;
@@ -371,7 +377,7 @@ const staleEpoch = (r: Row, given: unknown): QueueResult | null => {
   return { status: 409, body: { error: "this lease was taken again since; the epoch is stale", code: "stale_epoch" } };
 };
 
-/** Returns expired leases to queued (attempts + 1), or fails them once attempts reach max_attempts. Called inside the lease transaction only. */
+/** Returns expired leases to queued with one more loss, and holds an item at its third (a store from before 13.5.0 counts an attempt and fails it at max_attempts). Called inside the lease transaction only. */
 function sweepExpired(sqlite: Database, now: string, except: string | null = null): void {
   const expired = sqlite.query(`select id, attempts, max_attempts, lease_owner, ref from queue_items where state = 'leased' and lease_expires_at <= ? and id is not ?`).all(now, except) as Pick<Row, "id" | "attempts" | "max_attempts" | "lease_owner" | "ref">[];
   const endings = hasEndings(sqlite);
@@ -428,19 +434,24 @@ export function lease(sqlite: Database, b: LeaseIn, o: { now?: Date; limits?: Qu
     const capped = reachedRepos(sqlite, t); // #862: work of a project that has spent its month waits in the queue
     if (hasRepo && repo !== null && capped.includes(repo)) { out = { status: 200, body: { item: null, reason: "spend_cap", repo } }; return; }
     if (hasRepo && repo !== null && full.includes(repo)) { out = { status: 200, body: { item: null, reason: "limit_repo", repo, max_active_per_repo: lim.maxActivePerRepo } }; return; }
+    // a held item gave its place to the others of its campaign: let go again it waits for one, so no more of a campaign run at once than it was given
+    const wide = hasTable(sqlite, "campaign_items") ? (sqlite.query("select ci.campaign_id id from campaign_items ci join campaigns c on c.id = ci.campaign_id join queue_items q on q.id = ci.queue_item_id where ci.state = 'queued' and q.state = 'leased' group by ci.campaign_id, c.concurrency having count(*) >= c.concurrency").all() as { id: string }[]).map((r) => r.id) : [];
+    const notWide = wide.length ? `not exists (select 1 from campaign_items ci where ci.queue_item_id = queue_items.id and ci.campaign_id in (${wide.map(() => "?").join(", ")}))` : "";
     const notCapped = capped.length ? ` and (repo is null or repo not in (${capped.map(() => "?").join(", ")}))` : "";
     const kindIn = kinds.map(() => "?").join(", "), fullIn = full.map(() => "?").join(", ");
     const where = [`state = 'queued'`, `kind in (${kindIn})`, ...(hasRepo ? [repo === null ? "repo is null" : "repo = ?"] : []), ...(full.length && !hasRepo ? [`(repo is null or repo not in (${fullIn}))`] : []),
       ...(notCapped ? [notCapped.replace(" and ", "")] : []),
+      ...(notWide ? [notWide] : []),
       ...(o.org !== undefined ? ["org_id = ?"] : []),
       ...(hasTable(sqlite, "stops") ? ["not exists (select 1 from stops s where s.lifted_at is null and (s.kind = 'all' or (s.kind = 'org' and s.target = queue_items.org_id) or (s.kind = 'goal' and substr(queue_items.ref, 1, length(s.target) + 6) = 'part:' || s.target || ':' and (s.org_id is null or s.org_id = queue_items.org_id)) or (s.kind = 'run' and queue_items.ref = 'run:' || s.target and (s.org_id is null or s.org_id = queue_items.org_id))))"] : []), // a stopped scope hands out nothing, also what is queued after the stop
       ...(hasEndings(sqlite) ? ["held_reason is null"] : []), // a held item waits for a person and is never leased
       DEFERRED_UNTIL]; // F5 (#828): an item handed back for a provider wait is not leased before its not_before
-    const args: string[] = [...kinds, ...(hasRepo && repo !== null ? [repo] : []), ...(full.length && !hasRepo ? full : []), ...capped, ...(o.org !== undefined ? [o.org] : []), now];
+    const args: string[] = [...kinds, ...(hasRepo && repo !== null ? [repo] : []), ...(full.length && !hasRepo ? full : []), ...capped, ...wide, ...(o.org !== undefined ? [o.org] : []), now];
     const pick = sqlite.query(`select * from queue_items where ${where.join(" and ")} order by priority desc, created_at, rowid limit 1`).get(...args) as Row | null;
     if (!pick) {
       const waiting = full.length > 0 && !!sqlite.query(`select 1 from queue_items where state = 'queued' and kind in (${kindIn})${hasRepo ? (repo === null ? " and repo is null" : " and repo = ?") : ""}${notCapped}${hasEndings(sqlite) ? " and held_reason is null" : ""} limit 1`).get(...kinds, ...(hasRepo && repo !== null ? [repo] : []), ...capped);
-      out = { status: 200, body: { item: null, reason: waiting ? "limit_repo" : capped.length ? "spend_cap" : "empty" } };
+      const behind = notWide !== "" && !!sqlite.query(`select 1 from queue_items where state = 'queued'${hasEndings(sqlite) ? " and held_reason is null" : ""} and ${notWide.replace("not exists", "exists")} limit 1`).get(...wide);
+      out = { status: 200, body: { item: null, reason: waiting ? "limit_repo" : capped.length ? "spend_cap" : behind ? "limit_campaign" : "empty" } };
       return;
     }
     const token = randomBytes(24).toString("base64url"), expires = new Date(t.getTime() + secs * 1000).toISOString();
@@ -725,9 +736,7 @@ export function mount(ctx: RouteCtx): void {
   const g = queueGuard(ctx, "work queue");
   if (!g) return;
   const { app, guard, send } = g, sqlite = ctx.sqlite!;
-  hasLeaseEpoch(sqlite);
-  hasEndings(sqlite);
-  standStill(sqlite, new Date()); // a Hub that was down gives every held lease one more life before anything is swept
+  if (hasTable(sqlite, "queue_items")) standStill(sqlite, new Date()); // a Hub that was down gives every held lease one more life before anything is swept
   const scoped = askingOrg;
   // #828, #860: a token enqueues only for its own organisation's repositories (enqueue checks it), the owner for any. The open-item caps apply to all
   // alike; the halt stops leasing, not enqueueing. A token reads and cancels its organisation's items only.
@@ -762,8 +771,9 @@ export function mount(ctx: RouteCtx): void {
   app.post("/v1/queue/items/:id/fail", async (c) => send(c, await guard(c, (b) => finish(sqlite, c.req.param("id"), "fail", b))));
   app.post("/v1/queue/items/:id/release", async (c) => send(c, await guard(c, (b) => release(sqlite, c.req.param("id"), b))));
   app.post("/v1/queue/items/:id/hold", async (c) => send(c, await guard(c, (b) => hold(sqlite, c.req.param("id"), b))));
-  app.post("/v1/queue/items/:id/unhold", async (c) => send(c, await guard(c, () => (currentActor()?.kind === "service" ? { status: 403, body: { error: "only a person can put a held item back", code: "person_only" } } : itemHere(c.req.param("id")) ? unhold(sqlite, c.req.param("id"), { by: actorLabel() }) : { status: 404, body: { error: "queue item not found", code: "item_not_found" } }))));
-  app.post("/v1/queue/items/:id/cancel", async (c) => send(c, await guard(c, (b) => (itemHere(c.req.param("id")) ? cancel(sqlite, c.req.param("id"), { stop: stopOf(b) }) : { status: 404, body: { error: "queue item not found", code: "item_not_found" } }))));
+  const noAct = (act: "retry" | "stop", id: string): QueueResult | null => { const no = actRefusal(ctx.db, act, id); return no ? { status: no.status, body: no.body } : null; };
+  app.post("/v1/queue/items/:id/unhold", async (c) => send(c, await guard(c, () => (currentActor()?.kind === "service" ? { status: 403, body: { error: "only a person can put a held item back", code: "person_only" } } : noAct("retry", c.req.param("id")) ?? (itemHere(c.req.param("id")) ? unhold(sqlite, c.req.param("id"), { by: actorLabel() }) : { status: 404, body: { error: "queue item not found", code: "item_not_found" } })))));
+  app.post("/v1/queue/items/:id/cancel", async (c) => send(c, await guard(c, (b) => noAct("stop", c.req.param("id")) ?? (itemHere(c.req.param("id")) ? cancel(sqlite, c.req.param("id"), { stop: stopOf(b) }) : { status: 404, body: { error: "queue item not found", code: "item_not_found" } }))));
   // HUB-QUEUE: on a non-loopback Hub the start actions exist only as enqueues (the loopback router that spawns is never registered there), behind the
   // same guard as the queue: the owner token (tokenGuard; auth.ts declares each `machine`, so a scoped token gets 403), no browser Origin, JSON only.
   if (app === ctx.app && ctx.act !== ctx.app) {
@@ -905,7 +915,7 @@ export function hubStartIssues(ctx: RouteCtx, body: unknown): QueueResult | null
  *  has it in its result, an answer names it), else the start item of its change. Those names come from whoever queued or ran the item, so an item of another
  *  organisation than the run's is never it: the run's answer would go to that organisation's runner, and its stop would end nothing. */
 export function itemOfRun(sqlite: Database, source: string, run: string, change: string | null, open = false): { id: string; kind: string; state: string } | null {
-  return sqlite.query(`select id, kind, state from queue_items where (ref = ? or json_extract(request, '$.resume.run_id') = ? or json_extract(result, '$.run_id') = ? or (change_id = ? and kind = 'start'))
+  return sqlite.query(`select id, kind, state from queue_items where (ref = ? or json_extract(case when json_valid(request) then request end, '$.resume.run_id') = ? or json_extract(case when json_valid(result) then result end, '$.run_id') = ? or (change_id = ? and kind = 'start'))
     and coalesce(org_id, '') = coalesce((select org_id from runs where source_id = ? and run_id = ?), org_id, '')
     and kind in ('start', 'answer')${open ? ` and state in ${OPEN}` : ""} order by created_at desc, rowid desc limit 1`).get(`answer:${run}`, run, run, change, source, run) as { id: string; kind: string; state: string } | null;
 }
@@ -982,7 +992,7 @@ export function hubAnswerItem(sqlite: Database | undefined, queueOn: boolean, a:
   const repo = itemRepo ?? (a.originRepo ? normRepo(a.originRepo.replace(/^https?:\/\/github\.com\//i, "")) : "");
   if (!REPO_RE.test(repo)) return { error: "the run recorded no GitHub repository, so no worker can be chosen for this answer; run loki answer in its folder", code: "no_repo" };
   const text = a.decide ? null : (a.answer ?? "").trim();
-  const waiting = openAnswers(sqlite, a.source, a.run).find((x) => { const rq = JSON.parse(x.request) as { answer?: string; decide?: boolean }; return a.decide ? rq.decide === true : rq.answer === text; });
+  const waiting = openAnswers(sqlite, a.source, a.run).find((x) => { const rq = (readCell(x.request, true) ?? {}) as { answer?: string; decide?: boolean }; return a.decide ? rq.decide === true : rq.answer === text; });
   if (waiting) return { item_id: waiting.id, deduped: true };
   const key = `answer:${sha(`${a.source}\n${a.run}\n${text ?? "decide"}${a.again ? `\n${a.again}` : ""}`).slice(0, 32)}`;
   const said = a.decide ? { decide: true } : { answer: text };

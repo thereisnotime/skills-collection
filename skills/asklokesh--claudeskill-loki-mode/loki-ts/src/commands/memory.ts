@@ -3,6 +3,8 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { StringDecoder } from "node:string_decoder";
 import { resolve } from "node:path";
 import { mkdir } from "node:fs/promises";
+import { readLines } from "../util/atomic.ts";
+import { LokiToolError } from "../mcp/contract.ts";
 import { REGISTRY, suggestWord } from "../cli/registry.ts";
 import { BOLD, GREEN, YELLOW, CYAN, NC } from "../util/colors.ts";
 import { homeLokiDir } from "../util/paths.ts";
@@ -20,43 +22,40 @@ import { captureDisabled, consolidate, ensureStore, getStats, ingestFromSummary,
 
 const LEARNINGS_DIR = resolve(homeLokiDir(), "learnings");
 
-// Count lines containing "description" -- mirrors bash `grep -c '"description"'`.
-function countDescriptionLines(file: string): number {
-  if (!existsSync(file)) return 0;
-  try {
-    const txt = readFileSync(file, "utf-8");
-    let n = 0;
-    for (const line of txt.split("\n")) {
-      if (line.includes('"description"')) n++;
-    }
-    return n;
-  } catch {
-    return 0;
-  }
+/** One learnings file's entries (lines of JSON that carry a description; header lines are skipped), the damaged lines, and whether the file can be read at all (a damaged file with no line left that parses cannot). */
+function learned(kind: string): { rows: Rec[]; dropped: number; unreadable: boolean } {
+  const r = readLines(resolve(LEARNINGS_DIR, `${kind}.jsonl`));
+  return { rows: (r.rows as Rec[]).filter((e) => e && typeof e["description"] === "string"), dropped: r.dropped, unreadable: r.why === "unreadable" || (r.dropped > 0 && r.rows.length === 0) };
+}
+
+/** The entries of a file that must be readable: one that is not stops the command, it is never shown or exported as empty. */
+function learningEntries(kind: string): Rec[] {
+  const l = learned(kind), file = resolve(LEARNINGS_DIR, `${kind}.jsonl`);
+  if (l.unreadable) throw Object.assign(new Error(file), { code: "it is not readable", path: file });
+  if (l.dropped) process.stderr.write(`loki memory: ${l.dropped} damaged line(s) in ${file} are not counted\n`);
+  return l.rows;
 }
 
 export async function runMemoryList(json = false): Promise<number> {
-  await mkdir(LEARNINGS_DIR, { recursive: true });
-
-  const patterns = countDescriptionLines(resolve(LEARNINGS_DIR, "patterns.jsonl"));
-  const mistakes = countDescriptionLines(resolve(LEARNINGS_DIR, "mistakes.jsonl"));
-  const successes = countDescriptionLines(resolve(LEARNINGS_DIR, "successes.jsonl"));
+  const [patterns, mistakes, successes] = LEARNING_KINDS.map((k) => { const l = learned(k); if (l.dropped) process.stderr.write(`loki memory: ${l.dropped} damaged line(s) in ${k}.jsonl are not counted\n`); return l.unreadable ? null : l.rows.length; }) as [number | null, number | null, number | null];
+  const rc = [patterns, mistakes, successes].includes(null) ? 1 : 0;
+  if (rc) process.stderr.write(`loki memory: some learnings in ${LEARNINGS_DIR} cannot be read. Nothing was changed. Check that you own that folder and that its files are not damaged, then run this again.\n`);
 
   if (json) {
     process.stdout.write(`${JSON.stringify({ patterns, mistakes, successes, learnings_path: LEARNINGS_DIR }, null, 2)}\n`);
-    return 0;
+    return rc;
   }
 
   process.stdout.write(`${BOLD}Cross-Project Learnings${NC}\n`);
   process.stdout.write(`\n`);
-  process.stdout.write(`  Patterns:  ${GREEN}${patterns}${NC}\n`);
-  process.stdout.write(`  Mistakes:  ${YELLOW}${mistakes}${NC}\n`);
-  process.stdout.write(`  Successes: ${CYAN}${successes}${NC}\n`);
+  process.stdout.write(`  Patterns:  ${GREEN}${patterns ?? "cannot be read"}${NC}\n`);
+  process.stdout.write(`  Mistakes:  ${YELLOW}${mistakes ?? "cannot be read"}${NC}\n`);
+  process.stdout.write(`  Successes: ${CYAN}${successes ?? "cannot be read"}${NC}\n`);
   process.stdout.write(`\n`);
   process.stdout.write(`Location: ${LEARNINGS_DIR}\n`);
   process.stdout.write(`\n`);
   process.stdout.write(`Use 'loki memory show <type>' to view entries\n`);
-  return 0;
+  return rc;
 }
 
 export async function runMemoryIndex(rebuild: boolean): Promise<number> {
@@ -80,20 +79,6 @@ function printStoreJson(file: string, none: string): number {
 }
 
 const LEARNING_KINDS = ["patterns", "mistakes", "successes"] as const;
-
-/** One learnings file's entries: lines of JSON that carry a description; header lines are skipped. */
-function learningEntries(kind: string): Rec[] {
-  const file = resolve(LEARNINGS_DIR, `${kind}.jsonl`);
-  if (!existsSync(file)) return [];
-  const out: Rec[] = [];
-  for (const line of readFileSync(file, "utf-8").split("\n")) {
-    try {
-      const e = JSON.parse(line) as Rec;
-      if (e && typeof e["description"] === "string") out.push(e);
-    } catch { /* blank or damaged line */ }
-  }
-  return out;
-}
 
 const learningsHeader = (): string => `${JSON.stringify({ version: "1.0", created: new Date().toISOString().replace(/\.\d+Z$/, "Z") })}\n`;
 
@@ -176,18 +161,21 @@ async function runStoreSub(sub: string, argv: readonly string[]): Promise<number
       for (const k of LEARNING_KINDS) {
         const file = resolve(LEARNINGS_DIR, `${k}.jsonl`);
         if (!existsSync(file)) continue;
-        const seen = new Set<string>(), keep: Rec[] = [];
-        let n = 0, dup = 0;
-        for (const line of readFileSync(file, "utf-8").split("\n")) {
-          let e: Rec;
-          try { e = JSON.parse(line) as Rec; } catch { continue; }
-          if (typeof e["description"] !== "string") { if (e["version"] !== undefined) keep.push(e); continue; }
+        const seen = new Set<string>(), keep: string[] = [];
+        let n = 0, dup = 0, bad = 0;
+        for (const raw of readFileSync(file, "latin1").split("\n")) { // latin1 keeps every byte of a line as it was, a damaged one too
+          if (!raw.trim()) continue;
+          let e: Rec | null;
+          try { e = JSON.parse(Buffer.from(raw, "latin1").toString("utf8")) as Rec; } catch { e = null; }
+          if (!e || typeof e !== "object" || Array.isArray(e)) { bad++; keep.push(raw); continue; } // never dropped: a person may mend it
+          if (typeof e["description"] !== "string") { keep.push(raw); continue; } // nothing to compare: kept as it is
           const h = e["description"].trim().toLowerCase();
-          if (seen.has(h)) dup++; else { seen.add(h); keep.push(e); n++; }
+          if (seen.has(h)) dup++; else { seen.add(h); keep.push(raw); n++; }
         }
-        writeFileSync(file, keep.map((e) => `${JSON.stringify(e)}\n`).join(""));
+        writeFileSync(file, keep.map((l) => `${l}\n`).join(""), "latin1");
         kept += n; removed += dup;
         process.stdout.write(dup ? `${k}: kept ${n}, removed ${dup} duplicates\n` : `${k}: ${n} entries (no duplicates)\n`);
+        if (bad) process.stdout.write(`${k}: ${bad} line(s) could not be read; they are kept as they are\n`);
       }
       process.stdout.write(`\nTotal: kept ${kept} unique entries, removed ${removed} duplicates\n`);
       return 0;
@@ -269,7 +257,7 @@ export function eachLine(abs: string, onLine: (line: string, no: number) => void
 // Case-insensitive substring search over run files, decisions and semantic memory under <root>/.loki. Nothing is read through a symlink: a symlinked .loki is refused
 // (no hits), and every directory and file must resolve to its own lexical path under the real .loki. A file with more than one hard link (st_nlink > 1) is refused too.
 // Printed fields pass through the shared secret redactor; a multi-line PEM private key is withheld from its BEGIN line (redacted) through its END line (never matched or printed). The Bun route covers decisions, runs and semantic memory only.
-export function searchMemory(root: string, text: string): MemoryHit[] {
+export function searchMemory(root: string, text: string, unread: string[] = []): MemoryHit[] {
   const needle = text.toLowerCase();
   const hits: MemoryHit[] = [];
   let base: string;
@@ -285,7 +273,7 @@ export function searchMemory(root: string, text: string): MemoryHit[] {
   const scan = (abs: string, rel: string, runId: string): void => {
     try {
       const st = lstatSync(abs);
-      if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1 || !inside(abs)) return;
+      if (st.isSymbolicLink() || !st.isFile() || st.nlink > 1 || realpathSync(abs) !== abs) return; // thrown, not swallowed: Bun cannot resolve a file it may not open
       const date = st.mtime.toISOString().slice(0, 10);
       let inPem = false;
       eachLine(abs, (ln, no) => {
@@ -296,10 +284,11 @@ export function searchMemory(root: string, text: string): MemoryHit[] {
         if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(ln) && !/-----END [A-Z ]*PRIVATE KEY-----/.test(ln)) inPem = true;
         if (ln.toLowerCase().includes(needle)) hits.push({ run_id: red(runId), date, file: red(rel), line: no, text: red(ln.trim()).slice(0, 200) });
       });
-    } catch { /* unreadable file: no hits */ }
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") unread.push(red(rel)); } // said by the caller: not the same as no match
   };
   const names = (dir: string): string[] => {
-    try { return lstatSync(dir).isDirectory() && inside(dir) ? readdirSync(dir).sort() : []; } catch { return []; }
+    try { return lstatSync(dir).isDirectory() && inside(dir) ? readdirSync(dir).sort() : []; }
+    catch (e) { if (!["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) unread.push(red(dir)); return []; }
   };
   for (const id of names(resolve(base, "runs"))) {
     for (const f of names(resolve(base, "runs", id))) scan(resolve(base, "runs", id, f), `.loki/runs/${id}/${f}`, id);
@@ -371,6 +360,18 @@ export function runKnowledge(argv: readonly string[]): number | Promise<number> 
 }
 
 export async function runMemory(argv: readonly string[]): Promise<number> {
+  try {
+    return await memoryCommand(argv);
+  } catch (e) {
+    const { code, path, message } = e as { code?: string; path?: string; message?: string };
+    if (!(e instanceof LokiToolError) && typeof code !== "string") throw e;
+    process.stderr.write(e instanceof LokiToolError ? `loki memory: stopped: ${message}. ${e.hint}\n` : `loki memory: stopped: ${path ?? "a learnings or memory file"} could not be read or written (${code}). What was already saved is kept. Check that you own that folder and file, then run this again.\n`);
+    if (process.env["LOKI_DEBUG"] === "1") process.stderr.write(`${(e as Error).stack}\n`);
+    return 1;
+  }
+}
+
+async function memoryCommand(argv: readonly string[]): Promise<number> {
   if (argv.length === 0) {
     // Bare `loki memory`: the learnings summary followed by this repo's PR lessons.
     const rc = await runMemoryList();
@@ -420,14 +421,15 @@ export async function runMemory(argv: readonly string[]): Promise<number> {
       if (unknownFlag("search", argv.slice(1), ["--json"], SEARCH_USAGE)) return 2;
       const text = argv.slice(1).filter((a) => !a.startsWith("-")).join(" ").trim();
       if (!text) { process.stderr.write(`${SEARCH_USAGE}\n`); return 2; }
-      const hits = searchMemory(process.cwd(), text);
+      const unread: string[] = [], hits = searchMemory(process.cwd(), text, unread), rc = unread.length && hits.length === 0 ? 1 : 0;
+      if (unread.length) process.stderr.write(`loki memory search: ${unread.length} file(s) or folder(s) could not be read, so they were not searched: ${unread.slice(0, 5).join(", ")}\n`);
       if (argv.slice(1).includes("--json")) {
         process.stdout.write(`${JSON.stringify(hits, null, 2)}\n`);
-        return 0;
+        return rc;
       }
-      if (hits.length === 0) process.stdout.write(`No matches for '${text}'\n`);
+      if (hits.length === 0) process.stdout.write(rc ? `Could not search all of memory for '${text}': no match in what could be read\n` : `No matches for '${text}'\n`);
       for (const h of hits) process.stdout.write(`${h.run_id}  ${h.date}  ${h.file}:${h.line}: ${h.text}\n`);
-      return 0;
+      return rc;
     }
     case "promote": {
       const id = argv[1];

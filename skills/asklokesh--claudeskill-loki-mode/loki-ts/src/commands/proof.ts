@@ -9,6 +9,8 @@
 // installed; the bash cmd_proof (autonomy/loki) hands these subcommands to this
 // file and keeps only releases, passport and chain.
 
+import { readRecord } from "../util/atomic.ts";
+import { receiptUsd } from "../providers/provider_cost.ts";
 import { cpSync, existsSync, mkdirSync, readdirSync, statSync, readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -20,7 +22,7 @@ import { run } from "../util/shell.ts";
 import { BOLD, GREEN, NC, RED, YELLOW } from "../util/colors.ts";
 import { main as verifyRunMain, verifyReceipt } from "../engine10/verify_cmd.ts";
 import { currentLabel } from "../engine10/types.ts";
-import { runIdGuard } from "../features/receipt_dsse.ts";
+import { outcomeOf, runIdGuard } from "../features/receipt_dsse.ts";
 import { buildAuditBundle, buildPassport, buildReceiptBundle, commitsInRange, receiptsInRange } from "../util/receipt_bundle.ts";
 import { runSecureScan } from "../util/secure_scan.ts";
 import { buildProofFolder } from "../util/receipt_surface.ts";
@@ -111,17 +113,21 @@ type ReceiptRow = { id: string; verdict: string | null; sealed: string | null; c
 function receiptRows(): ReceiptRow[] {
   const dir = join(lokiDir(), "runs");
   let names: string[] = [];
-  try { names = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); } catch { return []; }
+  try { names = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name); }
+  catch (e) { // no runs folder is no receipts; a folder that cannot be read is not
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return [];
+    process.stderr.write(`loki receipt: stopped: ${dir} cannot be read (${code}). Nothing was changed. Check that you own it and can read it, then run this again.\n`);
+    process.exit(2);
+  }
   const rows: ReceiptRow[] = [];
   for (const id of names) {
     const rp = join(dir, id, "receipt.json");
     if (!existsSync(rp)) continue;
-    let d: Record<string, unknown> = {};
-    try { d = JSON.parse(readFileSync(rp, "utf8")) as Record<string, unknown>; } catch { /* unreadable: listed with no verdict */ }
+    const read = readRecord(rp), d = read ?? {}; // a receipt that cannot be read is listed as UNCHECKED
     let sealed: string | null = null;
     try { sealed = statSync(rp).mtime.toISOString(); } catch { /* none */ }
-    const usd = obj(d["cost"])["usd"];
-    rows.push({ id, verdict: typeof d["verdict"] === "string" ? currentLabel(d["verdict"]) : null, sealed, cost_usd: typeof usd === "number" ? usd : null });
+    rows.push({ id, verdict: read === null ? "UNCHECKED" : typeof d["verdict"] === "string" ? currentLabel(outcomeOf(d)) : null, sealed, cost_usd: receiptUsd(d["cost"]) });
   }
   return rows.sort((x, y) => ((x.sealed ?? "") === (y.sealed ?? "") ? (x.id < y.id ? 1 : -1) : (x.sealed ?? "") < (y.sealed ?? "") ? 1 : -1));
 }
@@ -134,7 +140,7 @@ function listProofs(asJson = false): number {
     return 0;
   }
   process.stdout.write(`${pad("RUN_ID", 34)}  ${pad("SEALED", 20)}  ${pad("VERDICT", 18)}  COST_USD\n`);
-  for (const r of rows) process.stdout.write(`${pad(r.id, 34)}  ${pad((r.sealed ?? "-").slice(0, 19), 20)}  ${pad(r.verdict ?? "-", 18)}  ${r.cost_usd === null ? "-" : r.cost_usd.toFixed(4)}\n`);
+  for (const r of rows) process.stdout.write(`${pad(r.id, 34)}  ${pad((r.sealed ?? "-").slice(0, 19), 20)}  ${pad(r.verdict ?? "-", 18)}  ${r.cost_usd === null ? "cost not recorded" : r.cost_usd.toFixed(4)}\n`);
   return 0;
 }
 
@@ -240,10 +246,8 @@ async function mdProof(id: string | undefined): Promise<number> {
     process.stdout.write(`**Loki receipt \`${runId}\`: TAMPERED** (${v.reasons.join("; ")})\n`);
     return 1;
   }
-  let r: Record<string, unknown> = {};
-  try {
-    r = JSON.parse(readFileSync(rp, "utf8")) as Record<string, unknown>;
-  } catch {
+  const r = readRecord(rp);
+  if (r === null) {
     process.stderr.write(`${RED}Receipt unreadable:${NC} ${rp}\n`);
     return 1;
   }
@@ -251,13 +255,13 @@ async function mdProof(id: string | undefined): Promise<number> {
   const checks = Array.isArray(r["checks"]) ? (r["checks"] as unknown[]).map(obj) : [];
   const count = (res: string): number => checks.filter((c) => c["result"] === res).length;
   const notProven = Array.isArray(r["not_proven"]) ? (r["not_proven"] as unknown[]).filter((x): x is string => typeof x === "string") : [];
-  const usd = obj(r["cost"])["usd"];
+  const usd = receiptUsd(r["cost"]);
   const out: string[] = [];
-  out.push(`**Loki receipt \`${runId}\`: ${s("verdict") || "verdict unknown"}** (signature ${v.verdict})`, "");
+  out.push(`**Loki receipt \`${runId}\`: ${s("verdict") ? currentLabel(outcomeOf(r)) : "verdict unknown"}** (signature ${v.verdict})`, "");
   if (s("base_sha") && s("head_sha")) out.push(`- Commits: \`${s("base_sha").slice(0, 12)}..${s("head_sha").slice(0, 12)}\``);
   if (checks.length) out.push(`- Checks: ${count("pass")} passed, ${count("fail")} failed, ${count("not_run")} not run`);
   if (notProven.length) out.push(`- Not proven: ${notProven.join("; ")}`);
-  if (typeof usd === "number") out.push(`- Cost: $${usd.toFixed(2)}`);
+  out.push(usd === null ? "- Cost: not recorded" : `- Cost: $${usd.toFixed(2)}`);
   out.push(`- Check it yourself: \`loki verify ${runId}\``);
   const { md: badge } = await runBadgeMd(rp);
   if (badge) out.push("", badge);
@@ -280,15 +284,15 @@ function runReceiptPath(id: string): string | null {
   return existsSync(p) ? p : null;
 }
 
-// Badge text for a run receipt. Green needs BOTH the signature check (verifyReceipt) and the
-// receipt's own verdict to say VERIFIED; nothing else earns a badge.
+// Badge text for a run receipt. Green needs BOTH the signature check (verifyReceipt) and the word the
+// label rule reads in the receipt today (outcomeOf, as the Hub and loki verify read it); nothing else earns a badge.
 async function runBadgeMd(receiptPath: string, linkUrl?: string): Promise<{ md: string | null; why: string }> {
   const bound = runIdGuard(receiptPath, basename(dirname(receiptPath))); // same run-id binding as loki verify: a copied receipt earns no badge
   if (bound) return { md: null, why: `TAMPERED (${bound})` };
   const v = await verifyReceipt(receiptPath);
   let verdict = "";
   try {
-    verdict = String((JSON.parse(readFileSync(receiptPath, "utf8")) as Record<string, unknown>)["verdict"] ?? "");
+    verdict = outcomeOf(JSON.parse(readFileSync(receiptPath, "utf8")) as Record<string, unknown>);
   } catch {
     /* unreadable receipt: verifyReceipt already reports it */
   }
@@ -297,7 +301,7 @@ async function runBadgeMd(receiptPath: string, linkUrl?: string): Promise<{ md: 
     : v.verdict === "VERIFIED" && verdict === "ALREADY_SATISFIED" ? "ALREADY SATISFIED"
     : "";
   const md = headline ? renderProofBadge(headline, linkUrl) : null;
-  return { md, why: `signature check ${v.verdict}${v.reasons.length ? ` (${v.reasons.join("; ")})` : ""}, receipt verdict ${verdict || "unknown"}` };
+  return { md, why: `signature check ${v.verdict}${v.reasons.length ? ` (${v.reasons.join("; ")})` : ""}, receipt reads ${verdict || "unknown"}` };
 }
 
 async function printRunBadge(receiptPath: string): Promise<number> {
@@ -333,8 +337,7 @@ async function filesProof(argv: readonly string[]): Promise<number> {
     process.stderr.write(`${RED}No proof files:${NC} ${to} already exists and is not an empty folder; refusing to mix files in\n`);
     return 1;
   }
-  let receipt: Record<string, unknown> | null = null;
-  try { receipt = JSON.parse(readFileSync(rp, "utf8")) as Record<string, unknown>; } catch { /* the folder says there is no record */ }
+  const receipt = readRecord(rp); // null: the folder says there is no record
   const folder = buildProofFolder(runDir, receipt, await buildPassport(runDir, process.env, { anyVerdict: true }));
   if (folder.files.length === 0) {
     process.stderr.write(`${RED}No proof files:${NC} ${folder.left.join("; ") || "the run has no sealed record"}\n`);

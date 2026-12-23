@@ -45,13 +45,17 @@ const up = (r: RunRow): string => String(verdictOf(r) ?? "").toUpperCase();
 /** The one display mapper (label definition version 1): the four labels, and the words for a run that ended without one (hold_labels.ts LABELS has the same). */
 export const LABEL_WORDS = ["VERIFIED", "TESTED", "NOT PROVEN", "FAILED", "ALREADY DONE", "NEEDS ANSWER", "STOPPED"] as const;
 export type LabelWord = (typeof LABEL_WORDS)[number];
+/** The words for a run that has not ended, as the server decides them (routes/work.ts doingOf): they are no labels, and each stays as it is. */
+export const LIVE_WORDS = ["RUNNING", "PAUSED", "HELD", "WAITING", "ANSWERED"] as const;
+export type LiveWord = (typeof LIVE_WORDS)[number];
+export const isLiveWord = (v: string | null | undefined): v is LiveWord => (LIVE_WORDS as readonly string[]).includes(v ?? "");
 /** The word for any label a receipt, statement or older Loki wrote. The retired words read as the engine reads them (engine10/types.ts RETIRED_LABELS): READY FOR
  *  REVIEW is TESTED and PARTIAL is NOT PROVEN. TAMPERED reads FAILED. A word this page does not know reads NOT PROVEN, because it claims nothing.
- *  RUNNING stays RUNNING and no label stays "". Display only: buckets, filters and decisions keep reading the raw label. Old receipts keep their words. */
-export function labelWord(label: string | null | undefined): LabelWord | "RUNNING" | "" {
+ *  A live word stays what it is and no label stays "". Display only: buckets, filters and decisions keep reading the raw label. Old receipts keep their words. */
+export function labelWord(label: string | null | undefined): LabelWord | LiveWord | "" {
   const v = String(label ?? "").trim().toUpperCase().replace(/_/g, " ");
   if (!v) return "";
-  if (v === "RUNNING" || v === "VERIFIED") return v;
+  if (isLiveWord(v) || v === "VERIFIED") return v;
   if (v.startsWith("ALREADY")) return "ALREADY DONE";
   if (/^(TESTED|READY FOR REVIEW)/.test(v)) return "TESTED";
   if (/^(FAILED|TAMPERED|STALLED)/.test(v)) return "FAILED";
@@ -59,16 +63,8 @@ export function labelWord(label: string | null | undefined): LabelWord | "RUNNIN
   if (/^(CANCELLED|BUDGET STOP|STOPPED)/.test(v)) return "STOPPED";
   return "NOT PROVEN";
 }
-/** Why a result holds, in words: the server's reason when it sent one, else the cause every old word carries, else that none was recorded. "" on VERIFIED, TESTED, RUNNING and no label. */
-export function holdCause(label: string | null | undefined, reason: string | null | undefined): string {
-  const w = labelWord(label);
-  if (w !== "NOT PROVEN" && w !== "FAILED") return "";
-  const r = (reason ?? "").trim();
-  if (r) return r;
-  return String(label).trim().toUpperCase() === "TAMPERED" ? "The run's files no longer match its signed receipt." : "No cause was recorded for this result.";
-}
-/** The colour class for a four-label word, as the one chip rule (pages.ts labelClass) paints it. */
-const WORD_TONE: Record<string, WorkTone> = { RUNNING: "run", VERIFIED: "ok", TESTED: "rev", "NOT PROVEN": "warn", FAILED: "bad", "ALREADY DONE": "ok", "NEEDS ANSWER": "warn", STOPPED: "warn" };
+/** The colour for a four-label word, one per label. */
+const WORD_TONE: Record<string, WorkTone> = { RUNNING: "run", ANSWERED: "run", PAUSED: "warn", HELD: "warn", WAITING: "idle", VERIFIED: "ok", TESTED: "rev", "NOT PROVEN": "warn", FAILED: "bad", "ALREADY DONE": "ok", "NEEDS ANSWER": "warn", STOPPED: "warn" };
 
 export function tone(r: RunRow): Tone {
   if (isRunning(r)) return "run";
@@ -147,7 +143,7 @@ export const prWords = (pr: WorkPr | null | undefined): string => (!pr ? "" : pr
  *  (Shell.tsx Say draws them as one). */
 export type ServicePhase = "idle" | "restarting" | "back" | "timeout" | "unsupervised" | "stopping" | "stopped" | "error";
 export const SERVICE_HINT = "Runs keep going; only this Hub restarts.";
-export const SERVICE_DOWN = "This Hub is not answering. After a crash it restarts by itself and this page reconnects; if it was stopped, or this stays, run `loki dashboard` in a terminal.";
+export const SERVICE_DOWN = "This Hub is not answering. After a crash it restarts by itself and this page reconnects. If it was stopped, start it again with `loki dashboard`, or run it as a service so it is always up.";
 export function serviceText(p: ServicePhase, o: { version?: string; since?: string | null; error?: string } = {}): string {
   switch (p) {
     case "idle": return "";
@@ -169,17 +165,18 @@ export function restartsLine(rs: { at: string; exit: number | null; signal: stri
 }
 
 // ---- Run page sections and grouping (the run page shows the big picture first; each section has its own address) ----
-export type RunSection = "overview" | "promised" | "open" | "change" | "proof" | "rounds" | "cost" | "history" | "record";
-/** The four tabs a work page draws. */
-export const SECTIONS: [RunSection, string][] = [["overview", "Overview"], ["open", "To check"], ["change", "Change"], ["proof", "Proof"]];
-const OLD_SECTIONS: readonly string[] = ["overview", "promised", "open", "change", "proof", "rounds", "cost", "history", "record"];
-/** Every address ever drawn still opens: the nine old names are accepted, and tabOf folds them onto the four. */
+export type RunSection = "overview" | "promised" | "open" | "change" | "activity" | "proof" | "rounds" | "cost" | "history" | "record";
+/** The four tabs a work page draws (Promises, Change, Activity, Record); the top of the page (result, what to do now) is always there. */
+export type RunTab = "open" | "change" | "activity" | "proof";
+export const SECTIONS: [RunTab, string][] = [["open", "Promises"], ["change", "Change"], ["activity", "Activity"], ["proof", "Record"]];
+const OLD_SECTIONS: readonly string[] = ["overview", "promised", "open", "change", "activity", "proof", "rounds", "cost", "history", "record"];
+/** Every address ever drawn still opens: the old names are accepted, and tabOf folds them onto the four tabs. */
 export const isSection = (s: string | undefined): s is RunSection => !!s && OLD_SECTIONS.includes(s);
-/** The tab an address opens, and whether it also unfolds Details (rounds, cost and attempts live there now). promised opens To check, record opens Proof. */
-export function tabOf(s: RunSection): { tab: RunSection; details: boolean } {
-  if (s === "promised") return { tab: "open", details: false };
-  if (s === "record") return { tab: "proof", details: false };
-  if (s === "rounds" || s === "cost" || s === "history") return { tab: "overview", details: true };
+/** The tab an address opens, and whether it also unfolds the record's folds (rounds, cost and attempts live there now). overview, promised and open open Promises; proof and record open Record. */
+export function tabOf(s: RunSection): { tab: RunTab; details: boolean } {
+  if (s === "overview" || s === "promised" || s === "open") return { tab: "open", details: false };
+  if (s === "record" || s === "proof") return { tab: "proof", details: false };
+  if (s === "rounds" || s === "cost" || s === "history") return { tab: "proof", details: true };
   return { tab: s, details: false };
 }
 
@@ -191,6 +188,8 @@ const HOLD_PREFIX: [RegExp, string, string, string][] = [
   [/^outside stated scope:\s*/i, "outside-scope", "Files changed outside the stated scope", "Worth a look. They do not lower the label."],
 ];
 const HOLD_RANK = { yes: 0, unknown: 1, no: 2 } as const;
+/** A text with its own stop at the end, so the next one never runs into it. */
+export const dot = (t: string): string => (/[.!?]$/.test(t.trim()) ? t.trim() : `${t.trim()}.`);
 const sentence = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 /** The not-proven lines of a run as groups: what holds the label first, then what Loki could not class, then what is only for information. Order inside a group is the run's own. */
 export function groupHolds(list: readonly HoldItem[]): HoldGroup[] {
@@ -260,8 +259,6 @@ export function holdingLine(groups: readonly HoldKindGroup<{ kind: string; raw?:
   const list = parts.length === 1 ? parts[0]! : `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}`;
   return n === 1 ? `One thing keeps it from verified: ${list}.` : `${n} things keep it from verified: ${list}.`;
 }
-/** The work list row's sentence: the latest attempt's holding items named by kind (the same reading as its run page), else the server's reason. */
-export const workReason = (i: Pick<WorkItem, "reason" | "holds">): string | null => { const g = groupHolding(i.holds ?? []); return g.length ? holdingLine(g) : i.reason; };
 /** A reviewer finding as a person reads it: its tag (DEFECT, UNMET, ...) apart, the text without the engine's prefix, a short form cut at a word, and
  *  whether the run's own record of it was cut short (it does not end a sentence), so the page can say there is no more to read. */
 export function findingOf(raw: string): { tag: string | null; text: string; short: string; more: boolean; cut: boolean } {
@@ -282,7 +279,7 @@ export function notRunWhy(why: string | null | undefined): string | null {
   return `Loki recorded: ${w}`;
 }
 /** The generic reading of a failed push: the run's own line says no more, so the page shows that line open beside it. */
-export const PUSH_FAILED = "Loki could not push the branch to GitHub: the push was refused or failed.";
+export const PUSH_FAILED = "Loki could not push the branch: the push was refused or failed.";
 /** Why the pull request was not opened, in plain words, from the receipt's own line (the words themselves are shown beside it). */
 export function notOpenedPlain(line: string | null | undefined): string {
   const w = (line ?? "").toLowerCase();
@@ -379,7 +376,7 @@ export const ORG_CLI: Record<"members" | "tokens", string> = {
 };
 /** What a view says when its route refuses: who may see it, never a blank page. what: "the member list"; need: who the route is open to. */
 export function accessText(what: string, need: string, e: { status: number; code?: string; message?: string }): string {
-  if (e.status === 401) return `Sign in to see ${what}: run \`loki dashboard\` in a terminal.`;
+  if (e.status === 401) return `Sign in to see ${what}.`;
   if (e.status === 403) return `The signed-in token may not see ${what}. It is open to ${need}.`;
   if (e.status === 400 && e.code === "owner_no_org") return `You are signed in as the owner of this Control Plane. The owner belongs to no organisation, so ${what} cannot be shown here. Use the command below on the Control Plane's machine.`;
   if (e.status === 404 && e.code === "change_not_found") return "No change with this id on this machine.";
@@ -405,7 +402,6 @@ export function workTone(label: string | null | undefined): WorkTone {
 /** A work label in the one spelling the chip shows: one of the four labels (labelWord), RUNNING, or "" when the server sent none. */
 export function workLabelText(label: string | null | undefined): string { return labelWord(label); }
 /** The chip class for a work label: ok, warn, bad, run and idle are the run chip's classes; TESTED uses the accent (c-rev). */
-export const workChipClass = (label: string | null | undefined): string => { const t = workTone(label); return t === "rev" ? "chip c-rev" : `chip ${t}`; }; // WORD_TONE gives one colour per label word, the same as labelClass (lib/pages.ts)
 
 /** The label pills over a list, as GET /v1/work takes them (label=). */
 export type WorkFilter = "all" | "review" | "work" | "verified";
@@ -416,6 +412,8 @@ export function builtBy(s: Pick<RunStatement, "adapter" | "adapter_version" | "m
   const adapter = s.adapter ? `${s.adapter}${s.adapter_version ? ` ${s.adapter_version}` : ""}` : "adapter not recorded";
   return `${adapter} on ${s.model || "model not recorded"}, isolation ${s.isolation_tier || "not recorded"}`;
 }
+/** The models line the run's pull request carries (who took over when a model stopped, a checker that is not Loki's own), or null when the run recorded none. */
+export const modelsLine = (events: readonly { type: string; data: Record<string, unknown> }[] | null): string | null => { const l = [...(events ?? [])].reverse().find((e) => e.type === "receipt.sealed")?.data?.["route_line"]; return typeof l === "string" && l !== "" ? l : null; };
 /** Total spend of a piece of work: the server's sum, or "unpriced" when it sent none (never $0 for an unpriced attempt). */
 export const workMoney = (usd: number | null | undefined): string => (typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)} in all` : "unpriced");
 /** A piece of work's title. Work whose run has read no task yet has none (the server sends the run's id then): that is said in words, the id stands in the line below. */
@@ -442,7 +440,7 @@ export function canDo(action: WorkAction, caps: WorkCaps | null | undefined, o: 
   if (retry && o.running) return no("the latest attempt is still running");
   if (action === "publish" && o.running) return no("the run is still running");
   if (!caps) return { ok: true, why: null };
-  if (action === "start" && caps.start === false) return { ok: false, why: caps.start_who ?? "You cannot start work from this page." };
+  if (action === "start" && caps.start === false) return { ok: false, why: caps.start_who ?? "You cannot start from this page." };
   if (action === "start") return caps.act || caps.queue ? { ok: true, why: null } : no(NO_ACT);
   if (!caps.act) return no(NO_ACT);
   if (retry && caps.repo_local === false && !o.issue) return no("this task ran from a folder that is not on this machine, so it can only be started again where it ran");
@@ -505,6 +503,7 @@ export function fixNote(o: { can: boolean; whyNot: string | null; prUrl: string 
   if (!o.can) return o.whyNot ?? "Cannot start because this Hub cannot start runs from here.";
   const these = o.n === 1 ? "this item" : `these ${o.n} items`;
   if (o.prUrl && o.prDraft === true && o.prState !== "merged" && o.prState !== "closed" && o.issue) return `This continues the draft pull request with ${these}: the new attempt works on its branch and takes ${these} as its task.`;
+  if (o.prUrl && o.prState !== "merged" && o.prState !== "closed" && !o.issue) return `This goes on with the open pull request with ${these}: the new attempt works on its branch and takes ${these} as its task.`;
   const why = o.prState === "merged" ? "the pull request is merged" : o.prState === "closed" ? "the pull request is closed" : o.prUrl ? "the pull request is not a draft Loki can continue" : "there is no draft pull request to continue";
   return `This starts fresh from the ${o.issue ? "issue" : "task"}, because ${why}. The new attempt is checked from the start.`;
 }
@@ -541,6 +540,13 @@ function continuesFrom(cf: unknown): Continues | null {
 export const continuesLine = (c: Continues): string =>
   `Continues attempt ${c.run_id}: ${c.findings} finding${c.findings === 1 ? "" : "s"} to fix; ${c.lines_met} of ${c.lines_total} line${c.lines_total === 1 ? " was" : "s were"} met there and ${c.lines_total === 1 ? "is" : "are"} checked again at the end.`;
 
+/** A finished run's Result: what is done, then what is left only when something is. */
+export function resultSay(l: { done: string; left: string }): string {
+  const up = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1), done = up(l.done.trim()), left = l.left.trim();
+  if (!left || left.toLowerCase() === "nothing") return done;
+  return done ? `${done.replace(/\.$/, "")}. Left: ${left}` : `Left: ${left}`;
+}
+
 /** The address of a piece of work: its work page when the server gave a change id, else its latest run's page. */
 export const workHref = (w: { change_id?: string; latest: { source_id: string; run_id: string } }): string =>
   w.change_id ? `#work/${encodeURIComponent(w.change_id)}` : `#run/${encodeURIComponent(w.latest.source_id)}/${encodeURIComponent(w.latest.run_id)}`;
@@ -564,18 +570,35 @@ export function goalTitle(goal: string): string {
   const one = goal.replace(/\s+/g, " ").trim(), end = /[.!?](\s|$)/.exec(one), s = end ? one.slice(0, end.index + 1) : one;
   return s.length > 110 ? `${s.slice(0, 110).replace(/\s+\S*$/, "")}...` : s;
 }
-/** The one plain sentence of a goal that waits on a person. */
-export function goalWaitLine(g: Pick<GoalRow, "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted" | "plan_waits">>): string {
-  const n = g.questions?.length ?? 0;
-  if (n > 0) return `Waiting for you: ${n} question${n === 1 ? "" : "s"}.`;
-  if (g.waiting_for?.reason === "login") return "Waiting for you: sign in to your provider again.";
-  if (g.plan_waits) return "Waiting for you: its plan, before it builds.";
-  return g.wanted === "held" && g.waiting_for?.reason !== "an answer" ? "Waiting for you: it is on hold." : "Waiting for you: an answer.";
+/** What a person has to do before the goal can go on: say, the words after "Waiting for you:", and how, the step to take. */
+export interface GoalWait { kind: "question" | "folder" | "login" | "credit" | "limit" | "plan" | "ask" | "hold"; say: string; how: string }
+type Waits = Pick<GoalRow, "waiting_for"> & Partial<Pick<GoalRow, "bucket" | "state" | "wanted" | "stop_reason" | "plan_waits">> & {
+  questions?: readonly { run_id?: string; /** answered on this page, and the machine still lists it */ answered?: string }[]; held?: string | null;
+  ledger?: { lines: readonly { proposed_drop?: string }[]; asks: { open: readonly { kind: string }[] } } | null;
+};
+/** What the goal waits for a person to do, or null: the one reading of it, for its row, its page and the card on both. The server decides that it waits (bucket needs, goalBucket);
+ *  this names for what. A goal whose process ended with a question open waits for the answer; one that was stopped waits for nothing: it takes an answer only after someone continues it. */
+export function goalWait(g: Waits): GoalWait | null {
+  if (g.state === "finished" || g.wanted === "stopped") return null;
+  const many = (n: number, what: string): string => `${n} ${what}${n === 1 ? "" : "s"}`, still = g.state === "stopped";
+  const all = g.questions ?? [], qs = all.filter((q) => q.answered === undefined).length, on = still ? "then continue the goal here" : "and the goal goes on", why = `${g.waiting_for?.reason ?? ""} ${g.stop_reason ?? ""}`;
+  if (qs) return { kind: "question", say: many(qs, "question"), how: still ? "Answer below, then continue the goal." : "Answer below. Parts that do not depend on it go on." };
+  if (g.held) return { kind: "folder", say: "a decision about a repository", how: `See below what it needs, ${on}. Finished parts are kept.` };
+  if (/\blogin\b/.test(why)) return { kind: "login", say: "sign in to your AI provider again", how: `Open a terminal on this computer and sign in to the AI tool Loki uses there (for Claude, run claude auth login), ${on}. Finished parts are kept.` };
+  if (/provider credit/.test(why)) return { kind: "credit", say: "add credit with your AI provider", how: `The account Loki uses has none left. Add some on your AI provider's billing page, ${on}. Finished parts are kept.` };
+  if (/the user's cap/.test(why)) return { kind: "limit", say: "the spending limit you set is used up", how: "Set a new limit below to go on. Finished parts are kept." };
+  if (g.plan_waits) return { kind: "plan", say: "its plan, before it builds", how: `${still ? "Its plan waits" : "A plan waits"} for your go. Read it below, change or drop a line if you want, ${still ? "press Go, and then continue the goal." : "then press Go. It builds by itself when the time is up."}` };
+  const asks = (g.ledger?.asks.open ?? []).filter((a) => a.kind === "drop" || a.kind === "question"), drops = g.ledger?.lines.filter((l) => l.proposed_drop).length ?? 0;
+  if (asks.length) return { kind: "ask", say: asks.some((a) => a.kind === "drop") ? `${many(drops || 1, "line")} Loki wants to leave out` : many(asks.length, "question"), how: "Answer it on Needs you. What does not depend on it goes on." };
+  if (g.bucket !== "needs" || all.length) return null; // every question was answered here; the machine says so at its next read
+  return g.waiting_for?.reason === "an answer" ? { kind: "question", say: "an answer", how: "Answer it on Needs you." } : { kind: "hold", say: "it is on hold", how: `See below why, ${on}.` };
 }
+/** The one plain sentence of a goal that waits on a person. */
+export const goalWaitLine = (g: Waits): string => `Waiting for you: ${goalWait({ ...g, bucket: "needs" })?.say ?? "an answer"}.`;
 /** The one plain sentence under a goal's row, by the list it is on. The goal's own page says the rest. */
-export function goalLine(g: Pick<GoalRow, "bucket" | "questions" | "waiting_for"> & Partial<Pick<GoalRow, "wanted" | "plan_waits">>): string {
+export function goalLine(g: Waits & Pick<GoalRow, "bucket">): string {
   if (g.bucket === "needs") return goalWaitLine(g);
   if (g.bucket === "delivered") return "Finished.";
   if (g.bucket === "history") return "Stopped.";
-  return g.waiting_for?.reason === "usage_limit" ? "Waiting for your provider's usage limit to reset." : "Working on it in parts.";
+  return g.waiting_for?.reason === "usage_limit" ? "Waiting for your AI provider's usage limit to reset." : "Working on it in parts.";
 }

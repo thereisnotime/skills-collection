@@ -116,6 +116,11 @@ export function neededServices(repoDir: string): ServiceName[] {
   const all = texts.join("\n");
   return (Object.keys(SERVICE_NEED) as ServiceName[]).filter((s) => SERVICE_NEED[s].test(all));
 }
+export const UNREAD_SERVICE = "a service (the files that would name it could not be read)";
+/** For the label's side: files that cannot be read are a need Loki could not rule out, never "needs nothing". */
+export function neededOrUnread(repoDir: string): string[] {
+  try { return neededServices(repoDir); } catch { return [UNREAD_SERVICE]; }
+}
 /** The one detection function (exported for the prove stage too): where the server binaries of each needed service live on this machine. PATH first; then, off
  *  PATH, Homebrew kegs <root>/opt/<keg>/bin for roots /opt/homebrew and /usr/local whose keg name starts with the service's name, /usr/lib/postgresql/<v>/bin and
  *  /Applications/Postgres.app/Contents/Versions/<v>/bin. The highest version wins. `roots` replaces those off-PATH locations (tests: LOKI_E10_ENV_CARD_ROOTS). */
@@ -166,6 +171,12 @@ export function envCard(ctx: Pick<RunContext, "repoDir" | "runDir" | "emit">, en
 export interface EnvCardFile { needed: ServiceName[]; found: ServiceFind[]; path_appended: string[]; line: string | null }
 export function readEnvCardFile(runDir: string): EnvCardFile | null {
   try { const c = JSON.parse(readFileSync(join(runDir, "env-card.json"), "utf8")) as EnvCardFile; return c && Array.isArray(c.needed) && Array.isArray(c.found) ? { ...c, path_appended: Array.isArray(c.path_appended) ? c.path_appended : [] } : null; } catch { return null; }
+}
+/** The PATH with the card's directories after it, for a script Loki runs itself: the session that wrote the script had them (engine10/session.ts), so a check
+ *  that uses psql must find it here too. Without this every such check failed as "command not found" and read as a fault of the change. Empty without a card. */
+export function cardPathEnv(runDir: string, env: NodeJS.ProcessEnv = process.env): { PATH?: string } {
+  const dirs = readEnvCardFile(runDir)?.path_appended ?? [];
+  return dirs.length ? { PATH: [...(env["PATH"] ?? "").split(":").filter(Boolean), ...dirs].join(":") } : {};
 }
 /** Services the repository needs that the card found nowhere on this machine. */
 export const missingServices = (c: EnvCardFile | null): ServiceName[] => (c ? c.needed.filter((s) => !c.found.some((f) => f.service === s)) : []);

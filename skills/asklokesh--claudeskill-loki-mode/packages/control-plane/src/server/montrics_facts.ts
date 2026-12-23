@@ -3,21 +3,23 @@
 // (loki-ts/src/measures), which counts it. Nothing here counts a measure: a figure and the rows behind it come from the same rowsOf call (routes/montrics.ts).
 import { and, eq, inArray } from "drizzle-orm";
 import type { CardParts } from "../../../../loki-ts/src/metrics/scorecard.ts";
-import { STAY_DAYS } from "../../../../loki-ts/src/metrics/scorecard.ts";
+import { settledOf, STAY_DAYS } from "../../../../loki-ts/src/measures/kept.ts";
 import { LOST_AFTER_MS } from "../../../../loki-ts/src/measures/defs.ts";
 import { causeOf } from "../../../../loki-ts/src/measures/compute.ts";
-import type { Deploy, Facts, MeasureId, Period, Piece, Pr, Scope, Try } from "../../../../loki-ts/src/measures/types.ts";
+import type { Delivered, Deploy, Facts, MeasureId, Period, Piece, Pr, Scope, Try } from "../../../../loki-ts/src/measures/types.ts";
 import { currentLabel } from "../../../../loki-ts/src/engine10/types.ts";
+import { wideOfChange } from "../../../../loki-ts/src/wide/types.ts";
 import { personOfRun } from "../../../../loki-ts/src/e10ext/runner_report.ts";
+import type { deliveredFact } from "../../../../loki-ts/src/ship/deliver.ts";
 import type { DeployEnd } from "../../../../loki-ts/src/ship/ledger.ts";
 import { covers, within, type View } from "../db/company.ts";
 import type { Db } from "../db/migrate.ts";
 import { tenantOf } from "../db/tenancy.ts";
-import { changes, events, localRepos, orgs, prOutcomes, runs, scorecards, teamRepos, teams } from "../db/schema.ts";
+import { changes, events, localRepos, orgs, runs, scorecards, teamRepos, teams } from "../db/schema.ts";
 import { effectiveVerdict } from "./integrity.ts";
 import { titleOf } from "./runs.ts";
 import { goalOfChange, type GoalView } from "./routes/programs.ts";
-import { goalWaits, groupOf, hiddenRun, pausedRuns, pausedSay, prReads, retriedRuns, standReader } from "./routes/work.ts";
+import { goalWaits, groupOf, hiddenRun, outcomeRows, pausedRuns, pausedSay, prReads, retriedRuns, standReader } from "./routes/work.ts";
 
 const DAY_MS = 86_400_000;
 export const FACTS_TTL_MS = 30_000;
@@ -34,22 +36,22 @@ const repoOf = (r: Run): string | null => {
   return m ? m[1]!.toLowerCase() : null;
 };
 
-/** What the scorecard rows and the accuracy ledger say became of each pull request: reverted and stayed, by the pull request's address. The ledger's rule (routes/stats.ts
+/** What the scorecard rows and the accuracy ledger say became of each pull request: reverted, stayed and edited, by the pull request's address. The ledger's rule (routes/stats.ts
  *  ledgerRows) leads: a person's override decides, then a revert either of them knows, because a card made before the revert cannot know of it. */
-function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Map<string, { reverted: boolean | null; stayed: boolean | null }> {
-  const out = new Map<string, { reverted: boolean | null; stayed: boolean | null }>();
+function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Map<string, { reverted: boolean | null; stayed: boolean | null; edited: boolean | null }> {
+  const out = new Map<string, { reverted: boolean | null; stayed: boolean | null; edited: boolean | null }>();
   const want = new Set(urls);
   const cards = view ? (view.orgs.length ? db.select().from(scorecards).where(inArray(scorecards.orgId, [...view.orgs])).all() : []) : db.select().from(scorecards).all();
   for (const c of cards) {
     let parts: CardParts;
     try { parts = JSON.parse(c.body) as CardParts; } catch { continue; }
-    for (const r of parts.rows ?? []) {
-      if (!want.has(r.pr_url) || r.outcome?.state !== "merged") continue; // a card's stayed is false for a pull request that never merged; only a merge says anything here
-      out.set(r.pr_url, { reverted: typeof r.outcome.reverted === "boolean" ? r.outcome.reverted : null, stayed: r.stayed });
+    for (const r of Array.isArray(parts?.rows) ? parts.rows : []) {
+      if (!r || !want.has(r.pr_url) || r.outcome?.state !== "merged") continue; // a card's stayed is false for a pull request that never merged; only a merge says anything here
+      out.set(r.pr_url, { reverted: typeof r.outcome.reverted === "boolean" ? r.outcome.reverted : null, stayed: r.stayed, edited: r.outcome.edit ? settledOf(r.outcome, r.stayed).edited : null });
     }
   }
   for (const part of chunk([...want])) {
-    for (const o of db.select().from(prOutcomes).where(inArray(prOutcomes.prUrl, part)).all()) {
+    for (const o of outcomeRows(db, part)) {
       const have = out.get(o.prUrl), merged = o.state === "merged", said = (o.override === "reverted" || o.override === "not_reverted") && (merged || o.state === null) ? o.override : null;
       const seen = !merged ? null : o.revert === "reverted" ? true : o.revert === "none" ? false : null;
       const reverted = said ? said === "reverted" : have?.reverted === true || seen === true ? true : have?.reverted ?? seen;
@@ -59,14 +61,14 @@ function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Ma
         const readAt = said ? o.overrideAt : o.revertCheckedAt;
         if (stayed === null && merged && reverted === false && o.mergedAt && readAt && Date.parse(readAt) - Date.parse(o.mergedAt) >= STAY_DAYS * DAY_MS) stayed = true;
       }
-      out.set(o.prUrl, { reverted, stayed });
+      out.set(o.prUrl, { reverted, stayed, edited: have?.edited ?? null }); // the ledger knows nothing of edits
     }
   }
   return out;
 }
 
 /** The deploys of one repository's ship record on this machine (routes/ship.ts shipRecords). repo is null for a folder with no remote. */
-export interface ShipRecord { repo: string | null; ends: DeployEnd[] }
+export interface ShipRecord { repo: string | null; ends: DeployEnd[]; delivered?: ReturnType<typeof deliveredFact>[] }
 const deployStatus = (s: string | null): Deploy["status"] | null => {
   if (s === "succeeded" || s === "deployed") return "live";
   if (s === "rolled_back" || s === "deploy_rolled_back") return "taken_back";
@@ -75,11 +77,11 @@ const deployStatus = (s: string | null): Deploy["status"] | null => {
 };
 
 /** A long goal as Needs you and Work count it: it stands for its parts, and waits once for each thing it asks of a person (routes/work.ts goalWaits). open: it has not ended. */
-interface Standing { id: string; goal: string; repo: string | null; open: boolean; waits: { id: string; on: "answer" | "decide" | "held"; why: string; run_id: string | null }[] }
+interface Standing { id: string; goal: string; repo: string | null; open: boolean; waits: { id: string; on: "answer" | "decide" | "held"; why: string; run_id: string | null; since: string | null }[] }
 const ON = { question: "answer", approval: "decide", hold: "held", plan: "decide" } as const;
 const standingOf = (g: GoalView): Standing => ({
   id: g.program_id, goal: g.goal, repo: g.origin?.toLowerCase() ?? null, open: g.bucket === "needs" || g.bucket === "running",
-  waits: g.bucket === "needs" ? goalWaits(g).map((w) => ({ id: w.id, on: ON[w.kind], why: w.asked ?? w.why, run_id: w.run_id })) : [],
+  waits: g.bucket === "needs" ? goalWaits(g).map((w) => ({ id: w.id, on: ON[w.kind], why: w.asked ?? w.why, run_id: w.run_id, since: w.since })) : [],
 });
 
 /** The titles of these runs, by run key: what the intake stage said of the task. */
@@ -132,7 +134,7 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     const seen = url ? prs.get(url) : undefined, state = seen?.state ?? null;
     const pr: Pr | null = url ? {
       url, state: state === "merged" || state === "open" || state === "closed" ? state : null, merged_at: seen?.merged_at ?? null,
-      reverted: outcome.get(url)?.reverted ?? null, stayed: state === "merged" ? outcome.get(url)?.stayed ?? null : null, checked_at: seen?.checked_at ?? null,
+      reverted: outcome.get(url)?.reverted ?? null, stayed: state === "merged" ? outcome.get(url)?.stayed ?? null : null, edited: outcome.get(url)?.edited ?? null, checked_at: seen?.checked_at ?? null,
     } : null;
     const verdict = (r: Run): string => String(effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }) ?? "UNKNOWN");
     const sayOutcome = outcomes.get(keyOf(latest)) ?? null;
@@ -158,14 +160,14 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     if (goal && waiting?.on !== "paused") waiting = null; // the goal's row asks for all of its parts; a part the watch paused is asked for by itself, as in Needs you
     pieces.push({
       id, title: titles.get(keyOf(latest)) ?? latest.issueRef ?? latest.runId, org, teams: org && repo ? teamsOf.get(`${org}/${repo}`) ?? [] : [], repo, asked_at: list[0]!.startedAt,
-      goal_id: list.findLast((r) => !!r.goalId)?.goalId ?? null, tries, pr, waiting, later, ...(goal?.open || s.answered ? { goes_on: true } : {}), ...(s.app ? { app: true } : {}), ...(s.distrusted && prRun === latest ? { distrusted: true } : {}),
+      goal_id: list.findLast((r) => !!r.goalId)?.goalId ?? wideOfChange(latest.changeId) ?? null, tries, pr, waiting, later, ...(goal?.open || s.answered ? { goes_on: true } : {}), ...(s.app ? { app: true } : {}), ...(s.distrusted && prRun === latest ? { distrusted: true } : {}),
     });
     if (goal) { const p = pieces[pieces.length - 1]!, have = partOf.get(goal.id); if (!have || (latest.startedAt ?? "") > (have.tries[have.tries.length - 1]!.started_at ?? "")) partOf.set(goal.id, p); }
   }
   for (const g of goals) {
     const part = partOf.get(g.id), newestTry = part?.tries[part.tries.length - 1];
     for (const w of g.waits) {
-      const own = w.run_id ? rows.find((r) => r.runId === w.run_id) : undefined, since = own?.endedAt ?? newestTry?.ended_at ?? newestTry?.started_at ?? null;
+      const own = w.run_id ? rows.find((r) => r.runId === w.run_id) : undefined, since = w.since ?? own?.endedAt ?? newestTry?.ended_at ?? newestTry?.started_at ?? null;
       pieces.push({ id: w.id, title: g.goal, org: part?.org ?? null, teams: part?.teams ?? [], repo: part?.repo ?? g.repo, asked_at: null, goal_id: g.id, tries: [], pr: null, waiting: { on: w.on, since, why: w.why } });
     }
   }
@@ -181,9 +183,11 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   // A deploy made on this machine is in its ship record with what became of it since; the same deploy told to a Change keeps its place there and is one deploy.
   const deploys: Deploy[] = [], told = new Map<string, Deploy>(), runAt = new Map<string, { piece: string; source_id: string }>(), actAt = (repo: string | null, env: string | null, at: string): string => JSON.stringify([repo, env, Date.parse(at)]);
   for (const [id, list] of groups) for (const r of list) runAt.set(r.runId, { piece: id, source_id: r.sourceId });
+  const delivered: Delivered[] = [];
   for (const s of ships) {
     const org = tenantOf(db, s.repo);
     if (view && !covers(view, org, s.repo)) continue;
+    for (const d of s.delivered ?? []) delivered.push({ ...d, org, repo: s.repo, piece_id: (d.run_id ? runAt.get(d.run_id)?.piece : undefined) ?? null });
     for (const d of s.ends) {
       const run = d.run ? runAt.get(d.run) : undefined;
       const row: Deploy = { id: d.id, piece_id: run?.piece ?? pieceOfChange.get(d.work ?? "") ?? null, org, repo: s.repo, env: d.environment, at: d.at, status: d.status, run: run ? { source_id: run.source_id, run_id: d.run! } : null, trace_id: d.trace_id };
@@ -214,7 +218,7 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   const removed = db.$client.query(`select count(*) n from audit where action = 'run.remove'${view ? ` and org_id in (${view.orgs.map(() => "?").join(",") || "null"})` : ""}`).get(...(view ? view.orgs : [])) as { n: number };
   const lastRun = rows.reduce((m, r) => (r.lastEventAt && r.lastEventAt > m ? r.lastEventAt : m), "");
   return {
-    now: iso(now), pieces, deploys, ship_records: ships.length, read_at: { runs: lastRun || iso(now), prs: [...prs.values()].map((s) => s.checked_at).sort().pop() ?? null },
+    now: iso(now), pieces, deploys, delivered, ship_records: ships.length, read_at: { runs: lastRun || iso(now), prs: [...prs.values()].map((s) => s.checked_at).sort().pop() ?? null },
     late: [...lateBy].map(([what, last]) => ({ what, last })).sort((a, b) => a.what.localeCompare(b.what)), removed_runs: removed.n, names,
   };
 }

@@ -1,6 +1,6 @@
 // E-13: live stage lines, the 60s heartbeat line, and the end of a run (endOfRun). Pure formatting: callers feed in already-folded numbers (events.ts fold(), section 5), this module never reads events.jsonl itself. Null is never rendered as 0 (section 5, section 10): a missing cost reads "not measured", a partially-priced run reads "partial: $X for N of M sessions" (E-69), and a priced-but-zero-usage session is never shown as a real $0.00.
 import { currentLabel, type EventEnvelope, type Verdict } from "./types.ts";
-import { clipWords, collapseNotProven, formatClock, formatDuration, formatTokens, shortenNameList } from "../util/term_width.ts"; import { plainHold } from "./hold_labels.ts";
+import { clipWords, collapseNotProven, formatClock, formatDuration, formatTokens, shortenNameList } from "../util/term_width.ts"; import { plainHold } from "./hold_labels.ts"; import { faultOf } from "./receipt_story.ts";
 export { formatClock, formatDuration, formatTokens }; // one owner: util/term_width.ts
 import { redactSecrets } from "../util/redact.ts"; import { fatalReason } from "../runner/retry_class.ts";
 import { conflictReasonOf, summaryCost } from "./events.ts"; import { fourLines, leftAsk, type DisplayLabel, type RunResult } from "./hold_labels.ts"; import { flagsFirst, LOKI_OWN_LEAD, ownReason } from "./closure.ts"; import { isBlockingFail } from "../util/failure_memory.ts";
@@ -97,10 +97,19 @@ function stalledWords(ev: readonly EventEnvelope[]): string {
   const why = currentAttempt(ev).findLast((e) => e.type === "next.decided" && (e.data["next"] === "hold" || e.data["next"] === "change_model"))?.data["reason"];
   return typeof why === "string" && why ? `stalled: a fix round left the same failures (${why})` : "stalled: a fix round left the same failures";
 }
+/** The model that stopped answering with none to take its place, or null: no failover, one that found a stand-in, or a session that went well after it. */
+function noModelLeft(ev: readonly EventEnvelope[]): string | null {
+  const at = currentAttempt(ev), i = at.findLastIndex((e) => e.type === "provider.failover"), d = at[i]?.data;
+  if (!d || d["to"] !== null || at.slice(i).some((e) => e.type === "session.ended" && e.data["exit"] === 0)) return null;
+  const who = typeof d["from_model"] === "string" ? d["from_model"] : "the model";
+  return `${who} stopped answering (${d["reason"] === "rate_limit" ? "it hit its rate limit" : "its provider was not available"}), and ${d["waits_for_yes"] ? `${String(d["to_model"])} needs a yes for ${String(d["waits_for_yes"])} before it may take over` : "no other model was there to take over"}`;
+}
+/** The models line of a sealed run, the one its pull request carries (the seal wrote it): who took over, and a checker that is not Loki's own. */
+export const modelsLineOf = (ev: readonly EventEnvelope[]): string | null => { const l = currentAttempt(ev).findLast((e) => e.type === "receipt.sealed")?.data["route_line"]; return typeof l === "string" && l !== "" ? l : null; };
 export function reasonOf(ev: EventEnvelope[], tampered: boolean, stop: string | null, outcome: Outcome): string | undefined { // A-130: one-line cause, first match wins
   const done = (s: string) => ev.findLast((e) => e.type === "stage.completed" && e.stage === s)?.data, v = done("verify"), checks = (v?.checks ?? []) as { name: string; result: string; first_error?: string; anchor?: string }[], pre = (v?.pre_red_checks ?? []) as string[], bad = checks.find((c) => isBlockingFail(c, pre) && (c as { owner?: string }).owner !== "harness"); const authCause = stop === "fatal:auth" ? String(ev.findLast((e) => e.type === "session.ended" && typeof e.data?.provider_error === "string" && e.data.provider_error !== "")?.data.provider_error ?? "") : ""; // FC-LINT-PRE-RED: a check excused as failing on base is never the reason
   const waits = usageWaitsOf(ev), paused = outcome === "CANCELLED" && usageLimitOfRun(ev) !== null;
-  const r0 = EXIT[outcome] === 0 ? "" : tampered ? "event log modified outside the engine" : paused ? usagePauseLine(usageLimitOfRun(ev)!, waits) : outcome === "CANCELLED" ? `cancelled by signal; usage recorded so far is kept; next loki start offers to ${ev.some((e) => e.type === "stage.completed" && e.stage === "intake") ? "resume it (settled stages are kept) or start fresh" : "start fresh"} (any work is on loki/${ev[0]?.run ?? "<id>"})` : stop?.startsWith("fatal:") ? fatalReason(ev, stop, authCause) : outcome === "BLOCKED" ? `spec conflict: ${conflictReasonOf(ev) ?? "see the receipt"}` : stop === "stalled" ? stalledWords(ev) : bad ? `${bad.name} failed${bad.first_error ? `: ${bad.first_error}` : ""}${bad.anchor ? ` (at ${bad.anchor})` : ""}` : (ev.some((e) => e.type === "cap.hit") ? "cost/time cap reached" : undefined) ?? ownReason(ev.find((e) => e.type === "stage.failed")?.stage, ev.find((e) => e.type === "stage.failed")?.data.reason) ?? (v && !checks.length ? "no tests to run" : stop ?? (ev.some((e) => e.type === "receipt.sealed") ? "" : `${LOKI_OWN_LEAD}engine ended before sealing a receipt`)); // RW-03: a cause of Loki's own (a checking or delivery stage failed, a stage's time limit, no receipt) says so, never reads as the change failing
+  const r0 = EXIT[outcome] === 0 ? "" : tampered ? "event log modified outside the engine" : paused ? usagePauseLine(usageLimitOfRun(ev)!, waits) : outcome === "CANCELLED" ? `cancelled by signal; usage recorded so far is kept; next loki start offers to ${ev.some((e) => e.type === "stage.completed" && e.stage === "intake") ? "resume it (settled stages are kept) or start fresh" : "start fresh"} (any work is on loki/${ev[0]?.run ?? "<id>"})` : stop?.startsWith("fatal:") ? fatalReason(ev, stop, authCause) : outcome === "BLOCKED" ? `spec conflict: ${conflictReasonOf(ev) ?? "see the receipt"}` : noModelLeft(ev) ? noModelLeft(ev)! : stop === "stalled" ? stalledWords(ev) : bad ? `${bad.name} failed${bad.first_error ? `: ${bad.first_error}` : ""}${bad.anchor ? ` (at ${bad.anchor})` : ""}` : (ev.some((e) => e.type === "cap.hit") ? "cost/time cap reached" : undefined) ?? ownReason(ev.find((e) => e.type === "stage.failed")?.stage, ev.find((e) => e.type === "stage.failed")?.data.reason) ?? (v && !checks.length ? "no tests to run" : stop ?? (ev.some((e) => e.type === "receipt.sealed") ? "" : `${LOKI_OWN_LEAD}engine ended before sealing a receipt`)); // RW-03: a cause of Loki's own (a checking or delivery stage failed, a stage's time limit, no receipt) says so, never reads as the change failing
   const note = paused || tampered ? "" : usageWaitNote(waits), r = note ? (r0 ? `${r0} (it ${note})` : note) : r0; // USAGE-WAIT: a run that waited and went on says so, VERIFIED included
   return plainLine(r, paused ? 360 : note ? 280 : 200) || undefined; // USAGE-LIMIT: room for the provider's line, why it stopped waiting and the resume hint
 }
@@ -160,11 +169,19 @@ export function labelCol(text: string): string { return `${text}:`.padEnd(LABEL_
 /** The kinds a sealed run's label is held by (receipt.sealed held_by), for notProvenForDisplay; [] when none was recorded. */
 export const heldByKindsOf = (events: readonly EventEnvelope[]): string[] => { const h = events.findLast((e) => e.type === "receipt.sealed")?.data.held_by; return Array.isArray(h) ? h.map((x) => String((x as { kind?: unknown } | null)?.kind ?? "")).filter(Boolean) : []; };
 /** NOT PROVEN for a person (the terminal summary, the issue comment): reviewer flags first, then split into the items that hold the label (hold_labels.ts
- *  plainHold, the dashboard's own reading) and the rest, each in its recorded order. Lines are cleaned and a list of code names keeps 5 (shortenNameList).
- *  Display only: receipt.json keeps every line in full and nothing here reads or moves a label. */
+ *  plainHold, the dashboard's own reading) and the rest, each in its recorded order. A reviewer finding of kind DEFECT (or with no kind) that is still open
+ *  holds the label (util/label_gate.ts): it prints first as "a reviewer found a fault and it is still open: <place>: <first sentence>" and the word DEFECT is
+ *  never shown. Lines are cleaned and a list of code names keeps 5 (shortenNameList). Display only: receipt.json keeps every line in full and nothing here
+ *  reads or moves a label. */
+const OPEN_FAULT = /^a reviewer's finding is open \([^)]*\): ([\s\S]*)$/;
 export function notProvenForDisplay(notProven: readonly string[], verdict: string | null, heldByKinds: readonly string[] = []): { holding: string[]; rest: string[] } {
   const holding: string[] = [], rest: string[] = [];
-  for (const n of collapseNotProven(flagsFirst(notProven)).map((l) => shortenNameList(l.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/ {2,}/g, " ").trim()))) (plainHold(n, { verdict, heldByKinds }).holds === "yes" ? holding : rest).push(n);
+  for (const raw of collapseNotProven(flagsFirst(notProven)).map((l) => shortenNameList(l.replace(/[\x00-\x1f\x7f]+/g, " ").replace(/ {2,}/g, " ").trim()))) {
+    const open = OPEN_FAULT.exec(raw);
+    if (open) { const f = faultOf(open[1]!); holding.push(`a reviewer found a fault and it is still open: ${f.place ? `${f.place}: ` : ""}${f.first}`); continue; }
+    const n = raw.replace(/\bDEFECT\b/g, "fault");
+    (plainHold(raw, { verdict, heldByKinds }).holds === "yes" ? holding : rest).push(n);
+  }
   return { holding, rest };
 }
 const HOLD_LINES = 5; // the D48 default output stays short: at most this many holding items get a line of their own
@@ -198,10 +215,10 @@ export function prFailureOf(notProven: readonly string[], runId: string): PrFail
 export const labelWords = (o: string): string => o.replace(/^NOT_PROVEN\b/, "NOT PROVEN");
 /** THE end of a run on the terminal: the label, the four lines (each open item on a line of its own), the pull request, what it cost and where the rest is.
  *  The supervisor prints this and nothing else. cost: a caller's own cost words (a partly measured run). more: the file that holds the details. */
-export function endOfRun(r: RunResult, o: { draft?: boolean; cost?: string; more?: string | null; dashboard?: string | null } = {}): string[] {
+export function endOfRun(r: RunResult, o: { draft?: boolean; cost?: string; models?: string | null; more?: string | null; dashboard?: string | null; unsigned?: string | null } = {}): string[] {
   const row = (name: string, text: string): string => `${labelCol(name)}${plainLine(text, 600)}`, pad = " ".repeat(LABEL_WIDTH);
-  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : labelWords(r.label)), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, HOLD_LINES).map((i) => `${pad}${plainLine(leftAsk(i), 300)}`), ...(r.left.length > HOLD_LINES ? [`${pad}and ${r.left.length - HOLD_LINES} more`] : [])] : [])]),
-    ...(r.pr_url ? [`${row("PR", r.pr_url)}${o.draft ? " (draft)" : ""}`] : []), row("Cost", o.cost ?? (r.cost_usd === null ? "not measured" : `$${r.cost_usd.toFixed(2)}`)), ...(o.dashboard ? [row("Dashboard", o.dashboard)] : []), ...(o.more ? [row("Details", o.more)] : [])];
+  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : labelWords(r.label)), ...(o.unsigned ? [row("Signed", o.unsigned)] : []), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, HOLD_LINES).map((i) => `${pad}${plainLine(leftAsk(i), 300)}`), ...(r.left.length > HOLD_LINES ? [`${pad}and ${r.left.length - HOLD_LINES} more`] : [])] : [])]),
+    ...(r.pr_url ? [`${row("PR", r.pr_url)}${o.draft ? " (draft)" : ""}`] : []), row("Cost", o.cost ?? (r.cost_usd === null ? "not measured" : `$${r.cost_usd.toFixed(2)}`)), ...(o.models ? [row("Models", o.models)] : []), ...(o.dashboard ? [row("Dashboard", o.dashboard)] : []), ...(o.more ? [row("Details", o.more)] : [])];
 }
 export const NO_MODEL_COST = "$0.00 (no model was used)";
 /** What the run cost, in the words of the Cost row. */

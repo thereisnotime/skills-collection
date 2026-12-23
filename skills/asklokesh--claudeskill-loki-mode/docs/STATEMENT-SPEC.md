@@ -136,6 +136,7 @@ receipts sealed by Loki 13.0 or later.
 | `failure_classes` | Optional. Failing tests sorted into `introduced`, `pre_existing` and `unknown`. |
 | `could_not_run` | Optional. Checks that could not run on either commit and did not hold the label. |
 | `own_proof` | Optional. The proof script run again with the change taken out: how many steps failed without it. |
+| `proof` | Optional. The record the label rests on: every check that was run both without the change and with it (`candidates`: who wrote it, how it ended on each side, the statement that failed, the names it rests on), whether one of them stands (`stands`, `by`) and `why`. A label built from other receipts lists their records under `children`. A reader judges the checks again and never takes `stands` as said. |
 | `mutation_proof` | Optional. Whether a test fails without the change, in words. |
 | `mutation_outcome` | Optional. The same as one word: `yes`, `no` or `inconclusive`. |
 | `mutation_before` | Optional. What those tests printed without the change. |
@@ -220,7 +221,8 @@ The verifier starts with a public key it got from the signer by another road, ne
 4. The subject's `gitCommit` is `head_sha`, and its `gitTree`, when present, is `tree`.
 5. The receipt hash, computed again, is `receipt_sha256`.
 6. `verification.jwt` verifies under the same key and names this `receipt_sha256`, which covers `run_id`.
-7. `verdict` is `VERIFIED` or `ALREADY_SATISFIED`. Any other outcome: genuine, and not verified.
+7. `verdict` is `VERIFIED` or `ALREADY_SATISFIED`. Any other outcome: genuine, and not verified. A `VERIFIED` is not verified
+   either when its receipt holds no record of a check that fails without the change.
 
 `loki verify --pubkey KEY FILE` does this. With the run's folder instead of an envelope it also checks the event log.
 

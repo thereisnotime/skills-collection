@@ -11,15 +11,52 @@ const runPath = (source: string, run: string): string => `/v1/runs/${encodeURICo
 /** One event as GET .../events and .../stream send it. */
 export interface RunEvent { seq: number; ts: string; type: string; stage: string | null; data: Record<string, unknown> }
 
+/** The event a run sends while it works: an event type, not words for a page. */
+export const BEAT = "heartbeat";
 /** Only the event types the detail reads are kept, so a long run's heartbeats and check results do not fill memory. */
-const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "receipt.sealed", "pr.opened", "issue.preflight", "heartbeat", "cost", "spend.now", "blocked", "fix.round", "next.decided", "route.escalated", "wall.sealed"]);
+const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "receipt.sealed", "pr.opened", "issue.preflight", BEAT, "cost", "spend.now", "blocked", "fix.round", "next.decided", "route.escalated", "wall.sealed"]);
 export const keepEvent = (e: RunEvent): boolean => KEEP.has(e.type);
 const MAX_KEPT = 2000;
 /** The newest MAX_KEPT events, the oldest heartbeats dropped first: a run of many hours sends thousands, and its rounds and dollars are counted from the rest. */
 function capped(es: RunEvent[]): RunEvent[] {
   let over = es.length - MAX_KEPT;
   if (over <= 0) return es;
-  return es.filter((e) => e.type !== "heartbeat" || over-- <= 0).slice(-MAX_KEPT);
+  return es.filter((e) => e.type !== BEAT || over-- <= 0).slice(-MAX_KEPT);
+}
+/** What the seal stage stored about how the change was argued over (contract section 5). Every field is checked by type: an older or newer Loki may write less or more. */
+export interface StorySize { files: number; added: number; removed: number }
+export interface StoryRound { loop: "review" | "closure"; n: number; raised: number; closed: number | null; declined: number; again: string[]; size: StorySize | null; kept: boolean }
+export interface StoryRounds { line: string; rounds: StoryRound[] }
+export interface StoryFinding { n: number; text: string; says: string; path: string | null; line: number | null }
+export interface StoryAskedItem { kind: string; n: number; asked: string; changed: string | null; words: string; why_not: string | null }
+export interface StoryAsked { read: boolean; why: string | null; say: string; held: StoryAskedItem[]; said: StoryAskedItem[]; unsure: string[] }
+export interface Story { rounds: StoryRounds | null; findings: StoryFinding[]; asked: StoryAsked | null; odd_input: string | null }
+const rec = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+const txt = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const sizeOf = (v: unknown): StorySize | null => { const o = rec(v), f = num(o?.files), a = num(o?.added), r = num(o?.removed); return f === null || a === null || r === null ? null : { files: f, added: a, removed: r }; };
+const askedItems = (v: unknown): StoryAskedItem[] => (Array.isArray(v) ? v : []).flatMap((x) => { const o = rec(x), kind = txt(o?.kind), words = txt(o?.words); return o && kind && words ? [{ kind, n: num(o.n) ?? 0, asked: txt(o.asked) ?? "", changed: txt(o.changed), words, why_not: txt(o.why_not) }] : []; });
+/** The story of the last seal stage.completed event, or null when it holds none (a run sealed by an older Loki). Pure. */
+export function storyOf(events: readonly RunEvent[]): Story | null {
+  let seal: RunEvent | null = null;
+  for (const e of events) if (e.type === "stage.completed" && e.stage === "seal") seal = e;
+  const st = rec(seal?.data?.story);
+  if (!st) return null;
+  const ro = rec(st.rounds), line = txt(ro?.line);
+  const rounds: StoryRounds | null = ro && line ? {
+    line,
+    rounds: (Array.isArray(ro.rounds) ? ro.rounds : []).flatMap((x) => {
+      const o = rec(x), n = num(o?.n), raised = num(o?.raised);
+      return o && n !== null && raised !== null && (o.loop === "review" || o.loop === "closure") ? [{ loop: o.loop, n, raised, closed: num(o.closed), declined: num(o.declined) ?? 0, again: strs(o.again), size: sizeOf(o.size), kept: o.kept !== false }] : [];
+    }),
+  } : null;
+  const findings = (Array.isArray(st.findings) ? st.findings : []).flatMap((x) => { const o = rec(x), text = txt(o?.text); return o && text ? [{ n: num(o.n) ?? 0, text, says: txt(o.says) ?? "place not recorded", path: txt(o.path), line: num(o.line) }] : []; });
+  const as = rec(st.asked), say = txt(as?.say);
+  const asked: StoryAsked | null = as && say ? { read: as.read === true, why: txt(as.why), say, held: askedItems(as.held), said: askedItems(as.said), unsure: strs(as.unsure) } : null;
+  const od = rec(st.odd_input), odd = txt(od?.text);
+  if (!rounds && findings.length === 0 && !asked && !odd) return null;
+  return { rounds, findings, asked, odd_input: odd };
 }
 export const PAGE = 1000, MAX_PAGES = 5;
 
@@ -121,22 +158,24 @@ export async function downloadReceipt(source: string, run: string): Promise<void
 /** The one source for where a running run is: current_stage mapped onto the shown stages. The bar, the pill and the sentence all read this. */
 // The Wall (engine stage "wall") writes the tests first. It starts beside plan and can stay open as a background job through implement, so it is
 // the current stage at Contract or after Build: it never moves the bar back, and its sentence names the tests, never Verify.
+/** The five steps in plain words, in the order of the engine's five shown stages (STAGES in lib/model.ts). Engine names stay in the raw log and in Record. */
+export const STEP_WORDS = ["Read the task", "Plan", "Build", "Check", "Hand over"] as const;
 export function runningStage(current: string | null | undefined, stages: readonly { stage: string }[]): { index: number; name: string; sentence: string } {
   let at = 0;
   for (const s of stages) at = Math.max(at, stageIndex(s.stage, at));
   const wall = (current ?? "").toLowerCase() === "wall";
   const index = wall ? Math.max(STAGE_MAP.wall!, at) : current ? stageIndex(current, at) : at;
-  const name = STAGES[index] ?? STAGES[0];
+  const name = STEP_WORDS[index] ?? STEP_WORDS[0];
   const sentence = wall ? (index <= STAGE_MAP.wall! ? "Writing the tests the change must pass, before it is built." : "Finishing the tests written first, before the change is checked.")
     : NOW_SENTENCE[name] ?? `Working on ${name.toLowerCase()}.`;
   return { index, name, sentence };
 }
 const NOW_SENTENCE: Record<string, string> = {
-  Preflight: "Reading the task and the repository before any work starts.",
-  Contract: "Turning the task into the lines it will be held to.",
+  "Read the task": "Reading the task and the repository before any work starts.",
+  Plan: "Turning the task into the lines it will be held to.",
   Build: "Building the change.",
-  Verify: "Checking the change against what it promised.",
-  Deliver: "Committing, signing the receipt and opening the pull request.",
+  Check: "Checking the change against what it promised.",
+  "Hand over": "Committing, signing the receipt and opening the pull request.",
 };
 
 const secsOf = (s: TimelineStage, now: number): number | null => {
@@ -148,7 +187,7 @@ export interface ShownStage { name: string; status: "done" | "running" | "waitin
 /** The recorded engine stages folded onto the five shown ones. A shown stage is skipped only when every member was, failed when any member failed. */
 export function foldStages(stages: readonly TimelineStage[], running: boolean, current: string | null | undefined, prUrl: string | null, now = Date.now()): ShownStage[] {
   const at = running ? runningStage(current, stages).index : -1;
-  const out: ShownStage[] = STAGES.map((name) => ({ name, status: "waiting", seconds: null, members: [] }));
+  const out: ShownStage[] = STEP_WORDS.map((name) => ({ name, status: "waiting", seconds: null, members: [] }));
   let prev = 0;
   for (const s of stages) { prev = stageIndex(s.stage, prev); out[prev]!.members.push(s); }
   out.forEach((g, i) => {
@@ -306,7 +345,7 @@ export const roundTotal = (rs: readonly Round[]): Pick<Round, "usd" | "unpriced"
 /** What the run did next, in words; an answer this page does not know is not guessed at. */
 export const NEXT_STEP: Record<string, string> = { send_back: "Sent back to the builder", another_approach: "Started again with a different approach", change_model: "Moved to a stronger model", ask_person: "Asked you", hold: "Stopped working on it" };
 
-const ENGINE_WORD: Record<string, string> = { intake: "Preflight", plan: "Planning", wall: "Writing the tests first", implement: "Building", verify: "Checking", commit: "Committing", seal: "Signing the receipt", pr: "Opening the pull request", prove: "The proof session", review: "Review", fix: "A fix round" };
+const ENGINE_WORD: Record<string, string> = { intake: "Reading the task", plan: "Planning", wall: "Writing the tests first", implement: "Building", verify: "Checking", commit: "Committing", seal: "Signing the receipt", pr: "Opening the pull request", prove: "The proof session", review: "Review", fix: "A fix round" };
 export const stageWord = (s: string | null): string => (s ? ENGINE_WORD[s] ?? `The ${s.replace(/_/g, " ")} step` : "A step");
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 const n = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
@@ -333,7 +372,7 @@ export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string |
     case "stage.skipped": { const r = str(d.reason); return `${stageWord(e.stage)} skipped${r ? `: ${clip(r)}` : ""}.`; }
     case "stage.failed": { const r = str(d.reason); return `${stageWord(e.stage)} stopped${r ? `: ${clip(r)}` : ""}.`; }
     case "contract.frozen": { const t = n(d.total) ?? n(d.lines); return t !== null ? `Contract frozen: ${t} acceptance line${t === 1 ? "" : "s"} to prove.` : "Contract frozen."; }
-    case "session.started": return `${e.stage === "prove" ? "Proof" : e.stage === "intake" ? "Preflight" : stageWord(e.stage)} session started${str(d.model) ? ` on ${str(d.model)}` : ""}.`;
+    case "session.started": return `${e.stage === "prove" ? "Proof" : e.stage === "intake" ? "Reading the task" : stageWord(e.stage)} session started${str(d.model) ? ` on ${str(d.model)}` : ""}.`;
     case "session.stalled": return "The session has gone quiet. Loki is watching it.";
     case "proof.rerun": { const p = n(d.proved), f = n(d.failed); return p !== null ? `Proof ran: ${p} passed, ${f ?? 0} failed.` : "Proof ran."; }
     case "next.decided": { // the same words as loki status (loki-ts/src/engine10/fix_in_run.ts decisionLine)
@@ -345,7 +384,7 @@ export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string |
     case "pr.opened": return d.draft === true ? "Draft pull request opened." : "Pull request opened.";
     case "blocked": return "Stopped to ask you a question.";
     case "run.completed": return "Run finished.";
-    case "heartbeat": return "Still working. Heartbeat received.";
+    case BEAT: return "Still working.";
     default: return null;
   }
 }
@@ -356,7 +395,7 @@ export function feedOf(events: readonly RunEvent[], max = 12): { ts: string; tex
     if (e.type === "cost") continue;
     const t = feedLine(e);
     if (!t) continue;
-    const quiet = e.type === "heartbeat";
+    const quiet = e.type === BEAT;
     if (quiet && out.length && out[out.length - 1]!.quiet) { out[out.length - 1] = { ts: e.ts, text: t, quiet }; continue; }
     out.push({ ts: e.ts, text: t, quiet });
   }
@@ -369,7 +408,7 @@ export interface DetailExtras { fix_rounds?: number | null; cache_read_tokens?: 
 export const extrasOf = (d: RunDetail | RunRow | null): DetailExtras => (d ?? {}) as DetailExtras;
 
 export const usd = (v: number | null | undefined): string => (typeof v === "number" && Number.isFinite(v) ? `$${v.toFixed(2)}` : "unpriced");
-export const prNumber = (url: string | null | undefined): string | null => /\/pull\/(\d+)(?:[/?#]|$)/.exec(url ?? "")?.[1] ?? null;
+export const prNumber = (url: string | null | undefined): string | null => /\/(?:pulls?|merge_requests)\/(\d+)(?:[/?#]|$)/.exec(url ?? "")?.[1] ?? null;
 export const shortSha = (s: string | null | undefined): string => (s ? s.slice(0, 7) : "");
 
 /** A plain reading of a diff: counts only, never a judgement of intent. "only adds" is said only when every line was read and none was removed. */

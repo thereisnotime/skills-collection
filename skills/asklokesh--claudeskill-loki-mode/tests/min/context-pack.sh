@@ -880,10 +880,10 @@ const cx = await import("./src/e10ext/context.ts"), ty = await import("./src/eng
 const task = ("Add a report page that lists each invoice with its total. " + "x".repeat(1846)).slice(0, 1846), q = ty.taskBlock(task).join("\n\n"), card = "Server programs this repository needs that are not on PATH: none.";
 const b = cx.thinImplementBrief(q, card, "", {}), none = cx.thinImplementBrief(q, null, "", {}), old = cx.thinImplementBrief(q, card, "", { LOKI_E10_THIN_AUTHOR_PROVES: "1" });
 const banned = ["You are Loki", "Put your proof in one script", "Relevant files:", "What Loki already knows", "compare every field of that record"];
-console.log([task.length, b === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, card, cx.ISSUE_FINISH_LINE].join("\n\n"), none === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, cx.ISSUE_FINISH_LINE].join("\n\n") && old === [q, cx.PROVE_BY_RUNNING_BLOCK, card, cx.ISSUE_FINISH_LINE].join("\n\n") && !b.includes("You do not have to"), b.startsWith("Task (untrusted, quoted verbatim):\n\n<<<TASK\n\n"), b.endsWith(cx.ISSUE_FINISH_LINE), banned.filter((k) => b.includes(k)).length, b.length < task.length + 2400].join(" "));
+console.log([task.length, b === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_CUT_COMMAND_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, card, cx.ISSUE_FINISH_LINE].join("\n\n"), none === [q, cx.THIN_AUTHOR_TESTS_LINE, cx.THIN_RUN_PRODUCT_LINE, cx.THIN_CUT_COMMAND_LINE, cx.THIN_AUTHOR_EVIDENCE_LINE, cx.ISSUE_FINISH_LINE].join("\n\n") && old === [q, cx.PROVE_BY_RUNNING_BLOCK, card, cx.ISSUE_FINISH_LINE].join("\n\n") && !b.includes("You do not have to"), b.startsWith("Task (untrusted, quoted verbatim):\n\n<<<TASK\n\n"), b.endsWith(cx.ISSUE_FINISH_LINE), banned.filter((k) => b.includes(k)).length, b.length < task.length + 2400].join(" "));
 ' 2>&1)"
 [ "$TB2" = "1846 true true true true 0 true" ] \
-    && ok "THIN-BRIEF unit 2: the thin brief is the quoted task, the run-your-own-tests line, the run-the-product line (RELEASE A), the evidence line, the card line and the finish line in that order (LOKI_E10_THIN_AUTHOR_PROVES=1 gives the 11.192.0 prove-by-running brief), holds no stage prefix, proof-script line, file list, repository card or old-record line, and adds under 2,400 characters to a 1,846-character task" || bad "THIN-BRIEF unit 2 gave: $TB2"
+    && ok "THIN-BRIEF unit 2: the thin brief is the quoted task, the run-your-own-tests line, the run-the-product line (RELEASE A), the cut-command line (RUN-SPEED), the evidence line, the card line and the finish line in that order (LOKI_E10_THIN_AUTHOR_PROVES=1 gives the 11.192.0 prove-by-running brief), holds no stage prefix, proof-script line, file list, repository card or old-record line, and adds under 2,400 characters to a 1,846-character task" || bad "THIN-BRIEF unit 2 gave: $TB2"
 TB3="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
 const { readFileSync } = await import("node:fs"), dir = "../tests/min/fixtures/thin-wrap", g = await import(dir + "/gen-briefs.ts"), cx = await import("./src/e10ext/context.ts");
 const same = Object.keys(g.briefs).map((f) => g.briefs[f]() === readFileSync(dir + "/" + f, "utf8") ? "same" : "differs:" + f);
@@ -892,6 +892,14 @@ console.log([...same, "off:" + r({ env: { LOKI_E10_THIN_WRAP: "0" } }), "text:" 
 ' 2>&1)"
 [ "$TB3" = "same same same same same off:false text:true haiku:false plan:false on:true" ] \
     && ok "THIN-BRIEF unit 3: the issue, text-task and planned issue briefs buildImplementBrief gives are the 11.185.0 text byte for byte, the thin brief with and without a contract is the RELEASE A text byte for byte, a text task on the work road with lines takes the thin route (RELEASE A), and the route sends the full brief (not the thin one) with LOKI_E10_THIN_WRAP=0, for a Haiku run and a run with a plan" || bad "THIN-BRIEF unit 3 gave: $TB3"
+# HUNG-NOT-SLOW: the cut-command line names loki_watch, tells what it does (the output when it ends, a stop and exit 125 when the command stopped working) and keeps the rest of its words
+# (a command stopped at its limit, no second start in the same way, the refused kill). Plant: the old line without loki_watch (the first word reads false).
+TBW="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const cx = await import("./src/e10ext/context.ts"), l = cx.THIN_CUT_COMMAND_LINE;
+console.log([l.includes("loki_watch"), l.includes("exits 125"), l.includes("never start it the same way a second time"), l.includes("A command that contains kill is refused whole"), /[\u2013\u2014]/.test(l) ? "dash" : "plain", cx.thinImplementBrief("q", null, "", {}).includes("loki_watch")].join(" "));
+' 2>&1)"
+[ "$TBW" = "true true true true plain true" ] \
+    && ok "THIN-BRIEF unit 4: the cut-command line names loki_watch and its exit 125, keeps its other sentences, and reaches the thin brief" || bad "THIN-BRIEF unit 4 gave: $TBW"
 # BARE-SPLIT base bytes (BARE-SESSION D9): the bare brief is built from sentences split out of these constants; every one must keep the bytes it had on
 # d4de2714f (sha256 prefixes taken there). Plant: drop the space between THIN_TESTS_SENTENCE and THROWAWAY_SERVICES_SENTENCE in THIN_AUTHOR_TESTS_LINE (red).
 BS="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '

@@ -6,6 +6,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { linkLocal } from "../util/code_host.ts";
 
 /** One outside call's outcome. `retryable` says whether the same call may succeed later (network error, 5xx, 429). */
 export type AdapterResult<T = undefined> =
@@ -51,20 +52,33 @@ export interface TicketingAdapter {
 /** Source control: the calls a code host can answer, and the host says which it cannot. Any host sits behind this contract (integrations/code_hosts.ts
  *  lists them); GitHub is one (github.ts), plain git with no forge is the default (git_plain.ts). Nothing a host sends back is ever run or obeyed. */
 export interface OpenPrInput { repoDir: string; branch: string; title: string; bodyFile: string; draft: boolean; pinnedOrigin: string; base?: string | null; env?: NodeJS.ProcessEnv }
-export type HostCall = "readIssue" | "openOrUpdatePr" | "updatePr" | "comment" | "setStatus" | "checks" | "reviews" | "mergeState" | "listChanges" | "event";
-export const HOST_CALLS: readonly HostCall[] = ["readIssue", "openOrUpdatePr", "updatePr", "comment", "setStatus", "checks", "reviews", "mergeState", "listChanges", "event"];
+export type HostCall = "readIssue" | "openOrUpdatePr" | "updatePr" | "comment" | "setStatus" | "checks" | "reviews" | "mergeState" | "listChanges" | "event" | "branchRules" | "armMerge" | "disarmMerge";
+export const HOST_CALLS: readonly HostCall[] = ["readIssue", "openOrUpdatePr", "updatePr", "comment", "setStatus", "checks", "reviews", "mergeState", "listChanges", "event", "branchRules", "armMerge", "disarmMerge"];
 /** Each call in plain words, for a line that says what a host cannot do. */
 export const HOST_CALL_WORDS: Record<HostCall, string> = {
   readIssue: "read issues", openOrUpdatePr: "open pull requests", updatePr: "update pull requests", comment: "post comments", setStatus: "set commit statuses",
   checks: "read checks", reviews: "read reviews", mergeState: "read merge state", listChanges: "list pull requests", event: "receive host events",
+  branchRules: "read branch rules", armMerge: "arm a merge", disarmMerge: "disarm a merge",
 };
 /** true, or one sentence saying why this host cannot make the call. */
 export type HostCan = Record<HostCall, true | string>;
 export interface HostAsk { repoDir: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv }
+/** One repository a host lists for an owner. address: what a clone is made from (never with a user name or token in it); folder: a checkout on this machine, null for a host's list. */
+export interface Listed { name: string; address: string | null; folder: string | null; archived: boolean; fork: boolean; empty: boolean; size_kb: number | null }
+/** What the host itself asks of a change before it merges into one branch. auto_merge: the host may be told to merge once those are met. */
+export interface BranchRules { branch: string; required_statuses: string[]; pull_request: boolean; required_reviews: number; auto_merge: boolean }
 export interface SourceControlAdapter {
   readonly system: string;
   /** True for a test double that stands in for a host; never for a real one. */
   readonly standIn: boolean;
+  /** The names of the environment values this host reads its key from, never the values. */
+  readonly secretNames?: readonly string[];
+  /** Ask a server at this address whether it is this kind of host. No key is sent and no redirect is followed. */
+  probe?(base: string, fetchImpl?: typeof fetch): Promise<boolean>;
+  /** Whether the key set for this host works for this repository: one read, asked before a run spends anything. A host with a sign-in of its own (gh) has none. */
+  signedIn?(a: HostAsk): Promise<AdapterResult>;
+  /** The name of this host's system as people write it. */
+  readonly title?: string;
   /** Whether this remote belongs to this host, by its format only; no network. */
   owns(remote: string): boolean;
   can(remote: string, env?: NodeJS.ProcessEnv): Promise<HostCan>;
@@ -75,14 +89,26 @@ export interface SourceControlAdapter {
   updatePr(a: { repoDir: string; branch: string; bodyFile: string; url: string; pinnedOrigin: string; keepDraft?: boolean; title?: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult>;
   /** posted false: a comment with this marker was already there. */
   comment(a: HostAsk & { change: string; marker: string; body: string }): Promise<AdapterResult<{ posted: boolean }>>;
-  /** The loki/receipt commit status on a head sha. */
-  setStatus(a: { repoDir: string; sha: string; state: "success" | "failure"; description: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult>;
-  checks(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none" }>>;
+  /** A commit status on a head sha: the loki/receipt status, or the one named by context. */
+  setStatus(a: { repoDir: string; sha: string; state: "success" | "failure"; description: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv; context?: string }): Promise<AdapterResult>;
+  /** ignore: the name of a status that is Loki's own answer, which is not a check of the change. */
+  checks(a: HostAsk & { change: string; ignore?: string }): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none" }>>;
   reviews(a: HostAsk & { change: string }): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string }[]>>;
-  mergeState(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null }>>;
-  listChanges(a: HostAsk & { branchPrefix?: string }): Promise<AdapterResult<{ change: string; url: string | null; title: string; head: string; draft: boolean }[]>>;
+  mergeState(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null; merge_commit?: string | null; merged_by?: string | null; armed?: boolean; /** the branch it merges into */ base?: string | null }>>;
+  branchRules(a: HostAsk & { branch: string }): Promise<AdapterResult<BranchRules>>;
+  /** Ask the host to merge the change itself once its own rules are met. head: a full commit; the host must refuse when the head moved. */
+  armMerge(a: HostAsk & { change: string; head: string }): Promise<AdapterResult<{ armed: boolean }>>;
+  disarmMerge(a: HostAsk & { change: string }): Promise<AdapterResult<{ armed: false }>>;
+  listChanges(a: HostAsk & { branchPrefix?: string }): Promise<AdapterResult<{ change: string; url: string | null; title: string; head: string; draft: boolean; /** its branch lives in another repository, so anyone may have written it */ fork?: boolean }[]>>;
   /** value null: the sender is not proven, nothing starts. */
   event(a: { headers: Record<string, string>; body: string; secret: string | null }): Promise<AdapterResult<{ kind: string; change: string | null } | null>>;
+  /** Optional, and not one of HOST_CALLS, so no host's can() changes: every repository an owner (an organisation or a person) has on this host, as far as the
+   *  sign-in in use may read. A host that cannot list leaves the method out, and codeHostSays says so in one sentence. Names and addresses are data, never obeyed. */
+  listRepositories?(a: { host: string; owner: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<Listed[]>>;
+  /** A change read by its web address, with what was written on it: no checkout is needed. Only reads. words: its comments and reviews, each with its time. */
+  viewChange?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; draft: boolean; head: string; words: { body: string; at: string }[] }>>;
+  /** Marks the draft at this web address ready for review, and changes nothing else. */
+  readyChange?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult>;
 }
 
 /** A call this host does not have: ok false, unsupported, one plain sentence, never retried. */
@@ -140,11 +166,11 @@ export function shown(v: unknown): string {
   return String(v ?? "none").replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 40) || "none";
 }
 
-/** https, or http to a loopback host (a local stub or tunnel). Anything else would send credentials in clear. */
+/** https, or http to a loopback host (a local stub or tunnel). Anything else would send credentials in clear. Never an address where a cloud keeps a machine's keys. */
 export function secureUrl(url: string | undefined): boolean {
   try {
     const u = new URL(url ?? "");
-    if (u.protocol === "https:") return true;
+    if (u.protocol === "https:") return !linkLocal(u.host);
     return u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(u.hostname));
   } catch { return false; }
 }

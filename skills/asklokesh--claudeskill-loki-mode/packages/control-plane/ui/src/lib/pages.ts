@@ -1,12 +1,13 @@
 // Pure helpers for the Hub pages (Repo, Runners, Spend, Get started, What is real today): label colours, totals from GET /v1/work, the first-run
 // step states and the release's live, preview and not built list (read from the CLI's evidence registry, the one import from loki-ts). New file: model.ts owns one run's words; these read the Hub contract's shapes.
 // Only hubGet fetches; everything else is pure, so each page's numbers can be checked from fixed inputs.
-import { authToken, failIfNotOk, type WorkItem, type WorkResponse, type WorkResults } from "../api";
+import { authToken, failIfNotOk, refuseOwnerOnly, type WorkItem, type WorkResponse, type WorkResults } from "../api";
 import { labelWord } from "./model";
 import { EVIDENCE_WORD, EXPERIMENTAL_HEADING, FEATURES, type EvidenceClass, type FeatureSpec, type FeatureState } from "../../../../../loki-ts/src/cli/registry";
 
 /** GET a route api.ts has no function for (doctor, fleet summary), with the same token header and the same error sentences api.ts uses. */
 export async function hubGet<T>(path: string): Promise<T> {
+  await refuseOwnerOnly(path);
   const t = authToken();
   const res = await fetch(`${(globalThis as { LOKI_CONTROL_BASE?: string }).LOKI_CONTROL_BASE ?? ""}${path}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
   await failIfNotOk(res);
@@ -14,25 +15,6 @@ export async function hubGet<T>(path: string): Promise<T> {
 }
 export interface DoctorCheck { name: string; status: "pass" | "warn" | "fail"; detail: string }
 
-export interface CheckLike { kind: string | null; conclusion: string | null; title?: string }
-/** A check that says a test fails: the red ones, which the sidebar counts. Their words and chips are in STATES (components/Checks.tsx). A check from before
- *  kinds were written is read from its title, because Loki 11.247 and 11.248 wrote "failure" for every Not proven. */
-export const isRedCheck = (c: CheckLike | null): boolean => !!c && (c.kind ? c.kind === "FAILED" : /^Not proven: a test fails/.test(c.title?.trim() ?? ""));
-
-/** The one chip rule: the class for a run's display label (VERIFIED, TESTED, NOT PROVEN, FAILED, TAMPERED, RUNNING, ...) and for a check's kind,
- *  so a colour means the same on every page. Colour only: nothing gates on it. */
-export function labelClass(label: string | null | undefined): string {
-  if (/^EDITED RECORD$/i.test(String(label ?? "").trim())) return "chip warn"; // the second chip of a record that does not hold (Odd.record), never a result label
-  if (/^NOT SIGNED$/i.test(String(label ?? "").trim())) return "chip bad";
-  if (/^NO[ _]PROOF$/i.test(String(label ?? "").trim())) return "chip idle"; // a check's kind (Checks.tsx STATES), not a run's label: nothing ran, so nothing is claimed
-  const w = labelWord(label);
-  if (w === "RUNNING") return "chip run";
-  if (w === "VERIFIED" || w === "ALREADY DONE") return "chip ok";
-  if (w === "TESTED") return "chip c-rev";
-  if (w === "NOT PROVEN" || w === "NEEDS ANSWER" || w === "STOPPED") return "chip warn";
-  if (w === "FAILED") return "chip bad";
-  return "chip idle";
-}
 /** The words on a chip: one of the four labels through the one display mapper (lib/model.ts labelWord), RUNNING, or "no label". */
 export const labelText = (label: string | null | undefined): string => labelWord(label) || "NO LABEL";
 
@@ -65,16 +47,6 @@ export function stepStates(f: StepFacts): StepState {
   };
 }
 
-/** What each label means, in the order a person meets them (label definition version 1). Older receipts read through the one display mapper (lib/model.ts labelWord). */
-export const GLOSSARY: [string, string][] = [
-  ["VERIFIED", "Every promise is proven and nothing is open. The only label that says ready to merge."],
-  ["TESTED", "Every line asked for has a check that passed. A short list of things still needs a person, such as an edited test."],
-  ["NOT PROVEN", "Work is unfinished or unproven. The reason says what, for example how many acceptance lines are not met."],
-  ["FAILED", "The change broke something, or Loki could not produce one."],
-  ["NEEDS ANSWER", "Loki stopped on a question about the request. Answer it to let the run go on."],
-  ["ALREADY DONE", "What was asked is already true on the target branch, so nothing was built."],
-  ["STOPPED", "A person stopped the run. It did not fail."],
-];
 
 export type RealState = FeatureState;
 export interface RealRow { part: string; state: RealState; behind: string; evidence: EvidenceClass; basis: string }

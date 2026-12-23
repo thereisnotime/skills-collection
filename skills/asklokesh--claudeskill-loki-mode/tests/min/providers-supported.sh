@@ -229,7 +229,8 @@ run_engine claude PATH="$FIX/bin:$PATH" --
 [ "$RC" -eq 0 ] && grep -Eq '^Outcome:[[:space:]]+VERIFIED' <<< "$OUT" && ok "claude on the stub: exit 0, Outcome VERIFIED" \
     || { bad "claude on the stub: rc=$RC"; printf '%s\n' "$OUT" | tail -12 | sed 's/^/    | /'; }
 
-run_engine opencode PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/opencode/oc.log" \
+# An opencode session is asked for no proof script (stages/implement.ts issueRunBrief), so its label rests on the test it writes: the stub writes one in these legs.
+run_engine opencode E2E_OPENCODE_TEST=1 PATH="$OCBIN:$FIX/bin:$PATH" OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/opencode/oc.log" \
     -- --provider opencode --model openrouter/deepseek/deepseek-v3.2
 if [ -s "$T/opencode/oc.log" ]; then
     grep -qx 'argv=--auto -m openrouter/deepseek/deepseek-v3.2.* key=set' "$T/opencode/oc.log" \
@@ -257,11 +258,12 @@ d = next((json.loads(l)["data"] for l in open(ev[0]) if "\"stage.completed\"" in
 print("none" if d is None else "%s|%s|%s" % ("finish" in d, d.get("exit"), sum(1 for l in open(ev[0]) if "\"s1b.resumed\"" in l)))' "$REPO" 2>/dev/null)"
 [ "$OCF" = "False|done|0" ] && ok "opencode S1b: claude only, so an opencode reply with no finish line is not resumed and exits done as before (rc=$RC)" \
     || { bad "opencode S1b: implement record '$OCF' (want False|done|0: no finish key, exit done, no s1b event), rc=$RC"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
+[ "$RC" -eq 6 ] && grep -Eq '^Outcome:[[:space:]]+NOT PROVEN' <<< "$OUT" && ok "opencode on the stub: a change whose session wrote no test is NOT PROVEN (exit 6)" || bad "opencode with no test of the change: rc=$RC"
 
 # The project's saved provider reaches the engine: every session (the stub opencode hands each to the stub claude, so the
 # claude log counts all sessions) went through opencode, on `loki start` and on a bare `loki "task"`.
 for form in start bare; do
-    SAVED_PROVIDER=opencode BARE="$([ "$form" = bare ] && echo 1)" run_engine "saved-$form" PATH="$OCBIN:$FIX/bin:$PATH" \
+    SAVED_PROVIDER=opencode BARE="$([ "$form" = bare ] && echo 1)" run_engine "saved-$form" E2E_OPENCODE_TEST=1 PATH="$OCBIN:$FIX/bin:$PATH" \
         OPENROUTER_API_KEY=sk-or-test-not-a-key E2E_OPENCODE_LOG="$T/saved-$form/oc.log" --
     oc="$(wc -l < "$T/saved-$form/oc.log" 2>/dev/null | tr -d ' ')"; all="$(wc -l < "$T/saved-$form/stub.log" 2>/dev/null | tr -d ' ')"
     [ "$RC" -eq 0 ] && [ "${oc:-0}" -gt 0 ] && [ "$oc" = "$all" ] && ok "saved opencode ($form): all $all sessions ran on opencode" \
@@ -1077,11 +1079,42 @@ for route in claude opencode; do
     ENGINE_TEST="$MKTEST" ENGINE_TASK="$T/mask/task.md" run_engine "mask-$route" PATH="$T/mask/bin:$OCBIN:$FIX/bin:$PATH" LOKI_CLAUDE_CLI="$T/mask/bin/claude" OPENROUTER_API_KEY=sk-or-test-not-a-key LOKI_E10_THIN_WRAP=0 LOKI_E10_DEFAULT_BUDGETS=1 \
         E2E_STUB_PROOF=0 E2E_STUB_PROMPT_LOG="$T/mask-$route/prompt" ${MKENV[@]+"${MKENV[@]}"} -- ${extra[@]+"${extra[@]}"}
     MKN="$(ls "$T/mask-$route"/prompt.* 2>/dev/null | wc -l | tr -d ' ')"
-    grep -rqF "$MKTOK" "$REPO/.loki" "$REPO/calc.test.ts" 2>/dev/null && MKRAW=yes || MKRAW=no # the raw record (or the test that prints it) holds it, so the plant is real
+    grep -rqF "$MKTOK" "$HOME/.loki/blind" "$REPO/calc.test.ts" 2>/dev/null && MKRAW=yes || MKRAW=no # the script the session wrote (or the test that prints it) holds it, so the plant is real
+    MKBLIND="$(grep -rlF "$MKTOK" "$HOME/.loki/blind" 2>/dev/null | grep -v '/loki-proof\.sh$' | sed 's|.*/||' | sort -u | tr '\n' ' ')" # no other raw record keeps what a proof step printed
+    [ -z "$MKBLIND" ] && grep -rqF "[REDACTED:GITHUB_TOKEN]" "$HOME/.loki/blind" 2>/dev/null && ok "mask ($route route): the stored proof records hold the token masked; only the proof script keeps it as written" || bad "mask ($route route): files under ~/.loki/blind that hold the printed token: ${MKBLIND:-none, and no masked marker either}"
     MKSEEN="$(cat "$T/mask-$route"/prompt.* 2>/dev/null | grep -c "login used")"
-    [ "$MKN" -ge 2 ] && [ "$MKRAW" = yes ] && [ "$MKSEEN" -ge 1 ] && grep -qF "The old build logged in with [REDACTED:GITHUB_TOKEN]" "$T/mask-$route"/prompt.implement* && ! grep -qF -e "$MKTOK" -e "$MKTASK" "$T/mask-$route"/prompt.* \
+    MKKEPT="$(grep -rlF -e "$MKTOK" -e "$MKTASK" "$REPO/.loki" 2>/dev/null | sed "s|^$REPO/||" | tr '\n' ' ')" # no file of the repository's .loki folder (run folder, saved brief) keeps either token
+    [ "$MKN" -ge 2 ] && [ "$MKRAW" = yes ] && [ "$MKSEEN" -ge 1 ] && [ -z "$MKKEPT" ] && grep -qF "The old build logged in with [REDACTED:GITHUB_TOKEN]" "$T/mask-$route"/prompt.implement* && ! grep -qF -e "$MKTOK" -e "$MKTASK" "$T/mask-$route"/prompt.* \
         && ok "mask ($route route): a token a proof step printed and one in the task reach none of the model calls ($MKN prompt files, $MKSEEN lines quote the step)" \
-        || { bad "mask ($route route): prompt files $MKN, raw record holds the token: $MKRAW, lines that quote the step: $MKSEEN, prompts that hold a token: $(grep -lF -e "$MKTOK" -e "$MKTASK" "$T/mask-$route"/prompt.* 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
+        || { bad "mask ($route route): prompt files $MKN, raw record holds the token: $MKRAW, lines that quote the step: $MKSEEN, files under .loki that hold a token: $MKKEPT, prompts that hold a token: $(grep -lF -e "$MKTOK" -e "$MKTASK" "$T/mask-$route"/prompt.* 2>/dev/null | sed 's|.*/||' | tr '\n' ' ')"; printf '%s\n' "$OUT" | tail -8 | sed 's/^/    | /'; }
 done
+
+# Capture mask: what a proof step printed is masked where Loki first reads it (util/redact.ts maskCaptured through proof_rerun.ts maskKept). Every reader of that
+# text must answer as it did on the raw text, with a token at the start, in the middle, at the end of a line, and cut.
+MKU="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e "$(cat <<'TS'
+const pr = await import("./src/engine10/proof_rerun.ts"), rd = await import("./src/util/redact.ts"), pf = await import("./src/util/proof_facts.ts");
+const GH = "gh" + "p_" + "A1b2C3d4E5".repeat(4), tok = "0123456789abcdef", head = "LOKI-PROOF " + tok + " ";
+const outs = ["command not found", "Cannot find module './x'", "loki-proof.sh: line 3: pytest: command not found", "1 == 2 failed", "NameError: name 'median' is not defined"];
+const bad: string[] = []; let n = 0; const same = (name: string, a: unknown, b: unknown): void => { n++; if (JSON.stringify(a) !== JSON.stringify(b)) bad.push(name + " " + JSON.stringify(a) + " / " + JSON.stringify(b)); };
+for (const [i, said] of outs.entries()) for (const [at, v] of Object.entries({ start: GH + " " + said, middle: said.replace(" ", " " + GH + " "), end: said + " " + GH, cut: said + " " + GH.slice(0, 14) })) {
+  const raw = head + "FAILED 1: step " + i + " | exit 127 | cmd: node cli.js " + i + "| " + v + "\n" + head + 'PROVED 2: ok | status 200 | {"t":"' + GH + '"}\n' + head + "RAN 2: 0 " + Buffer.from(GH).toString("base64") + " eA== eQ==", kept = pr.maskKept(raw, tok);
+  const a = pr.proofChecks(raw, tok), b = pr.proofChecks(kept, tok), name = at + i;
+  same(name + " leak", kept.includes(GH) || (at === "cut" && kept.includes(GH.slice(0, 14))), false);
+  same(name + " lines", [a.length, raw.split("\n")[2]], [b.length, kept.split("\n")[2]]);
+  same(name + " start", pr.stepStartFailure(a[0]!), pr.stepStartFailure(b[0]!));
+  same(name + " norun", pr.checkCouldNotRun(a[0]!), pr.checkCouldNotRun(b[0]!));
+  same(name + " said", (a[0]!.printed ?? "").trim() !== "", (b[0]!.printed ?? "").trim() !== "");
+  same(name + " missing", pf.missingNames(v), pf.missingNames(rd.maskCaptured(v)));
+  const cmd = "exit 0 | cmd: node cli.js login " + v + "| ok";
+  same(name + " kind", [pr.realStep(cmd), pr.stepKind(cmd), pr.httpStep("status 200 | " + v)], [pr.realStep(rd.maskCaptured(cmd)), pr.stepKind(rd.maskCaptured(cmd)), pr.httpStep(rd.maskCaptured("status 200 | " + v))]);
+}
+const BV = "Zq9" + "x7Kp2".repeat(6);
+same("bearer value in the middle of a line", rd.maskCaptured("sent Bearer " + BV + " and got 401"), "sent Bearer [REDACTED] and got 401");
+same("run token kept", pr.maskKept(head + "PROVED 1: a", tok), head + "PROVED 1: a");
+same("key cut short", pr.proofChecks(pr.maskKept(head + "FAILED 1: x | -----BEGIN RSA " + "PRIVATE KEY----- abc\n" + head + "PROVED 2: y", tok), tok).length, 2);
+console.log(bad.length ? "fail " + bad.length + ": " + bad.slice(0, 6).join(" ; ") : "cells=" + n + " fail=0");
+TS
+)" 2>&1 | tail -1)"
+case "$MKU" in "cells="*" fail=0") ok "capture mask: every reader of proof output answers on masked text as on raw text ($MKU)" ;; *) bad "capture mask table: $MKU" ;; esac
 
 finish

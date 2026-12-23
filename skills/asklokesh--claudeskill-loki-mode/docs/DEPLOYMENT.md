@@ -14,6 +14,7 @@ set up at least one of them deliberately.
 - [Triggers that do not exist yet](#triggers-that-do-not-exist-yet)
 - [Kubernetes (Helm)](#kubernetes-helm)
 - [Single node (Docker Compose)](#single-node-docker-compose)
+- [The Hub as a service](#the-hub-as-a-service)
 - [Things that will bite you](#things-that-will-bite-you)
 - [Moving a proven build to production](#moving-a-proven-build-to-production)
 
@@ -296,12 +297,28 @@ loki control jobs add nightly-tidy --when "every day at 02:00" --what "Remove co
 }
 ```
 
-- `when` is a schedule with five cron fields, on this machine's clock or with `"zone": "utc"` in UTC, or `{ "kind": "webhook", "senders": ["jobs/build.key"] }` for a signed web call.
+- `when` is a schedule with five cron fields, on this machine's clock or with `"zone": "utc"` in UTC, or `{ "kind": "webhook", "senders": ["jobs/build.key"] }` for a signed web call, or `{ "kind": "alertmanager", "senders": ["jobs/alerts.key"] }` for the alerts of your monitoring.
 - `what` is a sentence, or an issue as `owner/name#12`. `where` is `.` for the repository the file is in, or `owner/name`.
 - `leave.actions` with `pr.open` lets it open pull requests that are ready to merge. Without it every one is a draft. No job merges or deploys.
 - `leave.until`, `leave.limit` (starts) and `leave.limit_usd` (per run) are held when you write them. Without them there is no limit.
 - A time that passed while the Hub was down starts once when it is back, and the job says it was late.
 - On the night the clocks move ahead, a time that does not exist (02:30) starts an hour later. On the night they move back, a time that comes twice starts once.
+
+**Alerts.** A job with `"kind": "alertmanager"` waits for the open Alertmanager webhook format (version 4). Point your monitoring at the job's address and send the
+secret named in `senders` as a bearer token (`Authorization: Bearer ...`); signed web call headers work too. A call that does not prove who sent it, or whose body
+is not that format, is refused with a sentence. One problem is one problem: the same alert group coming again is counted, not started again, and a resolved
+call starts nothing. Whatever the alert says in its labels and notes is kept as data for the work to read; it never picks a repository, a command or a person.
+A job file that names no sender is refused.
+
+**Looking after an app.** `loki deploy watch <target>` says what looking after that app is doing now: the problems seen, which have a fix, which fix is live,
+and whether the problem stopped. `--on` turns it on and `--off` turns it off, which needs a person and a running Hub. After a fix is live it is watched for 24
+hours. It says "Stopped" only when no alert for it came again and, when an error count is connected to the target, the count did not stay as high; when the count
+cannot be read it says it cannot tell, and never says zero. Give it a count over a recent time, such as errors in the last hour: a running total never goes down.
+The address your alert sender calls and the place of the secret it presents are under Details on the app's card in the Hub, which says the same sentences;
+turning it on makes that secret once, and writes the job into `loki/jobs/look-after-<target>.json` of the repository. When a file with that name is there already
+and is not the one Loki writes, its words, senders and leave are shown first, and only a yes that names that version turns it on (the button on the card, or
+`loki deploy watch <target> --on --sha256 <sha256>`). An alert needs no Hub token: the secret of its sender is the only thing that lets it in, so keep it like a password. A call that names no secret, or a wrong one, is answered before its body is read; a call signed with the web call headers has to be read first, because the
+signature covers the body. A Hub that listens on this machine only is reached by an alert sender on this machine only.
 
 **Nothing starts without your yes.** A new file, or one that changed, waits on Needs you until a person turns it on. The yes is for that version of the
 file: when it changes, the job waits again. `loki control jobs add` says the yes for the file it writes. While Loki is stopped (`loki stop --all`) no job starts.
@@ -431,6 +448,94 @@ after a restart. See [runner.md](runner.md).
 
 One build in the current folder needs none of this:
 `docker compose -f docker/docker-compose.yml run loki start prd.md`.
+
+---
+
+## The Hub as a service
+
+On your own computer the Hub needs nothing: `loki dashboard` opens it and this browser stays signed in, in every tab, after a restart and after an
+upgrade. A company wants the other thing: one Hub that is always on, at an address everyone knows, where people sign in with their own account. There are
+three ways to get there. They share one set-up page and one way for a person to connect.
+
+### One server
+
+On a server or an always-on computer, one command keeps the Hub running:
+
+```bash
+loki dashboard service install --share
+```
+
+On macOS this writes a LaunchAgent that starts the Hub at login and starts it again whenever it stops; it does not start at a boot that nobody logs in to.
+On Linux it writes a systemd user service with `Restart=always`, and prints one line to run yourself, `loginctl enable-linger $USER`, because without it
+systemd stops your services when you log out. The unit carries only `PATH` and `HOME`; no token is in it. `--share` also opens the Hub to the network (see
+below). `loki dashboard service status` says what is installed and whether the Hub answers, and `loki dashboard service uninstall` removes exactly the file
+install wrote. A Hub that already runs is stopped first and comes back as the service, at the same address with the same records. On a server with no screen the
+command also prints the `ssh -N -L` line that brings the set-up link to your own computer. While the service is installed, `loki dashboard stop` is undone within seconds, on purpose: uninstall is how to stop it for good.
+
+The container does the same job when you would rather run the Hub in Docker:
+
+```bash
+export LOKI_CONTROL_TOKEN="$(openssl rand -hex 32)"   # the owner's token; keep it in a secret store
+export LOKI_HUB_BIND=0.0.0.0 LOKI_HUB_PUBLIC_URL=https://loki.example.com
+docker compose -f deploy/hub/compose.yaml up -d --build
+```
+
+Set `LOKI_HUB_TLS_CERT` and `LOKI_HUB_TLS_KEY` (paths of a certificate and key you mount into the container, see the comment in the file) when the Hub
+itself should speak https; leave them empty when a proxy or load balancer ends https.
+
+### Kubernetes
+
+The chart is `deploy/helm/control-plane`, the Hub alone:
+
+```bash
+kubectl -n loki create secret generic loki-hub-token --from-literal=LOKI_CONTROL_TOKEN="$(openssl rand -hex 32)"
+helm install loki-hub deploy/helm/control-plane -n loki \
+  --set controlToken.existingSecret=loki-hub-token \
+  --set publicUrl=https://loki.example.com \
+  --set ingress.enabled=true --set ingress.host=loki.example.com
+```
+
+`publicUrl` is the address people open. `tls.existingSecret` names a certificate Secret when the Hub itself should speak https. When the install ends it
+prints the exact commands for the next step, from `NOTES.txt`. The chart has been rendered with `helm template` and never installed on a real cluster.
+
+### First visit
+
+Open the address. A Hub that nobody has set up says so and points to the one-time set-up link. Print it on any computer that has `loki` (on the Hub's own
+computer no variables are needed; with `LOKI_CONTROL_TOKEN` and `LOKI_CONTROL_PUBLIC_URL` set, as in the container, the link begins with the public address):
+
+```bash
+LOKI_CONTROL_URL=https://loki.example.com LOKI_CONTROL_TOKEN=<the owner token> loki dashboard link --setup
+```
+
+The link works once, for ten minutes. It leads to set-up: the Hub's address, you as the first admin, company sign-in, and an invite for your team. The same
+command prints a new link on the day nobody can get in, which is why it is the one break-glass way and is written to the audit log.
+
+### Connect a machine
+
+Each person's computer uses the shared Hub as that person. `loki metrics`, `loki stats --metering` and, with `LOKI_QUEUE=control`, `loki queue` then ask the shared Hub; runs started on
+that computer stay in its own Hub:
+
+```bash
+loki dashboard connect https://loki.example.com
+```
+
+It shows a code and opens the Hub. The person, signed in there, checks the code and presses Connect. The Hub gives that computer its own token, kept in
+`~/.loki/credentials/hub.json` (mode 0600); `LOKI_CONTROL_URL` and `LOKI_CONTROL_TOKEN`, when set, still win. `loki dashboard connect off` forgets it.
+
+### Open this computer's Hub to the network
+
+```bash
+loki dashboard share                         # open it; prints the addresses
+loki dashboard share --name loki.office      # another name people use for this computer
+loki dashboard share --cert cert.pem --key key.pem    # https with your certificate
+loki dashboard share status
+loki dashboard share off
+```
+
+The Hub keeps its address on this computer exactly as it was. The network gets a second address (port 47822 unless you pass `--port`) that shows a sign-in
+page. Nobody on the network gets in without an invite or your company sign-in, and this computer's own sign-ins do not work there. Without a certificate the
+connection is not encrypted, and the command says so. When the port is taken or the certificate cannot be read, the Hub on this computer goes on and
+`loki dashboard share status` says what is wrong.
 
 ---
 
@@ -668,9 +773,36 @@ not deploy, it counts only for the change that is that commit.
 
 ### Merging without a reviewer
 
-`loki merge policy allow docs tests` names the kinds of change that may merge without a reviewer when they are VERIFIED and touch none of the exceptions.
-Loki does not merge. `loki merge policy check --pr 12 --post` puts the answer on the commit, and the branch rule that `loki merge policy rule` prints
-makes your code host require it.
+`loki merge policy allow docs tests --by Dana` names the kinds of change that may merge without a reviewer when they are VERIFIED and touch none of the exceptions.
+Loki refuses a kind whose record is under the bar: of the newest 10 settled changes of that kind by Loki here, 9 merged as delivered and stayed, and none taken back.
+`loki merge policy` shows each record. The first revert, rollback or linked incident takes the kind back, and so does `loki merge policy take-back docs --by Dana`;
+`loki merge policy log` lists both. A change to data, to `.github/`, `.loki/`, an `.env` file or CODEOWNERS, and one that adds or moves a link, always needs a person.
+A kind that only the policy file names, as before 13.22.0, needs a reviewer until a person allows it with the command.
+
+### Delivering to live
+
+Delivery carries the pull requests Loki opened to production. It is off until a named person turns it on for the repository.
+
+1. Confirm journeys. A journey is one thing a person does with your app, with a check for it: an entry in
+   `.loki/journeys.json` and its check in `.loki/journeys/<id>.mjs`. You write both, and `loki journeys confirm <id> --by Dana` confirms one. A journey counts once its check was seen to fail with the feature taken away. With no
+   journey that counts, a person merges every change.
+2. Turn delivery on: `loki deliver on --by Dana --target web`. `--until` sets an end and `--limit-usd` a money limit; with no limit, none is set.
+3. Loki then answers review comments and failed checks, keeps the branch up to date, checks the change and its journeys, puts the answer on the
+   commit, and arms your host's own merge where the kind has earned it. After the merge it deploys to preview and staging, asks for your yes,
+   deploys to production and watches. When a confirmed journey fails on the live app, it puts nothing new live. It takes the change back by itself
+   (and opens a pull request that reverts it, takes back what this kind of change may do alone, and pauses delivery) only when it is sure that change
+   broke it: the journey failed on two separate looks, ten minutes apart, on the very build this change put live, nothing else arrived with that
+   build, and the journey passed on the build before. A journey that fails because a connection was closed before the app answered never counts here,
+   since a proxy or a network can do that to a good build. The take-back covers every target the change was put on, not only the one that fails. In every other case it asks you: the card in Needs you names the journey and the build, and one
+   press takes the change back. An app that
+   does not answer is not a journey that fails; Loki says so and looks again. The yes to production counts from a person named under `production.approvers`.
+
+What stays yours: the merge, until a kind of change is earned (above), and one yes for each batch that goes to production. Your host merges under
+your own branch rule; Loki does not press merge. In that rule, require the status that `loki merge policy rule` prints and pin it to one sender,
+and turn on auto-merge in the repository. A code host other than GitHub cannot be armed yet.
+
+`loki deliver status` says where each change is. `loki deliver off --by Dana` stops it and disarms every armed merge. A Hub on this machine
+moves delivery along by itself; without one, run `loki deliver step`.
 
 ---
 

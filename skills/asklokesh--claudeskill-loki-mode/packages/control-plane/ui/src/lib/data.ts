@@ -1,13 +1,15 @@
 // One place that loads the runs and the repositories and refreshes them when the server's event stream says a run changed. No timers.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { choicesOf, type FilterChoices } from "../components/FilterBar";
-import { getNeeds, getRepoIssues, getStartRequest, getWork, getWorkspace, HttpError, listAllRuns, notServed, probeWhoami, watchRuns, type NeedsAnswer, type RunRow, type StartAck, type WhoAmI, type Workspace, type WorkItem, type WorkQuery, type WorkResponse } from "../api";
+import { answerAsk, authToken, followSignIn, getAsks, getDoor, getMe, moveToken, waitForHub, noDoor, type Door, type PendingAsk, getNeeds, getRepoIssues, getRunners, getStartRequest, getViews, getWork, getWorkIndex, getWorkspace, HttpError, listAllRuns, notServed, ownsHub, probeWhoami, putMe, watchRuns, type Need, type NeedsAnswer, type RunRow, type SavedView, type StartAck, type Viewer, type WhoAmI, type Workspace, type WorkIndexQuery, type WorkIndexResponse, type WorkItem, type WorkQuery, type WorkResponse } from "../api";
 import { stageWord } from "./detail";
 import { repoName, startView, tenancyFrom, type GoalRow } from "./model";
-import { hubGet, isRedCheck, type CheckLike } from "./pages";
+import { hubGet } from "./pages";
 import { pulse } from "./pulse";
 
-export interface Data { runs: RunRow[]; repos: string[]; /** source id to folder name, for runs that name no repository */ folders: Readonly<Record<string, string>>; error: string | null; /** this tab holds no sign-in the Hub takes: nothing can be read until the person signs in */ signedOut: boolean; loading: boolean; tick: number; reload: () => void; /** #743: the service stopped answering (two failed stream connections in a row) */ down: boolean }
+export interface Data { runs: RunRow[]; repos: string[]; /** source id to folder name, for runs that name no repository */ folders: Readonly<Record<string, string>>; error: string | null; /** this tab holds no sign-in the Hub takes: nothing can be read until the person signs in */ signedOut: boolean; loading: boolean; tick: number; reload: () => void; /** #743: the service stopped answering (two failed stream connections in a row) */ down: boolean;
+  /** the tab held a sign-in and the Hub no longer takes it: the sign-in page says it ended */ ended: boolean;
+  /** the Hub refused to list anything for this person: they have no rights to open it */ forbidden: boolean;
+  /** the Hub did not answer (no answer, 502, 503) and nothing is loaded yet: it is starting again, which is never a sign-out; the page asks again by itself */ restarting: boolean }
 
 export function useData(): Data {
   const [runs, setRuns] = useState<RunRow[]>([]);
@@ -15,7 +17,7 @@ export function useData(): Data {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
-  const [down, setDown] = useState(false), [signedOut, setSignedOut] = useState(false);
+  const [down, setDown] = useState(false), [signedOut, setSignedOut] = useState(false), [ended, setEnded] = useState(false), [forbidden, setForbidden] = useState(false), [restarting, setRestarting] = useState(false);
   const busy = useRef(false), again = useRef(false);
   const reload = useCallback((): void => {
     if (busy.current) { again.current = true; return; }
@@ -24,17 +26,25 @@ export function useData(): Data {
       try {
         const [r, w] = await Promise.all([listAllRuns(), getWorkspace().catch((): Workspace => ({ repos: [] }))]);
         const folders = w.folders ?? {}, named = r.runs.map((x) => inFolder(x, x.source_id, folders));
-        setRuns(named); setWs({ repos: repoList(named, w.recorded), folders }); setError(null); setSignedOut(false); setTick((t) => t + 1);
-      } catch (e) { setSignedOut(e instanceof HttpError && e.status === 401); setError((e as Error).message); }
+        setRuns(named); setWs({ repos: repoList(named, w.recorded), folders }); setError(null); setSignedOut(false); setEnded(false); setForbidden(false); setRestarting(false); setTick((t) => t + 1);
+      } catch (e) {
+        const status = e instanceof HttpError ? e.status : 0, held = !!authToken();
+        // no answer, 502 and 503 are the Hub starting again: never a sign-out. 401 is signed out, or ended when a token was held (and stays ended on the next try). 403 is no rights.
+        setRestarting(status === 0 || status === 502 || status === 503); setSignedOut(status === 401); setEnded((was) => status === 401 && (held || was)); setForbidden(status === 403);
+        setError((e as Error).message);
+      }
       finally { busy.current = false; setLoading(false); if (again.current) { again.current = false; reload(); } }
     })();
   }, []);
-  useEffect(() => { reload(); return watchRuns(reload, 3000, { onDown: () => setDown(true), onUp: () => setDown(false) }); }, [reload]);
+  useEffect(() => { void moveToken(); reload(); return watchRuns(reload, 3000, { onDown: () => setDown(true), onUp: () => setDown(false) }); }, [reload]);
+  useEffect(followSignIn, []);
+  // while the Hub is starting again, ask /health until it answers, then read everything once more
+  useEffect(() => (restarting ? waitForHub(reload) : undefined), [restarting, reload]);
   useEffect(() => { // something was decided on a page: the lists and the count are read again
     window.addEventListener("loki-hub-changed", reload);
     return () => window.removeEventListener("loki-hub-changed", reload);
   }, [reload]);
-  return { runs, repos: ws.repos, folders: ws.folders, error, signedOut, loading, tick, reload, down };
+  return { runs, repos: ws.repos, folders: ws.folders, error, signedOut, loading, tick, reload, down, ended, forbidden, restarting };
 }
 
 /** The first `want` pieces of work of a list, page by page through next_cursor, as one answer: a refresh reads them all again, so what is on screen is one reading of the
@@ -104,64 +114,16 @@ export function useRepoKnown(name: string | null, repos: readonly string[], load
     if (!name || named || loading) return;
     let alive = true;
     const put = (known: boolean): void => { if (alive) setA({ name, known }); };
-    getRepoIssues(name).then(() => put(true), (e: unknown) => put(!isUnknownRepo(e)));
+    // the issues route is the Hub owner's: a person of an organisation (403) is answered by the work list, which refuses a repository they cannot see
+    getRepoIssues(name).then(() => put(true), (e: unknown) => {
+      if (e instanceof HttpError && e.status === 403) void getWork({ repo: name, limit: 1 }).then(() => put(true), (x: unknown) => put(!isUnknownRepo(x)));
+      else put(!isUnknownRepo(e));
+    });
     return () => { alive = false; };
   }, [name, named, loading]);
   return named ? true : a && a.name === name ? a.known : null;
 }
 
-/** How many open pull requests of these repositories have a red "Loki verify" check, for the sidebar. Asked one repository at a time (the server keeps an
- *  answer for a minute) and at most every five minutes. Null when it is not known: nothing answered, or a repository failed and no red one was seen. */
-export const CHECK_REPOS = 10, CHECK_EVERY_MS = 300_000;
-export async function redChecks(repos: readonly string[], read: (repo: string) => Promise<{ prs: { check: CheckLike | null }[] }>): Promise<number | null> {
-  let red = 0, missed = false;
-  for (const r of repos.filter((x) => x.includes("/")).slice(0, CHECK_REPOS)) {
-    try { red += (await read(r)).prs.filter((p) => isRedCheck(p.check)).length; }
-    catch (e) { missed = true; if (e instanceof HttpError && (e.status === 403 || e.status === 404)) break; } // not this machine, or an older server: every other one answers the same
-  }
-  return repos.some((x) => x.includes("/")) && !(missed && red === 0) ? red : null;
-}
-export function useRedChecks(repos: readonly string[], tick: number): number | null {
-  const [n, setN] = useState<number | null>(null);
-  const key = repos.join("\n"), last = useRef({ key: "", at: 0 });
-  useEffect(() => {
-    if (!key) { setN(null); return; }
-    if (last.current.key === key && Date.now() - last.current.at < CHECK_EVERY_MS) return;
-    last.current = { key, at: Date.now() };
-    void redChecks(key.split("\n"), (r) => hubGet(`/v1/verify-pr/checks?repo=${encodeURIComponent(r)}`)).then((x) => { if (last.current.key === key) setN(x); });
-  }, [key, tick]);
-  return n;
-}
-
-/** The one table rule's other half (styles.css, under 620 px): writes each cell's column name into data-label, and the table roles that a stacked layout
- *  would otherwise lose. A cell that spans columns, and one under an empty heading, gets no name. */
-export function labelTables(root: ParentNode): void {
-  const role = (e: Element, r: string): void => { if (e.getAttribute("role") !== r) e.setAttribute("role", r); };
-  for (const t of root.querySelectorAll<HTMLTableElement>(".tw table")) {
-    const heads = [...t.querySelectorAll("thead th")];
-    role(t, "table");
-    for (const g of t.querySelectorAll("thead,tbody")) role(g, "rowgroup");
-    for (const h of heads) role(h, "columnheader");
-    for (const tr of t.querySelectorAll("tr")) {
-      role(tr, "row");
-      let col = 0;
-      for (const c of tr.querySelectorAll<HTMLTableCellElement>("td")) {
-        const name = c.colSpan > 1 ? "" : heads[col]?.textContent?.trim() ?? "";
-        col += c.colSpan; role(c, "cell");
-        if (c.dataset.label !== name) c.dataset.label = name;
-      }
-    }
-  }
-}
-/** Keeps every table on the page labelled as pages come and go. */
-export function useTableLabels(): void {
-  useEffect(() => {
-    labelTables(document);
-    const o = new MutationObserver(() => labelTables(document));
-    o.observe(document.body, { childList: true, subtree: true });
-    return () => o.disconnect();
-  }, []);
-}
 /** One repository a new run can start in. value is what POST /v1/start and POST /v1/contract accept as repo: the folder name of the service's own
  *  directory (default_repo) or of a checkout this machine discovered (GET /v1/repos repos, the local_repos names that routes/start.ts and contract.ts
  *  resolve through repoPathsByName). An origin name such as owner/name is never sent: it has a slash, so the routes read it as a path and refuse it.
@@ -181,19 +143,36 @@ export function choiceFor(choices: readonly RepoChoice[], want: string | null): 
 
 
 export type Theme = "light" | "dark" | null;
-export function useTheme(): [Theme, () => void] {
-  const KEY = "loki-control-theme";
-  const [t, setT] = useState<Theme>(() => { try { const v = localStorage.getItem(KEY); return v === "light" || v === "dark" ? v : null; } catch { return null; } });
-  useEffect(() => { if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme; }, [t]);
-  const toggle = useCallback((): void => {
-    setT((p) => {
-      const dark = p ? p === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-      const n: Theme = dark ? "light" : "dark";
-      try { localStorage.setItem(KEY, n); } catch { /* storage blocked */ }
-      return n;
-    });
+export type Density = Viewer["density"];
+const THEME_KEY = "loki-control-theme";
+const themeHere = (): Theme => { try { const v = localStorage.getItem(THEME_KEY); return v === "light" || v === "dark" ? v : null; } catch { return null; } };
+const keepTheme = (t: Theme): void => { try { if (t) localStorage.setItem(THEME_KEY, t); else localStorage.removeItem(THEME_KEY); } catch { /* storage blocked */ } };
+/** Who is signed in and how they read the Hub (GET and PUT /v1/me). The server keeps theme and density per person; this browser keeps the theme too, so the first paint is in it.
+ *  A theme chosen here before the server kept one stays until the person chooses again. null theme: as the system is. me is null until the answer, or on a server without the route. */
+export function useViewer(): { me: Viewer | null; theme: Theme; density: Density; setTheme: (t: Theme) => void; toggleTheme: () => void; setDensity: (d: Density) => void } {
+  const [me, setMe] = useState<Viewer | null>(null), [theme, setT] = useState<Theme>(themeHere), [density, setD] = useState<Density>("comfortable");
+  useEffect(() => {
+    let live = true;
+    getMe().then((v) => { if (!live) return; setMe(v); setD(v.density); if (v.theme !== "system") { setT(v.theme); keepTheme(v.theme); } }, () => undefined);
+    return () => { live = false; };
   }, []);
-  return [t, toggle];
+  useEffect(() => { if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; }, [theme]);
+  useEffect(() => { if (density === "compact") document.documentElement.dataset.density = density; else delete document.documentElement.dataset.density; }, [density]);
+  const setTheme = useCallback((t: Theme): void => { setT(t); keepTheme(t); void putMe({ theme: t ?? "system" }).catch(() => undefined); }, []);
+  const toggleTheme = useCallback((): void => setTheme((theme ?? (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) === "dark" ? "light" : "dark"), [theme, setTheme]);
+  const setDensity = useCallback((d: Density): void => { setD(d); void putMe({ density: d }).catch(() => undefined); }, []);
+  return { me, theme, density, setTheme, toggleTheme, setDensity };
+}
+/** The side bar's own readings, again on every beat: how many runners are live (null: none was ever heard, or it could not be read) and the person's saved views of Work. */
+export function useSide(tick: unknown): { runners: number | null; views: SavedView[] } {
+  const [runners, setRunners] = useState<number | null>(null), [views, setViews] = useState<SavedView[]>([]);
+  useEffect(() => {
+    let live = true;
+    getRunners().then((r) => { if (live) setRunners(r.runners.length ? r.runners.filter((x) => x.state === "live").length : null); }, () => undefined);
+    getViews("work").then((r) => { if (live) setViews(r.views); }, () => undefined);
+    return () => { live = false; };
+  }, [tick]);
+  return { runners, views };
 }
 
 /** Lane E1: whether the server reports tenancy on, asked once per page load (GET /v1/whoami, a plain fetch). who is the signed-in token when the
@@ -236,7 +215,6 @@ export function useStartWatch(): StartWatch {
 }
 
 /** The filter choices of a page that lists no work itself, from the facets GET /v1/work sends; empty until they load, never an error. */
-export function useFilterChoices(): FilterChoices { return choicesOf(useWork({ limit: 1 }, 0, 1).data?.facets); }
 
 /** The one reader of goals (GET /v1/programs, read through the CLI's own status in each checkout this machine knows). Everything that shows a goal reads here:
  *  the sidebar count, the Needs you rows, the Goals page. One answer is kept for the page's life; it is read again at most once a minute while a page is open
@@ -298,33 +276,115 @@ export function useAct(onDone?: () => void): { busy: boolean; said: Said; act: (
 
 /** The one line under a work row: the server's own words only. Odd work says what is odd, running work says its stage in plain words, finished work says what comes next
  *  (ResultLines.next). Nothing is made up when the server sent nothing. Pure. */
-export function rowLine(i: Pick<WorkItem, "bucket" | "odd" | "lines" | "latest" | "queue">): string {
+export function rowLine(i: Pick<WorkItem, "label" | "bucket" | "odd" | "lines" | "latest" | "queue">): string {
   if (i.odd?.kind === "paused") return i.odd.say;
   if (i.odd?.kind === "edited") return i.lines?.label === "UNVERIFIED" ? "Record not signed, do not merge on it" : "Record edited, do not merge";
   if (i.queue) return i.queue.why;
+  if (i.label === "ANSWERED") return "Your answer is given. The run goes on with it.";
   if (i.bucket === "running") return i.latest.current_stage ? stageWord(i.latest.current_stage) : "Running";
   return i.lines?.next ?? "";
 }
 
-/** The Needs you page's reading of GET /v1/needs: loaded again when tick changes or retry is called, a page more on request. A late answer to an older request is dropped. */
-export function useNeeds(tick: unknown): { a: NeedsAnswer | null; error: string | null; loading: boolean; retry: () => void; more: () => void } {
+/** The Needs you page's reading of GET /v1/needs: loaded again when tick changes or retry is called, a page more on request. An answer is kept unless a newer one is already
+ *  drawn or the filter changed: the ticks come faster than a slow answer, and dropping every overtaken one left the page on its loading bars. */
+export function useNeeds(tick: unknown, f: { repo?: string | null; person?: string | null } = {}): { a: NeedsAnswer | null; error: string | null; loading: boolean; retry: () => void; more: () => void } {
   const [a, setA] = useState<NeedsAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [again, setAgain] = useState(0);
-  const turn = useRef(0);
+  const turn = useRef(0), drawn = useRef(0), of = `${f.repo ?? ""} ${f.person ?? ""}`, asked = useRef(of);
+  asked.current = of;
   useEffect(() => {
     const my = ++turn.current;
     setLoading(true);
-    getNeeds().then((x) => { if (my === turn.current) { setA(x); setError(null); } }).catch((e: Error) => { if (my === turn.current) setError(e.message); }).finally(() => { if (my === turn.current) setLoading(false); });
-  }, [tick, again]);
+    getNeeds(null, f).then((x) => { if (asked.current === of && my > drawn.current) { drawn.current = my; setA(x); setError(null); } }).catch((e: Error) => { if (my === turn.current) setError(e.message); }).finally(() => { if (my === turn.current) setLoading(false); });
+  }, [tick, again, f.repo, f.person]); // eslint-disable-line react-hooks/exhaustive-deps -- f is read by its two values
   const retry = useCallback((): void => setAgain((n) => n + 1), []);
   const more = (): void => {
     const my = turn.current;
     setLoading(true);
-    getNeeds(a?.next_cursor ?? null).then((x) => {
-      if (my === turn.current) setA((had) => (had ? { ...x, items: [...had.items, ...x.items.filter((i) => !had.items.some((o) => o.id === i.id))] } : x));
+    getNeeds(a?.next_cursor ?? null, f).then((x) => {
+      const add = (had: Need[], now: Need[]): Need[] => [...had, ...now.filter((i) => !had.some((o) => o.id === i.id))];
+      if (my === turn.current) setA((had) => (had ? { ...x, items: add(had.items, x.items), ...(x.queue ? { queue: add(had.queue ?? [], x.queue) } : {}) } : x));
     }).catch((e: Error) => setError(e.message)).finally(() => setLoading(false));
   };
   return { a, error, loading, retry, more };
+}
+
+/** The list of work the new Work page draws: the first page and then, as the person scrolls, the next ones by cursor, never the whole store. The counts by state and the total are the
+ *  server's for the filters asked; the rows are only those loaded. A refresh reads the pages loaded so far again, and an answer to an older question is dropped. */
+export interface WorkIndexState { data: WorkIndexResponse | null; rows: WorkItem[]; error: string | null; loading: boolean; hasMore: boolean; more: () => void; retry: () => void }
+export function useWorkIndex(q: WorkIndexQuery, refresh: unknown): WorkIndexState {
+  const [data, setData] = useState<WorkIndexResponse | null>(null);
+  const [rows, setRows] = useState<WorkItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [again, setAgain] = useState(0);
+  const turn = useRef(0), loaded = useRef(0), key = JSON.stringify(q), lastKey = useRef(key);
+  useEffect(() => {
+    const my = ++turn.current, keep = Math.max(loaded.current, 1);
+    if (lastKey.current !== key) { lastKey.current = key; loaded.current = 0; setRows([]); setData(null); }
+    setLoading(true);
+    (async (): Promise<void> => {
+      const out = new Map<string, WorkItem>();
+      let first: WorkIndexResponse | null = null, cursor: string | null = null;
+      for (let pages = 0; pages < keep; pages++) {
+        const r: WorkIndexResponse = await getWorkIndex({ ...q, cursor });
+        first ??= r;
+        for (const w of r.work) out.set(w.id, w);
+        cursor = r.next_cursor;
+        if (!cursor) break;
+      }
+      if (my !== turn.current) return;
+      loaded.current = Math.max(1, pageCount(out.size, q.limit));
+      setData({ ...first!, next_cursor: cursor }); setRows([...out.values()]); setError(null);
+    })().catch((e: unknown) => { if (my === turn.current) setError((e as Error).message || "Could not load the work list."); })
+      .finally(() => { if (my === turn.current) setLoading(false); });
+  }, [key, refresh, again]); // eslint-disable-line react-hooks/exhaustive-deps -- key holds q
+  const more = useCallback((): void => {
+    const my = turn.current, cursor = data?.next_cursor;
+    if (!cursor) return;
+    setLoading(true);
+    getWorkIndex({ ...q, cursor }).then((r) => {
+      if (my !== turn.current) return;
+      loaded.current += 1;
+      setRows((had) => [...had, ...r.work.filter((w) => !had.some((o) => o.id === w.id))]);
+      setData((had) => (had ? { ...had, states: r.states, total: r.total, next_cursor: r.next_cursor } : r));
+    }).catch((e: Error) => setError(e.message)).finally(() => setLoading(false));
+  }, [data?.next_cursor, key]); // eslint-disable-line react-hooks/exhaustive-deps -- key holds q
+  const retry = useCallback((): void => setAgain((n) => n + 1), []);
+  return { data, rows, error, loading, hasMore: !!data?.next_cursor, more, retry };
+}
+const pageCount = (rows: number, size = 100): number => Math.ceil(rows / Math.max(size, 1));
+
+/** The door of this Hub (GET /auth/door), read once when asked for. null while it is being read; restarting when the Hub did not answer; an older Hub without a door gets the plain one. */
+export function useDoor(on: boolean): { door: Door | null; restarting: boolean; again: () => void } {
+  const [door, setDoor] = useState<Door | null>(null), [restarting, setRestarting] = useState(false), [n, setN] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    let live = true;
+    getDoor().then((d) => { if (!live) return; if (d === "restarting") { setRestarting(true); setDoor(null); } else { setRestarting(false); setDoor(d); } }, () => { if (live) setDoor(noDoor()); });
+    return () => { live = false; };
+  }, [on, n]);
+  useEffect(() => (restarting ? waitForHub(() => setN((x) => x + 1)) : undefined), [restarting]);
+  return { door, restarting, again: () => setN((x) => x + 1) };
+}
+/** What is waiting for this person to answer: a browser asking to open the Hub, a computer asking to use it as them (GET /v1/open/asks). Asked while signed in, every few seconds
+ *  while the tab is in view; a Hub or a credential that does not serve it (403, 404) is asked no more. */
+export function useAsks(on: boolean, code: string | null = null): { asks: PendingAsk[]; ready: boolean; /** this sign-in may not answer */ denied: boolean; answer: (id: string, allow: boolean) => Promise<void>; reload: () => void } {
+  const [asks, setAsks] = useState<PendingAsk[]>([]), [n, setN] = useState(0), [ready, setReady] = useState(false), [denied, setDenied] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    let live = true, off = false;
+    // on the Hub's own computer the questions are its owner's; on a Hub people sign in to, each person answers their own
+    const may = ownsHub().then(async (owner) => owner || (await getDoor().then((d) => d === "restarting" || !d.here)));
+    const read = (): void => { void may.then((yes) => { if (!live) return; if (!yes) { setReady(true); setDenied(true); off = true; } else ask(); }); };
+    const ask = (): void => { if (off || document.visibilityState === "hidden") return; getAsks(code ?? undefined).then((r) => { if (live) { setAsks(r.asks); setReady(true); } }, (e: unknown) => { if (live) setReady(true); if (e instanceof HttpError && (e.status === 403 || e.status === 404)) off = true; if (live && e instanceof HttpError && e.status === 403) setDenied(true); }); };
+    read();
+    const t = setInterval(read, 3000);
+    document.addEventListener("visibilitychange", read);
+    return () => { live = false; clearInterval(t); document.removeEventListener("visibilitychange", read); };
+  }, [on, n, code]);
+  const answer = useCallback(async (id: string, allow: boolean, shown?: string): Promise<void> => { await answerAsk(id, allow, shown); setAsks((a) => a.filter((x) => x.id !== id)); setN((x) => x + 1); }, []);
+  return { asks, ready, denied, answer, reload: () => setN((x) => x + 1) };
 }

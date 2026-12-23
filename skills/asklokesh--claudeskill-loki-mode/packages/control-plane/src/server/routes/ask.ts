@@ -1,6 +1,7 @@
 // CP-ASK slice 10: Ask Loki HTTP surface, behind LOKI_CP_ASK=1 (flag off: every /v1/ask* route is 404).
 // Free text goes ONLY to the read-only Ask worker; it never reaches the run-start path (this file has no import from the run-start module).
 // Gate: a bearer token (enforced by tokenGuard on /v1/*) or, without one, a loopback peer and Host. POST needs JSON, a same-host Origin and questions up to 4000 chars.
+import { background } from "../error_words.ts";
 import { Database } from "bun:sqlite";
 import { basename } from "node:path";
 import type { Context } from "hono";
@@ -8,7 +9,8 @@ import { localRepos } from "../../db/schema.ts";
 import { buildInvocation, MODEL_RE } from "../../ask/invoke.ts";
 import { activeCount, addTurn, citations, createThread, getMessage, getThread, listEvents, listMessages, listThreads, markInterrupted, pidAlive, TERMINAL, threadBusy } from "../../ask/store.ts";
 import { cancelJob, runAskJob } from "../../ask/worker.ts";
-import { isLoopbackHost } from "../auth.ts";
+import { currentActor } from "../actor.ts";
+import { browserEnded, isLoopbackHost } from "../auth.ts";
 import { audit } from "../audit.ts";
 import type { RouteCtx } from "./index.ts";
 import { REMOVED_PROVIDERS, removedProviderMessage, VALID_PROVIDERS } from "../../../../../loki-ts/src/runner/types.ts";
@@ -92,7 +94,7 @@ export function mount(ctx: RouteCtx): void {
     void runAskJob(db, assistantId, {
       toolsServer: process.env.LOKI_ASK_TOOLS_SERVER || undefined, dbPath: dbPath(), bin: process.env.LOKI_ASK_BIN || undefined,
       timeoutMs: num(process.env.LOKI_ASK_TIMEOUT_S, 600) * 1000, maxUsd: num(process.env.LOKI_ASK_MAX_USD, 1),
-    }).catch(() => { /* runAskJob records its own failures on the row */ });
+    }).catch((e: unknown) => background("an Ask Loki answer", e)); // runAskJob records its own failures on the row; this is one it did not expect
     return c.json({ thread_id: threadId, message_id: assistantId }, 202);
   });
 
@@ -122,7 +124,9 @@ export function mount(ctx: RouteCtx): void {
     const given = c.req.header("last-event-id") ?? c.req.query("after");
     const parsed = given === undefined || given === "" ? NaN : Number(given);
     let cursor = Number.isInteger(parsed) ? parsed : -1; // a fresh client replays the whole answer
+    const actor = currentActor();
     const tick = (): string[] | { frames: string[]; end: true } => {
+      if (browserEnded(db, actor)) return { frames: ["event: end\ndata: {\"reason\":\"access ended\"}\n\n"], end: true };
       const m = getMessage(db, id)!;
       const terminal = TERMINAL.has(m.status); // read status BEFORE events so no event is missed
       const rows = listEvents(db, id, cursor);

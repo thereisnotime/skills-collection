@@ -89,7 +89,7 @@ a run, the writers share that run's cost limit when it has one, and nothing is m
 statement says how many writers ran, on which model, what each test did in every run, what taking the change back broke,
 and what it cost. No price or error rate is quoted for version 2: neither has been measured yet.
 
-`loki trust`, `loki stats` and the Hub read a rate from the runs of one label definition version, the newest there is, and
+`loki stats` and the Hub read a rate from the runs of one label definition version, the newest there is, and
 show the others beside it.
 
 ## Passport on every PR
@@ -106,7 +106,7 @@ Key trust: the key inside the comment proves integrity only. Anyone can sign a r
 
 What the passport does not cover:
 
-- Draft and non-VERIFIED PRs get no passport; the comment says why (`not issued: run outcome NOT_PROVEN`). Only VERIFIED and ALREADY_SATISFIED receipts are exported, the same policy as `--export-dsse`.
+- On a run that is not VERIFIED or ALREADY_SATISFIED the two blocks are headed as a signed run record: it shows what the run reported, not that the change works. `--export-dsse` refuses such a run and says why.
 - `events.jsonl` is not in the envelope, so the event-log checks do not run on a passport. For the full evidence (receipt, event log, key) use `loki receipt bundle <run-id>`.
 - The envelope is a copy of the receipt predicate: checks, cost, toolchain, evidence and assumptions are visible to anyone who can read the PR. Two guards keep it from leaking local detail: a receipt that mentions the repository path, your home directory, `/Users/` or `/home/` gets no passport (`receipt holds local paths`), and a passport above 60000 characters is not posted (`passport too large`). In both cases use `loki receipt bundle`.
 

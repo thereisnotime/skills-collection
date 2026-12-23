@@ -1,0 +1,199 @@
+// The night rows of the Hub's learning routes (13.22.0, packages/control-plane routes/improve.ts: GET /v1/learning and the four acts). A Hub on a store of
+// its own, with stub functions behind the route's one seam (learningIo), so no loop, policy or record of a real repository is read. Prints "ok <row>" or
+// "bad <row>: why". New file: no fixture drove these routes.
+// Usage: bun --no-env-file learning-hub.ts <repo root> <workdir>
+//
+// Plants (each alone, its row red, then restored): H1 answer local true with no checkout; H2 drop the person check in act(), so a service token allows a kind;
+// H3 drop sameOrigin; H4 inOrg answers true; H5 a second audit row on success; H6 can_act always true; H7 answer 200 when the function refused; H8 one try
+// around all three reads; H9 remove one of the five ROUTE_SCOPES rows.
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const ROOT = process.argv[2]!, T = process.argv[3]!, CP = join(ROOT, "packages/control-plane/src");
+process.env["LOKI_WORKSPACE_FILE"] = join(T, "workspace.json");
+const { createApp } = await import(join(CP, "server/app.ts"));
+const { ROUTE_SCOPES } = await import(join(CP, "server/auth.ts"));
+const { learningIo, NO_CHECKOUT } = await import(join(CP, "server/routes/improve.ts"));
+const ten = await import(join(CP, "db/tenancy.ts"));
+const { mintAgentToken } = await import(join(ROOT, "loki-ts/src/util/agent_identity.ts"));
+
+let bad = 0;
+const row = async (name: string, f: () => Promise<void>): Promise<void> => {
+  try { await f(); console.log(`ok ${name}`); } catch (e) { bad++; console.log(`bad ${name}: ${(e as Error).message}`); }
+};
+const eq = (a: unknown, b: unknown, w: string): void => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
+
+const UNDER = "docs: 3 of the 10 settled changes that are needed; 3 merged as delivered and stayed, none taken back. Not enough yet.";
+const calls: string[] = [];
+let signed = "";
+const loop = () => ({ mode: "observe", candidates: [{ id: "c-1", can: ["try"] }] });
+const alone = () => ({ repo: "acme/api", kinds: [{ category: "docs", can: ["allow"] }], say: "none", log: [] });
+Object.assign(learningIo, {
+  loopView: async () => loop(),
+  decide: async (_d: string, id: string, what: string) => { calls.push(`${what} ${id}`); return { ok: true, say: `${what} ${id} done` }; },
+  aloneState: async () => alone(),
+  allowAlone: async (_d: string, kind: string, by: string) => { calls.push(`allow ${kind}`); signed = by; return kind === "docs" ? { ok: false, say: UNDER } : { ok: true, say: `${kind} allowed` }; },
+  takeBackAlone: async (_d: string, kind: string) => { calls.push(`take-back ${kind}`); return { ok: true, say: `${kind} taken back` }; },
+  cardParts: async () => null,
+});
+
+const OWNER = "learning-hub-owner", SHA = createHash("sha256").update(OWNER).digest("hex");
+const repoDir = join(T, "api");
+mkdirSync(join(repoDir, ".git"), { recursive: true });
+writeFileSync(join(repoDir, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/api.git\n');
+const hub = createApp({ dbPath: join(T, "control.db"), repoDir: T, answerDir: join(T, "a"), loopbackOnly: false, token: OWNER, tenancy: true, owner: "owner" });
+const sqlite = hub.db.$client;
+const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: hub.app.fetch });
+ten.createOrg(hub.db, { id: "acme" }); ten.addProjectRepos(hub.db, { orgId: "acme", repos: ["acme/api", "acme/web"] });
+ten.createOrg(hub.db, { id: "beta" }); ten.addProjectRepos(hub.db, { orgId: "beta", repos: ["beta/app"] });
+sqlite.query("insert into local_repos (source_id, realpath, name, discovered_at) values (?, ?, ?, ?)").run("s-api", repoDir, "api", new Date().toISOString());
+const person = (org: string, id: string, role: string): string => {
+  ten.createUser(hub.db, { id }); ten.setMembership(hub.db, { orgId: org, userId: id, role });
+  return ten.createToken(hub.db, { orgId: org, name: `t-${id.slice(0, 40)}`, userId: id }).token as string;
+};
+const api = async (method: string, path: string, tok: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const r = await fetch(`http://127.0.0.1:${server.port}${path}`, { method, headers: { authorization: `Bearer ${tok}`, ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: r.status, json: (await r.json().catch(() => null)) as any };
+};
+const WRITES: [path: string, body: Record<string, unknown>, kind: string, target: string][] = [
+  ["/v1/learning/lessons/c-1/try", { repo: "acme/api" }, "learning.lesson.try", "acme/api/c-1"],
+  ["/v1/learning/lessons/c-1/take-back", { repo: "acme/api" }, "learning.lesson.take_back", "acme/api/c-1"],
+  ["/v1/learning/alone/allow", { repo: "acme/api", kind: "tests" }, "learning.alone.allow", "acme/api/tests"],
+  ["/v1/learning/alone/take-back", { repo: "acme/api", kind: "tests" }, "learning.alone.take_back", "acme/api/tests"],
+];
+const rows = () => sqlite.query("select kind, target, result, detail from actions where kind like 'learning.%' order by id").all() as { kind: string; target: string; result: string; detail: string }[];
+
+await row("H1 a repository with no checkout answers local false with the sentence", async () => {
+  const r = await api("GET", "/v1/learning?repo=acme/web", OWNER);
+  eq([r.status, r.json], [200, { repo: "acme/web", local: false, say: NO_CHECKOUT }], "answer");
+});
+await row("H2 a service token and an agent credential get 403 on each of the four writes, and nothing is done", async () => {
+  const service = ten.createToken(hub.db, { orgId: "acme", name: "a-admin", role: "admin" }).token as string;
+  const agent = mintAgentToken(SHA, { v: 1, run: "r1", session: "it1", for: "ada", exp: Math.floor(Date.now() / 1000) + 600, role: "builder" });
+  const before = calls.length;
+  for (const [path, body] of WRITES) {
+    const s = await api("POST", path, service, body);
+    eq([s.status, s.json?.code], [403, "person_only"], `service ${path}`);
+    const a = await api("POST", path, agent, body);
+    eq([a.status, a.json?.code], [403, "scope_missing"], `agent ${path}`); // the guard refuses an agent before the route: it reads and nothing else
+  }
+  eq(calls.length, before, "no act reached loki-ts");
+});
+await row("H3 another origin gets 403", async () => {
+  for (const [path, body] of WRITES) {
+    const r = await api("POST", path, OWNER, body, { origin: "http://elsewhere.example" });
+    eq([r.status, r.json?.code], [403, "origin_not_allowed"], path);
+  }
+});
+await row("H4 a user of another organisation gets 404 on read and write", async () => {
+  const bo = person("beta", "bo", "admin");
+  const g = await api("GET", "/v1/learning?repo=acme/api", bo);
+  eq([g.status, g.json?.code], [404, "repo_not_found"], "read");
+  for (const [path, body] of WRITES) {
+    const r = await api("POST", path, bo, body);
+    eq([r.status, r.json?.code], [404, "repo_not_found"], path);
+  }
+});
+await row("H5 each write leaves exactly one audit row with its kind and say", async () => {
+  const ada = person("acme", "ada", "admin");
+  for (const [path, body, kind, target] of WRITES) {
+    const before = rows().length;
+    const r = await api("POST", path, ada, body);
+    eq(r.status, 200, path);
+    const added = rows().slice(before);
+    eq(added.length, 1, `rows for ${path}`);
+    eq([added[0]!.kind, added[0]!.target, added[0]!.result], [kind, target, "ok"], "row");
+    eq(JSON.parse(added[0]!.detail), { trace_id: null, source: null, run: null, goal: null, work: null, session: null, say: r.json.say }, "detail");
+  }
+});
+await row("H6 a viewer gets can_act false and every can empty", async () => {
+  const r = await api("GET", "/v1/learning?repo=acme/api", person("acme", "vi", "viewer"));
+  eq([r.status, r.json.can_act, r.json.loop.candidates[0].can, r.json.alone.kinds[0].can], [200, false, [], []], "viewer");
+  const o = await api("GET", "/v1/learning?repo=acme/api", OWNER);
+  eq([o.json.can_act, o.json.loop.candidates[0].can, o.json.alone.kinds[0].can], [true, ["try"], ["allow"]], "owner");
+});
+await row("H7 an allow under the bar answers 409 with the record's sentence", async () => {
+  const r = await api("POST", "/v1/learning/alone/allow", OWNER, { repo: "acme/api", kind: "docs" });
+  eq([r.status, r.json.error, r.json.code], [409, UNDER, "refused"], "answer"); // the four plain parts of every error came with 13.18.0 and are read by the error-words legs
+  eq(rows().at(-1)!.result, "refused", "audit row");
+});
+await row("H10 an allow is signed with a name the signed record takes: the signed-in person's own", async () => { // plant: pass the actor's label (user:cy@acme), which no signed line takes
+  const r = await api("POST", "/v1/learning/alone/allow", person("acme", "cy", "admin"), { repo: "acme/api", kind: "tests" });
+  eq([r.status, signed], [200, "cy"], "signed by");
+});
+await row("H11 a person who is no administrator is not offered an allow and is refused one, and may still take back", async () => { // plant: the allow route's scope back to work:start
+  const di = person("acme", "di", "operator");
+  const g = await api("GET", "/v1/learning?repo=acme/api", di);
+  eq([g.json.can_act, g.json.loop.candidates[0].can, g.json.alone.kinds[0].can], [true, ["try"], []], "offered");
+  const no = await api("POST", "/v1/learning/alone/allow", di, { repo: "acme/api", kind: "tests" });
+  eq(no.status, 403, "allow");
+  const back = await api("POST", "/v1/learning/alone/take-back", di, { repo: "acme/api", kind: "tests" });
+  eq(back.status, 200, "take back");
+});
+await row("H8 a failing loopView leaves loop null and alone still there", async () => {
+  Object.assign(learningIo, { loopView: async () => { throw new Error("the ledger is unreadable"); } });
+  const r = await api("GET", "/v1/learning?repo=acme/api", OWNER);
+  eq([r.status, r.json.loop, typeof r.json.loop_say, r.json.alone?.kinds.length], [200, null, "string", 1], "answer");
+});
+await row("H9 the five routes each have a scope row", async () => {
+  eq((ROUTE_SCOPES as [string, string, string][]).filter(([, p]) => p.startsWith("/v1/learning")), [
+    ["GET", "/v1/learning", "runs:read"],
+    ["POST", "/v1/learning/lessons/:id/try", "work:start"],
+    ["POST", "/v1/learning/lessons/:id/take-back", "work:start"],
+    ["POST", "/v1/learning/alone/allow", "org:admin"],
+    ["POST", "/v1/learning/alone/take-back", "work:start"],
+  ], "rows");
+});
+// delivery and journeys (routes/ship.ts, 13.23.0): the command and the two views are stood in for, so nothing runs
+const { deliveryIo } = await import(join(CP, "server/routes/ship.ts"));
+const ran: string[][] = [];
+Object.assign(deliveryIo, {
+  run: async (argv: string[]) => (ran.push(argv), { exit: 0, stdout: `{"ok":true,"say":"done"}\n`, stderr: "" }),
+  deliveryOf: async () => ({ repo: "acme/api", say: "Never turned on.", can: ["on", "off"], changes: [{ change: "1", steps: [{ n: 0, can_undo: true }] }], batches: [], taken_back: [] }),
+  journeysState: () => ({ repo: "acme/api", journeys: [{ id: "buy", say: "Proposed.", can: ["confirm", "remove", "check"] }], can: ["propose"], say: "none" }),
+});
+await row("H12 a person who may start work is refused delivery on, journey confirm and journey remove, and may turn delivery off", async () => { // plant: give the three scope rows work:start and drop the handler's role check
+  const em = person("acme", "em", "operator");
+  for (const path of ["/v1/ship/delivery/on", "/v1/ship/journeys/confirm", "/v1/ship/journeys/remove"]) eq((await api("POST", path, em, { repo: "acme/api", id: "buy" })).status, 403, path);
+  eq(ran.length, 0, "no command ran");
+  const off = await api("POST", "/v1/ship/delivery/off", em, { repo: "acme/api" });
+  eq([off.status, ran.at(-1)!.slice(1)], [200, ["deliver", "off", "--by", "em", "--json"]], "off");
+});
+await row("H13 an agent credential gets 403 on every delivery and journey act", async () => {
+  const agent = mintAgentToken(SHA, { v: 1, run: "r1", session: "it1", for: "ada", exp: Math.floor(Date.now() / 1000) + 600, role: "builder" });
+  const before = ran.length;
+  for (const path of ["delivery/on", "delivery/off", "delivery/undo", "delivery/yes", "delivery/wrong-call", "journeys/propose", "journeys/confirm", "journeys/remove", "journeys/check"])
+    eq((await api("POST", `/v1/ship/${path}`, agent, { repo: "acme/api" })).status, 403, path);
+  eq(ran.length, before, "no command ran");
+});
+await row("H14 a viewer's GET of delivery and of journeys carries no act", async () => { // plant: answer the view as read
+  const wi = person("acme", "wi", "viewer");
+  const d = await api("GET", "/v1/ship/delivery?repo=acme/api", wi);
+  eq([d.status, d.json.can, d.json.changes[0].steps[0].can_undo], [200, [], false], "delivery");
+  const j = await api("GET", "/v1/ship/journeys?repo=acme/api", wi);
+  eq([j.status, j.json.can, j.json.journeys[0].can], [200, [], []], "journeys");
+});
+await row("H15 a recorded yes stays a yes when the step after it fails, its row carries the ids of the step, and a name that cannot be signed is refused", async () => { // plant: refuse on any command that is not ok; sign with the machine's account
+  const run = deliveryIo.run, ids = { goal: "g1", work: "w1", run: "r1", session: null };
+  Object.assign(deliveryIo, { run: async (argv: string[]) => (ran.push(argv), argv[1] === "deploy" ? { exit: 0, stdout: "Recorded.\n", stderr: "" } : { exit: 1, stdout: `${JSON.stringify({ ok: false, say: "The host did not answer.", steps: [{ change: "1", ok: true, say: "s", ids, trace_id: "t1" }] })}\n`, stderr: "" }) });
+  const body = { repo: "acme/api", target: "web", commit: "a".repeat(40), confirm: "production" };
+  const r = await api("POST", "/v1/ship/delivery/yes", person("acme", "gu", "admin"), body);
+  const last = sqlite.query("select result, detail from actions where kind = 'delivery.yes' order by id desc").get() as { result: string; detail: string }, detail = JSON.parse(last.detail);
+  eq([r.status, r.json.ok, last.result, detail.trace_id, detail.run], [200, true, "ok", "t1", "r1"], "yes");
+  const before = ran.length;
+  const odd = await api("POST", "/v1/ship/delivery/off", person("acme", "a".repeat(90), "admin"), { repo: "acme/api" });
+  eq([odd.status, odd.json.code, ran.length], [409, "name_unusable", before], "odd name");
+  Object.assign(deliveryIo, { run });
+});
+await row("H16 a delivery card names its changes and when they came to wait, opens the Delivery tab, is a button for a named approver only, and goes when a person answered", async () => { // plant: always draw the button
+  const { needsOfDelivery } = await import(join(CP, "server/routes/needs.ts"));
+  const change = { change: "1", pr_url: "https://github.com/acme/api/pull/1", title: "Add an export.", state: "waiting_for_yes", steps: [{ n: 1, state: "waiting_for_yes", at: "2026-12-22T09:00:00Z" }] };
+  const view = (answered: boolean) => ({ changes: [change], failing: [], batches: [{ target: "web", commit: "a".repeat(40), changes: ["1"], approvers: ["ana"], say: "" }], taken_back: [{ change: "1", pr_url: change.pr_url, at: "2026-12-22T09:00:00Z", say: "The change was taken back.", revert_url: null, answered }], can: ["off"] });
+  const [taken, batch] = needsOfDelivery("acme/api", view(false), "ana");
+  eq([taken.title, batch.why, batch.at, batch.link, batch.actions[0].instead], ["Taken back: Add an export", "Put it live? Add an export.", "2026-12-22T09:00:00Z", "#repo/acme%2Fapi/delivery", null], "for the approver");
+  const other = needsOfDelivery("acme/api", view(true), "bo");
+  eq([other.length, other[0].actions[0].instead], [1, "The yes to production comes from ana."], "for anybody else");
+});
+server.stop(true);
+hub.close();
+process.exit(bad ? 1 : 0);
