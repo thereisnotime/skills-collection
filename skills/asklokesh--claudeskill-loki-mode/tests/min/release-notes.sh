@@ -12,6 +12,7 @@
 #   3. scripts/release.sh ship_require_ci_green: skip the awk "not success" filter (the CI-green leg reads 0 for a red HEAD).
 #   5. scripts/release.sh: restore a non-empty default workflow list (the default leg reads 6 with a failing gh).
 #   4. scripts/release.sh run_ship: drop the ship_require_ci_green call (the --ship wiring leg fails).
+#   5b. scripts/release.sh ship_release_idle: drop the publishing-done name test (RW2 fails); ship_is_newest: compare tags as text (NW1 fails).
 #   6. scripts/release.sh ship_require_calibration: invert the presence test (CAL1 reads 0).
 #   7. ship_require_calibration: drop the comparison (CAL3 reads 0).
 #   8. ship_require_calibration: drop the valid-run check (CAL6 reads SHIP_CALIBRATION_WORSE).
@@ -37,6 +38,8 @@
 #  25. ship_evidence_lines: accept a score with no "set" (GA3 reads 0).
 #  26. ship_evidence_lines: drop the bars_ok() test on the prediction file (GA4 reads 0).
 #  28. scripts/release-notes.sh: drop the version_at_least floor (NS5 refuses an old release) or empty the pattern (NS2 to NS4 read 0).
+#  29. scripts/adapter_list.py results(): drop the passed-case test (HB2 and HB7 fail).
+#  30. scripts/release-notes.sh agent leg: drop the 13.79.0 floor (NA3 fails) or the "not listed" escape (NA2 fails).
 
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 cd "$ROOT" || exit 2
@@ -99,7 +102,10 @@ FG="$(mktemp -d "$T/fakegh.XXXXXX")"
 cat > "$FG/gh" <<'GH'
 #!/usr/bin/env bash
 if [ "$1 $2" = "workflow view" ]; then [ "$3" = "PR fast tier" ]; exit $?; fi
+d="$(dirname "$0")"
+if [ "$1 $2" = "run view" ]; then echo "$3" >> "$d/viewed"; [ "$4 $5" = "--json jobs" ] && cat "$d/jobs.$3.json" 2>/dev/null; exit $?; fi
 [ "$1 $2" = "run list" ] || exit 2
+if [ "$3 $4" = "--workflow Release" ]; then cat "$d/runs.json" 2>/dev/null; exit $?; fi
 wf="" sha=""; while [ $# -gt 0 ]; do case "$1" in --workflow) wf="$2"; shift ;; --commit) sha="$2"; shift ;; esac; shift; done
 [ "$wf" = "PR fast tier" ] || exit 1
 if [ "$sha" = "$(git rev-parse HEAD)" ]; then r="$FAKE_HEAD"; else r="$FAKE_PARENT"; fi
@@ -112,6 +118,56 @@ r0="$(cd "$ROOT" && env -u LOKI_RELEASE_CI_WORKFLOWS PATH="$FG:$PATH" FAKE_HEAD=
 r="$(ci success failure) $(ci failure success) $(ci none success) $(ci none failure) $(ci none none) $(ci error success) $(ci hang success 1) $(ci cancelled success)"
 [ "$r" = "0 6 0 6 6 6 6 6" ] && ok "release CI-green: success on HEAD ships; red on HEAD, a red parent when HEAD has no run, no run at all, a gh error, a gh timeout and a cancelled run each refuse with exit 6 ($r)" || bad "release CI-green exit codes: $r (want 0 6 0 6 6 6 6 6)"
 awk '/^run_ship\(\)/{f=1} f && /ship_require_ci_green/{c=NR} f && /ship_phase "bump version files"/{b=NR; exit} END{exit !(c && b && c < b)}' "$ROOT/scripts/release.sh" && ok "release CI-green: --ship runs the CI check before its first write (the version bump)" || bad "release CI-green: --ship does not run ship_require_ci_green before the bump"
+
+# RELEASE RUN IN FLIGHT (scripts/release.sh ship_release_idle, polled by --ship before the push): a run holds until its job publishing-done has
+# completed. The fake gh above answers from runs.json and jobs.<id>.json and writes down every run it is asked to view.
+PD='{"name":"publishing-done","status":"completed","conclusion":"success"}'
+idle() { # idle <runs json> [<jobs json of run 7> [<jobs json of run 8>]]: prints the exit code
+    rm -f "$FG/viewed" "$FG/jobs.7.json" "$FG/jobs.8.json"; printf '%s' "$1" > "$FG/runs.json"
+    [ $# -lt 2 ] || printf '%s' "$2" > "$FG/jobs.7.json"
+    [ $# -lt 3 ] || printf '%s' "$3" > "$FG/jobs.8.json"
+    (cd "$ROOT" && PATH="$FG:$PATH" bash -c 'source scripts/release.sh; ship_release_idle' >/dev/null 2>&1); echo $?
+}
+run7='[{"status":"in_progress","databaseId":7},{"status":"completed","databaseId":6}]'
+r="$(idle "$run7" "{\"jobs\":[$PD,{\"name\":\"smoke-channels\",\"status\":\"in_progress\"}]}")"
+[ "$r" = 0 ] && [ "$(cat "$FG/viewed")" = 7 ] && ok "release wait RW1: a run whose publishing-done has completed lets the ship push while its checks still run" || bad "release wait RW1: exit $r, viewed $(tr '\n' ' ' < "$FG/viewed")"
+r="$(idle "$run7" '{"jobs":[{"name":"docker","status":"completed"},{"name":"verify-npm-registry","status":"in_progress"}]}') $(idle "$run7" '{"jobs":[{"name":"publishing-done","status":"in_progress"}]}') $(idle "$run7" "{\"jobs\":[${PD/publishing-done/publishing-done-x}]}")"
+[ "$r" = "1 1 1" ] && ok "release wait RW2: publishing-done absent, still running, or only a job with a longer name holds the ship" || bad "release wait RW2: $r (want 1 1 1)"
+r="$(idle "$run7") $(idle "$run7" 'not json') $(idle '{}') $(idle 'not json')"
+[ "$r" = "1 1 1 1" ] && ok "release wait RW3: a run that cannot be viewed, or an answer that cannot be read, holds the ship" || bad "release wait RW3: $r (want 1 1 1 1)"
+r="$(idle '[{"status":"completed","databaseId":7}]')"
+[ "$r" = 0 ] && [ ! -e "$FG/viewed" ] && ok "release wait RW4: a completed run is never viewed and holds nothing" || bad "release wait RW4: exit $r, or a completed run was viewed"
+r="$(idle '[{"status":"in_progress","databaseId":7},{"status":"queued","databaseId":8}]' "{\"jobs\":[$PD]}" '{"jobs":[]}')"
+[ "$r" = 1 ] && ok "release wait RW5: with two runs in flight, the one without the job holds" || bad "release wait RW5: exit $r (want 1)"
+grep -qF 'SHIP_RELEASE_BUSY "the publishing part of a Release run is still in flight (or gh failed) after' "$ROOT/scripts/release.sh" && ok "release wait RW6: the refusal says it is the publishing part that is in flight" || bad "release wait RW6: SHIP_RELEASE_BUSY does not name the publishing part"
+
+# NEWEST (scripts/release.sh --is-newest, asked by release.yml before it moves the image tag latest or the formula). A stand-in git prints the tags; the
+# script runs from a folder that holds only VERSION and scripts/release.sh, as in the sparse checkout.
+NW="$T/newest"; mkdir -p "$NW/bin" "$NW/repo/scripts"; cp "$ROOT/VERSION" "$NW/repo/VERSION"; cp "$ROOT/scripts/release.sh" "$NW/repo/scripts/release.sh"
+cat > "$NW/bin/git" <<'GIT'
+#!/usr/bin/env bash
+case " $* " in *" ls-remote "*) ;; *) exit 2 ;; esac
+printf '%s\n' "${@: -1}" > "$NW_URL"
+[ "$NW_TAGS" != fail ] || exit 128
+if [ "${NW_TAGS%% *}" = once ]; then NW_TAGS="${NW_TAGS#once }"; [ -e "$NW_URL.once" ] || { : > "$NW_URL.once"; exit 128; }; fi
+for t in $NW_TAGS; do printf '%040d\trefs/tags/%s\n' 0 "$t"; done
+GIT
+chmod +x "$NW/bin/git"
+newest() { # newest <tags> <repository or empty> [VERSION]: prints "<exit> <stdout>"
+    local tags="$1" repo="$2" out rc; shift 2
+    out="$(PATH="$NW/bin:$PATH" NW_URL="$NW/url" NW_TAGS="$tags" GITHUB_REPOSITORY="$repo" bash "$NW/repo/scripts/release.sh" --is-newest "$@" 2>/dev/null)"; rc=$?
+    printf '%s %s\n' "$rc" "$out"
+}
+r="$(newest "v13.53.0 v13.54.0" "" 13.53.0)|$(newest "v13.9.0 v13.10.0" "" 13.9.0)"
+[ "$r" = "1 v13.54.0 is newer than v13.53.0|1 v13.10.0 is newer than v13.9.0" ] && ok "release newest NW1: a higher tag exits 1 and is named, compared by number" || bad "release newest NW1: $r"
+r="$(newest "v13.53.0 v13.54.0" "" 13.54.0)|$(newest "v14.0.0-rc1 v99 v13.53.0" "" 13.53.0)"
+[ "$r" = "0 |0 " ] && ok "release newest NW2: the highest tag exits 0 with no line; a tag with a suffix or a short tag is ignored" || bad "release newest NW2: $r"
+r="$(newest fail "" 13.53.0)|$(newest v13.53.0 "")|$(newest v13.53.0 "" "")|$(newest v13.53.0 "" latest)"
+[ "$r" = "2 |2 |2 |2 " ] && ok "release newest NW3: unreadable tags, no VERSION, an empty one and a word exit 2, never 1" || bad "release newest NW3: $r"
+r="$(newest "once v13.53.0 v13.54.0" "" 13.53.0)"
+[ "$r" = "1 v13.54.0 is newer than v13.53.0" ] && ok "release newest NW5: one failed read of the tags is tried again" || bad "release newest NW5: $r"
+newest v13.53.0 a/b 13.53.0 >/dev/null; u1="$(cat "$NW/url")"; newest v13.53.0 "" 13.53.0 >/dev/null; u2="$(cat "$NW/url")"
+[ "$u1 $u2" = "https://github.com/a/b.git origin" ] && ok "release newest NW4: a workflow reads its own repository by address, a person the ship remote" || bad "release newest NW4: $u1 $u2"
 
 
 # CALIBRATION (VERIFY-PLAN V1, scripts/release.sh --check-calibration, run by --ship before any write). A range from the last tag
@@ -363,16 +419,16 @@ need = {"autonomy/loki"}
 need |= {p for p, v in cur.items() if p.startswith("autonomy/") and p.endswith(".sh")}
 need |= {p for p, v in cur.items() if v[0] == "python" and p.split("/")[0] in per_file}
 need |= {p.split("/")[0] + "/" for p, v in cur.items() if v[0] == "python" and p.split("/")[0] not in per_file and p.split("/")[0] != "autonomy"}
-need |= {"autonomy/trigger-server.py", "autonomy/lib/workspace.py"}
+need |= {"autonomy/trigger-server.py"}
 missing = sorted(p for p in need if f"`{p}`" not in doc and f"`{p}` (" not in doc)
 rows = [l for l in doc.splitlines() if l.startswith("| `")]
 bad_fate = [l[:60] for l in rows if not re.search(r"\| (ported|deleted|kept|index and search ported|decided by)", l)]
-named = all(re.search(r"`autonomy/(trigger-server\.py|lib/workspace\.py)` \(named\) \| (3,660|1,029) \|", doc) for _ in [0]) and "3,660" in doc and "1,029" in doc
+named = bool(re.search(r"`autonomy/trigger-server\.py` \(named\) \| 3,660 \|", doc))
 print(len(missing), ",".join(missing)[:300], len(bad_fate), named)
 FATEPY
 )"
-check "fates: the checklist has a row for every shipped Python folder, every autonomy/**/*.sh file and both named rows ($fates_out)" test "${fates_out%% *}" = 0
-check "fates: every fate row names ported, deleted or kept, and the two named rows carry their line counts" test "$(printf '%s' "$fates_out" | awk '{print $(NF-1), $NF}')" = "0 True"
+check "fates: the checklist has a row for every shipped Python folder, every autonomy/**/*.sh file and the named row ($fates_out)" test "${fates_out%% *}" = 0
+check "fates: every fate row names ported, deleted or kept, and the named row carries its line count" test "$(printf '%s' "$fates_out" | awk '{print $(NF-1), $NF}')" = "0 True"
 cmds_out="$(python3 -I - "$ROOT" <<'CMDPY'
 import re, sys
 root = sys.argv[1]
@@ -388,27 +444,41 @@ CMDPY
 check "fates: the capability list has a row for every hidden or folded registry command ($cmds_out)" test "$(printf '%s' "$cmds_out" | awk '{print $2}')" = 0
 check "fates: the capability list covers the bundled agent binary" grep -qE '^## 12.1 Base: the 391 MB bundled agent binary' "$ROOT/docs/dev/diet-capability-lists.md"
 check "fates: the capability list covers the retired label words and the hidden and folded commands" test "$(grep -cE '^## (12.1 Base: the retired label words|12.2 Launch: hidden and folded commands)' "$ROOT/docs/dev/diet-capability-lists.md")" = 2
+check "fates: the label words and command sections say what was done, not owed" test "$(sed -n '/^## 12.1 Base: the retired label words/,/^## 13.1/p' "$ROOT/docs/dev/diet-capability-lists.md" | grep -ci 'owed')" = 0
+check "docs: the moved Python files are named by their new path" test "$(cat "$ROOT/docs/audit-logging.md" "$ROOT/docs/AUDIT-CHAIN-THREAT-MODEL.md" "$ROOT/docs/ARCHITECTURE.md" "$ROOT/.github/CONTRIBUTING.md" "$ROOT/wiki/Audit-Logging.md" "$ROOT/wiki/Security.md" "$ROOT/wiki/Enterprise.md" "$ROOT/docs/dev/diet-capability-lists.md" | grep -cE 'dashboard/(audit|registry|__init__)\.py')" = 0
 
 # #919: the Homebrew formula text and the README install block name only the agents with a "full" or "limited" conformance result file
 # (scripts/adapter_list.py). Fixtures in the temp dir; the real tree is read for the template, the README block and release.yml.
 # Plants: in adapter_list.py results() accept listed "none" (HB2 names the failed agent); in release.yml put a literal "for Claude Code and opencode" back
 # into the formula; edit the README block by hand.
 hb="$T/hb"; mkdir -p "$hb/providers/conformance" "$hb/scripts"; cp "$ROOT/scripts/homebrew-formula.rb.tpl" "$hb/scripts/"
-printf '{"providers":{"a":{"agent_pins":{"_comment":"x","Alpha":"1.0","Beta":"2.0"}},"g":{"agent_pins":{"Gamma":"3.0","Delta":"4.0","Epsilon":"5.0"}},"n":{}}}\n' > "$hb/providers/model_catalog.json"
-printf '{"adapter":"Alpha","listed":"full"}\n' > "$hb/providers/conformance/Alpha-1.0.json"
-printf '{"adapter":"Beta","listed":"limited","missing":["continue"]}\n' > "$hb/providers/conformance/Beta-2.0.json"
+printf '{"providers":{"a":{"agent_pins":{"_comment":"x","Alpha":"1.0","Beta":"2.0"}},"g":{"agent_pins":{"Gamma":"3.0","Delta":"4.0","Epsilon":"5.0","Zeta":"6.0"}},"n":{}}}\n' > "$hb/providers/model_catalog.json"
+printf '{"adapter":"Alpha","listed":"full","cases":{"c":{"result":"passed"}}}\n' > "$hb/providers/conformance/Alpha-1.0.json"
+printf '{"adapter":"Beta","listed":"limited","missing":["continue"],"cases":{"c":{"result":"passed"}}}\n' > "$hb/providers/conformance/Beta-2.0.json"
 printf '{"adapter":"Gamma","listed":"none"}\n' > "$hb/providers/conformance/Gamma-3.0.json"
+printf '{"adapter":"Zeta","listed":"limited","cases":{"c":{"result":"not run"}}}\n' > "$hb/providers/conformance/Zeta-6.0.json"
 printf 'not json' > "$hb/providers/conformance/Delta-4.0.json"
 printf '{"adapter":"Epsilon","listed":"full"}\n' > "$hb/providers/conformance/Epsilon-4.9.json"
 hb_f="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" formula 9.9.9 deadbeef)"; hb_r="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" readme)"
 case "$hb_f" in *'desc "Autonomous coding agent platform CLI for Alpha and Beta"'*"Beta: limited (missing: continue)."*) ok "HB1 the formula description and caveats name the full and the limited adapter" ;; *) bad "HB1 formula: ${hb_f:0:200}" ;; esac
-case "$hb_f$hb_r" in *Gamma*|*Delta*|*Epsilon*) bad "HB2 an adapter with no passing result file is named" ;; *) ok "HB2 an adapter listed none, a file that is not JSON, and a result for another version than the pinned one are never named" ;; esac
+case "$hb_f$hb_r" in *Gamma*|*Delta*|*Epsilon*|*Zeta*) bad "HB2 an adapter with no passing result file is named" ;; *) ok "HB2 an adapter listed none or with no passed case, a file that is not JSON, and a result for another version than the pinned one are never named" ;; esac
 case "$hb_f" in *'download/v9.9.9/loki-mode-9.9.9.tar.gz"'*'sha256 "deadbeef"'*) ok "HB3 the version and checksum are filled in" ;; *) bad "HB3 version or checksum not filled in" ;; esac
 [[ "$hb_f" != *PLACEHOLDER* ]] || bad "HB3b a placeholder is left in the formula"
 hb_0="$(python3 "$ROOT/scripts/adapter_list.py" --root "$T/none-here" formula 1.0.0 abc 2>&1)"
 [ ! -d "$T/none-here" ] && case "$hb_0" in *No\ such\ file*|*Traceback*) ok "HB4 a root with no template is an error, not an empty formula" ;; *) bad "HB4: $hb_0" ;; esac
 hb_real="$(python3 "$ROOT/scripts/adapter_list.py" readme)"
-hb_blk="$(sed -n '/<!-- generated:adapters -->/,/<!-- \/generated -->/p' "$ROOT/README.md" | sed '1d;$d')"
-[ "$hb_blk" = "$hb_real" ] && ok "HB5 the README install block is exactly what the result files give" || bad "HB5 README block '$hb_blk' vs '$hb_real'"
+hb_blk="$(sed -n '/<!-- generated:adapters -->/,/<!-- \/generated -->/p' "$ROOT/docs/coding-agents.md" | sed '1d;$d')"
+[ "$hb_blk" = "$hb_real" ] && ok "HB5 the agent list of docs/coding-agents.md is exactly what the result files give" || bad "HB5 block '$hb_blk' vs '$hb_real'"
 grep -q 'adapter_list.py formula' "$ROOT/.github/workflows/release.yml" && ! grep -q 'Claude Code and opencode' "$ROOT/.github/workflows/release.yml" && ok "HB6 release.yml renders the formula from the result files and holds no fixed adapter text" || bad "HB6 release.yml still holds fixed adapter text or does not call adapter_list.py"
+hb_u="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" unlisted)"; hb_i="$(python3 "$ROOT/scripts/adapter_list.py" --root "$hb" install)"
+case "$hb_u" in *Gamma*Zeta*Zeta-6.0.json*) ok "HB7 unlisted prints the adapters that passed nothing" ;; *) bad "HB7 unlisted: $hb_u" ;; esac
+case "$hb_i" in *Zeta*) bad "HB8 the install block names Zeta" ;; *"npm install -g loki-mode"*"Works with Alpha and Beta."*) ok "HB8 the install block names only the listed adapters" ;; *) bad "HB8 install: $hb_i" ;; esac
+na() { # na VERSION BULLET [ROOT]: the notes check on a fixture section
+    printf '## v%s (2026-01-01)\n\n### Changed\n\n- %s\n' "$1" "$2" > "$T/na.md"
+    na_out="$(bash "$ROOT/scripts/release-notes.sh" "$1" --file "$T/na.md" --root "${3:-$hb}" 2>&1)"; na_rc=$?
+}
+na 13.79.0 "Zeta now runs issues."; [ "$na_rc" = 1 ] && [[ "$na_out" == *"name Zeta,"* ]] && ok "NA1 notes that name an agent with no passed case are refused" || bad "NA1 rc=$na_rc $na_out"
+na 13.79.0 "Zeta is not listed: it passed no case."; [ "$na_rc" = 0 ] && ok "NA2 saying it is not listed passes" || bad "NA2 rc=$na_rc $na_out"
+na 13.78.0 "Zeta now runs issues."; [ "$na_rc" = 0 ] && ok "NA3 a release before 13.79.0 is not held to it" || bad "NA3 rc=$na_rc $na_out"
+na 13.79.0 "Nothing." "$T/none-here"; [ "$na_rc" = 1 ] && [[ "$na_out" == *"could not be read"* ]] && ok "NA4 an agent list that cannot be read refuses the notes" || bad "NA4 rc=$na_rc $na_out"
 finish

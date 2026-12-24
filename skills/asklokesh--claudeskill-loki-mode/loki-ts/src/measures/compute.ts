@@ -1,7 +1,9 @@
 // Every figure is made here from the rows of its measure (defs.ts): n is always the length of rowsOf, so a number and the list behind it cannot differ.
 // Pure: facts in, numbers and words out. No database and no fetch.
+import { CATEGORIES, categoryOf } from "../ship/change.ts";
+import { chooseBuilder } from "./choose.ts";
 import { CHANGE_PCT_MIN, DAY_MS, MEASURES, PCT_MIN, pieceAt, SIX, STAY_DAYS } from "./defs.ts";
-import { costPerKept, KEPT_MIN, keptText } from "./kept.ts";
+import { costPerKept, KEPT_MIN, keptText, RESULT_SAY, type Result } from "./kept.ts";
 import type { Deploy, Facts, Figure, MeasureId, Period, Piece, Row, Scope, Whose } from "./types.ts";
 
 /** The key a split uses for work that has no value for the dimension (no repository, no team, no model). */
@@ -98,12 +100,17 @@ export function costPerDelivered(f: Facts, s: Scope, p: Period): string {
   return usdText(spent === null ? null : spent / delivered);
 }
 
-/** "Cost per such change": the money of every try of the settled changes over the ones merged as delivered and still standing. */
-export function costPerKeptText(f: Facts, s: Scope, p: Period): string {
+/** The money of every try of the settled changes over the ones kept (reviewed or checked, and still standing); null when nothing was kept or the money is not fully known. */
+function costPerKeptUsd(f: Facts, s: Scope, p: Period): number | null {
   const sf = scoped(f, s), settled = MEASURES.settled.rows(sf, s, p);
-  if (settled.length < KEPT_MIN) return "Not enough yet";
   const usd = settled.some((r) => !r.priced || r.usd === null) ? null : microsOf(settled) / 1e6;
-  const per = costPerKept(usd, MEASURES.kept.rows(sf, s, p).length);
+  return costPerKept(usd, MEASURES.kept.rows(sf, s, p).length);
+}
+
+/** "Cost per such change", in words. */
+export function costPerKeptText(f: Facts, s: Scope, p: Period): string {
+  if (rowsOf("settled", f, s, p).length < KEPT_MIN) return "Not enough yet";
+  const per = costPerKeptUsd(f, s, p);
   return per === null ? "Not measured" : usdText(per);
 }
 
@@ -123,15 +130,18 @@ export function figure(id: MeasureId, f: Facts, s: Scope, p: Period, address: Ad
     }
     case "kept": {
       const settled = other("settled"), early = other("too_early").length;
-      const count = (result: string): number => settled.filter((r) => r.result === result).length;
-      const edited = count("merged after a person's edit"), back = count("taken back"), closed = count("closed without a merge"), unknown = count("merged, not compared with what Loki delivered");
+      const count = (result: Result): number => settled.filter((r) => r.result === RESULT_SAY[result]).length;
+      const edited = count("merged_edited"), back = count("taken_back"), closed = count("closed"), repaired = count("repaired"), unknown = count("merged_not_read"), unreviewed = other("merged_unreviewed").length;
       base.of = settled.length;
       value = settled.length === 0 ? null : n;
       text = keptText(n, settled.length);
-      note = [edited ? `${edited} edited by a person first` : "", back ? `${back} taken back` : "", closed ? `${closed} closed without a merge` : "", unknown ? `${unknown} not compared` : "", early ? `${early} too early to say` : ""].filter(Boolean).join("; ");
+      note = [edited ? `${edited} edited by a person first` : "", back ? `${back} taken back` : "", closed ? `${closed} closed without a merge` : "", unreviewed ? `${unreviewed} merged, not reviewed` : "", unknown ? `${unknown} merged, reviews not read` : "", repaired ? `${repaired} repaired later on the same lines` : "", early ? `${early} too early to say` : ""].filter(Boolean).join("; ");
       if (settled.length === 0 || unknown || early) unmeasured = m.unmeasured;
       break;
     }
+    case "merged_unreviewed":
+      if (other("delivered").some((r) => sf.pieces.some((x) => x.id === r.id && x.pr?.grade === "not_read"))) unmeasured = m.unmeasured;
+      break;
     case "standing_known": {
       const stood = other("standing").length, back = other("taken_back").length, early = other("too_early").length, delivered = other("delivered");
       const unread = Math.max(0, delivered.length - n - early); // old enough, and nobody has read yet whether it lasted
@@ -249,6 +259,50 @@ export function split(f: Facts, s: Scope, p: Period, by: "repo" | "team" | "mode
     return { key, name: key === NONE ? NONE_NAME[by] : (by === "team" ? f.names?.teams[key] : by === "org" ? f.names?.orgs[key] : undefined) ?? key, delivered: fig("delivered"), kept: fig("kept"), not_delivered: fig("not_delivered"), waiting: fig("waiting"), spent: fig("spent"), per_delivered: costPerDelivered(f, sc, p), time: time.text };
   });
   return out.sort((a, b) => b.not_delivered.n + b.waiting.n - (a.not_delivered.n + a.waiting.n) || a.key.localeCompare(b.key));
+}
+
+/** The level table: what each model's settled changes did, on the rows split makes, for all changes and per kind of change. */
+export interface LevelRow { model: string; kind: string; settled: number; kept: number; kept_text: string; cost_per_kept: string; cost_per_kept_usd: number | null; enough: boolean }
+export const ALL_CHANGES = "all changes";
+export const KIND_NOT_KNOWN = "kind not known";
+/** A kind as a person reads it. */
+export const kindName = (kind: string): string => kind.replace("user-interface", "user interface");
+/** The kind of the change a run made, from the changed paths its verify stage stored; null when it stored none. */
+export function kindOfRun(verifyData: readonly Record<string, unknown>[]): string | null {
+  const stored = verifyData.findLast((d) => Array.isArray(d["changed_files"]))?.["changed_files"] as unknown[] | undefined;
+  const paths = (stored ?? []).map(String).filter((f) => f && !f.startsWith(".loki/"));
+  return paths.length ? categoryOf(paths) : null;
+}
+
+function levelRows(f: Facts, s: Scope, p: Period, address: Address, kind: string): LevelRow[] {
+  return split(f, s, p, "model", address).map((r) => {
+    const sc: Scope = { ...s, model: r.key }, settled = rowsOf("settled", f, sc, p).length, kept = rowsOf("kept", f, sc, p).length, enough = settled >= KEPT_MIN;
+    return { model: r.name, kind, settled, kept, kept_text: enough ? keptText(kept, settled) : `not enough yet (${settled} of ${KEPT_MIN})`, cost_per_kept: costPerKeptText(f, sc, p), cost_per_kept_usd: enough ? costPerKeptUsd(f, sc, p) : null, enough };
+  });
+}
+
+/** One "all changes" row per model. byKind adds, after those, a row per model and kind; without it the rows are what a run start chooses from. */
+export function levels(f: Facts, s: Scope, p: Period, address: Address, byKind = false): LevelRow[] {
+  const all = levelRows(f, s, p, address, ALL_CHANGES);
+  if (!byKind) return all;
+  const kinds = [...CATEGORIES, KIND_NOT_KNOWN].flatMap((k) => {
+    const pieces = f.pieces.filter((x) => (x.kind ?? KIND_NOT_KNOWN) === k);
+    return pieces.length ? levelRows({ ...f, pieces }, s, p, address, k) : [];
+  });
+  return [...all, ...kinds];
+}
+export interface LevelsAnswer { rows: (LevelRow & { would_choose: boolean; because: string | null })[]; note: string; say: string }
+/** The one answer GET /v1/montrics/levels gives and `loki metrics --by model` prints. */
+export function levelsAnswer(f: Facts, s: Scope, p: Period, address: Address, never: readonly string[]): LevelsAnswer {
+  const every = levels(f, s, p, address, true), all = every.filter((r) => r.kind === ALL_CHANGES);
+  // the same decider a run start asks (choose.ts), so the table and the run agree; every model in the table has run, and the checker's are barred
+  const named = all.filter((r) => r.model !== NONE_NAME.model);
+  const pick = chooseBuilder({ on: true, pinned: null, usual: "", runnable: named.map((r) => r.model), never, repoRows: s.repo ? named : [], orgRows: s.repo ? [] : named });
+  const rows = every.map((r) => { const chosen = r.kind === ALL_CHANGES && pick.chosen && pick.model === r.model; return { ...r, would_choose: chosen, because: chosen ? pick.because : null }; });
+  const chosen = rows.filter((r) => r.would_choose);
+  const say = chosen.length ? chosen.map((r) => `For ${r.kind} Loki would choose ${r.model}: ${r.because}.`).join(" ")
+    : rows.length ? "Loki would not choose a model yet: no model it may choose has enough settled changes with a known cost." : "No work by any model in this period.";
+  return { rows, note: `A model is still chosen across all kinds of change. ${splitNote("model")}`, say };
 }
 
 const WHOSE_OF_LAYER: Readonly<Record<string, Whose>> = { task: "the task", environment: "the setup", tool: "the setup", model: "the change", harness: "Loki", routing: "Loki", unknown: "not known" };

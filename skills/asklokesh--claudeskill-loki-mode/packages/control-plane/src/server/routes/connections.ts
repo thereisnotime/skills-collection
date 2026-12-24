@@ -305,19 +305,21 @@ export function mount(ctx: RouteCtx): void {
     if (a && a.kind === "service") return c.json({ error: "A service cannot do this for a person.", code: "agent_refused" }, 403);
     return null;
   };
-  const runOrg = (source: string | null, run: string | null): { found: boolean; org: string | null; trace: string | null; repo: string | null } => {
-    if (!run) return { found: false, org: null, trace: null, repo: null };
-    const r = (source ? ctx.db.$client.query("select org_id o, trace_id t, origin_repo r from runs where source_id = ? and run_id = ?").get(source, run) : ctx.db.$client.query("select org_id o, trace_id t, origin_repo r from runs where run_id = ? limit 1").get(run)) as { o: string | null; t: string | null; r: string | null } | null;
-    return { found: !!r, org: r?.o ?? null, trace: r?.t ?? null, repo: r?.r ?? null };
+  const runOrg = (source: string | null, run: string | null): { found: boolean; org: string | null; trace: string | null; repo: string | null; change: string | null } => {
+    if (!run) return { found: false, org: null, trace: null, repo: null, change: null };
+    const r = (source ? ctx.db.$client.query("select org_id o, trace_id t, origin_repo r, change_id c from runs where source_id = ? and run_id = ?").get(source, run) : ctx.db.$client.query("select org_id o, trace_id t, origin_repo r, change_id c from runs where run_id = ? limit 1").get(run)) as { o: string | null; t: string | null; r: string | null; c: string | null } | null;
+    return { found: !!r, org: r?.o ?? null, trace: r?.t ?? null, repo: r?.r ?? null, change: r?.c ?? null };
   };
+  // the Hub cannot show a notice on the screen of the person who reads it, so that channel is not one of its own
+  const hubChannels = Object.keys(NOTIFIERS).filter((ch) => ch !== "desktop");
   const choiceAnswer = () => {
     const env = process.env, me = person(), org = orgKey(), theirs = !channelsOf(ctx.db, org), chosen = theirs ? [] : readChoice(ctx.db, org, me);
     // who has not chosen is told in the Hub's own order, and that is what the page says
     const all = chosen === null;
     return {
       person: me, say: theirs ? NOT_THEIR_CHANNELS : null,
-      channels: chosen ?? (all ? noticeOrder(env) : []),
-      available: Object.values(NOTIFIERS).map((n) => { const to = n.address(env); return { channel: n.channel, set: !!to && !theirs, off: partOff(`notices/${n.channel}`, env), where: theirs ? "" : n.where(env), stand_in: !!to && !theirs && loopbackAddress(to) }; }),
+      channels: chosen ?? (all ? noticeOrder(env).filter((ch) => hubChannels.includes(ch)) : []),
+      available: Object.values(NOTIFIERS).filter((n) => hubChannels.includes(n.channel)).map((n) => { const to = n.address(env); return { channel: n.channel, set: !!to && !theirs, off: partOff(`notices/${n.channel}`, env), where: theirs ? "" : n.where(env), stand_in: !!to && !theirs && loopbackAddress(to) }; }),
       record: deliveriesOf(ctx.db, mine() ?? ownerOrg(ctx.db), { person: all ? EVERYONE : me, limit: 20 }).map((r) => ({ question_key: r.question_key, channel: r.channel, outcome: r.outcome, note: r.note, stand_in: r.stand_in, at: r.at, run: r.source_id && r.run_id ? { source_id: r.source_id, run_id: r.run_id } : null })),
     };
   };
@@ -340,9 +342,12 @@ export function mount(ctx: RouteCtx): void {
     ids.trace_id ??= have.trace; // the run's own, as the Hub holds it; null when neither knows it
     // the address is this Hub's own page or none: nothing a caller names is passed on as a link
     let link: string | null = null;
+    const hubPage = async (): Promise<string> => (await needsYouLink(process.env).catch(() => null)) ?? `${new URL(c.req.url).origin}/#needs/answer`;
     if ((ASKS as readonly string[]).includes(kind) && ids.source_id && ids.run_id) {
-      const base = (await needsYouLink(process.env).catch(() => null)) ?? `${new URL(c.req.url).origin}/#needs/answer`;
-      link = cleanLink(questionLink(base, ids.source_id, ids.run_id));
+      link = cleanLink(questionLink(await hubPage(), ids.source_id, ids.run_id));
+    } else if ((kind === "pr_opened" || kind === "finished") && have.found && have.change) {
+      // a finished change links to its own card, so the person can decide from there
+      link = cleanLink(`${(await hubPage()).replace(/#.*$/, "")}#work/${have.change}`);
     }
     const extra = obj(n.extra);
     const notice: Notice = { id, kind: kind as Notice["kind"], title: redactSecrets(title), lines, link, ...(extra && obj(extra.webhook) ? { extra: { webhook: webhookBody(obj(extra.webhook)!, have.repo) } } : {}) };
@@ -359,7 +364,7 @@ export function mount(ctx: RouteCtx): void {
     let b: Record<string, unknown> | null = null;
     try { b = obj(await c.req.json()); } catch { /* refused below */ }
     const ch = b?.channels;
-    if (!Array.isArray(ch) || !ch.every((x) => typeof x === "string" && Object.hasOwn(NOTIFIERS, x)) || new Set(ch).size !== ch.length) return refuse(c, 400, `channels is a list of channel names with no doubles; the channels are ${Object.keys(NOTIFIERS).join(", ")}`);
+    if (!Array.isArray(ch) || !ch.every((x) => typeof x === "string" && hubChannels.includes(x)) || new Set(ch).size !== ch.length) return refuse(c, 400, `channels is a list of channel names with no doubles; the channels are ${hubChannels.join(", ")}`);
     if (!channelsOf(ctx.db, orgKey())) return c.json({ error: NOT_THEIR_CHANNELS, code: "no_channel" }, 409);
     writeChoice(ctx.db, orgKey(), person(), ch as string[]);
     return c.json(choiceAnswer());

@@ -16,6 +16,7 @@
 //   R3 damagedIn returns null: P12 list red.  R4 locate: a damaged record is "not on this machine": P12 red.
 //   R5 askStatus: LOKI_TELEMETRY_DISABLED dropped: P1 red.  R6 reasonIn: the last line as it came: P2 red.
 //   P13 is red until loki-ts/src/commands/status.ts programStatus names a stopped goal (seen red without that line and green with it).
+//   To plant for P15 (night round; not run yet): statusReader reads every stamp as the same: "the record changed" red.  atRest always true: "a goal that runs is asked again" red.
 //   R7 goalCheckouts: namesakes keep one name: P14 red.  R8 steer: always the inbox: P5 red.  R9 stop: one sentence for any number of parts: P6 red.
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -97,7 +98,7 @@ const tables = (t: App): Record<string, number> => Object.fromEntries((sq(t).que
 await leg("P1 the list: one goal per folder, as `loki status` gives it, with the folder's name, the change id every part run is tagged with, and why it stopped", async () => {
   const d = folder("shop"), p = goalIn(d); says(d, p); register([d]);
   const t = mk(), r = await call(t, "GET", "/v1/programs");
-  eq(r.status, 200, r.text.slice(0, 200)); eq(Object.keys(r.json).sort(), ["programs", "read_at", "skipped"], "top keys"); ok(!Number.isNaN(Date.parse(r.json.read_at)), "read_at is a time");
+  eq(r.status, 200, r.text.slice(0, 200)); eq(Object.keys(r.json).sort(), ["fresh", "programs", "read_at", "skipped"], "top keys"); ok(!Number.isNaN(Date.parse(r.json.read_at)), "read_at is a time");
   const g = r.json.programs[0]; eq([r.json.programs.length, r.json.skipped], [1, []], "one goal, nothing skipped");
   eq([g.program_id, g.goal, g.repo, g.change_id, g.state, g.parts.length, g.wanted, g.stop_reason], [p.id, GOAL, "shop", `program-${rg.programKey(GOAL).slice(0, 16)}`, "running", 4, "running", null], "the goal");
   eq(readFileSync(join(d, "usage-off"), "utf8").trim(), "true", "a page that reads is not a person running a command: no usage event");
@@ -132,7 +133,7 @@ await leg("P3 one goal: a part's run is the Hub's own row, found by the run's id
   await ingest("srcA", "e10-zz", "Saved choice", "other", null); // the second part's title on a run that is not its own
   const r = await call(t, "GET", `/v1/programs/${p.id}`); eq(r.status, 200, r.text.slice(0, 200));
   const by = Object.fromEntries(r.json.parts.map((x: any) => [x.id, x.run]));
-  eq(Object.keys(by.p1).sort(), ["cost_usd", "label", "link", "pr_url", "run_id", "source_id", "status"], "the row's keys");
+  eq(Object.keys(by.p1).sort(), ["cost_usd", "label", "link", "lowered", "pr_url", "run_id", "source_id", "status"], "the row's keys");
   eq([by.p1.source_id, by.p1.run_id, by.p1.status, by.p1.cost_usd, by.p1.link], ["srcA", "e10-a1", "completed", null, "#run/srcA/e10-a1"], "p1's run: this goal's own row, its cost null because nothing priced it"); ok(typeof by.p1.label === "string", "a finished run has a label");
   eq([by.p2, by.p3, by.p4], [null, null, null], "no row: null, also when another run has the same title");
   eq((await call(t, "GET", "/v1/programs/0123456789abcdef")).status, 404, "an unknown goal"); eq((await call(t, "GET", "/v1/programs/..%2f..%2fetc")).status, 404, "not an id");
@@ -243,10 +244,24 @@ await leg("P9 many folders and many pages: at most four folders are asked at onc
   eq((await call(t, "POST", `/v1/programs/${ps[0]!.id}/stop`)).json.code, "goal_in_two_folders", "the same goal in nine folders: which one is asked, never guessed");
   eq((await call(t, "POST", `/v1/programs/${ps[0]!.id}/stop`, { body: { repo: "f3" } })).status, 200, "named"); eq(ps.map((p) => onDisk(p).wanted === "stopped").indexOf(true), 3, "and only that one");
   await call(t, "GET", "/v1/programs"); eq(asked().filter((l) => l.startsWith("+")).length, 10, "after an action only that folder is asked again");
-  let clock = 0, asks = 0; const rd = P.statusReader(async () => { asks++; return { program: null }; }, () => clock); await rd.read("x"); await Bun.sleep(0); clock = P.STATUS_KEEP_MS - 1; await rd.read("x"); eq(asks, 1, "kept"); clock = P.STATUS_KEEP_MS; await rd.read("x"); eq(asks, 2, "then read again");
+  let clock = 0, asks = 0; const rd = P.statusReader(async () => { asks++; return { program: { state: "running" } }; }, () => clock); await rd.read("x"); await Bun.sleep(0); clock = P.STATUS_KEEP_MS - 1; await rd.read("x"); eq(asks, 1, "kept"); clock = P.STATUS_KEEP_MS; await rd.read("x"); eq(asks, 2, "then read again");
   let late = 0, tick = 0; const ids = ["a", "b", "c"], slow = P.statusReader(async () => { const k = ids[late++]; await Bun.sleep(80); return { program: { k } }; }, () => tick, 30), k = async () => { const a = await slow.read("y"); return a && a.program.k; };
   eq(await k(), null, "a slow folder: no answer yet"); await Bun.sleep(70); tick = P.STATUS_KEEP_MS; eq([await k(), late], ["a", 2], "later the page gets the answer that came, while the folder is asked again"); await Bun.sleep(70); eq(await k(), "b", "then the newer one"); slow.forget("y"); eq(await k(), null, "after an action, never an answer from before it");
   t.close();
+});
+
+await leg("P15 a goal at rest is answered at once and asked again only when its record or a run of it changed; a goal that runs shows its new state on the next look", async () => {
+  const d = folder("rest"), p = goalIn(d); let clock = 1_000_000, asks = 0, state = "stopped";
+  const rd = P.statusReader(async () => { const s = state; asks++; await Bun.sleep(50); return { program: { state: s } }; }, () => clock), look = async () => { const t = performance.now(), a = await rd.read(d); return { state: a.program.state, waited: performance.now() - t >= 40, asks }; };
+  eq(await look(), { state: "stopped", waited: true, asks: 1 }, "the first look waits for the answer");
+  clock += 10_000; eq(await look(), { state: "stopped", waited: false, asks: 1 }, "nothing changed: the kept answer, and no process");
+  edit(p, { wanted: "running", stop_reason: "a change" }); state = "running"; eq(await look(), { state: "running", waited: true, asks: 2 }, "the record changed: the new state on this look");
+  clock += P.STATUS_KEEP_MS; state = "waiting"; eq(await look(), { state: "waiting", waited: true, asks: 3 }, "a goal that runs is asked again with no file changed");
+  clock += P.STATUS_KEEP_MS; state = "finished"; eq(await look(), { state: "finished", waited: true, asks: 4 }, "and one that waits");
+  const run = join(d, ".loki", "runs", "e10-a2"); mkdirSync(run, { recursive: true }); writeFileSync(join(run, "events.jsonl"), "{}\n"); eq(await look(), { state: "finished", waited: true, asks: 5 }, "a part's run wrote an event");
+  clock += P.STATUS_REST_MS; state = "stopped"; eq(await look(), { state: "finished", waited: false, asks: 6 }, "long after: the kept answer at once, asked again behind it"); await Bun.sleep(70); eq(await look(), { state: "stopped", waited: false, asks: 6 }, "and the next look has what came");
+  clock -= 5_000_000; await look(); eq(asks, 7, "a clock set back never keeps an answer for ever"); await Bun.sleep(70);
+  rd.forget(d); eq(await look(), { state: "stopped", waited: true, asks: 8 }, "after an action the next look waits for a new answer");
 });
 
 await leg("P10 program: true reaches `loki start --program`; an issue is refused in plain words; a continued goal goes on in the folder that holds it", async () => {
@@ -298,6 +313,23 @@ await leg("P14 two folders with one name and one goal: each has its own name in 
   eq([(await call(t, "POST", `/v1/programs/${pb.id}/stop`, { body: { repo: "y/good" } })).status, onDisk(pa).wanted, onDisk(pb).wanted], [200, "running", "stopped"], "only that one is stopped");
   const was = spawned.length, go = await call(t, "POST", "/v1/start", { body: { target: GOAL, repo: "y/good", program: true } }); eq([go.status, spawned.slice(was).map((x) => x.cwd)], [200, [b]], "and continued in its own folder");
   register([b]); const u = mk(); eq([(await call(u, "GET", "/v1/programs")).json.programs[0].repo, (await call(u, "GET", `/v1/programs/${pb.id}?repo=y%2Fgood`)).status], ["good", 200], "a link made while there were two still opens when one is left"); t.close(); u.close();
+});
+
+await leg("P16 a goal over several repositories answers every repository and each part's; one held on a folder offers only known folders of that name, and takes no other", async () => {
+  const d = folder("multi/home"), lib = folder("multi/lib"), other = folder("multi/other"), bare = join(T, "work", "bare/lib"), p = goalIn(d); mkdirSync(bare, { recursive: true }); register([d, lib, other, bare]);
+  const repos = [{ name: ".", parts_done: 0, parts: 3, pull_request: null, draft: null }, { name: "lib", parts_done: 0, parts: 1, pull_request: null, draft: null }];
+  says(d, p, { repos, merge_order: ["lib", "."] });
+  const t = mk(), r = await call(t, "GET", `/v1/programs/${p.id}`);
+  eq([r.json.repos, r.json.merge_order, r.json.repo_folders], [repos, ["lib", "."], null], "both rows, not held");
+  const why = 'a part names the repository "lib", which is not a checkout you named. Tell Loki where its checkout is: loki answer';
+  edit(p, { wanted: "held", stop_reason: `held: ${why}` }); says(d, p, { held: why, parts: [{ id: "p1", repo: "lib" }] });
+  const u = mk(), h = await call(u, "GET", `/v1/programs/${p.id}`);
+  eq([h.json.repo_folders, h.json.parts[0].repo], [{ name: "lib", folders: [lib] }, "lib"], "the one known checkout of that name, never a folder that is none and never the goal's own");
+  eq(P.foldersNamed(u.db, d, "home", d), [], "the goal's own folder is never offered");
+  const bad = await call(u, "POST", `/v1/programs/${p.id}/answer`, { body: { folder: { name: "lib", dir: other } } });
+  eq([bad.status, onDisk(p).answers.length], [400, 0], "another folder writes nothing");
+  eq((await call(u, "POST", `/v1/programs/${p.id}/answer`, { body: { folder: { name: "lib", dir: lib } } })).status, 200, "the listed folder");
+  eq(onDisk(p).answers.map((a: any) => a.text), [`repo lib: ${lib}`], "kept in the record"); t.close(); u.close();
 });
 
 process.stdout.write(`${out.join("\n")}\n`);

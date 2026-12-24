@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import { getChange, HttpError, type ChangeDetail, type ChangeFact } from "../api";
 import { accessText, ago, factFields, signedLine, splitFacts, UNSIGNED_KIND, type KindFact } from "../lib/model";
-import { Icon } from "./Icon";
 import { Button } from "./Controls";
 import { ErrorNote, Loading, Note } from "./Status";
 
@@ -21,10 +20,9 @@ function FactLines({ items, signedGroup }: { items: KindFact[]; signedGroup: boo
     <div data-group={signedGroup ? "signed" : "unsigned"}>
       {items.slice(0, n).map((x, i) => (
         <div className="lk-line" key={i}>
-          <Icon id={signedGroup ? "check" : "dash"} tone={signedGroup ? "ok" : "f3"} />
           <span>{signedGroup ? signedLine(x) : UNSIGNED_KIND[x.kind]}</span>
           <span className="lk-f3 lk-sm">{ago(x.f.ts)}</span>
-          {!signedGroup ? <span className="lk-f3 lk-mono lk-cut">{factFields(x.f.data).map(([k, v]) => `${k}: ${v}`).join("  ")}</span> : null}
+          {!signedGroup ? <span className="lk-f3 lk-mono lk-long lk-cut">{factFields(x.f.data).map(([k, v]) => `${k}: ${v}`).join("  ")}</span> : null}
         </div>
       ))}
       {items.length > n ? <Button small onClick={() => setN((k) => k + GROUP_PAGE)}>{`Show ${Math.min(GROUP_PAGE, items.length - n)} more of ${items.length - n}`}</Button> : null}
@@ -47,7 +45,7 @@ export function RecordView({ c, err }: { c: ChangeDetail | null; err: Err | null
       </div>
       {unsigned.length > 0 ? (
         <details>
-          <summary>Not part of the signed record ({unsigned.length})</summary>
+          <summary className="lk-tap">Not part of the signed record ({unsigned.length})</summary>
           <p className="lk-f3 lk-sm">These entries are not in a signed, untampered run log. They are listed so nothing is hidden; none counts as a decision, an approval or a deploy.</p>
           <FactLines items={unsigned} signedGroup={false} />
         </details>

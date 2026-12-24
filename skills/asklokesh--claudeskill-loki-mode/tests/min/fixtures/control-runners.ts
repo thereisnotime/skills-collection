@@ -397,17 +397,17 @@ await leg("RN26 the signed run.started never records user@host: neutral without 
 });
 
 // HUB FILTERS R2 (written 2026-12-10, not run): every list the Hub shows filters by repository, runner, person, model and date on the server, with the run
-// list's own rule (runs.ts runFilterSql): /v1/stats, /v1/stats/outcomes, /v1/improve/causes, /v1/changes, and /v1/audit (actor, kind or a kind group
+// list's own rule (runs.ts runFilterSql): /v1/stats, /v1/stats/outcomes, /v1/changes, and /v1/audit (actor, kind or a kind group
 // ending in ".", since, until; a bad date is 400). Defects: runs.ts runKeysMatching returns null (stats reads 2 for the runner); changes.ts drops
 // changeRunsMatch (changes for ana reads chR,chS); audit.ts compares a "runner." group exactly (the group reads 0).
-await leg("R2 filters: stats, outcomes, causes, changes and the audit log filter by runner, person, model and repository on the server", async () => {
+await leg("R2 filters: stats, outcomes, changes and the audit log filter by runner, person, model and repository on the server", async () => {
   const a = mk();
   await ingestStarted(a, SRC, "fr", { runner: { id: RID, name: "pod-7" }, actor: "ana", model: "sonnet", change_id: "chR" }, { done: true });
   await ingestStarted(a, SRC2, "fs", { actor: "bo", model: "haiku", change_id: "chS" }, { done: true });
   const g = async (p: string) => (await call(a, "GET", p)).body;
   const total = async (p: string) => (await g(p)).runs_total;
   eq([await total("/v1/stats"), await total(`/v1/stats?runner=${RID}`), await total("/v1/stats?actor=bo"), await total("/v1/stats?repo=ACME/API"), await total("/v1/stats?model=opus")], [2, 1, 1, 2, 0], "stats");
-  eq([(await g("/v1/stats/outcomes?actor=ana")).runs_finished, ((await g(`/v1/improve/causes?runner=${RID}`)).window as { runs_read: number }).runs_read], [1, 1], "outcomes and causes");
+  eq((await g("/v1/stats/outcomes?actor=ana")).runs_finished, 1, "outcomes");
   const ch = async (q: string) => ((await g("/v1/changes" + q)).changes as { change_id: string }[]).map((x) => x.change_id).sort().join(",");
   eq([await ch(""), await ch("?actor=ana"), await ch(`?runner=${RID}`), await ch("?model=haiku")], ["chR,chS", "chR", "chR", "chS"], "changes");
   eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident({ id: "rn_EEEEEEEEEEEEEEEEEEEEEE" }) } })).status, 200, "an audited action");
@@ -430,6 +430,54 @@ await leg("RN-S8 the list says how many runners are live, quiet and gone whateve
   eq([live.running, live.work_now.map((w) => w.run_id), live.work_now[0]?.source_id], [1, ["run-s8"], SRC], "work now");
   const quiet = (all.runners as { id: string; work_now: unknown[] }[]).find((r) => r.id === "rn_BBBBBBBBBBBBBBBBBBBBBB")!;
   eq(quiet.work_now, [], "a runner with none running says none");
+  a.close();
+});
+
+await leg("RN-W a runner that says it waits for a sign-in: the row and one audit row; only the fixed word counts; a run report under a worker changes nothing; a gone runner waits for nothing", async () => {
+  const a = mk(), wid = `${ID}.queue`;
+  const rep = async (extra: Record<string, unknown>, more: Record<string, unknown> = { capacity: 1, holding: 0 }) => eq((await call(a, "POST", "/v1/runners/report", { body: { runner: ident({ id: wid, kind: "queue", ...more, ...extra }) } })).status, 200, "report");
+  const n = () => (sq(a).query("select count(*) n from actions where kind = 'runner.waits'").get() as { n: number }).n;
+  const waits = async () => (await list(a))[0]!.waits;
+  await rep({ waits: "<script>" });
+  eq([await waits(), n()], [null, 0], "another word is as if absent");
+  await rep({ waits: "sign_in" }); await rep({ waits: "sign_in" });
+  eq([await waits(), n()], ["sign_in", 1], "one row for one change");
+  ok(typeof (await list(a))[0]!.waits_since === "string", "waits_since");
+  await rep({}, {});
+  eq([await waits(), n()], ["sign_in", 1], "a run under the worker keeps it");
+  await rep({});
+  eq([await waits(), n()], [null, 2], "signed in again");
+  await rep({ waits: "sign_in" });
+  sq(a).query("update runners set last_heard_at = ?").run(new Date(Date.now() - R.GONE_MS - 1000).toISOString());
+  eq(await waits(), null, "gone");
+  a.close();
+});
+
+// Last on purpose: the far-future clock moves the module's ten-minute prune mark.
+await leg("RN27 gone pods are forgotten by themselves: not a machine, a quiet pod or a gone pod with a trusted or revoked key; a full store of gone pods takes a new runner, a full store of live ones answers 429", async () => {
+  const a = mk(), rid = (c: string) => `rn_${c.repeat(22)}`, ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  const gone = ago(R.GONE_MS + 1000), quiet = ago(3_600_000);
+  const add = (id: string, where: string, heard: string, key: string | null = null) => sq(a).query("insert into runners (org_id, id, name, kind, where_kind, key_state, first_seen, last_heard_at) values ('', ?, 'p', 'cli', ?, ?, ?, ?)").run(id, where, key, heard, heard);
+  await ingest(a, SRC, "p-1", { done: true });
+  add(rid("P"), "pod", gone); add(rid("M"), "machine", gone); add(rid("Q"), "pod", quiet); add(rid("T"), "pod", gone, "trusted"); add(rid("V"), "container", gone, "revoked"); add(rid("C"), "ci", gone, "claimed");
+  sq(a).query("insert into runner_runs (org_id, source_id, run_id, runner_id, linked_at) values ('', ?, 'p-1', ?, ?)").run(SRC, rid("P"), gone);
+  eq(R.forgetGone(sq(a), a.db, new Date()), 2, "the gone pod and the gone CI runner");
+  eq((await list(a)).map((r) => r.id).sort(), [rid("M"), rid("Q"), rid("T"), rid("V")], "kept; p-1 does not come back as unnamed");
+  eq((sq(a).query("select target, result from actions where kind = 'runner.forget'").all() as unknown[]), [{ target: "gone", result: "ok" }], "one audit row for the pass");
+  eq(R.forgetGone(sq(a), a.db, new Date()), 0, "nothing left");
+  eq((sq(a).query("select count(*) n from actions where kind = 'runner.forget'").get() as { n: number }).n, 1, "no row when none is deleted");
+  add(rid("D"), "pod", gone);
+  eq(R.report(sq(a), a.db, { runner: ident() }, { now: new Date(Date.now() + 11 * 60_000) }).status, 200, "a report runs the pass");
+  eq(sq(a).query("select 1 x from runners where id = ?").get(rid("D")), null, "forgotten on a report");
+  sq(a).query("insert into runners (org_id, id, name, kind, where_kind, first_seen, last_heard_at) values ('acme', ?, 'p', 'cli', 'pod', ?, ?)").run(rid("E"), gone, gone);
+  R.report(sq(a), a.db, { runner: ident() }, { now: new Date(Date.now() + 11 * 60_000), orgId: "acme" });
+  eq(sq(a).query("select 1 x from runners where id = ?").get(rid("E")), null, "the pass of one organisation does not use up the turn of another");
+  const fill = (where: string, heard: string) => sq(a).query("with recursive s(i) as (select 1 union all select i + 1 from s where i < ?) insert into runners (org_id, id, name, kind, where_kind, first_seen, last_heard_at) select '', 'f' || i, 'f', 'cli', ?, ?, ? from s").run(R.MAX_RUNNERS, where, heard, heard);
+  fill("pod", gone);
+  eq(R.report(sq(a), a.db, { runner: ident({ id: rid("N") }) }).status, 200, "a full store of gone pods takes a new runner");
+  fill("pod", new Date().toISOString());
+  const no = R.report(sq(a), a.db, { runner: ident({ id: rid("Z") }) });
+  eq([no.status, no.body.code], [429, "runner_limit"], "a full store of live runners");
   a.close();
 });
 

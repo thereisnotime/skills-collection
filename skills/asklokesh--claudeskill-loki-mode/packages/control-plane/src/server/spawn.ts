@@ -1,4 +1,5 @@
 // Start-a-run planning and spawning for the UI (CPE-07). A run is started by spawning the same `loki start` path an operator would type (argv array, no shell).
+import { commandFailed } from "./error_words.ts";
 import { initEmptyRepo } from "../../../../loki-ts/src/util/first_run_repo.ts";
 import { spawn, execFile, execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -56,8 +57,8 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const OPENCODE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._/:~-]{0,127}$/;
 const BUDGET = /^(?:[1-9][0-9]{0,5}|0)(?:\.[0-9]{1,2})?$/;
 const WORKSPACE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-// The roles `loki start` takes a model for (--<role>-model; ROLE_FLAG_ENV in loki-ts/src/util/claude_model.ts). helper and escalate are left to Loki.
-const ROLE_KEYS = ["plan", "dev", "test", "review", "advisor"] as const;
+// The roles `loki start` takes a model for (--<role>-model; ROLE_FLAG_ENV in loki-ts/src/util/claude_model.ts). helper is left to Loki; escalate is set only by a person's press on a stalled run.
+const ROLE_KEYS = ["plan", "dev", "test", "review", "advisor", "escalate"] as const;
 
 /** A run may only start in a git repo, never in HOME or "/" (a "whats going on" composer message once started a coding run in the home directory). Null = allowed. */
 export function repoRefusal(cwd: string, env: NodeJS.ProcessEnv = process.env): string | null {
@@ -115,7 +116,7 @@ export function registryRepos(env: NodeJS.ProcessEnv = process.env): string[] {
 
 /** Validate a start request. The repo must be one the server already knows (registry or cwd), never an arbitrary path. */
 export function planStart(body: unknown, known: string[], bin = "loki", env: NodeJS.ProcessEnv = process.env): StartPlan {
-  const b = (body && typeof body === "object" ? body : {}) as { new_app?: unknown; target?: unknown; repo?: unknown; model?: unknown; provider?: unknown; budget?: unknown; workspace?: unknown; roles?: unknown; split?: unknown; program?: unknown };
+  const b = (body && typeof body === "object" ? body : {}) as { new_app?: unknown; target?: unknown; repo?: unknown; model?: unknown; provider?: unknown; budget?: unknown; workspace?: unknown; roles?: unknown; split?: unknown; program?: unknown; hub?: unknown };
   if (typeof b.target !== "string") return { ok: false, error: "target must be a string" };
   const target = b.target.trim();
   const issue = ISSUE.test(target);
@@ -153,6 +154,7 @@ export function planStart(body: unknown, known: string[], bin = "loki", env: Nod
   if (workspace !== undefined && b.program === true) return { ok: false, error: "a workspace run cannot be worked as a long goal; start the goal in one repository" };
   if (workspace !== undefined && (f.provider !== undefined || f.budget !== undefined)) return { ok: false, error: "workspace runs do not take provider or budget; set them per repo in loki.yaml" };
   if (workspace !== undefined && f.roleArgs.length > 0) return { ok: false, error: "workspace runs do not take role models; set them per repo in loki.yaml" };
+  if (workspace !== undefined && f.env.LOKI_E10_ATTEMPTS !== undefined) return { ok: false, error: "workspace runs do not take more than one try; ask for one try" };
   // A workspace run is `loki workspace run <name> <ref>` (the existing multi-repo path). Otherwise free text goes as an explicit brief, never auto-detected as a PRD path.
   if (workspace !== undefined) return { ok: true, argv: [bin, "workspace", "run", workspace, target], cwd, env: f.env };
   return { ok: true, argv: issue ? [bin, "start", target, ...f.flags] : [bin, "start", "--brief", target, ...f.flags], cwd, env: f.env, ...(newApp !== undefined ? { newApp } : {}) };
@@ -161,7 +163,9 @@ export function planStart(body: unknown, known: string[], bin = "loki", env: Nod
 /** The run options a start carries (provider, model, budget, workspace, per-role models), each validated against its allowlist. flags holds
  *  --provider, --budget and the --<role>-model pairs; env holds the model variable (an agent other than Claude Code reads its model only from its own, agentModelVar). planStart
  *  uses it for a new run and the retry route (routes/control.ts) for the options it carries from the run it retries. */
-export type RunOpts = { provider?: unknown; model?: unknown; budget?: unknown; workspace?: unknown; roles?: unknown; split?: unknown /* #815: true adds --split */; program?: unknown /* a long goal: true adds --program */ };
+export type RunOpts = { provider?: unknown; model?: unknown; budget?: unknown; workspace?: unknown; roles?: unknown; split?: unknown /* #815: true adds --split */; program?: unknown /* a long goal: true adds --program */; hub?: unknown /* its parts on runners: true adds --hub */; tries?: unknown /* 2 or more: LOKI_E10_ATTEMPTS, tries in all */ };
+/** The most tries the engine makes (MAX_ATTEMPTS in loki-ts/src/features/attempts.ts, which would otherwise lower a larger number without a word). */
+const TRIES_MAX = 6;
 /** An issue as a long goal, refused here at once and in a page's words: the CLI refuses it too, in its flags' names and only after reading the issue from GitHub. */
 export const GOAL_NOT_ISSUE = "A long goal starts from a sentence, not from an issue. Write what you want done, or untick the long goal box. Nothing was started.";
 export function runFlags(b: RunOpts, env: NodeJS.ProcessEnv = process.env): { ok: true; flags: string[]; roleArgs: string[]; env: Record<string, string>; provider?: string; model?: string; budget?: string; workspace?: string } | { ok: false; error: string } {
@@ -174,7 +178,12 @@ export function runFlags(b: RunOpts, env: NodeJS.ProcessEnv = process.env): { ok
   if (workspace !== undefined && !WORKSPACE.test(workspace)) return { ok: false, error: "workspace must be a workspace name from loki.yaml (letters, digits, _ -)" };
   if (b.split !== undefined && b.split !== null && typeof b.split !== "boolean") return { ok: false, error: "split must be true or false" };
   if (b.program !== undefined && b.program !== null && typeof b.program !== "boolean") return { ok: false, error: "program must be true or false" };
+  if (b.hub !== undefined && b.hub !== null && typeof b.hub !== "boolean") return { ok: false, error: "hub must be true or false" };
+  if (b.hub === true && b.program !== true) return { ok: false, error: "Runners for the parts go with a long goal: tick the long goal too." };
   if (b.program === true && b.split === true) return { ok: false, error: "choose one: a long goal is already worked in parts, so it does not take split" };
+  const tries = b.tries ?? 1;
+  if (typeof tries !== "number" || !Number.isInteger(tries) || tries < 1 || tries > TRIES_MAX) return { ok: false, error: `tries must be a whole number from 1 to ${TRIES_MAX}` };
+  if (tries > 1 && (b.program === true || b.split === true)) return { ok: false, error: "more than one try is for one run in one piece: untick the long goal or the split, or ask for one try" };
   // Per-role models: one fixed `--<role>-model V` pair each, validated like `model`. An unknown role key is refused, never passed on.
   const roleArgs: string[] = [];
   if (b.roles !== undefined && b.roles !== null) {
@@ -187,8 +196,8 @@ export function runFlags(b: RunOpts, env: NodeJS.ProcessEnv = process.env): { ok
       roleArgs.push(`--${k}-model`, v);
     }
   }
-  const runEnv: Record<string, string> = { ...(model === undefined ? {} : { [modelVar ?? "LOKI_SESSION_MODEL"]: model }), ...(b.program === true ? { LOKI_PLAN_WAIT: process.env.LOKI_PLAN_WAIT ?? "10m" } : {}) }; // a long goal waits for a person to change a line of its plan; the Hub's own setting wins
-  const flags = [...(provider !== undefined ? ["--provider", provider] : []), ...(budget !== undefined ? ["--budget", budget] : []), ...roleArgs, ...(b.split === true ? ["--split"] : []), ...(b.program === true ? ["--program"] : [])];
+  const runEnv: Record<string, string> = { ...(model === undefined ? {} : { [modelVar ?? "LOKI_SESSION_MODEL"]: model }), ...(b.program === true ? { LOKI_PLAN_WAIT: process.env.LOKI_PLAN_WAIT ?? "10m" } : {}), ...(tries > 1 ? { LOKI_E10_ATTEMPTS: String(tries) } : {}) }; // a long goal waits for a person to change a line of its plan; the Hub's own setting wins
+  const flags = [...(provider !== undefined ? ["--provider", provider] : []), ...(budget !== undefined ? ["--budget", budget] : []), ...roleArgs, ...(b.split === true ? ["--split"] : []), ...(b.program === true && b.hub === true ? ["--hub"] : []), ...(b.program === true ? ["--program"] : [])]; // --program stays the last word: routes/start.ts reads it there
   return { ok: true, flags, roleArgs, env: runEnv, ...(provider !== undefined ? { provider } : {}), ...(model !== undefined ? { model } : {}), ...(budget !== undefined ? { budget } : {}), ...(workspace !== undefined ? { workspace } : {}) };
 }
 
@@ -317,7 +326,7 @@ export interface StartRequest {
   exit?: number | null; signal?: string | null; ended_ms?: number; log: string | null; runs: FoundRun[]; opts: RunOpts | null;
   note?: { text: string; status: "pending" | "delivered" | "not_delivered"; reason: string | null; run_id?: string };
 }
-export interface StartView { id: string; kind: string; state: StartState; run_id: string | null; source_id: string | null; runs: { run_id: string; source_id: string }[]; reason: string | null; exit: number | null; pid: number; command: string; created_at: string; ended_at: string | null; tail: string[]; note: { status: string; reason: string | null } | null }
+export interface StartView { id: string; kind: string; state: StartState; run_id: string | null; source_id: string | null; runs: { run_id: string; source_id: string }[]; reason: string | null; /** what the command printed, when reason is not all of it */ command_said?: string; exit: number | null; pid: number; command: string; created_at: string; ended_at: string | null; tail: string[]; note: { status: string; reason: string | null } | null }
 export const START_WATCH_MS = 4000, START_FIND_MS = 15 * 60_000, START_KEEP = 200;
 export const ISSUE_OF = /^([A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100})#([1-9][0-9]{0,8})$/;
 
@@ -447,8 +456,8 @@ export class StartRequests {
     const state: StartState = r.runs.length > 0 ? (alive ? "running" : "exited") : alive ? "starting" : failed ? "refused" : "exited";
     const reason = state === "refused" ? (cliReason(tail) ?? (r.signal ? `loki stopped on ${r.signal} before its run began` : `loki exited with code ${r.exit} before its run began`))
       : state === "exited" && r.runs.length === 0 ? cliReason(tail) : null;
-    const first = r.runs[0];
-    return { id: r.id, kind: r.kind, state, run_id: first?.run_id ?? null, source_id: first?.source_id ?? null, runs: r.runs.map((x) => ({ run_id: x.run_id, source_id: x.source_id })), reason, exit: alive ? null : r.exit ?? null, pid: r.pid, command: r.command, created_at: new Date(r.created_ms).toISOString(), ended_at: r.ended_ms ? new Date(r.ended_ms).toISOString() : null, tail: r.log ? tail : ["this start's output was not kept: the Hub could not write its requests folder"], note: r.note ? { status: r.note.status, reason: r.note.reason } : null };
+    const first = r.runs[0], told = reason === null ? null : commandFailed(tail.join("\n"), START_FAILED, reason);
+    return { id: r.id, kind: r.kind, state, run_id: first?.run_id ?? null, source_id: first?.source_id ?? null, runs: r.runs.map((x) => ({ run_id: x.run_id, source_id: x.source_id })), reason: told?.error ?? null, ...(told?.command_said ? { command_said: told.command_said } : {}), exit: alive ? null : r.exit ?? null, pid: r.pid, command: r.command, created_at: new Date(r.created_ms).toISOString(), ended_at: r.ended_ms ? new Date(r.ended_ms).toISOString() : null, tail: r.log ? tail : ["this start's output was not kept: the Hub could not write its requests folder"], note: r.note ? { status: r.note.status, reason: r.note.reason } : null };
   }
   /** Keeps the newest START_KEEP log files. */
   private prune(): void {
@@ -492,10 +501,12 @@ export async function spawnWatched(d: { requests: StartRequests; spawnImpl: type
   await d.requests.settle(r, d.watchMs);
   return { view: d.requests.view(r) };
 }
+/** What a page says of a start that ended before its run began, when the command's own line is not one a person reads. */
+const START_FAILED = "Loki could not start this, and nothing is running for it. Read what the command said, then start it again.";
 /** The click's answer: refused (409, the CLI's own sentence, code cli_refused) when the process already ended non-zero with no run begun, else ok
  *  with the state so far and where to poll. pid and command stay for the older page. */
 export function startAnswer(v: StartView, extra: Record<string, unknown> = {}): { status: 200 | 409; body: Record<string, unknown> } {
   const common = { request_id: v.id, state: v.state, run_id: v.run_id, source_id: v.source_id, runs: v.runs, pid: v.pid, command: v.command, poll: `/v1/start-requests/${v.id}`, ...extra };
-  if (v.state === "refused") return { status: 409, body: { ok: false, error: v.reason ?? "loki stopped before its run began", code: "cli_refused", exit: v.exit, tail: v.tail, ...common } };
+  if (v.state === "refused") return { status: 409, body: { ok: false, error: v.reason ?? START_FAILED, ...(v.command_said ? { command_said: v.command_said } : {}), code: "cli_refused", exit: v.exit, tail: v.tail, ...common } };
   return { status: 200, body: { ok: true, ...common } };
 }

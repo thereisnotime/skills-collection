@@ -57,14 +57,14 @@ function Argument({ story, prUrl }: { story: Story; prUrl: string | null }) {
   return (
     <>
       {story.rounds && story.rounds.rounds.length > 0 ? (
-        <details><summary>Each round</summary><ol className="lk-text">{story.rounds.rounds.map((r) => <Argued key={`${r.loop}${r.n}`} r={r} />)}</ol></details>
+        <details><summary className="lk-tap">Each round</summary><ol className="lk-text">{story.rounds.rounds.map((r) => <Argued key={`${r.loop}${r.n}`} r={r} />)}</ol></details>
       ) : null}
       {story.findings.length > 0 ? (
         <div className="lk-sect">
           <h2 className="lk-h2">Findings that hold this change</h2>
           <ul className="lk-text">{story.findings.map((f, i) => {
             const at = f.path ? `${f.path}${f.line ? `:${f.line}` : ""}` : null;
-            return <li key={i}>{f.text} {at ? (files ? <a className="lk-link lk-mono" href={files} target="_blank" rel="noopener noreferrer">{at}</a> : <span className="lk-mono">{at}</span>) : <span>({f.says})</span>}</li>;
+            return <li key={i}>{f.text} {at ? (files ? <a className="lk-link lk-mono" href={files} target="_blank" rel="noopener noreferrer">{at}</a> : <span className="lk-mono lk-long">{at}</span>) : <span>({f.says})</span>}</li>;
           })}</ul>
         </div>
       ) : null}
@@ -73,7 +73,7 @@ function Argument({ story, prUrl }: { story: Story; prUrl: string | null }) {
           <h2 className="lk-h2">Is this what was asked</h2>
           <p className="lk-text">{a.read ? a.say : `The reader did not read this change: ${a.why ?? "no reason was recorded"}.`}</p>
           {a.read && (a.held.length > 0 || a.said.length > 0 || a.unsure.length > 0) ? (
-            <details><summary>Details</summary>
+            <details><summary className="lk-tap">Details</summary>
               {a.held.length > 0 ? <><p className="lk-f3 lk-sm">Held</p><ul className="lk-text">{a.held.map((f, i) => <Held key={i} f={f} />)}</ul></> : null}
               {a.said.length > 0 ? <><p className="lk-f3 lk-sm">Said, held nothing</p><ul className="lk-text">{a.said.map((f, i) => <Held key={i} f={f} />)}</ul></> : null}
               {a.unsure.length > 0 ? <><p className="lk-f3 lk-sm">Unsure</p><ul className="lk-text">{a.unsure.map((t, i) => <li key={i} className="lk-cut">{t}</li>)}</ul></> : null}
@@ -104,7 +104,7 @@ export function Rounds({ rounds, built, running, cut, story = null }: { rounds: 
         )}
         {story ? <Argument story={story} prUrl={prUrl} /> : null}
         <FactList items={[
-          ["Built with", st.adapter ? `${st.adapter}${st.adapter_version ? ` ${st.adapter_version}` : ""}` : "not recorded"], ["Model", built.model ?? "not recorded"], [running ? "Spent so far" : "Spent", roundMoney(total)], ["Odd input", story?.odd_input ?? null]]} />
+          ["Built with", st.adapter ? `${st.adapter}${st.adapter_version ? ` ${st.adapter_version}` : ""}` : "not recorded"], ["Model", built.model ?? "not recorded"], ["Built at", st.endpoint ?? "not recorded"], ["Label rules", st.label_version ?? "not recorded"], [running ? "Spent so far" : "Spent", roundMoney(total)], ["Odd input", story?.odd_input ?? null]]} />
         {cut ? <p className="lk-f3 lk-sm">This run has more events than the page reads, so rounds and dollars may be missing.</p> : null}
       </div>
       <ol className="lk-rows">{rounds.map((r, i) => <One key={r.n} r={r} last={i === rounds.length - 1} running={running} />)}</ol>

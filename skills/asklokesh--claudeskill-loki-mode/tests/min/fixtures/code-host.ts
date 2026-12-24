@@ -47,13 +47,15 @@ writeFileSync(${JSON.stringify(port)} + ".tmp", String(srv.port)); renameSync(${
   return { origin: `http://127.0.0.1:${readFileSync(port, "utf8")}`, log: () => readFileSync(log, "utf8").split("\n").filter(Boolean), close: () => { child.kill(); } };
 }
 
-export interface HostStandIn { calls: () => string[]; bodyOf: (change: string) => string; titleOf: (change: string) => string; kind: "gitlab" | "forgejo"; origin: string; otherOrigin: string; bare: string; mode: (m: Mode) => void; reached: () => number; plant: (change: string, by: string, body: string) => void; sign: (body: string) => Record<string, string>; close: () => void }
+type Disc = { change: number; id: string; notes: { body: string; by: string; system: boolean; resolvable: boolean; resolved: boolean; position?: J }[] };
+export interface HostStandIn { threads: Disc[]; calls: () => string[]; bodyOf: (change: string) => string; titleOf: (change: string) => string; kind: "gitlab" | "forgejo"; origin: string; otherOrigin: string; bare: string; mode: (m: Mode) => void; reached: () => number; plant: (change: string, by: string, body: string) => void; sign: (body: string) => Record<string, string>; close: () => void }
 
 export function hostStandIn(kind: "gitlab" | "forgejo", dir: string, secret: string): HostStandIn {
   mkdirSync(dir, { recursive: true });
   const bare = join(dir, `${kind}.git`); gitOut(["init", "--bare", "--quiet", bare]);
   let mode: Mode = "ok", other = 0;
   const st = { next: 1, changes: [] as { id: number; branch: string; title: string; body: string; state: string; base: string }[], notes: [] as { id: number; body: string; by: string }[], statuses: [] as { sha: string; state: string }[] };
+  const threads: Disc[] = [];
   const otherSrv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => { other++; return Response.json({}); } });
   const tip = (b: string): string | null => { const r = spawnSync("git", ["--git-dir", bare, "rev-parse", "-q", "--verify", `refs/heads/${b}`], { encoding: "utf8" }); return r.status === 0 ? r.stdout.trim() : null; };
   const probeBody = kind === "gitlab" ? { message: "401 Unauthorized" } : { version: "7.0.1+gitea-1.22.0" };
@@ -66,6 +68,15 @@ export function hostStandIn(kind: "gitlab" | "forgejo", dir: string, secret: str
     const p = m[1] ?? "", body = req.method === "GET" ? ({} as J) : ((await req.json().catch(() => ({}))) as J), find = (id: string) => st.changes.find((c) => String(c.id) === id);
     let x: RegExpExecArray | null;
     if (p === "" && req.method === "GET") return Response.json({ default_branch: "main" });
+    if (kind === "gitlab" && (x = /^\/merge_requests\/(\d+)\/versions$/.exec(p))) return Response.json(pick([{ head_commit_sha: tip(find(x[1]!)?.branch ?? ""), base_commit_sha: "0".repeat(40), start_commit_sha: "0".repeat(40) }], u));
+    if (kind === "gitlab" && (x = /^\/merge_requests\/(\d+)\/discussions(?:\/([^/]+?)(\/notes)?)?$/.exec(p))) {
+      const change = Number(x[1]), th = threads.find((d) => d.id === x![2]), note = { body: String(body["body"]), by: "loki", system: false, resolvable: true, resolved: false };
+      if (!x[2] && req.method === "GET") return Response.json(pick(threads.filter((d) => d.change === change).map((d) => ({ id: d.id, notes: d.notes.map(({ by, ...n }) => ({ ...n, author: { username: by } })) })), u));
+      if (!x[2]) { threads.push({ change, id: `d${threads.length + 1}`, notes: [{ ...note, position: body["position"] as J }] }); return Response.json({}, { status: 201 }); }
+      if (!th) return new Response("{}", { status: 404 });
+      if (x[3]) th.notes.push(note); else for (const n of th.notes) n.resolved = body["resolved"] === true;
+      return Response.json({});
+    }
     const coll = kind === "gitlab" ? "/merge_requests" : "/pulls", view = kind === "gitlab" ? gl : fj;
     if (p === coll && req.method === "GET") { const open = u.searchParams.get("state") === "open" || u.searchParams.get("state") === "opened"; return Response.json(pick(st.changes.filter((c) => (!open || c.state === "open") && (!u.searchParams.get("source_branch") || c.branch === u.searchParams.get("source_branch"))).map((c) => ({ ...view(c), state: kind === "gitlab" && c.state === "open" ? "opened" : view(c)["state"] })), u)); }
     if (p === coll && req.method === "POST") { const c = { id: st.next++, branch: String(body[kind === "gitlab" ? "source_branch" : "head"]), title: String(body["title"]), body: String(body[kind === "gitlab" ? "description" : "body"]), state: "open", base: String(body[kind === "gitlab" ? "target_branch" : "base"]) }; st.changes.push(c); return Response.json({ ...view(c), state: c.state }, { status: 201 }); }
@@ -88,12 +99,13 @@ export function hostStandIn(kind: "gitlab" | "forgejo", dir: string, secret: str
     if (mode === "redirect") return new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${otherSrv.port}${u.pathname}` } });
     if (mode === "cut") return new Response((() => { let sent = false; return new ReadableStream({ pull(c) { if (!sent) { sent = true; c.enqueue(new TextEncoder().encode('{"state":')); } else c.error(new Error("cut")); } }); })(), { headers: { "content-type": "application/json" } });
     if (mode === "slow") await new Promise((r) => setTimeout(r, 200));
+    if (kind === "gitlab" && u.pathname === "/api/v4/user") return Response.json({ username: "loki" });
     return route(req, u);
   } });
   // git itself is answered over http too: its receiving end takes a push of anybody the stand-in let in
   gitOut(["--git-dir", bare, "config", "http.receivepack", "true"]);
   const front = gitFront(dir, kind, bare, `http://127.0.0.1:${srv.port}`), origin = front.origin;
-  return { kind, origin, calls: front.log, bodyOf: (id) => st.changes.find((c) => String(c.id) === id)?.body ?? "", titleOf: (id) => st.changes.find((c) => String(c.id) === id)?.title ?? "", otherOrigin: `http://127.0.0.1:${otherSrv.port}/o/r.git`, bare, mode: (m) => { mode = m; }, reached: () => other,
+  return { threads, kind, origin, calls: front.log, bodyOf: (id) => st.changes.find((c) => String(c.id) === id)?.body ?? "", titleOf: (id) => st.changes.find((c) => String(c.id) === id)?.title ?? "", otherOrigin: `http://127.0.0.1:${otherSrv.port}/o/r.git`, bare, mode: (m) => { mode = m; }, reached: () => other,
     plant: (change, by, body) => { st.notes.push({ id: Number(change), body, by }); },
     sign: (b) => (kind === "gitlab" ? { "x-gitlab-token": secret } : { "x-forgejo-signature": createHmac("sha256", secret).update(b).digest("hex") }),
     close: () => { front.close(); srv.stop(true); otherSrv.stop(true); } };
@@ -135,6 +147,25 @@ const out: string[] = [], say = (ok: boolean, d: string): void => { out.push(`${
 for (const kind of ["git", "stand-in", "company"] as const) for (const r of await runCodeHostConformance(kind)) say(r.ok, `${kind}: ${r.check}${r.ok ? "" : ` (${r.note})`}`);
 
 for (const kind of ["gitlab", "forgejo"] as const) for (const r of (await runHostConformance(kind)).rows) say(r.ok, `${kind}: ${r.check}${r.ok ? "" : ` (${r.note})`}`);
+
+// findings as GitLab discussions: a thread of another account is left alone, a thread a person wrote in gets one reply and stays open, a lost resolve is finished alone
+{
+  const dir = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-host-threads.")), s = hostStandIn("gitlab", join(dir, "srv"), "s"), r = join(dir, "work"), at = `${s.origin}/o/r.git`;
+  try {
+    gitOut(["init", "--quiet", r]); gitOut(["remote", "add", "origin", at], r);
+    const note = (id: string, by: string) => ({ body: `<!-- loki-finding:${id} -->\nx`, by, system: false, resolvable: true, resolved: false });
+    s.threads.push({ change: 1, id: "a", notes: [note("t1", "mallory")] }, { change: 1, id: "b", notes: [note("t2", "loki"), { ...note("t2", "mallory"), body: "I disagree" }] }, { change: 1, id: "c", notes: [note("t3", "loki"), { ...note("t3", "loki"), body: "<!-- loki-closed:t3 -->\nClosed" }] });
+    const ask = () => gitlabAdapter().placeFindings!({ repoDir: r, pinnedOrigin: at, env: { ...process.env, LOKI_GITLAB_TOKEN: "k" }, change: "1", head: "a".repeat(40), rows: [], closed: ["t1", "t2", "t3"].map((id) => ({ id, text: "Closed" })) });
+    const one = await ask(), two = await ask();
+    say(one.ok && one.value.settled.join() === "t3" && two.ok && two.value.settled.length === 0 && s.threads.map((d) => d.notes.length).join() === "1,3,2" && s.threads.map((d) => d.notes[0]!.resolved).join() === "false,false,true", "gitlab: another account's thread is never touched, a person's thread gets one reply and stays open, a lost resolve is finished with no second reply");
+    s.threads[2]!.notes[0]!.resolved = false;
+    const kept = await gitlabAdapter().placeFindings!({ repoDir: r, pinnedOrigin: at, env: { ...process.env, LOKI_GITLAB_TOKEN: "k" }, change: "1", head: "a".repeat(40), rows: [], closed: [], leave: ["t3"] });
+    say(kept.ok && kept.value.settled.length === 0 && !s.threads[2]!.notes[0]!.resolved, "gitlab: a thread Loki resolved before and a person opened again stays open");
+    const bare = await gitlabAdapter().placeFindings!({ repoDir: r, pinnedOrigin: at, env: { ...process.env, LOKI_GITLAB_TOKEN: "k" }, change: "1", head: "a".repeat(40), rows: [], closed: [] });
+    say(bare.ok && bare.value.settled.join() === "t3" && s.threads.map((d) => d.notes.length).join() === "1,3,2", "gitlab: a lost resolve is finished on a later run that names no closed finding, and nothing else is touched");
+    say(forgejoAdapter().placeFindings === undefined, "forgejo: it is asked to place and resolve nothing");
+  } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
 
 // registry
 const says = await codeHostSays("/srv/git/r.git");
@@ -179,6 +210,76 @@ for (const kind of ["gitlab", "forgejo"] as const) {
   } finally { s.close(); rmSync(dir, { recursive: true, force: true }); }
 }
 
+// gh missing and gh signed out are two facts, each said in its own sentence with the one command that puts it right
+{
+  const P = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-gh-state.")), was = process.env["GH_HOST"];
+  writeFileSync(join(P, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const { publishPlan, publishNote } = await import("../../../loki-ts/src/util/one_line_goal.ts");
+  const plan = (PATH: string) => publishPlan("https://github.com/o/r.git", async () => false, undefined, { PATH }), tail = "so no pull request will be opened; the result stays on a local branch.";
+  try {
+    delete process.env["GH_HOST"];
+    const out = await plan(P), gone = await plan(join(P, "none"));
+    say(out.gh === "signed_out" && gone.gh === "missing" && [out, gone].every((p) => p.noPr && p.reason === "gh_unauthenticated"), `gh: a gh on PATH reads signed out, none reads missing (${out.gh} ${gone.gh})`);
+    say(publishNote("gh_unauthenticated", undefined, "signed_out") === `publish: gh is installed but signed out, ${tail} Run: gh auth login` && publishNote("gh_unauthenticated", undefined, "missing") === `publish: gh is not installed, ${tail} Install it from https://cli.github.com, then run: gh auth login`, "gh: each state has its own sentence");
+    process.env["GH_HOST"] = "git.acme.test";
+    say(publishNote("gh_unauthenticated", undefined, "signed_out").endsWith("Run: gh auth login --hostname git.acme.test"), "gh: a company server is named in the login command");
+  } finally { if (was === undefined) delete process.env["GH_HOST"]; else process.env["GH_HOST"] = was; rmSync(P, { recursive: true, force: true }); }
+}
+
+// a merged change on each of the two hosts says which commit it became, who merged it and its base; a wrong shape reads as not given
+for (const kind of ["gitlab", "forgejo"] as const) {
+  const dir = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-host-merged.")), r = join(dir, "work"), at = "https://git.example.com/o/r.git", made = "b".repeat(40), head = "a".repeat(40);
+  gitOut(["init", "--quiet", r]); gitOut(["remote", "add", "origin", at], r);
+  const read = async (merged: boolean, commit: string, base: string) => {
+    const wire = kind === "gitlab" ? { state: merged ? "merged" : "opened", sha: head, merge_commit_sha: commit, merge_user: { username: "ada" }, target_branch: base } : { state: merged ? "closed" : "open", merged, head: { sha: head }, merge_commit_sha: commit, merged_by: { login: "ada" }, base: { ref: base } };
+    const adapter = (kind === "gitlab" ? gitlabAdapter : forgejoAdapter)({ fetchImpl: (async () => Response.json(wire)) as unknown as typeof fetch });
+    const m = await adapter.mergeState({ repoDir: r, pinnedOrigin: at, env: { [adapter.secretNames![0]!]: "k" }, change: "1" });
+    return m.ok ? [m.value.state, m.value.merge_commit, m.value.merged_by, m.value.base].join(" ") : m.reason;
+  };
+  const got = [await read(true, made, "main"), await read(true, "not-a-commit", "main"), await read(false, made, "main"), await read(true, made, "-x y")];
+  say(got.join("|") === [`merged ${made} ada main`, "merged  ada main", "open   main", `merged ${made} ada `].join("|"), `${kind}: a merged change says its commit, who merged it and its base, and a wrong shape reads as not given (${got.join(" | ")})`);
+  // plant: drop the project ids from list; a branch named like Loki's in somebody else's copy is then taken in by delivery
+  const row = (n: number, from: number) => (kind === "gitlab" ? { iid: n, title: "t", source_branch: "loki/x", source_project_id: from, target_project_id: 1 } : { number: n, title: "t", head: { ref: "loki/x", repo_id: from }, base: { ref: "main", repo_id: 1 } });
+  const lister = (kind === "gitlab" ? gitlabAdapter : forgejoAdapter)({ fetchImpl: (async () => Response.json([row(1, 1), row(2, 2)])) as unknown as typeof fetch });
+  const l = await lister.listChanges({ repoDir: r, pinnedOrigin: at, env: { [lister.secretNames![0]!]: "k" }, branchPrefix: "loki/" });
+  say(l.ok && l.value.map((c) => c.fork === true).join() === "false,true", `${kind}: a change whose branch lives in another repository is said to`);
+  rmSync(dir, { recursive: true, force: true });
+}
+
+// a fast-forward merge names no commit of its own: git on this machine says the head is in the base, else the merged commit stays unread
+{
+  const { localDeps } = await import("../../../loki-ts/src/ship/deliver_local.ts");
+  const dir = mkdtempSync(join(process.env["LOKI_RUN_TMP"] || tmpdir(), "loki-host-forward.")), r = join(dir, "work"), host = "127.0.0.1:9", realFetch = globalThis.fetch;
+  gitOut(["init", "--quiet", r]);
+  gitOut(["remote", "add", "origin", `http://${host}/o/r.git`], r);
+  gitOut(["commit", "--quiet", "--allow-empty", "-m", "one"], r);
+  const inBase = gitOut(["rev-parse", "HEAD"], r);
+  gitOut(["update-ref", "refs/remotes/origin/main", inBase], r);
+  gitOut(["commit", "--quiet", "--allow-empty", "-m", "two"], r);
+  const outside = gitOut(["rev-parse", "HEAD"], r);
+  // a merge commit on another base: "two" is in it as the second parent, and was never its tip
+  gitOut(["checkout", "--quiet", "--detach", inBase], r);
+  gitOut(["commit", "--quiet", "--allow-empty", "-m", "three"], r);
+  gitOut(["merge", "--quiet", "--no-ff", "-m", "joined", outside], r);
+  const joined = gitOut(["rev-parse", "HEAD"], r);
+  const env = { ...process.env, HOME: dir, LOKI_CODE_HOSTS: `${host}=gitlab`, LOKI_GITLAB_TOKEN: "k" } as NodeJS.ProcessEnv;
+  const commitOf = async (head: string): Promise<unknown> => {
+    globalThis.fetch = (async (u: unknown) => Response.json(/\/merge_requests\/1$/.test(new URL(String(u)).pathname) ? { state: "merged", sha: head, merge_commit_sha: null, target_branch: "main" } : /\/approvals$/.test(new URL(String(u)).pathname) ? { approved_by: [] } : [])) as unknown as typeof fetch;
+    const got = await localDeps(r, env).look({ change: "1", branch: "loki/x", base: "main", armed_head: null } as never);
+    return got.ok ? got.value.merge_commit : got.reason;
+  };
+  try {
+    const [yes, no] = [await commitOf(inBase), await commitOf(outside)];
+    say(yes === inBase && no === null, `delivery: a merged head that is in the fetched base is the merged commit, one that is not leaves it unread (${String(yes)} | ${String(no)})`);
+    gitOut(["update-ref", "refs/remotes/origin/main", joined], r);
+    const [under, tip] = [await commitOf(outside), await commitOf(inBase)];
+    say(under === null && tip === inBase, `delivery: a head that came in under a merge commit is not the merged commit, an earlier tip of the base is (${String(under)} | ${String(tip)})`);
+  } finally {
+    globalThis.fetch = realFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 // GitHub through a stand-in gh: one argv per call, no shell, a marker posts once, an unproven event starts nothing, a foreign remote is refused, no token in a reason
 const calls: string[][] = [], bodies: string[] = [];
 const gh = async (argv: string[]) => {
@@ -201,6 +302,83 @@ say(ev.ok && ev.value?.kind === "pull_request" && ev.value.change === "7", "gith
 const bad = [await g.event({ headers: {}, body, secret }), await g.event({ headers: { "x-hub-signature-256": sig }, body, secret: null }), await g.event({ headers: { "x-hub-signature-256": sig }, body, secret: "other" })];
 say(bad.every((r) => r.ok && r.value === null), "github: no secret, no header or a wrong secret gives value null");
 say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn === false, "github: can says event is available and the adapter is not a stand-in");
+{ // open findings at their lines: a mark every reader knows as Loki's own, once each, a refused line named, and nothing posted when the comments could not be read
+  const posted: string[] = [];
+  let listed = 0;
+  const placer = githubAdapter({ gh: async (argv) => {
+    if (!argv.includes("POST")) return { code: listed, stdout: posted.join("\n"), stderr: "" };
+    if (argv.includes("path=gone.ts")) return { code: 1, stdout: "", stderr: "HTTP 422" };
+    posted.push(argv.find((x) => x.startsWith("body="))!);
+    return { code: 0, stdout: "{}", stderr: "" };
+  } });
+  const rows = [{ id: "d1", path: "a.ts", line: 3, text: "one" }, { id: "d2", path: "gone.ts", line: 9, text: "two" }];
+  const place = () => placer.placeFindings!({ ...ask, change: "7", head: "a".repeat(40), rows });
+  const first = await place(), again = await place();
+  listed = 1;
+  const blind = await place();
+  const sent: string[] = [];
+  let resolved = false, answered = false;
+  const thread = (id: string, mine: boolean, more: { body: string; viewerDidAuthor: boolean }[] = []) => ({ id: `T_${id}`, isResolved: false, comments: { pageInfo: { hasNextPage: false }, nodes: [{ body: `<!-- loki-finding:${id} -->\nx`, viewerDidAuthor: mine }, ...more] } });
+  const closer = githubAdapter({ gh: async (argv) => {
+    const q = argv.join(" ");
+    if (q.includes("reviewThreads")) return { code: 0, stderr: "", stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [
+      { ...thread("c1", true, answered ? [{ body: "<!-- loki-closed:c1 -->", viewerDidAuthor: true }] : []), isResolved: resolved }, thread("c2", true, [{ body: "I disagree", viewerDidAuthor: false }]), thread("c3", false)] } } } } }) };
+    sent.push(`${q.includes("resolveReviewThread") ? "resolve" : "reply"} ${argv.find((x) => x.startsWith("thread="))}`);
+    if (q.includes("thread=T_c1")) { answered = true; if (q.includes("resolveReviewThread")) resolved = true; }
+    return { code: 0, stdout: "{}", stderr: "" };
+  } });
+  const settle = (ids: string[]) => closer.placeFindings!({ ...ask, change: "7", head: "a".repeat(40), rows: [], closed: ids.map((id) => ({ id, text: "Closed" })) });
+  const one = await settle(["c1"]), two = await settle(["c1"]);
+  say(one.ok && one.value.settled.join() === "c1" && two.ok && two.value.settled.length === 0 && sent.join() === "reply thread=T_c1,resolve thread=T_c1", "github: a closed finding gets one reply and is resolved, and a second call changes nothing");
+  sent.length = 0;
+  const kept = await settle(["c2", "c3"]);
+  say(kept.ok && kept.value.settled.length === 0 && sent.join() === "reply thread=T_c2", "github: a thread a person answered stays open, and a thread Loki did not start is never touched");
+  say(first.ok && again.ok && again.value.placed.join() === "d1" && again.value.skipped.map((x) => x.id).join() === "d2" && !blind.ok && posted.length === 1 && posted[0]!.startsWith("body=<!-- loki-finding:d1 -->"), "github: an open finding is placed once under Loki's own mark, a refused line is skipped, and unread comments place nothing");
+}
+// GitHub's review on the lines: the threads with their lines and writers, the sign-in, and one write that names the head
+{
+  const head = "a".repeat(40), url = "https://github.com/o/r/pull/7", sent: string[][] = [];
+  const note = (body: string, id: number) => ({ body, databaseId: id, createdAt: "2026-01-02T03:04:05Z", url: `${url}#r${id}`, author: { login: "kim" } });
+  let now = { headRefOid: head, state: "OPEN" }, write = { code: 0, stdout: "{}", stderr: "" }, more = false, login = "kim";
+  const host = githubAdapter({ gh: async (argv) => {
+    sent.push(argv);
+    const ok = (v: unknown) => ({ code: 0, stderr: "", stdout: JSON.stringify(v) });
+    if (argv.includes("POST")) return write;
+    if (argv[0] === "pr") return ok(now);
+    if (argv.at(-1) === "user") return ok({ login });
+    return ok({ data: { repository: { pullRequest: { headRefOid: head, reviewThreads: { pageInfo: { hasNextPage: false }, nodes: [
+      { id: "T1", isResolved: false, path: "a.ts", startLine: 3, line: 5, diffSide: "RIGHT", comments: { pageInfo: { hasNextPage: more }, nodes: [note("why", 11), note("two", 12), note("three", 13)] } },
+      { id: "T2", isResolved: true, path: "b.ts", startLine: null, line: null, diffSide: "LEFT", comments: { pageInfo: { hasNextPage: false }, nodes: [note("<!-- loki-finding:d1 -->", 21)] } } ] } } } } });
+  } });
+  const read = await host.lineRemarks!({ url, env: {} });
+  const [one, two] = read.ok ? read.value.rows : [];
+  say(read.ok && read.value.whole && read.value.rows.length === 2 && one!.id === "11" && one!.replies.length === 2 && one!.path === "a.ts" && one!.line_from === 3 && one!.line_to === 5 && one!.side === "+" && one!.by === "kim" && !one!.loki, "github: a thread of 3 comments is one remark with 2 replies, its path, lines and writer");
+  say(two?.loki === true && two.line_from === null && two.line_to === null && two.side === "-", "github: a remark that starts with Loki's mark is Loki's, and a thread with no line has null lines");
+  more = true;
+  const long = await host.lineRemarks!({ url, env: {} });
+  say(long.ok && !long.value.whole, "github: more than 100 comments in a thread says the reading is not whole");
+  const posts = () => sent.filter((x) => x.includes("POST"));
+  const answer = (verdict: "approve" | "changes", body: string, at = url) => host.writeReview!({ url: at, head, verdict, body, env: {} });
+  sent.length = 0;
+  const yes = await answer("approve", "Looks right.");
+  say(yes.ok && posts().length === 1 && [`commit_id=${head}`, "event=APPROVE", "body=Looks right."].every((x) => posts()[0]!.includes(x)) && !posts()[0]!.join(" ").includes("<!-- loki"), "github: an approval is one write that carries the head and the person's words unchanged");
+  sent.length = 0;
+  now = { headRefOid: "b".repeat(40), state: "OPEN" };
+  const no = [await answer("approve", "")];
+  now = { headRefOid: head, state: "MERGED" };
+  no.push(await answer("approve", ""), await answer("approve", "", "https://github.com/o/r/issues/7"), await answer("changes", " "));
+  say(no.every((r) => !r.ok) && posts().length === 0, "github: a moved head, a closed pull request, an address not in form or empty words for changes write nothing");
+  now = { headRefOid: head, state: "OPEN" };
+  const cut = [];
+  for (write of [{ code: 137, stdout: "", stderr: "" }, { code: 1, stdout: "", stderr: "HTTP 502 ghp_secret" }]) cut.push(await answer("approve", ""));
+  say(cut.every((r) => !r.ok && r.unsure === true && r.retryable === false && !r.reason.includes("ghp_")), "github: a cut answer after the write is unsure and not retryable, and no token is in the reason");
+  sent.length = 0;
+  const me = await host.whoAmI!({ url, env: {} });
+  const reads = sent.length;
+  login = "--x";
+  say(me.ok && me.value.login === "kim" && me.value.host === "github.com" && reads === 1 && !(await host.whoAmI!({ url, env: {} })).ok, "github: the sign-in is read by one call and a login not in form is refused");
+  say([forgejoAdapter(), gitlabAdapter()].every((x) => x.whoAmI === undefined && x.lineRemarks === undefined && x.writeReview === undefined), "forgejo and gitlab: the three review calls are left out");
+}
 // GitHub's merge calls: the exact argument lists, and no call ever passes --admin or a force flag
 {
   const sent: string[][] = [];
@@ -228,6 +406,7 @@ say((await g.can("https://github.com/o/r.git", {})).event === true && g.standIn 
     : argv[1] === "list" ? [{ number: 9, url: "https://github.com/o/r/pull/9", title: "t", headRefName: "loki/a", isDraft: false, isCrossRepository: true }] : { state: "OPEN", headRefOid: head, baseRefName: "release", autoMergeRequest: null }) }) });
   const [own, all, listed, state] = [await facts.checks({ ...ask, change: "9", ignore: "Loki merge policy" }), await facts.checks({ ...ask, change: "9" }), await facts.listChanges({ ...ask, branchPrefix: "loki/" }), await facts.mergeState({ ...ask, change: "9" })];
   say(own.ok && own.value.state === "green" && all.ok && all.value.state === "red", "github: a named status can be left out of the checks");
+  say(all.ok && all.value.red?.join() === "Loki merge policy" && own.ok && own.value.red?.length === 0 && own.value.running?.length === 0, "github: a red check is named");
   say(listed.ok && listed.value[0]?.fork === true && state.ok && state.value.base === "release", "github: a change from another repository and the branch it merges into are said");
   const late = await githubAdapter({ gh: async () => ({ code: 1, stdout: "", stderr: "HTTP 502: Bad Gateway" }) }).armMerge({ ...ask, change: "7", head });
   const killed = await githubAdapter({ gh: async () => ({ code: 137, stdout: "", stderr: "" }) }).armMerge({ ...ask, change: "7", head });

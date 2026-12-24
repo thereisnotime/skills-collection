@@ -169,7 +169,7 @@ loki demo --dry-run   # estimate only, never spends
 
 ### `loki mcp`
 
-Launch the Loki Mode MCP server (43 tools) over stdio from any project
+Launch the Loki Mode MCP server (40 tools) over stdio from any project
 directory. The server is TypeScript and part of the `loki` bundle: there is no
 Python SDK, virtualenv or bootstrap. The server resolves the project's `.loki`
 from your current directory. The tool list is `docs/dev/mcp-capabilities.md`.
@@ -665,15 +665,9 @@ loki memory [SUBCOMMAND] [OPTIONS]
 | `export [FILE]` | Export learnings to JSON |
 | `clear [patterns\|mistakes\|successes]` | Delete one type of learnings; with no type, all of them (needs `LOKI_AUTO_CONFIRM=true`) |
 | `dedupe` | Remove duplicate entries |
-| `index [rebuild]` | Show or rebuild the memory index |
-| `timeline` | Show the memory timeline |
-| `consolidate [--since-hours N]` | Fold recent episodes into patterns |
-| `retrieve TEXT [--top N]` | Task-aware retrieval |
-| `episode ID`, `pattern [ID]`, `skill [ID]` | Show one stored item; `pattern` and `skill` with no ID list them |
-| `ingest --from-stdin` | Store a session summary |
 | `lessons`, `brief`, `learn`, `promote`, `forget` | Lessons from merged pull requests and what a run reads |
 
-The command is TypeScript and works on the store files on disk; it needs the Bun engine. `economics`, `vectors`, `namespace`, `replay`, `enable-hook`, `disable-hook` and `compound` were removed and exit 2 with a line naming the replacement.
+The command is TypeScript and needs the Bun engine. The project store was removed: `index`, `timeline`, `consolidate`, `retrieve`, `episode`, `pattern`, `skill` and `ingest` exit 2 and name the folder `.loki-knowledge/`, which is what Loki remembers about a repository. `economics`, `vectors`, `namespace`, `replay`, `enable-hook`, `disable-hook` and `compound` were removed and exit 2 with a line naming the replacement.
 
 **Examples:**
 
@@ -743,22 +737,20 @@ loki modernize cutover <slice> --target staging # switch one proven slice over; 
 loki modernize rollback <slice> --target staging
 ```
 
-The same noun holds two older commands. Each one forwards 1:1 to the original
-top-level command; the old names still work as deprecated aliases (see
+The same noun holds one older command. It forwards 1:1 to the original
+top-level command; the old name still works as a deprecated alias (see
 [Deprecated Command Aliases](#deprecated-command-aliases)).
 
 ```bash
 loki modernize heal <path>     # legacy system healing in phases   (was: loki heal)
-loki modernize migrate <path>  # codebase migration in phases       (was: loki migrate)
 
 loki modernize --help          # lists all subcommands
 loki modernize <subcommand> --help
 ```
 
-`loki modernize heal` runs the Amazon AGI Lab-inspired healing phases
-(`archaeology`, `stabilize`, `isolate`, `modernize`, `validate`); `loki modernize
-migrate` runs the phased codebase-migration workflow. Both are thin forwarders:
-no handler logic moved during the consolidation.
+`loki modernize heal` runs the healing phases (`archaeology`, `stabilize`,
+`isolate`, `modernize`, `validate`). `loki migrate` and `loki modernize migrate`
+were removed; use `loki modernize <repo> --to "<target>"`.
 
 ---
 
@@ -770,37 +762,7 @@ no handler logic moved during the consolidation.
 
 ## Checkpoint Commands
 
-### `loki checkpoint` (alias: `loki cp`)
-
-Save and restore session checkpoints (v5.34.0).
-
-```bash
-loki checkpoint [SUBCOMMAND]
-```
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `create [MESSAGE]` | Create a new checkpoint |
-| `list` | List recent checkpoints |
-| `show ID` | Show checkpoint details |
-
-**Examples:**
-
-```bash
-# Create a checkpoint before risky changes
-loki checkpoint create "before refactoring auth module"
-
-# Create with short alias
-loki cp create "stable state"
-
-# List all checkpoints
-loki checkpoint list
-
-# Show details of a specific checkpoint
-loki checkpoint show 3
-```
+`loki checkpoint` and `loki cp` were removed. To go back to a saved checkpoint, use `loki rollback list`, then `loki rollback to <id>`. To undo a run, use `loki undo <run-id> --plan`.
 
 ---
 
@@ -864,51 +826,15 @@ loki backlog owner/repo --all | --label X | --issues 1,2,3 [--concurrency N] [--
 - Stops launching new runs once `budgets.per_day_usd` is spent (tracked in `~/.loki/backlog-spend.json`).
 - Configured by `loki.yaml` (repo root, then `~/.loki/loki.yaml`); see `docs/loki.yaml.example` and `schemas/loki-yaml.schema.json`. Check it with `loki config validate`.
 
-### `loki notify`
+### `loki control notify test`
 
-Send notifications via Slack, Discord, or webhooks.
-
-```bash
-loki notify [SUBCOMMAND] [MESSAGE]
-```
-
-**Subcommands:**
-
-| Command | Description |
-|---------|-------------|
-| `test [MESSAGE]` | Test all configured channels |
-| `slack MESSAGE` | Send to Slack |
-| `discord MESSAGE` | Send to Discord |
-| `webhook MESSAGE` | Send to webhook |
-| `status` | Show notification config |
-
-**Examples:**
+Send one test notice through each channel that is set. Runs send their own notices, so there is nothing else to run. Channels and settings: [[Notifications]].
 
 ```bash
-# Check notification config
-loki notify status
-
-# Test all channels
-loki notify test "Hello from Loki!"
-
-# Send to Slack
-loki notify slack "Build complete - all tests passing"
-
-# Send to Discord
-loki notify discord "Deployment successful"
-
-# Send to custom webhook
-loki notify webhook "Session finished"
+loki control notify test [--channel NAME] [--json]
 ```
 
-**Environment Variables:**
-
-```bash
-LOKI_SLACK_WEBHOOK=https://hooks.slack.com/services/...
-LOKI_DISCORD_WEBHOOK=https://discord.com/api/webhooks/...
-LOKI_WEBHOOK_URL=https://your-server.com/webhook
-LOKI_WEBHOOK_SECRET=a-long-random-string   # required: webhooks are signed, no secret means nothing is sent
-```
+Exit 0 only when at least one notice arrived and none failed.
 
 ---
 
@@ -1310,7 +1236,7 @@ loki grill --apply prd.md
 
 ### `loki merge policy`
 
-`loki merge policy` shows which kinds of VERIFIED change may merge without a reviewer and the record of each kind; `allow KIND... --by NAME`, `none --by NAME` and `take-back KIND --by NAME` change it, for a person only. The kinds are docs, tests, dependencies, user-interface and code (a change to data, the schema kind, is never allowed alone). A person may allow a kind only when, of its newest 10 settled changes by Loki in that repository, at least 9 merged as delivered and stayed and none was taken back. The first revert, rollback or incident of a change of that kind takes it back. `log` lists who allowed or took back what. With `LOKI_EARNED_MERGE=1`, `loki merge pr` merges only what `loki merge policy check` allows; `LOKI_EARNED_MERGE_MIN_VERIFIED` and `LOKI_EARNED_MERGE_PROTECTED` are not read any more.
+`loki merge policy` shows which kinds of VERIFIED change may merge without a reviewer and the record of each kind; `allow KIND... --by NAME`, `none --by NAME` and `take-back KIND --by NAME` change it, for a person only. The kinds are docs, tests, dependencies, user-interface and code (a change to data, the schema kind, is never allowed alone). A person may allow a kind only when, of its newest 10 settled changes by Loki in that repository, at least 9 were reviewed by somebody else (or, in a team of one, VERIFIED with every host check green) and stood and none was taken back. The first revert, rollback or incident of a change of that kind takes it back. `log` lists who allowed or took back what. With `LOKI_EARNED_MERGE=1`, `loki merge pr` merges only what `loki merge policy check` allows; `LOKI_EARNED_MERGE_MIN_VERIFIED` and `LOKI_EARNED_MERGE_PROTECTED` are not read any more.
 
 ---
 
@@ -1369,12 +1295,11 @@ the live table.
 | `loki share` | `loki receipt share <run id>` (the session report it shared was removed) |
 | `loki run` | `loki start <issue-ref>` |
 | `loki serve` | `loki api start` |
-| `loki cp` | `loki checkpoint` |
 | `loki otel` | `loki telemetry` |
 | `loki explain` | `loki analyze explain` |
 | `loki onboard` | `loki analyze onboard` |
 | `loki heal` | `loki modernize heal` |
-| `loki migrate` | `loki modernize migrate` |
+| `loki migrate` | removed; use `loki modernize <repo> --to "<target>"` |
 
 No-side-effect contract: an alias never creates `.loki/` in a clean directory.
 Adoption telemetry (`cli_command_deprecated`) is emitted only when `.loki/`
@@ -1386,10 +1311,9 @@ already exists, so a deprecated alias run in a fresh directory leaves no trace.
 
 ### `loki audit`
 
-Quality checks on the project. Subcommands: `scan`, `lint`, `test`.
+Quality checks on the project. Subcommands: `lint`, `test`. `loki audit scan` was removed: use `loki verify`, which checks the change in this folder.
 
 ```bash
-loki audit scan [--preset default|healthcare|fintech|government] [--export]   # quality scan
 loki audit lint                                                                # static analysis
 loki audit test                                                                # test coverage check
 ```
@@ -1551,7 +1475,7 @@ loki receipt <subcommand> [args]
 | `open <run_id>` | Open the receipt file |
 | `share <run_id>` | Publish the receipt bundle (receipt, event log, public key, VERIFY.md) as a GitHub Gist after a secret scan |
 | `md <run_id>` | Paste-able Markdown summary for a PR comment or Slack |
-| `badge <run_id>` | Print a copy-paste markdown badge with the receipt's label |
+| `card <run_id>` | Write the receipt as a card to share: SVG, PDF and text (see Receipt card below) |
 | `bundle <run_id>` | Write a portable receipt bundle for offline verification |
 
 An id that has no receipt (for example a proof id from a release before
@@ -1575,21 +1499,17 @@ loki receipt verify <run_id>
 loki receipt md <run_id>
 loki receipt share <run_id>
 loki receipt share --public --yes <run_id>
-loki receipt badge <run_id>
+loki receipt card <run_id>
 ```
 
-### Shareable badge
+### Receipt card
 
-`loki receipt badge <run_id>` prints a copy-paste markdown badge, and
-`loki receipt share <run_id>` and `loki receipt md <run_id>` print the same
-badge, linked to the gist after a share. The badge is printed only when the
-receipt's signature verifies and its verdict is `VERIFIED` (green "VERIFIED")
-or `ALREADY_SATISFIED` (blue "ALREADY DONE"); for anything else
-`badge` prints why and exits 1.
-
-The badge uses a shields.io static-badge image URL
-(`https://img.shields.io/badge/...`), so rendering it fetches the image from
-`img.shields.io`.
+`loki receipt card <run_id>` prints the run's receipt card and writes it as
+`card.svg`, `card-tall.svg`, `card.pdf` and `card.md` in `./loki-card-<run_id>`
+or in the folder `--out` names. `--no-repo`, `--no-ask` and `--no-cost` leave a
+part out. Nothing is uploaded. A receipt that was changed gets a card that reads
+TAMPERED, and the command exits 1. For a PNG open the run's Record tab on the
+Hub and press Download image.
 
 ---
 
@@ -1661,7 +1581,7 @@ loki quick "improve test coverage to 80%"
 
 ```bash
 # Set a $5 budget, get Slack notifications
-LOKI_SLACK_WEBHOOK=https://hooks.slack.com/services/xxx \
+LOKI_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/xxx \
 loki start ./prd.md --budget 5.00
 ```
 
@@ -1715,8 +1635,10 @@ loki start ./prd.md --provider opencode --model openrouter/deepseek/deepseek-v3.
 | `LOKI_GITHUB_LIMIT` | 100 | Max issues to import |
 | `LOKI_GITHUB_REPO` | (auto) | Override repo detection |
 | `LOKI_GITHUB_PR_LABEL` | (none) | Label for created PRs |
-| `LOKI_SLACK_WEBHOOK` | (none) | Slack webhook URL |
-| `LOKI_DISCORD_WEBHOOK` | (none) | Discord webhook URL |
+| `LOKI_SLACK_WEBHOOK_URL` | (none) | Slack webhook URL |
+| `LOKI_TEAMS_WEBHOOK_URL` | (none) | Teams webhook URL |
+| `LOKI_SMTP_URL`, `LOKI_NOTIFY_EMAIL_TO` | (none) | Mail server and recipients of email notices |
+| `LOKI_NOTIFY_DESKTOP` | (on) | `0` turns off the notice on your own screen |
 | `LOKI_WEBHOOK_URL` | (none) | Custom webhook URL |
 | `LOKI_WEBHOOK_SECRET` | (none) | HMAC-SHA256 key for the `X-Loki-Signature` header; without it nothing is sent |
 | `LOKI_COMPLETION_PROMISE` | (none) | Explicit stop condition text |

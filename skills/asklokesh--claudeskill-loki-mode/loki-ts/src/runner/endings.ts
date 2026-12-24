@@ -1,7 +1,7 @@
 // loki-ts/src/runner/endings.ts -- the five endings of a run or a queue item, decided by rule from facts the caller already holds.
 // It reads failure text through retry_class.ts (classifyFailure, usageLimitOf, sdkAuthCause, providerCause) and adds no classifier of its own beyond
 // the HTTP status of the code host and the model endpoint, which retry_class.ts does not name.
-import { classifyFailure, providerCause, sdkAuthCause, usageLimitOf } from "./retry_class.ts";
+import { awayOf, classifyFailure, providerCause, sdkAuthCause, usageLimitOf } from "./retry_class.ts";
 
 export type Ending = "done" | "failed" | "not_now" | "held" | "unknown";
 export type HoldCause = "access_refused" | "login_expired" | "lost_three_times" | "not_now_24h" | "unknown_act";
@@ -19,6 +19,8 @@ export const ENDING_PLAIN: Record<Ending, string> = {
 };
 
 const SPREAD_BASE_MS = 60_000, SPREAD_MAX_MS = 30 * 60_000;
+/** The longest pause spreadMs gives between two tries: a not_before further ahead waits for a reset the provider named. */
+export const SPREAD_LONGEST_MS = SPREAD_MAX_MS * 1.5;
 /** 60 s doubling to 30 min by the number of tries, times a random 0.5 to 1.5 so a crowd of items does not come back together. */
 export function spreadMs(tries: number, rand: () => number = Math.random): number {
   const n = Number.isFinite(tries) && tries > 0 ? Math.min(Math.floor(tries), 20) : 0;
@@ -61,7 +63,7 @@ export function endingOf(f: EndFacts, now: Date, tries = 0, rand: () => number =
     const from = Number.isFinite(at) && at > now.getTime() ? at - now.getTime() : 0;
     return { ending: "not_now", reason: "The provider's usage limit was reached. It will try again after the reset.", cause: null, not_before: later(from + spreadMs(tries, rand)), counts: false };
   }
-  const away = status !== null && (status === 429 || status >= 500) || !judged && (HOST_AWAY.test(text) || classifyFailure(text).reason === "transient_marker");
+  const away = status !== null && (status === 429 || status >= 500) || !judged && (HOST_AWAY.test(text) || awayOf(exit) !== null || classifyFailure(text).reason === "transient_marker");
   if (away) return { ending: "not_now", reason: "The provider or the code host is not answering right now.", cause: null, not_before: later(spreadMs(tries, rand)), counts: false };
   if (f.boxLost) return { ending: "not_now", reason: "The box the work ran in was lost. It will start again.", cause: null, not_before: later(spreadMs(tries, rand)), counts: false };
   return { ending: "failed", reason: f.verdict ? "It ran and the checks said no." : "It ran and did not finish.", cause: null, not_before: null, counts: true };

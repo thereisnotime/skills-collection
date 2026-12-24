@@ -1,6 +1,6 @@
 // The night rows of the Hub's learning routes (13.22.0, packages/control-plane routes/improve.ts: GET /v1/learning and the four acts). A Hub on a store of
-// its own, with stub functions behind the route's one seam (learningIo), so no loop, policy or record of a real repository is read. Prints "ok <row>" or
-// "bad <row>: why". New file: no fixture drove these routes.
+// its own, with stub functions behind the route's one seam (learningIo), so no loop, policy or record of a real repository is read. Prints "PASS <row>" or
+// "FAIL <row>: why". Run by tests/min/control-ui.sh. New file: no fixture drove these routes.
 // Usage: bun --no-env-file learning-hub.ts <repo root> <workdir>
 //
 // Plants (each alone, its row red, then restored): H1 answer local true with no checkout; H2 drop the person check in act(), so a service token allows a kind;
@@ -19,11 +19,11 @@ const { mintAgentToken } = await import(join(ROOT, "loki-ts/src/util/agent_ident
 
 let bad = 0;
 const row = async (name: string, f: () => Promise<void>): Promise<void> => {
-  try { await f(); console.log(`ok ${name}`); } catch (e) { bad++; console.log(`bad ${name}: ${(e as Error).message}`); }
+  try { await f(); console.log(`PASS ${name}`); } catch (e) { bad++; console.log(`FAIL ${name}: ${(e as Error).message}`); }
 };
 const eq = (a: unknown, b: unknown, w: string): void => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${w}: got ${JSON.stringify(a)} want ${JSON.stringify(b)}`); };
 
-const UNDER = "docs: 3 of the 10 settled changes that are needed; 3 merged as delivered and stayed, none taken back. Not enough yet.";
+const UNDER = "docs: 3 of the 10 settled changes that are needed; 3 reviewed or checked and stood, none taken back. Not enough yet.";
 const calls: string[] = [];
 let signed = "";
 const loop = () => ({ mode: "observe", candidates: [{ id: "c-1", can: ["try"] }] });
@@ -39,8 +39,8 @@ Object.assign(learningIo, {
 
 const OWNER = "learning-hub-owner", SHA = createHash("sha256").update(OWNER).digest("hex");
 const repoDir = join(T, "api");
-mkdirSync(join(repoDir, ".git"), { recursive: true });
-writeFileSync(join(repoDir, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/acme/api.git\n');
+// a real repository: the delivery page asks git for the origin of a folder before it does anything in it
+for (const args of [["init", "-q", "-b", "main", repoDir], ["-C", repoDir, "remote", "add", "origin", "https://github.com/acme/api.git"]]) Bun.spawnSync(["git", ...args]);
 const hub = createApp({ dbPath: join(T, "control.db"), repoDir: T, answerDir: join(T, "a"), loopbackOnly: false, token: OWNER, tenancy: true, owner: "owner" });
 const sqlite = hub.db.$client;
 const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: hub.app.fetch });
@@ -65,7 +65,9 @@ const rows = () => sqlite.query("select kind, target, result, detail from action
 
 await row("H1 a repository with no checkout answers local false with the sentence", async () => {
   const r = await api("GET", "/v1/learning?repo=acme/web", OWNER);
-  eq([r.status, r.json], [200, { repo: "acme/web", local: false, say: NO_CHECKOUT }], "answer");
+  const { read, review_notes, reviewer_scores, dropped, ...rest } = r.json;
+  eq([r.status, rest], [200, { repo: "acme/web", local: false, say: NO_CHECKOUT }], "answer");
+  eq([read.changes, read.notes_waiting, review_notes, reviewer_scores, dropped], [0, 0, [], null, []], "and nothing is made up about its reviews");
 });
 await row("H2 a service token and an agent credential get 403 on each of the four writes, and nothing is done", async () => {
   const service = ten.createToken(hub.db, { orgId: "acme", name: "a-admin", role: "admin" }).token as string;
@@ -135,11 +137,57 @@ await row("H8 a failing loopView leaves loop null and alone still there", async 
   const r = await api("GET", "/v1/learning?repo=acme/api", OWNER);
   eq([r.status, r.json.loop, typeof r.json.loop_say, r.json.alone?.kinds.length], [200, null, "string", 1], "answer");
 });
-await row("H9 the five routes each have a scope row", async () => {
+// the reviewer's test cases: a taken back note and its case file in the repository's record, under a home of this run
+process.env["HOME"] = join(T, "home");
+const { repoRecord } = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
+const { proposeFromTakenBack } = await import(join(ROOT, "loki-ts/src/util/pr_lessons.ts"));
+const { existsSync, readFileSync } = await import("node:fs");
+proposeFromTakenBack(repoDir, { run_id: "r9", pr: "acme/api#41", pr_url: "https://github.com/acme/api/pull/41", how: "reverted", title: "Add an export", files: ["a.ts"] });
+const evalHome = join(repoRecord(repoDir).dir, "review-eval");
+mkdirSync(join(evalHome, "cases"), { recursive: true });
+const noteId = `tb-${createHash("sha256").update("acme/api#41").digest("hex").slice(0, 12)}`, casePath = join(evalHome, "cases", `${noteId}.json`);
+writeFileSync(casePath, JSON.stringify({ format: "loki-review-eval-case/1", id: noteId, repository: "acme/api", base: "a".repeat(40), head: "b".repeat(40), kind: "bug", bug: "Add an export", fix: { commit: "c".repeat(40), files: [{ path: "a.ts", lines: [[1, 2]] }] }, source: "taken back", held_back: false, date: "2026-12-01", confirmed: false, method: "taken-back" }));
+const caseNote = async () => ((await api("GET", "/v1/learning?repo=acme/api", OWNER)).json.review_notes as any[]).find((n) => n.id === noteId);
+const press = (tok: string, shown: string) => api("POST", `/v1/learning/reviews/${noteId}/case`, tok, { repo: "acme/api", shown });
+await row("H19 a service token and an agent credential cannot confirm a case, and the file stays", async () => { // plant: drop the person check in act()
+  eq((await caseNote()).case.state, "proposed", "state");
+  const shown = (await caseNote()).case.shown, before = readFileSync(casePath, "utf8");
+  const s = await press(ten.createToken(hub.db, { orgId: "acme", name: "c-admin", role: "admin" }).token as string, shown);
+  eq([s.status, s.json?.code], [403, "person_only"], "service");
+  eq((await press(mintAgentToken(SHA, { v: 1, run: "r1", session: "it1", for: "ada", exp: Math.floor(Date.now() / 1000) + 600, role: "builder" }), shown)).status, 403, "agent");
+  eq(readFileSync(casePath, "utf8"), before, "file");
+});
+await row("H20 a changed case is refused; a person's press confirms it and writes the audit row", async () => {
+  const no = await press(OWNER, "0".repeat(64));
+  eq([no.status, no.json.error], [409, "This case changed since you read it. Read it again."], "changed");
+  eq((await press(OWNER, (await caseNote()).case.shown)).status, 200, "press");
+  eq([JSON.parse(readFileSync(casePath, "utf8")).confirmed, (await caseNote()).case.state], [true, "confirmed"], "confirmed");
+  eq([rows().at(-1)!.kind, rows().at(-1)!.result], ["learning.review.case", "ok"], "audit row");
+});
+await row("H21 scores of another format answer null, and a cost that was not measured stays null", async () => {
+  const scores = async () => (await api("GET", "/v1/learning?repo=acme/api", OWNER)).json.reviewer_scores;
+  writeFileSync(join(evalHome, "scores.json"), JSON.stringify({ format: "other/1", at: "2026-12-23", cases: 1, rows: [] }));
+  eq(await scores(), null, "other format");
+  const line = { arm: "A", model: null, runs: 1, found: 0, of: 1, extra: null, usd: null };
+  writeFileSync(join(evalHome, "scores.json"), JSON.stringify({ format: "loki-review-eval-scores/1", at: "2026-12-23", cases: 1, rows: [line] }));
+  eq((await scores()).rows, [line], "rows");
+});
+await row("H22 reading the page makes no record of the repository", async () => { // plant: find the folder with repoRecord
+  const held = process.env["HOME"], fresh = join(T, "home-read");
+  process.env["HOME"] = fresh;
+  try {
+    const r = await api("GET", "/v1/learning?repo=acme/api", OWNER);
+    eq([r.status, r.json.reviewer_scores, existsSync(join(fresh, ".loki", "repos"))], [200, null, false], "read");
+  } finally { process.env["HOME"] = held; }
+});
+await row("H9 the routes each have a scope row", async () => {
   eq((ROUTE_SCOPES as [string, string, string][]).filter(([, p]) => p.startsWith("/v1/learning")), [
     ["GET", "/v1/learning", "runs:read"],
     ["POST", "/v1/learning/lessons/:id/try", "work:start"],
     ["POST", "/v1/learning/lessons/:id/take-back", "work:start"],
+    ["POST", "/v1/learning/reviews/:id/approve", "work:start"],
+    ["POST", "/v1/learning/reviews/:id/drop", "work:start"],
+    ["POST", "/v1/learning/reviews/:id/case", "work:start"],
     ["POST", "/v1/learning/alone/allow", "org:admin"],
     ["POST", "/v1/learning/alone/take-back", "work:start"],
   ], "rows");
@@ -162,9 +210,26 @@ await row("H12 a person who may start work is refused delivery on, journey confi
 await row("H13 an agent credential gets 403 on every delivery and journey act", async () => {
   const agent = mintAgentToken(SHA, { v: 1, run: "r1", session: "it1", for: "ada", exp: Math.floor(Date.now() / 1000) + 600, role: "builder" });
   const before = ran.length;
-  for (const path of ["delivery/on", "delivery/off", "delivery/undo", "delivery/yes", "delivery/wrong-call", "journeys/propose", "journeys/confirm", "journeys/remove", "journeys/check"])
+  for (const path of ["delivery/on", "delivery/off", "delivery/undo", "delivery/merge", "delivery/merge-many", "delivery/unmerge", "delivery/yes", "delivery/wrong-call", "journeys/propose", "journeys/confirm", "journeys/remove", "journeys/check"])
     eq((await api("POST", `/v1/ship/${path}`, agent, { repo: "acme/api" })).status, 403, path);
   eq(ran.length, before, "no command ran");
+});
+await row("H17 a merge of a change this Hub does not know, or of another organisation's repository, runs no command", async () => { // plant: pass the change on without looking it up
+  const before = ran.length, jo = person("acme", "jo", "operator"), body = { change: "7", head: "a".repeat(40) };
+  for (const path of ["merge", "unmerge"]) {
+    eq((await api("POST", `/v1/ship/delivery/${path}`, jo, { ...body, repo: "acme/api" })).status, 400, `${path} unknown`);
+    eq((await api("POST", `/v1/ship/delivery/${path}`, jo, { ...body, repo: "beta/app" })).status, 404, `${path} other organisation`);
+  }
+  const items = [{ change: "7", head: "a".repeat(40) }], many = (over: object) => api("POST", "/v1/ship/delivery/merge-many", jo, { repo: "acme/api", items, yes: true, ...over });
+  eq((await many({})).json.left?.map((x: { code: string }) => x.code), ["not_ready"], "merge-many unknown");
+  eq([(await many({ repo: "beta/app" })).status, (await many({ yes: "true" })).status, (await many({ items: [] })).status], [404, 400, 400], "merge-many other organisation, no yes, no change");
+  eq(ran.length, before, "no command ran");
+});
+await row("H18 a kind is offered to merge alone only when it earned it and nobody allowed it or took it back, and the card opens the tab where it is taken back", async () => { // plant: a link to a page that does not exist; drop the taken_back test
+  const { needsOfAlone } = await import(join(CP, "server/routes/needs.ts"));
+  const kind = (category: string, more: Record<string, unknown> = {}) => ({ category, allowed: false, taken_back: null, record: { meets: true, say: "earned" }, ...more });
+  const cards = needsOfAlone("acme/api", [kind("docs"), kind("tests", { allowed: true }), kind("code", { taken_back: { at: "", why: "" } }), kind("schema"), kind("user-interface", { record: { meets: false, say: "" } })]);
+  eq(cards.map((n: any) => [n.id, n.link]), [["alone:acme/api:docs", "#repo/acme%2Fapi/knowledge"]], "cards");
 });
 await row("H14 a viewer's GET of delivery and of journeys carries no act", async () => { // plant: answer the view as read
   const wi = person("acme", "wi", "viewer");
@@ -193,6 +258,24 @@ await row("H16 a delivery card names its changes and when they came to wait, ope
   eq([taken.title, batch.why, batch.at, batch.link, batch.actions[0].instead], ["Taken back: Add an export", "Put it live? Add an export.", "2026-12-22T09:00:00Z", "#repo/acme%2Fapi/delivery", null], "for the approver");
   const other = needsOfDelivery("acme/api", view(true), "bo");
   eq([other.length, other[0].actions[0].instead], [1, "The yes to production comes from ana."], "for anybody else");
+});
+// Plant: readReviews without the look.at half of its retry rule (a merged pull request's state is never read again, so a failed look stayed failed for ever).
+await row("a merged change's review is read once; a look that failed is tried again after a restart, not on a clock", async () => {
+  const { changes, prState } = await import(join(CP, "db/schema.ts")), { readReviews } = await import(join(CP, "server/routes/improve.ts"));
+  const prUrl = "https://github.com/acme/api/pull/7", began = new Date(Date.now() - 60_000).toISOString();
+  hub.db.insert(changes).values({ changeId: "chg-review", repo: "acme/api", status: "running", prUrl, runCount: 1, tampered: 0, partialUsd: 0, measuredSessions: 0, totalSessions: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0, decisionCount: 0, approvalCount: 0, orgId: "acme" }).run();
+  hub.db.insert(prState).values({ prUrl, state: "merged", checkedAt: "2026-01-01T00:00:00.000Z" }).run();
+  let asked = 0, broken = true;
+  learningIo.learn = async () => { asked++; if (broken) throw new Error("the code host could not be read"); return { added: 2, duplicates: 0, skipped: 0 }; };
+  const look = () => sqlite.query("select state, added from learn_looks where org_id = 'acme' and pr = 7").get();
+  await readReviews(hub.db, sqlite, began);
+  await readReviews(hub.db, sqlite, began);
+  eq([asked, look()], [1, { state: "failed", added: 0 }], "one try, then no clock");
+  broken = false;
+  const again = new Date(Date.now() + 1000).toISOString();
+  await readReviews(hub.db, sqlite, again);
+  await readReviews(hub.db, sqlite, again);
+  eq([asked, look()], [2, { state: "read", added: 2 }], "after a restart, once");
 });
 server.stop(true);
 hub.close();

@@ -65,6 +65,15 @@ export type HostCan = Record<HostCall, true | string>;
 export interface HostAsk { repoDir: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv }
 /** One repository a host lists for an owner. address: what a clone is made from (never with a user name or token in it); folder: a checkout on this machine, null for a host's list. */
 export interface Listed { name: string; address: string | null; folder: string | null; archived: boolean; fork: boolean; empty: boolean; size_kb: number | null }
+/** One open finding at its place in the changed file. */
+export interface FindingRow { id: string; path: string; line: number; text: string }
+/** settled: the findings whose thread this call closed. */
+export interface PlacedFindings { placed: string[]; settled: string[]; skipped: { id: string; why: string }[] }
+/** One finding a later check closed, with the reply its thread gets. */
+export interface ClosedRow { id: string; text: string }
+/** One thread of the code host's own review, at its lines. id: the host's id of the first comment; thread: the host's id of the thread.
+ *  line_from and line_to are null when the host gives no line. loki: the text starts with Loki's mark, so it is not a person's words. */
+export interface HostRemark { id: string; thread: string | null; path: string; side: "+" | "-"; line_from: number | null; line_to: number | null; by: string; loki: boolean; body: string; at: string; resolved: boolean | null; url: string | null; replies: { by: string; body: string; at: string; loki: boolean }[] }
 /** What the host itself asks of a change before it merges into one branch. auto_merge: the host may be told to merge once those are met. */
 export interface BranchRules { branch: string; required_statuses: string[]; pull_request: boolean; required_reviews: number; auto_merge: boolean }
 export interface SourceControlAdapter {
@@ -89,10 +98,15 @@ export interface SourceControlAdapter {
   updatePr(a: { repoDir: string; branch: string; bodyFile: string; url: string; pinnedOrigin: string; keepDraft?: boolean; title?: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult>;
   /** posted false: a comment with this marker was already there. */
   comment(a: HostAsk & { change: string; marker: string; body: string }): Promise<AdapterResult<{ posted: boolean }>>;
+  /** Optional, and not one of HOST_CALLS: each row becomes a comment at its line of the change, read at head. A row carries its id as a hidden mark, and one
+   *  whose mark is already on the change is not posted again (it counts as placed). A line the host refuses is skipped, with why. closed: each thread that
+   *  starts with Loki's own mark, posted by the account Loki posts with, gets one reply and is resolved; a thread somebody else wrote in gets the reply and stays open.
+   *  leave: findings whose threads are not touched: one still open, or one Loki resolved before, so a thread that is open again was opened by a person. */
+  placeFindings?(a: HostAsk & { change: string; head: string; rows: readonly FindingRow[]; closed?: readonly ClosedRow[]; leave?: readonly string[] }): Promise<AdapterResult<PlacedFindings>>;
   /** A commit status on a head sha: the loki/receipt status, or the one named by context. */
   setStatus(a: { repoDir: string; sha: string; state: "success" | "failure"; description: string; pinnedOrigin: string; env?: NodeJS.ProcessEnv; context?: string }): Promise<AdapterResult>;
   /** ignore: the name of a status that is Loki's own answer, which is not a check of the change. */
-  checks(a: HostAsk & { change: string; ignore?: string }): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none" }>>;
+  checks(a: HostAsk & { change: string; ignore?: string }): Promise<AdapterResult<{ state: "green" | "pending" | "red" | "none"; /** by name, where the host gives names */ red?: string[]; running?: string[] }>>;
   reviews(a: HostAsk & { change: string }): Promise<AdapterResult<{ by: string; state: "approved" | "changes" | "comment"; body: string }[]>>;
   mergeState(a: HostAsk & { change: string }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; head: string | null; merge_commit?: string | null; merged_by?: string | null; armed?: boolean; /** the branch it merges into */ base?: string | null }>>;
   branchRules(a: HostAsk & { branch: string }): Promise<AdapterResult<BranchRules>>;
@@ -109,6 +123,11 @@ export interface SourceControlAdapter {
   viewChange?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<{ state: "open" | "merged" | "closed"; draft: boolean; head: string; words: { body: string; at: string }[] }>>;
   /** Marks the draft at this web address ready for review, and changes nothing else. */
   readyChange?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult>;
+  /** Optional, and none of the three is one of HOST_CALLS: the sign-in in use, the review remarks on the lines of a change, and a review written under that
+   *  sign-in. Every text the host returns is data. writeReview is sent once, only while the change is still at head, and its body goes unchanged. */
+  whoAmI?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<{ login: string; host: string }>>;
+  lineRemarks?(a: { url: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<{ head: string; whole: boolean; rows: HostRemark[] }>>;
+  writeReview?(a: { url: string; head: string; verdict: "approve" | "changes"; body: string; env?: NodeJS.ProcessEnv }): Promise<AdapterResult<{ url: string | null; by: string }>>;
 }
 
 /** A call this host does not have: ok false, unsupported, one plain sentence, never retried. */

@@ -14,7 +14,7 @@ const RUNNER = "createSessionRunner";
 const NO_RUN_LOG: Record<string, string> = {
   "loki-ts/src/commands/issues_run.ts makeSessionTriage": "issues triage: it runs before any run exists, so there is no events file to hand",
   "loki-ts/src/commands/issues_combine.ts defaultCombineIo": "combine: its emit counts the cost only, no run exists",
-  "loki-ts/src/commands/issues_epic.ts planSession": "the epic planner: it runs before any run, so there is no events file",
+  "loki-ts/src/plan/planner.ts planSession": "the epic planner: it runs before any run, so there is no events file",
   "loki-ts/src/contrib/plan_cmd.ts main": "the plan command: a planning call outside a run, its emit is a meter",
   "loki-ts/src/engine10/label_v2.ts labelV2Cmd": "label measurement: reported after the run ended and its log was sealed",
   "loki-ts/src/transform/propose.ts sessionPropose": "the proposal call of loki transform: no run log",
@@ -30,7 +30,6 @@ const NO_SPAN: Record<string, string> = {
   "loki-ts/src/runner/providers.ts roundTripArgv": "the fixed sentence of loki doctor's provider check: one word each way, no run",
   "loki-ts/src/runner/stop_checks.ts createStopChecksHook": OUTSIDE_RUN,
   "loki-ts/src/runner/compact_card.ts createCompactCardHook": OUTSIDE_RUN,
-  "loki-ts/src/runner/sdk_stream_parser.ts createTurnMeter": OUTSIDE_RUN,
   "packages/control-plane/src/ask/invoke.ts buildInvocation": "the Hub's ask: a question a person put to a model from the Hub, no run",
 };
 
@@ -46,6 +45,7 @@ grab(gsf);
 const files = execFileSync("git", ["-C", root, "ls-files", "loki-ts/src", "packages/control-plane/src"], { encoding: "utf8" }).split("\n").filter((f) => /\.ts$/.test(f));
 const calls = new Map<string, Set<string>>(); // "file fn" -> names it calls (the last word of each callee)
 const named = new Map<string, string[]>(); // fn name -> "file fn" keys
+const own = new Set<string>(); // functions no other file can call: declared at the top of a file and not exported
 const sites: { at: string; line: number; emit: boolean }[] = [];
 for (const f of files) {
   const text = readFileSync(`${root}/${f}`, "utf8");
@@ -60,6 +60,9 @@ for (const f of files) {
     }
     return name;
   };
+  const out = new Set<string>(); // the names in this file's export lists
+  for (const s of sf.statements as any[]) if (ts.isExportDeclaration(s) && s.exportClause && ts.isNamedExports(s.exportClause)) for (const e of s.exportClause.elements) out.add((e.propertyName ?? e.name).text);
+  for (const s of sf.statements as any[]) if (ts.isFunctionDeclaration(s) && s.name && !out.has(s.name.text) && !s.modifiers?.some((m: any) => m.kind === ts.SyntaxKind.ExportKeyword)) own.add(`${f} ${s.name.text}`);
   const visit = (n: any): void => {
     if (ts.isFunctionDeclaration(n) && n.name) named.set(n.name.text, [...(named.get(n.name.text) ?? []), `${f} ${n.name.text}`]);
     if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))) named.set(n.name.text, [...(named.get(n.name.text) ?? []), `${f} ${n.name.text}`]);
@@ -85,7 +88,7 @@ while (queue.length) {
   const k = queue.pop()!;
   if (covered.has(k)) continue;
   covered.add(k);
-  for (const callee of calls.get(k) ?? []) for (const target of named.get(callee) ?? []) if (!covered.has(target)) queue.push(target);
+  for (const callee of calls.get(k) ?? []) for (const target of named.get(callee) ?? []) if (!covered.has(target) && (!own.has(target) || target.slice(0, target.lastIndexOf(" ")) === k.slice(0, k.lastIndexOf(" ")))) queue.push(target); // two files may use one name
 }
 
 const leg = (name: string, ok: boolean, detail: string): void => console.log(`${ok ? "PASS" : "FAIL"} ${name}${ok ? "" : `: ${detail}`}`);

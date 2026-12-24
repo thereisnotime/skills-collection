@@ -15,8 +15,9 @@ import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-o
 import { canonicalIssueRef } from "../../../../loki-ts/src/engine10/events.ts";
 import { CHANGE_EVENT_REQUIRED, CHANGE_STREAM_PREFIX, type EventEnvelope, type Obj } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
-import { changes, events, runs } from "../db/schema.ts";
-import { effectiveVerdict, endSealSeq, pubkeysFromEnv, SEAL_TYPES, type KeyResolver } from "./integrity.ts";
+import { changes, events, runners, runs } from "../db/schema.ts";
+import type { RunnerKey } from "./routes/runners.ts";
+import { endSealSeq, pubkeysFromEnv, readResult, SEAL_TYPES, type KeyResolver, type Lowered } from "./integrity.ts";
 import { tenantOf } from "../db/tenancy.ts";
 import { PERFORMED_SOURCE, signatureHolds, signedBodyHash } from "../../../../loki-ts/src/integrations/delivery.ts";
 
@@ -41,7 +42,7 @@ function endSeals(seals: EvRow[]): Map<string, number> {
 
 /** Each change event with the Change it belongs to and whether it counts. An event in a change stream must name its change; one in a run's log
  *  defaults to the run's change. */
-function factsOf(evs: EvRow[], runOf: (s: string, r: string) => RunRow | undefined, seals: Map<string, number>, bound: (e: EvRow, d: Obj, changeId: string) => boolean = () => false, keys: KeyResolver = receiptKeys(), rekeyed: (id: string) => string = (id) => id): ChangeFact[] {
+function factsOf(evs: EvRow[], runOf: (s: string, r: string) => RunRow | undefined, seals: Map<string, number>, bound: (e: EvRow, d: Obj, changeId: string) => boolean = () => false, keys: KeyResolver, rekeyed: (id: string) => string = (id) => id): ChangeFact[] {
   const out: ChangeFact[] = [];
   for (const e of evs) {
     const data = objOf(e.data), stream = e.runId.startsWith(CHANGE_STREAM_PREFIX), run = stream ? undefined : runOf(e.sourceId, e.runId);
@@ -95,9 +96,29 @@ const laterDeploy = (a: ChangeFact, b: ChangeFact): boolean => {
   if (ra !== rb) return ra > rb;
   return signedBodyHash(a.data) > signedBodyHash(b.data);
 };
-let keyMemo: { at: number; fn: KeyResolver } | null = null;
-/** The receipt key set, read at most every 5 s (a boot sync folds every Change). */
-const receiptKeys = (): KeyResolver => { const now = Date.now(); if (!keyMemo || now - keyMemo.at > 5000) keyMemo = { at: now, fn: pubkeysFromEnv() }; return keyMemo.fn; };
+/** The runner keys the store holds, the rows routes/runners.ts runnerKeys reads, through a Db handle. [] on a store without the columns. */
+export function runnerKeyRows(db: Db): RunnerKey[] {
+  try {
+    const rows = db.select({ id: runners.id, name: runners.name, kid: runners.keyKid, jwk: runners.keyJwk, state: runners.keyState, stateAt: runners.keyStateAt })
+      .from(runners).where(and(eq(runners.orgId, ""), isNotNull(runners.keyKid))).orderBy(asc(runners.id)).all();
+    return rows.flatMap((r) => {
+      try {
+        const state: RunnerKey["state"] = r.state === "trusted" || r.state === "revoked" ? r.state : "claimed";
+        return [{ id: r.id, name: r.name, kid: r.kid!, jwk: JSON.parse(r.jwk!), state, state_at: r.stateAt }];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  }
+}
+/** The receipt key set of this Hub: the environment's keys and the runner keys the owner trusted. A kid revoked on any runner is left out. Read each time, so a revoke counts at once. */
+export function hubKeys(db: Db): KeyResolver {
+  const rows = runnerKeyRows(db);
+  const revoked = new Set(rows.filter((k) => k.state === "revoked").map((k) => k.kid));
+  return pubkeysFromEnv(rows.filter((k) => k.state === "trusted" && !revoked.has(k.kid)));
+}
 
 /** What a fold needs from the runs of one Change: sums and the few rows it names, never the member list. */
 export interface MemberAgg {
@@ -105,6 +126,17 @@ export interface MemberAgg {
   input: number; output: number; cacheRead: number; cacheCreation: number; firstSeen: string | null; lastSeen: string | null;
   latest: RunRow | undefined; lastDone: RunRow | undefined; requestRef: string | null; prUrl: string | null;
 }
+/** The run a Change takes its word from: the last one that finished. */
+function lastDoneOf(db: Db, changeId: string): RunRow | undefined {
+  return db.select().from(runs).where(and(eq(runs.changeId, changeId), isNotNull(runs.endedAt))).orderBy(desc(runs.endedAt), desc(runs.runId)).limit(1).get();
+}
+const readRow = (r: RunRow) => readResult({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1, reread: r.reread });
+/** Why a Change reads lower than it was sealed: the last finished run's own. The changes table holds no column for it. */
+export function changeLowered(db: Db, changeId: string): Lowered | null {
+  const r = lastDoneOf(db, changeId);
+  return r ? readRow(r).lowered : null;
+}
+
 function memberAgg(db: Db, changeId: string): MemberAgg {
   const m = eq(runs.changeId, changeId);
   const a = db.select({
@@ -117,7 +149,7 @@ function memberAgg(db: Db, changeId: string): MemberAgg {
   }).from(runs).where(m).get()!;
   const byStart = [desc(sql`coalesce(${runs.startedAt}, '')`), desc(runs.runId)];
   const latest = db.select().from(runs).where(m).orderBy(...byStart).limit(1).get();
-  const lastDone = db.select().from(runs).where(and(m, isNotNull(runs.endedAt))).orderBy(desc(runs.endedAt), desc(runs.runId)).limit(1).get();
+  const lastDone = lastDoneOf(db, changeId);
   const requestRef = db.select({ r: runs.issueRef }).from(runs).where(and(m, isNotNull(runs.issueRef))).orderBy(asc(sql`coalesce(${runs.startedAt}, '')`), asc(runs.runId)).limit(1).get()?.r ?? null;
   const prUrl = db.select({ p: runs.prUrl }).from(runs).where(and(m, isNotNull(runs.prUrl))).orderBy(...byStart).limit(1).get()?.p ?? null;
   return { ...a, latest, lastDone, requestRef, prUrl };
@@ -137,8 +169,7 @@ export function foldChange(changeId: string, m: MemberAgg, facts: ChangeFact[]):
     changeId,
     requestRef: m.requestRef ?? str(link("request")?.data.ref),
     repo: m.latest?.originRepo ?? null, status, prUrl,
-    // review S4: the effective verdict, as GET /v1/runs shows it
-    verdict: m.lastDone ? effectiveVerdict({ verdict: m.lastDone.verdict, tampered: m.lastDone.tampered === 1, attested: m.lastDone.attested === 1, sig_checked: m.lastDone.sigChecked === 1 }) : null,
+    verdict: m.lastDone ? readRow(m.lastDone).word : null,
     lastRunId: m.latest?.runId ?? null, lastSourceId: m.latest?.sourceId ?? null,
     runCount: m.n, tampered: Number(m.tampered > 0),
     costUsd: m.n > 0 && m.nullCost === 0 ? m.cost : null, // never a fake sum: one unpriced run makes it unknown
@@ -162,7 +193,7 @@ export function changeFacts(db: Db, changeId: string): ChangeFact[] {
   const runMap = new Map(db.select().from(runs).where(sql`(${runs.sourceId}, ${runs.runId}) in ${holders}`).all().map((r) => [key(r.sourceId, r.runId), r]));
   const seals = db.select(evCols).from(events).where(and(inArray(events.type, SEAL_TYPES), sql`(${events.sourceId}, ${events.runId}) in ${holders}`)).all();
   const rekeyed = (id: string): string => db.select({ c: runs.changeId }).from(runs).where(and(eq(runs.runId, id), sql`${runs.changeId} != ${runs.runId}`)).limit(1).get()?.c ?? id;
-  return factsOf(evs, (s, r) => runMap.get(key(s, r)), endSeals(seals), sealingRunBinds(db, evs), receiptKeys(), rekeyed).filter((f) => f.change_id === changeId);
+  return factsOf(evs, (s, r) => runMap.get(key(s, r)), endSeals(seals), sealingRunBinds(db, evs), hubKeys(db), rekeyed).filter((f) => f.change_id === changeId);
 }
 
 /** M3: a stream deploy counts on a Change only through the run that sealed its commit. The runs projection holds no head sha, so the server cannot

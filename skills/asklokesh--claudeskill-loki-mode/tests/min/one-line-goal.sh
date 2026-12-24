@@ -322,7 +322,7 @@ const spec = "# Product\n\n" + "It is a calculator people use from the command l
 fs.writeFileSync(T + "/rw-issue.json", JSON.stringify({ title: "t", body: "b" })); fs.mkdirSync(T + "/rw-run-plain", { recursive: true }); fs.mkdirSync(T + "/rw-run-issue", { recursive: true }); fs.writeFileSync(T + "/rw-run-issue/issue.json", "{}");
 const road = [
   sv.workRoad(work, o, {}), sv.workRoad("add a multiply(a, b) function to calc.ts", o, {}), sv.workRoad(spec, o, {}), sv.workRoad(work, { ...o, spec: true }, {}), sv.workRoad(work, { ...o, sealPatch: true }, {}),
-  sv.workRoad(work, o, { LOKI_UNIT_ID: "u1" }), sv.workRoad(work, o, { LOKI_E10_ONE_ROAD: "0" }), sv.workRoad(work, o, { LOKI_E10_SMALL_MAX_CHARS: "5000" }), sv.workRoad(work, { ...o, provider: "opencode" }, {}), sv.workRoad(work, o, { LOKI_E10_PROVE_BY_RUNNING: "0" }), sv.workRoad(prose, o, {}), sv.workRoad(prose, o, { LOKI_E10_ONE_ROAD: "all" }), sv.workRoad("fix the typo", o, { LOKI_E10_ONE_ROAD: "all" }),
+  sv.workRoad(work, o, { LOKI_UNIT_ID: "u1" }), sv.workRoad(work, o, { LOKI_E10_ONE_ROAD: "0" }), sv.workRoad(work, { ...o, provider: "opencode" }, {}), sv.workRoad(work, o, { LOKI_E10_PROVE_BY_RUNNING: "0" }), sv.workRoad(prose, o, {}), sv.workRoad(prose, o, { LOKI_E10_ONE_ROAD: "all" }), sv.workRoad("fix the typo", o, { LOKI_E10_ONE_ROAD: "all" }),
   sv.runRoad(work, { isIssue: false, ...o }, {}), sv.runRoad("acme/x#1", { isIssue: true, ...o }, {}), sv.runRoad(work, { isIssue: false, ...o }, { LOKI_E10_ISSUE_JSON: T + "/rw-issue.json" }),
   sv.runRoad(work, { isIssue: false, ...o }, { LOKI_E10_ISSUE_JSON: T + "/missing.json" }), sv.runRoad(work, { isIssue: false, ...o, spec: true }, {}), sv.runRoad("fix the typo", { isIssue: false, ...o }, {}),
 ];
@@ -338,7 +338,7 @@ const cx = await import("./src/e10ext/context.ts"), blk = (src) => cx.proveByRun
 const words = [/\bissue\b/.test(ty.TEXT_FINISH_LINE), /\bissue\b/.test(tail(blk("text"))), /\btask\b/.test(tail(blk("text"))), cx.fixedRules({}, "text").endsWith(ty.TEXT_FINISH_LINE), cx.fixedRules({}, true).endsWith(ty.ISSUE_FINISH_LINE),
   blk("issue").includes("This is an issue to deliver in full") && blk("issue").includes("This issue lists several things"), cx.fixedRules({}, "text").slice(0, -ty.TEXT_FINISH_LINE.length) === cx.fixedRules({}, true).slice(0, -ty.ISSUE_FINISH_LINE.length)];
 console.log([road.join(","), gate.join(","), cap.join(","), words.join(","), cap2.join(",")].join(" | "));' 2>&1 | tail -1)"
-[ "$rw" = "true,true,true,false,false,false,false,true,false,false,true,true,true,work,issue,issue,work,spec,work | false,true,false,false,true,false | 900,2400,2400,2400,500,2400 | false,false,true,true,true,true,true | 1640,2460,2460,500,1680" ] \
+[ "$rw" = "true,true,true,false,false,false,false,false,false,true,true,true,work,issue,issue,work,spec,work | false,true,false,false,true,false | 900,2400,2400,2400,500,2400 | false,false,true,true,true,true,true | 1640,2460,2460,500,1680" ] \
     && ok "RW-02 road, gate and cap (Release B2, Release A): every text task takes the work road and the issue time cap rule, prose, a short goal and a large spec included; --spec, --seal-existing, a group unit, another provider, the prove-by-running opt-out and the road opt-out keep theirs; with no plan session the understand call's files size the cap, never below the plan scope, and a fixed cap wins ($rw)" || bad "RW-02 road, gate and cap gave: $rw"
 # ---- end RW-02 ----
 
@@ -973,6 +973,7 @@ ow_while() { # ow_while <command...>: runs the command once the build session of
     (for _ in $(seq 1 900); do grep -q implement "$OW/stub.log" 2>/dev/null && break; sleep 0.1; done; "$@") >/dev/null 2>&1 & OWW=$!
 }
 printf 'Add multiply(a, b) to calc.ts. The cache is at redis://:secret@host:6379.' > "$OW/issue.txt"; ow_new 19; OWENV+=(LOKI_RISK_TIER=medium LOKI_REVIEW_PROVIDER=claude E2E_STUB_REVIEW=PASS); ow "$OWN" start acme/one#7; JW8A="$(ow_runs "$OWN")"; ow_settle "$OWN"; ow_open "check not run" "bun:calc.test.ts" "not run: bun:calc.test.ts"; sed -i.bak 's/^- \*\*Left:\*\*.*/- **Left:** OLD/' "$OW/prs/8"; rm -f "$OW/prs/8.bak"
+printf '%s\n' '{"key":"explain","model":"stub","outcome":"answered","usd":0.01,"tokens":9,"used":"model","answer":{"parts":[{"says":"The new function sits beside add.","at":"calc.ts"}]}}' >> "$OWN/.loki/runs/$JW8A/judgments.jsonl"
 echo "old failure 2 checks fail" > "$OW/oldstatus"; printf 'bug\nloki: ready for review\n' > "$OW/oldlabels"; : > "$OW/gh.log"
 ow "$OWN" start acme/one#7; JW8B="$(ow_runs "$OWN" | tail -1)"; JW8="$(python3 -I -c 'import json,sys; d=sys.argv[1]; r=json.load(open(d+"/receipt.json")); print(r["verdict"], any(c["name"]=="bun:calc.test.ts" and c["result"]=="pass" for c in r["checks"]), sum(json.loads(l)["type"]=="session.started" for l in open(d+"/events.jsonl")), sys.argv[2] in (r.get("review") or {}).get("ran",""))' "$OWN/.loki/runs/$JW8B" "$JW8A" 2>&1)"; OWENV+=(LOKI_RISK_TIER= LOKI_REVIEW_PROVIDER= E2E_STUB_REVIEW=); ow_settle "$OWN"
 [ "$RC" = 0 ] && [ "$JW8B" != "$JW8A" ] && [ ! -s "$OW/stub.log" ] && [ "$JW8" = "VERIFIED True 0 True" ] && [ "$(ls "$OW/prs")" = 8 ] && ! grep -q 'OLD' "$OW/prs/8" && grep -q '^loki: No open item needs a change in the code, so Loki only runs the open checks again; no build session is started\.$' <<< "$OUT" && ! grep -q 'estimate: ' <<< "$OUT" \
@@ -982,6 +983,7 @@ ow "$OWN" start acme/one#7; JW8B="$(ow_runs "$OWN" | tail -1)"; JW8="$(python3 -
 #   JW11 the red loki/deep-verify an older Loki left on the head follows loki/receipt (plant: engine10-push.sh drops it)
 #   JW12 one edit puts the new Loki label on and takes the old one off, on the pull request and on the issue (plant: pr.ts applyLokiLabel drops nothing)
 #   JW13 a run that called no model cost $0.00: the end, the receipt and the next start say so (plant: child_ledger.ts noModelUsed is never true)
+#       its pull request keeps the earlier run's sentences about the change, which did not change (plant: pr.ts sameChange undefined asks a model for them again)
 #       and the start reads that run's receipt, not the one of the run whose commit is the head (plant: issues_run.ts latestAttempt asks the commit first)
 #   JW14 Loki's label on the issue, a secret in its text and a record of an older Loki are no edit; a person's word is (plant: work_record.ts askedSha keeps the tracker's section)
 JW8H="$(git --git-dir "$OW/origin.git" rev-parse "refs/heads/$(sed -n 1p "$OW/prs/8")")"; rm -f "$OW/oldstatus"
@@ -990,8 +992,8 @@ grep -q "^api repos/acme/one/statuses/$JW8H -f state=success -f context=loki/dee
     && ok "joins JW12: one edit each sets Loki's one label on the pull request and the issue" || { bad "joins JW12: $(grep -- '-label' "$OW/gh.log" | tr '\n' '|')"; }
 JW13="$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]+"/receipt.json")); x=json.load(open(sys.argv[1]+"/result.json")); print(r["cost"]["usd"], x["cost_usd"], any("cost not measured" in n for n in r["not_proven"]))' "$OWN/.loki/runs/$JW8B" 2>&1)"
 printf '[{"name":"loki: safe to merge"}]' > "$OW/labels.json"; rm -f "$OW/oldlabels"; JW8O="$OUT"; : > "$OW/stub.log"; ow "$OWN" start acme/one#7
-[ "$JW13" = "0 0 False" ] && grep -Eq '^Cost: +\$0\.00 \(no model was used\)(, quoted \$[0-9.]+ to \$[0-9.]+)?$' <<< "$JW8O" && grep -q '^loki: This issue so far: 2 runs, \$0\.02\.$' <<< "$OUT" \
-    && ok "joins JW13: a run that called no model cost nothing, in its end, its receipt and the next start" || { bad "joins JW13: '$JW13' $(grep '^Cost' <<< "$JW8O") | $(grep 'so far' <<< "$OUT")"; }
+[ "$JW13" = "0 0 False" ] && grep -Eq '^Cost: +\$0\.00 \(no model was used\)(, quoted \$[0-9.]+ to \$[0-9.]+)?$' <<< "$JW8O" && grep -q '^loki: This issue so far: 2 runs, \$0\.02\.$' <<< "$OUT" && grep -q 'The new function sits beside add\.' "$OW/prs/8" && ! grep -q '"outcome":"started"' "$OWN/.loki/runs/$JW8B/judgments.jsonl" \
+    && ok "joins JW13: a run that called no model cost nothing, in its end, its receipt and the next start, and the pull request keeps what the earlier run said about the change" || { bad "joins JW13: '$JW13' $(grep '^Cost' <<< "$JW8O") | $(grep 'so far' <<< "$OUT")"; }
 JW14A="$RC $(grep -c '^loki: Nothing is left for Loki to do; ' <<< "$OUT") $(wc -l < "$OW/stub.log" | tr -d ' ')"
 python3 -I - "$OW/home19/.loki/repos/github.com/acme/one/work" <<'PY'
 import json, os, sys

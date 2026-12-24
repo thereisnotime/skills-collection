@@ -9,18 +9,23 @@
 import { and, asc, desc, eq, inArray, notInArray, sql, type SQL } from "drizzle-orm";
 import { within, type View } from "../db/company.ts";
 import { hasTable, type Db } from "../db/migrate.ts";
+import { ownerOrg } from "../db/tenancy.ts";
 import { damagedWork } from "../db/unreadable.ts";
-import { events, runs, workIndex, workRuns } from "../db/schema.ts";
+import { events, prOutcomes, prState, runs, runTrust, workIndex, workRuns } from "../db/schema.ts";
 import { actorStore } from "./actor.ts";
+import { refoldSafely } from "./changes.ts";
+import { readResult } from "./integrity.ts";
 import { riskOf } from "./risk_reading.ts";
 import { hubVersion } from "./repos.ts";
-import { resultLines } from "./result_lines.ts";
-import { DISPLAY_TYPES, displayFor, readReceipts, titleOf } from "./runs.ts";
+import { HOLD_LABELS, plainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
+import { resultLines, shownOf, type ResultLines } from "./result_lines.ts";
+import { runDirFor } from "./diffstat.ts";
+import { DISPLAY_TYPES, displayFor, readReceipts, rereadOf, titleOf, underReceipt } from "./runs.ts";
 import { goalOfChange } from "./routes/programs.ts";
 import { folderSources } from "./routes/workspace.ts";
 import { derive, eventsOf, keyOf, pointIsRun, type IsRun, type Item, type Row } from "./routes/work.ts";
 
-export const INDEX_VERSION = "2"; // 2: the proof word is the display label (TESTED), so stored rows are made again
+export const INDEX_VERSION = "6"; // 6: a merged piece keeps the proof of the attempt that was merged, so stored rows are made again
 export const STATES = ["queued", "running", "waiting", "ready", "merged", "closed"] as const;
 export type WorkState = (typeof STATES)[number];
 export const CLOSED_BECAUSE = ["stopped", "done", "given_up", "pr_closed", "seen"] as const;
@@ -37,29 +42,104 @@ const FLOOR = "1970-01-01T00:00:00.000Z";
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.replace(/\s+/g, " ").trim() : null);
 
 // ---- what a piece is ----
-/** The proof of the newest attempt in the four honest words, with how many promises are met of how many: the seal's final table, else the last proof run, else the lines intake read. */
-export function proofOf(verdict: string, ended: boolean, evs: readonly { type: string; stage: string | null; data: unknown }[]): { label: ProofLabel; proven: number; total: number } {
+/** The words of the proof labels, the one server copy: Needs you and the export take them from here. */
+export const PROOF_WORDS: Readonly<Record<string, string>> = { verified: "Verified", tested: "Tested", not_proven: "Not proven", failed: "Failed", not_checked: "Not checked yet" };
+export function proofLabel(verdict: string, ended: boolean): ProofLabel {
   const v = verdict.toUpperCase();
-  const label: ProofLabel = !ended ? "not_checked" : /^(VERIFIED|ALREADY_SATISFIED)/.test(v) ? "verified" : v.startsWith("TESTED") ? "tested" : v.startsWith("FAILED") ? "failed" : /^(NOT_PROVEN|SPEC_CONFLICT|UNVERIFIED|TAMPERED)/.test(v) ? "not_proven" : "not_checked";
+  return !ended ? "not_checked" : /^(VERIFIED|ALREADY_SATISFIED)/.test(v) ? "verified" : v.startsWith("TESTED") ? "tested" : /^(FAILED|TAMPERED)/.test(v) ? "failed" : /^(NOT_PROVEN|SPEC_CONFLICT|UNVERIFIED)/.test(v) ? "not_proven" : "not_checked";
+}
+/** Whether this Hub checked the signature of a run's record. */
+export type SigState = "checked" | "not_checked";
+export const sigOf = (db: Db, source: string, run: string): SigState => (db.select({ s: runs.sigChecked }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get()?.s === 1 ? "checked" : "not_checked");
+/** Every promise is met and the word is still not a pass: the count alone would not say what is missing. */
+export const heldAllMet = (label: string, proven: number, total: number): boolean => (label === "not_proven" || label === "failed") && total > 0 && proven >= total;
+const MISSING_MAX = 160;
+/** The attempt whose proof a row holds: the one whose pull request was merged, else the newest (routes/work.ts derive, shown), for a reader that has the row and not the piece. */
+export function toldBy(db: Db, r: Pick<IndexRow, "id" | "state" | "latestSource" | "latestRun">): { source_id: string; run_id: string } {
+  const at = (source: string, run: string) => and(eq(runs.sourceId, source), eq(runs.runId, run));
+  const latest = { source_id: r.latestSource, run_id: r.latestRun, endedAt: db.select({ e: runs.endedAt }).from(runs).where(at(r.latestSource, r.latestRun)).get()?.e ?? null };
+  const merged = (t: typeof prState | typeof prOutcomes) => db.select({ u: t.prUrl }).from(t).where(eq(t.state, "merged"));
+  const prRun = r.state !== "merged" ? null : db.select({ source_id: runs.sourceId, run_id: runs.runId, endedAt: runs.endedAt }).from(workRuns).innerJoin(runs, and(eq(runs.sourceId, workRuns.sourceId), eq(runs.runId, workRuns.runId)))
+    .where(and(eq(workRuns.workId, r.id), hasTable(db.$client, "pr_outcomes") ? sql`(${inArray(runs.prUrl, merged(prState))} or ${inArray(runs.prUrl, merged(prOutcomes))})` : inArray(runs.prUrl, merged(prState)))).orderBy(desc(runs.startedAt)).limit(1).get() ?? null;
+  const distrust = !!db.select({ s: runTrust.state }).from(runTrust).where(and(eq(runTrust.sourceId, r.latestSource), eq(runTrust.runId, r.latestRun), eq(runTrust.state, "not_trusted"))).get();
+  const told = shownOf({ latest, prRun, prState: prRun ? "merged" : null, bucket: r.state === "merged" ? "delivered" : "", distrust });
+  return { source_id: told.source_id, run_id: told.run_id };
+}
+/** The first thing a run left open, in its plain sentence when it is the only one: the line itself may say nothing any more once the work was merged. */
+function firstLeft(lines: ResultLines, more: boolean): string {
+  const i = lines.left_items[0];
+  if (!i) return lines.left === "nothing" ? "" : lines.left;
+  const p = more ? null : plainHold(i.raw, { verdict: null, heldByKinds: [] });
+  return p && HOLD_LABELS.some((h) => h.plain === p.plain) ? p.plain : i.what;
+}
+const NOTHING_KNOWN = "the run's folder cannot be read any more and the store holds nothing about how it ended";
+/** What the store still says about how a run ended, for a run whose record names nothing: its label, end time and last step; a part not known is left out. */
+function storeSay(db: Db, at: { source_id: string; run_id: string }, label: string): string {
+  const ended = db.select({ e: runs.endedAt }).from(runs).where(and(eq(runs.sourceId, at.source_id), eq(runs.runId, at.run_id))).get()?.e;
+  let stage: string | null = null;
+  try { stage = text(db.select({ s: events.stage }).from(events).where(and(eq(events.sourceId, at.source_id), eq(events.runId, at.run_id), sql`${events.stage} is not null`)).orderBy(desc(events.seq)).limit(1).get()?.s)?.slice(0, 40) ?? null; } catch { /* a store that cannot answer: the step is left out */ }
+  const there = !!runDirFor(db, at.source_id, at.run_id);
+  const has = ended || stage ? [PROOF_WORDS[label] ?? label, ended ? `ended ${ended.slice(0, 16).replace("T", " ")} UTC` : null, stage ? `last step ${stage}` : null].filter(Boolean).join(", ") : null;
+  if (there) return `the run's record names nothing that is missing${has ? `. The store has: ${has}` : ""}`;
+  return has ? `the run's folder cannot be read any more. The store has: ${has}` : NOTHING_KNOWN;
+}
+/** What the run a row is told by names as missing (its own "Left" line, cached per run), else what the store still holds about its end; undefined for every other row. */
+export function proofMissing(db: Db, r: Pick<IndexRow, "proofLabel" | "proofProven" | "proofTotal" | "latestSource" | "latestRun">, at = { source_id: r.latestSource, run_id: r.latestRun }): string | null | undefined {
+  if (!heldAllMet(r.proofLabel, r.proofProven, r.proofTotal)) return undefined;
+  const lines = resultLines(db, at.source_id, at.run_id);
+  if (!lines) return storeSay(db, at, r.proofLabel);
+  const more = lines.left_count > 1 ? ` (and ${lines.left_count - 1} more)` : "";
+  const named = lines.label === "TAMPERED" ? "the record was changed after it was sealed" : firstLeft(lines, !!more);
+  const said = named.slice(0, MISSING_MAX).replace(/[.\s]+$/, "");
+  return said ? `${said}${lines.label === "TAMPERED" ? "" : more}` : storeSay(db, at, r.proofLabel);
+}
+const metSaid = (label: string, total: number, missing: string | null): string =>
+  `${PROOF_WORDS[label] ?? label}: ${total} of ${total} met, but ${missing ?? NOTHING_KNOWN}.`;
+/** The proof as a sentence: the word, the count, and that the signature was not checked where the word is Verified and this Hub could not check it. With `missing` (what proofMissing said), a row whose promises are all met says what holds it back. */
+export const proofSaid = (label: string, proven: number, total: number, sig: SigState, missing?: string | null): string => (missing !== undefined && heldAllMet(label, proven, total) ? metSaid(label, total, missing)
+  : `${PROOF_WORDS[label] ?? label}${total > 0 ? ` ${proven} of ${total}` : ""}${label === "verified" && sig === "not_checked" ? ", signature not checked here" : ""}`);
+/** Whether a finished run measured any line: a line Loki found met or unmet, never one it did not get to. */
+export const measuredAny = (table: readonly unknown[]): boolean => table.some((x) => { const s = (x as { status?: unknown } | null)?.status; return s === "met" || s === "unmet"; });
+/** The proof of the attempt a piece is told by in the four honest words, with how many promises are met of how many: the seal's final table, else the last proof run, else the lines intake read.
+ *  A finished run that measured no line has no count: none of 5 proven would read as five that failed. */
+export function proofOf(verdict: string, ended: boolean, evs: readonly { type: string; stage: string | null; data: unknown }[]): { label: ProofLabel; proven: number; total: number } {
+  const label = proofLabel(verdict, ended);
   const data = (e: { data: unknown } | undefined): Record<string, unknown> | undefined => e?.data as Record<string, unknown> | undefined;
   const seal = data(evs.findLast((e) => e.type === "stage.completed" && e.stage === "seal")), again = data(evs.findLast((e) => e.type === "proof.rerun")), intake = data(evs.find((e) => e.type === "stage.completed" && e.stage === "intake"));
   const table: unknown[] = Array.isArray(seal?.["issue_acceptance"]) ? (seal!["issue_acceptance"] as unknown[]) : Array.isArray(again?.["statuses"]) ? (again!["statuses"] as unknown[]) : Array.isArray(intake?.["issue_acceptance"]) ? (intake!["issue_acceptance"] as unknown[]).map(() => ({ status: "waiting" })) : [];
-  return { label, proven: table.filter((x) => (x as { status?: unknown } | null)?.status === "met").length, total: table.length };
+  return { label, proven: table.filter((x) => (x as { status?: unknown } | null)?.status === "met").length, total: ended && !measuredAny(table) ? 0 : table.length };
 }
 
 /** The six words and, for a closed piece, why. One decision over what derive read: the bucket says who it waits on, the pull request says whether it was merged. */
-export function stateOf(it: Pick<Item, "bucket" | "waiting" | "ack" | "doing" | "latest" | "trust">, prState: string | undefined, proof: { label: ProofLabel; proven: number; total: number }, stopped: boolean): { state: WorkState; because: ClosedBecause | null } {
+export function stateOf(it: Pick<Item, "bucket" | "waiting" | "ack" | "doing" | "latest" | "trust"> & { queue?: Item["queue"] }, prState: string | undefined, proof: { label: ProofLabel; proven: number; total: number }, stopped: boolean): { state: WorkState; because: ClosedBecause | null } {
   switch (it.bucket) {
     case "delivered": return prState === "merged" ? { state: "merged", because: null } : { state: "closed", because: "done" };
     case "history": return { state: "closed", because: it.ack ? "seen" : prState === "closed" ? "pr_closed" : stopped ? "stopped" : "given_up" };
-    case "running": return { state: it.doing === "WAITING" ? "queued" : "running", because: null };
-    case "needs": return { state: it.waiting?.on === "review" && proof.label === "verified" && proof.proven >= proof.total ? "ready" : "waiting", because: null };
+    // a run that waits for its provider has no queue item (""): its process is alive, so it is running and its own sentence says what it waits for
+    case "running": return { state: it.doing === "WAITING" && it.queue?.item !== "" ? "queued" : "running", because: null };
+    case "needs": return { state: it.waiting?.on === "review" && proof.label === "verified" && proof.total > 0 && proof.proven >= proof.total ? "ready" : "waiting", because: null };
   }
 }
 
 /** What a piece waits for, without the numbers, ids and quoted names in the sentence, so that the same cause in the same repository reads as one. */
 export const causeOf = (why: string): string => why.toLowerCase().replace(/`[^`]*`|"[^"]*"/g, "").replace(/\b[0-9a-f]{7,}\b/g, "").replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 160);
 
+/** The queue item behind a run started by "queue:<item>": how it came and who it names. Null for any other run, an item the queue has dropped, or one of another organisation. */
+export function fromQueue(db: Db, r: Pick<Row, "startedBy" | "orgId">): { via: string; by: string | null } | null {
+  if (!r.startedBy?.startsWith("queue:")) return null;
+  const item = db.$client.query("select org_id o, case when json_valid(request) then json_extract(request, '$.via') end via, case when json_valid(request) then json_extract(request, '$.by') end by from queue_items where id = ?").get(r.startedBy.slice(6)) as { o: string | null; via: unknown; by: unknown } | null | undefined;
+  const owner = item ? ownerOrg(db) : null;
+  if (!item || (item.o || owner) !== (r.orgId || owner)) return null;
+  return { via: text(item.via) ?? "", by: text(item.by) };
+}
+/** Who asked for a run: its actor, else who started it. A job and a queue item are not people; for a queue item the person it names, unless that is only "owner". */
+const askedOf = (db: Db, r: Row): string | null => {
+  const actor = text(r.actor);
+  if (actor || !r.startedBy || r.startedBy.startsWith("job:")) return actor;
+  if (!r.startedBy.startsWith("queue:")) return text(r.startedBy);
+  const by = fromQueue(db, r)?.by ?? null;
+  return by === "owner" ? null : by;
+};
 /** Untitled work is named by where and when it was started (PLAN 5.1): never a run id. */
 const untitled = (repo: string | null, at: string | null): string => `Untitled start in ${repo ?? "this Hub"}, ${(at ?? FLOOR).slice(0, 16).replace("T", " ")}`;
 
@@ -68,13 +148,13 @@ function build(db: Db, rows: Row[], isRun?: IsRun): { put: Put[]; members: Map<s
   const d = derive(db, { include_hidden: true }, rows, isRun);
   const items = d.items, members = new Map<string, Row[]>(items.map((i) => [i.id, i.list]));
   const intake = eventsOf(db, items.flatMap((i) => i.list), and(eq(events.type, "stage.completed"), eq(events.stage, "intake")));
-  const proofEvs = eventsOf(db, items.map((i) => i.latest), inArray(events.type, ["stage.completed", "proof.rerun"]));
-  const shownEvs = eventsOf(db, items.map((i) => i.latest), inArray(events.type, DISPLAY_TYPES));
+  const proofEvs = eventsOf(db, items.map((i) => i.shown), inArray(events.type, ["stage.completed", "proof.rerun"]));
+  const shownEvs = eventsOf(db, items.map((i) => i.shown), inArray(events.type, DISPLAY_TYPES));
   const put = items.map((it): Put => {
-    const l = it.latest, prUrl = d.prOf(it.list)?.prUrl, pr = prUrl ? d.prs.get(prUrl)?.state : undefined, verdict = d.verdictOf(l);
+    const l = it.latest, prUrl = d.prOf(it.list)?.prUrl, pr = prUrl ? d.prs.get(prUrl)?.state : undefined, wordOf = (r: Row): string => String(readResult({ verdict: r.verdict, tampered: r.tampered, attested: r.attested, sig_checked: r.sigChecked, reread: r.reread }).word ?? "UNKNOWN"), verdict = wordOf(l), told = it.shown, own = wordOf(told);
     // the word is the one the list, the page and Needs you all show: a NOT PROVEN receipt may read TESTED (runs.ts displayFor)
-    const word = verdict === "NOT_PROVEN" && l.endedAt ? displayFor(db, l.sourceId, l.runId, verdict, shownEvs.get(keyOf(l)) ?? []).display_label || verdict : verdict;
-    const proof = proofOf(word, !!l.endedAt, proofEvs.get(keyOf(l)) ?? []);
+    const word = own === "NOT_PROVEN" && told.endedAt ? displayFor(db, told.sourceId, told.runId, own, shownEvs.get(keyOf(told)) ?? []).display_label || own : own;
+    const proof = proofOf(word, !!told.endedAt, proofEvs.get(keyOf(told)) ?? []);
     const stopped = /^(STOPPED|CANCELLED)/.test(verdict) || d.outcomeOf(l)?.["ended"] === "stopped";
     const { state, because } = stateOf(it, pr, proof, stopped);
     const repo = it.list.map((r) => r.originRepo).find((o) => !!o) ?? null, open = state === "waiting" || state === "ready";
@@ -84,7 +164,7 @@ function build(db: Db, rows: Row[], isRun?: IsRun): { put: Put[]; members: Map<s
     const tier = open && l.endedAt ? riskOf(db, l.sourceId, l.runId, prUrl ?? null, null)?.tier ?? null : null;
     const lines = open && l.endedAt ? resultLines(db, l.sourceId, l.runId, pr ?? null) : null;
     const harm = it.odd?.kind === "edited" ? "record" : it.odd?.kind === "refused" ? "refused" : lines && lines.who === "you" && /\bsecret\b/i.test(lines.next) && /\b(take|took|remove)\b/i.test(lines.next) ? "secret" : null;
-    const costs = it.list.map((r) => r.costUsd), asked = text(l.actor) ?? (l.startedBy && !l.startedBy.startsWith("job:") ? text(l.startedBy) : null);
+    const costs = it.list.map((r) => r.costUsd), asked = askedOf(db, l);
     const since = state === "queued" || state === "running" ? l.startedAt : it.queue?.since ?? l.endedAt ?? l.lastEventAt ?? l.startedAt;
     return {
       id: it.id, orgId: l.orgId, originRepo: repo, state, closedBecause: because, bucket: it.bucket, waitingOn: it.waiting?.on ?? null,
@@ -147,12 +227,41 @@ export function refreshRuns(db: Db, keys: readonly { s: string; r: string }[]): 
   })();
 }
 
+/** The meta key: the day (UTC) a row was first lowered on this Hub, or "before <day>" when rows were lowered before this was kept. Set once. */
+export const LOWERED_SINCE = "receipts_lowered_since";
+const today = (): string => new Date().toISOString().slice(0, 10);
+const markLowered = (db: Db, v: string): void => { if (meta(db, LOWERED_SINCE) === null) setMeta(db, LOWERED_SINCE, v); };
+
+/** The one writer besides ingest: lowers the row of a run sealed VERIFIED when the receipt its newest seal names reads lower today. A run that was answered seals once per attempt, and the
+ *  receipt of an earlier attempt says nothing of the last one. It never raises a word. True when it lowered. */
+export function lowerNow(db: Db, sourceId: string, runId: string, receipt: Record<string, unknown>): boolean {
+  return actorStore.exit(() => db.$client.transaction(() => {
+    const at = and(eq(runs.sourceId, sourceId), eq(runs.runId, runId));
+    const row = db.select({ verdict: runs.verdict, tampered: runs.tampered, attested: runs.attested, changeId: runs.changeId }).from(runs).where(at).get();
+    if (!row || row.verdict !== "VERIFIED" || row.tampered !== 0 || row.attested !== 1) return false;
+    const own = receipt["receipt_sha256"];
+    if (typeof own !== "string") return false;
+    const sealed = db.select({ d: events.data }).from(events).where(and(eq(events.sourceId, sourceId), eq(events.runId, runId), eq(events.type, "receipt.sealed"))).orderBy(desc(events.seq)).limit(1).get();
+    if ((sealed?.d as { receipt_sha256?: unknown } | null | undefined)?.receipt_sha256 !== own) return false;
+    const read = rereadOf(receipt);
+    if (!read) return false; // it stands, or it names no word and nothing is known
+    const { verdict, reread } = underReceipt(row, read);
+    db.update(runs).set({ verdict, reread }).where(at).run();
+    refoldSafely(db, row.changeId ?? runId);
+    refreshRuns(db, [{ s: sourceId, r: runId }]);
+    markLowered(db, today());
+    return true;
+  }).immediate());
+}
+
 /** Reads the receipts not read yet (runs.ts readReceipts) and derives the pieces of the runs whose label was lowered. Another version of Loki may read a receipt otherwise, so its first
  *  start reads each stored VERIFIED once more. All or nothing, so no start can leave the runs and the index apart. Returns how many were lowered. */
 export const readReceiptsAgain = (db: Db): number => actorStore.exit(() => db.$client.transaction(() => {
   const by = hubVersion();
   if (meta(db, "receipts_read_by") !== by) { db.update(runs).set({ reread: null }).where(eq(runs.reread, "")).run(); setMeta(db, "receipts_read_by", by); }
+  if (db.$client.query("select 1 from runs where reread is not null and reread <> '' limit 1").get()) markLowered(db, `before ${today()}`);
   const low = readReceipts(db);
+  if (low.length > 0) markLowered(db, today());
   refreshRuns(db, low);
   return low.length;
 })());

@@ -4,6 +4,7 @@
 // redacts before it hashes, so a log whose bytes no longer match its seal is TAMPERED, one rewritten by redaction included.
 import { createHash, createPublicKey, type KeyObject } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { DEFECT_TODO } from "../../../../loki-ts/src/engine10/hold_labels.ts";
 import { currentLabel, type EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import { kidOf, loadSigningKey, signingKeyProblem } from "../../../../loki-ts/src/util/receipt_signer.ts";
 import { isCancelDone, isResumableDone } from "../../../../loki-ts/src/util/run_outputs.ts";
@@ -29,13 +30,34 @@ const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 const pemList = (raw: string | undefined): KeyObject[] => (raw ?? "").split(":").map((f) => f.trim()).filter(Boolean).flatMap((f) => {
   try { const k = createPublicKey(readFileSync(f)); return k.asymmetricKeyType === "ed25519" ? [k] : []; } catch { return []; }
 });
+/** A public Ed25519 key from a reported JWK, rebuilt from x alone; null for anything else, a private part included. */
+function jwkKey(j: { kty: string; crv: string; x: string }): KeyObject | null {
+  if (!j || j.kty !== "OKP" || j.crv !== "Ed25519" || typeof j.x !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(j.x) || "d" in j) return null;
+  try {
+    return createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: j.x }, format: "jwk" });
+  } catch {
+    return null;
+  }
+}
+/** Whose key a kid is without asking the runners: "own" (the local signer or a retired one), "listed" (LOKI_CP_RECEIPT_PUBKEYS), else null. */
+export function hubKeyKind(kid: string): "own" | "listed" | null {
+  const own = loadSigningKey(false);
+  const mine = [...(own ? [createPublicKey(own)] : []), ...pemList(process.env["LOKI_RECEIPT_RETIRED_PUBKEYS"])];
+  if (mine.some((k) => kidOf(k) === kid)) return "own";
+  return pemList(process.env["LOKI_CP_RECEIPT_PUBKEYS"]).some((k) => kidOf(k) === kid) ? "listed" : null;
+}
 /** Verification keys by kid: the local signer's public half, LOKI_RECEIPT_RETIRED_PUBKEYS (trusted, as `loki verify` honours them) and
- *  LOKI_CP_RECEIPT_PUBKEYS (colon-separated Ed25519 public PEM files for remote or team keys). Unreadable or non-Ed25519 files are skipped.
+ *  LOKI_CP_RECEIPT_PUBKEYS (colon-separated Ed25519 public PEM files for keys from elsewhere). Unreadable or non-Ed25519 files are skipped.
+ *  `extra` is the public JWKs of the runner keys the owner trusted (changes.ts hubKeys), so those need no PEM file here; one whose kid is not its key's is skipped.
  *  `strict` is true only when LOKI_CP_RECEIPT_PUBKEYS names at least one usable key: then an unknown kid is TAMPERED (the operator declared the key set).
  *  With only implicit keys an unknown kid (CI, another machine, a rotation) is NOT CHECKED, as `loki verify` treats it. */
-export function pubkeysFromEnv(): KeyResolver {
+export function pubkeysFromEnv(extra: readonly { kid: string; jwk: { kty: string; crv: string; x: string }; name: string }[] = []): KeyResolver {
   const own = loadSigningKey(false), reason = own ? null : signingKeyProblem(), explicit = pemList(process.env["LOKI_CP_RECEIPT_PUBKEYS"]);
   const keys = [...(own ? [createPublicKey(own)] : []), ...pemList(process.env["LOKI_RECEIPT_RETIRED_PUBKEYS"]), ...explicit];
+  for (const e of extra) {
+    const k = jwkKey(e.jwk);
+    if (k && kidOf(k) === e.kid && !keys.some((have) => kidOf(have) === e.kid)) keys.push(k);
+  }
   const fn: KeyResolver = (kid) => keys.find((k) => kidOf(k) === kid);
   fn.configured = keys.length > 0;
   fn.strict = explicit.length > 0;
@@ -97,15 +119,32 @@ export function verifyRunIntegrity(evs: readonly EventEnvelope[], opts: { pubkey
   return { tampered: bad.length > 0, attested: !bad.length && (!success || (signed && sealed)), sig_checked: !bad.length && !!pub, reasons: bad };
 }
 
-/** The one display verdict (FC-08). TAMPERED when the log failed integrity. When it is not attested, a success claim shows UNVERIFIED and any other verdict carries an
- *  "(unattested)" marker. An attested success whose seal no key checked shows "<verdict> (signature not checked)"; plain VERIFIED only for a signature-checked run.
- *  sig_checked undefined (older captures) reads as checked. */
-export function effectiveVerdict(r: { verdict: string | null; tampered: boolean; attested?: boolean; sig_checked?: boolean }): string | null {
-  if (r.tampered) return "TAMPERED";
+export interface RowWords { verdict: string | null; tampered: boolean | number; attested?: boolean | number | null; sig_checked?: boolean | number | null; reread?: string | null }
+export interface Lowered { sentence: string; why: string; todo: string }
+export interface ReadResult { word: string | null; lowered: Lowered | null }
+const LOWERED = /^sealed VERIFIED( by Loki [^;]+)?; reads NOT PROVEN under today's rule(?:: ([\s\S]*))?$/;
+
+/** The stored reread sentence (hold_labels.ts displayFactsOf, unreadable.ts) as the three lines a person reads. */
+function loweredOf(reread: string): Lowered {
+  const m = LOWERED.exec(reread);
+  const sentence = `This run was sealed VERIFIED${m?.[1] ?? ""} and reads NOT PROVEN under today's rule.`;
+  if (m) return { sentence, why: m[2] || "a reviewer finding is still open", todo: m[2] ? "Run loki start on this task again" : DEFECT_TODO };
+  return { sentence, why: reread.replace(/^[^;]*; /, ""), todo: "Run loki start on this task again" };
+}
+
+/** The one reader of a run's row (FC-08). `word`: TAMPERED when the log failed integrity. When it is not attested, a success claim shows UNVERIFIED and any other verdict carries
+ *  an "(unattested)" marker. An attested success whose seal no key checked shows "<verdict> (signature not checked)"; plain VERIFIED only for a signature-checked run.
+ *  sig_checked undefined (older captures) reads as checked; null (a stored row nobody evaluated) reads as unattested and as not checked. `lowered`: the row was lowered under today's rule, and why. */
+export function readResult(r: RowWords): ReadResult {
+  if (r.tampered === true || r.tampered === 1) return { word: "TAMPERED", lowered: null };
+  const lowered = typeof r.reread === "string" && r.reread !== "" ? loweredOf(r.reread) : null;
   const said = typeof r.verdict === "string" ? currentLabel(r.verdict) : null; // a run an older Loki sent keeps its word in the database
-  if (said === null) return r.verdict;
-  const v = said.trim().toUpperCase();
-  if (r.attested === false) return SUCCESS_VERDICTS.has(v) ? "UNVERIFIED" : `${said} (unattested)`;
-  if (SUCCESS_VERDICTS.has(v)) return r.sig_checked === false ? `${v} (signature not checked)` : v;
-  return said;
+  const word = (): string | null => {
+    if (said === null) return r.verdict;
+    const v = said.trim().toUpperCase();
+    if (r.attested === false || r.attested === 0 || r.attested === null) return SUCCESS_VERDICTS.has(v) ? "UNVERIFIED" : `${said} (unattested)`;
+    if (SUCCESS_VERDICTS.has(v)) return r.sig_checked === false || r.sig_checked === 0 || r.sig_checked === null ? `${v} (signature not checked)` : v;
+    return said;
+  };
+  return { word: word(), lowered };
 }

@@ -4,16 +4,18 @@
 // ChecksView is pure in its props, so tests/min/fixtures/control-checks.ts draws every state from fixed data; Checks loads, and owns the keys.
 // The address holds the state: #checks?repo=owner/name&show=tested&pr=owner/name#12.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import { getWork, HttpError } from "../api";
+import { getJourneys, getWork, HttpError, type JourneysState } from "../api";
 import { ago, plainScope } from "../lib/model";
 import { hubGet } from "../lib/pages";
 import { href, setQuery, useRoute, withQuery } from "../lib/router";
-import { Button, SidePanel, TextField, toast } from "./Controls";
-import { Icon, type IconId, type Tone } from "./Icon";
-import { filtersOf, repoTabs } from "./Repos";
+import { Button, SidePanel, TextField, CopyButton, FoldLine, Tip, type AboutLineProps } from "./Controls";
+import { LabelWord, StateWord, type Weight } from "./LabelWord";
+import { filtersOf } from "./Repos";
+import { CouldNotRead } from "./Holes";
+import { Journeys } from "./Journeys";
 import { Empty, ErrorNote, FactList, Loading, Note, NotAllowed, Time } from "./Status";
 import { DataTable, FilterBar, type Column } from "./Table";
-import { ownerName } from "./VerifySetup";
+import { ownerName, VerifySetup } from "./VerifySetup";
 
 // ---- the route's answer ----
 export interface VerifyCheck { kind: string | null; conclusion: string | null; title: string; summary: string; url: string | null; completed_at: string | null }
@@ -27,16 +29,16 @@ export type Reads = Readonly<Record<string, RepoRead>>;
 export type CheckState = "FAILED" | "BLOCKED" | "NOT_PROVEN" | "OLDER" | "NO_PROOF" | "NONE" | "TESTED" | "OTHER_BRANCH" | "VERIFIED";
 export type Show = "needs" | "verified" | "tested" | "unproven" | "none" | "branch" | "all";
 /** In the order a person should look at them. `means` is the line under How to read this. */
-export const STATES: Record<CheckState, { word: string; icon: IconId; show: Show; means: string }> = {
-  FAILED: { word: "A test fails", icon: "x", show: "needs", means: "A test that passed before the change fails with it, or the pull request removed the tests." },
-  BLOCKED: { word: "Blocked", icon: "pause", show: "needs", means: "Loki could not run the checks. This says nothing about the code." },
-  NOT_PROVEN: { word: "Not proven", icon: "why", show: "unproven", means: "Tests ran, but they do not show that the change works. It may still be right." },
-  OLDER: { word: "Older result", icon: "why", show: "all", means: "An earlier version of Loki wrote this result. The sentence beside it says what it found." },
-  NO_PROOF: { word: "Nothing to run", icon: "why", show: "unproven", means: "Loki found no test it could use to check this change." },
-  NONE: { word: "No check yet", icon: "run", show: "none", means: "There is no Loki verify result for the latest commit." },
-  TESTED: { word: "Tested", icon: "done", show: "tested", means: "The pull request's own tests fail without the change and pass with it. The same person wrote both, so this is not independent proof." },
-  OTHER_BRANCH: { word: "Verified, other branch", icon: "why", show: "branch", means: "The linked issue's check fails without the change and passes with it, on a branch that is not the default one." },
-  VERIFIED: { word: "Verified", icon: "done", show: "verified", means: "The linked issue's check fails without the change and passes with it." },
+export const STATES: Record<CheckState, { word: string; show: Show; means: string }> = {
+  FAILED: { word: "A test fails", show: "needs", means: "A test that passed before the change fails with it, or the pull request removed the tests." },
+  BLOCKED: { word: "Blocked", show: "needs", means: "Loki could not run the checks. This says nothing about the code." },
+  NOT_PROVEN: { word: "Not proven", show: "unproven", means: "Tests ran, but they do not show that the change works. It may still be right." },
+  OLDER: { word: "Older result", show: "all", means: "An earlier version of Loki wrote this result. The sentence beside it says what it found." },
+  NO_PROOF: { word: "Nothing to run", show: "unproven", means: "Loki found no test it could use to check this change." },
+  NONE: { word: "No check yet", show: "none", means: "There is no Loki verify result for the latest commit." },
+  TESTED: { word: "Tested", show: "tested", means: "The pull request's own tests fail without the change and pass with it. The same person wrote both, so this is not independent proof." },
+  OTHER_BRANCH: { word: "Verified, other branch", show: "branch", means: "The linked issue's check fails without the change and passes with it, on a branch that is not the default one." },
+  VERIFIED: { word: "Verified", show: "verified", means: "The linked issue's check fails without the change and passes with it." },
 };
 const ORDER = Object.keys(STATES) as CheckState[];
 const SHOWS: [Show, string][] = [["needs", "Needs a look"], ["verified", "Verified"], ["tested", "Tested"], ["unproven", "Not proven"], ["none", "No check yet"], ["branch", "Verified, other branch"], ["all", "All"]];
@@ -135,18 +137,17 @@ export function blocksOf(lines: readonly string[]): Block[] {
 const Text = ({ s }: { s: string }): ReactNode => s.split(/(`[^`]+`)/).map((x, i) => (i % 2 ? <code key={i} className="lk-mono">{x.slice(1, -1)}</code> : x));
 /** The check's line when Loki knows no command to suggest: a person has to fill it in, so it is not offered to copy. */
 const PLACEHOLDER = /^Check: `<the test command/m;
-const copyText = (text: string): void => { try { void navigator.clipboard.writeText(text).then(() => toast({ text: "Copied." }), () => toast({ text: "Your browser did not allow copying. Select the text and copy it.", error: true })); } catch { toast({ text: "Your browser did not allow copying. Select the text and copy it.", error: true }); } };
 const Blocks = ({ lines, copy }: { lines: readonly string[]; copy?: string }): ReactNode => blocksOf(lines).map((b, i) =>
   b.t === "p" ? <p key={i} className="lk-text"><Text s={b.text} /></p>
     : b.t === "list" ? <div key={i}>{b.items.map((x, j) => <p key={j} className="lk-text"><Text s={x} /></p>)}</div>
-    : copy && !b.cut && !PLACEHOLDER.test(b.text) ? <div key={i}><pre className="lk-code">{b.text}</pre><Button small icon="copy" onClick={() => copyText(b.text)}>{copy}</Button></div>
-    : <div key={i}><pre className="lk-code">{b.text}</pre>{b.cut ? <p className="lk-text lk-f2">This text is too long to show whole. Open the pull request on GitHub to copy all of it.</p> : copy ? <p className="lk-text lk-f2">Replace the part in angle brackets with your test command first.</p> : null}</div>);
+    : copy && !b.cut && !PLACEHOLDER.test(b.text) ? <div key={i}><pre className="lk-code lk-long">{b.text}</pre><CopyButton small text={b.text} label={copy} /></div>
+    : <div key={i}><pre className="lk-code lk-long">{b.text}</pre>{b.cut ? <p className="lk-text lk-f2">This text is too long to show whole. Open the pull request on GitHub to copy all of it.</p> : copy ? <p className="lk-text lk-f2">Replace the part in angle brackets with your test command first.</p> : null}</div>);
 
 // ---- one pull request ----
 const web = (u: string | null | undefined): string | null => (u && /^https:\/\//.test(u) ? u : null);
-const TONE: Record<CheckState, Tone> = { FAILED: "bad", BLOCKED: "warn", NOT_PROVEN: "warn", OLDER: "f3", NO_PROOF: "f3", NONE: "f3", TESTED: "f2", OTHER_BRANCH: "warn", VERIFIED: "ok" };
-/** The result as a state mark: an icon coloured by what it means and its plain word. */
-const Result = ({ state }: { state: CheckState }) => <span className="lk-mark" data-testid="check-result" data-result={state}><Icon id={STATES[state].icon} tone={TONE[state]} /><span>{STATES[state].word}</span></span>;
+const WEIGHT: Record<CheckState, Weight> = { FAILED: "look", BLOCKED: "look", NOT_PROVEN: undefined, OLDER: "quiet", NO_PROOF: "quiet", NONE: "quiet", TESTED: undefined, OTHER_BRANCH: undefined, VERIFIED: undefined };
+/** The result of a check. The three words that are Loki's own labels are written as every label is; the others are plain words. */
+const Result = ({ state }: { state: CheckState }) => <span data-testid="check-result" data-result={state}>{state === "VERIFIED" || state === "TESTED" || state === "NOT_PROVEN" ? <LabelWord label={state} /> : <StateWord word={STATES[state].word} weight={WEIGHT[state]} />}</span>;
 /** The check's reasons, one per entry. */
 const reasonsOf = (t: CheckText): string[] => blocksOf(t.parts.find((p) => p.name === "Why")?.lines ?? []).flatMap((b) => (b.t === "list" ? b.items : []));
 
@@ -177,7 +178,7 @@ function Detail({ r, checked, now, onClose }: { r: CheckRow; checked: boolean; n
   const unchecked = state === "TESTED" ? reasonsOf(t).filter((x) => /^other tests were not checked/.test(x)) : [];
   const why = state === "FAILED" || state === "NOT_PROVEN" || state === "NO_PROOF" ? reasonsOf(t) : []; // Blocked says its reason under What to do next
   return (
-    <SidePanel label="The pull request" title={<span className="lk-cut">{pr.title}</span>} onClose={onClose} foot={github ? <Button icon="ext" href={github} target="_blank" rel="noreferrer">Open on GitHub</Button> : undefined}>
+    <SidePanel held label="The pull request" title={<span className="lk-cut">{pr.title}</span>} onClose={onClose} foot={github ? <Button icon="ext" href={github} target="_blank" rel="noreferrer">Open on GitHub</Button> : undefined}>
       <div>
         <h3 className="lk-say">{sentenceOf(pr.check)}</h3>
         <p className="lk-facts"><Result state={state} /></p>
@@ -189,8 +190,8 @@ function Detail({ r, checked, now, onClose }: { r: CheckRow; checked: boolean; n
         <section className="lk-field">
           <h3 className="lk-label">The first error</h3>
           <p className="lk-text"><Text s={t.errorSays[0] ?? ""} /></p>
-          <pre className="lk-code">{t.firstError}</pre>
-          <div><Button small icon="copy" onClick={() => copyText(t.firstError!)}>Copy the error</Button></div>
+          <pre className="lk-code lk-long">{t.firstError}</pre>
+          <div><CopyButton small text={t.firstError} label="Copy the error" /></div>
           {t.errorSays[1] ? <p className="lk-text"><Text s={t.errorSays[1]} /></p> : null}
         </section>
       ) : null}
@@ -198,12 +199,12 @@ function Detail({ r, checked, now, onClose }: { r: CheckRow; checked: boolean; n
         <section className="lk-field">
           <h3 className="lk-label">What to do next</h3>
           {line ? <p className="lk-text">{line}</p> : null}
-          {!t.next.length ? null : aside ? <details><summary>How to have the change proven too</summary><Blocks lines={t.next} copy="Copy" /></details> : <Blocks lines={t.next} copy="Copy" />}
+          {!t.next.length ? null : aside ? <details><summary className="lk-tap">How to have the change proven too</summary><Blocks lines={t.next} copy="Copy" /></details> : <Blocks lines={t.next} copy="Copy" />}
         </section>
       ) : null}
       {t.parts.length || t.commits ? (
         <details>
-          <summary>Details</summary>
+          <summary className="lk-tap">Details</summary>
           {t.parts.map((p, i) => <section key={i} className="lk-field"><h3 className="lk-label">{p.name}</h3>{p.from ? <p className="lk-text lk-f2">From {p.from}.</p> : null}<Blocks lines={p.lines} /></section>)}
           {t.commits ? <section className="lk-field"><h3 className="lk-label">Where it ran</h3><p className="lk-text"><Text s={t.commits} /></p></section> : null}
         </details>
@@ -244,20 +245,20 @@ function AddRepo({ added, onAdd, onRemove }: { added: readonly string[]; onAdd?:
   const [v, setV] = useState(""), [bad, setBad] = useState(false);
   return (
     <form onSubmit={(e) => { e.preventDefault(); const r = ownerName(v); if (!r) { setBad(true); return; } setBad(false); setV(""); onAdd?.(r); }}>
-      <TextField label="Repository on GitHub" value={v} onChange={(e) => { setV(e.target.value); setBad(false); }} placeholder="owner/name" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-invalid={bad}
+      <TextField label="Repository on GitHub" value={v} onChange={(e) => { setV(e.target.value); setBad(false); }} placeholder="owner/name" kind="code" aria-invalid={bad}
         error={bad ? "Write it as owner/name, the way it reads in its GitHub address." : undefined} />
-      <div><Button type="submit">Add it to this page</Button></div>
-      {added.map((r) => <p key={r} className="lk-line">{r} <Button kind="plain" small onClick={() => onRemove?.(r)} aria-label={`Remove ${r} from this page`}>Remove</Button></p>)}
+      <div><Button type="submit" className="lk-tap">Add it to this page</Button></div>
+      {added.map((r) => <p key={r} className="lk-line">{r} <Button kind="plain" small className="lk-tap" onClick={() => onRemove?.(r)} aria-label={`Remove ${r} from this page`}>Remove</Button></p>)}
     </form>
   );
 }
 
 const columns = (now: number, at: string, query: Readonly<Record<string, string>>): Column<CheckRow>[] => [
-  { key: "pr", label: "Pull request", cell: (r) => <><a className="lk-name lk-cut" href={withQuery(at, { ...query, pr: r.key })} title={r.pr.title}>{r.pr.title}</a><span className="lk-f3 lk-xs lk-line">#{r.pr.number}{r.pr.author ? ` by ${r.pr.author}` : ""}</span></> },
+  { key: "pr", label: "Pull request", cell: (r) => <><a className="lk-name lk-cut" href={withQuery(at, { ...query, pr: r.key })}>{r.pr.title}</a><span className="lk-f3 lk-xs lk-line">#{r.pr.number}{r.pr.author ? ` by ${r.pr.author}` : ""}</span></> },
   { key: "repo", label: "Repository", w: 200, from: 1280, cell: (r) => r.repo },
   { key: "result", label: "Result", w: 188, cell: (r) => <Result state={r.state} /> },
-  { key: "why", label: "Why", w: 360, from: 1400, cell: (r) => <span className="lk-cut" title={sentenceOf(r.pr.check)}>{sentenceOf(r.pr.check)}</span> },
-  { key: "updated", label: "Updated", w: 112, cell: (r) => (when(r.pr) ? <Time at={when(r.pr)} now={now} /> : <span className="lk-f3" title="Not known">-</span>) },
+  { key: "why", label: "Why", w: 360, from: 1400, cell: (r) => <span className="lk-cut">{sentenceOf(r.pr.check)}</span> },
+  { key: "updated", label: "Updated", w: 112, cell: (r) => (when(r.pr) ? <Time at={when(r.pr)} now={now} /> : <Tip text="Not known"><span className="lk-f3">-</span></Tip>) },
 ];
 
 export function ChecksView({ known, knownError = null, listing = false, added = [], reads, query = {}, now = Date.now(), onFilter, onRefresh, onAdd, onRemove, at = href.hub("checks") }: ChecksViewProps) {
@@ -297,40 +298,41 @@ export function ChecksView({ known, knownError = null, listing = false, added = 
   else if (asked.length === 0) empty = <Empty icon="repo" title="Which repository?" action={<AddRepo added={added} onAdd={onAdd} onRemove={onRemove} />}>Loki has not worked in a GitHub repository on this machine yet. Name one to see its pull requests here. Nothing is sent anywhere but GitHub.</Empty>;
   else if (all.length === 0) empty = failed.size >= 1 && got.every((g) => !g?.answer) ? null : <Empty icon="pr" title="No open pull request">{`No open pull request${where || " in these repositories"}.${missed}`}</Empty>;
   else empty = <Empty icon={show === "needs" && settled && some && !unsure && !where && all.every((r) => r.state !== "NONE") ? "check" : "pr"} title={show === "needs" ? (!settled ? "Nothing needs a look so far." : some ? clear : `No pull request here has been checked yet.${missed}`) : "No pull request here has this result."} action={<Button onClick={() => set({ show: "all" })}>{all.length === 1 ? "Show the open pull request" : `Show all ${all.length} open pull requests`}</Button>}>{show === "needs" ? "" : missed}</Empty>;
+  /** nothing could be read: the line above says so, and an empty table under it would say nothing */
+  const noneRead = !notHere && all.length === 0 && failed.size >= 1 && got.every((g) => !g?.answer) && !(knownError && known === null && !picked);
   const loadingRows = (known === null && !picked && !knownError) || (all.length === 0 && !settled && asked.length > 0);
 
   return (
     <>
-      {embedded ? null : repoTabs("checks")}
       {notHere || (known !== null && asked.length === 0) ? null : (
         <FilterBar lead={<span className="lk-f3 lk-sm">{readAt ? `Read from GitHub ` : "Reading GitHub"}{readAt ? <Time at={readAt} now={now} /> : null}</span>} filters={filters}
           right={<Button icon="running" busy={busy} onClick={onRefresh}>Refresh</Button>} />
       )}
       <div className="lk-pad lk-nobot lk-notes">
       {notHere ? null : [...failed].map(([e, rs]) => <Note key={e} tone="warn">Could not read {rs.join(", ")}. {plainScope(e)}{signIn(e)}</Note>)}
-      {knownError && known !== null && !picked ? <Note tone="warn">Could not list every repository Loki has worked in. {knownError} <Button small onClick={onRefresh}>Try again</Button></Note> : null}
+      {knownError && known !== null && !picked ? <Note tone="warn">Could not list every repository Loki has worked in. {knownError} <Button small className="lk-tap" onClick={onRefresh}>Try again</Button></Note> : null}
       {!some && settled && all.length > 0 ? <Note tone="warn">None of these pull requests has a Loki verify check. <a href={href.repo(all[0]!.repo, "checks")}>Set it up on a repository's page.</a></Note> : null}
       </div>
       <div className="lk-scroll" tabIndex={0} aria-label="Pull requests" aria-busy={busy}>
-        <DataTable label="Pull request checks" columns={columns(now, at, query)} rows={notHere ? [] : rows} rowId={(r) => r.key} openId={open?.key ?? null} hrefOf={undefined} onPeek={(r) => onFilter?.({ pr: r.key })}
+        {noneRead ? null : <DataTable label="Pull request checks" columns={columns(now, at, query)} rows={notHere ? [] : rows} rowId={(r) => r.key} openId={open?.key ?? null} hrefOf={undefined} onPeek={(r) => onFilter?.({ pr: r.key })}
           loading={loadingRows && !knownError}
           error={knownError && known === null && !picked ? <ErrorNote what={knownError} action={<Button onClick={onRefresh}>Try again</Button>} /> : undefined}
           empty={rows.length === 0 && !loadingRows ? empty : undefined}
-          summary={(r) => ({ icon: STATES[r.state].icon, tone: TONE[r.state], title: r.pr.title, facts: `${STATES[r.state].word} · ${r.repo} #${r.pr.number}`, href: withQuery(at, { ...query, pr: r.key }) })} />
+          summary={(r) => ({ title: r.pr.title, right: <Result state={r.state} />, facts: `${r.repo} #${r.pr.number}`, href: withQuery(at, { ...query, pr: r.key }) })} />}
         {asked.filter((r) => reads[r]?.answer?.truncated).map((r) => <p key={r} className="lk-f3 lk-xs">{r} has more open pull requests. These are the {reads[r]!.answer!.prs.length} that changed last.</p>)}
         {!picked && left > 0 && !notHere ? <p className="lk-f3 lk-xs">{left} more {left === 1 ? "repository was" : "repositories were"} not read. Pick one under Repository to read it.</p> : null}
       </div>
-      {notHere || asked.length === 0 ? null : (
+      {notHere || noneRead || asked.length === 0 ? null : (
         <div className="lk-pad">
-          <details><summary>How to read this</summary>
+          <details><summary className="lk-tap">How to read this</summary>
             {ORDER.filter((s) => !RARE.includes(s) || all.some((r) => r.state === s)).map((s) => <section key={s} className="lk-field"><Result state={s} /><p className="lk-text lk-f2">{STATES[s].means}</p></section>)}
             <p className="lk-text">Verified and Tested show that tests went from failing to passing. They do not show that the change is complete.</p>
           </details>
-          <details><summary>Add a repository</summary><AddRepo added={added} onAdd={onAdd} onRemove={onRemove} /></details>
+          <details><summary className="lk-tap">Add a repository</summary><AddRepo added={added} onAdd={onAdd} onRemove={onRemove} /></details>
         </div>
       )}
       {open ? <Detail key={open.key} r={open} checked={all.some((x) => x.repo === open.repo && x.pr.check)} now={now} onClose={close} />
-        : query["pr"] ? <SidePanel label="The pull request" title="Pull request" onClose={close}>{noRow(query["pr"])}</SidePanel> : null}
+        : query["pr"] ? <SidePanel held label="The pull request" title="Pull request" onClose={close}>{noRow(query["pr"])}</SidePanel> : null}
     </>
   );
 }
@@ -353,10 +355,32 @@ function read(repo: string, force: boolean): void {
 const ADDED = "loki-control-checks-repos";
 const savedRepos = (): string[] => { try { const v = JSON.parse(localStorage.getItem(ADDED) ?? "[]") as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && OWNER_NAME.test(x)) : []; } catch { return []; } };
 
-/** repo: one repository (its page draws this under its Checks tab); without it, every repository this Hub knows. */
+/** Closed, it asks this machine alone: GitHub is read only by the open part. */
+export function ChecksLine(p: AboutLineProps) {
+  const all = useSyncExternalStore(onReads, () => reads, () => reads);
+  const [j, setJ] = useState<JourneysState | null>(null), [broken, setBroken] = useState(false), [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (p.folder) return;
+    let live = true;
+    setBroken(false);
+    getJourneys(p.repo).then((x) => { if (live) setJ(x); }, () => { if (live) setBroken(true); });
+    return () => { live = false; };
+  }, [p.repo, p.folder, p.open, again]);
+  const look = checkRows(all, [p.repo]).filter((r) => STATES[r.state].show === "needs").length;
+  const guarded = !j ? null : j.confirmed ? `${j.confirmed} journey${j.confirmed === 1 ? "" : "s"} guarded` : "no journey confirmed, a person merges every change";
+  const state = p.folder || !guarded ? null : look ? `${look} pull request${look === 1 ? " needs" : "s need"} a look, ${guarded}` : guarded;
+  const quiet = p.folder ? "This folder has no code host, so there are no pull requests to check." : !j && broken ? <CouldNotRead onRetry={() => setAgain((n) => n + 1)} /> : null;
+  return (
+    <FoldLine label="Safety checks" state={state} quiet={quiet} open={p.open} onToggle={p.onToggle}>
+      {p.open && !p.folder ? <><VerifySetup key={`setup:${p.repo}`} repo={p.repo} /><Journeys key={p.repo} repo={p.repo} /><Checks tick={0} repo={p.repo} /></> : null}
+    </FoldLine>
+  );
+}
+
+/** repo: one repository (its About line draws this); without it, every repository this Hub knows. */
 export function Checks({ tick, repo }: { tick: number; repo?: string }) {
   const at = repo ? `${href.repo(repo)}/checks` : href.hub("checks"), route = useRoute();
-  const query = repo ? { ...(route.query ?? {}), repo } : route.query ?? {}, all = useSyncExternalStore(onReads, () => reads);
+  const query = repo ? { ...(route.query ?? {}), repo } : route.query ?? {}, all = useSyncExternalStore(onReads, () => reads, () => reads);
   const [worked, setWorked] = useState<string[] | null>(null), [knownError, setKnownError] = useState<string | null>(null);
   const [added, setAdded] = useState<string[]>(savedRepos), [now, setNow] = useState(Date.now), [again, setAgain] = useState(0);
   // The repositories added here, the last one first, then the ones Loki has worked in, the most runs first: only the first ten are read.

@@ -34,7 +34,7 @@
 #     H2H_SELFCHECK_FETCH=1 also runs oracle/noop over every real replay, hard, hc2 and hc3 task (hc3 skipped while it
 #     has no task); --suite replay never lists a held-out hc2- or hc3- task, --suite hc2 and --suite hc3 list only
 #     their own prefix, and hc3 holds 0 tasks (not built yet) or 8, never a partial set.
-#   learning curve (--sequences with raw-haiku/raw-sonnet and loki-sonnet-learn, loki-sonnet-nolearn, loki-auto-learn arms, --laps N):
+#   learning curve (--sequences with raw-haiku/raw-sonnet and loki-sonnet-learn, loki-sonnet-nolearn arms, --laps N):
 #     each arm's env is exact (the four haiku arms unchanged), a raw sequence step records the arm's own cost and session,
 #     every lap starts from the base tree and re-applies work, reset_lap keeps .loki memory, run_index runs 1..laps*steps,
 #     summarize_curve and the seeded paired bootstrap are exact on fixed records, and a Loki learning arm on the stub is
@@ -528,7 +528,7 @@ r = Path(tempfile.mkdtemp(dir=sys.argv[1]))
 (r / ".loki/memory/semantic/pr-lessons.json").write_text(json.dumps({"version": 2, "lessons": [
     {"kind": "run"}, {"kind": "receipt", "example": {"files": []}, "justified_by": {"verdict": "VERIFIED"}},
     {"kind": "receipt", "example": {"files": []}, "justified_by": {"verdict": "NOT_PROVEN"}}, {"kind": "receipt"}]}))
-print("counts", h2h.lesson_counts(r))
+print("counts", h2h.lesson_counts(r, r / "no-home"))
 g = lambda *a: subprocess.run(["git", "-C", str(r), *a], capture_output=True, text=True, check=True).stdout.strip()
 g("init", "-q", "-b", "main"); g("config", "user.email", "t@example.invalid"); g("config", "user.name", "t")
 (r / "a").write_text("1"); g("add", "a"); g("commit", "-q", "-m", "base"); base = g("rev-parse", "HEAD")
@@ -554,7 +554,7 @@ sub = lambda rid: {"run_id": rid, "text": "x", "files": [], "at": "t"}
     {"id": "run-a", "kind": "run", "category": "check-failed", "seen": 2, "subs": [sub("e10-a"), sub("e10-b")]},
     {"id": "run-n", "kind": "run", "category": "edited-existing-test", "seen": 1, "subs": [sub("e10-b")]},
     {"id": "run-t", "kind": "run", "category": "stage-time-limit", "seen": 2, "subs": [sub("e10-a"), sub("e10-b")]}]}))
-sl = h2h.step_learning(r, {"run-a", "run-t"}, "e10-b")
+sl = h2h.step_learning(r, r / "no-home", {"run-a", "run-t"}, "e10-b")
 print("learning", sl["mistakes"], sl["repeats"], sl["injected_run_bytes"], sl["injected_ids"])
 ' "$T")"
 has "lessons: run, receipt and VERIFIED worked-example counts" "$learn_out" "counts {'run': 1, 'receipt': 3, 'worked_example': 1}"
@@ -569,14 +569,13 @@ has "step learning: recurring-class mistakes, repeats of an earlier step's class
 # across a lap, curve and paired statistics on fixed records.
 arm_out="$(cd benchmarks/h2h && python3 -I -c '
 import sys; sys.path.insert(0, "."); import h2h
-keys = ("LOKI_SESSION_MODEL", "LOKI_PR_LESSONS", "LOKI_WORKED_EXAMPLE", "LOKI_NO_PR_LESSONS", "LOKI_ROUTER")
+keys = ("LOKI_SESSION_MODEL", "LOKI_PR_LESSONS", "LOKI_WORKED_EXAMPLE", "LOKI_NO_PR_LESSONS")
 pick = lambda c: sorted((k, v) for k, v in h2h.config_env(c, {}).items() if k in keys)
-for c in ("loki-sonnet-learn", "loki-sonnet-nolearn", "loki-auto-learn", "loki-haiku-learn", "loki-haiku-lessons", "loki-haiku-example", "loki-haiku-nolearn"):
+for c in ("loki-sonnet-learn", "loki-sonnet-nolearn", "loki-haiku-learn", "loki-haiku-lessons", "loki-haiku-example", "loki-haiku-nolearn"):
     print("arm", c, pick(c))
 print("raw", h2h.SEQUENCE_RAW_CONFIGS, all(c in h2h.CONFIGS for c in h2h.SEQUENCE_RAW_CONFIGS))')"
 has "arms: loki-sonnet-learn pins sonnet and turns both learn knobs on" "$arm_out" "arm loki-sonnet-learn [('LOKI_PR_LESSONS', '1'), ('LOKI_SESSION_MODEL', 'sonnet'), ('LOKI_WORKED_EXAMPLE', '1')]"
 has "arms: loki-sonnet-nolearn pins sonnet and turns learning off" "$arm_out" "arm loki-sonnet-nolearn [('LOKI_NO_PR_LESSONS', '1'), ('LOKI_SESSION_MODEL', 'sonnet')]"
-has "arms: loki-auto-learn has no model pin, LOKI_ROUTER=auto and both learn knobs" "$arm_out" "arm loki-auto-learn [('LOKI_PR_LESSONS', '1'), ('LOKI_ROUTER', 'auto'), ('LOKI_WORKED_EXAMPLE', '1')]"
 has "arms: the haiku learn arm is unchanged" "$arm_out" "arm loki-haiku-learn [('LOKI_PR_LESSONS', '1'), ('LOKI_SESSION_MODEL', 'haiku'), ('LOKI_WORKED_EXAMPLE', '1')]"
 has "arms: the haiku lessons arm is unchanged" "$arm_out" "arm loki-haiku-lessons [('LOKI_PR_LESSONS', '1'), ('LOKI_SESSION_MODEL', 'haiku'), ('LOKI_WORKED_EXAMPLE', '0')]"
 has "arms: the haiku example arm is unchanged" "$arm_out" "arm loki-haiku-example [('LOKI_PR_LESSONS', '0'), ('LOKI_SESSION_MODEL', 'haiku'), ('LOKI_WORKED_EXAMPLE', '1')]"
@@ -584,9 +583,6 @@ has "arms: the haiku nolearn arm is unchanged" "$arm_out" "arm loki-haiku-nolear
 has "arms: raw sequence arms are valid raw configs" "$arm_out" "raw ['raw-haiku', 'raw-sonnet'] True"
 python3 -I benchmarks/h2h/h2h.py --sequences all --configs raw-opus-verify >"$T/badarm.log" 2>&1
 check "sequences: a raw arm outside the sequence list is refused" test "$?" != 0
-H2H_LOKI_ENV=LOKI_ROUTER=0 python3 -I benchmarks/h2h/h2h.py --sequences all --configs loki-auto-learn >"$T/badrouter.log" 2>&1
-check "sequences: H2H_LOKI_ENV may not switch the router off on loki-auto-learn" test "$?" != 0
-has "sequences: the router refusal names LOKI_ROUTER" "$(cat "$T/badrouter.log")" "LOKI_ROUTER"
 
 # A raw arm in a sequence records its own cost and session (not the $0 a non-Loki arm used to get). The stub applies
 # step 1's solution at every step, so step 1 passes and the later steps are recorded as scored.

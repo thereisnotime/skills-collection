@@ -13,8 +13,8 @@
 # bumps, inserts the notes as the new CHANGELOG section, rebuilds dist,
 # stages by name (refusing CONTROL.md, usage-readings.tsv, bun.lock, out2.txt
 # and .claude/providers.ts), commits as asklokesh, re-checks ancestry, runs
-# gitleaks on origin/main..HEAD, waits up to 300s for an in-flight Release
-# run, pushes with LOKI_RELEASE_MANAGER=1 and verifies HEAD == origin/main.
+# gitleaks on origin/main..HEAD, waits up to 300s for the publishing part
+# (job publishing-done) of an in-flight Release run, pushes with LOKI_RELEASE_MANAGER=1 and verifies HEAD == origin/main.
 # Prints a [TIME] line per phase. Every refusal exits 4 before the push.
 #
 # This script:
@@ -71,6 +71,7 @@ BUMP_ONLY="false"
 CHECK_CLEAN="false"
 CHECK_CI="false"
 CHECK_CAL="false"
+IS_NEWEST=""
 CHECK_FV="false"
 CHECK_EV="false"
 FV_WAIVED="" # --without-false-verified-set REASON
@@ -106,6 +107,15 @@ parse_args() {
                 ;;
             --check-calibration)
                 CHECK_CAL="true"
+                ;;
+            --is-newest)
+                # Exit 2, not 1: to the caller 1 means "a newer one exists".
+                if [[ $# -lt 2 || -z "$2" ]]; then
+                    echo "--is-newest needs a VERSION" >&2
+                    exit 2
+                fi
+                IS_NEWEST="$2"
+                shift
                 ;;
             --check-false-verified)
                 CHECK_FV="true"
@@ -191,7 +201,7 @@ parse_args() {
         exit 1
     fi
 
-    if [[ -z "$BUMP_TYPE" && "$CHECK_CLEAN" != "true" && "$CHECK_CI" != "true" && "$CHECK_CAL" != "true" && "$CHECK_FV" != "true" && "$CHECK_EV" != "true" && -z "$TRUTH_NOTES" ]]; then
+    if [[ -z "$BUMP_TYPE" && "$CHECK_CLEAN" != "true" && "$CHECK_CI" != "true" && "$CHECK_CAL" != "true" && "$CHECK_FV" != "true" && "$CHECK_EV" != "true" && -z "$TRUTH_NOTES" && -z "$IS_NEWEST" ]]; then
         log_error "Bump type required: patch, minor, or major"
         usage
         exit 1
@@ -246,11 +256,15 @@ Options:
                score measured on identical runtime files, or "not measured"). No writes.
   --check-clean  Run after the release commit: exit 1 naming any tracked file
                still modified (E-151: a version file left out of the commit).
+  --is-newest VERSION
+               Exit 0 when no stable tag vX.Y.Z above VERSION is on the remote; exit 1 and print
+               "vA.B.C is newer than vVERSION" when one is; exit 2 when the tags could not be
+               read. Reads only (git ls-remote); tags with a suffix are ignored. No writes.
   --ship --notes FILE
                One-command ship (bump type defaults to patch): bump, insert FILE
                as the new CHANGELOG section, rebuild dist, commit, check
-               ancestry and gitleaks, wait (max 300s) for an in-flight Release
-               run, push origin HEAD:main and verify. Refusals exit 4 (SHIP_*).
+               ancestry and gitleaks, wait (max 300s) for the publishing part of an
+               in-flight Release run (its job publishing-done), push origin HEAD:main and verify. Refusals exit 4 (SHIP_*).
   -h, --help   Show this help message
 
 Examples:
@@ -321,7 +335,7 @@ apply_sed() {
 # Update the version string at a specific "slot" in a file, identified by a
 # sed -E expression. Never does a global literal find/replace: that would
 # also rewrite unrelated version mentions in prose (CHANGELOG headings,
-# SKILL.md body text like "v8.0.0", etc.) and would silently no-op on a file
+# body text like "v8.0.0", etc.) and would silently no-op on a file
 # that has already drifted from $old_version (observed on wiki/*.md and
 # docs/INSTALLATION.md, which sit at older versions than VERSION today).
 #
@@ -393,16 +407,6 @@ bump_all_version_files() {
         "^  \"version\": \"${new}\"" \
         "package.json version"
 
-    update_version_slot "$ROOT_DIR/SKILL.md" \
-        "s/^(# Loki Mode v)${digits}\$/\\1${new}/" \
-        "^# Loki Mode v${new}\$" \
-        "SKILL.md header"
-
-    update_version_slot "$ROOT_DIR/SKILL.md" \
-        "s/^(\*\*v)${digits}( \|)/\\1${new}\\2/" \
-        "^\*\*v${new} \|" \
-        "SKILL.md footer"
-
     update_version_slot "$ROOT_DIR/docker/Dockerfile" \
         "s/^(LABEL version=\")${digits}(\")\$/\\1${new}\\2/" \
         "^LABEL version=\"${new}\"\$" \
@@ -454,11 +458,6 @@ bump_all_version_files() {
         "^- Current: v${new} " \
         "CLAUDE.md Version Numbering" \
         "true"
-
-    update_version_slot "$ROOT_DIR/dashboard/__init__.py" \
-        "s/^(__version__ = \")${digits}(\")\$/\\1${new}\\2/" \
-        "^__version__ = \"${new}\"\$" \
-        "dashboard/__init__.py __version__"
 
     update_version_slot "$ROOT_DIR/docs/INSTALLATION.md" \
         "s/^(\*\*Version:\*\* v)${digits}\$/\\1${new}/" \
@@ -514,7 +513,7 @@ bump_all_version_files() {
         "^[[:space:]]*default: '${new}'\$" \
         "loki-verify-pr.yml version default"
 
-    # STALE-ZERO SZ-01: regenerate README facts, SKILL.md command list, Helm
+    # STALE-ZERO SZ-01: regenerate README facts, the skill guide's command list, Helm
     # appVersion and the CLI reference from VERSION and the command registry.
     if [ -x "$ROOT_DIR/scripts/generate-stale-zero.sh" ]; then
         (cd "$ROOT_DIR" && "$ROOT_DIR/scripts/generate-stale-zero.sh")
@@ -526,7 +525,7 @@ bump_all_version_files() {
 # Files staged into the release commit. Kept as its own list, sourced from
 # the same set bump_all_version_files touches, so the commit can never ship
 # a partially-bumped tree (some files updated on disk but left unstaged).
-RELEASE_COMMIT_FILES="VERSION package.json SKILL.md docker/Dockerfile docker/Dockerfile.sandbox plugins/loki-mode/.claude-plugin/plugin.json packages/loki-seal/.claude-plugin/plugin.json server.json CLAUDE.md dashboard/__init__.py docs/INSTALLATION.md wiki/Home.md wiki/_Sidebar.md wiki/API-Reference.md README.md deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml docs/CLI-REFERENCE.md docs/CLI-INVENTORY.md CHANGELOG.md .github/workflows/loki-issue-to-pr.yml docs/examples/loki-issue-to-pr.yml.example docs/v10/GUIDE.md .github/workflows/loki-verify-pr.yml docs/verify-pr.md"
+RELEASE_COMMIT_FILES="VERSION package.json loki-ts/data/skill-guide.md docker/Dockerfile docker/Dockerfile.sandbox plugins/loki-mode/.claude-plugin/plugin.json packages/loki-seal/.claude-plugin/plugin.json server.json CLAUDE.md docs/INSTALLATION.md wiki/Home.md wiki/_Sidebar.md wiki/API-Reference.md README.md deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml docs/CLI-REFERENCE.md docs/CLI-INVENTORY.md CHANGELOG.md .github/workflows/loki-issue-to-pr.yml docs/examples/loki-issue-to-pr.yml.example docs/v10/GUIDE.md .github/workflows/loki-verify-pr.yml docs/verify-pr.md"
 
 # --- Release gate ---------------------------------------------------------
 # Workflow names whose failed run at the cut SHA refuses a release. Empty: the
@@ -610,7 +609,7 @@ release_rebuild_dist() {
         if ! ( cd "$ROOT_DIR/loki-ts" && bun run build ); then
             release_bump_only_fail "loki-ts build failed"
         fi
-        if [ -f "$dist_file" ] && grep -q "$new" "$dist_file"; then
+        if [ -f "$dist_file" ] && grep -rqF --include='*.js' "\"$new\"" "$ROOT_DIR/loki-ts/dist"; then
             if ! release_dist_maps_clean; then
                 release_bump_only_fail "loki-ts/dist source maps contain absolute or repo-escaping paths (is loki-ts/node_modules a symlink to another checkout?)"
             fi
@@ -638,11 +637,12 @@ release_stage_lines() {
 
 # --- --ship ----------------------------------------
 # One-command ship: bump, CHANGELOG section from --notes FILE, dist rebuild,
-# commit, ancestry + gitleaks checks, bounded wait for an in-flight Release
-# run, push, verify. Every refusal exits 4 with a SHIP_* token and happens
+# commit, ancestry + gitleaks checks, bounded wait for the publishing part of
+# an in-flight Release run, push, verify. Every refusal exits 4 with a SHIP_* token and happens
 # before the push. A refusal after the commit leaves the local commit in place
 # (nothing is reset); the message says so.
 SHIP_REMOTE="origin"
+SHIP_HOLD_JOB="publishing-done"
 SHIP_FORBIDDEN_STAGED="docs/v10/CONTROL.md docs/v10/usage-readings.tsv bun.lock out2.txt .claude/providers.ts"
 # Tracked inputs of `bun run build`. A working-tree edit here would be bundled
 # into the published dist, so it must match HEAD like the release files do.
@@ -1163,19 +1163,83 @@ ship_require_ancestor() {
     fi
 }
 
-# Exit 0 iff gh lists no Release run that is still queued or running.
-# A gh failure counts as busy, so the bounded wait then refuses.
+# Exit 0: no stable tag above VERSION. Exit 1: one exists, named on stdout.
+# Exit 2: bad argument or unreadable tags. Needs only git (sparse checkout).
+ship_is_newest() {
+    local ver="${1#v}" url="$SHIP_REMOTE" out newer try
+    if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        echo "--is-newest: not a version: $1" >&2
+        return 2
+    fi
+    if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+        url="https://github.com/${GITHUB_REPOSITORY}.git"
+    fi
+    for try in 1 2 3; do
+        if out="$(GIT_TERMINAL_PROMPT=0 git -C "$ROOT_DIR" ls-remote --tags --refs "$url" 2>/dev/null)"; then
+            break
+        fi
+        [ "$try" -lt 3 ] || return 2
+        sleep 2
+    done
+    newer="$(printf '%s\n' "$out" | awk -v ver="$ver" '
+        function above(x, y,    p, q, i) {
+            split(x, p, ".")
+            split(y, q, ".")
+            for (i = 1; i <= 3; i++) {
+                if (p[i] + 0 != q[i] + 0) return (p[i] + 0 > q[i] + 0)
+            }
+            return 0
+        }
+        BEGIN { best = ver }
+        {
+            name = $2
+            sub(/^refs\/tags\//, "", name)
+            if (name !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) next
+            if (above(substr(name, 2), best)) best = substr(name, 2)
+        }
+        END { if (best != ver) print "v" best }
+    ')" || return 2
+    if [ -n "$newer" ]; then
+        printf '%s is newer than v%s\n' "$newer" "$ver"
+        return 1
+    fi
+    return 0
+}
+
+# Exit 0 iff every Release run gh lists as not completed has a completed job
+# named SHIP_HOLD_JOB. An absent job, a gh failure or unreadable JSON holds,
+# so the bounded wait then refuses.
 ship_release_idle() {
-    local json
+    local json ids id jobs
     json="$(gh run list --workflow Release --limit 20 --json status,databaseId 2>/dev/null)" || return 1
-    python3 -c '
+    ids="$(python3 -I -c '
 import json, sys
 try:
     runs = json.loads(sys.argv[1])
 except Exception:
     sys.exit(1)
-sys.exit(1 if any(r.get("status") != "completed" for r in runs) else 0)
-' "$json"
+if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+    sys.exit(1)
+for r in runs:
+    if r.get("status") != "completed":
+        if not isinstance(r.get("databaseId"), int):
+            sys.exit(1)
+        print(r["databaseId"])
+' "$json")" || return 1
+    for id in $ids; do
+        jobs="$(gh run view "$id" --json jobs 2>/dev/null)" || return 1
+        python3 -I -c '
+import json, sys
+try:
+    jobs = json.loads(sys.argv[1])["jobs"]
+    done = isinstance(jobs, list) and any(
+        j.get("name") == sys.argv[2] and j.get("status") == "completed" for j in jobs)
+except Exception:
+    sys.exit(1)
+sys.exit(0 if done else 1)
+' "$jobs" "$SHIP_HOLD_JOB" || return 1
+    done
+    return 0
 }
 
 run_ship() {
@@ -1322,13 +1386,13 @@ run_ship() {
         ship_refuse SHIP_GITLEAKS "gitleaks reported a finding (or failed) on $SHIP_REMOTE/main..HEAD"
     fi
 
-    ship_phase "wait for an in-flight Release run (max ${max_wait}s)"
+    ship_phase "wait for the publishing part of an in-flight Release run (max ${max_wait}s)"
     waited=0
     until ship_release_idle; do
         if [ "$waited" -ge "$max_wait" ]; then
-            ship_refuse SHIP_RELEASE_BUSY "a Release run is still in flight (or gh failed) after ${waited}s"
+            ship_refuse SHIP_RELEASE_BUSY "the publishing part of a Release run is still in flight (or gh failed) after ${waited}s"
         fi
-        log_info "Release run in flight; waiting ${poll}s (${waited}s/${max_wait}s)"
+        log_info "Publishing part of a Release run in flight; waiting ${poll}s (${waited}s/${max_wait}s)"
         sleep "$poll"
         waited=$((waited + poll))
     done
@@ -1368,6 +1432,10 @@ main() {
 
     parse_args "$@"
 
+    if [ -n "$IS_NEWEST" ]; then
+        ship_is_newest "$IS_NEWEST"
+        return
+    fi
     if [ "$CHECK_CLEAN" = "true" ]; then
         release_commit_clean
         return

@@ -1,110 +1,38 @@
-// GET /v1/improve/causes?repo=&since=: the "Why runs fail" view of the dashboard (loki improve). New file: no route owns cross-run failure causes.
-// Read only, no new table: the records are computed from the events this server already stores, with the same functions `loki improve --json` uses
-// (loki-ts metrics/improve.ts recordOf, metrics/improve_causes.ts causesOf). A receipt is added only for a repository in local_repos, at a path this
-// route builds itself from that row's realpath and a run id that matches the run-id pattern. The `path` an event names is never opened: events can
-// come from another machine.
-//
-// It also serves what a repository's loop holds and what Loki may do alone there (13.22.0): GET /v1/learning and the four acts on it (try a note or take it
+// What a repository's loop holds and what Loki may do alone there, served since 13.22.0: GET /v1/learning and the four acts on it (try a note or take it
 // back; allow a kind of change or take that back). The loop, the policy and their sentences are loki-ts's (metrics/improve_loop.ts, ship/merge_policy.ts,
 // metrics/scorecard.ts); here they are held to the caller's organisation, an act is for a person only, and each act leaves one audit row.
-import { readFileSync, realpathSync } from "node:fs";
+//
+// The reviewer's score on the repository's own taken back changes is served with it, and a person confirms one of its cases here; the files are the ones
+// `loki review eval` reads and writes in the repository's record on this machine.
+//
+// And it reads reviews by itself (13.29.0): once a change's pull request is merged or closed (closed without merging too), what the reviewers wrote is stored as proposed notes
+// (loki-ts util/pr_lessons.ts learnFromPr, which starts no model call; a proposed note reaches no run until a person approves it).
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join, sep } from "node:path";
-import { and, asc, eq } from "drizzle-orm";
+import { join } from "node:path";
+import type { Database } from "bun:sqlite";
 import type { Context } from "hono";
 import type { Db } from "../../db/migrate.ts";
-import { events, localRepos, runs } from "../../db/schema.ts";
 import { tenantOf } from "../../db/tenancy.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { isAgentActor } from "../agent_actor.ts";
 import { audit } from "../audit.ts";
-import { runFilterQuery, runKeysMatching } from "../runs.ts";
-import type { EventEnvelope } from "../../../../../loki-ts/src/engine10/types.ts";
-import { recordOf, runLessonIdsOf, type ImproveRecord } from "../../../../../loki-ts/src/metrics/improve.ts";
-import { causesOf, escalationTopRank, sinceOf, type CausesReport } from "../../../../../loki-ts/src/metrics/improve_causes.ts";
-import { runOwnerAlive } from "../../../../../loki-ts/src/util/run_pid.ts";
-import { isDiscarded } from "../../../../../loki-ts/src/util/run_outputs.ts";
 import { decide, loopView } from "../../../../../loki-ts/src/metrics/improve_loop.ts";
 import { cardParts, peopleRecord, type CardParts } from "../../../../../loki-ts/src/metrics/scorecard.ts";
 import { personOf } from "../../../../../loki-ts/src/ship/ledger.ts";
 import { allowAlone, aloneState, takeBackAlone } from "../../../../../loki-ts/src/ship/merge_policy.ts";
 import { cleanQuoted } from "../../../../../loki-ts/src/util/redact.ts";
+import { caseOf, type EvalCase } from "../../../../../loki-ts/src/commands/review_eval.ts";
+import { recordDir, repoId, writeAtomic } from "../../../../../loki-ts/src/util/repo_record.ts";
+import { approvalOn, approvedOnBase, approveLesson, learnFromPr, loadDropped, loadDroppedNotes, loadLessons, removeLesson, restoreLesson, textSha, type LearnResult } from "../../../../../loki-ts/src/util/pr_lessons.ts";
+import { stoppedFor } from "../stopper.ts";
 import type { RouteCtx } from "./index.ts";
 import { sameOrigin } from "./session_control.ts";
+import { listedRepos } from "../repos.ts";
 import { repoDirsOf } from "./workspace.ts";
 
-/** The newest runs one answer reads. */
-export const CAUSES_MAX_RUNS = 200;
-const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
-
-/** Every file this route touches, so a test can see what it opened. */
-export interface CausesIo {
-  readFile: (path: string) => string;
-  realpath: (path: string) => string;
-  alive: (runDir: string) => boolean;
-  discarded: (runsDir: string, runId: string) => boolean;
-}
-export const defaultCausesIo: CausesIo = {
-  readFile: (p) => readFileSync(p, "utf8"),
-  realpath: (p) => realpathSync(p),
-  alive: (d) => runOwnerAlive(d),
-  discarded: (root, id) => isDiscarded(root, id),
-};
-
-type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
-/** The repository part of an issue ref (owner/name#N), as the dashboard's sidebar names it. */
-const issueRepo = (ref: string | null): string | null => (ref && /^[^/\s]+\/[^#\s]+#\d+$/.test(ref) ? ref.split("#")[0]! : null);
-
-/** The receipt of one run of a local repository, or null. The path is built here (realpath + run id), contained in the run folder, and parsed as an object. */
-function localReceipt(io: CausesIo, repoReal: string, runId: string): { receipt: Obj | null; runDir: string | null; root: string | null } {
-  if (!RUN_ID.test(runId) || runId.includes("..")) return { receipt: null, runDir: null, root: null };
-  let root: string, runDir: string;
-  try {
-    root = io.realpath(join(repoReal, ".loki", "runs"));
-    runDir = io.realpath(join(root, runId));
-    if (runDir !== join(root, runId)) return { receipt: null, runDir: null, root: null };
-  } catch { return { receipt: null, runDir: null, root: null }; }
-  try {
-    const file = io.realpath(join(runDir, "receipt.json"));
-    if (!file.startsWith(runDir + sep)) return { receipt: null, runDir, root };
-    const j = JSON.parse(io.readFile(file)) as unknown;
-    return { receipt: isObj(j) ? j : null, runDir, root };
-  } catch { return { receipt: null, runDir, root }; }
-}
-
-/** The causes report for the stored runs (at most the newest CAUSES_MAX_RUNS), narrowed by repo and since. Never throws on a bad record: a run that
- *  cannot be read is skipped as unreadable. `repo` matches a run's origin repository (owner/name, or its name), the repository of its issue ref, the
- *  name of its local checkout, or its source id. */
-export function causesFromDb(db: Db, q: { repo: string | null; since: string | null; keys?: ReadonlySet<string> }, io: CausesIo = defaultCausesIo, topRank: number = escalationTopRank()): CausesReport {
-  const locals = new Map(db.select().from(localRepos).all().map((r) => [r.sourceId, r] as const));
-  const want = q.repo;
-  const rows = db.select({ sourceId: runs.sourceId, runId: runs.runId, originRepo: runs.originRepo, issueRef: runs.issueRef, startedAt: runs.startedAt, endedAt: runs.endedAt }).from(runs).all()
-    .filter((r) => !q.keys || q.keys.has(`${r.sourceId}\0${r.runId}`)).filter((r) => want === null || r.originRepo === want || (r.originRepo ?? "").endsWith(`/${want}`) || issueRepo(r.issueRef) === want || locals.get(r.sourceId)?.name === want || r.sourceId === want)
-    .sort((a, b) => ((b.startedAt ?? "") < (a.startedAt ?? "") ? -1 : (b.startedAt ?? "") > (a.startedAt ?? "") ? 1 : b.runId < a.runId ? -1 : b.runId > a.runId ? 1 : 0))
-    .slice(0, CAUSES_MAX_RUNS);
-  const records: ImproveRecord[] = [], eventsOf = new Map<string, { events: EventEnvelope[]; repo: string }>();
-  for (const r of rows) {
-    let rec: ImproveRecord;
-    try {
-      const evs: EventEnvelope[] = db.select().from(events).where(and(eq(events.sourceId, r.sourceId), eq(events.runId, r.runId))).orderBy(asc(events.seq)).all()
-        .map((e) => ({ v: 1, seq: e.seq, ts: e.ts, run: e.runId, type: e.type, stage: e.stage, data: isObj(e.data) ? e.data : {} }));
-      const local = locals.get(r.sourceId);
-      let repoReal: string | null = null;
-      if (local) { try { repoReal = io.realpath(local.realpath); } catch { repoReal = null; } }
-      const lr = repoReal ? localReceipt(io, repoReal, r.runId) : { receipt: null, runDir: null, root: null };
-      const alive = lr.runDir ? (() => { try { return io.alive(lr.runDir!); } catch { return false; } })() : r.endedAt === null;
-      const discarded = lr.root ? (() => { try { return io.discarded(lr.root!, r.runId); } catch { return false; } })() : false;
-      rec = recordOf({ run_id: r.runId, events: evs, receipt: lr.receipt, applied: [], alive, discarded, unreadable: evs.length === 0 });
-      eventsOf.set(r.runId, { events: evs, repo: repoReal ?? "" });
-    } catch {
-      rec = recordOf({ run_id: r.runId, events: [], receipt: null, applied: [], alive: false, discarded: false, unreadable: true });
-    }
-    if (q.since && rec.at !== null && rec.at < q.since) continue;
-    records.push(rec);
-  }
-  return causesOf(records, { topRank, hasRunLesson: (id) => { const x = eventsOf.get(id); return !!x && runLessonIdsOf(x.repo, x.events).length > 0; } });
-}
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** What loki-ts answers, as far as this route reads it: every `can` is stripped for a caller who may not act. */
 export interface LearningLoop { candidates: { can: string[] }[] }
@@ -118,6 +46,7 @@ export interface LearningIo {
   takeBackAlone: (repoDir: string, kind: string, a: { by: string | null; why: string }) => Promise<Said>;
   cardParts: (repoDir: string) => Promise<CardParts | null>;
   peopleRecord: (p: CardParts) => Promise<unknown>;
+  learn: (repoDir: string, pr: string) => Promise<LearnResult>;
 }
 /** The one seam between these routes and loki-ts, so a test can stand in for it. */
 export const learningIo: LearningIo = {
@@ -128,6 +57,7 @@ export const learningIo: LearningIo = {
   takeBackAlone: (d, kind, a) => takeBackAlone(d, kind, a),
   cardParts: (d) => cardParts(d),
   peopleRecord: async (p) => peopleRecord(p),
+  learn: (d, pr) => learnFromPr(d, pr),
 };
 
 export const NO_CHECKOUT = "This repository has no checkout on the machine that serves this page. Its notes and what Loki may do alone are read where it is: loki improve loop, loki merge policy.";
@@ -140,8 +70,157 @@ const signer = (): string => {
   return a?.kind !== "user" && personOf(name).startsWith("error:") ? userInfo().username : name; // a user's name that cannot be signed is refused, never swapped
 };
 
-/** The five /v1/learning routes. */
+const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/;
+const READ_MS = 60_000;
+const STARTED = new Date().toISOString();
+
+/** What a look at a closed, unmerged pull request says in its note (the words learnFromPr's reasons use); how the read counts it apart. */
+const CLOSED_WORDS = "was closed without merge";
+
+/** One pass: every merged or closed pull request with a checkout here and no look yet, one at a time. A failed look is tried again when the
+ *  pull request's state was read again after it, and once after this Hub starts again: a merged one's state is never read again. A closed, unmerged
+ *  one is read like a merged one, and once more if it is later reopened and merged. */
+export async function readReviews(db: Db, sqlite: Database, started = STARTED): Promise<void> {
+  if (!approvalOn()) return; // a note would be read by runs with nobody's yes
+  const owner = (sqlite.query("select id from orgs where owner = 1 limit 1").get() as { id: string } | null)?.id ?? "";
+  const rows = sqlite.query("select c.org_id org_id, c.pr_url pr_url, p.state state, p.checked_at checked_at from changes c join pr_state p on p.pr_url = c.pr_url where lower(p.state) in ('merged', 'closed')").all() as { org_id: string | null; pr_url: string; state: string; checked_at: string }[];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const m = PR_URL.exec(r.pr_url);
+    if (!m) continue;
+    const org = r.org_id ?? owner, repo = m[1]!, pr = Number(m[2]), key = `${org}\0${repo}\0${pr}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (org !== owner && tenantOf(db, repo) !== org) continue;
+    if (stoppedFor(sqlite, { org })) continue;
+    const look = sqlite.query("select state, note, at from learn_looks where org_id = ? and repo = ? and pr = ?").get(org, repo, pr) as { state: string; note: string | null; at: string } | null;
+    const mergedSince = r.state.toLowerCase() === "merged" && !!look?.note?.includes(CLOSED_WORDS);
+    if (look && !mergedSince && (look.state === "read" || (r.checked_at <= look.at && look.at >= started))) continue;
+    const dir = repoDirsOf(db, repo)[0];
+    if (!dir) continue;
+    const row = (result: "intent" | "ok" | "failed", say: string): void => {
+      audit(db, { kind: "learning.review.read", target: `${repo}#${pr}`, result, org, detail: JSON.stringify({ trace_id: null, source: null, run: null, goal: null, work: null, session: null, say }) });
+    };
+    row("intent", "read what the reviewers wrote");
+    let state: "read" | "failed" = "read", added = 0, note: string | null = null;
+    try {
+      const got = await learningIo.learn(dir, `${repo}#${pr}`);
+      added = got.added;
+      note = got.reason ? cleanQuoted(got.reason, 300) : got.closed ? `${repo}#${pr} ${CLOSED_WORDS}` : null;
+    } catch (e) {
+      state = "failed";
+      note = why(e);
+    }
+    sqlite.query("insert into learn_looks (org_id, repo, pr, state, added, note, at) values (?, ?, ?, ?, ?, ?, ?) on conflict (org_id, repo, pr) do update set state = excluded.state, added = excluded.added, note = excluded.note, at = excluded.at")
+      .run(org, repo, pr, state, added, note, new Date().toISOString());
+    row(state === "read" ? "ok" : "failed", note ?? `${added} notes proposed`);
+  }
+}
+
+/** A note from a review that no run reads yet. The words are the reviewer's: data, shown as text. */
+export interface ReviewNote { id: string; text: string; pr_url: string; number: number; /** the hash of the words shown: a yes counts only for them */ shown: string; /** where the note came from */ from: "review" | "taken_back" | "closed"; /** when it came to wait */ at: string; /** the reviewer test made from a taken back change; null when none was proposed */ case?: NoteCase | null }
+export interface NoteCase { id: string; state: "proposed" | "confirmed"; bug: string; /** the hash of what a yes is for */ shown: string; since: string | null }
+export interface ScoreRow { arm: string; model: string | null; runs: number; found: number; of: number; extra: number | null; usd: number | null }
+export interface ReviewerScores { at: string; cases: number; rows: ScoreRow[] }
+export interface LearningRead { changes: number; notes_waiting: number; last_at: string | null; say: string }
+
+/** Where the record is, without making one: reading a page writes nothing and asks no other machine. */
+const evalDir = (dir: string): string => join(recordDir(repoId(dir)), "review-eval");
+const readJson = (path: string): unknown => { try { return JSON.parse(readFileSync(path, "utf8")) as unknown; } catch { return null; } };
+const caseShown = (c: EvalCase): string => createHash("sha256").update(`${c.bug ?? ""}\n${c.base}\n${c.head}`).digest("hex");
+
+/** The case file of one taken back note, or null when there is none that holds the format. Only a note's id names a file. */
+function caseFile(dir: string, id: string): { path: string; raw: Record<string, unknown>; c: EvalCase } | null {
+  if (!/^tb-[0-9a-f]{12}$/.test(id)) return null;
+  const path = join(evalDir(dir), "cases", `${id}.json`), raw = readJson(path), c = caseOf(raw);
+  return typeof c === "string" || c.id !== id ? null : { path, raw: raw as Record<string, unknown>, c };
+}
+
+function noteCase(dir: string, id: string): NoteCase | null {
+  const f = caseFile(dir, id);
+  if (!f) return null;
+  const since = f.raw["confirmed_at"];
+  return { id, state: f.c.confirmed ? "confirmed" : "proposed", bug: cleanQuoted(f.c.bug ?? "", 600), shown: caseShown(f.c), since: typeof since === "string" ? since : null };
+}
+
+const isCount = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v) && v >= 0;
+const isMeasure = (v: unknown): boolean => v === null || isCount(v);
+
+/** scores.json of `loki review eval report`; null for a missing file or any other format. */
+export function scoresOf(v: unknown): ReviewerScores | null {
+  if (!isObj(v) || v["format"] !== "loki-review-eval-scores/1" || typeof v["at"] !== "string" || !isCount(v["cases"]) || !Array.isArray(v["rows"])) return null;
+  const rows: ScoreRow[] = [];
+  for (const r of v["rows"] as unknown[]) {
+    if (!isObj(r) || typeof r["arm"] !== "string" || !(r["model"] === null || typeof r["model"] === "string") || ![r["runs"], r["found"], r["of"]].every(isCount) || !isMeasure(r["extra"]) || !isMeasure(r["usd"])) return null;
+    rows.push({ arm: cleanQuoted(r["arm"], 20), model: r["model"] === null ? null : cleanQuoted(r["model"] as string, 100), runs: r["runs"] as number, found: r["found"] as number, of: r["of"] as number, extra: r["extra"] as number | null, usd: r["usd"] as number | null });
+  }
+  return { at: v["at"], cases: v["cases"] as number, rows };
+}
+
+/** The notes in one checkout that no run reads until a person says yes, of every repository or of one. */
+function waitingIn(dir: string, repo: string | null): (ReviewNote & { repo: string })[] {
+  if (!approvalOn()) return [];
+  const proposed = loadLessons(dir).filter((l) => l.approval?.state === "proposed" && !!l.source?.pr && (!repo || l.source.pr.toLowerCase().startsWith(`${repo.toLowerCase()}#`)));
+  const onBase = proposed.length ? approvedOnBase(dir) : new Set<string>();
+  return proposed.filter((l) => !onBase.has(l.id)).map((l) => ({ repo: l.source.pr.split("#")[0]!, id: l.id, text: cleanQuoted(l.text, 4000), pr_url: l.source.pr_url, number: Number(l.source.pr.split("#")[1]), shown: textSha(l.text), from: l.id.startsWith("tb-") ? "taken_back" as const : l.kind === "rejected" ? "closed" as const : "review" as const, at: l.learned_at }));
+}
+
+/** Every note that waits, of every repository with a checkout here, for Needs you. A note is listed only from the checkout a yes or a no would act on. */
+export function notesWaiting(db: Db): { org: string; repo: string; notes: ReviewNote[] }[] {
+  if (!approvalOn()) return [];
+  const out = new Map<string, { org: string; repo: string; notes: ReviewNote[] }>();
+  for (const dir of new Set(listedRepos(db).map((r) => r.realpath))) {
+    for (const { repo, ...note } of waitingIn(dir, null)) {
+      if (!REPO_NAME.test(repo) || repoDirsOf(db, repo)[0] !== dir) continue;
+      const held = out.get(repo.toLowerCase()) ?? { org: tenantOf(db, repo) ?? "", repo, notes: [] };
+      held.notes.push(note);
+      out.set(repo.toLowerCase(), held);
+    }
+  }
+  return [...out.values()];
+}
+
+/** The review notes of one repository that a person dropped and can bring back. */
+function droppedIn(dir: string, repo: string): { id: string; text: string; dropped_at: string }[] {
+  const mine = `${repo.toLowerCase()}#`;
+  return loadDroppedNotes(dir).filter(({ note }) => note.kind !== "receipt" && typeof note.source?.pr === "string" && note.source.pr.toLowerCase().startsWith(mine))
+    .map(({ note, dropped_at }) => ({ id: note.id, text: cleanQuoted(note.text, 4000), dropped_at }));
+}
+
+/** What GET /v1/learning says about the reviews of one repository. */
+function reviewsOf(sqlite: Database, org: string, repo: string, dir: string | null): { read: LearningRead; review_notes: ReviewNote[]; reviewer_scores: ReviewerScores | null; dropped: ReturnType<typeof droppedIn> } {
+  let changes = 0, closed = 0, last_at: string | null = null;
+  try {
+    // a closed pull request that is not Loki's was skipped, not read: it counts in neither number
+    const got = sqlite.query("select count(*) n, sum(case when instr(coalesce(note, ''), ?) > 0 then 1 else 0 end) closed, max(at) last_at from learn_looks where org_id = ? and lower(repo) = lower(?) and state = 'read' and instr(coalesce(note, ''), 'is not a Loki PR') = 0").get(CLOSED_WORDS, org, repo) as { n: number; closed: number | null; last_at: string | null } | null;
+    changes = Number(got?.n ?? 0);
+    closed = Number(got?.closed ?? 0);
+    last_at = got?.last_at ?? null;
+  } catch { /* a store without the table has read nothing */ }
+  const review_notes = dir ? waitingIn(dir, repo).map(({ repo: _, ...note }) => (note.from === "taken_back" ? { ...note, case: noteCase(dir, note.id) } : note)) : [];
+  const reviewer_scores = dir ? scoresOf(readJson(join(evalDir(dir), "scores.json"))) : null;
+  const n = review_notes.length;
+  const waits = `${n} ${n === 1 ? "note waits" : "notes wait"} for you.`;
+  const counted = changes ? `Read ${changes} pull ${changes === 1 ? "request" : "requests"}: ${changes - closed} merged, ${closed} closed without merging. ${waits}` : n ? waits : "Loki has read no review yet.";
+  const say = approvalOn() ? counted : "Loki does not read reviews by itself here: LOKI_PR_LESSONS_APPROVAL is off, so a run would read a note nobody approved.";
+  return { read: { changes, notes_waiting: n, last_at, say }, review_notes, reviewer_scores, dropped: dir ? droppedIn(dir, repo) : [] };
+}
+
+/** The /v1/learning routes. */
 function mountLearning(ctx: RouteCtx): void {
+  const sqlite = ctx.sqlite ?? ctx.db.$client;
+  let reading = false;
+  // the app other machines reach is a second one of this process: one pass is enough
+  const timer = ctx.far ? null : setInterval(() => {
+    if (reading) return;
+    reading = true;
+    // a closed database ends the loop
+    void readReviews(ctx.db, sqlite).catch((e) => {
+      if (/closed/i.test(String(e))) clearInterval(timer!);
+      else process.stderr.write(`loki-control: reading reviews: ${why(e)}\n`);
+    }).finally(() => { reading = false; });
+  }, READ_MS);
+  timer?.unref?.();
   /** The owner reads every repository; anyone else, those of their own organisation. */
   const inOrg = (repo: string): boolean => {
     const a = currentActor();
@@ -154,7 +233,8 @@ function mountLearning(ctx: RouteCtx): void {
     if (!REPO_NAME.test(repo)) return c.json({ error: "name the repository as owner/name", code: "repo_required" }, 400);
     if (!inOrg(repo)) return c.json(notFound, 404);
     const dir = repoDirsOf(ctx.db, repo)[0];
-    if (!dir) return c.json({ repo, local: false, say: NO_CHECKOUT });
+    const reviews = reviewsOf(sqlite, tenantOf(ctx.db, repo) ?? "", repo, dir ?? null);
+    if (!dir) return c.json({ repo, local: false, say: NO_CHECKOUT, ...reviews });
     const said: { loop_say?: string; alone_say?: string; people_say?: string } = {};
     let loop: LearningLoop | null = null, alone: LearningAlone | null = null, people: unknown = null;
     try { loop = await learningIo.loopView(dir); } catch (e) { said.loop_say = `What Loki learned here could not be read: ${why(e)}`; }
@@ -172,7 +252,7 @@ function mountLearning(ctx: RouteCtx): void {
     // letting a kind merge without a reviewer is an administrator's; taking it back is not
     const admin = !a || a.kind === "owner" || a.scopes.includes("org:admin");
     if (can_act && !admin && alone) alone = { ...alone, kinds: alone.kinds.map((x) => (x.can.includes("allow") ? { ...x, can: x.can.filter((w) => w !== "allow"), say: `${x.say ?? ""} An administrator can allow it.`.trim() } : x)) };
-    return c.json({ repo, local: true, loop, alone, people, can_act, ...said });
+    return c.json({ repo, local: true, loop, alone, people, can_act, ...reviews, ...said });
   });
 
   /** One act: the guards in order, the function, and one audit row whatever the answer. */
@@ -210,17 +290,50 @@ function mountLearning(ctx: RouteCtx): void {
   };
   ctx.app.post("/v1/learning/lessons/:id/try", (c) => act(c, "learning.lesson.try", () => c.req.param("id"), (dir, id, by) => byName(id, learningIo.decide(dir, id, "try", by))));
   ctx.app.post("/v1/learning/lessons/:id/take-back", (c) => act(c, "learning.lesson.take_back", () => c.req.param("id"), (dir, id, by) => byName(id, learningIo.decide(dir, id, "take_back", by))));
+  // a review's note: a person's yes or no to the words shown, bound to them; an edited note is read again first
+  const onNote = (c: Context, kind: string, done: (dir: string, id: string) => Said): Promise<Response> => {
+    let shown = "";
+    return act(c, kind, (body) => { shown = typeof body["shown"] === "string" ? body["shown"] : ""; return c.req.param("id") ?? ""; }, async (dir, id) => {
+      const l = loadLessons(dir).find((x) => x.id === id);
+      if (!l || l.approval?.state !== "proposed") return { ok: false, say: "This note does not wait any more. Read the page again." };
+      if (!shown || l.approval.text_sha256 !== shown || textSha(l.text) !== shown) return { ok: false, say: "This note changed since you read it. Read it again." };
+      return done(dir, id);
+    });
+  };
+  const gone = { ok: false, say: "This note is not here any more. Read the page again." };
+  ctx.app.post("/v1/learning/reviews/:id/approve", (c) => onNote(c, "learning.review.approve", (dir, id) => (approveLesson(dir, id) ? { ok: true, say: "Approved. Later runs here are told this once, at their start." } : gone)));
+  /** `undo` on the drop route: the note comes back to wait. No words are shown with it, so there is nothing to bind a yes to. */
+  const bringBack = (c: Context): Promise<Response> => {
+    let repo = "";
+    return act(c, "learning.review.bring_back", (body) => { repo = String(body["repo"]); return c.req.param("id") ?? ""; }, async (dir, id) => {
+      if (!approvalOn()) return { ok: false, say: "Not brought back: LOKI_PR_LESSONS_APPROVAL is off here, so a run would read the note before anyone said yes." };
+      if (droppedIn(dir, repo).some((n) => n.id === id) && restoreLesson(dir, id)) return { ok: true, say: "Brought back. It waits for your yes before any run reads it." };
+      if (loadDropped(dir).includes(id) && !loadDroppedNotes(dir).some((e) => e.note.id === id)) return { ok: false, say: "The words of this note were not kept when it was dropped, so it cannot be brought back." };
+      return { ok: false, say: "This note is not among the dropped ones any more. Read the page again." };
+    });
+  };
+  ctx.app.post("/v1/learning/reviews/:id/drop", async (c) => {
+    let undo = false;
+    try { const v = JSON.parse(await c.req.text()) as unknown; undo = isObj(v) && v["undo"] === true; } catch { /* act() refuses a body it cannot read */ }
+    return undo ? bringBack(c) : onNote(c, "learning.review.drop", (dir, id) => (removeLesson(dir, id) ? { ok: true, say: "Dropped. Runs never read this note. You can bring it back from Dropped." } : gone));
+  });
+  // a taken back change becomes a test for the reviewer: a person's yes to the case as shown (act() refuses a run, an agent and a service)
+  ctx.app.post("/v1/learning/reviews/:id/case", (c) => {
+    let shown = "";
+    return act(c, "learning.review.case", (body) => { shown = typeof body["shown"] === "string" ? body["shown"] : ""; return c.req.param("id") ?? ""; }, async (dir, id) => {
+      const f = caseFile(dir, id);
+      if (!f) return { ok: false, say: "This case is not here any more. Read the page again." };
+      const kept = { ok: true, say: "Kept as a test for the reviewer. It counts the next time the reviewer is scored." };
+      if (f.c.confirmed) return kept;
+      if (shown !== caseShown(f.c)) return { ok: false, say: "This case changed since you read it. Read it again." };
+      writeAtomic(f.path, `${JSON.stringify({ ...f.raw, confirmed: true, confirmed_at: new Date().toISOString() }, null, 2)}\n`);
+      return kept;
+    });
+  });
   ctx.app.post("/v1/learning/alone/allow", (c) => act(c, "learning.alone.allow", kindOf, (dir, kind, by) => learningIo.allowAlone(dir, kind, by)));
   ctx.app.post("/v1/learning/alone/take-back", (c) => act(c, "learning.alone.take_back", kindOf, (dir, kind, by) => learningIo.takeBackAlone(dir, kind, { by, why: "in the Hub" })));
 }
 
 export function mount(ctx: RouteCtx): void {
   mountLearning(ctx);
-  ctx.app.get("/v1/improve/causes", (c) => {
-    const rawSince = c.req.query("since") ?? null, repo = c.req.query("repo") || null;
-    const since = rawSince === null || rawSince === "" ? null : sinceOf(rawSince, Date.now());
-    if (rawSince && since === null) return c.json({ error: "since must be a count of days or hours (30d, 12h) or a date (YYYY-MM-DD)" }, 400);
-    const keys = runKeysMatching(ctx.db, runFilterQuery({ runner: c.req.query("runner"), actor: c.req.query("actor"), model: c.req.query("model") })); // HUB FILTERS R2
-    return c.json({ ...causesFromDb(ctx.db, { repo, since, ...(keys ? { keys } : {}) }), repo, since });
-  });
 }

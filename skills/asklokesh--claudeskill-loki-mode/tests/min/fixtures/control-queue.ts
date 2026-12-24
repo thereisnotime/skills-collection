@@ -216,6 +216,64 @@ await leg("Q7 expiry: an expired lease returns the item to queued with one more 
   eq([r.state, r.attempts, r.losses, r.held_cause], ["queued", 0, 3, "lost_three_times"], "held, not failed"); ok(r.last_error.includes("expired") && r.held_reason.startsWith("Lost three times with no new checkpoint"), `${r.last_error} / ${r.held_reason}`);
   eq(actions(db).filter((a) => a.kind === "queue.expire").map((a) => a.result), ["requeued", "requeued", "held"], "expire rows");
 });
+// steady repair 3 (C3, C4). lost(): one lease that reports the given checkpoints and is then left to expire
+const lost = (db: unknown, s: number, ...beats: Record<string, unknown>[]) => {
+  const l = Q.lease(db, { owner: "w", lease_seconds: 10 }, { now: at(s), limits: LIM });
+  for (const b of beats) eq(Q.heartbeat(db, l.body.item.id, { lease_token: l.body.lease_token, lease_seconds: 10, ...b }, { now: at(s + 1) }).status, 200, "beat");
+  return l;
+};
+const endOf = (db: { query: (s: string) => { get: () => unknown } }) => db.query("select state, losses, held_cause, not_now_since from queue_items").get() as { state: string; losses: number; held_cause: string | null; not_now_since: string | null };
+const A = "a".repeat(40), B = "b".repeat(40);
+await leg("G1 C3 an id seen before is not progress: A and B, then A, then B, each lease lost, is held at the third loss", () => {
+  const db = store(); add(db, "acme/api#1");
+  lost(db, 0, { checkpoint: A }, { checkpoint: B });
+  lost(db, 20, { checkpoint: A });
+  lost(db, 40, { checkpoint: B });
+  eq(Q.lease(db, { owner: "w" }, { now: at(60), limits: LIM }).body.item, null, "nobody is given it");
+  eq([endOf(db).state, endOf(db).losses, endOf(db).held_cause], ["queued", 3, "lost_three_times"], "held");
+  eq(actions(db).filter((a) => a.kind === "queue.checkpoint").length, 2, "one row for each new id");
+});
+await leg("G2 C3 a new id with the same count is not progress", () => {
+  const db = store(); add(db, "acme/api#1");
+  ["1", "2", "3"].forEach((c, i) => lost(db, i * 20, { checkpoint: c.repeat(40), checkpoint_n: 1 }));
+  Q.lease(db, { owner: "w" }, { now: at(60), limits: LIM });
+  eq([endOf(db).losses, endOf(db).held_cause], [3, "lost_three_times"], "held");
+});
+await leg("G3 C3 a higher count is progress: losses and the not-now stretch start again; a count that is no whole number is 400", () => {
+  const db = store(); add(db, "acme/api#1");
+  const first = Q.lease(db, { owner: "w" }, { now: at(0), limits: LIM });
+  Q.release(db, first.body.item.id, { lease_token: first.body.lease_token, provider_wait: true }, { now: at(1), limits: LIM });
+  lost(db, 2);
+  const l = lost(db, 20);
+  eq([endOf(db).losses, endOf(db).not_now_since], [1, at(1).toISOString()], "one loss");
+  for (const checkpoint_n of [-1, 1.5, "2"]) eq(Q.heartbeat(db, l.body.item.id, { lease_token: l.body.lease_token, checkpoint_n }, { now: at(21) }).status, 400, `checkpoint_n ${checkpoint_n}`);
+  Q.heartbeat(db, l.body.item.id, { lease_token: l.body.lease_token, lease_seconds: 10, checkpoint: A, checkpoint_n: 1 }, { now: at(21) });
+  eq([endOf(db).losses, endOf(db).not_now_since], [0, null], "count 1");
+  lost(db, 40, { checkpoint: B, checkpoint_n: 2 });
+  eq(endOf(db).losses, 0, "count 2");
+});
+await leg("G4 C4 Loki's own wait starts the not-now stretch again: a reset 26 hours ahead and one more not-now after it is not held", () => {
+  const db = store(); add(db, "acme/api#1");
+  const notNow = (s: number, nb?: number) => {
+    const l = Q.lease(db, { owner: "w" }, { now: at(s - 1), limits: LIM });
+    return Q.release(db, l.body.item.id, { lease_token: l.body.lease_token, provider_wait: true, ...(nb === undefined ? {} : { not_before: at(nb).toISOString() }) }, { now: at(s), limits: LIM });
+  };
+  notNow(2, 26 * 3600);
+  const r = notNow(26 * 3600 + 120);
+  eq([r.body.held, endOf(db).held_cause, endOf(db).not_now_since], [undefined, null, at(26 * 3600 + 120).toISOString()], "not held, a new stretch");
+});
+// plant: start the stretch again after any passed not_before
+await leg("G4b C4 the short pause between two tries does not start the stretch again: a provider that stays away for 24 hours holds the item", () => {
+  const db = store(); add(db, "acme/api#1");
+  for (let s = 10; s <= 25 * 3600 && endOf(db).held_cause === null; s += 1860) {
+    const l = Q.lease(db, { owner: "w" }, { now: at(s - 1), limits: LIM });
+    Q.release(db, l.body.item.id, { lease_token: l.body.lease_token, ending: "not_now", not_before: at(s + 1800).toISOString() }, { now: at(s), limits: LIM });
+  }
+  eq(endOf(db).held_cause, "not_now_24h", "held");
+});
+await leg("G5 C3 the comparison with the last checkpoint is gone", () => {
+  ok(!readFileSync(join(CP, "server/routes/queue.ts"), "utf8").includes("b.checkpoint !== r.last_checkpoint"), "one rule for progress");
+});
 await leg("R7 review 2 item 4: an hour after a 10 s lease ran out (no sweep in between), the holder renews it while nobody else took it (13.4.0), release is 409 and the item is queued with one loss; complete by that last holder is still taken; once another took it, the heartbeat is 409", () => {
   for (const how of ["heartbeat", "release", "complete"] as const) {
     const db = store(); add(db, "acme/api#1");
@@ -521,12 +579,11 @@ await leg("C15 review S2: two checkouts with no GitHub origin on one store: #3 q
   eq(Q.enqueue((a.db as unknown as { $client: import("bun:sqlite").Database }).$client, { kind: "start", ref: "#4" }).body.code, "bad_repo", "the server refuses a bare #N with no checkout repo");
   a.close();
 });
-await leg("C16 review S4: two workers in one checkout never run at once; a run refused because another loki run is active is handed back (queued, no attempt), never failed, and runs later", async () => {
+await leg("C16 review S4: two workers in one checkout never run at once", async () => {
   const a = mk({ queue: true }), d = checkout("c16"), c = cli(a, d);
   await c.run(["add", "#1", "#2", "#3", "#4"]);
-  let now = 0, top = 0, refused = 0; const ran: string[] = [];
+  let now = 0, top = 0; const ran: string[] = [];
   const runner = async (ref: string) => {
-    if (ref.endsWith("#2") && refused++ === 0) { const e = GUARD_STDERR(4242, d); return { rc: 1, output: e, stderr: e }; }
     now++; top = Math.max(top, now); await new Promise((r) => setTimeout(r, 30)); now--; ran.push(ref); return { rc: 0, output: "" };
   };
   const stop = new AbortController();
@@ -540,8 +597,6 @@ await leg("C16 review S4: two workers in one checkout never run at once; a run r
   if (capWas === undefined) delete process.env.LOKI_QUEUE_MAX_ACTIVE_PER_REPO; else process.env.LOKI_QUEUE_MAX_ACTIVE_PER_REPO = capWas;
   eq(top, 1, "at most one run at a time in one checkout");
   eq((sqlite.query("select state, count(*) n from queue_items group by state").all() as { state: string; n: number }[]).map((r) => [r.state, r.n]), [["done", 4]], "all four done, none failed");
-  eq((sqlite.query("select attempts from queue_items where ref = 'acme/api#2'").get() as { attempts: number }).attempts, 0, "no attempt counted");
-  eq((sqlite.query("select count(*) n from actions where kind = 'queue.release'").get() as { n: number }).n, 1, "one queue.release row");
   ok(!existsSync(join(d, ".loki/queue-work.lock")), "the lock is gone after both stop");
   a.close();
 });
@@ -630,16 +685,13 @@ await leg("C20 review 2 item 5: the store took #5 but the answer was lost, so #5
   ok(!existsSync(join(d, ".loki/queue-ran-offline.json")) || JSON.parse(readFileSync(join(d, ".loki/queue-ran-offline.json"), "utf8")).items.length === 0, "the record is cleared");
   a.close();
 });
-await leg("C21 review 2 item 1: a run that fails while quoting the guard's sentence is a failed run (not handed back); the guard's own block after a run directory was made is a run too", async () => {
+await leg("C21: a run that exits 1 with the old shared-checkout refusal on stderr is a failed run like any other, never handed back", async () => {
   const a = mk({ queue: true }), d = checkout("c21"), c = cli(a, d);
-  await c.run(["add", "#1", "#2"]);
-  const quote = `building...\nlog: Error: another loki run (pid 4242) is active in this checkout (${d}).\ntests failed\n`;
-  eq(await c.run(["work", "--once"], { runner: async () => ({ rc: 1, output: quote, stderr: quote }) }), 1, "a failed run");
-  eq(await c.run(["work", "--once"], { runner: async () => { mkdirSync(join(d, ".loki/runs/e10-x"), { recursive: true }); const e = GUARD_STDERR(4242, d); return { rc: 1, output: e, stderr: e }; } }), 1, "a run that made its run directory");
-  eq(((await call(a, "GET", "/v1/queue/items")).body.items as { state: string }[]).map((i) => i.state), ["failed", "failed"], "both failed, none released");
+  await c.run(["add", "#1"]);
+  eq(await c.run(["work", "--once"], { runner: async () => { const e = GUARD_STDERR(4242, d); return { rc: 1, output: e, stderr: e }; } }), 1, "a failed run");
+  eq(((await call(a, "GET", "/v1/queue/items")).body.items as { state: string }[]).map((i) => i.state), ["failed"], "failed, not released");
   const sqlite = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
   eq((sqlite.query("select count(*) n from actions where kind = 'queue.release'").get() as { n: number }).n, 0, "no hand-back");
-  ok(queueCmd.isGuardRefusal({ rc: 1, stderr: GUARD_STDERR(7, "/r") }, false) && !queueCmd.isGuardRefusal({ rc: 2, stderr: GUARD_STDERR(7, "/r") }, false), "the guard block itself, exit 1 only");
   a.close();
 });
 await leg("C22 review 2 item 2: the checkout lock is taken over when empty or unreadable past 5 s, a symlink, another host's past 10 min, or this host's with a dead or reused pid; it is respected when fresh", async () => {
@@ -1578,6 +1630,25 @@ await leg("X4 the name of the person who asked in chat or the tracker is kept wh
 await leg("X5 /health of a Hub other machines reach names its folder and its database to nobody without the owner's token, also before the first token exists", async () => {
   const a = twoOrgs({ loopbackOnly: false }), seen = async (o: { tok?: string; peer?: string }) => { const b = (await call(a, "GET", "/health", o)).body; return ["install_path" in b, "db" in b]; };
   eq([await seen({ peer: "10.0.0.9" }), await seen({ peer: "10.0.0.9", tok: "own" }), await seen({})], [[false, false], [true, true], [true, true]], "another machine, the owner there, this machine");
+  a.close();
+});
+
+await leg("GP4 --any-repo takes looks: a look of another repository that cannot be copied ends with its reason, never left leased", async () => {
+  const a = mk({ queue: true }), d = checkout("gp4"), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
+  const made = Q.enqueue(db, { kind: "look", ref: "look:look-0123456789abcdef", repo: "acme/web", max_attempts: 1, request: { text: "read it" } }, { internal: { changeId: "look-0123456789abcdef" } });
+  const id = (made.body.item as { id: string }).id;
+  const c = cli(a, d, { GH_HOST: "nowhere.invalid" });
+  await c.run(["work", "--once", "--any-repo"], { runner: gpRunner([]) });
+  const row = db.query("select state, result from queue_items where id = ?").get(id) as { state: string; result: string | null };
+  ok(row.state !== "leased" && row.state !== "queued" && (row.result ?? "").includes("The look could not get a copy of this repository"), JSON.stringify(row));
+  a.close();
+});
+await leg("GP5 a start of 2 issues with 3 tries reaches each queued start as 3; no tries reads as 1", async () => {
+  const a = mk({ queue: true }), db = (a.db as unknown as { $client: import("bun:sqlite").Database }).$client;
+  const triesOf = () => (db.query("select request from queue_items where kind = 'start' order by rowid").all() as { request: string | null }[]).map((r) => (JSON.parse(r.request ?? "{}") as { tries?: number }).tries ?? 1);
+  await call(a, "POST", "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [21, 22], tries: 3 } });
+  await call(a, "POST", "/v1/repos/start-issues", { body: { repo: "acme/api", numbers: [23] } });
+  eq(triesOf(), [3, 3, 1], "tries");
   a.close();
 });
 

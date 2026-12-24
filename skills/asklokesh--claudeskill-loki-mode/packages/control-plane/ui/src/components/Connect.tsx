@@ -9,10 +9,10 @@ import { getConnections, getNoticeChoice, HttpError, putNoticeChoice, removeConn
 import { dot, plainScope } from "../lib/model";
 import { href, setQuery, useRoute } from "../lib/router";
 import { useDo } from "./Admin";
-import { Button, ConfirmDialog, Fold, PageHead, ReorderList, SidePanel } from "./Controls";
-import { Icon, type IconId, type Tone } from "./Icon";
+import { Button, ConfirmDialog, Fold, ReorderList, SidePanel } from "./Controls";
+import { StateWord, type Weight } from "./LabelWord";
 import { DataTable, FilterBar, type Column } from "./Table";
-import { Empty, ErrorNote, FactList, Loading, Note, Tag, Time } from "./Status";
+import { Empty, FactList, Loading, Note, Tag, Time, Unread } from "./Status";
 
 /** What leaves the network when the check runs, one line each, and the file in the loki-mode repository that shows it. docs/verify-pr.md has the same
  *  lines: change both together. A line that is not proven is taken out, not softened. */
@@ -41,11 +41,11 @@ export function ConnectDetails({ startOpen = false }: { startOpen?: boolean }) {
           <p className="lk-f2">{NETWORK_NOTE}</p>
           <h2>Ways to run the Hub</h2>
           <p className="lk-f2">One machine, listening on this machine only:</p>
-          <pre className="lk-log" tabIndex={0}>loki control serve</pre>
+          <pre className="lk-code" tabIndex={0}>loki control serve</pre>
           <p className="lk-f2">A container, with one volume for the record (built from this repository, no image is published). It listens on every address, so it refuses to start without LOKI_CONTROL_TOKEN:</p>
-          <pre className="lk-log" tabIndex={0}>{"docker build -f docker/Dockerfile.control-plane -t loki-control-plane .\ndocker run -p 47821:47821 -e LOKI_CONTROL_TOKEN -v loki-control:/data loki-control-plane"}</pre>
+          <pre className="lk-code" tabIndex={0}>{"docker build -f docker/Dockerfile.control-plane -t loki-control-plane .\ndocker run -p 47821:47821 -e LOKI_CONTROL_TOKEN -v loki-control:/data loki-control-plane"}</pre>
           <p className="lk-f2">A cluster, with the chart in this repository (not yet tried on a real cluster):</p>
-          <pre className="lk-log" tabIndex={0}>{"kubectl create secret generic loki-control-token --from-literal=LOKI_CONTROL_TOKEN=...\nhelm install loki-control deploy/helm/control-plane --set controlToken.existingSecret=loki-control-token"}</pre>
+          <pre className="lk-code" tabIndex={0}>{"kubectl create secret generic loki-control-token --from-literal=LOKI_CONTROL_TOKEN=...\nhelm install loki-control deploy/helm/control-plane --set controlToken.existingSecret=loki-control-token"}</pre>
           <p className="lk-f2">A run never waits for the Hub. It keeps its record and signed receipt on disk, and <code>loki control backfill</code> sends whatever did not arrive. To point a runner here, see <a href={href.settings("runners")}>Runners</a>.</p>
         </>
       ) : null}
@@ -58,15 +58,15 @@ export const SHARED_HUB = "This Hub serves more than one organisation, so only i
 export const NO_PARTS = "No outside parts were found on this Hub.";
 
 // ---- one word for the state of a part ----
-export interface PartState { word: string; icon: IconId; tone: Tone; action: "Test" | "Connect" | "Fix" | "Put back" | null }
+export interface PartState { word: string; weight?: Weight; action: "Test" | "Connect" | "Fix" | "Put back" | null }
 /** The state of a row in one word, from what the server says it last saw; a part that was not tested yet reads so, and never "Connected". */
 export function stateOf(r: ConnectionRow): PartState {
   const can = r.actions;
-  if (r.off) return { word: "Removed", icon: "closed", tone: "f3", action: can.includes("put_back") ? "Put back" : null };
-  if (r.last_answer === "did not answer") return { word: "Failed", icon: "x", tone: "bad", action: "Fix" };
-  if (r.last_answer === "answered") return { word: r.stand_in || r.mark === "stand-in" ? "Works on a test copy" : "Connected", icon: "check", tone: r.stand_in || r.mark === "stand-in" ? "f2" : "ok", action: can.includes("test") ? "Test" : null };
-  if (r.last_answer === "not called") return { word: "Nothing missing", icon: "check", tone: "f2", action: can.includes("test") ? "Test" : null };
-  return { word: "Not tested yet", icon: "dash", tone: "f3", action: can.includes("test") ? "Test" : "Connect" };
+  if (r.off) return { word: "Removed", weight: "quiet", action: can.includes("put_back") ? "Put back" : null };
+  if (r.last_answer === "did not answer") return { word: "Failed", weight: "look", action: "Fix" };
+  if (r.last_answer === "answered") return { word: r.stand_in || r.mark === "stand-in" ? "Works on a test copy" : "Connected", action: can.includes("test") ? "Test" : null };
+  if (r.last_answer === "not called") return { word: "Nothing missing", action: can.includes("test") ? "Test" : null };
+  return { word: "Not tested yet", weight: "quiet", action: can.includes("test") ? "Test" : "Connect" };
 }
 /** What stops working when a part is removed, in one sentence from the row's own words. */
 export const removeAsk = (r: ConnectionRow): string => `${r.can[0] ? `What it does for you stops until you put it back: ${r.can[0]}` : "What it does for you stops until you put it back."}`;
@@ -91,7 +91,7 @@ export interface TellHereProps { c: NoticeChoice | null; order: readonly string[
 /** Where this person is told, in their order: the first channel that takes a question gets it. The delivery record is under a fold. */
 export function TellHereView({ c, order, error, busy, notice, on }: TellHereProps) {
   const [fold, setFold] = useState(false);
-  if (!c) return error ? <ErrorNote what="Where you are told could not be read." who={error} action={<Button onClick={on.retry}>Try again</Button>} /> : <Loading what="Reading where you are told" rows={2} />;
+  if (!c) return error ? <Unread what="Where you are told could not be read." details={error} retry={on.retry} /> : <Loading what="Reading where you are told" rows={2} />;
   const can = usable(c), spare = can.filter((x) => !order.includes(x)), where = (ch: string): string => c.available.find((x) => x.channel === ch)?.where ?? "";
   const same = order.length === c.channels.length && order.every((x, i) => x === c.channels[i]);
   return (
@@ -140,8 +140,8 @@ export interface PartPanelProps { r: ConnectionRow; says: string | null; busy: b
 export function PartPanel({ r, says, busy, on }: PartPanelProps) {
   const [ask, setAsk] = useState(false), st = stateOf(r), can = r.actions, note = says ?? r.last_note;
   return (
-    <SidePanel title={r.title} onClose={on.close} label={`${r.title}, details`}>
-      <p className="lk-line"><span className="lk-mark"><Icon id={st.icon} tone={st.tone} />{st.word}</span>{r.last_answered_at ? <span className="lk-f3">tested <Time at={r.last_answered_at} /></span> : null}</p>
+    <SidePanel held title={r.title} onClose={on.close} label={`${r.title}, details`}>
+      <p className="lk-line"><StateWord word={st.word} weight={st.weight} />{r.last_answered_at ? <span className="lk-f3">tested <Time at={r.last_answered_at} /></span> : null}</p>
       {note ? <p className="lk-f2">{dot(note)}</p> : null}
       <p>{r.can[0] ?? "What it does is not described yet."}</p>
       {r.can.length > 1 ? <ul>{r.can.slice(1).map((c) => <li key={c}>{c}</li>)}</ul> : null}
@@ -170,15 +170,15 @@ export function ConnectionTable({ data, open, busy, find, kind, state, on }: Con
     return a ? <Button small kind={a === "Fix" ? "quiet" : "plain"} busy={busy && a === "Test"} aria-label={`${a} ${r.title}`} onClick={() => (a === "Test" ? on.test(r) : on.peek(r))}>{a}</Button> : null;
   };
   const cols: Column<ConnectionRow>[] = [
-    { key: "name", label: "Name", cell: (r) => <span className="lk-line"><b className="lk-name lk-cut" title={r.title}>{r.title}</b>{r.stand_in ? <Tag>Test copy</Tag> : null}</span> },
+    { key: "name", label: "Name", cell: (r) => <span className="lk-line"><b className="lk-name lk-cut">{r.title}</b>{r.stand_in ? <Tag>Test copy</Tag> : null}</span> },
     { key: "kind", label: "Kind", from: 1280, w: 140, cell: (r) => KIND_WORD[r.kind] ?? r.kind },
-    { key: "state", label: "State", w: 190, cell: (r) => { const s = stateOf(r); return <span className="lk-mark"><Icon id={s.icon} tone={s.tone} />{s.word}</span>; } },
-    { key: "tested", label: "Last tested", from: 1280, w: 120, num: true, cell: (r) => (r.last_answered_at ? <Time at={r.last_answered_at} /> : <span className="lk-f3">Never</span>) },
+    { key: "state", label: "State", w: 190, cell: (r) => { const s = stateOf(r); return <StateWord word={s.word} weight={s.weight} />; } },
+    { key: "tested", label: "Last tested", from: 1280, w: 120, num: true, cell: (r) => (r.last_answered_at ? <Time at={r.last_answered_at} /> : null) },
     { key: "do", label: "", w: 110, num: true, cell: act },
   ];
   return (
     <DataTable label="Connections" columns={cols} rows={rows} rowId={(r) => r.id} openId={open} onPeek={on.peek} flush
-      summary={(r) => { const s = stateOf(r); return { icon: s.icon, tone: s.tone, title: r.title, facts: `${KIND_WORD[r.kind] ?? r.kind} · ${s.word}`, right: <Icon id="right" /> }; }}
+      summary={(r) => { const s = stateOf(r); return { title: r.title, facts: KIND_WORD[r.kind] ?? r.kind, right: <StateWord word={s.word} weight={s.weight} /> }; }}
       empty={<Empty icon="plug" title="No connection matches">Try fewer letters, or clear a filter.</Empty>} />
   );
 }
@@ -206,13 +206,13 @@ export function Connect() {
   const kinds = data ? data.groups.filter((g) => data.rows.some((r) => r.kind === g.kind)).map((g) => ({ value: g.kind, label: g.title })) : [];
   const openRow = data?.rows.find((r) => r.id === open) ?? null;
   const tests = (data?.rows ?? []).filter((r) => r.actions.includes("test")).length;
-  const body = err && !data ? <ErrorNote what="The outside parts could not be read." who={err.text} action={<Button onClick={() => void load()}>Try again</Button>} />
+  const body = err && !data ? <Unread what="The outside parts could not be read." details={err.text} retry={() => void load()} />
     : data === null ? <Loading what="Reading the outside parts this Hub uses" rows={4} />
     : data.rows.length === 0 ? <Empty icon="plug" title={NO_PARTS} action={<Button onClick={() => void load()}>Read again</Button>} />
     : <ConnectionTable data={data} open={open} busy={busy} find={find} kind={kind} state={state} on={{ test: on.test, peek: (r) => setQuery({ open: r.id }) }} />;
   return (
     <>
-      <PageHead title="Connections" facts={data ? <span>{data.rows.length} outside parts, {tests} you can test</span> : undefined} actions={tests > 0 ? <Button busy={busy} onClick={on.all}>Test all</Button> : undefined} />
+      <div className="lk-line lk-outside"><div className="lk-grow"><h2 className="lk-h2">Outside systems</h2>{data ? <p className="lk-f2">{data.rows.length} outside parts, {tests} you can test</p> : null}</div>{tests > 0 ? <Button busy={busy} onClick={on.all}>Test all</Button> : null}</div>
       <FilterBar search={{ value: find, onChange: setFind, placeholder: "Search in list" }}
         filters={[{ key: "kind", label: "Kind", options: kinds, value: kind, onChange: setKind }, { key: "state", label: "State", options: STATES.map((s) => ({ value: s, label: s })), value: state, onChange: setState }]} />
       {body}

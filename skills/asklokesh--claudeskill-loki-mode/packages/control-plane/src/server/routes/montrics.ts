@@ -1,18 +1,20 @@
 // The Hub's one answer for every number (GET /v1/montrics and what hangs off it). Nothing here counts: the facts are read once (montrics_facts.ts) and every figure, row, list,
 // split and CSV below is the measures module's (loki-ts/src/measures), so the number on the page, the rows behind it, the CSV and the command line cannot disagree.
 // A figure's n and the total of its rows both come from one rowsOf call. Every query is held to the caller's view: their organisation, or the organisations of their company.
-import { eq } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, ne } from "drizzle-orm";
 import type { Context } from "hono";
-import { costPerKeptText, csvOf, figure, rowsOf, sentence, split, splitNote, usdText, weeks } from "../../../../../loki-ts/src/measures/compute.ts";
+import { costPerKeptText, csvOf, figure, kindName, levelsAnswer, rowsOf, scoped, sentence, split, splitNote, usdText, weeks } from "../../../../../loki-ts/src/measures/compute.ts";
+import { checkerModels } from "../../../../../loki-ts/src/runner/router/policy.ts";
 import { MEASURES, SIX } from "../../../../../loki-ts/src/measures/defs.ts";
+import { readerReads, stageRows, type Looks, type PieceTimes, type RunStep, type StageCost, type StageSpan, type TokenSplit } from "../../../../../loki-ts/src/measures/stages.ts";
 import { lastDays, type Facts, type Figure, type MeasureId, type Period, type Row, type Scope, type Whose } from "../../../../../loki-ts/src/measures/types.ts";
-import type { View } from "../../db/company.ts";
+import { within, type View } from "../../db/company.ts";
 import type { Db } from "../../db/migrate.ts";
-import { montricsSettings, orgs } from "../../db/schema.ts";
+import { events, looks, montricsSettings, orgs } from "../../db/schema.ts";
 import { actorLabel } from "../actor.ts";
 import { audit } from "../audit.ts";
 import { currentActor, viewOf } from "../auth.ts";
-import { address, factsOf } from "../montrics_facts.ts";
+import { address, factsOf, ruleFor } from "../montrics_facts.ts";
 import { lastCheck } from "./drift.ts";
 import { shipRecords } from "./ship.ts";
 import type { RouteCtx } from "./index.ts";
@@ -123,11 +125,102 @@ function page(db: Db, a: Asked) {
     time_buckets: BUCKETS.map(([label, lo, hi]) => ({ label, n: times.filter((t) => t >= lo && t < hi).length })),
     removed: f.removed_runs > 0 ? `${f.removed_runs} ${f.removed_runs === 1 ? "run was" : "runs were"} removed from this Hub. The numbers above count what is still here.` : null,
     check: lastCheck(db),
+    rule: ruleFor(db, a.view, p),
     filters: { orgs: uniq(f.pieces.map((x) => x.org)), teams: uniq(f.pieces.flatMap((x) => x.teams)), repos: uniq(f.pieces.map((x) => x.repo)), models: uniq(f.pieces.flatMap((x) => x.tries.map((t) => t.model))) },
     names: f.names ?? { orgs: {}, teams: {} },
     people_names: a.names,
     definitions: (Object.values(MEASURES) as (typeof MEASURES)[MeasureId][]).map((m) => ({ id: m.id, name: m.name, say: m.say, rule: m.rule, unmeasured: m.unmeasured })),
   };
+}
+
+/** Where the time, dollars and tokens of the pieces delivered in the period went. Read only; the events read are those of the runs of pieces the caller's view already holds. */
+function stagesOf(db: Db, a: Asked) {
+  const pieces: PieceTimes[] = [...piecesOf(a, rowsOf("delivered", a.f, a.scope, a.p).map((r) => r.piece_id ?? "")).values()].map((x) => ({
+    id: x.id,
+    asked_at: x.asked_at,
+    started_at: x.tries[0]?.started_at ?? null,
+    ended_at: x.tries[x.tries.length - 1]?.ended_at ?? null,
+    merged_at: x.pr?.merged_at ?? null,
+    live_at: (a.f.delivered ?? []).filter((d) => d.piece_id === x.id && d.live_at !== null).map((d) => d.live_at!).sort()[0] ?? null,
+    runs: x.tries.map((t) => `${t.source_id}/${t.run_id}`),
+  }));
+  const delivered = new Set(pieces.map((x) => x.id));
+  // runs started in the period and scope whose work is not delivered; a piece merged in another period is not "not merged"
+  const open = scoped(a.f, a.scope).pieces
+    .filter((x) => !delivered.has(x.id) && !x.pr?.merged_at)
+    .flatMap((x) => x.tries.filter((t) => t.started_at !== null && t.started_at >= a.p.from && t.started_at < a.p.to))
+    .map((t) => `${t.source_id}/${t.run_id}`);
+  const want = new Set([...pieces.flatMap((x) => x.runs), ...open]);
+  const ids = [...new Set([...want].map((k) => k.slice(k.indexOf("/") + 1)))];
+  const spans: StageSpan[] = [], fullSuite: { run: string; seconds: number }[] = [];
+  const spent: (Omit<StageCost, "own_agents">)[] = [], ownAgents = new Set<string>(), steps: RunStep[] = [];
+  const reads = new Map<string, Parameters<typeof readerReads>[1][number][]>();
+  const back = new Map<string, { seq: number; back: number }>(); // the newest seal of a run that carries a story
+  for (let i = 0; i < ids.length; i += 500) {
+    const found = db.select({ s: events.sourceId, r: events.runId, type: events.type, stage: events.stage, seq: events.seq, d: events.data }).from(events).where(and(inArray(events.type, ["stage.completed", "stage.failed", "cost", "session.started", "work.step", "judge", "review.early", "review.cost", "review.discarded"]), inArray(events.runId, ids.slice(i, i + 500)))).all();
+    for (const e of found) {
+      const run = `${e.s}/${e.r}`, d = e.d as { duration_s?: unknown; checks?: unknown; session_id?: unknown; usd?: unknown; duration_ms?: unknown; source?: unknown; ultracode?: unknown; input_tokens?: unknown; cache_read_tokens?: unknown; cache_creation_tokens?: unknown; output_tokens?: unknown; step?: unknown; key?: unknown; level?: unknown; story?: { rounds?: { totals?: { rounds?: unknown } } } };
+      if (!want.has(run)) continue;
+      if (e.type === "work.step") {
+        if (typeof d.step === "string") steps.push({ run, step: d.step });
+        continue;
+      }
+      const session = typeof d.session_id === "string" ? d.session_id : "";
+      if (e.type === "session.started") {
+        if (session && d.ultracode) ownAgents.add(`${run} ${session}`);
+        continue;
+      }
+      if (e.type === "cost") {
+        // the placeholder zero of an unmetered invoker is not a measured session
+        const usd = typeof d.usd === "number" && !(d.source === "cli-invoker-unmetered" && d.usd === 0) ? d.usd : null;
+        const tokens: TokenSplit | null = typeof d.input_tokens === "number" && typeof d.cache_read_tokens === "number" && typeof d.cache_creation_tokens === "number" && typeof d.output_tokens === "number"
+          ? { fresh: d.input_tokens, read: d.cache_read_tokens, written: d.cache_creation_tokens, out: d.output_tokens }
+          : null;
+        spent.push({ run, stage: e.stage ?? "", session, usd, seconds: typeof d.duration_ms === "number" ? d.duration_ms / 1000 : null, tokens });
+        continue;
+      }
+      if (e.type.startsWith("review.")) {
+        const have = reads.get(run) ?? [];
+        have.push({ type: e.type, stage: e.stage, seq: e.seq, data: d });
+        reads.set(run, have);
+        continue;
+      }
+      if (e.type === "judge") {
+        // a judge call is never a session with a cost event, so nothing is counted twice; a reused answer is logged with usd 0 and adds nothing
+        if (typeof d.usd === "number" && d.usd > 0) spent.push({ run, stage: e.stage ?? "", session: `judge:${String(d.key ?? "")}`, usd: d.usd, seconds: null, tokens: null });
+        continue;
+      }
+      if (e.stage === null) continue;
+      // a seal with no story is not told from one of an older Loki, so it is no record rather than zero rounds
+      if (e.type === "stage.completed" && e.stage === "seal" && d.story && e.seq >= (back.get(run)?.seq ?? e.seq)) {
+        const n = d.story.rounds === undefined ? 0 : d.story.rounds.totals?.rounds;
+        if (typeof n === "number" && Number.isSafeInteger(n) && n >= 0) back.set(run, { seq: e.seq, back: n });
+      }
+      if (typeof d.duration_s === "number") spans.push({ run, stage: e.stage, seconds: d.duration_s });
+      if ((e.stage !== "verify" && e.stage !== "deep") || !Array.isArray(d.checks)) continue;
+      for (const c of d.checks as { name?: unknown; duration_s?: unknown; reused?: unknown }[]) if (typeof c?.name === "string" && c.name.startsWith("full suite") && !c.reused && typeof c.duration_s === "number") fullSuite.push({ run, seconds: c.duration_s });
+    }
+  }
+  for (const [run, of] of reads) spent.push(...readerReads(run, of));
+  const costs: StageCost[] = spent.map((x) => ({ ...x, own_agents: ownAgents.has(`${x.run} ${x.session}`) }));
+  const usdOf = new Map<string, number>();
+  for (const x of costs) if (x.usd !== null) usdOf.set(x.run, (usdOf.get(x.run) ?? 0) + x.usd);
+  const notDelivered = [...new Set(open)].map((run) => ({ run, usd: usdOf.get(run) ?? null }));
+  return { ...stageRows(pieces, spans, fullSuite, costs, notDelivered, steps, [...back].map(([run, x]) => ({ run, back: x.back }))), period: a.p, scope: a.scope, read_at: a.f.read_at, ...looksOf(db, a) };
+}
+
+/** The looks asked for in the period. A look belongs to no run, so under a filter only a run has, none are given. */
+function looksOf(db: Db, a: Asked): { looks?: Looks } {
+  const s = a.scope;
+  if (s.team || s.model || s.person || s.goal || s.cause || s.wait) return {};
+  const where = [gte(looks.at, a.p.from), lt(looks.at, a.p.to), ne(looks.state, "running")];
+  if (a.view) where.push(within(a.view, looks.orgId, looks.repo));
+  if (s.org) where.push(eq(looks.orgId, s.org));
+  const found = db.select({ repo: looks.repo, usd: looks.usd }).from(looks).where(and(...where)).all()
+    .filter((x) => !s.repo || x.repo.toLowerCase() === s.repo || x.repo.toLowerCase().endsWith(`/${s.repo}`));
+  if (found.length === 0) return {};
+  const priced = found.flatMap((x) => (x.usd === null ? [] : [x.usd]));
+  return { looks: { n: found.length, usd: priced.length ? priced.reduce((n, v) => n + v, 0) : null, unpriced: found.length - priced.length } };
 }
 
 /** One CSV cell: quoted when it needs it, and a leading = + - or @ defused so a spreadsheet never runs it as a formula. */
@@ -151,6 +244,10 @@ export function mount(ctx: RouteCtx): void {
     const a = ask(ctx, c);
     return a instanceof Response ? a : c.json(page(db, a));
   });
+  app.get("/v1/montrics/stages", (c) => {
+    const a = ask(ctx, c);
+    return a instanceof Response ? a : c.json(stagesOf(db, a));
+  });
   app.get("/v1/montrics.csv", (c) => {
     const a = ask(ctx, c);
     if (a instanceof Response) return a;
@@ -165,6 +262,13 @@ export function mount(ctx: RouteCtx): void {
     if (by === "person" && !a.names) return err(c, 403, "People's names are off for this organisation. An admin turns them on in the Montrics settings.", "names_off");
     const rows = split(a.f, a.scope, a.p, by as By, address(a.scope, a.p));
     return c.json({ by, rows, note: splitNote(by) });
+  });
+  app.get("/v1/montrics/levels", (c) => {
+    const a = ask(ctx, c);
+    if (a instanceof Response) return a;
+    const never = Object.values(checkerModels(process.env, "claude", "")).map((m) => m.model).filter(Boolean);
+    const answer = levelsAnswer(a.f, a.scope, a.p, address(a.scope, a.p), never), kind = c.req.query("kind");
+    return c.json(kind ? { ...answer, rows: answer.rows.filter((r) => kindName(r.kind) === kindName(kind)) } : answer);
   });
   app.get("/v1/montrics/rows", (c) => {
     const id = measureOf(c);

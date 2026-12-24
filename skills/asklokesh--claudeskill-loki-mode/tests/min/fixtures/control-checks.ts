@@ -64,7 +64,7 @@ const draw = (p: object): string => renderToStaticMarkup(createElement(ck.Checks
 const words = (html: string): string => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 // since 13.18.0 the list is the shared table and a pull request opens in the side panel; its sentence is the cell Why
 const rowsOf = (html: string): { key: string; chip: string; text: string; mark: string }[] => [...html.matchAll(/<tr data-row="([^"]+)"[\s\S]*?<\/tr>/g)].map((m) => ({ key: m[1]!, chip: words(/data-testid="check-result"[^>]*>([\s\S]*?)<\/span><\/span>/.exec(m[0])?.[1] ?? ""), mark: /data-testid="check-result"[^>]*>\s*<svg[^>]*>/.exec(m[0])?.[0] ?? "", text: words(m[0]) }));
-const PANEL = 'class="lk-panel"', panel = (html: string): string => { const i = html.indexOf(PANEL); return i < 0 ? "" : html.slice(html.lastIndexOf("<", i)); };
+const PANEL = 'class="lk-panel', panel = (html: string): string => { const i = html.indexOf(PANEL); return i < 0 ? "" : html.slice(html.lastIndexOf("<", i)); };
 
 await leg("K1 one row per pull request, each chip with its word and the check's own title as the sentence", () => {
   const rows = rowsOf(draw({ query: { show: "all" } })), chip = Object.fromEntries(rows.map((r) => [r.key, r.chip]));
@@ -90,7 +90,7 @@ await leg("K2 the default list holds what needs a person, red first and then blo
   const dev = [pr("acme/web", 21, "Merge into dev", check("OTHER_BRANCH", 3)), WEB[1]!], side = (query: object): string => draw({ known: ["acme/web"], reads: { "acme/web": read(answer("acme/web", dev)) }, query });
   eq(rowsOf(side({ show: "verified" })).map((r) => r.key), ["acme/web#12"], "proven against another branch is not under Verified"); eq(rowsOf(side({ show: "branch" })).map((r) => `${r.key} ${r.chip}`), ["acme/web#21 Verified, other branch"], "it has its own chip and filter");
   const t = words(side({ show: "branch", pr: "acme/web#21" })); ok(t.includes("The proof is against the branch dev , not the default branch. Check who put the tests there") && !t.includes("needs nothing more"), `what to do: ${t.slice(0, 900)}`);
-  ok(!/lk-ok/.test(rowsOf(side({ show: "branch" }))[0]!.mark) && /lk-warn/.test(rowsOf(side({ show: "branch" }))[0]!.mark), "its mark is not green");
+  ok(/data-result="OTHER_BRANCH"><span class="lk-lw" data-testid="state-word"/.test(side({ show: "branch" })), "its word is drawn as the label Verified"); // since the calm Hub a word carries no colour (13.74.0)
 });
 
 await leg("K3 every state has its own sentence and a next step", () => {
@@ -155,7 +155,7 @@ await leg("K4 the detail splits what checkRunFor really writes, for every kind, 
     if (fill) ok(words(detail).includes("Replace the part in angle brackets with your test command first.") && !/<button[^>]*>Copy</.test(detail), `${k}: a line to fill in is not offered to copy`);
     ok(/<time /.test(detail) && !/aria-live="(polite|assertive)"/.test(detail), `${k}: the clock is not read aloud each minute`);
     for (const s of ["the install left out fsevents", "Where it ran"]) ok(!outside.includes(s), `${k}: "${s}" belongs behind Details`);
-    ok(/<summary>Details<\/summary>/.test(detail) && !/<details[^>]* open/.test(detail), `${k}: Details are closed`);
+    ok(/<summary[^>]*>Details<\/summary>/.test(detail) && !/<details[^>]* open/.test(detail), `${k}: Details are closed`);
     ok(detail.includes('href="https://github.com/acme/web/pull/1"') && detail.includes("Open on GitHub"), `${k}: the link to GitHub`);
   }
   const tested = ck.blocksOf(ck.splitCheck(runOf("TESTED").output.summary).next).filter((b: { t: string }) => b.t === "code");
@@ -207,7 +207,7 @@ try {
   browser = await launch();
   if (!browser) console.log(process.env["CI"] ? "FAIL K6 to K8: no Chrome on this machine, and this is CI" : "SKIP K6 to K8: no Chrome on this machine");
   else {
-    const built = await Bun.build({ entrypoints: [join(UI, "src/main.tsx")], outdir: dir, target: "browser", define: { "process.env.NODE_ENV": '"production"' } });
+    const built = await Bun.build({ entrypoints: [join(UI, "src/main.tsx")], outdir: dir, target: "browser", external: ["/fonts/*"], define: { "process.env.NODE_ENV": '"production"' } });
     ok(built.success, `the UI did not build: ${built.logs.join(" ").slice(0, 300)}`);
     writeFileSync(join(dir, "index.html"), '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Loki Hub</title><link rel="icon" href="data:,"><link rel="stylesheet" href="main.css"></head><body><div id="root"></div><script type="module" src="main.js"></script></body></html>');
     const asked: string[] = [], live = (a: object): object => { const shift = Date.now() - NOW; return JSON.parse(JSON.stringify(a), (_k, v) => (typeof v === "string" && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(Date.parse(v) + shift).toISOString() : v)); };

@@ -1,6 +1,7 @@
 // Integration of a goal (#967): what one landed order's checks are and in which folder each ran, who is at fault when an order that passed alone fails beside the
 // others, and the closing check of the whole goal on its final tree. New file: util/group_integrate.ts owns the merge itself (mergeOnePart, shared with the Hub
 // workers); this decides what is run after it. The merge, the reruns and what is green are code; whose fault a failure is is a model's judgment.
+import type { Workspace as WsConfig } from "../workspace/config.ts";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import type { ProofRerun } from "../engine10/proof_rerun.ts";
@@ -8,6 +9,7 @@ import { readEvents } from "../engine10/events.ts";
 import { judge } from "../features/opus_consult.ts";
 import { withoutDeployCredentials } from "../ship/credentials.ts";
 import { plainTestEnv } from "../util/check_result.ts";
+import { lineHolds } from "../util/gauge.ts";
 import { label, notCounted, type ProofBlock, proofBlock, readProof } from "../util/label_gate.ts";
 import { safeGit } from "../util/safe_git.ts";
 import { cmdSilenceS } from "../engine10/types.ts";
@@ -62,6 +64,19 @@ export async function runCommand(tree: string, c: OrderCommand, run: RunCheck): 
 /** A red command as a person reads it. */
 export const redLine = (r: CommandRun): string => { const at = r.cwd === "." ? "" : ` in ${r.cwd}`; return r.silent ? `\`${r.cmd}\`${at} printed nothing for ${cmdSilenceS()}s and was stopped` : `\`${r.cmd}\`${at} exits ${r.exitCode}`; };
 
+// ---------- the workspace's own check ----------
+/** loki.yaml `integration.command`, run once over the final trees. `trees`: loki.yaml `repo` value to checkout, the home repository first (the command runs
+ *  there, and reaches each tree through LOKI_WS_DIR_<KEY>). Null when the workspace names no command. */
+export async function runWorkspaceCheck(ws: WsConfig, trees: Record<string, string>, run: RunCheck): Promise<CommandRun | null> {
+  const cmd = ws.integration?.command;
+  if (!cmd) return null;
+  const home = Object.values(trees)[0];
+  if (!home) return null;
+  const exports = Object.entries(trees).map(([repo, tree]) => `export LOKI_WS_DIR_${repo.replace(/[^A-Za-z0-9]/g, "_").toUpperCase()}='${tree.replace(/'/g, `'\\''`)}';`).join(" ");
+  const r = await runCommand(home, { cmd: `${exports} ${cmd}`, cwd: "." }, run);
+  return { ...r, cmd };
+}
+
 // ---------- whose fault a failed integration is ----------
 export type FaultCause = "order" | "other" | "together" | "environment";
 export interface Fault { cause: FaultCause; order: string | null; reason: string; by: "model" | "rule" }
@@ -98,7 +113,7 @@ const relPath = (repoDir: string, p: string): string => { const r = relative(rep
  *  has a passing check and no failing one there, and is then bound to that tree; any other line reopens. No session runs. The result is written beside the
  *  record (<record>.close-<n>.json) and is the closing part's receipt; it reads VERIFIED only when every goal line that is not dropped is green. */
 export async function closeOnFinal(repoDir: string, treeDir: string, p: R.Program, n: number, d: CloseDeps,
-  multi?: { treeOf: (x: R.ProgramPart) => string; nameOf: (x: R.ProgramPart) => string; trees: Record<string, string> }): Promise<R.RecordWave> {
+  multi?: { treeOf: (x: R.ProgramPart) => string; nameOf: (x: R.ProgramPart) => string; trees: Record<string, string> }, wsRun?: CommandRun | null): Promise<R.RecordWave> {
   // Fleet lane 10: with several repositories each line is re-proved on the final tree of the repository its proving part changed; a line that needs
   // several repositories (needs) only in a workspace that holds each of their final trees side by side, under its checkout folder name, with the proving
   // part's repository as the working folder. A repository the line needs that has no final tree here leaves it open: proven in one is not proven.
@@ -127,9 +142,9 @@ export async function closeOnFinal(repoDir: string, treeDir: string, p: R.Progra
     const own = bx ? multi!.nameOf(bx) : ".", spanning = !!multi && (l.needs ?? []).some((x) => x !== own), states = spanning && (l.needs ?? []).some((x) => multi!.trees[co.contractStep(x)]) ? [false, true] : [false], wss = spanning ? states.map((last) => workspace(l, own, last)) : [null], ws = wss.find((w) => w && "why" in w) ?? wss.at(-1) ?? null;
     if (ws && "why" in ws) { rows.push({ line: l.id, part: by.part, receipt: by.receipt, green: false, needs: l.needs, why: ws.why }); Object.assign(l, { state: "open", proven_by: null, proven_on: null, proven_across: null }); continue; }
     const dirs = ws ? wss.map((w) => (w as { dir: string }).dir) : [bx ? multi!.treeOf(bx) : treeDir], td = dirs.at(-1)!, across = ws ? Object.assign({}, ...wss.map((w) => (w as { trees: Record<string, string> }).trees)) as Record<string, string> : null, keyOf = (dir: string): string => `${dir}\u0000${runDir}`;
-    let item = 0, held: ProofBlock | null = null, off: string | null = null; try { const j = JSON.parse(readFileSync(rp, "utf8")) as { issue_acceptance?: unknown }; held = readProof(j); off = notCounted(j); item = (Array.isArray(j.issue_acceptance) ? j.issue_acceptance as { line?: unknown }[] : []).findIndex((r) => typeof r.line === "string" && r.line.startsWith(`[${l.id}] `)) + 1; } catch { /* no receipt: reopens */ }
+    let item = 0, words = "", held: ProofBlock | null = null, off: string | null = null; try { const j = JSON.parse(readFileSync(rp, "utf8")) as { issue_acceptance?: unknown }; held = readProof(j); off = notCounted(j); const its = Array.isArray(j.issue_acceptance) ? j.issue_acceptance as { line?: unknown }[] : []; item = its.findIndex((r) => typeof r.line === "string" && r.line.startsWith(`[${l.id}] `)) + 1; words = String(its[item - 1]?.line ?? ""); } catch { /* no receipt: reopens */ }
     for (const dir of dirs) if (!cache.has(keyOf(dir)) && item) { let r: import("../engine10/proof_rerun.ts").ProofRerun | null = null; try { r = await reprove(dir, runDir); } catch { r = null; } cache.set(keyOf(dir), r); }
-    const greenIn = (dir: string): boolean => { const r = cache.get(keyOf(dir)) ?? null, x = r && !r.refused ? r.lines[String(item)] : undefined; return !!x && x.proved > 0 && x.failed === 0; };
+    const greenIn = (dir: string): boolean => lineHolds(cache.get(keyOf(dir)) ?? null, item, words);
     const green = item > 0 && off === null && dirs.every(greenIn), rr = item ? cache.get(keyOf(dirs.find((dir) => !greenIn(dir)) ?? td)) ?? null : null, e = rr && !rr.refused ? rr.lines[String(item)] : undefined;
     rows.push({ line: l.id, part: by.part, receipt: by.receipt, item, proved: e?.proved ?? 0, failed: e?.failed ?? 0, green, ...(multi ? { repo: own } : {}), ...(across ? { needs: l.needs, across } : {}), ...(green ? {} : { why: !item ? "its receipt lists no row for it" : off !== null ? `its part is not counted: ${off}` : !rr ? "the part kept no proof script to re-run" : rr.refused ? `the kept script was not run: ${rr.refused}` : ws ? "its check did not pass with the repositories it needs side by side" : "its check did not pass on the final tree" }) });
     if (green) parts.set(by.receipt, held);
@@ -158,6 +173,7 @@ export async function closeOnFinal(repoDir: string, treeDir: string, p: R.Progra
     for (const l of p.rec.acceptance) if (l.state === "proven" && l.proven_by?.part === x.id) Object.assign(l, { state: "open", proven_by: null, proven_on: null, ...(multi ? { proven_across: null } : {}) });
     for (const row of rows) if (row["part"] === x.id) Object.assign(row, { green: false, why });
   }
+  if (wsRun) commands.push({ order: "workspace", cmd: wsRun.cmd, cwd: wsRun.cwd, exit: wsRun.silent && wsRun.exitCode === 0 ? 1 : wsRun.exitCode }); // it can only take the label down
   const all = rows.length > 0 && rows.every((r) => r["green"] === true) && commands.every((c) => c.exit === 0), facts = { children: [...parts.values()] }, verdict = label(all ? "VERIFIED" : "NOT_PROVEN", facts), id = `close-${n}`, file = p.path.replace(/\.json$/, `.${id}.json`);
   try { writeFileSync(file, JSON.stringify({ program: p.rec.spec_sha256.slice(0, 16), head, tree, at: new Date().toISOString(), verdict, proof: proofBlock(facts), lines: rows, commands, ...(multi ? { repos: Object.fromEntries(Object.entries(multi.trees).map(([k, v]) => [k, { head: sha(v, "HEAD"), tree: sha(v, "HEAD^{tree}") }])) } : {}) }, null, 2) + "\n"); } catch (e) { throw new rg.ProgramWriteError(`the closing check could not be written (${(e as Error).message})`); }
   const wave = rg.addProgramWave(p, [{ id, title: "Re-prove every goal line on the final tree", slice: "Loki re-ran each proving part's kept proof script on the final tree." }]);

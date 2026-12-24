@@ -111,7 +111,7 @@ Never commit secrets to version control:
 # Create .env file
 cat > .env << 'EOF'
 ANTHROPIC_API_KEY=sk-ant-xxx
-LOKI_SLACK_WEBHOOK=https://hooks.slack.com/xxx
+LOKI_SLACK_WEBHOOK_URL=https://hooks.slack.com/xxx
 EOF
 
 # Add to .gitignore
@@ -124,8 +124,7 @@ Webhook URLs should be stored in environment variables:
 
 ```bash
 # Secure storage
-export LOKI_SLACK_WEBHOOK="$(<~/.secrets/slack-webhook)"
-export LOKI_DISCORD_WEBHOOK="$(<~/.secrets/discord-webhook)"
+export LOKI_SLACK_WEBHOOK_URL="$(<~/.secrets/slack-webhook)"
 ```
 
 ---
@@ -196,7 +195,7 @@ run's event log and receipt. Full details: [[Audit Logging]].
 Removed: the hash-chained dashboard audit log under `~/.loki/dashboard/audit/`,
 its syslog forwarding, `loki enterprise audit`, and `LOKI_ENTERPRISE_AUDIT` /
 `LOKI_AUDIT_SYSLOG_*`. Nothing has written that log since the Python dashboard
-server was removed; `python3 dashboard/audit.py verify <dir>` still checks one
+server was removed; `python3 autonomy/lib/audit_verify.py verify <dir>` still checks one
 an older install left.
 
 ---

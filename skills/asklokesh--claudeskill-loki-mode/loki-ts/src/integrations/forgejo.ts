@@ -8,6 +8,8 @@ import { hostText, restHost, sameSecret } from "./git_plain.ts";
 import type { RestChange, RestDialect, Wire } from "./git_plain.ts";
 
 type J = Record<string, unknown>;
+/** Forgejo's dialect has no threads part, so findings are never placed there; this is what a person is told. */
+export const NO_THREADS = "Forgejo has no call to close a thread, so findings stay in the pull request text.";
 const obj = (v: unknown): J => (v && typeof v === "object" && !Array.isArray(v) ? (v as J) : {});
 const arr = (v: unknown): J[] => (Array.isArray(v) ? v.map(obj) : []);
 const unreadable = (what: string): { ok: false; reason: string; retryable: true; unsure: true } => ({ ok: false, reason: `${what} returned an answer Loki could not read`, retryable: true, unsure: true });
@@ -75,11 +77,18 @@ const forgejo: RestDialect = {
     const j = obj(r.json), s = j["state"];
     if (s !== "open" && s !== "closed") return { ok: false, reason: "Forgejo gave a state Loki does not know", retryable: false, unsure: true };
     const sha = obj(j["head"])["sha"];
-    return { ok: true, value: { state: j["merged"] === true ? "merged" : s, head: typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null } };
+    const merged = j["merged"] === true;
+    return { ok: true, value: {
+      state: merged ? "merged" : s,
+      head: typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha) ? sha : null,
+      merge_commit: merged ? hostText(j["merge_commit_sha"], 100) || null : null,
+      merged_by: merged ? hostText(obj(j["merged_by"])["login"], 100) || null : null,
+      base: hostText(obj(j["base"])["ref"], 201) || null,
+    } };
   },
   async list(w) {
     const r = await pages(w, "/pulls?state=open"); if (!r.ok) return r;
-    return { ok: true, value: r.value.filter((x) => num(x) !== null && typeof obj(x["head"])["ref"] === "string").map((x) => ({ change: num(x)!, title: hostText(x["title"], 500), head: String(obj(x["head"])["ref"]), draft: x["draft"] === true || DRAFT.test(hostText(x["title"], 500)) })) };
+    return { ok: true, value: r.value.filter((x) => num(x) !== null && typeof obj(x["head"])["ref"] === "string").map((x) => ({ change: num(x)!, title: hostText(x["title"], 500), head: String(obj(x["head"])["ref"]), draft: x["draft"] === true || DRAFT.test(hostText(x["title"], 500)), fork: obj(x["head"])["repo_id"] !== obj(x["base"])["repo_id"] })) };
   },
   async issue(w, n) {
     const r = await w.get(`/issues/${n}`); if (!r.ok) return r;

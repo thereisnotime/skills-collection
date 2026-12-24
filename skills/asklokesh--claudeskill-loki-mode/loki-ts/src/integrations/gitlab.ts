@@ -3,7 +3,7 @@
 // read from LOKI_GITLAB_TOKEN only. A merge request is a "change"; a draft is GitLab's own "Draft: " title form.
 import type { AdapterResult } from "./adapter.ts";
 import { hostText, restHost, sameSecret } from "./git_plain.ts";
-import type { RestChange, RestDialect, Wire } from "./git_plain.ts";
+import type { RestChange, RestDialect, RestThreads, Wire } from "./git_plain.ts";
 import type { SourceControlAdapter } from "./adapter.ts";
 
 type J = Record<string, unknown>;
@@ -24,7 +24,40 @@ async function pages(w: Wire, path: string): Promise<AdapterResult<J[]>> {
 }
 const iid = (j: J): string | null => (Number.isInteger(j["iid"]) ? String(j["iid"]) : null);
 
+// Line threads are merge request discussions: https://docs.gitlab.com/api/discussions/
+const discussion = (id: string, thread: string): string => `/merge_requests/${id}/discussions/${encodeURIComponent(thread)}`;
+const done = (r: Awaited<ReturnType<Wire["send"]>>): AdapterResult => (r.ok ? { ok: true, value: undefined } : r);
+const threads: RestThreads = {
+  // GET /api/v4/user (https://docs.gitlab.com/api/users/): the account of the key.
+  async me(w) { const r = await w.top("/api/v4/user"); if (!r.ok) return r; const u = obj(r.json)["username"]; return typeof u === "string" && u ? { ok: true, value: u } : unreadable("GitLab"); },
+  // GET .../merge_requests/:iid/discussions: every thread with its notes. A system note is GitLab's own notice, not a person's words.
+  async list(w, id) {
+    const r = await pages(w, `/merge_requests/${id}/discussions`); if (!r.ok) return r;
+    return { ok: true, value: r.value.map((d) => {
+      const notes = arr(d["notes"]).filter((n) => n["system"] !== true);
+      return { id: hostText(d["id"], 100), resolved: notes[0]?.["resolvable"] !== true || notes[0]["resolved"] === true, notes: notes.map((n) => ({ body: hostText(n["body"], 200_000), by: hostText(obj(n["author"])["username"], 255) })) };
+    }) };
+  },
+  // GET .../merge_requests/:iid/versions (https://docs.gitlab.com/api/merge_requests/): the three commits a position names, from the version at this head.
+  async placer(w, id, head) {
+    const r = await pages(w, `/merge_requests/${id}/versions`); if (!r.ok) return r;
+    const v = r.value.find((x) => x["head_commit_sha"] === head);
+    if (!v || typeof v["base_commit_sha"] !== "string" || typeof v["start_commit_sha"] !== "string") return { ok: false, reason: "GitLab has not read this commit of the merge request yet", retryable: true };
+    const at = { position_type: "text", base_sha: v["base_commit_sha"], start_sha: v["start_commit_sha"], head_sha: head };
+    // POST .../merge_requests/:iid/discussions with position: new_line and no old_line is an added line; both paths are required.
+    return { ok: true, value: async (row) => {
+      const made = await w.send("POST", `/merge_requests/${id}/discussions`, { body: row.text, position: { ...at, new_path: row.path, old_path: row.path, new_line: Math.trunc(row.line) } });
+      return !made.ok && made.status === 400 ? { ok: false, reason: "the code host refused this line", retryable: false } : done(made);
+    } };
+  },
+  // POST .../discussions/:discussion_id/notes: one reply in the thread.
+  async reply(w, id, thread, body) { return done(await w.send("POST", `${discussion(id, thread)}/notes`, { body })); },
+  // PUT .../discussions/:discussion_id with resolved: true.
+  async resolve(w, id, thread) { return done(await w.send("PUT", discussion(id, thread), { resolved: true })); },
+};
+
 const gitlab: RestDialect = {
+  threads,
   system: "gitlab", title: "GitLab", tokenName: "LOKI_GITLAB_TOKEN", pushUser: "oauth2", draftPrefix: "Draft: ", slugOk: /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+$/,
   ownsHost: (host) => host === "gitlab.com",
   headers: (token) => ({ "private-token": token }),
@@ -67,7 +100,7 @@ const gitlab: RestDialect = {
   },
   async reviews(w, id) {
     const ap = await w.get(`/merge_requests/${id}/approvals`); if (!ap.ok) return ap;
-    const notes = await pages(w, `/merge_requests/${id}/notes`); if (!notes.ok) return notes;
+    const notes = await pages(w, `/merge_requests/${id}/notes?sort=asc&order_by=created_at`); if (!notes.ok) return notes;
     const approved = arr(obj(ap.json)["approved_by"]).map((x) => ({ by: hostText(obj(x["user"])["username"], 100), state: "approved" as const, body: "" }));
     const said = notes.value.filter((n) => n["system"] !== true).map((n) => ({ by: hostText(obj(n["author"])["username"], 100), state: "comment" as const, body: hostText(n["body"], 20_000) }));
     return { ok: true, value: [...approved, ...said] };
@@ -76,11 +109,18 @@ const gitlab: RestDialect = {
     const r = await w.get(`/merge_requests/${id}`); if (!r.ok) return r;
     const j = obj(r.json), s = j["state"];
     if (s !== "opened" && s !== "merged" && s !== "closed" && s !== "locked") return { ok: false, reason: "GitLab gave a state Loki does not know", retryable: false, unsure: true };
-    return { ok: true, value: { state: s === "merged" ? "merged" : s === "closed" ? "closed" : "open", head: typeof j["sha"] === "string" && /^[0-9a-f]{40}$/.test(j["sha"]) ? j["sha"] : null } };
+    const merged = s === "merged";
+    return { ok: true, value: {
+      state: merged ? "merged" : s === "closed" ? "closed" : "open",
+      head: typeof j["sha"] === "string" && /^[0-9a-f]{40}$/.test(j["sha"]) ? j["sha"] : null,
+      merge_commit: merged ? hostText(j["merge_commit_sha"], 100) || hostText(j["squash_commit_sha"], 100) || null : null,
+      merged_by: merged ? hostText(obj(j["merge_user"])["username"], 100) || hostText(obj(j["merged_by"])["username"], 100) || null : null,
+      base: hostText(j["target_branch"], 201) || null,
+    } };
   },
   async list(w) {
     const r = await pages(w, "/merge_requests?state=opened"); if (!r.ok) return r;
-    return { ok: true, value: r.value.filter((x) => iid(x) !== null && typeof x["source_branch"] === "string").map((x) => ({ change: iid(x)!, title: hostText(x["title"], 500), head: String(x["source_branch"]), draft: x["draft"] === true || DRAFT.test(hostText(x["title"], 500)) })) };
+    return { ok: true, value: r.value.filter((x) => iid(x) !== null && typeof x["source_branch"] === "string").map((x) => ({ change: iid(x)!, title: hostText(x["title"], 500), head: String(x["source_branch"]), draft: x["draft"] === true || DRAFT.test(hostText(x["title"], 500)), fork: x["source_project_id"] !== x["target_project_id"] })) };
   },
   async issue(w, n) {
     const r = await w.get(`/issues/${n}`); if (!r.ok) return r;

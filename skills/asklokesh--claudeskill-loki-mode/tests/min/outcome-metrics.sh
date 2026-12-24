@@ -353,7 +353,7 @@ const longTask = "fix the login redirect. " + "It must keep the return path and 
 leg("Q11 a quote built from five finished runs is not called a guess; one built from fewer says so and why", !cp.guessReason({ from: "here", runs: 5 }) && cp.guessReason({ from: "here", runs: 1 }) === "only 1 finished run behind it, and the next run can cost more than the highest" && cp.startText(est).includes("this is a guess: only 4 finished runs"), cp.startText(est));
 const nine = Array.from({ length: 9 }, (_, i) => ({ run: `r${i}`, usd: 1 + i / 4, wallS: null })), at = (n: number, within: number) => cp.estimateOf(nine, { n, within }, []);
 leg("Q12 fewer than four of the last five quotes here held: no number, and the line says how many held; four of five, or fewer than five quotes, still give the number", cp.startText(at(5, 3)) === "estimate: No number: the last 5 quotes here held for 3." && cp.bandFor(at(5, 3)) === null && at(5, 4).ok && at(2, 0).ok && cp.startText(at(5, 4)).startsWith("estimate: runs here cost $1.00 to $3.00"), [cp.startText(at(5, 3)), cp.startText(at(5, 4))]);
-leg("Q13 the intake judge's size is the run's size when the rule's reason was the text length threshold; with no judge answer the rule stands", rule.size === "normal" && rule.reasons.some((r: string) => r.includes("chars >")) && sz.effectiveSize(rule, { size: "small", plan_or_skip: "skip", reason: "one redirect fix" }).size === "small" && sz.effectiveSize(rule, null).size === "normal", rule);
+leg("Q13 the intake judge's size is the run's size; with no judge answer the rule stands, and the length of the text is no reason of it", rule.size === "normal" && !rule.reasons.some((r: string) => r.includes("chars")) && sz.effectiveSize(rule, { size: "small", plan_or_skip: "skip", reason: "one redirect fix" }).size === "small" && sz.effectiveSize(rule, null).size === "normal", rule);
 TS
 res="$(mkdir -p "$T/quote-repo" && bun "$QT" "$ROOT/loki-ts/src" "$T/quote-repo" 2>&1)"
 while IFS= read -r l; do case "$l" in PASS\ *) ok "quote ${l#PASS }" ;; *) bad "quote ${l#FAIL }" ;; esac; done <<< "$res"
@@ -386,17 +386,15 @@ qa="$(cd "$ROOT/loki-ts" && bun -e "$QAJS" "$QA/.loki/runs" 2>&1)"
 (cd "$QA" && LOKI_TS_ENTRY="$ROOT/loki-ts/dist/loki.js" bash "$ROOT/bin/loki" stats --outcomes) >"$T/qa-cli.txt" 2>&1
 grep -q 'Quote accuracy  *5 of 6 in range, median error 34%' "$T/qa-cli.txt" && ok "loki stats --outcomes prints the Quote accuracy row" || bad "stats --outcomes text row: $(grep -i quote "$T/qa-cli.txt" | head -2)"
 
-# 11.182.0 run-says (#686). (b) outcomeFor writes a not_proven row for NOT PROVEN and none for SPEC_CONFLICT. (c) not_proven rows leave the
-# router unchanged (isCodeLoss, routeScore, haikuFloorExecutor). (d) A piped LiveLine prints a line per turn, proof run, acceptance
+# 11.182.0 run-says (#686). (b) outcomeFor writes a not_proven row for NOT PROVEN and none for SPEC_CONFLICT. (d) A piped LiveLine prints a line per turn, proof run, acceptance
 # round and review, and repeats the status every 60 s; a terminal gets none of it. The LiveLine cell lives here, not in
 # engine10-e2e-stub.sh, because that file is owned by another lane this round.
-# Planted defects: (b) outcomeFor returns null for NOT PROVEN; (c) haikuFloorExecutor
-# stops skipping not_proven rows; (d) LiveLine.tick never repeats, and separately pipedEvent also runs on a terminal.
+# Planted defects: (b) outcomeFor returns null for NOT PROVEN;
+# (d) LiveLine.tick never repeats, and separately pipedEvent also runs on a terminal.
 RSJS="$T/run-says.ts"
 cat > "$RSJS" <<'TS'
 const SRC = process.argv[2]!, cache = process.argv[3]!;
 const cp = await import(`${SRC}/runner/router/cost_preview.ts`);
-const hi = await import(`${SRC}/runner/router/history.ts`);
 const { LiveLine } = await import(`${SRC}/e10ext/liveline.ts`);
 const out: Record<string, unknown> = {};
 const shape = "ts-lib", W = cp.WALL_KIND;
@@ -405,15 +403,6 @@ const partial = cp.outcomeFor(shape, "claude-sonnet-4", "NOT_PROVEN", 5.42, 1972
 out.partial = partial === null ? null : { verdict: partial.verdict, owner: partial.owner, escalated: partial.escalated, usd: partial.usd, wallS: partial.wallS, wallKind: partial.wallKind };
 out.spec_conflict = cp.outcomeFor(shape, "sonnet", "SPEC_CONFLICT", 1, 10);
 out.already = cp.outcomeFor(shape, "sonnet", "ALREADY_SATISFIED", 1, 10);
-const base = [row("pass", 0.1, "haiku"), row("fail", 0.1, "haiku", "code"), row("pass", 0.1, "haiku"), row("pass", 0.2, "sonnet"), row("pass", 0.2, "sonnet"), row("fail", 0.2, "sonnet", "code")];
-const withNp = [...base, row("not_proven", 3, "haiku"), row("not_proven", 3, "sonnet"), row("not_proven", 3, "haiku", "code")];
-out.router_same = [hi.routeScore(base, shape, "haiku"), hi.routeScore(base, shape, "sonnet")].map((x) => JSON.stringify(x)).join("|") === [hi.routeScore(withNp, shape, "haiku"), hi.routeScore(withNp, shape, "sonnet")].map((x) => JSON.stringify(x)).join("|");
-out.loss_same = base.every((r, i) => hi.isCodeLoss(r) === hi.isCodeLoss(r)) && withNp.slice(base.length).every((r) => hi.isCodeLoss(r) === false);
-// Three haiku rows (one code loss) then a not_proven haiku row: the floor window must still see the first three, so the answer matches the history without it.
-const floorRows = [row("fail", 0.1, "haiku", "code"), row("fail", 0.1, "haiku", "code"), row("pass", 0.1, "haiku")];
-for (const r of floorRows) hi.appendRunOutcome("k-floor-a", r, cache);
-for (const r of [...floorRows, row("not_proven", 5, "haiku"), row("not_proven", 5, "haiku")]) hi.appendRunOutcome("k-floor-b", r, cache);
-out.floor = [hi.haikuFloorExecutor("k-floor-a", shape, cache), hi.haikuFloorExecutor("k-floor-b", shape, cache)].join(",");
 const ev = (type: string, stage: string | null, data: Record<string, unknown> = {}) => ({ v: 1, seq: 0, ts: "2026-01-01T00:00:00Z", run: "r1", type, stage, data });
 const drive = (tty: boolean) => {
   let buf = "", t = 0; const ll = new LiveLine({ tty, write: (s: string) => { buf += s; }, now: () => t, columns: 200, graceS: 0, env: {} });
@@ -435,20 +424,18 @@ TS
 rs="$(cd "$ROOT/loki-ts" && bun "$RSJS" "$ROOT/loki-ts/src" "$T/rs-cache" 2>&1)"
 rsj() { printf '%s' "$rs" | jq -r "$1" 2>/dev/null; }
 [ "$(rsj '.partial|[.verdict,.owner,.escalated,.usd,.wallS,.wallKind]|@json')" = '["not_proven",null,false,5.42,1972,"total-v1"]' ] && [ "$(rsj .spec_conflict)" = "null" ] && [ "$(rsj .already)" = "null" ] && ok "outcomeFor: NOT_PROVEN is a not_proven row; SPEC_CONFLICT and ALREADY_SATISFIED write none" || bad "outcomeFor: $rs"
-[ "$(rsj .router_same)" = "true" ] && [ "$(rsj .loss_same)" = "true" ] && [ "$(rsj .floor)" = "sonnet,sonnet" ] && ok "not_proven rows leave routeScore, isCodeLoss and haikuFloorExecutor unchanged" || bad "router with not_proven rows: $rs"
 [ "$(rsj '.pipe|length')" = "7" ] && [ "$(rsj '.pipe[0]')" = "[implement] implementing  0s  run 0s  spend not measured yet" ] && [ "$(rsj '.pipe[1]|startswith("[implement] turn 2 started  run 2s  spend not measured yet")')" = "true" ] && [ "$(rsj '.pipe[2]')" = "[implement] Loki ran the proof: 30 passed, 0 failed" ] && [ "$(rsj '.pipe[3]')" = "[implement] acceptance check, round 1: 6 of 8 lines met" ] && [ "$(rsj '.pipe[4]')" = "[implement] independent review: block, 12 findings" ] && [ "$(rsj '[.pipe[5],.pipe[6]]|map(startswith("[implement] implementing"))|all')" = "true" ] && ok "piped LiveLine: one stage line, a line per turn, proof, acceptance round and review, two repeats in 130 s of silence" || bad "piped LiveLine: $rs"
 [ "$(rsj '.tty_events|length')" = "0" ] && [ "$(rsj .tty_newline)" = "false" ] && ok "terminal LiveLine: the same events add no line" || bad "terminal LiveLine: $rs"
 
 
 # loki improve TRIAGE: the causes view. The driver (tests/min/fixtures/improve/causes.ts) writes 21 run folders worked out by hand (8 cause
-# groups, 6 skipped runs, one corrupt events file, one corrupt receipt) and holds B1 to B8: groups, counts, distinct tasks, cost with its priced
+# groups, 6 skipped runs, one corrupt events file, one corrupt receipt) and holds B1 to B4 and B6: groups, counts, distinct tasks, cost with its priced
 # count and rank (B1), "not measured" for an unpriced group (B2), fix place, subjects and the many-tasks note (B3), skipped runs in no group and
-# the unknown groups last (B4), `loki improve --json` equal to GET /v1/improve/causes?repo= over the same runs ingested into an in-memory
-# control plane (B5), broken input and the plain text (B6), and a route that never opens the path an event names (B8). B7 (the view) is in
-# control-ui.sh. Planted defects, each run against this driver on 2026-12-07 and restored: (2) add a null cost as 0: B1, B2 and B6 fail.
-# (3) count a cancelled run as finished: B4 fails. (5) merge unknown into model: B1, B2, B3, B4, B6 and B8 fail. (9) read the receipt at the
-# path an event names: both B8 legs fail. (1) rank by cost first: B1 and B3 fail. (4) print the first group's fix place on every group: B6 fails.
-# (6) ignore ?repo=: both B5 legs fail. (8) count tasks by run id: B1 and B3 fail. (10) set the note on repeats of one task: B3 fails.
+# the unknown groups last (B4), broken input and the plain text (B6), and GET /v1/improve/causes answering 404.
+# Planted defects, each run against this driver on 2026-12-07 and restored: (2) add a null cost as 0: B1, B2 and B6 fail.
+# (3) count a cancelled run as finished: B4 fails. (5) merge unknown into model: B1, B2, B3, B4 and B6 fail. (1) rank by cost first: B1 and B3 fail.
+# (4) print the first group's fix place on every group: B6 fails.
+# (8) count tasks by run id: B1 and B3 fail. (10) set the note on repeats of one task: B3 fails.
 res="$(bun "$ROOT/tests/min/fixtures/improve/causes.ts" "$T/improve-causes" 2>&1)"
 while IFS= read -r l; do
     case "$l" in PASS\ *) ok "improve ${l#PASS }" ;; FAIL\ *) bad "improve ${l#FAIL }" ;; esac
@@ -489,7 +476,7 @@ case "$res" in *PASS*) ;; *) bad "change graph driver printed no legs: $(head -3
 # (D3), a squash merge matched (D4), a three-run Change counted once (D5), rates withheld below the minimum sample (D6), a gh failure keeping
 # the old values (D7), no pass or gh call and unchanged CLI output with the switches off (D8), a dropped pr_outcomes table failing nothing (D9),
 # owner-only scope (D10), no GitHub text stored (D11), the per-pass bound at 5000 Changes (D12), and `loki outcomes` with
-# LOKI_OUTCOMES_SOURCE=control (D13; the real bin/loki, committed bundle), the 0013 migration (D15), a full revert pull
+# LOKI_OUTCOMES_SOURCE=control (D13; the real bin/loki, committed bundle; the leg after it holds the bundled bun), the 0013 migration (D15), a full revert pull
 # request page (D16), a pull request resolved by pr view (D17) and the gh jq filter run by the real jq (D18). Planted defects: the driver's header.
 mkdir -p "$T/accuracy-ledger"
 res="$(bun "$ROOT/tests/min/fixtures/accuracy-ledger.ts" "$T/accuracy-ledger" "$HOME/.loki/keys/receipt-ed25519.pem" 2>&1)"; arc=$?
@@ -501,6 +488,22 @@ while IFS= read -r l; do
     case "$l" in PASS\ *) ok "accuracy ledger ${l#PASS }" ;; FAIL\ *) bad "accuracy ledger ${l#FAIL }" ;; esac
 done <<< "$res"
 case "$res" in *PASS*) ;; *) bad "accuracy ledger driver printed no legs: $(head -3 <<< "$res" | tr '\n' ' ')" ;; esac
+
+# ledger with no bun on PATH: cmd_outcomes uses the bundled bun, and with none says what is missing and reads nothing.
+# Plant: put `command -v bun` back in cmd_outcomes.
+NB="$T/nb"
+mkdir -p "$NB/autonomy/lib" "$NB/loki-ts/dist" "$NB/node_modules/@oven/bun-t/bin"
+cp "$ROOT/autonomy/loki" "$NB/autonomy/loki"
+cp "$ROOT/autonomy/lib/bun-entry.sh" "$NB/autonomy/lib/bun-entry.sh"
+ln -s "$ROOT/providers" "$NB/providers"
+ln -s "$(command -v bun)" "$NB/node_modules/@oven/bun-t/bin/bun"
+echo 'console.log(["LEDGER-READ", ...process.argv.slice(2)].join(" "));' > "$NB/loki-ts/dist/loki.js"
+nbrun() { env -u LOKI_TS_ENTRY PATH=/usr/bin:/bin SKILL_DIR="$NB" LOKI_OUTCOMES_SOURCE=control bash "$NB/autonomy/loki" outcomes --json 2>"$T/nb.err"; }
+out="$(nbrun)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "LEDGER-READ outcomes --json" ] && ! grep -q 'needs bun' "$T/nb.err" && ok "ledger with no bun on PATH is read by the bundled bun" || bad "ledger with no bun on PATH: rc=$rc out=$out err=$(head -3 "$T/nb.err")"
+rm -rf -- "$NB/node_modules"
+out="$(nbrun)"; rc=$?
+[ "$rc" -eq 1 ] && [ -z "$out" ] && grep -q '^loki outcomes: the ledger was not read: bun missing' "$T/nb.err" && ok "ledger with no runtime says so and prints nothing" || bad "ledger with no runtime: rc=$rc out=$out err=$(head -3 "$T/nb.err")"
 
 # B3 METERING: GET /v1/cost/metering and `loki stats --metering` (commands/stats.ts runMetering) on an in-memory Control Plane with
 # priced, unpriced (partly priced) and subscription runs in organisations acme (api, web, ops) and beta (lab), teams acme/t1 = api, web and
@@ -578,20 +581,13 @@ while IFS= read -r l; do
 done <<< "$res"
 [ "$(grep -c '^PASS ' <<< "$res")" = 11 ] || bad "metering driver: expected 11 legs, got $(grep -c '^PASS ' <<< "$res"): $(grep -v '^PASS ' <<< "$res" | head -3 | tr '\n' ' ')"
 
-# #760 (c), (d) on the FireLater#101 run (fixtures/display-label-run.json). Planted defects, each turned its leg red on the final F2 commit:
-# hostStage returns null (the "inside implement" leg); the other-sessions part dropped (the run-total leg);
-# improve.ts cost_usd back to runCostUsd only (the improve total leg).
-F2M="$(cd "$ROOT/loki-ts" && FX="$ROOT/tests/min/fixtures/display-label-run.json" bun -e '
-const cb = await import("./src/util/cost_breakdown.ts"), im = await import("./src/metrics/improve.ts");
-const fx = JSON.parse(require("node:fs").readFileSync(process.env.FX, "utf8"));
-console.log("spend=" + cb.stageShareText(fx.events, fx.run_usd).split(";").slice(0, 2).join(";"));
-console.log("stageonly=" + cb.stageShareText(fx.events.filter((e) => e.stage !== "prove" || e.type !== "cost")).split(";")[0]);
+# #760 (d). Planted defect: improve.ts cost_usd back to runCostUsd only (the improve total leg).
+F2M="$(cd "$ROOT/loki-ts" && bun -e '
+const im = await import("./src/metrics/improve.ts");
 const ev = (type, data, stage = null) => ({ v: 1, seq: 0, ts: "2026-12-09T15:51:06Z", run: "e10-x", type, stage, data });
 const rec = im.recordOf({ run_id: "e10-x", events: [ev("run.started", {}), ev("cost", { usd: 1.6 }, "implement"), ev("run.completed", { verdict: "NOT_PROVEN", cost_usd: 2.05 })], receipt: null, applied: [], alive: false, discarded: false });
 console.log("improve=" + rec.cost_usd);
 ' 2>&1)"
-has "#760 (c): Spend names the proof session as inside implement and counts child sessions in the run total" "$F2M" "spend=intake 2%, implement 9%, prove 67% (inside implement), other sessions 22%; top: prove"
-has "#760 (c): with no run total and no nested session the Spend line is as before" "$F2M" "stageonly=intake 13%, implement 87%"
 has "#760 (d): loki improve reads a finished run's recorded total, not the stage events alone" "$F2M" "improve=2.05"
 
 
@@ -736,7 +732,7 @@ MH="$(mktemp -d "${TMPDIR:-/tmp}/loki-run.XXXXXXXX")"
 mres="$(HOME="$MH" TMPDIR="$MH" bun --no-env-file "$ROOT/tests/min/fixtures/measures.ts" "$ROOT" 2>&1)"
 rm -rf "$MH"
 while IFS= read -r l; do case "$l" in PASS\ *) ok "${l#PASS }" ;; FAIL\ *) bad "${l#FAIL }" ;; esac; done <<< "$mres"
-[ "$(grep -c '^PASS ' <<< "$mres")" = 40 ] || bad "measures: expected 40 legs: $(tail -5 <<< "$mres")"
+[ "$(grep -c '^PASS ' <<< "$mres")" = 51 ] || bad "measures: expected 51 legs: $(tail -5 <<< "$mres")"
 
 # The price first (fixtures/price-first.ts): a quote only when the last ones held, a first run from other projects or no number, and what a run costs while it goes and at the end.
 mkdir -p "$T/price-first/home"

@@ -41,7 +41,6 @@ os.chdir(root)
 # present on disk and in the tarball here (a missing build fails the required-entry check below).
 BUILT_AT_PUBLISH = {
     "packages/control-plane/dist/server.js",
-    "packages/control-plane/dist/ask-tools-server.js",
     "packages/control-plane/dist/pg-worker.js",
     "packages/control-plane/ui/dist/",
 }
@@ -85,19 +84,28 @@ elif webapp_tracked:
 res("Purple Lab is removed: no web-app/ folder and no web-app entry in package.json files",
     not os.path.exists("web-app") and not webapp_files and not webapp_packed, webapp_detail)
 
-# The classic Python dashboard server was removed (#677): the tarball keeps dashboard/ library modules only.
+# The classic Python dashboard server was removed (#677): the tarball has no dashboard/ folder.
 classic = [e for e in entries if e in ("dashboard/server.py", "dashboard/requirements.txt", "dashboard/Dockerfile", "dashboard/auth.py") or e.startswith("collab/")]
 classic_listed = [f for f in pkg["files"] if f in ("dashboard/requirements.txt",) or f.startswith("collab")]
 res("the classic dashboard server is removed: no dashboard/server.py, requirements.txt, auth.py or collab/ packed or listed",
-    not classic and not classic_listed and not os.path.exists("dashboard/server.py") and "dashboard/registry.py" in entries,
+    not classic and not classic_listed and not os.path.exists("dashboard/server.py") and "autonomy/lib/project_registry.py" in entries and "autonomy/lib/audit_verify.py" in entries,
     " ".join(classic + classic_listed))
 
 # The slimming release: memory/ and learning/ ship in no channel, and dead modules are gone.
 GONE = ["dashboard/failure_extractor.py", "dashboard/prompt_optimizer.py", "tools/audit-docs.py",
         "providers/managed.py", "agents/managed_registry.py", "tools/hybrid_search.py", "tools/bench_memory_retrieval.py", "autonomy/hooks/store-episode.sh",
-        "magic/core/memory_bridge.py"]
+        "magic/core/memory_bridge.py",
+        "autonomy/voice.sh", "autonomy/migration-agents.sh", "autonomy/issue-parser.sh", "autonomy/hooks/quality-gate.sh",
+        "autonomy/hooks/track-metrics.sh", "autonomy/openspec-adapter.py", "skills/openspec-integration.md",
+        "events/bus.py", "events/bus.ts", "events/__init__.py",
+        "completions/_loki", "completions/loki.bash", "state/sqlite_backend.py", "state/__init__.py", "autonomy/tui.sh",
+        "dashboard/migration_engine.py", "magic/core/prd_scanner.py", "tools/tool-index.py", "tools/regen-state-machine-refs.py",
+        "scripts/dogfood-stats.sh", "tools/cost-attribute.py", "tools/run-replay.py",
+        "tools/index-codebase.py", "tools/token-guard.py", "tools/estimate-run.py", "tools/model-advisor.py", "tools/calibration-audit.py", "tools/preflight.sh",
+        "dashboard/api_releases.py", "dashboard/rigour_integration.py",
+        "dashboard/__init__.py", "dashboard/registry.py", "dashboard/audit.py", "tools/outcome-router.py"]
 gone_packed = [e for e in entries if e.startswith(("memory/", "learning/")) or e in GONE]
-gone_listed = [f for f in pkg["files"] if f.startswith(("memory", "learning")) or f in GONE]
+gone_listed = [f for f in pkg["files"] if f.startswith(("memory", "learning", "state", "completions")) or f in GONE]
 res("memory/, learning/ and the removed modules are not packed or listed (%d files packed)" % len(entries),
     not gone_packed and not gone_listed and not any(os.path.exists(f) for f in GONE),
     " ".join(gone_packed + gone_listed))
@@ -105,6 +113,9 @@ res("memory/, learning/ and the removed modules are not packed or listed (%d fil
 have = set(entries)
 absent = [r for r in required if r not in have]
 res("required runtime entries are packed", not absent, " ".join(absent))
+chunks = {n for e in have if re.match(r"loki-ts/dist/[^/]+\.js$", e) for n in re.findall(r"loki-[0-9a-f]{16}\.js", open(e, encoding="utf-8").read())}
+lost = sorted(n for n in chunks if "loki-ts/dist/" + n not in have)
+res("every chunk the packed dist names is packed (%d)" % len(chunks), chunks and not lost, " ".join(lost[:8]))
 
 import subprocess
 tracked = set(subprocess.run(["git", "ls-files"], capture_output=True, text=True).stdout.split("\n"))
@@ -140,6 +151,12 @@ for e in entries:
             callers.append(e)
 res("the old verifiers are gone: not in the checkout, not packed, and no shipped file names one", not packed and not callers and not any(os.path.exists(f) for f in old_verifiers), " ".join(packed + callers))
 
+# One workspace runner: the first one and what only it used are neither packed nor named by anything that ships.
+old_runner = ["autonomy/lib/%s.py" % n for n in ("workspace", "workspace_comment", "outcome_contract")]
+named_runner = re.compile(r"autonomy/lib/workspace\.py|(?<![\w-])(?:workspace_comment|outcome_contract)\b")
+found = [e for e in entries if e in old_runner or os.path.exists(e) and e.endswith((".sh", ".py", ".ts", ".js", ".json", ".yml")) and not e.startswith("loki-ts/dist/") and named_runner.search(open(e, encoding="utf-8", errors="replace").read())]
+res("the first workspace runner is gone: not in the checkout, not packed, and no shipped file names it", not found and not any(os.path.exists(f) for f in old_runner), " ".join(found))
+
 internal = [e for e in entries if e.startswith("internal/")
             or re.search(r"(ROADMAP|BACKLOG|STRATEGY|MOAT|COMPETITIVE|SCORECARD)[^/]*\.(md|html|txt|json)$", e.split("/")[-1], re.I)]
 res("no internal roadmap, moat, strategy or competitor doc is packed", not internal, " ".join(internal[:8]))
@@ -157,9 +174,31 @@ res("the fetch pin is packed, and every platform package in it has a version and
     "loki-ts/data/agent-sdk/package-lock.json" in have and "loki-ts/data/agent-sdk/package.json" in have and len(pins) >= 6
     and all(str(pin_lock[k].get("integrity", "")).startswith("sha512-") and pin_lock[k].get("version") for k in pins), " ".join(pins))
 
+res("no ask-tools-server.js in the tarball", not any(e.endswith("ask-tools-server.js") for e in entries))
+res("build:server bundles the server once", "ask-tools-server" not in open("packages/control-plane/package.json").read() and "ask-tools-server" not in open("package.json").read())
+if os.path.exists("packages/control-plane/dist/server.js"):
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        db = os.path.join(d, "control.db")
+        open(db, "w").close()
+        env = {k: v for k, v in os.environ.items() if k not in ("PORT", "LOKI_CONTROL_DB_URL")}
+        env.update(LOKI_CONTROL_DB=db, HOME=d)
+        p = subprocess.Popen(["bun", os.path.abspath("packages/control-plane/dist/server.js"), "--ask-tools"], cwd=d, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        init = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "guard", "version": "0"}}}) + "\n"
+        try:
+            out, err = p.communicate(init, timeout=30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out, err = p.communicate()
+        try:
+            name = json.loads(out.split("\n")[0])["result"]["serverInfo"]["name"]
+        except Exception:
+            name = None
+        res("dist/server.js --ask-tools answers initialize and starts no Hub", name == "loki-ask" and "loki-control listening" not in out and p.returncode == 0, (err or out)[:200])
+
 size = json.load(open(pack))[0]["size"]
-# 14 MB since 13.0: company sign-in, the signer and the protocol client are bundled into the Hub server and the engine (12.96 MB measured 2026-12-21)
-res("tarball is under 14 MB (%d bytes)" % size, size < 14 * 1024 * 1024)
+# 12 MB since the Ask tools start from the Hub server file: company sign-in, the signer and the protocol client are bundled into the Hub server and the engine (11086809 bytes measured 2026-12-24)
+res("tarball is under 12 MB (%d bytes)" % size, size < 12 * 1024 * 1024)
 PY
 )"
 printf '%s\n' "$out" | while IFS= read -r l; do

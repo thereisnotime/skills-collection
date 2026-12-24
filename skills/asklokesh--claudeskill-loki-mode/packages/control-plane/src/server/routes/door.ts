@@ -1,18 +1,24 @@
 // Signing in on this machine, and opening the Hub to a network. New file: no route file owns the door (auth.ts holds the guards only).
 //  - GET /auth/door tells the sign-in page what it can offer; POST /open/ask and GET /open/ask/:id let a new browser (or a computer) ask a person to let it in.
+//  - share.json may name a carrier program (server/carrier.ts) that brings the listener to an outside address; this computer only sets it.
 //  - /v1/open/asks is where the person answers; /v1/sessions lists and ends sign-ins; /v1/share turns the network door on and off (loopback app, owner only).
 // A browser never gets the Hub's own token: an allowed ask mints its own lkb_ sign-in (auth.ts mintBrowser).
 import { createHash, randomBytes, randomInt, X509Certificate } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { isIP, isIPv4 } from "node:net";
 import { hostname, networkInterfaces } from "node:os";
+import { dirname, join } from "node:path";
 import { and, desc, eq, isNull, like, or } from "drizzle-orm";
-import type { Context } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { apiTokens, hubBrowsers } from "../../db/schema.ts";
 import { createToken, ROLE_SCOPES, type Scope } from "../../db/tenancy.ts";
 import { companies, domainsSet } from "../../db/people.ts";
+import { nearIp } from "../../../../../loki-ts/src/integrations/a2a.ts";
 import { audit } from "../audit.ts";
-import { browserIdOf, browserLabel, hostName, mintBrowser, OPEN_LINK_MS, tokenMatches } from "../auth.ts";
-import { currentActor } from "../actor.ts";
+import { carrierArgv, commandCarrier, type Carrier } from "../carrier.ts";
+import { browserIdOf, browserLabel, hostName, mintBrowser, OPEN_LINK_MS, peerIp, peerIsLoopback, phoneLink, requiredScope, tokenMatches } from "../auth.ts";
+import { awayStore, currentActor } from "../actor.ts";
 import { peerOf, screenPossible, askOnScreen, type PeerResult } from "../peer.ts";
 import type { RouteCtx } from "./index.ts";
 
@@ -20,8 +26,8 @@ import type { RouteCtx } from "./index.ts";
 export const SHARE_PORT = 47822;
 
 // ---- the share file: share.json beside the Hub token (0600) ----
-export interface ShareFile { on: boolean; port: number; names: string[]; cert_file: string | null; key_file: string | null; public_url: string | null }
-const NO_SHARE: ShareFile = { on: false, port: SHARE_PORT, names: [], cert_file: null, key_file: null, public_url: null };
+export interface ShareFile { on: boolean; port: number; names: string[]; cert_file: string | null; key_file: string | null; public_url: string | null; carrier: string | null; /** the address the owner gave for the carrier */ away_address: string | null; away_url: string | null; away_pid: number | null; away_since: string | null; /** the address before, so away_since moves only when it changes */ away_last: string | null }
+const NO_SHARE: ShareFile = { on: false, port: SHARE_PORT, names: [], cert_file: null, key_file: null, public_url: null, carrier: null, away_address: null, away_url: null, away_pid: null, away_since: null, away_last: null };
 const str = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 /** The share file as it is on disk; a missing or unreadable file is "off". */
 export function readShare(file: string | null | undefined): ShareFile {
@@ -29,7 +35,7 @@ export function readShare(file: string | null | undefined): ShareFile {
   try {
     const j = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     const port = Number(j.port);
-    return { on: j.on === true, port: Number.isInteger(port) && port > 0 && port < 65536 ? port : SHARE_PORT, names: Array.isArray(j.names) ? j.names.filter((n): n is string => typeof n === "string") : [], cert_file: str(j.cert_file), key_file: str(j.key_file), public_url: str(j.public_url) };
+    return { on: j.on === true, port: Number.isInteger(port) && port > 0 && port < 65536 ? port : SHARE_PORT, names: Array.isArray(j.names) ? j.names.filter((n): n is string => typeof n === "string") : [], cert_file: str(j.cert_file), key_file: str(j.key_file), public_url: str(j.public_url), carrier: str(j.carrier), away_address: str(j.away_address), away_url: str(j.away_url), away_pid: typeof j.away_pid === "number" && j.away_pid > 1 ? j.away_pid : null, away_since: str(j.away_since), away_last: str(j.away_last) };
   } catch { return { ...NO_SHARE }; }
 }
 function writeShare(file: string, s: ShareFile): void {
@@ -45,12 +51,91 @@ const machineAddresses = (): string[] => {
   return [...new Set(out)];
 };
 const shortName = (): string => hostname().split(".")[0]!.toLowerCase();
+// ---- away from home: the one carrier of this process. Both apps of the process read its host from here ----
+// carries: a carrier was started here and none was turned off since; a program that ended may have left one of its own behind
+let carried: { run: Carrier; pid: number | null; port: number; host: string | null } | null = null, exitHooked = false, carries = false;
+const hostOf = (url: string): string | null => { try { return hostName(new URL(url).host); } catch { return null; } };
+/** True when a request to the network listener is taken as one from outside: this Hub started a carrier and the connection is from this computer, where the carrier runs. No header takes part. */
+export const cameAway = (c: Context): boolean => carries && fromHere(c);
+const fromHere = (c: Context): boolean => peerIsLoopback(c) || Object.values(networkInterfaces()).some((l) => l?.some((a) => a.address.replace(/%.*$/, "") === (peerIp(c) ?? "").replace(/^::ffff:|%.*$/g, "")));
+/** Whether that request came over https: the carrier's address is an https one, which the Hub read from the carrier it started or its owner gave. A forwarded header can only say no. */
+export const awaySecure = (c: Context): boolean => cameAway(c) && !!carried?.host && hostName(c.req.header("host")) === carried.host && (c.req.header("x-forwarded-proto") ?? "https") === "https";
+/** The page, its files, the sign-in page's one read and the one-time link: all that is answered through the away address without a sign-in, with a station's signed answer (auth.ts STATION_CALL). */
+const AWAY_OPEN = /^\/(?:index\.html|manifest\.webmanifest|sw\.js|assets\/[^/]+|icons\/[^/]+|auth\/door|open\/[^/]+)?$/;
+/** Settings with no administrator's scope of their own; the administrator's writes are all settings but the few that steer work. */
+const HOME_ROUTES = /^\/v1\/(share|backup|config|keys|workspace|orgs|setup|service|import|edge|events\/out|audit\/streams|queue\/settings|runners|open\/asks|knowledge\/connect|org\/sign-in|repos\/add|repo\/instructions|connections|providers)(\/|$)/;
+const AWAY_WORK = /^\/v1\/(stop\/[^/]+\/lift|stations\/asks\/[^/]+\/lift|backlog\/(sort|take)|org\/ready(\/(scan|stop))?|ship\/journeys\/(confirm|remove))\/?$/;
+/** The door of the away address, before every other route of the network app: signed in, or one of the few things above. `guard` is the app's own sign-in check. */
+export const awayDoor = (guard: MiddlewareHandler): MiddlewareHandler => async (c, next) => {
+  if (!cameAway(c)) return next();
+  const p = c.req.path, read = c.req.method === "GET" || c.req.method === "HEAD";
+  return awayStore.run(true, () => (/^\/v1\//.test(p) || (read && AWAY_OPEN.test(p)) ? next() : guard(c, next)));
+};
+/** After the sign-in: what only the owner changes at this computer stays there. */
+export const awayKeeps: MiddlewareHandler = async (c, next) => {
+  const p = c.req.path, read = c.req.method === "GET" || c.req.method === "HEAD";
+  const home = /^\/(scim|v1\/(share|config|keys|service))(\/|$)/.test(p) || (!read && !AWAY_WORK.test(p) && (HOME_ROUTES.test(p) || requiredScope(c.req.method, p) === "org:admin"));
+  return home && cameAway(c) ? c.json({ error: "This is changed on the computer that runs this Hub, not through its away address.", code: "home_only" }, 403) : next();
+};
+function endCarried(): void {
+  const was = carried;
+  carried = null;
+  if (was?.pid) was.run.stop(was.pid);
+}
+/** A carrier left by a Hub that was killed: ended only when that process id still runs this very command. */
+function endLeft(s: ShareFile): void {
+  if (!s.away_pid || !s.carrier) return;
+  const r = spawnSync("ps", ["-p", String(s.away_pid), "-o", "command="], { encoding: "utf8" });
+  if (r.status === 0 && r.stdout.trim() === carrierArgv(s.carrier, s.port).join(" ")) { try { process.kill(s.away_pid); } catch { /* gone */ } }
+}
+const awayState = (s: ShareFile): "unset" | "on" | "waiting" | "stopped" => (!s.carrier ? "unset" : s.away_url ? "on" : carried?.pid ? "waiting" : "stopped");
+/** Ends the carrier that runs and starts the one share.json names, when the listener it carries is up in this process. Never waits for the address. */
+function carry(file: string, listening: number | null, note: (result: "intent" | "ok" | "failed", detail: string) => void): void {
+  endCarried();
+  carries = false;
+  const write = (change: Partial<ShareFile>): void => { try { writeShare(file, { ...readShare(file), ...change }); } catch { /* the folder is gone */ } };
+  const s = readShare(file);
+  if (s.away_url || s.away_pid) write({ away_url: null, away_pid: null });
+  if (!s.on || !s.carrier || s.port !== listening) return;
+  note("intent", "start the carrier");
+  const mine: NonNullable<typeof carried> = { run: null as unknown as Carrier, pid: null, port: s.port, host: s.away_address ? hostOf(s.away_address) : null };
+  mine.run = commandCarrier(s.carrier, {
+    address: s.away_address,
+    onStart: (pid) => { mine.pid = pid; write({ away_pid: pid }); },
+    onExit: (_pid, last) => {
+      if (carried !== mine) return;
+      carried = null;
+      write({ away_url: null, away_pid: null });
+      note("failed", `the carrier ended${last ? `: ${last.slice(0, 300)}` : ""}`);
+    },
+  });
+  carried = mine;
+  carries = true;
+  if (!exitHooked) {
+    exitHooked = true;
+    process.on("exit", endCarried);
+    for (const sig of ["SIGTERM", "SIGINT"] as const) process.once(sig, () => { endCarried(); process.kill(process.pid, sig); });
+  }
+  mine.run.start(s.port).then(({ url }) => {
+    if (carried !== mine) return;
+    mine.host = hostOf(url);
+    const now = readShare(file);
+    write({ away_url: url, away_last: url, away_since: url === now.away_last && now.away_since ? now.away_since : new Date().toISOString() });
+    note("ok", `on at ${url}`);
+  }).catch((e: Error) => {
+    if (carried !== mine) return; // ended on purpose, or onExit has written it down
+    carried = null;
+    write({ away_url: null, away_pid: null });
+    note("failed", e.message.slice(0, 300));
+  });
+}
 /** The names the second listener answers to: this machine's addresses, its host name, host name.local, the names the owner added and the public address. A function, so a changed address is followed. */
-export const farHosts = (share: Pick<ShareFile, "names" | "public_url">): (() => ReadonlySet<string>) => () => {
+export const farHosts = (share: Pick<ShareFile, "names" | "public_url">): ((c: Context) => ReadonlySet<string>) => (c) => {
   const set = new Set<string>(["127.0.0.1", "localhost", "::1", hostname().toLowerCase(), shortName(), `${shortName()}.local`, ...share.names.map((n) => n.toLowerCase())]);
   for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) set.add(a.address.replace(/%.*$/, "").toLowerCase());
   const pub = share.public_url ? hostName(new URL(share.public_url).host) : null;
   if (pub) set.add(pub);
+  if (carried?.host && cameAway(c)) set.add(carried.host); // named by another machine, or with no carrier running, the away address is refused
   return set;
 };
 
@@ -66,11 +151,57 @@ export function hubAddress(ctx: Pick<RouteCtx, "publicUrl" | "shareFile" | "loop
   const at = share.on ? networkAddresses(share)[0] : undefined;
   return at ? { url: at.url, here: false } : { url: cameTo(c), here: !!ctx.loopback };
 }
+/** True when an address works on this network only (a private number address, a .local name, a bare name), so a service on the internet cannot send to it. */
+export function onlyNear(url: string): boolean {
+  const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
+  return isIP(host) ? nearIp(host) : !host.includes(".") || host.endsWith(".local");
+}
 /** The addresses the network listener answers at: a name the owner added first when there is a certificate (it is made for a name), then this machine's addresses and its .local name. */
-function networkAddresses(s: ShareFile): { url: string; kind: "ip" | "name" }[] {
+export function networkAddresses(s: ShareFile): { url: string; kind: "ip" | "name" }[] {
   const secure = !!(s.cert_file && s.key_file), at = (n: string, kind: "ip" | "name") => ({ url: `${secure ? "https" : "http"}://${n}:${s.port}`, kind });
   const own = s.names.map((n) => at(n, "name")), ips = machineAddresses().map((n) => at(n, "ip")), local = s.names.includes(`${shortName()}.local`) ? [] : [at(`${shortName()}.local`, "name")];
   return secure ? [...own, ...ips, ...local] : [...ips, ...own, ...local];
+}
+
+/** The https address a phone on the network opens: the public address when it is https, else a number address with a certificate made here (a name may not be known on the phone) or the name the owner's own is for. */
+function phoneAddress(file: string, s: ShareFile): string | null {
+  if (s.public_url?.startsWith("https://")) return s.public_url;
+  if (!s.cert_file || !s.key_file) return null;
+  const all = networkAddresses(s);
+  return ((madeHere(file, s) ? all.find((a) => a.kind === "ip") : undefined) ?? all[0])?.url ?? null;
+}
+
+// ---- the certificate this computer makes for itself (loki dashboard share --phone): loki-made-cert.pem and its key (0600) beside share.json ----
+const CERT_DAYS = 397, RENEW_MS = 30 * 86_400_000, HOST_NAME = /^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/;
+const madeCert = (file: string) => ({ cert_file: join(dirname(file), "loki-made-cert.pem"), key_file: join(dirname(file), "loki-made-key.pem") });
+export const madeHere = (file: string | null, s: Pick<ShareFile, "cert_file">): boolean => !!file && s.cert_file === madeCert(file).cert_file;
+const NO_OPENSSL = "This computer has no openssl, so Loki cannot make a certificate. Give one of your own: loki dashboard share --phone --cert FILE --key FILE";
+/** Makes the certificate of this computer (again) when share uses it and it is missing, ends within 30 days or lacks an address or name of now. True when it was made. Any other certificate is never touched. */
+export function freshCert(file: string, s: ShareFile): boolean {
+  if (!madeHere(file, s)) return false;
+  const { cert_file, key_file } = madeCert(file), own = shortName();
+  const want = [...new Set([...machineAddresses(), `${own}.local`, ...s.names.map((n) => n.toLowerCase())])].filter((n) => n.length <= 253 && HOST_NAME.test(n));
+  try {
+    const x = new X509Certificate(readFileSync(cert_file)), has = new Set((x.subjectAltName ?? "").split(/,\s*/).map((n) => n.replace(/^(DNS|IP Address):/, "").toLowerCase()));
+    if (existsSync(key_file) && Date.parse(x.validTo) - Date.now() > RENEW_MS && want.every((n) => has.has(n))) return false;
+  } catch { /* none yet, or unreadable: made below */ }
+  const dir = mkdtempSync(join(dirname(file), "making-cert-")), at = (n: string): string => join(dir, n); // 0700, on the same disk as the final names
+  try {
+    // the names go in a config file: LibreSSL of macOS has no -addext in every version
+    const alt = want.map((n, i) => `${isIPv4(n) ? "IP" : "DNS"}.${i + 1} = ${n}`).join("\n");
+    writeFileSync(at("req.cnf"), `[req]\ndistinguished_name = dn\nprompt = no\nx509_extensions = ext\n[dn]\nO = Loki Hub, made by this computer\nCN = Loki Hub\n[ext]\nbasicConstraints = critical, CA:FALSE\nkeyUsage = critical, digitalSignature, keyEncipherment\nextendedKeyUsage = serverAuth\nsubjectAltName = @alt\n[alt]\n${alt}\n`, { mode: 0o600 });
+    writeFileSync(at("key.pem"), "", { mode: 0o600 });
+    const args = ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", String(CERT_DAYS), "-config", at("req.cnf"), "-keyout", at("key.pem"), "-out", at("cert.pem")];
+    let r = spawnSync("openssl", args, { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+    if ((r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") r = spawnSync("/usr/bin/openssl", args, { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8" });
+    if (r.error) throw new Error((r.error as NodeJS.ErrnoException).code === "ENOENT" ? NO_OPENSSL : `openssl could not run: ${r.error.message}`);
+    if (r.status !== 0) throw new Error(`openssl did not make the certificate: ${(r.stderr ?? "").trim().split("\n").at(-1)?.slice(0, 200) || `it ended with ${r.status}`}`);
+    new X509Certificate(readFileSync(at("cert.pem")));
+    chmodSync(at("key.pem"), 0o600);
+    renameSync(at("key.pem"), key_file);
+    renameSync(at("cert.pem"), cert_file);
+    return true;
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 /** True when this credential may make a sign-in for somebody (an invite, a sign-in link): the owner, or one that holds all its role does and is no connected computer's. */
@@ -100,6 +231,15 @@ export function mount(ctx: RouteCtx): void {
   const peer = seam.peer ?? peerOf, screenOk = seam.screen?.possible ?? screenPossible, screenAsk = seam.screen?.ask ?? askOnScreen;
   const shareFile = ctx.shareFile ?? null;
   const asks = new Map<string, Ask>();
+  const note = (result: "intent" | "ok" | "failed", detail: string): void => { try { audit(db, { actor: "service:door", kind: "away.start", result, detail }); } catch { /* the store is closed */ } };
+  // the port of the listener this process opens (serve.ts reads the same file at start); null: there is none to carry
+  const first = !ctx.far && shareFile ? readShare(shareFile) : null;
+  const listening = first?.on ? first.port : null;
+  const carryNow = (): void => carry(shareFile!, ctx.shareState?.problem ? null : listening, note);
+  if (first?.carrier) {
+    endLeft(first);
+    setTimeout(carryNow, 0); // after serve.ts has said whether the listener is up
+  }
   /** The asks a person can still answer. One past its ten minutes ends here and is forgotten ten minutes later. */
   const live = (kind: Ask["kind"]): Ask[] => {
     for (const [id, a] of asks) {
@@ -113,6 +253,7 @@ export function mount(ctx: RouteCtx): void {
 
   // ---- what the sign-in page may offer ----
   app.get("/auth/door", async (c) => {
+    if (ctx.far && cameAway(c)) return c.json({ here: false, ways: [], setup: false, shared: true, company: [], discover: false, hub: null }, 200, { "cache-control": "no-store" }); // no name to a stranger
     const here = loopback && ctx.peerIsLoopback(c);
     const ways: ("tab" | "screen")[] = [];
     if (here) { if (liveBrowser()) ways.push("tab"); if (await screenOk()) ways.push("screen"); }
@@ -299,7 +440,7 @@ export function mount(ctx: RouteCtx): void {
     const s = readShare(shareFile), encrypted = !!(s.cert_file && s.key_file), problem = s.on ? ctx.shareState?.problem ?? null : null;
     let company = false;
     try { company = companies(db).length > 0; } catch { /* no table */ }
-    return { on: s.on, port: s.port, /** why nothing answers on the network although the switch is on, or null */ problem, addresses: s.on && !problem ? networkAddresses(s) : [], names: s.names, encrypted, cert: certOf(s.cert_file), sign_in: company ? "company" : "invite", public_url: s.public_url };
+    return { on: s.on, port: s.port, /** why nothing answers on the network although the switch is on, or null */ problem, addresses: s.on && !problem ? networkAddresses(s) : [], names: s.names, encrypted, /** this computer made the certificate, so a browser warns once */ made_here: encrypted && madeHere(shareFile, s), cert: certOf(s.cert_file), sign_in: company ? "company" : "invite", public_url: s.public_url, away: { through: s.carrier, url: s.away_url, since: s.away_since, state: awayState(s) } };
   };
   const ownerOnly = (c: Context): Response | null => (currentActor()?.kind === "owner" ? null : c.json({ error: "only the owner of this machine changes this", code: "owner_only" }, 403));
   act.get("/v1/share", (c) => ownerOnly(c) ?? c.json(shown(), 200, { "cache-control": "no-store" }));
@@ -308,7 +449,7 @@ export function mount(ctx: RouteCtx): void {
     if (no) return no;
     if (!ctx.local(c)) return c.json({ error: "loopback JSON requests only", code: "loopback_only" }, 403);
     if (!shareFile) return c.json({ error: "this Hub keeps no share file", code: "no_share_file" }, 409);
-    type ShareBody = { on?: unknown; names?: unknown; cert?: unknown; public_url?: unknown; port?: unknown };
+    type ShareBody = { on?: unknown; /** true: https for a phone, with a certificate made here when there is none */ phone?: unknown; names?: unknown; cert?: unknown; public_url?: unknown; port?: unknown; /** { through, address? } or "off"; this computer only */ away?: unknown };
     let b: ShareBody | null = null;
     try { b = JSON.parse(await c.req.text()) as ShareBody; } catch { b = null; }
     if (!b || typeof b !== "object" || Array.isArray(b)) return c.json({ error: "send a JSON object", code: "bad_request" }, 400);
@@ -333,13 +474,49 @@ export function mount(ctx: RouteCtx): void {
       if (b.public_url === null || b.public_url === "") next.public_url = null;
       else { try { const u = new URL(String(b.public_url)); if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("scheme"); next.public_url = u.origin; } catch { return bad("public_url is an address such as https://hub.example.com", "bad_url"); } }
     }
-    const changed = JSON.stringify(next) !== JSON.stringify(was);
+    if (b.away !== undefined) {
+      if (b.away === "off") { next.carrier = null; next.away_address = null; } else {
+        const { through, address } = (b.away ?? {}) as { through?: unknown; address?: unknown };
+        if (typeof through !== "string" || !through.trim() || through.length > 4000) return bad("away is off, or through: the command that carries the Hub, with {port} in it", "bad_carrier");
+        let at: string | null = null;
+        if (address !== undefined && address !== null && address !== "") {
+          try { const u = new URL(String(address)); if (u.protocol !== "https:") throw new Error("scheme"); at = u.origin; } catch { return bad("the away address is an https address such as https://hub.example.com", "bad_url"); }
+        }
+        next.carrier = through.trim(); next.away_address = at;
+      }
+    }
+    let made = false;
+    if (b.phone === true && !next.public_url?.startsWith("https://")) { // a proxy that ends TLS at the public address speaks http to this listener
+      if (!next.cert_file) Object.assign(next, madeCert(shareFile));
+      try { made = freshCert(shareFile, next); } catch (e) { return c.json({ error: (e as Error).message.split("\n")[0], code: "no_cert" }, 409); }
+    }
+    const changed = made || JSON.stringify(next) !== JSON.stringify(was);
     if (changed) {
       writeShare(shareFile, next);
+      if (next.carrier !== was.carrier) audit(db, { kind: next.carrier ? "away.set" : "away.off", result: "ok", detail: next.carrier ? "a carrier command was saved" : "no carrier" });
       audit(db, { kind: next.on ? "share.on" : "share.off", result: "ok", detail: next.on ? `port ${next.port}${next.cert_file ? ", encrypted" : ""}${next.names.length ? `, names ${next.names.join(" ")}` : ""}` : "closed" });
     }
     const svc = ctx.service, restarting = changed && typeof svc?.keeperPid === "number" && !svc.leaving?.();
+    // the owner saving the same command again starts a stopped carrier; a restart starts it in the new process
+    if (!restarting && (b.away !== undefined || next.on !== was.on || next.port !== was.port)) carryNow();
     if (restarting) setTimeout(() => svc!.exit(75), 250); // after the answer has gone out; the wrapper starts the Hub again, now with the share file read
     return c.json({ ok: true, restarting });
   });
+  // a link that signs one phone in as the owner, once, for ten minutes, on the network listener (auth.ts phoneRoute); made here only, by the owner
+  act.post("/v1/share/link", (c) => {
+    const no = ownerOnly(c);
+    if (no) return no;
+    if (!ctx.local(c)) return c.json({ error: "loopback JSON requests only", code: "loopback_only" }, 403);
+    const s = readShare(shareFile), at = shareFile && s.on && !ctx.shareState?.problem ? phoneAddress(shareFile, s) : null;
+    const away = ctx.token && s.on && s.away_url ? { url: s.away_url, link: phoneLink(s.away_url, ctx.token) } : null;
+    if (away) audit(db, { kind: "open.phone_link", result: "ok", detail: "a one-time link for the away address, ten minutes" });
+    if (away && !at) return c.json({ ...away, others: [], made_here: false, fingerprint: null, away }, 200, { "cache-control": "no-store" });
+    if (!ctx.token || !at) return c.json({ error: ctx.shareState?.problem ?? "This Hub is not open to a phone over https yet. Run: loki dashboard share --phone", code: "not_shared" }, 409);
+    let fingerprint: string | null = null;
+    if (at !== s.public_url) try { fingerprint = new X509Certificate(readFileSync(s.cert_file!)).fingerprint256; } catch { /* the page of the certificate says it */ }
+    audit(db, { kind: "open.phone_link", result: "ok", detail: "a one-time link for a phone, ten minutes" });
+    return c.json({ url: at, link: phoneLink(at, ctx.token), others: at === s.public_url ? [] : networkAddresses(s).map((a) => a.url).filter((u) => u !== at), made_here: at !== s.public_url && madeHere(shareFile, s), fingerprint, ...(away ? { away } : {}) }, 200, { "cache-control": "no-store" });
+  });
+  // a phone that is the owner still does not open or close the network door: said plainly instead of a 404
+  if (ctx.far) for (const p of ["/v1/share", "/v1/share/link"]) app.all(p, (c) => c.json({ error: "Who can reach this Hub is changed on its own computer only.", code: "loopback_only" }, 403));
 }

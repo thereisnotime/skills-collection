@@ -1,13 +1,16 @@
 // local_repos: the server-side map from source_id to a real repo path. Filled only by local discovery (never by /v1/ingest);
 // the path never leaves the server. The API exposes display names only.
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import { coveredIssues, draftHolds } from "../../../../loki-ts/src/commands/issues_run.ts";
-import { findRun, listRuns as listRecordRuns, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
+import { findRun, keptRun, listRuns as listRecordRuns, parseRemote, readIssue, readLease, recordDir, repoId } from "../../../../loki-ts/src/util/repo_record.ts";
 import { sourceId as shipSourceId } from "../shipper/ship.ts";
-import { appsDir, registryRepos } from "./spawn.ts";
+import { appsDir, NEW_APP, registryRepos } from "./spawn.ts";
+import { audit } from "./audit.ts";
+import { safeGitRun } from "../../../../loki-ts/src/util/safe_git.ts";
+import { credArgs } from "../../../../loki-ts/src/util/code_host.ts";
 import { and, asc, desc, eq, gt, isNotNull, isNull, sql, type SQL, inArray, lt } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import type { Db } from "../db/migrate.ts";
@@ -27,11 +30,14 @@ import { Knowledge } from "../../../../loki-ts/src/knowledge/knowledge.ts";
 import { knowledgeDir, KnowledgeStore } from "../../../../loki-ts/src/knowledge/store.ts";
 import { ownerOrg } from "../db/tenancy.ts";
 import { actorLabel } from "./actor.ts";
+import { readOriginUrl } from "../../../../loki-ts/src/util/engine_origin.ts";
+import { otherHostFor } from "../../../../loki-ts/src/integrations/other_hosts.ts";
+import { changeAt } from "../../../../loki-ts/src/integrations/host_names.ts";
 
 type RepoRow = { sourceId: string; realpath: string; name: string };
 /** The top folder of a git checkout of its own: a .git directory, or a .git file of a submodule or of a worktree whose main folder is gone. A linked worktree whose
  *  main folder is here is listed under that main repository, not on its own. */
-function ownCheckout(dir: string): boolean {
+export function ownCheckout(dir: string): boolean {
   try {
     const g = join(dir, ".git");
     if (statSync(g).isDirectory()) return true;
@@ -153,6 +159,86 @@ export async function addRepo(db: Db, gh: GhRunner, repo: string, env: NodeJS.Pr
   }
   return { ok: true, repo: r, folder: real, searchable };
 }
+/** The address a person opens for an origin, with any sign-in in the address removed. */
+export const webUrl = (origin: string): string => origin.replace(/^git@([^:/]+):/, "https://$1/").replace(/^ssh:\/\/git@/, "https://").replace(/\/\/[^/@]*@/, "//").replace(/\.git$/, "");
+/** True when a push or a fetch has left a branch of origin in this folder. */
+export const originHasBranch = async (folder: string): Promise<boolean> => (await safeGitRun(folder, ["for-each-ref", "--count=1", "refs/remotes/origin"])).stdout.trim() !== "";
+export type MadeRemote =
+  | { ok: true; url: string; pushed: boolean; say: string }
+  | { ok: false; status: 400 | 409 | 502; code: "has_remote" | "no_login" | "name_taken" | "busy" | "host_refused"; error: string; url?: string };
+const makingRemote = new Set<string>();
+/** The first push of a folder's branch to this very address. A session can write the folder's own git settings (a hook, another push address), so the branch is copied
+ *  into an empty repository that holds none of them and goes out from there (as integrations/git_plain.ts pushes). Null when it is there, else why not. */
+async function pushFirst(folder: string, origin: string): Promise<string | null> {
+  const branch = (await safeGitRun(folder, ["symbolic-ref", "--short", "HEAD"])).stdout.trim(), ref = `refs/heads/${branch}`;
+  if (!branch) return "the folder is on no branch";
+  let clean = "";
+  try {
+    clean = mkdtempSync(join(tmpdir(), "loki-push-"));
+    const steps: [string, string[], boolean][] = [
+      [clean, ["init", "-q", "--bare", "--template="], false],
+      [clean, ["fetch", "-q", "--no-tags", folder, `+${ref}:${ref}`], false],
+      [clean, [...credArgs(origin), "push", "-q", origin, `${ref}:${ref}`], true],
+      [folder, ["update-ref", `refs/remotes/origin/${branch}`, ref], false],
+      [folder, ["config", `branch.${branch}.remote`, "origin"], false],
+      [folder, ["config", `branch.${branch}.merge`, ref], false],
+    ];
+    for (const [dir, args, net] of steps) {
+      const r = await safeGitRun(dir, args, net ? { allowToken: true, timeoutMs: 180_000 } : {});
+      if (r.exitCode !== 0) return r.stderr.trim() || "git gave no answer";
+    }
+    return null;
+  } catch (e) { return (e as Error).message; } finally { if (clean) rmSync(clean, { recursive: true, force: true }); }
+}
+/** A private repository on the code host for a folder that has none, and the folder pushed there. A folder whose origin holds no branch is only pushed.
+ *  That origin has to be a private repository this login administers: a session can write any address there. Claimed in the audit before anything leaves this
+ *  computer; one at a time per folder. It never deletes a repository. */
+export async function makeRemote(db: Db, gh: GhRunner, folder: string, name: string): Promise<MadeRemote> {
+  const target = basename(folder);
+  const no = (status: 400 | 409 | 502, code: Extract<MadeRemote, { ok: false }>["code"], error: string, url?: string): MadeRemote => {
+    audit(db, { kind: "repo.remote", target, result: "refused", detail: error.slice(0, 500) });
+    return { ok: false, status, code, error, ...(url ? { url } : {}) };
+  };
+  const words = (t: string): string => t.trim().replace(/\/\/[^/@\s]*@/g, "//").slice(0, 300);
+  const pushFailed = (url: string, why: string): MadeRemote => {
+    const say = `The repository was made at ${url} but the first push failed: ${words(why)}. Press again to push.`;
+    audit(db, { kind: "repo.remote", target, result: "refused", detail: say.slice(0, 500) });
+    return { ok: true, url, pushed: false, say };
+  };
+  const done = (url: string, result: "made" | "pushed"): MadeRemote => {
+    audit(db, { kind: "repo.remote", target, result, detail: url });
+    return { ok: true, url, pushed: true, say: `${name} is on the code host now, private. The next change is built as a pull request you can merge. The work that is finished stays as it is.` };
+  };
+  if (makingRemote.has(folder)) return no(409, "busy", "Loki is already making a repository for this folder. Wait for it to finish.");
+  makingRemote.add(folder);
+  try {
+    const origin = readOriginUrl(folder);
+    if (origin) {
+      const url = webUrl(origin);
+      const heads = await safeGitRun(folder, [...credArgs(origin), "ls-remote", "--heads", "origin"], { allowToken: true, timeoutMs: 180_000 });
+      if (heads.exitCode !== 0) return no(502, "host_refused", `This folder names a repository at ${url}, but nothing answered there: ${words(heads.stderr) || "no answer"}. Nothing was pushed.`, url);
+      if (heads.stdout.trim() !== "") return no(409, "has_remote", `This folder already has a repository: ${url}.`, url);
+      let seen: { isPrivate?: unknown; viewerPermission?: unknown } = {};
+      try { seen = JSON.parse((await gh(["repo", "view", url, "--json", "isPrivate,viewerPermission"])).stdout) as typeof seen; } catch { /* no answer is no yes */ }
+      if (seen?.isPrivate !== true || seen.viewerPermission !== "ADMIN") return no(409, "host_refused", `This folder names a repository at ${url}, and the code host does not say that it is a private one of this login. Nothing was pushed.`, url);
+      audit(db, { kind: "repo.remote", target, result: "intent", detail: url });
+      const why = await pushFirst(folder, origin);
+      return why === null ? done(url, "pushed") : pushFailed(url, why);
+    }
+    if (!NEW_APP.test(name)) return no(400, "host_refused", "A repository name uses lowercase letters, digits and hyphens, up to 40 characters.");
+    audit(db, { kind: "repo.remote", target, result: "intent", detail: name });
+    const out = await gh(["repo", "create", name, "--private", "--source", folder, "--remote", "origin"]);
+    const made = readOriginUrl(folder);
+    if (made) {
+      const why = await pushFirst(folder, made);
+      return why === null ? done(webUrl(made), "made") : pushFailed(webUrl(made), why);
+    }
+    if (/HTTP 401|gh auth login|not logged in|bad credentials/i.test(out.stderr)) return no(409, "no_login", "The code host's tool on this computer is not signed in. A person signs in there once, then press again.");
+    if (/already exists/i.test(out.stderr)) return no(409, "name_taken", "A repository with this name is there already. Choose another name.");
+    if (/ENOENT|command not found|not found: gh/i.test(out.stderr)) return no(502, "host_refused", ghTrouble(out.stderr, out.code, "this repository"));
+    return no(502, "host_refused", words(out.stderr) || "The code host's tool did not make the repository.");
+  } finally { makingRemote.delete(folder); }
+}
 /** Display names only, sorted and de-duplicated. */
 export function repoNames(db: Db, env: NodeJS.ProcessEnv = process.env): string[] {
   return [...new Set(listedRepos(db, env).map((r) => r.name))].sort();
@@ -191,7 +277,8 @@ export function registeredOwnerName(db: Db, name: string): string | null {
   return null;
 }
 
-// PR state for the Spend merge rate and the Delivered merged mark. GitHub is read with gh (fixed argv, no shell), one `pr list` per repo, cached in pr_state.
+// PR state for the Spend merge rate and the Delivered merged mark, cached in pr_state. GitHub is read with gh (fixed argv, no shell), one `pr list` per repo;
+// another code host is read through its adapter, at the origin of a checkout on this machine.
 // The route answers from the cache at once and refreshes stale rows in the background, so a page never waits on GitHub. A failed lookup stores nothing.
 const PR_URL = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9._-]{0,99})\/([A-Za-z0-9._-]{1,100})\/pull\/([0-9]{1,7})(?:[/?#].*)?$/;
 /** One pull request under every URL variant (/files, ?diff=split, a fragment, owner or name case): its canonical URL (owner and name lower
@@ -241,6 +328,42 @@ async function refreshPrState(db: Db, gh: GhRunner, want: string[], failed: Map<
       if (v.code === 0) { try { const j = JSON.parse(v.stdout) as { state?: unknown; mergedAt?: unknown; isDraft?: unknown }; kind = prKind(j.state, j.mergedAt); mergedAt = j.mergedAt; draft = j.isDraft; } catch { kind = null; } }
       if (kind) save(url, kind, mergedAt, draft); else failed.set(url, now());
     }
+  }
+}
+
+/** refreshPrState for pull requests that are not on github.com. The host is the one of the checkout's origin, so the key goes there only; the address gives
+ *  the number, and only when it lies under that origin. One list per checkout gives the open ones, any other gets one mergeState. No host, checkout or key:
+ *  nothing is stored and the address waits like a failed gh read. */
+async function refreshHostPrState(db: Db, want: { url: string; folder: string }[], failed: Map<string, number>, now: () => number): Promise<void> {
+  const byFolder = new Map<string, string[]>();
+  for (const w of want) (byFolder.get(w.folder) ?? byFolder.set(w.folder, []).get(w.folder)!).push(w.url);
+  const save = (url: string, kind: PrKind, draft: boolean | null): void => {
+    const row = { prUrl: url, state: kind, mergedAt: null, checkedAt: new Date(now()).toISOString(), draft: draft === null ? null : Number(draft) };
+    db.insert(prState).values(row).onConflictDoUpdate({ target: prState.prUrl, set: row }).run();
+    failed.delete(url);
+  };
+  for (const [folder, urls] of byFolder) {
+    const miss = (u: string): void => { failed.set(u, now()); };
+    try {
+      const origin = readOriginUrl(folder), host = origin ? otherHostFor(origin, process.env) : null;
+      const asks = urls.map((url) => ({ url, change: origin ? changeAt(origin, url) : null }));
+      for (const a of asks) if (!host || !a.change) miss(a.url);
+      const named = asks.filter((a) => a.change);
+      if (!origin || !host || named.length === 0) continue;
+      const ask = { repoDir: folder, pinnedOrigin: origin, env: process.env };
+      const l = await host.listChanges(ask);
+      if (!l.ok) { for (const a of named) miss(a.url); continue; }
+      const open = new Map(l.value.map((c) => [c.change, c.draft]));
+      let views = 0;
+      for (const a of named) {
+        const draft = open.get(a.change!);
+        if (draft !== undefined) { save(a.url, "open", draft); continue; }
+        if (views++ >= PR_VIEW_MAX) { miss(a.url); continue; }
+        const v = await host.mergeState({ ...ask, change: a.change! });
+        const kind = v.ok && ["open", "merged", "closed"].includes(v.value.state) ? v.value.state : null;
+        if (kind) save(a.url, kind, null); else miss(a.url);
+      }
+    } catch { for (const u of urls) miss(u); }
   }
 }
 
@@ -310,23 +433,30 @@ export async function observeDeploys(db: Db, gh: GhRunner, env: NodeJS.ProcessEn
   return written;
 }
 
-/** What GitHub said about the pull requests this Hub holds. read() answers from the cache at once and starts one background pass for those never read or too old
- *  (one pass at a time, PR_TTL_MS apart, a failed one again after a minute); checking says a pass is on its way. GET /v1/work and GET /v1/pr-state share one reader. */
-export interface PrReader { read: () => { states: Record<string, { state: PrKind; merged_at: string | null; checked_at: string; draft: boolean | null }>; checking: boolean } }
+/** What the code host said about the pull requests this Hub holds. read() answers from the cache at once and starts one background pass for those never read or too old
+ *  (one pass at a time for GitHub and one for the other hosts, PR_TTL_MS apart, a failed one again after a minute); checking says a pass is on its way. GET /v1/work and GET /v1/pr-state share one reader. */
+export interface PrReader { /** Pull requests no run names, a goal's own, read with the rest from now on. */ also?: (urls: string[]) => void; read: () => { states: Record<string, { state: PrKind; merged_at: string | null; checked_at: string; draft: boolean | null }>; checking: boolean } }
 export function prReader(db: Db, gh: GhRunner = defaultGh, now: () => number = Date.now): PrReader {
   const failed = new Map<string, number>();
-  let inflight: Promise<void> | null = null, observing: Promise<void> | null = null, lastObserve = 0;
-  const cursor = { after: "" };
-  return { read: () => {
-    // The pull requests the work list shows: ones GitHub was never asked about first, then open ones, then the rest, newest first, so a store with more
-    // than PR_MAX_URLS pull requests is read in the end and a merged one is not asked about again.
-    const age = sql`max(${runs.startedAt})`, rank = sql`case when max(${prState.state}) is null then 0 when max(${prState.state}) = 'open' then 1 else 2 end`;
-    const urls = db.select({ u: runs.prUrl }).from(runs).leftJoin(prState, eq(prState.prUrl, runs.prUrl)).where(sql`${runs.prUrl} like 'https://github.com/%/pull/%'`)
-      .groupBy(runs.prUrl).orderBy(rank, desc(age)).limit(PR_MAX_URLS).all().map((r) => r.u!).filter((u) => PR_URL.test(u));
+  let inflight: Promise<void> | null = null, away: Promise<void> | null = null, observing: Promise<void> | null = null, lastObserve = 0;
+  const cursor = { after: "" }, more = new Set<string>();
+  return { also: (urls) => { for (const u of urls) if (PR_URL.test(u) && more.size < PR_MAX_URLS) more.add(u); }, read: () => {
+    // The pull requests the work list shows: ones never asked about first, then open ones, then the rest, newest first, so a store with more
+    // than PR_MAX_URLS pull requests is read in the end and a merged one is not asked about again. One on another host that was never read comes after
+    // the open ones: with no key for that host it stays unread, and it must not push the others out of the list.
+    const age = sql`max(${runs.startedAt})`, rank = sql`case when max(${prState.state}) is null then (case when ${runs.prUrl} like 'https://github.com/%' then 0 else 2 end) when max(${prState.state}) = 'open' then 1 else 3 end`;
+    // An address on another host is listed only when this machine has a checkout of its run's source: that checkout names the host that is asked.
+    const listed = db.select({ u: runs.prUrl, folder: sql<string | null>`max(${localRepos.realpath})` }).from(runs).leftJoin(prState, eq(prState.prUrl, runs.prUrl)).leftJoin(localRepos, eq(localRepos.sourceId, runs.sourceId))
+      .where(sql`${runs.prUrl} like 'https://github.com/%/pull/%' or (${runs.prUrl} like 'https://%' and ${runs.prUrl} not like 'https://github.com/%' and ${localRepos.realpath} is not null)`)
+      .groupBy(runs.prUrl).orderBy(rank, desc(age)).limit(PR_MAX_URLS).all().filter((r) => !r.u!.startsWith("https://github.com/") || PR_URL.test(r.u!));
+    const urls = [...new Set([...listed.map((r) => r.u!), ...more])], folders = new Map(listed.filter((r) => !PR_URL.test(r.u!)).map((r) => [r.u!, r.folder!]));
     const cached = new Map(db.select().from(prState).all().map((r) => [r.prUrl, r]));
     const t = now();
     const want = urls.filter((u) => { const r = cached.get(u); return (!r || prStale(r.state, r.checkedAt, t)) && !(failed.has(u) && t - failed.get(u)! < PR_RETRY_MS); });
-    if (want.length > 0 && !inflight) inflight = refreshPrState(db, gh, want, failed, now).catch(() => { for (const u of want) failed.set(u, now()); }).finally(() => { inflight = null; });
+    const onGh = want.filter((u) => !folders.has(u)), elsewhere = want.flatMap((u) => (folders.has(u) ? [{ url: u, folder: folders.get(u)! }] : []));
+    if (onGh.length > 0 && !inflight) inflight = refreshPrState(db, gh, onGh, failed, now).catch(() => { for (const u of onGh) failed.set(u, now()); }).finally(() => { inflight = null; });
+    // its own pass: a code host that is slow to answer never holds up what GitHub is asked
+    if (elsewhere.length > 0 && !away) away = refreshHostPrState(db, elsewhere, failed, now).finally(() => { away = null; });
     // C2: the pipeline watch rides the same background pass, never this request (a failure is one stderr line inside observeDeploys or here)
     if (!observing && t - lastObserve >= DELIVERY_RETRY_MS && existsSync(deliverySettingsPath())) {
       lastObserve = t;
@@ -334,7 +464,7 @@ export function prReader(db: Db, gh: GhRunner = defaultGh, now: () => number = D
     }
     const states: ReturnType<PrReader["read"]>["states"] = {};
     for (const u of urls) { const r = cached.get(u); if (r) states[u] = { state: r.state as PrKind, merged_at: r.mergedAt, checked_at: r.checkedAt, draft: r.draft === null ? null : r.draft === 1 }; }
-    return { states, checking: inflight !== null };
+    return { states, checking: inflight !== null || away !== null };
   } };
 }
 /** Somebody waits for these pull requests: the next read asks GitHub about them again when their answer is older than a minute, not ten. */
@@ -408,20 +538,79 @@ export function runFolderOf(db: Db, source: string, run: string): string | null 
     return shipSourceId(folder) === source ? folder : null;
   } catch { return null; }
 }
+/** Where what a runner sent is kept (the folder holding seen/). app.ts sets it; until then the home seenHome(null) gives, not imported because artifacts.ts imports this file. */
+let sentHome = join(process.env.HOME || homedir(), ".loki", "control");
+export function setSentHome(dir: string): void {
+  sentHome = dir;
+}
+/** The folder of the files a runner sent for a run, when it is there and is no link. */
+function sentRun(source: string, run: string): string | null {
+  if (!RUN_ID.test(source) || !RUN_ID.test(run) || source.includes("..") || run.includes("..")) return null;
+  try {
+    const at = join(sentHome, "seen", source, run);
+    if (!lstatSync(at).isDirectory()) return null;
+    return realpathSync(at) === join(realpathSync(sentHome), "seen", source, run) ? at : null;
+  } catch { return null; }
+}
+/** The base a run's worktree was cut from, for an act on a run whose folder is gone: the record's mirror.git, else a checkout the record registers.
+ *  Found from the run's start line under the checks runFolderOf makes (record under ~/.loki/repos). Null when there is none. Never throws. */
+export function runBaseOf(db: Db, source: string, run: string): { git: string; record: string; kind: "mirror" | "checkout"; branch: string | null } | null {
+  if (!RUN_ID.test(source) || !RUN_ID.test(run) || source.includes("..") || run.includes("..")) return null;
+  try {
+    const hit = findRun(source, run);
+    if (!hit) return null;
+    const root = realDir(join(process.env.HOME || homedir(), ".loki", "repos")), record = realDir(hit.dir);
+    if (!root || !record || !record.startsWith(root + sep)) return null;
+    const b = hit.start.branch;
+    const branch = /^[A-Za-z0-9][A-Za-z0-9._\/-]{0,200}$/.test(b) && !b.includes("..") ? b : null;
+    const mirror = hit.start.kind === "managed" ? realDir(join(record, "mirror.git")) : null;
+    if (mirror) return { git: mirror, record, kind: "mirror", branch };
+    const checkout = checkoutsOf(record)[0]?.path;
+    return checkout ? { git: checkout, record, kind: "checkout", branch } : null;
+  } catch { return null; }
+}
+/** The folders this computer has of a run, the one it ran in first, then the copy its repository's record keeps, then what a runner sent; each with the repository it belongs to
+ *  (owner/name in lower case, null when it has no known remote). A folder that is a link is left out. */
+export function runDirsOf(db: Db, source: string, run: string): { dir: string; repo: string | null }[] {
+  if (!RUN_ID.test(source) || !RUN_ID.test(run) || source.includes("..") || run.includes("..")) return [];
+  const folder = runFolderOf(db, source, run), out: { dir: string; repo: string | null }[] = [];
+  for (const find of [() => folder && { at: join(folder, ".loki", "runs", run), repo: originSlug(folder) }, () => { const at = keptRun(source, run); return at && { at, repo: resolve(at, "../..").split(sep).slice(-2).join("/") }; }, () => {
+    const at = sentRun(source, run);
+    return at && { at, repo: db.select({ o: runs.originRepo }).from(runs).where(and(eq(runs.sourceId, source), eq(runs.runId, run))).get()?.o ?? null };
+  }]) {
+    try {
+      const hit = find();
+      if (!hit) continue;
+      const dir = realpathSync(hit.at);
+      if (dir === join(realpathSync(join(hit.at, "..")), run)) out.push({ dir, repo: hit.repo?.toLowerCase() ?? null });
+    } catch { /* not here: the next place */ }
+  }
+  return out;
+}
+/** One file of a run, wherever this computer still has it: the folder the run ran in (runFolderOf), else the copy its repository's record keeps once that folder
+ *  is gone. `name` is a fixed name, or one the caller checked against a list. The real path must stay in the run's folder. Null when neither has it. */
+export function runFileOf(db: Db, source: string, run: string, name: string): string | null {
+  for (const { dir } of runDirsOf(db, source, run)) {
+    try {
+      const file = realpathSync(join(dir, name));
+      if (file.startsWith(dir + sep) && statSync(file).isFile()) return file;
+    } catch { /* not here: the next place */ }
+  }
+  return null;
+}
 
-/** HUB-ACTIONS: the one sentence for an action on a run whose folder this machine does not have (code repo_not_local on every action route): the run
- *  ran on another machine (a runner or a teammate's laptop), or its folder was removed, and what to do instead. */
-export function notLocalSentence(action: "stop" | "retry" | "resume" | "steer" | "publish" | "ready", run?: string): string {
-  const where = "This run ran on another machine, or its folder is no longer on this one, so this Hub cannot reach it.";
+/** HUB-ACTIONS: the one sentence for an action this Hub has no way to reach (code repo_not_local on every action route): neither the run's folder, the
+ *  base its worktree was cut from, nor a runner has what the action needs. */
+export function notLocalSentence(action: "stop" | "retry" | "resume" | "steer" | "publish" | "ready", _run?: string): string {
   const what: Record<typeof action, string> = {
-    stop: "Stop it on the machine that runs it (loki stop in its folder).",
-    retry: "Start the issue again from its repository page here, or run loki start on the machine that ran it.",
-    resume: `Run loki answer ${run ?? "<run id>"} in its folder on the machine that ran it.`,
-    steer: "Send the direction on the machine that runs it (loki steer in its folder).",
-    publish: "Publish it on the machine that ran it (loki start --resume <run id> in its folder).",
-    ready: "Mark the pull request ready on GitHub, or from the Hub on the machine that ran it.",
+    stop: "This run is not running on this computer or on a runner this Hub knows, so there is nothing here to stop.",
+    retry: "This Hub no longer knows the repository of this run, so it cannot start it again.",
+    resume: "The work of this run is gone from this computer and from its runner, so it cannot go on. Start the issue again.",
+    steer: "This run has ended and its work is gone, so a note cannot reach it.",
+    publish: "The branch of this run is gone from this computer and was never pushed, so no pull request can be opened.",
+    ready: "The branch of this run is gone from this computer, so it cannot be marked ready here.",
   };
-  return `${where} ${what[action]}`;
+  return what[action];
 }
 /** The in-flight key of one issue: its repository's record key and the number, whichever route or folder starts it (routes/start.ts). */
 export const issueKey = (repoKey: string, n: number): string => `issue:${repoKey}#${n}`;
@@ -468,6 +657,14 @@ function checkoutsOf(dir: string | null): { id: string; name: string; last_seen:
     } catch { /* unreadable: left out */ }
   }
   return out.sort((a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""));
+}
+/** The folder on this machine a start in owner/name runs in: the checkout a person last used Loki in, else a folder this Hub knows whose own origin is that repository.
+ *  Never one of Loki's own copies; null when there is none. */
+export function startFolder(db: Db, repoDir: string, repo: string): string | null {
+  const want = repo.toLowerCase().replace(/\.git$/, ""), name = repo.replace(/\.git$/i, "").split("/").pop() ?? "";
+  const is = (dir: string): boolean => { try { return !!realDir(dir) && !managedWorktree(dir) && repoId(dir).key.toLowerCase().endsWith(`/${want}`); } catch { return false; } };
+  const used = checkoutsOf(resolveRepo(db, want)?.dir ?? null)[0];
+  return used?.path ?? [repoDir, ...repoPathsByName(db, name), ...registryRepos()].find(is) ?? null;
 }
 /** The folder work a person gave in words is started again in, or null when this machine cannot go on with it: the folder it ran in, or, when it ran in a copy of
  *  Loki's own, the checkout the person last used Loki in. Only the record of the machine it ran on knows its pull request (loki-ts issues_run.ts takeStep). */

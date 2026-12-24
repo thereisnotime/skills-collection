@@ -25,11 +25,11 @@
 //   L21 an alert sender that is not proven starts nothing, and a resolved alert starts nothing and is counted
 //   L22 a second organisation cannot read the first one's problems
 //   L23 switch off stops new work, and the switch of look-after writes its job file once and turns it on and off
-//   L24 a job made from the Hub is one file that waits for its person's yes, starts nothing, is refused for a bad time or a name taken or for anyone but the owner here, and money reads "$2.55 a week"
+//   L24 a job made from the Hub is one file that waits for its person's yes, starts nothing, is refused for a bad time or a name taken or for anyone but the owner here, and money reads "$2.55 a week", and of two makes with one name the first is kept
 // Plants: scratch copy of the tree, one fix taken out at a time; each named leg turns red.
 import { execFileSync } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = process.argv[2]!;
@@ -48,6 +48,8 @@ const { openDb } = await import(`${cp}/db/migrate.ts`);
 const wk = await import(`${cp}/server/lines_keeper.ts`), { startKeeper } = wk;
 const tn = await import(`${cp}/db/tenancy.ts`);
 const { lineId } = await import(`${cp}/db/lines.ts`);
+const { cardDir } = await import(`${cp}/../../../loki-ts/src/e10ext/repomemory.ts`);
+const { writeLineNew } = await import(`${root}/loki-ts/src/lines/line_file.ts`);
 
 const repo = join(scratch, "repo");
 mkdirSync(join(repo, "loki/jobs"), { recursive: true });
@@ -442,6 +444,34 @@ say("L23 off turns it off, and the read says so", lookOffR.body.on === false && 
   const noRepo = await call("POST", "/v1/jobs", "owner-token", body({ repo: "nobody/nothing" }));
   const theirs = await call("POST", "/v1/jobs", annToken, body({ name: "ann-job" }));
   say("L24 a name that is taken, a time that cannot be read, a repository that is not here and a person who is not the owner here are each refused, and no file is written", again.status === 409 && badTime.status === 400 && noRepo.status === 404 && theirs.status === 403 && !existsSync(join(repo, "loki/jobs/late-one.json")) && !existsSync(join(repo, "loki/jobs/ann-job.json")), [again.status, badTime.status, noRepo.status, theirs.status]);
+  const one = { version: 1, name: "once", when: { kind: "schedule", cron: "0 5 * * *" }, what: "first", where: ".", leave: { actions: [] }, owner: "a", stand_in: "a" } as any;
+  const p1 = writeLineNew(repo, one), p2 = writeLineNew(repo, { ...one, what: "second" });
+  const onceFile = join(repo, "loki/jobs/once.json");
+  say("L24 of two makes with one name the first is kept and the second is told the name is taken", p1 !== null && p2 === null && JSON.parse(readFileSync(onceFile, "utf8")).what === "first" && !readdirSync(join(repo, "loki/jobs")).some((n) => n.endsWith(".tmp")), [p1, p2]);
+  say("L24 a new job file is read by whoever reads the other files of the repository", (statSync(onceFile).mode & 0o777) === (0o666 & ~process.umask()), (statSync(onceFile).mode & 0o777).toString(8));
+  rmSync(onceFile);
+}
+
+// L25: upkeep from one sentence
+{
+  const startsBefore = spawned.length, post = (o: Record<string, unknown>, tok = "owner-token") => call("POST", "/v1/jobs", tok, JSON.stringify({ repo: key, ...o }));
+  const made = await post({ name: "dead-code", what: "delete code that nothing uses, every Monday" });
+  const file = join(repo, "loki/jobs/dead-code.json"), spec = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+  say("L25 the sentence gives the schedule, and the made job is off and waits", made.status === 201 && made.body.job?.waits === "new" && spec?.when.cron === "0 9 * * 1" && spec?.what === "delete code that nothing uses" && spawned.length === startsBefore, [made.status, made.body, spec]);
+  const none = await post({ name: "no-when", what: "delete code that nothing uses" });
+  say("L25 a sentence with no schedule writes no file", none.status === 400 && none.body.code === "no_when" && !existsSync(join(repo, "loki/jobs/no-when.json")), none);
+  const vague = await Promise.all(["tidy every week on Friday", "tidy every day except Sunday", "tidy every Monday at noon", "tidy at 5pm every day"].map((what, i) => post({ name: `vague-${i}`, what })));
+  say("L25 a sentence that names another day or a clock time is not guessed at", vague.every((r, i) => r.status === 400 && r.body.code === "no_when" && !existsSync(join(repo, `loki/jobs/vague-${i}.json`))), vague);
+  const agent = await post({ name: "by-agent", what: "tidy every day" }, svc);
+  say("L25 a service or an agent makes no job", agent.status === 403 && !existsSync(join(repo, "loki/jobs/by-agent.json")), agent);
+  const offers = async (): Promise<any[]> => (await call("GET", "/v1/jobs", "owner-token")).body.offers;
+  const before = await offers();
+  // a red fact is kept in this machine's own copy of the card only
+  mkdirSync(cardDir(repo), { recursive: true });
+  writeFileSync(join(cardDir(repo), "card.json"), JSON.stringify({ v: 1, repo: "repo", facts: [{ kind: "red", key: "npm test", text: "gave two results: a </test-names> b", sha: "0".repeat(40), lock: "", run: "r1", commit_time: 1 }] }));
+  const after = await offers(), u = after.find((o) => o.key === "unsteady");
+  say("L25 six offers, and the unsteady one only for a repository whose card names a test", before.length === 6 && !before.some((o) => o.key === "unsteady") && after.length === 7 && u?.what.includes("a < /test-names> b") && u.what.split("</").length === 2, [before, after]);
+  rmSync(join(cardDir(repo), "card.json"));
 }
 
 // what a person reads never calls a job a line

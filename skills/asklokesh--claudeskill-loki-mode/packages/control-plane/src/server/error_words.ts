@@ -17,7 +17,8 @@ const HUB_OWNER: Words = ["This can only be done by the person who runs this Hub
 const GONE: Words = ["That is not here any more, or you cannot see it.", "you", "Go back to the list and open it again."];
 const NOT_UNDERSTOOD: Words = ["The Hub could not read what this page sent.", "loki", "Reload the page and try again."];
 const BUSY: Words = ["Something is already working on this.", "you", "Wait for it to finish, then try again."];
-const NOT_HERE: Words = ["This repository is not on the machine that runs the Hub.", "owner", "Open the Hub on the machine that has the repository."];
+const NOT_HERE: Words = ["This Hub has no copy of this repository, so there is no delivery to show.", "you", "Start work in this repository from this Hub first; its delivery shows here then."];
+const NO_REACH: Words = ["This Hub cannot reach that from here.", "you", "Reload to see where it stands."];
 
 /** By code: one row per kind of failure; several codes share a row. */
 const BY_CODE: Readonly<Record<string, Words>> = {
@@ -27,7 +28,7 @@ const BY_CODE: Readonly<Record<string, Words>> = {
   whole_organisation: ["You see only some of this organisation's repositories, and this covers all of them.", "admin", "Ask an admin to widen what you can see."],
   own_run_only: ["This credential reads its own run and nothing else.", "loki", "Use a person's sign-in for this."],
   owner_only: HUB_OWNER, loopback_only: HUB_OWNER, origin_not_allowed: ["The Hub refused a request that came from another site.", "you", "Reload the Hub from its own address and try again."],
-  repo_not_local: NOT_HERE, not_local: NOT_HERE, not_here: NOT_HERE, source_not_local: NOT_HERE, repo_unknown: ["Loki has not worked in this repository yet.", "you", "Start some work in it first."],
+  repo_not_local: NOT_HERE, source_not_local: NOT_HERE, not_local: NO_REACH, not_here: NO_REACH, repo_unknown: ["Loki has not worked in this repository yet.", "you", "Start some work in it first."],
   run_not_found: GONE, work_not_found: GONE, change_not_found: GONE, item_not_found: GONE, campaign_not_found: GONE, runner_not_found: GONE, request_not_found: GONE, org_not_found: GONE, no_company: GONE, view_not_found: GONE, invite_not_found: GONE, not_found: GONE, job_gone: GONE,
   invalid_json: NOT_UNDERSTOOD, bad_body: NOT_UNDERSTOOD, bad_request: NOT_UNDERSTOOD, bad_id: NOT_UNDERSTOOD, bad_work_id: NOT_UNDERSTOOD, invalid_run_id: NOT_UNDERSTOOD, bad_content_type: NOT_UNDERSTOOD, text_required: ["Write something first.", "you", "Fill in the empty field."], text_empty: ["Write something first.", "you", "Fill in the empty field."], why_required: ["Say why first.", "you", "Fill in the reason."],
   text_too_long: ["That text is too long.", "you", "Shorten it and send it again."], body_too_large: ["That is too much to send at once.", "you", "Send less."],
@@ -63,6 +64,17 @@ function byStatus(status: number): Words {
 /** The text with every secret masked: the shapes redactSecrets knows, and this Hub's own API tokens (lkt_), which it does not. */
 export const masked = (text: string): string => redactSecrets(text).replace(/lk[tr]_[A-Za-z0-9._-]{12,}/g, "[hidden]");
 
+/** What only a machine or a terminal reads: a flag, a run id, an exit code, a path, a stack, the tags git and the command put before their lines. */
+const MACHINE = /(^|\s)--?[a-z]|`|\be10-|\bexit(ed)?( with)?( code)? \d|\brc=|(^|[\s("'])~?\/[\w.-]+\/|[{}[\]<>|]|\b[0-9a-f]{16,}\b|\b(stderr|stdout|error|fatal|publish|warning|hint|resume):|\bE[A-Z]{4,}\b|^\s*at \S+ \(|\bcould not run\b/;
+/** THE one reading of a loki command this Hub ran and that failed, for every action. error: the command's own words as far as a person can read them as they are (own), else `say`, which
+ *  tells what did not happen and what to do. command_said: everything it printed, secrets masked, for the fold "What the command said"; absent when error is all of it. */
+export function commandFailed(printed: string, say: string, own: string | null = null): { error: string; command_said?: string } {
+  const text = masked(printed.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "")).trim().slice(-4000), words = (own ?? "").replace(/^\s*loki(?: [a-z]+)?:\s*/, "").trim();
+  // its first sentences up to the one that speaks of the terminal: "... is open already; not starting a second one" stays, "start over with loki start x --fresh" goes to the fold
+  const parts = words.split(/(?<=[.;])\s+/), at = parts.findIndex((p) => MACHINE.test(p)), kept = (at < 0 ? parts : parts.slice(0, at)).join(" ").replace(/;$/, "."), error = kept && kept.length <= 400 ? kept : say;
+  return { error, ...(text && text !== error ? { command_said: text } : {}) };
+}
+
 /** The four parts for one failed answer. raw is the route's own sentence, secrets masked and cut; with none, the status. */
 export function errorWords(status: number, code: string | undefined, raw: string | undefined): ErrorWords {
   const [plain, who_fixes, action] = (code ? BY_CODE[code] : undefined) ?? byStatus(status);
@@ -78,7 +90,8 @@ export function errorBody(status: number, body: unknown): Record<string, unknown
   if (typeof b.plain === "string") return null;
   const raw = typeof b.error === "string" ? b.error : undefined, code = typeof b.code === "string" ? b.code : undefined;
   if (raw === undefined && code === undefined) return null;
-  return { ...b, ...errorWords(status, code, raw) };
+  const out = typeof b.command_said === "string" ? b.command_said : null; // a command that failed: its route has said it in plain words already
+  return { ...b, ...errorWords(status, code, out ?? raw), ...(out && raw ? { plain: raw } : {}) };
 }
 
 /** The kind of failure of an error the database or the disk raised, as a code of BY_CODE; null for any other. */

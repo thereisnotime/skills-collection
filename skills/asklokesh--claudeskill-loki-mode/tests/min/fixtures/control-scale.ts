@@ -9,6 +9,7 @@
 //              held to a team or a repository sees that and nothing else, in every list, in one run, in the queue and in what is known.
 //   figures    #1029: the company's figures are the scorecard's and the work list's own counts over more rows, each figure's address lists exactly what it
 //              counts, and nobody sends a card for, or reads the figures of, an organisation that is not theirs.
+//   phone      the owner signed in on a phone answers, starts again and starts work on a Hub on one computer; nobody else does, and a stop holds.
 //   two people #1030: two different answers to one ask stop there, both see both, and the run gets the one that is chosen; two people direct one run, on this
 //              machine and on a runner, each under their own name.
 // Usage: bun control-scale.ts <repo root> <scratch dir>   Prints PASS or FAIL lines.
@@ -443,7 +444,8 @@ const blocked = (a: App, run: string, repo: string): Promise<Answer> => shipRun(
 {
   const { localRepos } = await import(`${cp}/db/schema.ts`);
   const answers = join(scratch, "two-answers");
-  const { a, tokens } = hub({ answerDir: answers, loopbackOnly: true });
+  const went: { argv: string[]; cwd: string; exit: (code: number) => void }[] = [];
+  const { a, tokens } = hub({ answerDir: answers, loopbackOnly: true, startBin: "loki", spawnImpl: async (argv: string[], cwd: string, exit: (code: number) => void) => { went.push({ argv, cwd, exit }); return { pid: 4_000_000 + went.length }; } });
   const checkout = join(scratch, "red-checkout");
   mkdirSync(join(checkout, ".loki", "runs", "e10-ask"), { recursive: true });
   process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
@@ -467,6 +469,78 @@ const blocked = (a: App, run: string, repo: string): Promise<Answer> => shipRun(
   const same = [await call(a, "POST", "/v1/runs/src-red-api/e10-same/answer", tokens.ann!, { answer: "Use tabs" }), await call(a, "POST", "/v1/runs/src-red-api/e10-same/answer", tokens.bob!, { answer: "Use tabs" }), await call(a, "POST", "/v1/runs/src-red-api/e10-same/answer", tokens.ann!, { decide: true })];
   const mind = await call(a, "POST", "/v1/runs/src-red-api/e10-same/answer", tokens.bob!, { decide: true });
   say("A4 the same words from two people are one answer, and a person may change their own", same.map((r) => r.status).join() === "200,200,409" && mind.status === 200, [same, mind]);
+  // Plant: app.ts without continueHere (nothing goes on); control.ts continueHere without stoppedFor (a stopped Hub goes on).
+  const { continueHere } = await import(`${cp}/server/routes/control.ts`), { stopNow } = await import(`${cp}/server/stopper.ts`), chat = { by: "UADA", from: "chat" };
+  const typed = went.length;
+  await blocked(a, "e10-chat", "red/api");
+  const told = await call(a, "POST", "/v1/runs/src-red-api/e10-chat/answer", "owner-token", { answer: "Use tabs", ...chat }), twice = await continueHere(a.db.$client, "src-red-api", "e10-chat", null);
+  say("A5 an answer from team chat makes a run on this machine go on, once", typed === 0 && told.body.resumed === true && went.length === 1 && went[0]!.argv.join(" ") === "loki answer e10-chat" && went[0]!.cwd.endsWith("red-checkout") && twice?.ok === false && twice.code === "start_busy", [typed, told, twice, went]);
+  went[0]?.exit(0);
+  await blocked(a, "e10-held", "red/api");
+  await stopNow(a.db.$client, { kind: "all", target: "*", org: null, reason: null, by: "suite", driver: null });
+  const held = await call(a, "POST", "/v1/runs/src-red-api/e10-held/answer", "owner-token", { answer: "Use tabs", ...chat }), gone = await continueHere(a.db.$client, "src-elsewhere", "e10-none", null);
+  say("A6 a stopped Hub keeps the answer and does not go on, and a run of another machine is left alone", held.body.resumed === false && /stopped/.test(held.body.resume_error ?? "") && went.length === 1 && gone === null, [held, gone]);
+  delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES;
+  a.close();
+}
+// ---- the owner's phone, on a Hub on one computer ----
+// Plants, not yet planted: app.ts answer route without `far` -> H1; without the service test -> H1b; control.ts actsFromAway without the owner test -> H3; ACT_HERE without stoppedFor -> H6; queue.ts mountStartsHere without refused() -> H5.
+{
+  const { localRepos } = await import(`${cp}/db/schema.ts`);
+  const { phoneLink } = await import(`${cp}/server/auth.ts`);
+  const { stopNow } = await import(`${cp}/server/stopper.ts`);
+  const answers = join(scratch, "phone-answers"), checkout = join(scratch, "phone-checkout");
+  const went: { argv: string[]; exit: (code: number) => void }[] = [];
+  const { a, tokens } = hub({ answerDir: answers, loopbackOnly: true, startBin: "loki", spawnImpl: async (argv: string[], _cwd: string, exit: (code: number) => void) => { went.push({ argv, exit }); return { pid: 4_000_000 + went.length }; } });
+  const away = (queue: boolean): App => createApp({ dbPath: ":memory:", token: "owner-token", tenancy: true, owner: "me", answerDir: answers, loopbackOnly: false, queue, far: { names: ["hub.example.com"], public_url: null, secure: true, shared: { db: a.db, sqlite: a.db.$client } } });
+  const from = async (app: App, method: string, path: string, token: string | null, body?: unknown, headers: Record<string, string> = {}): Promise<Answer> => {
+    const all = { host: "hub.example.com:47822", ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers };
+    const r: Response = await app.app.fetch(new Request(`https://hub.example.com:47822${path}`, { method, headers: all, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }), { requestIP: () => ({ address: "10.1.2.3" }) });
+    const text = await r.text();
+    try { return { status: r.status, body: JSON.parse(text) }; } catch { return { status: r.status, body: text }; }
+  };
+  mkdirSync(checkout, { recursive: true });
+  git(checkout, "init", "-q");
+  git(checkout, "remote", "add", "origin", "https://github.com/red/api.git");
+  process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
+  a.db.insert(localRepos).values({ sourceId: "src-red-api", realpath: checkout, name: "api", discoveredAt: "2026-12-01T00:00:00Z" }).run();
+  const far = away(false), page = await from(far, "GET", new URL(phoneLink("https://hub.example.com:47822", "owner-token")).pathname, null);
+  const phone = /lkb_[0-9a-f]{12}\.[A-Za-z0-9_-]{43}/.exec(String(page.body))?.[0] ?? "";
+  const service = tn.createToken(a.db, { orgId: "red", name: "svc", role: "admin" }).token;
+  const at = "/v1/runs/src-red-api";
+  await blocked(a, "e10-p1", "red/api");
+  const told = await from(far, "POST", `${at}/e10-p1/answer`, phone, { answer: "Use tabs" });
+  const more = await from(far, "POST", `${at}/e10-p1/answer`, phone, { answer: "Use tabs" });
+  say("H1 an answer from the owner's phone lets the run go on, once", phone !== "" && told.body.resumed === true && went.length === 1 && went[0]!.argv.join(" ") === "loki answer e10-p1", [page.status, told, more, went]);
+  went[0]?.exit(0);
+  await blocked(a, "e10-p3", "red/api");
+  const kept = await from(far, "POST", `${at}/e10-p3/answer`, service, { answer: "Use tabs" });
+  say("H1b an answer from a service is kept and lets nothing go on", kept.body.resumed === undefined && went.length === 1, [kept, went]);
+  await shipRun(a, "e10-p2", "red/api", { verdict: "FAILED", issue: 7 });
+  const again = await from(far, "POST", `${at}/e10-p2/retry`, phone, {}), twice = await from(far, "POST", `${at}/e10-p2/retry`, phone, {});
+  say("H2 Start it again from the phone starts one run, and a second press while it starts is refused", again.status === 200 && twice.status === 409 && went.length === 2, [again, twice, went]);
+  went[1]?.exit(0);
+  const others = [await from(far, "POST", `${at}/e10-p2/retry`, service, {}), await from(far, "POST", `${at}/e10-p2/retry`, tokens.ann!, {}), await from(far, "POST", `${at}/e10-p2/stop`, service, {}), await from(far, "POST", `${at}/e10-p2/retry`, phone, {}, { origin: "https://elsewhere.example" })];
+  say("H3 a service, another person's token and a page of another site press nothing", others.every((r) => r.status === 403) && went.length === 2, others);
+  const items = (): number => (a.db.$client.query("select count(*) n from queue_items").get() as { n: number }).n;
+  // with the queue off a start from away is for the Hub's own organisation (routes/start.ts why), so this one is in a repository no other organisation holds
+  const own = `${checkout}-own`;
+  mkdirSync(own, { recursive: true });
+  git(own, "init", "-q");
+  git(own, "remote", "add", "origin", "https://github.com/me/site.git");
+  a.db.insert(localRepos).values({ sourceId: "src-me-site", realpath: own, name: "site", discoveredAt: "2026-12-01T00:00:00Z" }).run();
+  const other = await from(far, "POST", "/v1/start", phone, { target: "tidy the readme", repo: "red/api" });
+  say("H4b with the queue off a start from the phone in another organisation's repository is refused and starts nothing", other.status === 409 && other.body.code === "not_here" && went.length === 2, other);
+  const begun = await from(far, "POST", "/v1/start", phone, { target: "tidy the readme", repo: "me/site" });
+  say("H4 a start from the phone runs on the computer of the Hub, as one piece of work", begun.status === 200 && begun.body.here === true && begun.body.queued === false && went.length === 3 && items() === 1, [begun, items()]);
+  went[2]?.exit(0);
+  const no = [await from(far, "POST", "/v1/start", service, { target: "tidy the docs", repo: "me/site" }), await from(far, "POST", "/v1/start", phone, { target: "tidy the docs", repo: "me/site", program: true })];
+  say("H5 a service starts nothing here, and a long goal says where it starts", no[0]!.status === 403 && no[1]!.body.error === "A long goal or a new app starts at the computer that runs this Hub." && went.length === 3 && items() === 1, no);
+  const queued = await from(away(true), "POST", `${at}/e10-p1/resume`, phone, {});
+  say("H7 with the work queue on this road is not there", queued.status === 404 && went.length === 3, queued);
+  await stopNow(a.db.$client, { kind: "all", target: "*", org: null, reason: null, by: "suite", driver: null });
+  const held = [await from(far, "POST", `${at}/e10-p2/retry`, phone, {}), await from(far, "POST", "/v1/start", phone, { target: "tidy the docs", repo: "me/site" })];
+  say("H6 while everything is stopped the phone starts nothing", held[0]!.body.code === "stopped" && held[1]!.status === 409 && went.length === 3 && items() === 1, held);
   delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES;
   a.close();
 }
@@ -528,5 +602,39 @@ const blocked = (a: App, run: string, repo: string): Promise<Answer> => shipRun(
   const feed = (await call(a, "GET", live, tokens.bob!)).body;
   say("A9 what became of each direction is in the run's feed, for both", two.body.notes === undefined && feed.can_steer === true && feed.feed.map((f: any) => `${f.actor}:${f.status}`).join() === "user:ann@red:applied,user:bob@red:not_applied", [two, feed]);
   a.close();
+}
+// the Hub's minute pass: an unchanged checkout is asked about once. Each row names the edit of util/repo_record.ts repoId that turns it red.
+{
+  const { repoId } = await import(`${ts}/util/repo_record.ts`);
+  const bin = join(scratch, "counting-git");
+  const calls = join(bin, "calls");
+  mkdirSync(bin, { recursive: true });
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\necho x >> "${calls}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  const dir = join(scratch, "kept");
+  const bare = join(scratch, "kept-local");
+  for (const d of [dir, bare]) {
+    mkdirSync(d, { recursive: true });
+    git(d, "init", "-q");
+  }
+  git(dir, "remote", "add", "origin", "https://git.example/red/kept.git");
+  const path = process.env.PATH;
+  process.env.PATH = `${bin}:${path}`;
+  const read = (d: string): { key: string; n: number } => {
+    writeFileSync(calls, "");
+    const key = repoId(d).key;
+    return { key, n: readFileSync(calls, "utf8").split("\n").filter(Boolean).length };
+  };
+  const [first, second] = [read(dir), read(dir)];
+  say("G1 the second read of an unchanged checkout starts no git process", first.n > 0 && second.n === 0 && second.key === first.key, [first, second]); // red: no kept answer
+  git(dir, "remote", "set-url", "origin", "https://git.example/red/moved.git");
+  const moved = read(dir);
+  say("G2 a changed origin is read again and gives the new key", moved.n > 0 && moved.key === "git.example/red/moved", moved); // red: the stamp compare removed
+  const [l1, l2] = [read(bare), read(bare)];
+  say("G3 a checkout with no remote is read each time", l1.n > 0 && l2.n === l1.n, [l1, l2]); // red: a local/ id is kept
+  git(dir, "config", "include.path", "other.cfg");
+  const [i1, i2] = [read(dir), read(dir)];
+  say("G4 a config that includes another file is read each time", i1.n > 0 && i2.n === i1.n, [i1, i2]); // red: the include test removed
+  process.env.PATH = path;
 }
 process.exit(0);

@@ -17,7 +17,8 @@ import { effortArgv } from "../providers/model_routes.ts";
 import { GUIDANCE_BASE_NOTE, GUIDANCE_FILE_CAP, GUIDANCE_LEAD, PROVIDER_COMMIT_HYGIENE } from "./providers.ts";
 import { createAdapter } from "./agent_adapter.ts";
 import { childSessionCap } from "./host_guard.ts";
-import { IMAGE_ROOT, LOGIN_OUTSIDE, standInLogin, type ModelAccess } from "./container_network.ts";
+import { IMAGE_ROOT } from "../util/paths.ts";
+import { LOGIN_OUTSIDE, standInLogin, type ModelAccess } from "./container_network.ts";
 import { neutralizeEngineMarkers, usageLimitOf } from "./retry_class.ts";
 import { modelHost } from "../providers/model_routes.ts";
 import { type AdapterEvent, type AdapterTurn, type AdapterTurnResult, type AgentAdapter } from "./types.ts";
@@ -223,6 +224,6 @@ export function opencodeAdapter(): AgentAdapter {
     name: "opencode",
     provider: "opencode",
     turn: opencodeTurn,
-    capabilities: () => ({ resume: true, usage: "reported", structuredOutput: false, sandboxModes: ["container"], mcp: true, subagents: true, questionEvents: true, contextTokens: null, models: { ids: catalogModelIds("opencode"), any: true } }),
+    capabilities: () => ({ resume: true, usage: "reported", structuredOutput: false, sandboxModes: ["container"], mcp: true, subagents: false, questionEvents: true, contextTokens: null, models: { ids: catalogModelIds("opencode"), any: true } }),
   });
 }

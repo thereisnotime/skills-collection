@@ -1,6 +1,6 @@
 # CLI reference
 
-Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v13.23.3. Do not edit by hand.
+Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v13.85.3. Do not edit by hand.
 Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the full inventory.
 
 | Command | Description |
@@ -15,7 +15,7 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki receipt show` | Show a receipt |
 | `loki receipt open` | Open a receipt |
 | `loki receipt share` | Share a receipt |
-| `loki receipt badge` | Print a badge with the receipt's label |
+| `loki receipt card` | Write the receipt as a card to share: SVG, PDF and text |
 | `loki receipt md` | Print a Markdown summary of a receipt |
 | `loki receipt files` | Write the proof as files: the readable page, the signed statement and the pictures |
 | `loki receipt bundle` | Write a self-verifying receipt bundle |
@@ -59,8 +59,28 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki control runners` | Experimental: the receipt keys Hub runners reported (keys), and the owner's trust or revocation of one (trust, revoke <runner-id> <kid>); a loki start --program --hub part counts only under a trusted key |
 | `loki control grants` | What a goal may do without asking again: list the grants, give one, take one back (a person only) |
 | `loki control holes` | Known holes in the dependency files: scan this folder, list what is kept, ask the Hub for a fix, record a person's decision, set the rule, make the report |
+| `loki control chat` | Who in chat is which person, how the chat door is connected, and whether it answers |
+| `loki control playbooks` | Saved ways of doing a piece of work: list, save from a run, write, run, remove, restore |
+| `loki control tools` | The company tools runs may call: list, add, allow or refuse, test, call, past calls, remove |
+| `loki control signals` | Signals from other systems and the proposals made from them |
+| `loki control book` | The book of a repository: make (the cost first, then --yes), show, save, edit a paragraph, start or drop an edit |
+| `loki control a2a` | Work other agents ask this Hub for: the card, the tasks, cancel one, and the services that may start work inside a limit |
+| `loki control env` | Saved set-up environments: save, list, open, forget; keep on or off sets the Environments switch |
+| `loki control train` | Work waiting behind other work that touches the same files |
+| `loki control backlog` | Sort a repository's open issues into groups, show them, and set how many ready ones are taken a day (take, take off), under the Backlog switch |
+| `loki control preview` | A running preview of an app: up, list, down |
+| `loki control estate` | What your repositories are built on: scan, show, add or remove a standing rule |
+| `loki control teams` | Monthly money pools per team: show, set, remove |
+| `loki control numbers` | A number read before and after a change: add a source, watch, read, list |
+| `loki control events` | Send this Hub's events to another system: set, test, tail, off; and your own steps asked about each open change (stations list, add, test, remove) |
+| `loki control backup` | Copy the Hub's store to a file, without kept keys unless --with-keys |
+| `loki control restore` | Put a copy of the Hub's store back, with the Hub stopped |
+| `loki control setup` | Turn on the parts that fit one person, a team or a company after one yes to the list and what each uses; --undo puts the last set-up back |
 | `loki control share` | Open this Hub to your network (a sign-in page at a second address), close it again, or show where it is open |
 | `loki control service` | Keep the Hub running all the time: install or remove a LaunchAgent (macOS) or a systemd user service (Linux), and print the set-up link |
 | `loki control link` | Print a new one-time owner link for this computer's Hub, for set-up or when nothing else lets you in |
 | `loki control connect` | Make this computer use the Hub at an address as you (a code, then Connect in the Hub); connect off forgets it |
 | `loki control unattended` | Opt-in login helper that continues open programs after a reboot or logout |
+| `loki practice` | Build past reviewed changes of this repository from their issue text and count how many pass the tests the merged change added |
+| `loki practice status` | How far the last practice is |
+| `loki practice stop` | End the running practice; finished changes keep their result |

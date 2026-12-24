@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { dropMember, getProvider, giveRole, removeProvider, setProvider } from "./people.ts";
 import { listCaps, setCap } from "./caps.ts";
-import { companyPlace, createCompany, endCompanyRoles, heldTo, holdTo, listCompanies, placeOrg, setCompanyMember, type CompanyPlace, type View } from "./company.ts";
+import { companyPlace, createCompany, endCompanyRoles, heldTo, holdTo, listCompanies, placeOrg, setCompanyMember, teamJoined, type CompanyPlace, type View } from "./company.ts";
 import { listEndpoints, setCheckerCount, setEndpoint } from "./endpoints.ts";
 import { getRetention, RETENTION_KINDS, setRetention } from "./prune.ts";
 import { actions, apiTokens, askThreads, audit, campaigns, changes, identities, memberships, orgs, projectRepos, projects, queueItems, runs, scorecards, teamMembers, teamRepos, teams, users } from "./schema.ts";
@@ -27,10 +27,12 @@ export type Role = (typeof ROLES)[number];
 // API token can never ingest. It reaches POST /v1/ingest, POST /v1/runners/report and GET /v1/cost/usage (auth.ts ROUTE_SCOPES).
 // #828: `queue:work` (lease, heartbeat, complete, fail, release; lease is limited to the token's organisation's repositories) and `queue:stats`
 // (queue depth only, for an autoscaler) belong to the one role `worker` and to no other role, so no existing token or default token widens.
-// #828: `queue:enqueue` (POST /v1/queue/items only, for its own organisation's repositories) belongs to the one role `intake`: what a webhook
+// #828: `queue:enqueue` (POST /v1/queue/items, /v1/knowledge/push and /v1/signals only, for its own organisation) belongs to the one role `intake`: what a webhook
 // receiver holds instead of the owner token. No other role gains it.
 // #860: `work:start` (start and cancel work for the organisation's repositories, on a Hub that hands work to runners) belongs to operator, admin and owner;
 // `org:provision` (/scim/v2 only) to the one role `provisioner`: what an identity provider holds to keep people and groups.
+// `fleet:stop` (POST /v1/stop inside the token's organisation; never a lift) belongs to operator, admin and owner. A token asked with that scope alone
+// holds nothing else: what an outside monitor gets.
 export const SCOPES = ["runs:read", "runs:write", "org:read", "org:admin", "work:start", "org:provision", "runs:ingest", "queue:work", "queue:stats", "queue:enqueue", "fleet:stop", "machine"] as const;
 export type Scope = (typeof SCOPES)[number];
 /** The most a role allows. A token's scopes are always intersected with its role's, so demoting a member narrows their tokens at once. */
@@ -90,6 +92,7 @@ export function addTeamMember(db: Db, o: { orgId: string; teamId: string; userId
   if (!db.select().from(teams).where(and(eq(teams.orgId, o.orgId), eq(teams.id, o.teamId))).get()) fail(`no team ${o.orgId}/${o.teamId}`);
   if (!db.select().from(memberships).where(and(eq(memberships.orgId, o.orgId), eq(memberships.userId, o.userId))).get()) fail(`user ${o.userId} is not a member of ${o.orgId}`);
   db.insert(teamMembers).values(o).onConflictDoNothing().run();
+  teamJoined(db, o.orgId, o.teamId, o.userId, "command line");
 }
 
 export function createUser(db: Db, o: { id: string; email?: string; name?: string; at?: Date }): void {
@@ -102,6 +105,8 @@ export function createUser(db: Db, o: { id: string; email?: string; name?: strin
 export function setMembership(db: Db, o: { orgId: string; userId: string; role: string; at?: Date }): void {
   needOrg(db, o.orgId); needUser(db, o.userId);
   if (!isRole(o.role)) fail(`role must be one of ${ROLES.join(", ")}`);
+  // "owner" is the key of the Hub's own owner (personKey, startRight): nobody else gets it, or they would keep the owner's right after they left
+  if (o.userId === "owner" && !db.select({ u: memberships.userId }).from(memberships).where(and(eq(memberships.orgId, o.orgId), eq(memberships.userId, "owner"))).get()) fail("owner is the name of this Hub's own owner; use another user name");
   db.insert(memberships).values({ orgId: o.orgId, userId: o.userId, role: o.role, createdAt: now(o.at) })
     .onConflictDoUpdate({ target: [memberships.orgId, memberships.userId], set: { role: o.role } }).run();
 }
@@ -338,6 +343,15 @@ export function standingNow(db: Db, orgId: string, userId: string | null): { rep
   const held = userId === null ? null : heldTo(db, orgId, userId);
   return { repos: held?.repos ?? null, company: userId === null || held !== null ? null : companyPlace(db, orgId, userId) };
 }
+/** May work still be started for a person who set a rule, a take or a switch? The Hub's owner always may; a caller that binds the owner to an organisation asks that itself. */
+export function startRight(db: Db, org: string, person: string, repos: readonly string[], roleMay: (role: Role) => boolean = (role) => ROLE_SCOPES[role].includes("work:start")): "ok" | "gone" | "no_right" {
+  if (person === "owner") return "ok";
+  const role = db.select({ role: memberships.role }).from(memberships).where(and(eq(memberships.orgId, org), eq(memberships.userId, person))).get()?.role;
+  if (!role) return "gone";
+  if (!isRole(role) || !roleMay(role)) return "no_right";
+  const held = standingNow(db, org, person).repos;
+  return held === null || repos.every((r) => held.includes(r.toLowerCase())) ? "ok" : "no_right";
+}
 /** What a token may read right now, for a request that outlives its check; null once it may read no run. */
 export function viewNow(db: Db, tokenId: string, at: Date = new Date()): View | null {
   if (!tokenScopesNow(db, tokenId, at)?.includes("runs:read")) return null;
@@ -455,6 +469,8 @@ export const TENANCY_USAGE = `Usage: loki control tenancy <command> [--db PATH] 
                                                 option, what is set. Everything is kept until you say otherwise
   token create <name> --org ORG (--user USER | --role ROLE) [--scopes a,b] [--expires DAYS]
                                                 Create a token; it is printed once and stored only as a hash
+  token create monitor --org ORG --role operator --scopes fleet:stop
+                                                A token that can only stop, inside ORG; it never lifts
   token list [--org ORG] [--all] [--json]       List tokens (never the token or its hash)
   token revoke <id|name> [--org ORG]            Revoke a token (the record is kept)
 

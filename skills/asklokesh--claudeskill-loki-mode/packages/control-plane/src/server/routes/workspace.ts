@@ -6,7 +6,7 @@
 // and a save writes the file as before and the store too. Off: the file only, unchanged. Also mounted only then: GET /v1/whoami, /v1/org/members
 // and /v1/org/tokens, which answer for the API token's own organisation.
 // (New file: repos.ts lists repository names, memory.ts serves the focused project's run memory; neither owns grouping or repository instructions.)
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { isNull } from "drizzle-orm";
@@ -16,9 +16,11 @@ import type { Db } from "../../db/migrate.ts";
 import { audit } from "../audit.ts";
 import { actorLabel, currentActor } from "../auth.ts";
 import { listMembers, listTokens, ownerOrg, repoAccessLost, repoConflicts, tokenExpired, saveWorkspaceOrgs, storeWorkspaceOrgs } from "../../db/tenancy.ts";
-import { repoNames } from "../repos.ts";
+import { managedWorktree, repoNames, startFolder } from "../repos.ts";
 import { originOk } from "./start.ts";
 import { probeAllowed, type RouteCtx } from "./index.ts";
+import { CARES_FILES } from "../../../../../loki-ts/src/util/reviewer_brief.ts";
+import { unsteadyOf } from "../../../../../loki-ts/src/e10ext/repomemory.ts";
 
 export interface Project { id: string; name: string; repos: string[] }
 export interface Org { id: string; name: string; projects: Project[] }
@@ -97,13 +99,18 @@ export function recordedRepos(env: NodeJS.ProcessEnv = process.env): string[] {
 }
 
 /** The local directory of a registered repository (by display name), or null. Only directories Loki itself discovered are ever read or written. */
-export function repoDirsOf(db: Db, name: string): string[] {
-  // Runs name a repository "owner/repo" while discovery stores the folder name, so "owner/repo" also matches a
-  // discovered folder named "repo" whose origin remote is that owner/repo (never a same-named folder of another owner).
+export function repoDirsOf(db: Db, name: string, repoDir = ""): string[] {
+  // Runs name a repository "owner/repo" while discovery stores the folder name, so "owner/repo" also matches every
+  // discovered folder whose origin remote is that owner/repo, whatever the folder is called (one called "repo" first), never one of Loki's own copies.
   const slash = name.indexOf("/"), short = slash > 0 ? name.slice(slash + 1) : name;
   const all = db.select({ name: localRepos.name, realpath: localRepos.realpath }).from(localRepos).all();
-  const rows = all.filter((r) => r.name === name || (slash > 0 && r.name === short && originSlug(r.realpath) === name.toLowerCase()));
-  return [...new Set(rows.map((r) => r.realpath))].filter((d) => { try { return statSync(d).isDirectory(); } catch { return false; /* moved or deleted */ } });
+  const rows = all.filter((r) => r.name === name || (slash > 0 && originSlug(r.realpath) === name.toLowerCase() && (r.name === short || !managedWorktree(r.realpath)))).sort((a, b) => Number(b.name === name || b.name === short) - Number(a.name === name || a.name === short));
+  const isDir = (d: string): boolean => { try { return statSync(d).isDirectory(); } catch { return false; /* moved or deleted */ } };
+  const found = [...new Set(rows.map((r) => r.realpath))].filter(isDir);
+  if (found.length || slash <= 0) return found;
+  // nothing registered: the checkout a person last used Loki in. startFolder never gives one of Loki's own copies, so a writer never reaches a mirror.
+  const used = startFolder(db, repoDir, name);
+  return used && isDir(used) ? [used] : [];
 }
 /** "owner/repo" of a checkout's origin remote, lower case, read from its git config file (no git process), or null. */
 export function originSlug(dir: string): string | null {
@@ -122,14 +129,17 @@ const INSTRUCTION_FILES = ["CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md", 
 const NOTE_DIRS = [".loki/memory", ".loki/learnings", ".claude/rules"] as const;
 const readCapped = (p: string): { text: string; bytes: number; truncated: boolean } | null => { try { const st = statSync(p); if (!st.isFile()) return null; const b = readFileSync(p); return { text: b.subarray(0, MAX_BYTES).toString("utf8"), bytes: st.size, truncated: st.size > MAX_BYTES }; } catch { return null; } };
 /** What is written down about one repository: the instruction files Claude Code reads, and Loki's own notes. Text is capped; nothing outside the repository is read. */
-export function repoKnowledge(dir: string): { instructions: { path: string; bytes: number; truncated: boolean; text: string }[]; notes: { path: string; bytes: number; preview: string }[] } {
+export function repoKnowledge(dir: string): { instructions: { path: string; bytes: number; truncated: boolean; text: string }[]; notes: { path: string; bytes: number; preview: string }[]; cares: { path: string; found: boolean; bytes: number }[]; unsteady: number } {
   const instructions = INSTRUCTION_FILES.flatMap((f) => { const r = readCapped(join(dir, f)); return r ? [{ path: f, ...r }] : []; });
   const notes: { path: string; bytes: number; preview: string }[] = [];
   for (const d of NOTE_DIRS) {
     let names: string[] = []; try { names = readdirSync(join(dir, d)).filter((n) => /\.(md|json|jsonl|txt)$/i.test(n)).sort().slice(0, 40); } catch { continue; }
     for (const n of names) { const r = readCapped(join(dir, d, n)); if (r) notes.push({ path: `${d}/${n}`, bytes: r.bytes, preview: r.text.slice(0, 600) }); }
   }
-  return { instructions, notes };
+  // lstat: the reviewer skips a link on the base branch, so a link is not "found" here either
+  const cares = CARES_FILES.map((path) => { try { const st = lstatSync(join(dir, path)); return { path, found: st.isFile(), bytes: st.isFile() ? st.size : 0 }; } catch { return { path, found: false, bytes: 0 }; } });
+  const unsteady = unsteadyOf(dir).reduce((n, u) => n + u.tests.length, 0);
+  return { instructions, notes, cares, unsteady };
 }
 /** Writes the repository's CLAUDE.md (temp file, then rename). The path is fixed: the UI can never name another file. */
 export function writeInstructions(dir: string, content: string): void {

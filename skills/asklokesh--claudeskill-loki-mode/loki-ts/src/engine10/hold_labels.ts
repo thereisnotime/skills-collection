@@ -8,7 +8,7 @@ import { homedir, userInfo } from "node:os";
 import { openItems, withoutOwnLead } from "./closure.ts";
 import { READER_LINE_LEAD, READER_SAYS } from "./quoted.ts";
 import { conflictReasonOf, onlyUnmetered, questionOf } from "./events.ts";
-import { currentAttempt, outcomeOf, prFailureOf, pushByHand, reasonOf, usageLimitOfRun, type Outcome, type PrFailure } from "./output.ts";
+import { currentAttempt, outcomeOf, notOpenedWhy, prFailureOf, pushByHand, reasonOf, usageLimitOfRun, type Outcome, type PrFailure } from "./output.ts";
 import { currentLabel, type EventEnvelope, type Verdict } from "./types.ts";
 import type { BlameLayer } from "../metrics/blame.ts";
 import { atomicWriteJson } from "../util/atomic.ts";
@@ -51,7 +51,7 @@ export const HOLD_LABELS: readonly { kinds: readonly string[]; plain: string }[]
   { kinds: ["shared test setup changed"], plain: "The change edits a file every test loads." },
   { kinds: ["shared test stand-in changed"], plain: "The change edits a stand-in (mock) that other tests use." },
   { kinds: ["test runner settings changed", "runner config", "test settings changed"], plain: "The change edits the settings the tests run with." },
-  { kinds: ["unrelated edit"], plain: "The change also edits a file that has nothing to do with the task, and no test runs it." },
+  { kinds: ["unrelated edit"], plain: "The change also edits a file or a function that has nothing to do with the task, and no passing check asks for it." },
   { kinds: ["protected file changed"], plain: "The change edits a file that decides how the tests run. Read it and accept it if it is what you want." },
   { kinds: ["intended change to a test"], plain: "A test as it was before the change fails on the change. Accept it if that behavior is what you asked for." },
   { kinds: ["merge result fails"], plain: "The change passes by itself and fails once it is merged with the branch it goes into." },
@@ -152,14 +152,54 @@ function claimLine(line: string, given: boolean): PlainHold | null {
 /** #929: a check the container itself could not run (runner/container_check.ts SANDBOX_HOLD). benchmarks/h2h/h2h.py SANDBOX_SIGNS counts these in a gate run,
  *  and the holds whose own words say the network, or packages that could be written, were missing. */
 export const SANDBOX_KIND = "container sandbox";
-/** One raw receipt line to its plain sentence, per line (never merged). A line no rule knows keeps its own first sentence, never a generic label. */
+/** Lines of the record that no rule names and that are not a sentence a person can read, each with the sentence that says what it means. Read when a line is shown, so an old
+ *  record reads well too; the stored line, its kind and whether it holds the label are not touched. */
+const PLAIN_LINES: readonly [RegExp, (m: RegExpExecArray) => string][] = [
+  [/^run cancelled by (?:SIGINT|request)$/, () => "You stopped this run."],
+  [/^run cancelled by \S+$/, () => "The run was stopped."],
+  [/^run stopped by (.+)$/s, (m) => `The run was stopped by ${m[1]}.`],
+  [/^scope not determined; all edits committed$/, () => "Loki could not tell which files belong to this task, so every edit it made is in the change. Look for files that do not belong."],
+  [/^council$/, () => "No group of reviewers looked at this change."],
+  [/^wall result not recorded by verify$/, () => "The record does not say how Loki's own tests for this task ended."],
+  [/^repo not recorded by intake$/, () => "The record does not name the repository."],
+  [/^visual evidence skipped: no changed page files\b/, () => "No pictures were made, because the change touches no page."],
+  [/^visual evidence skipped: playwright not resolvable in the repo$/, () => "No pictures were made, because this project does not have Playwright."],
+  [/^visual evidence skipped: (.+)$/s, (m) => `No pictures were made: ${m[1]}.`],
+  [/^baseline: (\d+) pre-existing failing check\(s\) \(not blocking\), (\d+) introduced$/, (m) => `${m[1] === "1" ? "1 check was" : `${m[1]} checks were`} already failing before this change, and the change broke ${m[2] === "0" ? "none" : m[2]}.`],
+  [/^baseline: \d+ pre-existing failing check\(s\).*?; baseline: /s, (m) => { const all = [...m.input.matchAll(/baseline: (\d+) pre-existing failing check\(s\) \(not blocking\), (\d+) introduced/g)], broke = all.map((x) => x[2]!).filter((x) => x !== "0"); return `Checks already failing before this change, one count for each test run: ${all.map((x) => x[1]).join(", ")}. The change broke ${broke.length ? broke.join(", ") : "none"}.`; }],
+  [/^changed symbol named by no passing check(?: \([^)]*\))?: (.+)$/s, (m) => `No check that passed names this code: ${m[1]}`],
+  [/^relevant test already failing on base with the same errors[^:]*(?:: (.+))?$/s, (m) => `A test of this code was already failing in the same way before this change${m[1] ? `: ${m[1]}` : "."}`],
+  [/^skipped by the repo on base and head: (.+)$/s, (m) => `The project itself skips this test, with and without the change: ${m[1]}`],
+  [/^not excused: (.+?)(?: \(`.*`\))?: every failing id is red on base but /s, (m) => `This check fails with and without the change, but not in the same way, so Loki does not excuse it: ${m[1]}`],
+  [/^Loki ran the proof script without the change and it did not show the change: /, () => "The proof also passes in part without the change, so it does not show what the change did."],
+  [/^already done claimed; /, () => "The session said the work was there already. Loki ran its own check and could not confirm it."],
+  [/^the receipt comment carries no copy of the signed record\b/, () => "The comment on the pull request holds no copy of the signed record."],
+  [/^receipt comment not signed\b/, () => "The comment on the pull request is not signed."],
+  [/^check not counted: it read nothing of the product or the tree when it ran: (.+?) \| exit /s, (m) => `This check did not count, because it read nothing of the product: ${m[1]}.`],
+  [/^ran no test in verify, runs in the proof script \([^)]*\): (.+)$/s, (m) => `This test ran only in Loki's proof, not in the first round of checks: ${m[1]}`],
+  [/^fix in run: (\d+) rounds? run, (\d+) kept\b/, (m) => (m[1] === "0" ? "Loki did not try another round of fixes." : `Loki tried ${m[1]} more round${m[1] === "1" ? "" : "s"} of fixes and kept ${m[2] === "0" ? "none" : m[2]}.`)],
+  [/^open item \d+ \([^)]*\): (.+)$/s, (m) => upper1(m[1]!)],
+  [/^no model reviewed this change\b/, () => "No model reviewed this change."],
+  [/^config fence restored changes to test, build, lint or type config or a lockfile the task did not ask for: (.+)$/is, (m) => `Loki took back edits to settings or lock files the task did not ask for: ${m[1]}`],
+  [/^a session left the checkout on branch \S+; Loki put it back on (\S+)/, (m) => `The build switched to another branch, so Loki moved the work back to ${m[1]}.`],
+  [/^dirty tracked tree: ([^;]+)/, (m) => `The folder had edits that were not committed: ${m[1]}`],
+  [/^(?:reviewer note, not handed back|reader note|cross-review flag \([^)]*\))(?: and not a hold|, not a hold)?: (?:[A-Z]{4,}: )?(.+)$/s, (m) => `A reviewer noted: ${m[1]}`],
+];
+const upper1 = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1);
+/** The plain sentence of a line no rule names; null when the line's own words are kept. */
+export function plainRecordLine(line: string): string | null {
+  const t = line.trim().replace(/ \(disclosed, [^()]*(?:\([^()]*\)[^()]*)*\)$/, "");
+  for (const [re, say] of PLAIN_LINES) { const m = re.exec(t); if (m) return say(m); }
+  return null;
+}
+/** One raw receipt line to its plain sentence, per line (never merged). A line no rule and no row above knows keeps its own first sentence, never a generic label. */
 export function plainHold(raw: string, r: { verdict: string | null; heldByKinds: readonly string[] }): PlainHold {
   const line = String(raw ?? "");
   const claim = claimLine(line, r.verdict === "VERIFIED" || r.verdict === "ALREADY_SATISFIED"); if (claim) return claim;
   const exact = BY_KIND.get(line.trim()) ?? (line.includes("the container sandbox") ? BY_KIND.get(SANDBOX_KIND) : undefined), item = openItems({ not_proven: [line] })[0];
   const kind = exact ? exact.kinds[0]! : item ? (item.kind.startsWith("other: ") ? "other" : item.kind) : "disclosure";
   const row = exact ?? BY_KIND.get(kind);
-  const plain = row ? row.plain : firstSentence(line, 200);
+  const known = row ? null : plainRecordLine(line), plain = row ? row.plain : known !== null ? clipWords(known, 240) : firstSentence(line, 200);
   const given = r.verdict === "VERIFIED" || r.verdict === "ALREADY_SATISFIED";
   const held = !!row && row.kinds.some((k) => r.heldByKinds.includes(k));
   const holds: PlainHold["holds"] = given || !item ? "no" : kind !== "other" || held ? "yes" : "unknown"; // a line openItems keeps is a hold; one no rule names is "unknown", never called a hold or information
@@ -203,7 +243,7 @@ export interface DisplayFacts {
   advice?: Readonly<Record<string, ItemAdvice>> | null;
   /** The issue intake preflight's stop (features/issue_preflight.ts PreflightStop, receipt issue_preflight.stop): the run made no change because prior art
    *  already covers the issue. null when the run was not stopped. */
-  preflightStop?: { kind?: unknown; pr?: unknown; reason?: unknown; evidence?: unknown; tested?: unknown; shown?: unknown } | null;
+  preflightStop?: { kind?: unknown; pr?: unknown; reason?: unknown; evidence?: unknown; tested?: unknown; shown?: unknown; unrun?: unknown; merged_on?: unknown } | null;
   /** False when the run itself decided, after rounds that moved nothing, that no step left could help: the same start again would end the same way. */
   rerunHelps?: boolean;
   /** What was found after the receipt was sealed and holds the label whatever the receipt says: the pull request step's own scan, and the last check (lastCheckItems). */
@@ -215,6 +255,15 @@ export interface DisplayFacts {
   /** Set when the receipt says VERIFIED and today's rule reads it lower: the sentence that is its reason (loki_version of the run). */
   reread?: string;
 }
+const THERE_DONE = "Nothing to do";
+/** The command a person types to run a check by its name ("vitest:web/tests/a.test.ts"), from the command Loki ran: that one names the file from its own package's
+ *  folder, so the line goes there first. */
+export function checkCommand(name: string, cmd: string): string {
+  const path = name.slice(name.indexOf(":") + 1), file = cmd.split(" ").find((w) => path.endsWith(`/${w.replace(/^\.\//, "")}`)), dir = file ? path.slice(0, -file.replace(/^\.\//, "").length - 1) : "";
+  return `${dir && file!.includes("/") ? `cd ${dir} && ` : ""}${cmd.replace(/\bnpx --no-install /, "npx ")}`;
+}
+/** The one line for checks an earlier pull request left unrun: named beside a result, never part of it. */
+export const unrunSay = (xs: readonly { check: string; command: string | null }[]): string => xs.length ? `${xs.length === 1 ? "One earlier check" : `${xs.length} earlier checks`} could not run and ${xs.length === 1 ? "is" : "are"} not part of this: ${xs.slice(0, 3).map((x) => `${x.check}${x.command ? ` (to run it: ${x.command})` : ""}`).join("; ")}${xs.length > 3 ? ` and ${xs.length - 3} more` : ""}` : "";
 /** The next step when Loki only read that the work is there: no test of it ran, so a person looks before they rely on it. */
 export const THERE_LOOK = "Look at the code it named; if it does not do what you asked, start over";
 export const THERE_UNTESTED = "No test ran to show it, so look at the code named here; if it does not do what you asked, start over";
@@ -224,7 +273,7 @@ export function preflightStopText(stop: NonNullable<DisplayFacts["preflightStop"
   const one = (v: unknown, n: number): string => String(v ?? "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
   const reason = one(stop.reason, 400) || (stop.kind === "merged_pr" && Number.isInteger(stop.pr) ? `merged pull request #${stop.pr as number} covers it already` : "the work is there already");
   const ev = (Array.isArray(stop.evidence) ? stop.evidence : []).map((e) => one(e, 160)).filter(Boolean).slice(0, 2);
-  return { reason: `${reason}${ev.length ? `. Evidence: ${ev.join("; ")}` : ""}`, next: stop.tested === false ? THERE_UNTESTED : "Nothing to do. If you want it built anyway, start over" };
+  return { reason: `${reason}${ev.length ? `. Evidence: ${ev.join("; ")}` : ""}`, next: stop.tested === false ? THERE_UNTESTED : stop.kind === "already_there" && Number.isInteger(stop.pr) && typeof stop.merged_on === "string" ? `${THERE_DONE}. #${stop.pr as number} did this on ${stop.merged_on}` : `${THERE_DONE}. If you want it built anyway, start over` };
 }
 /** JUDGE END-OF-RUN ADVICE (features/opus_consult.ts endOfRunAdvice): per held item of class work or decision, whether another run can help, the one next
  *  step in plain words and why. It replaces the fixed todo sentence for that item only; the fixed sentences stay the fallback. Never signed: it lives on the
@@ -353,7 +402,7 @@ function itemOf(kind0: string, detail: string, reasons?: Readonly<Record<string,
   const why = kind === "check not run" && name && !name.endsWith(")") ? reasons?.[name] : undefined, file = why ? `${name} (${firstSentence(why, 160)})` : name; // DELIVER-ENG C: say why it did not run when the run knows
   const unruledNote = !ruled && !exact && kind0 === "open note"; // DELIVER-ENG C: an open note no rule names keeps its own words, never the open-choice sentence
   const d = unruledNote ? undefined : DO_DECIDE[kind], row = unruledNote ? undefined : BY_KIND.get(kind);
-  const what = d ? d[0] : row ? lower1(row.plain) : lower1(firstSentence(detail, 160));
+  const what = d ? d[0] : row ? lower1(row.plain) : lower1(clipWords(plainRecordLine(detail) ?? firstSentence(detail, 160), 240));
   const todo = d ? d[1] : cls === "proof" ? "Decide whether the change can merge without this check" : cls === "decision" ? "Check it in the pull request" : "Run loki start on this task again to finish it";
   const m = kind === "acceptance line not addressed" && name && acceptance ? measuredAcceptance(acceptance.find((r) => typeof r?.line === "string" && (r.line === name || r.line.slice(0, 160) === name || r.line.trim().slice(0, 160) === name))) : null;
   return { kind, class: m?.class ?? cls, what: m?.what ?? what, file, todo: m?.todo ?? todo, raw: detail, ...(name && file !== name ? { name } : {}) };
@@ -586,20 +635,28 @@ export interface RunResult {
   v: 1; run_id: string; at: string; label: string; verdict: string | null; ended: RunEnded; cause: Cause | null;
   done: string | null; left: LeftItem[]; who: "you" | "loki" | "nobody"; next: { say: string; command: string | null };
   pr_url: string | null; tree: string | null; cost_usd: number | null;
+  unrun?: { check: string; command: string | null }[]; // the work was there already: checks an earlier pull request left unrun, beside the result
+  not_opened?: string; // why there is no pull request, when nothing was wrong: the run changed nothing
+}
+/** Whether the record says a person stopped the run: a name, a stop that was asked for, or Ctrl-C. Another signal alone can be the machine's. */
+function personStopped(events: readonly EventEnvelope[]): boolean {
+  const d = events.findLast((e) => e.type === "run.completed")?.data ?? {}, notes = Array.isArray(d["not_proven"]) ? d["not_proven"] : [];
+  if (events.findLast((e) => e.type === "cancel_effective")?.data?.["reason"] !== undefined) return false; // a pause nobody came back to
+  return typeof d["stopped_by"] === "string" || d["signal"] === "SIGINT" || d["signal"] === "request" || notes.some((n) => typeof n === "string" && /^run (?:cancelled by (?:SIGINT|request)$|stopped by )/.test(n));
 }
 /** Why a run ended early, as the one thing that is left; null when it ran to its end. */
 function endItem(o: { events: readonly EventEnvelope[]; ended: RunEnded; started: Record<string, unknown>; outcome: Outcome; tampered: boolean; sealed: boolean; cutOff: string | null }): (DisplayItem & { cause: Cause | null }) | null {
   const item = (kind: string, what: string, cause: Cause | null, file: string | null = null): DisplayItem & { cause: Cause | null } => ({ kind, class: "work", what, file, todo: "", raw: `${kind}: ${what}`, cause });
   if (o.tampered) return item("log changed", "something other than Loki changed this run's log, so nothing in it can be trusted", "environment");
   if (o.ended === "unfinished") return item("no end recorded", "the run ended without saying why", "loki");
-  if (o.ended === "stopped") { const u = usageLimitOfRun(o.events); return u ? item("usage limit", `your AI provider's usage limit stopped it${u.resets ? `; it resets ${u.resets}` : ""}`, "environment") : item("stopped", "you stopped it before it finished", "person"); }
+  if (o.ended === "stopped") { const u = usageLimitOfRun(o.events); return u ? item("usage limit", `your AI provider's usage limit stopped it${u.resets ? `; it resets ${u.resets}` : ""}`, "environment") : item("stopped", `${personStopped(o.events) ? "you stopped it" : "the run was stopped"} before it finished`, "person"); }
   if (o.outcome === "BLOCKED") return item("spec conflict", "one question for you", "person", firstSentence(questionOf(o.events)?.summary ?? conflictReasonOf(o.events) ?? "see the pull request", 400));
   const cap = o.events.findLast((e) => e.type === "cap.hit")?.data; // the event names no limit: it was the money one unless the time one was near
   if (cap && o.outcome !== "VERIFIED") { const usd = Number(o.started["max_cost_usd"]), time = Number(o.started["cap_s"]), money = usd > 0 && !(time > 0 && Number(cap["elapsed_s"]) >= time * 0.8); return item(money ? "cost limit" : "time limit", `it reached the ${money ? `cost limit you set ($${usd.toFixed(2)})` : "time limit set for it"}`, "person"); }
   if (o.cutOff !== null) return /\bbackstop\b/.test(o.cutOff) ? item("time limit", "it reached the time limit set for it", "person") : item("cut off", /\bhang window\b/.test(o.cutOff) ? "Loki stopped making progress after the checks, so the run was ended" : "Loki stopped with an error after the checks, before it handed the change over", "loki");
   const why = o.ended === "not_started" || !o.sealed ? withoutOwnLead(reasonOf([...o.events], false, stopOf(o.events), o.outcome) ?? "") : "";
   if (why.startsWith("provider ")) return item("provider", why.startsWith("provider credit") ? "your AI provider account has no credit left" : "your AI provider refused the sign-in", "environment");
-  return why ? item(o.ended === "not_started" ? "not started" : "stopped early", o.ended === "not_started" ? "it stopped before any work began" : "it stopped before it finished", "environment", firstSentence(why, 200)) : null;
+  return why ? item(o.ended === "not_started" ? "not started" : "stopped early", o.ended === "not_started" ? "it stopped before any work began" : "it stopped before it finished", "environment", lower1(plainRecordLine(why) ?? firstSentence(why, 200))) : null;
 }
 /** The last build session ended with an error, or hung and was ended by Loki: that is named as what is left, so the change is not blamed for a model that did not answer. */
 function deadSessionItem(events: readonly EventEnvelope[]): (DisplayItem & { cause: Cause | null }) | null {
@@ -612,10 +669,10 @@ function deadSessionItem(events: readonly EventEnvelope[]): (DisplayItem & { cau
 }
 const stopOf = (events: readonly EventEnvelope[]): string | null => { const x = currentAttempt(events).findLast((e) => e.type === "escalated")?.data["stop"]; return typeof x === "string" ? x : null; };
 /** Whose turn it is and the one step they take. Exactly one command, or none when the step is a person's reading. */
-function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: string | null; items: readonly DisplayItem[]; pr: boolean; draft: boolean; unopened: PrFailure | null; branch: string | null; ref: string | null; waiting: boolean; prBranch: string | null /* the branch of the pull request this run goes on with */; signIn: boolean /* the repository is on GitHub and nobody was signed in, so no pull request could be opened */; hostOff: boolean /* it is on another code host that gave no way to open one */; ranOut: boolean /* the run tried every step it could and none moved the work */; say?: string }): Pick<RunResult, "who" | "next"> {
+function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: string | null; dirty: boolean /* the start refused a folder with uncommitted edits */; items: readonly DisplayItem[]; pr: boolean; draft: boolean; unopened: PrFailure | null; branch: string | null; ref: string | null; waiting: boolean; prBranch: string | null /* the branch of the pull request this run goes on with */; signIn: boolean /* the repository is on GitHub and nobody was signed in, so no pull request could be opened */; hostOff: boolean /* it is on another code host that gave no way to open one */; ranOut: boolean /* the run tried every step it could and none moved the work */; say?: string }): Pick<RunResult, "who" | "next"> {
   const you = (say: string, command: string | null = null): Pick<RunResult, "who" | "next"> => ({ who: "you", next: { say, command } }), loki = (say: string, command: string | null = null): Pick<RunResult, "who" | "next"> => ({ who: "loki", next: { say, command } });
   const start = o.ref ? `loki start ${o.ref}` : null, onPr = o.pr && !start, same = start ? "" : ` with the same words${onPr ? " on the machine it ran on" : ""}`, goesOn = onPr ? "; it goes on with the open pull request" : "";
-  if (o.say) return { who: o.say === THERE_UNTESTED || o.say === THERE_LOOK ? "you" : "nobody", next: { say: o.say, command: o.ref ? `loki start ${o.ref} --fresh` : null } };
+  if (o.say) return { who: o.say === THERE_UNTESTED || o.say === THERE_LOOK ? "you" : "nobody", next: { say: o.say, command: o.ref && /start over$/.test(o.say) ? `loki start ${o.ref} --fresh` : null } };
   if (o.waiting) return loki("Wait: Loki is running the whole test suite and starting the app, and updates this result when it is done");
   if (o.stop === "spec conflict") return you("Answer the question, and the run goes on", `loki answer ${o.runId}`);
   if (o.stop === "log changed") return you(`Do not use this result; start it again${same}`, start);
@@ -626,6 +683,7 @@ function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: str
   if (o.stop === "no end recorded") return loki("Start it again; it goes on from where it stopped", start ?? `loki start --resume ${o.runId}`);
   if (o.stop === "cut off") return loki(onPr ? WORDS_PR_NEXT : `Start it again${same}`, start);
   if (o.stop === "model session failed") return you(`Check that the model answers (loki doctor), then start it again${same}${goesOn}`, start);
+  if (o.stop && o.dirty) return you(`Commit your edits, or run git stash push -m wip yourself (Loki never stashes or commits your edits), then start it again${same}`, start);
   if (o.stop) return you(`Put that right, then start it again${same}`, start);
   if (o.label === "ALREADY_SATISFIED") return { who: "nobody", next: { say: "Nothing to do: the repository already does this", command: null } };
   if (o.unopened?.kind === "policy") return you(`Ask whoever looks after this repository's Loki policy to allow it; the work is safe on ${o.unopened.branch}`);
@@ -658,11 +716,33 @@ const UNOPENED: Readonly<Record<PrFailure["kind"], Pick<DisplayItem, "kind" | "c
 };
 /** The place or the rule a refusal names, without the command that goes round it. */
 const unopenedAt = (u: PrFailure): string | null => (u.kind === "secret" ? /matched a secret at ([^(].*?); review it/.exec(u.why)?.[1] : u.kind.startsWith("policy") ? u.why.replace(/^policy denied:? *\(?/, "").replace(/ \(fail-closed\)/, "").replace(/\)$/, "") : firstSentence(u.why.replace(/^continue: /, ""), 200)) || null;
-/** What was asked for and is proven, counted: a line the reviewer disputes is not proven, and an optional line left undone is named, not counted. */
-function doneOf(rows: NonNullable<DisplayFacts["acceptance"]>): string | null {
-  const skipped = rows.filter((a) => a?.optional === true && a.status !== "met").length, n = rows.length - skipped, met = rows.filter((a) => a?.status === "met"), disputed = met.filter((a) => a.disputed === true).length, ok = met.length - disputed;
-  if (n === 0) return null;
-  return `${ok === n ? (n === 1 ? "the one thing asked for is" : `all ${n} things asked for are`) : `${ok} of ${n} things asked for ${ok === 1 ? "is" : "are"}`} proven${disputed ? `; the reviewer disputes ${disputed}` : ""}${skipped ? `; ${skipped} optional, not done` : ""}`;
+/** The end of a Done sentence whose label is not VERIFIED or TESTED: "proven" is a word of the label, never of the count alone. */
+export const NOT_PROVEN_YET = /, (?:but|so) Loki cannot call it proven yet$/;
+/** What was asked for, counted, in one phrase. proven: the label stands for it; without it the count says only that the checks passed. */
+function doneWords(ok: number, n: number, notes: readonly string[], proven: boolean): string {
+  const all = ok === n, its = (k: number): string => (k === 1 ? "its" : "their");
+  if (proven) return `${[`${all ? (n === 1 ? "the one thing asked for is" : `all ${n} things asked for are`) : `${ok} of ${n} things asked for ${ok === 1 ? "is" : "are"}`} proven`, ...notes].join("; ")}`;
+  const reached = all ? (n === 1 ? "the one thing asked for passed its checks" : `all ${n} things asked for passed their checks`)
+    : ok === 0 ? (n === 1 ? "the one thing asked for did not pass its checks" : `none of the ${n} things asked for passed its checks`) : `${ok} of ${n} things asked for passed ${its(ok)} checks`;
+  return `${reached}${notes.length ? ` (${notes.join("; ")})` : ""}, ${all ? "but" : "so"} Loki cannot call it proven yet`;
+}
+/** What was asked for and was reached, counted: a line the reviewer disputes is not counted, and an optional line left undone is named, not counted. */
+function doneOf(rows: NonNullable<DisplayFacts["acceptance"]>, proven: boolean): string | null {
+  const skipped = rows.filter((a) => a?.optional === true && a.status !== "met").length, n = rows.length - skipped, met = rows.filter((a) => a?.status === "met"), disputed = met.filter((a) => a.disputed === true).length;
+  return n === 0 ? null : doneWords(met.length - disputed, n, [...(disputed ? [`the reviewer disputes ${disputed}`] : []), ...(skipped ? [`${skipped} optional, not done`] : [])], proven);
+}
+/** A run that ended before its record was sealed: the lines as Loki's last own proof run found them. Empty when it measured none. */
+function lastProofRows(events: readonly Ev[]): NonNullable<DisplayFacts["acceptance"]> {
+  const rows = events.findLast((e) => e.type === "proof.rerun")?.data["statuses"], list = Array.isArray(rows) ? (rows as { status?: unknown }[]) : [];
+  return list.some((r) => r?.status === "met" || r?.status === "unmet") ? list : [];
+}
+const PROVEN_LABELS: readonly string[] = ["VERIFIED", DISPLAY_READY, "ALREADY_SATISFIED"];
+/** A stored Done sentence as today's rule says it: a result kept by an older version says "proven" whatever its label. */
+function doneToday(done: string | null, label: string): string | null {
+  const m = done === null || PROVEN_LABELS.includes(label) ? null : /^(?:(the one) thing|all (\d+) things|(\d+) of (\d+) things) asked for (?:is|are) proven((?:; [^;]+)*)$/.exec(done);
+  if (!m) return done;
+  const n = m[1] ? 1 : Number(m[2] ?? m[4]);
+  return doneWords(m[3] ? Number(m[3]) : n, n, m[5]!.split("; ").filter(Boolean), false);
 }
 /** The result from what the run stored, with the cause of each item. `last`: the last check, or "running". `facts`: what the pull request step knows before
  *  the run's own last event says it. `repoDir`: the checkout, which no text of the result names. Pure. */
@@ -681,13 +761,19 @@ export function runResultOf(o: { runId: string; events: readonly Ev[]; receipt: 
   const pr = s(end["pr_url"]) ?? s(o.events.findLast((e) => e.type === "pr.opened")?.data["url"]), clean = (t: string): string => noLocalPaths(t, o.repoDir).replace(UNSAFE_TERMINAL_CHARS_RE, " ").replace(/\uFFFD+/g, "?"); // a provider can end its session with any bytes: only printable characters reach a person
   const unopened = pr || facts.prExists ? null : prFailureOf(np, o.runId), notOpen: DisplayItem[] = unopened ? [{ ...UNOPENED[unopened.kind], ...(unopened.kind === "failed" && unopened.class ? { what: `${UNOPENED.failed.what} (${unopened.class})`, cause: unopened.class === "policy" ? "person" as const : unopened.class === "no-diff" ? "change" as const : "environment" as const } : {}), file: unopenedAt(unopened), todo: "", raw: unopened.why }] : [];
   const items = [...notOpen, ...(given || tampered ? [] : askedFirst([...failing, ...dl.items]).filter((i) => unopened?.kind !== "secret" || (i.kind !== "secret match" && i.file !== "security scan")))], dead = good || say || ended === "stopped" || why?.kind === "provider" ? null : deadSessionItem(ev), all = [...(dead ? [dead] : []), ...(why ? [why] : []), ...items]; // the failed scan and the seal's hold are the same match: one item
-  const left = all.map((i): LeftItem => ({ id: holdItemId(i.raw), kind: i.kind, what: clean(plainWords(`${i.what}${i.file ? `: ${i.file}` : ""}`)), cause: i.cause !== undefined ? i.cause : causeOfKind(i.kind), raw: clean(i.raw), ...(i === why || i === dead ? {} : cleanBasis(basisOfItem(i), clean)) })); // `why` is how the run ended, not a hold
+  const left = all.map((i): LeftItem => {
+    const cause = i.cause !== undefined ? i.cause : causeOfKind(i.kind), basis: HoldBasis = i === why || i === dead ? {} : cleanBasis(basisOfItem(i), clean); // `why` is how the run ended, not a hold
+    if (cause === "loki") delete basis.question; // Loki's own limit is a note: there is nothing for a person to answer
+    return { id: holdItemId(i.raw), kind: i.kind, what: clean(plainWords(`${i.what}${i.file ? `: ${i.file}` : ""}`)), cause, raw: clean(i.raw), ...basis };
+  });
   const label = !tampered && !short && (dl.label === DISPLAY_READY || dl.label === "NOT_PROVEN" || good) && outcome !== "BUDGET_STOP" ? dl.label : outcome;
-  const step = nextOfRun({ runId: o.runId, label, ended, stop: why && why.kind !== "stopped early" && why.kind !== "not started" ? why.kind : dead ? dead.kind : why ? "other" : null, items: all, pr: !!pr || facts.prExists === true, draft: o.events.findLast((e) => e.type === "pr.opened")?.data["draft"] === true, unopened, branch: s(started["branch"]), ref: s(started["issue_ref"]), prBranch: s((o.events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data["continued_from"] as { branch?: unknown } | undefined)?.branch), signIn: started["no_pr"] === "gh_unauthenticated", hostOff: started["no_pr"] === "host_not_ready", waiting: last === "running" && (label === "VERIFIED" || label === DISPLAY_READY), ranOut: workRanOut(o.events), ...(say ? { say } : {}) });
+  const step = nextOfRun({ runId: o.runId, label, ended, stop: why && why.kind !== "stopped early" && why.kind !== "not started" ? why.kind : dead ? dead.kind : why ? "other" : null, dirty: currentAttempt(ev).some((e) => e.type === "stage.failed" && e.data["blocker"] === "dirty_tracked_tree"), items: all, pr: !!pr || facts.prExists === true, draft: o.events.findLast((e) => e.type === "pr.opened")?.data["draft"] === true, unopened, branch: s(started["branch"]), ref: s(started["issue_ref"]), prBranch: s((o.events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data["continued_from"] as { branch?: unknown } | undefined)?.branch), signIn: started["no_pr"] === "gh_unauthenticated", hostOff: started["no_pr"] === "host_not_ready", waiting: last === "running" && (label === "VERIFIED" || label === DISPLAY_READY), ranOut: workRanOut(o.events), ...(say ? { say } : {}) });
+  const beside = label === "ALREADY_SATISFIED" && Array.isArray(facts.preflightStop?.unrun) ? (facts.preflightStop!.unrun as { check?: unknown; command?: unknown }[]).flatMap((x) => (typeof x?.check === "string" ? [{ check: clean(x.check), command: typeof x.command === "string" ? clean(x.command) : null }] : [])) : [], unmade = pr ? null : notOpenedWhy(np);
   return {
     v: 1, run_id: o.runId, at: done && "ts" in done ? String(done.ts) : "", label, verdict: facts.verdict, ended, cause: ended === "stopped" && why?.kind === "stopped" ? "person" : left.find((i) => i.cause !== null)?.cause ?? null,
-    done: say ? clean(dl.reason ?? "") || null : tampered ? null : doneOf(facts.acceptance ?? []), left, who: step.who, next: { command: step.next.command === null ? null : clean(step.next.command), say: clean(step.next.say) },
+    done: say ? clean(dl.reason ?? "") || null : tampered ? null : doneOf(facts.acceptance ?? lastProofRows(o.events), PROVEN_LABELS.includes(label)), left, who: step.who, next: { command: step.next.command === null ? null : clean(step.next.command), say: clean(step.next.say) },
     pr_url: pr, tree: s(o.receipt?.["tree"]), cost_usd: typeof end["cost_usd"] === "number" && !(end["cost_usd"] === 0 && onlyUnmetered(ev)) ? end["cost_usd"] : null,
+    ...(beside.length ? { unrun: beside } : {}), ...(unmade ? { not_opened: unmade } : {}),
   };
 }
 const cleanBasis = (b: HoldBasis, clean: (t: string) => string): HoldBasis => b.check !== undefined ? { check: clean(plainWords(b.check)) } : b;
@@ -696,14 +782,53 @@ const plainWords = (t: string): string => t.replace(/,? ?\bharness-owned\b/g, ""
 const CAUSE_NOTE: Readonly<Record<Cause, string>> = { change: "", person: "", environment: " (this machine, not the change)", loki: " (Loki's own limit, not the change)" };
 /** One open item as a person reads it, with whose fault it is not. */
 export const leftLine = (i: LeftItem, max = 220): string => `${clipWords(i.what, max).replace(/(?<!\.)\.$/, "")}${i.cause && !/not from the change/.test(i.what) ? CAUSE_NOTE[i.cause] : ""}`;
+/** A sentence that counts its files, where one sentence stands for several items. A kind with no row says its own sentence once. */
+const SAY_MANY: Readonly<Record<string, (n: number) => string>> = {
+  "protected file changed": (n) => `the change edits ${n} files that decide how the tests run. Read them and accept them if they are what you want`,
+};
+const TAIL = /: [^:]* [^:]*$/; // the words that follow a file's name
+const CHECK_KINDS: ReadonlySet<string> = new Set(["check not run", "check fails", "a check fails"]);
+/** The open items as printed lines. For printing only: `left`, its ids and its count keep every item. Items that differ only in the file they name are one
+ *  line, and Loki's own limit about a check another item names is a note on that item's line. A finding or a sentence is not a file: each stays its own line. */
+export function leftLines(left: readonly LeftItem[], max = 220): { id: string; what: string; question: string | null; raw: string; n: number }[] {
+  const split = (i: LeftItem): [head: string, name: string] => { const at = i.what.indexOf(": "); return at < 0 ? [i.what, ""] : [i.what.slice(0, at).replace(/\.$/, ""), i.what.slice(at + 2)]; };
+  const checkOf = (i: LeftItem): string => CHECK_KINDS.has(i.kind) ? split(i)[1].replace(/ \(.*\)$/, "") : "";
+  const notes = new Map<LeftItem, string[]>(), folded = new Set<LeftItem>();
+  for (const i of left) {
+    if (i.cause !== "loki") continue;
+    const host = left.find((j) => j !== i && !folded.has(j) && checkOf(j) !== "" && (j.cause !== "loki" || !CHECK_KINDS.has(i.kind)) && `${i.what}\n${i.raw}`.includes(checkOf(j)));
+    if (!host) continue;
+    folded.add(i);
+    const why = i.raw.split(`(${checkOf(host)}`)[0]!.replace(/,? ?;? ?\bharness-owned\b/g, "").trim();
+    notes.set(host, [...(notes.get(host) ?? []), ...(why && !host.what.includes(why) ? [why] : [])]);
+  }
+  const groups = new Map<string, LeftItem[]>();
+  for (const i of left) {
+    if (folded.has(i)) continue;
+    const [head, name] = split(i), tail = TAIL.exec(name)?.[0] ?? "", file = name.slice(0, name.length - tail.length).replace(/ \(.*\)$/, "");
+    const key = name && !notes.has(i) && (CHECK_KINDS.has(i.kind) || !/\s/.test(file)) ? JSON.stringify([i.kind, i.question ?? "", i.cause, head, ...(CHECK_KINDS.has(i.kind) ? [] : [tail])]) : i.id;
+    groups.set(key, [...(groups.get(key) ?? []), i]);
+  }
+  return [...groups.values()].map((g) => {
+    const first = g[0]!, question = first.question ?? null, why = notes.get(first);
+    if (g.length === 1) {
+      const line = leftLine(first, max), added = why ? `${why.map((w) => ` (${clipWords(w, 160)})`).join("")}${line.includes(CAUSE_NOTE.loki) ? "" : CAUSE_NOTE.loki}` : "";
+      return { id: first.id, what: `${line}${added}`, question, raw: first.raw, n: 1 };
+    }
+    const names = g.map((i) => split(i)[1]), tail = TAIL.exec(names[0]!)?.[0] ?? ""; // words after the name that every item repeats are not part of a name
+    const shared = tail && names.every((x) => x.endsWith(tail)) ? names.map((x) => x.slice(0, -tail.length)) : names;
+    const head = SAY_MANY[first.kind]?.(g.length) ?? split(first)[0];
+    return { id: first.id, what: `${head}: ${namesAndMore(shared, 5)}${first.cause ? CAUSE_NOTE[first.cause] : ""}`, question, raw: first.raw, n: g.length };
+  });
+}
 /** An open item in a list, where the Next line does not speak of it alone: with the question it asks, when no check decides it. */
-export const leftAsk = (i: LeftItem, max = 220): string => `${leftLine(i, max)}${i.question ? `. ${i.question}` : ""}`;
+export const lineAsk = (l: { what: string; question: string | null }): string => `${l.what}${l.question ? `. ${l.question}` : ""}`;
 const WHO: Readonly<Record<RunResult["who"], string>> = { you: "you", loki: "Loki", nobody: "nobody" };
 /** THE four lines. Every surface prints these and words none of them again: what is done, what is left, whose turn it is, and the one next step. */
 export function fourLines(r: RunResult): [name: "Done" | "Left" | "Who" | "Next", text: string][] {
-  const n = r.left.length;
+  const lines = leftLines(r.left), n = lines.length, only = n === 1 ? lines[0]! : null;
   return [["Done", r.done ?? (r.label === "ALREADY_SATISFIED" ? "the repository already did this before the run" : r.label === "VERIFIED" ? "the change is made, and the checks that cover it pass" : r.ended === "finished" ? "the request was not checked line by line" : "nothing was proven before it ended")],
-    ["Left", n === 0 ? "nothing" : n === 1 ? leftLine(r.left[0]!) : `${n} things`], ["Who", WHO[r.who]], ["Next", `${r.next.say.replace(/\.$/, "")}${r.next.command ? `: ${r.next.command}` : ""}`]];
+    ["Left", n === 0 ? `nothing${r.unrun?.length ? `. ${unrunSay(r.unrun)}` : ""}` : only ? (only.n > 1 ? lineAsk(only) : only.what) : `${n} things`], ["Who", WHO[r.who]], ["Next", `${r.next.say.replace(/\.$/, "")}${r.next.command ? `: ${r.next.command}` : ""}`]];
 }
 /** How a label reads for a person, and which GitHub label and status it gets. The one table. The four labels of definition version 1 are VERIFIED, TESTED,
  *  NOT PROVEN and FAILED (docs/PROOF-PASSPORT.md); the other rows say how a run ended before it had one. */
@@ -717,7 +842,8 @@ export const LABELS: Readonly<Record<string, { words: string; github: "safe" | "
 const resultBegin = (runId: string): string => `<!-- loki-result ${runId} -->`;
 export const RESULT_BEGIN = /<!-- loki-result (\S+) -->/, RESULT_END = "<!-- /loki-result -->";
 export function resultBlock(r: RunResult, notes: readonly string[] = []): string {
-  return [resultBegin(r.run_id), `## Loki: ${labelOf(r.label).words}`, ...fourLines(r).flatMap(([name, text]) => [`- **${name}:** ${quoteSafe(text)}`, ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, 10).map((i) => `  - ${quoteSafe(leftAsk(i))}`), ...(r.left.length > 10 ? [`  - and ${r.left.length - 10} more`] : [])] : [])]), ...(notes.length ? ["", "<details><summary>The last check</summary>", "", ...notes.map((n) => `- ${quoteSafe(n)}`), "", "</details>"] : []), RESULT_END].join("\n");
+  const lines = leftLines(r.left);
+  return [resultBegin(r.run_id), `## Loki: ${labelOf(r.label).words}`, ...fourLines(r).flatMap(([name, text]) => [`- **${name}:** ${quoteSafe(text)}`, ...(name === "Left" && lines.length > 1 ? [...lines.slice(0, 10).map((l) => `  - ${quoteSafe(lineAsk(l))}`), ...(lines.length > 10 ? [`  - and ${lines.length - 10} more`] : [])] : [])]), ...(notes.length ? ["", "<details><summary>The last check</summary>", "", ...notes.map((n) => `- ${quoteSafe(n)}`), "", "</details>"] : []), RESULT_END].join("\n");
 }
 /** A text with this run's result block in place of the one it holds; null when it holds none of this run. */
 export function withResultBlock(text: string, r: RunResult, notes: readonly string[] = []): string | null {
@@ -743,5 +869,5 @@ export const writeRunResult = (runDir: string, r: RunResult): void => atomicWrit
 /** The stored result, or null when there is none, it does not parse, or it is another run's. */
 export function readRunResult(runDir: string, runId: string): RunResult | null {
   const r = readReceiptJson(`${runDir}/${RESULT_FILE}`) as unknown as RunResult | null;
-  return r && r.v === 1 && r.run_id === runId && typeof r.label === "string" && Array.isArray(r.left) && typeof r.next?.say === "string" ? { ...r, label: currentLabel(r.label), verdict: r.verdict === null ? null : currentLabel(r.verdict) } : null;
+  return r && r.v === 1 && r.run_id === runId && typeof r.label === "string" && Array.isArray(r.left) && typeof r.next?.say === "string" ? { ...r, label: currentLabel(r.label), done: doneToday(r.done ?? null, currentLabel(r.label)), verdict: r.verdict === null ? null : currentLabel(r.verdict) } : null;
 }

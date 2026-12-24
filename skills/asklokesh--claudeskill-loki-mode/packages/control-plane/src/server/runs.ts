@@ -4,16 +4,22 @@ import { changeIdFor, conflictReasonOf, fold, partialCost } from "../../../../lo
 import { currentLabel, labelVersionOf, RETIRED_LABELS, type EventEnvelope } from "../../../../loki-ts/src/engine10/types.ts";
 import type { Db } from "../db/migrate.ts";
 import { readableRuns, UNREADABLE, WHY_UNREADABLE } from "../db/unreadable.ts";
-import { events, localRepos, prState, runs } from "../db/schema.ts";
+import { events, prState, runs } from "../db/schema.ts";
 import { blockedCard } from "./answer.ts";
 import { adviceFromEvents, displayFactsOf, displayLabel, holdItemId, plainHold, textOnlyPlain, type DisplayItem, type ItemAdvice, type PlainHold } from "../../../../loki-ts/src/engine10/hold_labels.ts";
-import { diffStatFor, mergeFor, readRunJson, runDirFor, runJsonState } from "./diffstat.ts";
+import { diffStatFor, diffStatSoon, mergeFor, readRunJson, runDirFor, runJsonState } from "./diffstat.ts";
 import { cacheReadShare } from "./routes/stats.ts";
-import { effectiveVerdict, pubkeysFromEnv, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity } from "./integrity.ts";
+import { hubKeyKind, pubkeysFromEnv, readResult, sealedPrefix, SUCCESS_VERDICTS, verifyRunIntegrity, type KeyResolver } from "./integrity.ts";
 import { CHANGE_STREAM_PREFIX } from "../../../../loki-ts/src/engine10/types.ts";
-import { namedChangeIds, refoldSafely } from "./changes.ts";
+import { hubKeys, namedChangeIds, refoldSafely, runnerKeyRows } from "./changes.ts";
+import type { RunnerKey } from "./routes/runners.ts";
 import { tenantOf } from "../db/tenancy.ts";
 import { PUBLISH_ARGV } from "./spawn.ts";
+import { changeAt } from "../../../../loki-ts/src/integrations/host_names.ts";
+import { readOriginUrl } from "../../../../loki-ts/src/util/engine_origin.ts";
+import { keptRun } from "../../../../loki-ts/src/util/repo_record.ts";
+import { readingLines, type TaskReading } from "../../../../loki-ts/src/util/intent_card.ts";
+import { realpathSync } from "node:fs";
 import { clipWords, taskTitle } from "../../../../loki-ts/src/util/term_width.ts"; import { redactSecrets } from "../../../../loki-ts/src/util/redact.ts"; import { checksSaid, sessionWords, type CheckSaid } from "../../../../loki-ts/src/util/withheld.ts"; import { currentActor } from "./actor.ts";
 import { within, type View } from "../db/company.ts";
 
@@ -37,7 +43,7 @@ const saysVerified = (r: Sealed): boolean => r.verdict === "VERIFIED" && r.tampe
 /** What the receipt of a run sealed VERIFIED reads as under today's rule, by the engine's own reader (hold_labels.ts displayFactsOf): "" when it stands, else why
  *  not. A receipt that is there and cannot be read holds nothing up, so the label does not stand on it. Null for no receipt, or one that names no verdict:
  *  nothing is known then and nothing is guessed. */
-function rereadOf(receipt: ReceiptRead): string | null {
+export function rereadOf(receipt: ReceiptRead): string | null {
   if (receipt === "unreadable") return "sealed VERIFIED; its receipt is there and could not be read";
   if (!receipt || typeof receipt["verdict"] !== "string" || receipt["verdict"] === "") return null;
   const f = displayFactsOf([], receipt, "NOT_PROVEN");
@@ -49,11 +55,10 @@ export const underReceipt = <T extends Sealed>(row: T, reread: string | null): T
   !saysVerified(row) ? { ...row, reread: null } : { ...row, verdict: reread ? "NOT_PROVEN" : row.verdict, reread };
 
 /** The runs-projection row for one run's events, without the ingest-owned conflict flag. The one event-to-row mapping: rebuildRun stores it and `loki stats --outcomes` reads local runs through it.
- *  receiptOf: the run's receipt.json where the caller can reach it; asked only for a run sealed VERIFIED. */
-export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string, receiptOf: () => ReceiptRead = () => null) {
+ *  receiptOf: the run's receipt.json where the caller can reach it; asked only for a run sealed VERIFIED. keys: the Hub passes hubKeys(db). */
+export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string, receiptOf: () => ReceiptRead = () => null, keys: KeyResolver = pubkeysFromEnv()) {
   const sealed = sealedPrefix(evs); // the verdict comes from the authenticated prefix; lines after the sealing line are unauthenticated
   const f = fold(sealed);
-  const keys = pubkeysFromEnv();
   const integ = verifyRunIntegrity(evs, { pubkeyFor: keys }); // EL-FC08b: tampered is the supervisor flag OR any ingest-side integrity failure
   const tampered = f.run.tampered || integ.tampered;
   const pc = partialCost(evs, tampered);
@@ -90,8 +95,16 @@ export function projectRun(evs: EventEnvelope[], sourceId: string, runId: string
   // a run with a damaged event is never shown as a success, whatever its end line says
   return evs.some((e) => e.data === UNREADABLE) && (SUCCESS_VERDICTS as ReadonlySet<string>).has(read.verdict ?? "") ? { ...read, verdict: "NOT_PROVEN", reread: WHY_UNREADABLE } : read;
 }
-/** A run's receipt.json from its own folder on this machine (diffstat.ts runDirFor), never by a path an event names. */
-const receiptHere = (db: Db, sourceId: string, runId: string): ReceiptRead => { const at = runDirFor(db, sourceId, runId); return at ? runJsonState(at.runDir, "receipt.json") : null; };
+/** A run's receipt.json from this computer's own files (the folder it ran in, or the copy its record keeps), never a copy a runner sent and never a path an event names. */
+const receiptHere = (db: Db, sourceId: string, runId: string): ReceiptRead => {
+  const at = runDirFor(db, sourceId, runId);
+  if (!at) return null;
+  if (at.repoReal === null) {
+    const kept = keptRun(sourceId, runId);
+    try { if (!kept || realpathSync(kept) !== at.runDir) return null; } catch { return null; }
+  }
+  return runJsonState(at.runDir, "receipt.json");
+};
 /** RELEASE C: the runner columns of a run from its run.started data (e10ext/runner_report.ts recordedRunner); every field checked and capped, null when
  *  absent or malformed, so an older Loki's run reads all null and a hand-edited log cannot put an invalid id in the column. */
 const RUNNER_ID_RE = /^rn_[A-Za-z0-9_-]{16,40}(\.(queue|ci))?$/, WHERE_KINDS = new Set(["machine", "container", "pod", "ci"]);
@@ -127,7 +140,7 @@ export function statementOf(evs: readonly { type: string; data: Record<string, u
 function upsertRun(db: Db, sourceId: string, runId: string, evs: EventEnvelope[] = loadEvents(db, sourceId, runId)): string[] | null {
   if (evs.length === 0) return null;
   const had = db.select({ c: runs.changeId, reread: runs.reread }).from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get(), prior = had?.c;
-  let projected = projectRun(evs, sourceId, runId, () => receiptHere(db, sourceId, runId));
+  let projected = projectRun(evs, sourceId, runId, () => receiptHere(db, sourceId, runId), hubKeys(db));
   if (projected.reread === null && had?.reread) projected = underReceipt(projected, had.reread); // the folder is gone since: what was read stays known
   const row = { ...projected, orgId: tenantOf(db, projected.originRepo) };
   // conflict is owned by ingest, so it is left out of the update set and survives a rebuild
@@ -149,7 +162,7 @@ export const fillRun = (db: Db, sourceId: string, runId: string): boolean => ups
  *  before. A run whose receipt is not here keeps its word and is looked for again at the next start, by one file open. Returns the runs whose label was lowered. */
 export function readReceipts(db: Db): { s: string; r: string }[] {
   const lowered: { s: string; r: string }[] = [];
-  const open = db.select({ s: runs.sourceId, r: runs.runId, c: runs.changeId, verdict: runs.verdict, tampered: runs.tampered, attested: runs.attested }).from(runs).innerJoin(localRepos, eq(localRepos.sourceId, runs.sourceId))
+  const open = db.select({ s: runs.sourceId, r: runs.runId, c: runs.changeId, verdict: runs.verdict, tampered: runs.tampered, attested: runs.attested }).from(runs)
     .where(and(eq(runs.verdict, "VERIFIED"), eq(runs.tampered, 0), eq(runs.attested, 1), sql`${runs.reread} is null`)).all();
   for (const x of open) {
     const read = rereadOf(receiptHere(db, x.s, x.r));
@@ -165,6 +178,10 @@ export function readReceipts(db: Db): { s: string; r: string }[] {
 
 const reasonsOf = (j: string | null): string[] => { try { const x = JSON.parse(j ?? "[]"); return Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []; } catch { return []; } };
 
+const wordOf = (r: typeof runs.$inferSelect) => {
+  const read = readResult({ verdict: r.verdict, tampered: r.tampered, attested: r.attested, sig_checked: r.sigChecked, reread: r.reread });
+  return { effective_verdict: read.word, lowered: read.lowered };
+};
 export const parseRun = (r: typeof runs.$inferSelect) => ({
   source_id: r.sourceId, run_id: r.runId, origin_repo: r.originRepo, issue_ref: r.issueRef, task_source: r.taskSource,
   group_id: r.groupId, unit_id: r.unitId, provider: r.provider, model: r.model, started_at: r.startedAt, ended_at: r.endedAt, verdict: r.verdict === null ? null : currentLabel(r.verdict),
@@ -174,7 +191,7 @@ export const parseRun = (r: typeof runs.$inferSelect) => ({
   cache_read_share: cacheReadShare(r), fix_rounds: r.fixRounds, escalations: r.escalations, size: r.size, wall_s: r.wallS, last_seq: r.lastSeq,
   last_event_at: r.lastEventAt, tampered: r.tampered === 1, conflict: r.conflict === 1,
   attested: r.attested === 1, sig_checked: r.sigChecked === 1, integrity_reasons: reasonsOf(r.integrityReasons),
-  effective_verdict: effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }),
+  ...wordOf(r),
   status: r.endedAt ? "completed" : "running", elapsed_s: elapsedS(r),
   change_id: r.changeId ?? r.runId, // A1: the Change this run belongs to (GET /v1/changes/:id)
   // RELEASE C: which runner ran it and who started it, as run.started recorded them (null on an older Loki's run)
@@ -222,7 +239,7 @@ export function fullTitleOf(d: Record<string, unknown> | undefined | null): stri
 }
 // A run with no run.completed yet is running: add its live fields (stage, files) from the stored events.
 /** #760 F2: the event types the display label reads (hold_labels.ts displayFactsOf). */
-export const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened", "run.completed", "run.resumed", "log.sealed"];
+export const DISPLAY_TYPES = ["stage.completed", "proof.rerun", "receipt.sealed", "pr.opened", "run.completed", "run.resumed", "log.sealed", "reading.order"];
 /** What the display label is read from: the run's lines up to the seal of its end, so a line added afterwards never lifts a label. The advice on an item moves no label. */
 const displayFacts = (evs: readonly EventEnvelope[], receipt: Receipt | null = null): ReturnType<typeof displayFactsOf> => ({ ...displayFactsOf(sealedPrefix(evs), receipt, "NOT_PROVEN"), advice: adviceFromEvents(evs) });
 /** displayFacts for a stored run. The lines of a run whose label was lowered by its receipt (underReceipt) still say VERIFIED, so what holds it is read from that receipt, or, when it is gone, from what the row kept. */
@@ -256,6 +273,8 @@ export function displayFor(db: Db, sourceId: string, runId: string, verdict: str
 export const heldByKindsOf = (d: Record<string, unknown> | undefined | null): string[] => (Array.isArray(d?.["held_by"]) ? (d!["held_by"] as unknown[]) : []).map((h) => String((h as { kind?: unknown } | null)?.kind ?? ""));
 /** The id of a holding item: the first 16 hex of the sha256 of its raw receipt line (what the decisions table keys on). */
 export { holdItemId }; // one definition in hold_labels.ts, shared with `loki answer --accept`
+/** An item as it stands by itself on a page: a capital first, and a stop at the end of more than one sentence. */
+const asSentence = (t: string): string => `${t.charAt(0).toUpperCase()}${t.slice(1)}${/[.!?] /.test(t) && !/[.!?]$/.test(t) ? "." : ""}`;
 export interface HoldingItem { id: string; kind: string; plain: string; file: string | null; raw: string; advice?: ItemAdvice /* JUDGE: the end-of-run advice {next, can_another_run_help, why} the display label carries for this line, display only */ }
 /** The items that hold a finished run's label: every plain line whose holds is "yes", then the display label's own items (what "N items to check" and
  *  "N items left to finish" count), each raw line once. One reader for GET /v1/work, the checks route and the decisions routes, so they cannot
@@ -264,17 +283,17 @@ export function holdingItems(plain: readonly PlainHold[], dlItems: readonly Disp
   const items: HoldingItem[] = [], seen = new Set<string>();
   const fileOf = (raw: string): string | null => dlItems.find((i) => i.raw === raw)?.file ?? null, adviceOf = (raw: string): { advice?: ItemAdvice } => { const a = dlItems.find((i) => i.raw === raw && i.advice)?.advice; return a ? { advice: a } : {}; };
   for (const p of plain) if (p.holds === "yes" && !seen.has(p.raw)) { seen.add(p.raw); items.push({ id: holdItemId(p.raw), kind: p.kind, plain: p.plain, file: fileOf(p.raw), raw: p.raw, ...adviceOf(p.raw) }); }
-  for (const i of dlItems) if (!seen.has(i.raw)) { seen.add(i.raw); items.push({ id: holdItemId(i.raw), kind: i.kind, plain: i.what, file: i.file, raw: i.raw, ...(i.advice ? { advice: i.advice } : {}) }); }
+  for (const i of dlItems) if (!seen.has(i.raw)) { seen.add(i.raw); items.push({ id: holdItemId(i.raw), kind: i.kind, plain: asSentence(i.what), file: i.file, raw: i.raw, ...(i.advice ? { advice: i.advice } : {}) }); }
   return items;
 }
-const withLive = (db: Db, r: typeof runs.$inferSelect) => {
+const withLive = (db: Db, r: typeof runs.$inferSelect, stat = diffStatFor) => {
   const intake = intakeData(db, r.sourceId, r.runId), full = fullTitleOf(intake), title = titleOf(intake);
   // Whether the pull request is a draft is what GitHub said when the Hub last read it; the run's own copy (as the pr step opened it) is only the answer until then.
   // pr_state is what the run's page says about its pull request; null until GitHub was read, so no page asks another route (which only this machine may) for it.
   const read = r.prUrl ? db.select().from(prState).where(eq(prState.prUrl, r.prUrl)).get() : undefined;
   const p = { ...parseRun(r), ...(read?.draft === null || read === undefined ? {} : { pr_draft: read.draft === 1 }), pr_state: read ? { state: read.state, merged_at: read.mergedAt, checked_at: read.checkedAt } : null, title, ...(full && full !== title && intake?.["source"] !== "text" ? { title_full: full } : {}) }; // CLEAN-TITLE: a text run's heading is its title; the request itself is under it (runDetail asked)
   // A finished run's events carry no diff; its receipt's base and head give one (git numstat, null when unmeasurable).
-  return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: diffStatFor(db, r.sourceId, r.runId), ...displayFor(db, r.sourceId, r.runId, p.effective_verdict ?? null) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null, display_label: null, display_reason: null, holds: null };
+  return r.endedAt ? { ...p, current_stage: null, files_touched: [] as string[], diff_stat: stat(db, r.sourceId, r.runId), ...displayFor(db, r.sourceId, r.runId, p.effective_verdict ?? null) } : { ...p, ...liveInfo(loadEvents(db, r.sourceId, r.runId)), diff_stat: null, display_label: null, display_reason: null, holds: null };
 };
 
 /** Live view of one run from its events so far: current stage, files touched. Elapsed is computed per request. */
@@ -317,9 +336,9 @@ const RECOMPUTE_CHUNK = 200;
 /** Boot-time recompute. Rows are re-judged when their integrity was never evaluated (attested IS NULL) or was evaluated under a different key set (stored fingerprint differs).
  *  Chunked, one transaction per chunk. A row whose events are gone is marked unattested with a reason and the current fingerprint, so it is not retried on every boot. */
 export function recomputeLegacy(db: Db): number {
-  const fp = pubkeysFromEnv().fingerprint ?? "";
   let n = 0;
   for (;;) {
+    const fp = hubKeys(db).fingerprint ?? ""; // read for each chunk: a key trusted or revoked by another process meanwhile changes what a rebuilt row is stamped with
     const rows = db.select({ s: runs.sourceId, r: runs.runId }).from(runs).where(sql`${runs.attested} is null or ${runs.integrityKeyFp} is not ${fp}`).limit(RECOMPUTE_CHUNK).all();
     if (rows.length === 0) return n;
     db.transaction((tx) => {
@@ -353,7 +372,7 @@ export function listRuns(db: Db, q: ListQuery) {
   );
   const total = db.select({ n: sql<number>`count(*)` }).from(runs).where(where).get()?.n ?? 0;
   const rows = db.select().from(runs).where(where).orderBy(desc(runs.startedAt), asc(runs.runId)).limit(limit).offset(offset).all();
-  return { runs: rows.map((r) => withLive(db, r)), total, next_cursor: offset + rows.length < total ? String(offset + rows.length) : null };
+  return { runs: rows.map((r) => withLive(db, r, diffStatSoon)), total, next_cursor: offset + rows.length < total ? String(offset + rows.length) : null };
 }
 
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]|\[\d{1,3}(?:;\d{1,3})*m/g;
@@ -388,14 +407,19 @@ const GITHUB_PR = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Z
 /** Hub delivery: the branch the work is on (run.started data.branch), why no pull request was opened (the receipt's PR not opened line, prefix
  *  dropped), the command that publishes the run (PUBLISH_ARGV, the one place it is spelled), and the pull request a later publish opened:
  *  `loki start --resume` writes published-pr.json in the run directory and never appends to the signed log, so the run's own pr_url stays null and
- *  pr_url here is that record's link (a github.com pull request URL only). Nothing here is guessed: absent is null. */
-export function deliveryOf(evs: readonly EventEnvelope[], notProven: readonly string[], runId: string, prUrl: string | null, published: Record<string, unknown> | null = null) {
+ *  pr_url here is that record's link: a github.com pull request URL, or one `mine` accepts for the run's checkout. Nothing here is guessed: absent is null. */
+export function deliveryOf(evs: readonly EventEnvelope[], notProven: readonly string[], runId: string, prUrl: string | null, published: Record<string, unknown> | null = null, mine?: (url: string) => boolean) {
   const b = str(evs.find((e) => e.type === "run.started")?.data?.["branch"]);
   const line = notProven.find((l) => l.startsWith(PR_NOT_OPENED));
-  const pub = published && published["run_id"] === runId && typeof published["url"] === "string" && GITHUB_PR.test(published["url"] as string) ? { url: published["url"] as string, draft: published["draft"] === true, at: str(published["at"]) } : null;
+  const pub = published && published["run_id"] === runId && typeof published["url"] === "string" && (GITHUB_PR.test(published["url"] as string) || mine?.(published["url"] as string) === true) ? { url: published["url"] as string, draft: published["draft"] === true, at: str(published["at"]) } : null;
   return { branch: b && BRANCH_NAME.test(b) && !b.includes("..") ? b : null, pr_url: prUrl ?? pub?.url ?? null, published: pub, not_opened: line ? line.slice(PR_NOT_OPENED.length).trim().slice(0, 1000) || null : null, publish_command: PUBLISH_ARGV("loki", runId).join(" ") };
 }
 
+/** deliveryOf for a stored run: a pull request opened after the run ended is read from the record the publish wrote in the run's folder. */
+export function deliveryIn(db: Db, sourceId: string, runId: string, prUrl: string | null, evs: readonly EventEnvelope[] = [], notProven: readonly string[] = []): ReturnType<typeof deliveryOf> {
+  const loc = prUrl ? null : runDirFor(db, sourceId, runId), published = loc ? readRunJson(loc.runDir, "published-pr.json") : null;
+  return deliveryOf(evs, notProven, runId, prUrl, published, (u) => changeAt((loc?.repoReal && readOriginUrl(loc.repoReal)) || "", u) !== null);
+}
 /** The intake event's continued_from.continues (the attempt this run continues, its met lines and findings), or null. Only that object is passed
  *  on, with its numbers and ids as recorded; the UI (lib/model.ts continuesOf) validates each field. */
 export function continuedFrom(intake: Record<string, unknown> | undefined | null): { continues: Record<string, unknown> } | null {
@@ -416,17 +440,69 @@ export function promiseView(evs: readonly { type: string; stage?: string | null;
   if (lines.length) return { source: raw?.source === "plan" ? "plan" : "judge", lines };
   return typeof pe?.promise_none === "string" && pe.promise_none ? { none: pe.promise_none.slice(0, 300) } : null;
 }
+/** How the plan stage's understand call read the request (data.understand.reading), in plain words. Outside text: redacted, clipped, shown as text only. Null when the run recorded none. */
+export function readingView(evs: Parameters<typeof promiseView>[0]): { lines: string[] } | null {
+  const u = evs.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped" || e.type === "stage.failed") && e.stage === "plan")?.data["understand"];
+  const raw = (u as { reading?: unknown } | null | undefined)?.reading;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  try {
+    const lines = readingLines(raw as TaskReading).filter((l: string) => typeof l === "string" && l.trim() !== "").map((l: string) => redactSecrets(l).slice(0, 300));
+    return lines.length ? { lines } : null;
+  } catch { return null; }
+}
 /** #815: the plan stage's split sentence (engine10/sizing.ts splitSuggestion): the judge read a text task as several pieces of work and the run builds
  *  them as one. Display only; null when the stage recorded none. */
 export function splitNoteView(evs: readonly { type: string; stage?: string | null; data: Record<string, unknown> }[]): string | null {
   const n = evs.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped" || e.type === "stage.failed") && e.stage === "plan")?.data["split_note"];
   return typeof n === "string" && n.trim() ? n.slice(0, 300) : null;
 }
+/** The order to read a change in, from the newest reading.order event (engine10/stages/pr.ts). Display only; a row of another shape is left out, and null when the run recorded none. */
+export function readingOrderView(evs: readonly { type: string; data: Record<string, unknown> }[]): { rows: { path: string; added: number; deleted: number; why: string }[]; more: number } | null {
+  const d = evs.findLast((e) => e.type === "reading.order")?.data;
+  const count = (n: unknown): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0;
+  const rows = (Array.isArray(d?.["rows"]) ? (d["rows"] as unknown[]) : []).flatMap((x) => {
+    const r = x as { path?: unknown; added?: unknown; deleted?: unknown; why?: unknown } | null;
+    return typeof r?.path === "string" && r.path && count(r.added) && count(r.deleted) && typeof r.why === "string" ? [{ path: r.path, added: r.added, deleted: r.deleted, why: r.why }] : [];
+  });
+  return rows.length ? { rows, more: count(d?.["more"]) ? d["more"] : 0 } : null;
+}
+/** What moved since the last review, from the newest review.since event (engine10/stages/xreview.ts), how much the newest review read and which open findings nobody touched (the newest review.moved event, engine10/review_since.ts), and how many threads on the pull request the run closed and could not close (the newest pr.findings event). Display only; a list of another shape reads as empty, and null when the run recorded none of them. */
+export function reviewSinceView(evs: readonly { type: string; data: Record<string, unknown> }[]): { closed: string[]; open: string[]; new: string[]; settled: number; read: string | null; untouched: string[]; unsettled?: { n: number; why: string } } | null {
+  const d = evs.findLast((e) => e.type === "review.since")?.data;
+  const moved = evs.findLast((e) => e.type === "review.moved")?.data;
+  const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
+  const threads = evs.findLast((e) => e.type === "pr.findings")?.data, left = (Array.isArray(threads?.["unsettled"]) ? (threads["unsettled"] as unknown[]) : []).flatMap((x) => {
+    const row = x as { id?: unknown; why?: unknown } | null;
+    return typeof row?.id === "string" && typeof row.why === "string" && row.why.trim() ? [{ id: row.id, why: row.why.slice(0, 300) }] : [];
+  });
+  const out = { closed: list(d?.["closed"]), open: list(d?.["open"]), new: list(d?.["new"]), settled: list(threads?.["settled"]).length, read: list([moved?.["say"]])[0] ?? null, untouched: list(moved?.["untouched"]), ...(left.length ? { unsettled: { n: new Set(left.map((x) => x.id)).size, why: left[0]!.why } } : {}) };
+  return out.closed.length || out.open.length || out.new.length || out.settled || out.unsettled || out.read || out.untouched.length ? out : null;
+}
 /** What the independent checks of a run on this machine ran and printed, for a person: the owner of this Hub or somebody signed in. An agent's credential, a run's
  *  token and an API token get nothing, because a build session may hold one and must not see it (util/withheld.ts). The file's place is the owner's only. */
 function saidToPerson(db: Db, sourceId: string, runId: string): { checks_said?: CheckSaid[] } {
   const a = currentActor(), owner = a?.kind === "owner", loc = owner || a?.kind === "user" ? runDirFor(db, sourceId, runId) : null, said = loc ? checksSaid(loc.runDir) : [];
   return said.length ? { checks_said: said.map((c) => ({ about: c.about, ran: redactSecrets(c.ran), printed: redactSecrets(c.printed), file: owner ? c.file : null })) } : {};
+}
+/** One sentence on whose key sealed a run. The runner's name is outside text: shown on one line, never run. A claimed key reads as unknown. */
+export function signerSay(kid: string | null, keys: readonly RunnerKey[]): string {
+  if (kid !== null && hubKeyKind(kid) === "own") return "Sealed with this Hub's own key.";
+  const held = keys.filter((k) => k.kid === kid);
+  const name = (k: RunnerKey): string => k.name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim() || k.id;
+  const revoked = held.find((k) => k.state === "revoked");
+  if (revoked) return `Sealed on the runner ${name(revoked)}, whose key was revoked.`;
+  const trusted = held.find((k) => k.state === "trusted");
+  if (trusted) return `Sealed on the runner ${name(trusted)}, whose key this Hub trusts.`;
+  return "Sealed with a key this Hub does not know, so the Hub could not check it.";
+}
+/** signer_say for a run's receipt: nothing for a run sealed with no key, nor for a key only LOKI_CP_RECEIPT_PUBKEYS holds (no sentence is true of it).
+ *  The kid is only what the log claims, so a key this Hub holds is named only when its signature was checked and held. */
+function signerOf(db: Db, evs: readonly EventEnvelope[], checked: boolean): { signer_say?: string } {
+  const kid = str(evs.find((e) => e.type === "log.sealed")?.data["kid"]) ?? str(evs.find((e) => e.type === "receipt.sealed")?.data["kid"]);
+  if (kid === null || (!checked && hubKeys(db)(kid))) return {};
+  const keys = runnerKeyRows(db);
+  if (hubKeyKind(kid) === "listed" && !keys.some((k) => k.kid === kid && k.state !== "claimed")) return {};
+  return { signer_say: signerSay(kid, keys) };
 }
 export function runDetail(db: Db, sourceId: string, runId: string) {
   const r = db.select().from(runs).where(and(eq(runs.sourceId, sourceId), eq(runs.runId, runId))).get();
@@ -462,6 +538,7 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
   const acceptance = accRows.map((x) => ({ line: String(x.line ?? ""), status: x.status === "met" ? "met" : x.status === "unmet" ? "unmet" : "waiting", checks: typeof x.checks === "number" ? x.checks : 0, reason: typeof x.reason === "string" ? x.reason : null }));
   const splitNote = splitNoteView(evs); // #815
   const promise = promiseView(evs); // RELEASE B: a run with no acceptance list of its own: what a model promised before the build, never mixed into acceptance
+  const reading = readingView(evs);
   const proof = proofEv ? { round: Number(proofEv.round ?? 1), exit: typeof proofEv.exit === "number" ? proofEv.exit : null, proved: Number(proofEv.proved ?? 0), failed: Number(proofEv.failed ?? 0), seconds: Number(proofEv.seconds ?? 0) } : null;
   return {
     ...withLive(db, r),
@@ -471,13 +548,15 @@ export function runDetail(db: Db, sourceId: string, runId: string) {
     own_rules_block: stop.ownRules,
     stages,
     stages_completed: f.completed,
-    receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path) } : null,
+    receipt: sealed ? { sha256: str(sealed.receipt_sha256), signed: sealed.signed === true, verdict: str(sealed.verdict), path: str(sealed.path), ...signerOf(db, evs, r.sigChecked === 1) } : null,
     not_proven: notProven, not_proven_plain: textOnly ? textOnlyPlain(plainLines) : plainLines, // #746: one plain sentence per line, the raw line kept
     ...saidToPerson(db, sourceId, runId),
     ...(intakeAcc?.["source"] === "text" && typeof intakeAcc["task"] === "string" && intakeAcc["task"].trim() ? { asked: intakeAcc["task"].slice(0, 20_000) } : {}), // CLEAN-TITLE: a free-text run's whole request, shown under its title ("What was asked")
-    acceptance, acceptance_source: (sealAcc?.issue_acceptance_source ?? proofEv?.source) === "plan" ? "plan" : "issue", proof, ...(promise ? { promise } : {}), ...(splitNote ? { split_note: splitNote } : {}),
+    acceptance, acceptance_source: (sealAcc?.issue_acceptance_source ?? proofEv?.source) === "plan" ? "plan" : "issue", proof, ...(promise ? { promise } : {}), ...(reading ? { reading } : {}), ...(splitNote ? { split_note: splitNote } : {}),
     ...(() => { const cf = continuedFrom(intakeAcc); return cf ? { continued_from: cf } : {}; })(), // Hub: a continued attempt's carry-over (key only when recorded)
+    reading_order: readingOrderView(evs),
+    review_since: reviewSinceView(evs),
     merge: mergeFor(db, sourceId, runId), // Hub: does the branch merge into its target (merge-state.json, else the receipt's pr_base), null unknown
-    delivery: deliveryOf(evs, notProven, runId, r.prUrl ?? null, r.prUrl ? null : (() => { const loc = runDirFor(db, sourceId, runId); return loc ? readRunJson(loc.runDir, "published-pr.json") : null; })()),
+    delivery: deliveryIn(db, sourceId, runId, r.prUrl ?? null, evs, notProven),
   };
 }

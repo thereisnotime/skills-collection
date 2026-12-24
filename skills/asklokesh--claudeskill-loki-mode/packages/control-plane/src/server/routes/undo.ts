@@ -3,6 +3,7 @@
 // terminal runs, in the run's own folder, so both say the same thing; nothing here edits git itself.
 import { takesBack } from "../../../../../loki-ts/src/commands/undo_apply.ts";
 import { audit } from "../audit.ts";
+import { commandFailed } from "../error_words.ts";
 import { runFolderOf } from "../repos.ts";
 import { runCollect } from "../spawn.ts";
 import { originOk } from "./start.ts";
@@ -24,17 +25,17 @@ export function mount(ctx: RouteCtx): void {
     let apply = false;
     try { apply = (JSON.parse((await c.req.text()) || "{}") as { apply?: unknown }).apply === true; } catch { return c.json({ error: "invalid JSON" }, 400); }
     const folder = runFolderOf(ctx.db, source, run);
-    if (!folder) return c.json({ error: "This run ran on another machine, or its folder is no longer on this one, so this Hub cannot reach it.", code: "repo_not_local" }, 404);
+    if (!folder) return c.json({ error: "The work of this run is gone from this computer, so there is nothing here to undo.", code: "repo_not_local" }, 404);
     const bin = ctx.startBin ?? "loki", command = `LOKI_UNDO=1 loki undo ${run}`, on = process.env["LOKI_UNDO"] === "1";
     if (apply) {
       if (!on) { audit(ctx.db, { kind: "run.undo", target, result: "refused", detail: "LOKI_UNDO is not 1" }); return c.json({ error: OFF, command }, 409); }
       const r = await runCollect([bin, "undo", run, "--yes"], folder);
       const say = r.exit === 0 ? (r.stdout.trim().split("\n").filter(Boolean).pop() ?? "Undone.") : sayOf(r.stderr, r.stdout);
       audit(ctx.db, { kind: "run.undo", target, result: r.exit === 0 ? "ok" : "refused", detail: say.slice(0, 500) });
-      return r.exit === 0 ? c.json({ ok: true, say }) : c.json({ error: say, command }, 409);
+      return r.exit === 0 ? c.json({ ok: true, say }) : c.json({ ...commandFailed(`${r.stdout}\n${r.stderr}`, "The change was not undone. Read what the command said, then try again.", say), command }, 409);
     }
     const r = await runCollect([bin, "undo", run, "--plan", "--json"], folder);
-    if (r.exit !== 0) return c.json({ error: sayOf(r.stderr, r.stdout), command }, 409);
+    if (r.exit !== 0) return c.json({ ...commandFailed(`${r.stdout}\n${r.stderr}`, "Loki could not work out what undoing this would do. Read what the command said, then try again.", sayOf(r.stderr, r.stdout)), command }, 409);
     let p: { actions?: unknown; warnings?: unknown; diffstat?: unknown };
     try { p = JSON.parse(r.stdout) as typeof p; } catch { return c.json({ error: "The plan could not be read.", command }, 409); }
     const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);

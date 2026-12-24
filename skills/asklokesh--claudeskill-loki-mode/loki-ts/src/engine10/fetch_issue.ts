@@ -25,7 +25,7 @@ export interface IssueComment { author: string; association: string; created_at:
 // (TRUSTED_ASSOCIATIONS, bot authors, LOKI_COMMENT_MARKER) and commands/verify_pr.ts. Minimized comments are
 // hidden by a maintainer, so they are left out too.
 export const TRUSTED_ASSOCIATIONS: ReadonlySet<string> = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
-export const LOKI_COMMENT_MARKER = "<!-- loki-"; // same marker as trigger-server.py: Loki-authored comments never count
+export const LOKI_COMMENT_MARKER = "<!-- loki"; // same marker as trigger-server.py: Loki-authored comments never count
 export const COMMENTS_CAP_BYTES = 16_384;
 interface GhComment { author?: { login?: string; is_bot?: boolean } | null; authorAssociation?: string; body?: string; createdAt?: string; isMinimized?: boolean }
 export function isTrustedGithubComment(c: GhComment): boolean {
@@ -35,6 +35,12 @@ export function isTrustedGithubComment(c: GhComment): boolean {
     && !c.body.includes(LOKI_COMMENT_MARKER);
 }
 export const ISSUE_CONTEXT_HEAD = "## Issue tracker context"; // withIssueContext appends this section; spec_ambiguity.ts cuts the comments off the task at it
+/** The task text and the trusted comment section withIssueContext appended (ISSUE_CONTEXT_HEAD), apart; an answer `loki answer` joined after it stays task text. Pure. */
+export function splitComments(task: string): { text: string; comments: string } {
+  const at = task.indexOf(ISSUE_CONTEXT_HEAD); if (at < 0) return { text: task, comments: "" };
+  const rest = task.slice(at), m = /\n\n(?:Clarification answering "|Decide for the person:)/.exec(rest), end = m ? at + m.index : task.length;
+  return { text: `${task.slice(0, at).trimEnd()}${task.slice(end)}`, comments: task.slice(at, end).trim() };
+}
 const renderComment = (c: IssueComment): string => `Comment from ${c.author} (${c.association}${c.created_at ? `, ${c.created_at}` : ""}):\n${c.body.trim()}\n`;
 /** Keeps the newest comments whose rendered text fits in `cap` bytes (one oversized newest comment is cut to fit), returned oldest first. */
 export function capComments(list: IssueComment[], cap = COMMENTS_CAP_BYTES): { comments: IssueComment[]; omitted: number } {

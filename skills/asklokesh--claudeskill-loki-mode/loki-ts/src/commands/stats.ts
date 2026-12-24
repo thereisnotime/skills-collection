@@ -1,4 +1,4 @@
-// `loki stats`: --outcomes (this repository's runs, from their own event logs) and --metering (usage per period, read from the Control Plane).
+// `loki stats`: stages (where the time of delivered work went), --outcomes (this repository's runs, from their own event logs) and --metering (usage per period, read from the Control Plane).
 // The session panel this command used to print read files of the removed loop that nothing writes, so every gate and review in it was 0; what became of
 // Loki's changes is `loki report scorecard`.
 import { connectAgain, hubHeaders, namedHub } from "../util/credential_env.ts";
@@ -6,14 +6,17 @@ import { join } from "node:path";
 import { lokiDir } from "../util/paths.ts";
 import { repoRuns } from "../util/repo_record.ts";
 import { BOLD, NC } from "../util/colors.ts";
+import { localStages } from "../measures/local.ts";
+import { tokensSay, type StagesAnswer } from "../measures/stages.ts";
 import { readEvents } from "../engine10/events.ts";
 import { labelVersionOf, labelVersionWords } from "../engine10/types.ts";
 import { contextRecallMedian } from "../util/context_pack.ts";
 import { sizingAgreement } from "../engine10/sizing.ts";
 import { quoteAccuracy } from "../runner/router/cost_preview.ts";
 import { projectRun } from "../../../packages/control-plane/src/server/runs.ts"; import { runJsonState } from "../../../packages/control-plane/src/server/diffstat.ts";
-import { cacheReadShare, computeOutcomes, outcomesReport } from "../../../packages/control-plane/src/server/routes/stats.ts";
-import { effectiveVerdict } from "../../../packages/control-plane/src/server/integrity.ts";
+import { cacheReadShare, computeOutcomes, loweredIn, outcomesReport, ruleSay } from "../../../packages/control-plane/src/server/routes/stats.ts";
+import { readResult } from "../../../packages/control-plane/src/server/integrity.ts";
+import { getVersion } from "../version.ts";
 
 function padRight(s: string, width: number): string {
   return s.length >= width ? s : s + " ".repeat(width - s.length);
@@ -66,15 +69,17 @@ function renderOutcomes(rows: LocalRun[], json: boolean, dirs: readonly string[]
   const cr = contextRecallMedian(dirs); // L022: how often the brief named the files the run changed
   const qa = quoteAccuracy(dirs); // FR09: how accurate the start-line quote was
   const sizing = sizingAgreement(dirs); // #971: how often the size read before the build was the size the change turned out to be
+  const rule = { since: null, by: getVersion(), lowered: loweredIn(rows) }; // the day is the Hub's to say; this machine keeps none
   if (json) {
+    const read = (r: LocalRun) => readResult({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1, reread: r.reread ?? null });
     const runs = rows.map((r) => ({
       run_id: r.runId, origin_repo: r.originRepo, status: r.endedAt ? "completed" : "running",
-      verdict: effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }),
+      verdict: read(r).word, lowered: read(r).lowered,
       size: r.size, sessions: r.totalSessions, fix_rounds: r.fixRounds, escalations: r.escalations,
       input_tokens: r.inputTokens, cache_read_tokens: r.cacheReadTokens, cache_creation_tokens: r.cacheCreationTokens, cache_read_share: cacheReadShare(r),
       cost_usd: r.costUsd, wall_s: r.wallS,
     }));
-    return JSON.stringify({ source: "events.jsonl", runs_total: rows.length, ...report, context_recall: { median: cr.median, n: cr.n, last_sealed_runs: cr.runs_considered }, quote_accuracy: qa, sizing: { runs: sizing.runs, model_agrees: sizing.model_agrees, word_rule_agrees: sizing.rule_agrees }, runs }, null, 2);
+    return JSON.stringify({ source: "events.jsonl", runs_total: rows.length, ...report, context_recall: { median: cr.median, n: cr.n, last_sealed_runs: cr.runs_considered }, quote_accuracy: qa, sizing: { runs: sizing.runs, model_agrees: sizing.model_agrees, word_rule_agrees: sizing.rule_agrees }, rule, runs }, null, 2);
   }
   const lines = [`${BOLD}Loki Mode -- run outcomes${NC} (${rows.length} runs, ${report.runs_finished} finished, those in a worktree of their own included)`, ""];
   lines.push(...outcomeLines(report, "  "));
@@ -85,6 +90,27 @@ function renderOutcomes(rows: LocalRun[], json: boolean, dirs: readonly string[]
   for (const [v, o] of apart) lines.push(`  Counted apart, ${labelVersionWords(Number(v))}: ${o.runs_finished} finished, cost per VERIFIED run ${o.cost_per_verified_usd.value === null ? nm : `$${o.cost_per_verified_usd.value}`}`);
   const repos = Object.entries(report.by_repo);
   if (repos.length > 1) for (const [repo, o] of repos) lines.push("", `${BOLD}${repo}${NC}`, ...outcomeLines(o, "  "));
+  if (rule.lowered > 0) lines.push("", ruleSay(rule));
+  return lines.join("\n");
+}
+
+// ---- Stages: where the time and dollars of the pieces delivered in the last 30 days went ----
+
+const dollars = (usd: number | null): string => (usd === null ? nm : `${usd.toFixed(2)} dollars`);
+
+function renderStages(a: StagesAnswer): string {
+  const lines = [a.say, ""];
+  for (const r of a.rows) {
+    lines.push(`  ${padRight(r.name, 46)}${padRight(r.text, 16)}${padRight(r.whose === "Loki" ? dollars(r.usd) : "", 18)}${padRight(r.share_pct === null ? "" : `${r.share_pct}%`, 6)}n=${r.n}`);
+    for (const b of r.parts ?? []) {
+      lines.push(`    ${padRight(b.name, 44)}${padRight(b.minutes === null ? nm : `${b.minutes} min`, 16)}${padRight(dollars(b.usd), 18)}${padRight(b.share_pct === null ? "" : `${b.share_pct}%`, 6)}sessions=${b.sessions}`);
+      const tokens = tokensSay(b);
+      if (tokens) lines.push(`      ${tokens}`);
+    }
+    if (r.note) lines.push(`    ${r.note}`);
+    if (r.longest && r.do) lines.push(`    ${r.do.say}`);
+  }
+  lines.push("", a.money_say);
   return lines.join("\n");
 }
 
@@ -99,7 +125,10 @@ export type StatsResult = {
 const STATS_HELP = [
   `${BOLD}Loki Mode -- run statistics${NC}`,
   "",
-  "Usage: loki stats --outcomes | --metering [options]",
+  "Usage: loki stats stages | --outcomes | --metering [options]",
+  "",
+  "  stages          Where the time, dollars and tokens of the work delivered in the last 30 days went, one line per part,",
+  "                  from this repository's runs on this computer (no Hub needed); takes --json",
   "",
   "Options:",
   "  --json          JSON output (machine-readable)",
@@ -121,6 +150,7 @@ const STATS_HELP = [
 export function computeStats(argv: readonly string[]): StatsResult {
   let showJson = false;
   let showOutcomes = false;
+  let showStages = false;
   let since: string | null = null;
   for (const arg of argv) {
     if (arg === "--help" || arg === "-h" || arg === "help") {
@@ -131,6 +161,7 @@ export function computeStats(argv: readonly string[]): StatsResult {
     const arg = argv[i]!;
     if (arg === "--json") showJson = true;
     else if (arg === "--outcomes") showOutcomes = true;
+    else if (arg === "stages") showStages = true;
     else if (arg === "--since" || arg.startsWith("--since=")) {
       const v = arg === "--since" ? argv[++i] : arg.slice("--since=".length);
       if (v === undefined || !/^\d{4}-\d{2}-\d{2}/.test(v) || Number.isNaN(Date.parse(v))) {
@@ -146,7 +177,13 @@ export function computeStats(argv: readonly string[]): StatsResult {
     }
   }
 
-  if (!showOutcomes) return { exitCode: 2, stdout: "", stderr: "loki stats needs --outcomes or --metering; the session panel is gone (use: loki report scorecard)" };
+  if (showStages) {
+    if (showOutcomes || since !== null) return { exitCode: 2, stdout: "", stderr: "loki stats stages takes --json only (see: loki stats --help)" };
+    const answer = localStages(process.cwd());
+    return { exitCode: 0, stdout: showJson ? JSON.stringify(answer, null, 2) : renderStages(answer) };
+  }
+
+  if (!showOutcomes) return { exitCode: 2, stdout: "", stderr: "loki stats needs stages, --outcomes or --metering; the session panel is gone (use: loki report scorecard)" };
   const found = repoRuns(process.cwd(), lokiDir());
   return { exitCode: 0, stdout: renderOutcomes(localRuns(found, since), showJson, found.map((r) => r.dir)) };
 }

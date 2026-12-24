@@ -2,7 +2,7 @@
 // the dynamic value source behind `loki __complete <kind>`, and the automatic
 // installer (npm postinstall + first interactive run after an upgrade).
 // Nothing here is hand-maintained: add a command to registry.ts and every shell
-// picks it up. Only the KEEP class (the 11 core commands) is offered; HIDE, FOLD and REMOVED never are.
+// picks it up. Only the KEEP class (the core commands) is offered; HIDE, FOLD and REMOVED never are.
 import { spawnDetached } from "../runner/worker_proc.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync, accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
@@ -337,6 +337,7 @@ export interface InstallOpts {
   version?: string;
   tty?: boolean; // required true for the first-run path
   requireTty?: boolean;
+  force?: boolean; // asked for by name: write again even when this version already did (a shell added since, a file deleted)
   fpath?: string[]; // candidate zsh dirs (tests inject; default: well-known dirs)
 }
 export interface InstallResult {
@@ -357,7 +358,7 @@ export function autoInstall(opts: InstallOpts = {}): InstallResult {
     if (env["CI"] || env["LOKI_NO_COMPLETIONS"] === "1") return { status: "skipped", written: [] };
     if (opts.requireTty && !opts.tty) return { status: "skipped", written: [] };
     const stamp = join(home, ".loki", "completions-version");
-    try { if (readFileSync(stamp, "utf8").trim() === version) return { status: "current", written: [] }; } catch { /* first time */ }
+    try { if (!opts.force && readFileSync(stamp, "utf8").trim() === version) return { status: "current", written: [] }; } catch { /* first time */ }
 
     const written: string[] = [];
     const put = (path: string, text: string): void => {

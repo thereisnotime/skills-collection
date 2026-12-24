@@ -3,23 +3,25 @@
 // arithmetic of its own. Every number is a button that sets ?open to the address of the rows it counted; the list opens beside the page (MontricsRows.tsx).
 // The four filters live in the address (#montrics?period=30&org=&team=&repo=&by=&open=), so a view can be linked; Share writes the dates out in full.
 // Time is UTC and the page says so. Charts are in Chart.tsx. The Needs you tile and its bars are the answer of GET /v1/needs (count and groups), the same the badge and the Needs you page read.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { downloadMontricsCsv, getMontrics, getMontricsSplit, getNeeds, GROUP_WORDS, HttpError, NEED_GROUPS, type Figure, type MeasureId, type MontricsPage, type NeedsAnswer, type SplitRow, type WhoAmI } from "../api";
+import { looksSay, tokensSay } from "../../../../../loki-ts/src/measures/stages";
 import { lastDays } from "../../../../../loki-ts/src/measures/types";
 import { ago } from "../lib/model";
-import { setQuery, useRoute, withQuery } from "../lib/router";
+import { getStages, getTarget, removeTarget, ruleSay, setTarget, type BuildPart, type Speed, type StagesAnswer, type TargetView } from "../lib/montrics";
+import { href, setQuery, useRoute, withQuery } from "../lib/router";
+import { copyText, useLive, useTouch } from "../lib/touch";
 import { Bars, Columns, Tile, Tiles } from "./Chart";
-import { Button, MenuButton, Tabs, TextField } from "./Controls";
+import { useFrame } from "./Shell";
+import { Button, Fold, MenuButton, Segmented, Tabs, TextField, vars } from "./Controls";
 import { DriftLine } from "./DriftLine";
 import { MontricsRows } from "./MontricsRows";
-import { DataTable, FilterBar, type Column } from "./Table";
+import { DataTable, FilterBar, type Column, type Summary } from "./Table";
 import { Empty, ErrorNote, Loading, NotAllowed, Note } from "./Status";
 
 const DAY = 86_400_000;
 const day = (t: number): string => new Date(t).toISOString().slice(0, 10);
 const plural = (n: number, one: string, many: string): string => (n === 1 ? one : many);
-/** A figure's text when it is a bare number: the noun is added; any other text (already a sentence) is printed as sent. */
-const withNoun = (text: string, one: string, many: string): string => (/^\d+$/.test(text) ? `${text} ${plural(Number(text), one, many)}` : text);
 
 export interface Asked { period: string; from: string; to: string; org: string; team: string; repo: string; /** a long goal or a wide change: only its own work */ goal: string; by: string; open: string }
 /** The filters out of the address; anything the page does not know is dropped. */
@@ -59,6 +61,8 @@ export function printLine(p: Pick<MontricsPage, "period" | "scope" | "read_at" |
   return `Montrics for ${p.period.from.slice(0, 10)} to ${day(Date.parse(p.period.to) - 1)}${scope ? `, ${scope}` : ""}. Read ${p.read_at.runs.slice(0, 16).replace("T", " ")} UTC.`;
 }
 
+/** How many pieces of work a figure is made of. */
+const ofPieces = (n: number): string => `from ${n} ${plural(n, "piece", "pieces")} of work`;
 const CAP = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
 const BYS: readonly [string, string][] = [["repo", "Repository"], ["team", "Team"], ["model", "Model"]];
 const TOP = 20;
@@ -89,13 +93,13 @@ function Split({ q, by, here, people, orgs, open }: { orgs: boolean; q: Record<s
   const offered: (readonly [string, string])[] = [...BYS.slice(0, 1), ...(orgs || by === "org" ? [["org", "Organisation"] as const] : []), ...BYS.slice(1), ...(people ? [["person", "People"] as const] : [])];
   const tabs = offered.map(([id, label]) => ({ id, label, href: withQuery("#montrics", { ...here, by: id === "repo" ? null : id }) }));
   const head = tabs.find((t) => t.id === by)?.label ?? "Repository";
-  const link = (f: Figure, text = f.text): React.ReactNode => <button type="button" className="lk-link" title={text === f.text ? undefined : f.text} aria-label={`${f.name}: ${f.text}. Show the rows`} onClick={() => open(f.rows)}>{text}</button>;
+  const link = (f: Figure, text = f.text): React.ReactNode => <button type="button" className="lk-link lk-tap" title={text === f.text ? undefined : f.text} aria-label={`${f.name}: ${f.text}. Show the rows`} onClick={() => open(f.rows)}>{text}</button>;
   // under 10 settled changes the server answers a sentence: the cell keeps its count, the title and the label the whole sentence
   const short = (t: string): string => (/^Not enough yet/.test(t) ? /\d+ of \d+/.exec(t)?.[0] ?? "None yet" : t);
   const cols: Column<SplitRow>[] = [
     { key: "name", label: head, cell: (r) => splitName(r.name ?? r.key, by === "repo" ? owner : null) },
     { key: "delivered", label: "Delivered", num: true, cell: (r) => link(r.delivered) },
-    { key: "kept", label: "Merged as delivered and stood", num: true, cell: (r) => link(r.kept, short(r.kept.text)) },
+    { key: "kept", label: "Kept: reviewed or checked, and stood", num: true, cell: (r) => link(r.kept, short(r.kept.text)) },
     { key: "per", label: "Per delivered piece", num: true, cell: (r) => r.per_delivered },
     { key: "time", label: "Time to delivered", num: true, cell: (r) => r.time },
     { key: "waiting", label: "Waiting now", num: true, cell: (r) => link(r.waiting) },
@@ -108,14 +112,119 @@ function Split({ q, by, here, people, orgs, open }: { orgs: boolean; q: Record<s
     <section className="lk-sect" data-testid="montrics-split">
       <h2>Where does it go well, and where not?</h2>
       <Tabs label="Split by" tabs={tabs} current={by} inPage />
-      <p className="lk-f2 lk-sm">Most not delivered and waiting first.{by === "model" ? " Models did different work, so this is not a ranking of models." : ""}</p>
-      {/* eight columns do not fit a narrow page: they scroll inside this box, so none is dropped and the page never scrolls sideways */}
-      <div className="lk-xscroll" tabIndex={0} role="group" aria-label="Split of the numbers, scrolls sideways">
-        <DataTable label="Split of the numbers" flush wrap columns={cols} rows={rows} rowId={(r) => r.key} loading={!got && !err} error={err ?? undefined}
-          empty={<Empty title="Nothing to split in this period." />} />
-      </div>
+      {by === "model" ? <p className="lk-f2 lk-sm">Models did different work, so this is not a ranking of models.</p> : null}
+      {/* eight columns do not fit a narrow page: figures scrolls them inside the table's own box, the name pinned, so none is dropped and the page never scrolls sideways */}
+      <DataTable label="Split of the numbers" figures flush wrap columns={cols} rows={rows} rowId={(r) => r.key} loading={!got && !err} error={err ?? undefined}
+        empty={<Empty title="Nothing to split in this period." />} />
       {got && got.rows.length > TOP ? <p><Button small onClick={() => setAll(!all)}>{all ? `Show the top ${TOP}` : `Show all ${got.rows.length}`}</Button></p> : null}
       {got?.note ? <p className="lk-f3 lk-sm">{got.note}</p> : null}
+    </section>
+  );
+}
+
+const SPEEDS: { value: Speed; label: string }[] = [{ value: "time_to_delivered", label: "Time to delivered" }, { value: "opened_to_live", label: "Opened to live" }];
+const UNITS = [{ value: "hours", label: "Hours" }, { value: "days", label: "Days" }];
+
+/** The one target: its verdict as the Hub wrote it, and for a person who may, setting and removing it. */
+function Target({ target, changed }: { target: TargetView; changed: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [speed, setSpeed] = useState<Speed>(target.speed);
+  const [n, setN] = useState("");
+  const [unit, setUnit] = useState("hours");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const goal = Number(n) * (unit === "days" ? DAY : DAY / 24);
+  const act = (p: Promise<unknown>): void => {
+    setBusy(true); setErr(null);
+    p.then(() => { setOpen(false); changed(); }, (e: Error) => setErr(e.message)).finally(() => setBusy(false));
+  };
+  return (
+    <section className="lk-sect" data-testid="montrics-target">
+      <h2>Are we getting faster?</h2>
+      <p>{target.say}</p>
+      {target.set ? <p className="lk-f2 lk-sm">Target: {SPEEDS.find((x) => x.value === target.speed)?.label}, {target.goal_text}.</p> : null}
+      {target.can.set ? <>
+        <Fold label={target.set ? "Change the target" : "Set a target"} open={open} onToggle={() => setOpen(!open)} />
+        {open ? (
+          <form className="lk-blocks" onSubmit={(e) => { e.preventDefault(); if (goal > 0) act(setTarget(speed, Math.round(goal))); }}>
+            <Segmented label="Figure" value={speed} options={SPEEDS} onChange={(v) => setSpeed(v as Speed)} />
+            <TextField label="At most" type="number" inputMode="decimal" min="0" step="any" width="s" value={n} onChange={(e) => setN(e.target.value)} />
+            <Segmented label="Unit" value={unit} options={UNITS} onChange={setUnit} />
+            <p><Button type="submit" kind="main" busy={busy} disabled={!(goal > 0)}>Set target</Button></p>
+          </form>
+        ) : null}
+        {target.set ? <p><Button busy={busy} onClick={() => act(removeTarget())}>Remove the target</Button></p> : null}
+      </> : null}
+      {err ? <Note tone="bad">{err}</Note> : null}
+    </section>
+  );
+}
+
+const measured = <T,>(v: T | null | undefined, text: (v: T) => string): string => (v === null || v === undefined ? "not measured" : text(v));
+const dollars = (usd: number | null | undefined): string => measured(usd, (n) => `$${n.toFixed(2)}`);
+const PART_COLUMNS: Column<BuildPart>[] = [
+  { key: "name", label: "Part of building", cell: (p) => p.name },
+  { key: "usd", label: "Dollars", num: true, cell: (p) => measured(p.usd, (n) => n.toFixed(2)) },
+  { key: "minutes", label: "Minutes", num: true, cell: (p) => measured(p.minutes, String) },
+  { key: "sessions", label: "Sessions", num: true, cell: (p) => p.sessions },
+  { key: "share", label: "Share", num: true, cell: (p) => measured(p.share_pct, (n) => `${n}%`) },
+];
+/** On a phone a part is a row with its figures under its name, in the order of the columns. */
+const partRow = (p: BuildPart): Summary => ({
+  title: p.name,
+  facts: [
+    p.usd === null || p.usd === undefined ? "dollars not measured" : dollars(p.usd),
+    p.minutes === null || p.minutes === undefined ? "minutes not measured" : `${p.minutes} ${plural(p.minutes, "minute", "minutes")}`,
+    `${p.sessions} ${plural(p.sessions, "session", "sessions")}`,
+    p.share_pct === null || p.share_pct === undefined ? "share not measured" : `${p.share_pct}% share`,
+  ].join(" · "),
+});
+
+/** Where the time and the dollars of a delivered piece go: one bar per part of the road, as the Hub counted it. */
+function Stages({ q, readAt }: { q: Record<string, string>; readAt: string }) {
+  const [got, setGot] = useState<StagesAnswer | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const key = JSON.stringify(q);
+  useEffect(() => { setGot(null); }, [key]);
+  useEffect(() => {
+    let live = true;
+    getStages(q).then((x) => { if (live) { setGot(x); setErr(null); } }, (e: Error) => { if (live) setErr(e.message); });
+    return () => { live = false; };
+  }, [key, readAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parts = got?.rows.find((r) => r.parts?.length)?.parts;
+  return (
+    <section className="lk-sect" data-testid="montrics-stages">
+      <h2>Where does the time go?</h2>
+      {err && !got ? <p className="lk-f2 lk-sm">This could not be read: {err}</p> : !got ? <Loading what="Reading where the time goes" rows={3} /> : <>
+        <p>{got.say}</p>
+        <div className="lk-hbars">
+          {got.rows.map((r) => (
+            <div key={r.key}>
+              <p className="lk-sm"><span className="lk-name">{r.name}</span> <span className="lk-f2">{r.n === 0 ? "not measured" : r.text}{r.usd == null ? null : `, ${dollars(r.usd)}`}{r.n === 0 || r.share_pct === null ? null : `, ${r.share_pct < 1 ? "under 1" : r.share_pct} percent of the time`}</span>{r.longest ? <b> (longest)</b> : null}</p>
+              <span className="lk-track" aria-hidden="true"><span className="lk-fill" style={vars({ "--w": r.n === 0 ? 0 : r.share_pct ?? 0 })} /></span>
+              {r.note ? <p className="lk-f3 lk-sm">{r.note}</p> : null}
+              {r.longest && r.do ? <p className="lk-sm">{r.do.href ? <a className="lk-tap" href={r.do.href}>{r.do.say}</a> : r.do.say}</p> : null}
+            </div>
+          ))}
+        </div>
+        <p>{got.money_say}</p>
+        {got.rounds_say ? <p>{got.rounds_say}</p> : null}
+        {got.looks ? <p>{looksSay(got.looks)}</p> : null}
+        {parts?.map((p) => (p.note ? <p key={p.key}>{p.note}</p> : null))}
+        {parts?.length ? <>
+          <Fold label="Parts of building" open={open} onToggle={() => setOpen(!open)} count={parts.length} />
+          {open ? <>
+            <DataTable label="Parts of building" columns={PART_COLUMNS} rows={parts} rowId={(p) => p.key} flush wrap summary={partRow} />
+            <ul className="lk-sm lk-f2">
+              {parts.map((p) => {
+                const say = tokensSay(p);
+                return say ? <li key={p.key}>{say}</li> : null;
+              })}
+            </ul>
+          </> : null}
+        </> : null}
+      </>}
     </section>
   );
 }
@@ -126,14 +235,18 @@ export function oneWait(say: string, need: number | undefined, filtered: boolean
   if (need === undefined) return say;
   return say.replace(/(?:\d+ waits? on people|Nothing waits on people)/, (all) => filtered ? `${all} in this choice` : need === 0 ? "Nothing waits on people" : `${need} ${need === 1 ? "waits" : "wait"} on people`);
 }
-export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, said, share, csv }: {
+export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, said, share, csv, target, targetChanged }: {
   page: MontricsPage; needs: NeedsAnswer | null | undefined; asked: Asked; q: Record<string, string>; here: Record<string, string>; onOpen: (rows: string) => void; onFilter: (k: string, v: string) => void;
-  said: { t: string; bad: boolean } | null; share: () => void; csv: () => void;
+  said: { t: string; bad: boolean } | null; share: () => void; csv: () => void; target?: TargetView | "reading" | "failed" | null; targetChanged?: () => void;
 }) {
+  // the target and its baseline are of the whole organisation: a filtered figure, and one of several organisations, is not compared with them
+  const known = typeof target === "object" ? target : null;
+  const baseline = (id: Speed): string | undefined => (known?.set && known.speed === id && known.base.ms !== null && page.filters.orgs.length < 2 && !q["org"] && !q["team"] && !q["repo"] && !q["goal"] ? `Against ${known.base.text} before the target` : undefined);
   const six = (id: MeasureId): Figure | undefined => page.six.find((f) => f.id === id);
   const [delivered, kept, , notDelivered, time, spent] = (["delivered", "kept", "waiting", "not_delivered", "time_to_delivered", "spent"] as const).map(six);
   const waiting = six("waiting");
   const nothing = !!delivered && !!notDelivered && !!waiting && delivered.n === 0 && notDelivered.n === 0 && waiting.n === 0 && page.activity.sessions.n === 0 && (needs?.count ?? 0) === 0;
+  const rule = page.rule;
   const a = page.activity, d = page.deploys;
   const rowsHref = (rows: string): string => withQuery("#montrics", { ...here, open: rows });
   const weekItems = page.weeks.map((w) => ({
@@ -155,10 +268,10 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
     one("org", "Organisation", page.filters.orgs, page.names?.orgs), one("team", "Team", page.filters.teams, page.names?.teams), one("repo", "Repository", page.filters.repos),
   ];
   const groups = needs?.groups, needCount = needs?.count;
-  const needBars = groups ? NEED_GROUPS.filter((g) => groups[g] > 0).map((g) => ({ key: g, label: GROUP_WORDS[g], n: groups[g], text: String(groups[g]), rows: "#needs" })) : [];
+  const needBars = groups ? NEED_GROUPS.filter((g) => groups[g] > 0).map((g) => ({ key: g, label: GROUP_WORDS[g], n: groups[g], text: String(groups[g]), rows: href.home() })) : [];
   const few = (f: Figure | undefined): boolean => !!f && f.value !== null && f.n < 5;
   const go = (rows: string): void => { if (rows.startsWith("#")) location.hash = rows; else onOpen(rows); };
-  const readLine = `Read ${ago(page.read_at.runs) || "just now"}${page.read_at.prs ? "" : ", pull requests not read yet"}. Weeks are UTC.`;
+  const readLine = `Read ${ago(page.read_at.runs) || "just now"}${page.read_at.prs ? "" : ", pull requests not read yet"}. A week starts on Monday, UTC.`;
   return (
     <section className="lk-split" data-testid="montrics">
       <div className="lk-head" data-testid="page-head">
@@ -166,7 +279,7 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
         <div className="lk-acts"><Button icon="copy" onClick={share}>Share link</Button><Button icon="get" onClick={csv}>CSV</Button><MenuButton ariaLabel="More" icon="more" items={[{ label: "Print", onSelect: () => window.print() }]} /></div>
       </div>
       <div>
-        {said ? <p className={`lk-sm ${said.bad ? "lk-bad" : "lk-f2"}`} role="status">{said.t}</p> : null}
+        {said ? <p className="lk-sm" role={said.bad ? "alert" : "status"}>{said.t}</p> : null}
         <p className="lk-sr">{printLine(page)}</p>
         <FilterBar filters={filters} />
         {asked.goal ? <Note tone="ok">Only the work of {asked.goal.startsWith("wc-") ? <a href={`#wide/${encodeURIComponent(asked.goal)}`}>one change in every repository</a> : "one long goal"} ({asked.goal}). <Button onClick={() => onFilter("goal", "")}>Show all work</Button></Note> : null}
@@ -178,20 +291,23 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
         ) : null}
         {page.late.map((l) => <Note key={l.what}>{CAP(l.what)}: last read {ago(l.last) || l.last}.</Note>)}
         <p className="lk-say" aria-live="polite">{oneWait(page.say, needs?.count, !!(q["org"] || q["team"] || q["repo"]))}</p>
+        {rule && rule.lowered > 0 ? <p className="lk-f2 lk-sm" data-testid="rule-since">{ruleSay(rule)}</p> : null}
         {page.removed ? <p className="lk-f2 lk-sm">{page.removed}</p> : null}
         {nothing ? <Empty title={`Nothing was delivered in the last ${page.days} days.`} action={<Button href="#work">See all work</Button>}>Hand in a piece of work from Work and it shows here.</Empty> : <>
           <Tiles>
-            {delivered ? <Tile label="Delivered" value={delivered.text} href={rowsHref(delivered.rows)} change={delivered.change ?? undefined} sample={`n = ${delivered.n}`} /> : null}
+            {delivered ? <Tile label="Delivered" value={delivered.text} href={rowsHref(delivered.rows)} change={delivered.change ?? undefined} /> : null}
             {kept ? <Tile label={kept.name} state="said" value={kept.text} href={rowsHref(kept.rows)} change={kept.change ?? undefined} sample={[kept.note, `Cost per such change: ${page.cost_per_kept}`].filter(Boolean).join(" · ")} /> : null}
-            {needs === undefined ? <Tile label="Needs you" state="loading" /> : needs === null || needCount === undefined ? <Tile label="Needs you" state="error" /> : <Tile label={q["org"] || q["team"] || q["repo"] ? "Needs you, whole Hub" : "Needs you"} value={needCount} href="#needs" sample={groups && groups.harm > 0 ? `${groups.harm} could cause harm` : undefined} />}
-            {time ? <Tile label="Time to delivered" value={time.text} state={few(time) ? "few" : time.value === null ? "missing" : "value"} href={rowsHref(time.rows)} sample={`n = ${time.n}`} /> : null}
-            {spent && delivered ? <Tile label="Cost per delivered piece" value={page.cost_per_delivered} state={few(delivered) ? "few" : spent.value === null ? "missing" : "value"} href={rowsHref(spent.rows)} sample={spent.note || `n = ${delivered.n}`} /> : null}
+            {needs === undefined ? <Tile label="Needs you" state="loading" /> : needs === null || needCount === undefined ? <Tile label="Needs you" state="error" /> : <Tile label={q["org"] || q["team"] || q["repo"] ? "Needs you, whole Hub" : "Needs you"} value={needCount} href={href.home()} sample={groups && groups.harm > 0 ? `${groups.harm} could cause harm` : undefined} />}
+            {time ? <Tile label="Time to delivered" value={time.text} state={few(time) ? "few" : time.value === null ? "missing" : "value"} href={rowsHref(time.rows)} change={baseline("time_to_delivered") ?? time.change ?? undefined} sample={ofPieces(time.n)} /> : null}
+            {spent && delivered ? <Tile label="Cost per delivered piece" value={page.cost_per_delivered} state={few(delivered) ? "few" : spent.value === null ? "missing" : "value"} href={rowsHref(spent.rows)} sample={spent.note || ofPieces(delivered.n)} /> : null}
           </Tiles>
           <section className="lk-sect">
             <h2>Are we delivering, week by week?</h2>
-            <p className="lk-f2 lk-sm">Pieces of work by the week they were merged or given up, the last 13 weeks, UTC weeks from Monday. The filters apply; the period does not.</p>
-            <Columns id="weeks" aria="Delivered and not delivered by week." series={[{ name: "Delivered", hatch: "solid" }, { name: "Not delivered", hatch: "dots" }]} besideName="Merged as delivered and stood" items={weekItems} onOpen={onOpen} />
+            <p className="lk-f2 lk-sm">The last 13 weeks, whatever period is chosen above. A piece of work counts in the week it was merged or given up.</p>
+            <Columns aria="Delivered and not delivered by week." series={[{ name: "Delivered" }, { name: "Not delivered" }]} besideName="Kept: reviewed or checked, and stood" items={weekItems} onOpen={onOpen} />
           </section>
+          <Stages q={q} readAt={page.read_at.runs} />
+          {target === "reading" ? <Loading what="Reading the target" rows={1} /> : target === "failed" ? <p className="lk-f2 lk-sm">The target could not be read.</p> : known ? <Target target={known} changed={targetChanged ?? (() => undefined)} /> : null}
           <Split q={q} by={asked.by} here={here} people={page.people_names} orgs={page.filters.orgs.length > 0} open={onOpen} />
         </>}
         <DriftLine check={page.check} />
@@ -210,15 +326,14 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
           <section className="lk-sect">
             <h2>Is cost under control?</h2>
             <p className="lk-f2 lk-sm">Spent by week, failed work included. Only what the models cost.</p>
-            <Columns id="cost" aria="Spend by week." series={[{ name: "Spent", hatch: "solid" }]} items={costItems} onOpen={onOpen} size="panel" />
+            <Columns aria="Spend by week." series={[{ name: "Spent" }]} items={costItems} onOpen={onOpen} size="panel" />
           </section>
           <details className="lk-sect">
-            <summary>Deploys, time and activity</summary>
-            <p className="lk-f2 lk-sm">{d.made.n ? <>{d.made.text} in the period, {d.taken_back.text} taken back{d.held.n ? `, ${d.held.text} held` : ""}.</> : "No real deploy was recorded in the period."}</p>
-            {page.delivery ? <div data-testid="delivery-figures">{[page.delivery.person_acts, page.delivery.opened_to_live].map((f) => <p key={f.id} className="lk-f2 lk-sm">{f.name}: <button type="button" className="lk-link" aria-label={`${f.name}: ${f.value === null ? "not measured" : f.text}. Show the rows`} onClick={() => onOpen(f.rows)}>{f.value === null ? "not measured" : f.text}</button></p>)}</div> : null}
+            <summary className="lk-tap">Releases, time and activity</summary>
+            <p className="lk-f2 lk-sm">{d.made.n ? <>{d.made.text} in the period, {d.taken_back.text} taken back{d.held.n ? `, ${d.held.text} held` : ""}.</> : "Nothing was put live in the period."}</p>
+            {page.delivery ? <div data-testid="delivery-figures">{[page.delivery.person_acts, page.delivery.opened_to_live].map((f) => <p key={f.id} className="lk-f2 lk-sm">{f.name}: <button type="button" className="lk-link lk-tap" aria-label={`${f.name}: ${f.value === null ? "not measured" : f.text}. Show the rows`} onClick={() => onOpen(f.rows)}>{f.value === null ? "not measured" : f.text}</button>{f.id === "opened_to_live" && baseline("opened_to_live") ? ` ${baseline("opened_to_live")}.` : null}</p>)}</div> : null}
             <p className="lk-f2 lk-sm">{page.time_buckets.some((b) => b.n > 0) ? `${page.time_buckets.map((b) => `${b.label}: ${b.n}`).join("; ")}.` : "Nothing was delivered in the period."}</p>
             <p className="lk-f2 lk-sm">{a.sessions.text} started on {a.pieces} {a.pieces === 1 ? "piece" : "pieces"} of work in {a.repositories} {a.repositories === 1 ? "repository" : "repositories"}, asked for by {a.people} {a.people === 1 ? "person" : "people"}. {a.running.n ? `${a.running.text} running now.` : "Nothing is running."}</p>
-            <p className="lk-f2 lk-sm">Every number is counted from the same stored events that the command line, the API and the CSV read.</p>
           </details>
         </aside>
       )}
@@ -229,22 +344,28 @@ export function MontricsView({ page, needs, asked, q, here, onOpen, onFilter, sa
 export function Montrics({ who }: { who: WhoAmI | null }) {
   const route = useRoute();
   const asked = askedOf(route.query), q = questionOf(asked), key = JSON.stringify(q);
+  useFrame({ title: "Montrics" }); // the page draws its own heading
   const [page, setPage] = useState<MontricsPage | null>(null);
   const [err, setErr] = useState<{ status: number; message: string } | null>(null);
   const [said, setSaid] = useState<{ t: string; bad: boolean } | null>(null);
   const [needs, setNeeds] = useState<NeedsAnswer | null | undefined>(undefined);
-  const [again, setAgain] = useState(0);
-  useEffect(() => {
-    let live = true;
-    getMontrics(q).then((p) => { if (live) { setPage(p); setErr(null); } }, (e: unknown) => { if (live) setErr({ status: e instanceof HttpError ? e.status : 0, message: (e as Error).message }); });
-    return () => { live = false; };
-  }, [key, again]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    let live = true;
-    getNeeds().then((n) => { if (live) setNeeds(n); }, () => { if (live) setNeeds(null); });
-    return () => { live = false; };
-  }, [again]);
-  useEffect(() => { const t = setInterval(() => setAgain((n) => n + 1), 60_000); return () => clearInterval(t); }, []);
+  const [target, setTargetView] = useState<TargetView | "reading" | "failed" | null>("reading");
+  // a person held to some repositories, and an older Hub, have no target to read
+  const readTarget = (): Promise<void> => getTarget().then(setTargetView, (e: unknown) => setTargetView(e instanceof HttpError && (e.status === 403 || e.status === 404) ? null : "failed"));
+  // one read for the page and the badge's count; an answer to an older question is dropped
+  const seq = useRef(0), mounted = useRef(false), touch = useTouch();
+  const read = async (): Promise<void> => {
+    const n = ++seq.current;
+    await Promise.all([
+      getMontrics(q).then((p) => { if (n === seq.current) { setPage(p); setErr(null); } }, (e: unknown) => { if (n === seq.current) setErr({ status: e instanceof HttpError ? e.status : 0, message: (e as Error).message }); throw e; }),
+      readTarget(),
+      getNeeds().then((x) => { if (n === seq.current) setNeeds(x); }, () => { if (n === seq.current) setNeeds(null); }),
+    ]);
+  };
+  const reread = (): void => { read().catch(() => undefined); };
+  useLive(read, 60_000);
+  // useLive reads on arrival; this one reads when the filters change
+  useEffect(() => { if (mounted.current) reread(); mounted.current = true; }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const here = route.query ?? {};
   const set = useCallback((patch: Record<string, string | null>): void => setQuery({ ...here, ...patch }), [JSON.stringify(here)]); // eslint-disable-line react-hooks/exhaustive-deps
   const onFilter = (k: string, v: string): void => {
@@ -254,20 +375,22 @@ export function Montrics({ who }: { who: WhoAmI | null }) {
   const share = (): void => {
     // fixed dates, so the same link shows the same numbers tomorrow
     const p = periodOf(asked), link = `${location.origin}${location.pathname}${withQuery("#montrics", { period: "dates", from: p.from.slice(0, 10), to: day(Date.parse(p.to) - 1), org: asked.org, team: asked.team, repo: asked.repo, goal: asked.goal, by: asked.by === "repo" ? "" : asked.by })}`;
-    (navigator.clipboard?.writeText(link) ?? Promise.reject(new Error("no clipboard"))).then(() => setSaid({ t: "Link copied. It holds the dates in full.", bad: false }), () => setSaid({ t: link, bad: false }));
+    // a phone offers its own share sheet; a sheet the person closes is no failure
+    if (touch && typeof navigator.share === "function") { navigator.share({ title: "Montrics", url: link }).catch(() => undefined); return; }
+    void copyText(link).then((ok) => setSaid({ t: ok ? "Link copied. It holds the dates in full." : link, bad: false }));
   };
   const csv = (): void => { downloadMontricsCsv(`/v1/montrics.csv?${new URLSearchParams(Object.entries(q).filter(([, v]) => v))}`).catch((e: Error) => setSaid({ t: e.message, bad: true })); };
   void who;
   if (err && !page) {
     return err.status === 401 || err.status === 403
       ? <section className="lk-pad"><NotAllowed>You are not allowed to read these numbers. Ask an admin of this Hub for read access to runs.</NotAllowed></section>
-      : <section className="lk-pad"><ErrorNote what={err.message} action={<Button onClick={() => setAgain((n) => n + 1)}>Try again</Button>} /></section>;
+      : <section className="lk-pad"><ErrorNote what={err.message} action={<Button onClick={reread}>Try again</Button>} /></section>;
   }
   if (!page) return <section className="lk-pad"><Loading what="Reading the numbers" rows={4} shape="tiles" /></section>;
   const open = asked.open ? withScope(asked.open, q) : "";
   return (
     <>
-      <div className="lk-scroll" tabIndex={0} aria-label="Montrics"><MontricsView page={page} needs={needs} asked={asked} q={q} here={here} onOpen={(rows) => set({ open: rows })} onFilter={onFilter} said={said} share={share} csv={csv} /></div>
+      <div className="lk-scroll" tabIndex={0} aria-label="Montrics"><MontricsView page={page} needs={needs} asked={asked} q={q} here={here} onOpen={(rows) => set({ open: rows })} onFilter={onFilter} said={said} share={share} csv={csv} target={target} targetChanged={() => void readTarget()} /></div>
       {open ? <MontricsRows address={open} onClose={() => set({ open: null })} /> : null}
     </>
   );

@@ -4621,3 +4621,101 @@ action, and a nonblocking fault must not be reported as a healthy no-match.
   3. Exercise the classifier directly and then through the real hook entrypoint.
      A merged host-scoping fix or a passing helper test does not prove that the
      installed guard consumed the same normalized host and path.
+
+## 99. A wait before write-intent classification slows every tool call
+
+- **Symptom:** a `PreToolUse` hook adds latency to ordinary reads even when it
+  rarely needs to inspect or block a command. A 0.2 s wait before the intent
+  check costs 200 s of cumulative synchronous wait per 1,000 invocations.
+  Under concurrency, measure queueing and end-to-end wall time separately.
+- **Cause:** the hook looks up state, opens files, or waits before using the
+  request it already has to decide whether the command can mutate anything.
+- **Fix:** first classify the command from the event in memory. Keep the
+  early decision O(1) by using trusted operation metadata or a fixed-size
+  input bound. Return early only for commands proved read-only or irrelevant
+  within that bound. Route writes, destructive operations and unknown or
+  oversized input to the full guard. Put blocking lookups, file I/O and waits
+  behind that decision. Through the installed hook, assert that healthy reads
+  perform zero such operations and that an in-scope write still reaches the
+  guard. Measure both paths with the same command mix and load.
+
+## 100. A command fast path approves syntax outside its allowlist
+
+- **Symptom:** an input passes the quick regex or Python AST check, but the
+  executor interprets an operation the shortcut never classified.
+- **Fix:** match the complete decoded command against a narrow safe grammar.
+  Exclude `\n` and `\r`, including decoded line breaks in JSON transport, and
+  reject quote- or backslash-split tokens from the regex fast path. Send these
+  inputs through the full guard. For Python snippets, allowlist AST nodes and
+  resolve each permitted call target. Exclude module aliases, rebound names,
+  and subscript-based indirect calls from the allowlist. Leave `pty`, `ctypes`,
+  and other dynamic execution or native-call helpers outside it. Treat an
+  unknown binding as unresolved and require the full guard to decide it.
+- **Verify:** pair direct, healthy reads with multiline, split-token and
+  indirect-call fixtures that must miss the shortcut. Assert routing and the
+  final verdict separately through the actual hook. Include a benign quoted
+  argument that falls through and still passes, and a protected operation
+  that reaches the full guard and blocks. Run both controls for each shortcut.
+
+## 101. Test imports can exhaust the production dependency budget
+
+- **Symptom:** the installed health check still reports success, but a warm
+  run stops reusing its cached result after a test adds a static import of a
+  shared sibling module.
+- **Cause:** a static dependency walker follows test-only imports into
+  shared modules. The extra files can push the production dependency closure
+  over its configured bound and leave the health check without a usable
+  signature. See [Pitfall 49](#49-a-selftest-scheduler-that-signs-only-the-registered-hook-file-never-re-runs-after-edits-to-the-logic--sign-what-the-hook-runs-and-imports)
+  for dependency signatures.
+- **Fix:** isolate test files and their imports from the production walk.
+  If tests must stay beside the entry point, use a test-only dynamic load
+  such as `importlib.import_module` and check that the production walker
+  excludes the edge. Keep runtime imports in the production signature and
+  test dependencies in the full regression check. Time the installed health
+  check with its cache populated, confirm a hit, and change a real runtime
+  dependency in a fixture to prove it still invalidates the cache.
+
+## 102. A retired rule remains in health checks or shifts another config group
+
+- **Symptom:** health checks still expect a removed rule set, or the standalone
+  retirement CLI removes the wrong group after configuration entries shift.
+- **Fix:** remove the retired rule set from the active health-check inventory
+  as part of retirement. Keep the health coverage of any surviving rules
+  that share its hook. Before the standalone CLI writes, normalize all
+  selected commands using the host's command representation and enforce
+  `distinct_commands <= 1`. Fail closed on ambiguous normalization or more
+  than one distinct command. Keep each selected group's index from the
+  frozen configuration, and verify the live configuration still matches the
+  snapshot before applying the plan. Preserve the original indices across
+  filtering and delete selected groups from highest to lowest index.
+- **Verify:** exercise the standalone CLI with repeated references to the
+  same normalized command and with two distinct commands. Require the
+  second case to refuse with no config change. Include a stale snapshot and
+  a neighboring survivor. Read back the active health inventory and the
+  surviving config groups through the consumer after a successful retirement.
+
+## 103. Weakening a write guard to unblock a legitimate task that actually lacks a reviewed write plane
+
+- **Symptom:** a production or remote-host write guard blocks an ad-hoc command
+  (such as `ssh <host> python3 ...`) during a legitimate operational update, and
+  the immediate reaction is to label the block a false positive and add an
+  exemption to the guard.
+- **Cause:** the guard's invariant — "all mutations to this protected host must
+  flow through a reviewed IaC, Make, or CI rollout target" — is sound. The real
+  defect is an asymmetric operational plane: the repo supports initial
+  provisioning and read-only audits, but lacks a narrow reviewed rollout target
+  for recurring incremental updates (such as expanding a policy allowlist or
+  ACL). Adding a broad exemption for ad-hoc remote interpreter commands weakens
+  the guard for every future caller.
+- **Fix:** before editing a write guard that blocked legitimate work, separate
+  two diagnoses:
+  1. **True classifier false positive** (e.g., misparsing a read-only command
+     or conflating an unrelated host; see Pitfall 98): tighten the classifier
+     with bidirectional healthy-read and protected-write fixtures.
+  2. **Missing sanctioned write plane**: keep the guard intact and add a narrow,
+     reviewed rollout target (with plan/diff inspection, fail-closed bounds, and
+     independent readback) in the infrastructure repo instead of punching an
+     ad-hoc SSH/script exemption into the hook.
+- **Verify:** keep the blocked ad-hoc remote-write command as a must-block
+  regression fixture on the guard, and confirm the new reviewed rollout target
+  executes cleanly and converges the intended target state.

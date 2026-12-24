@@ -2,7 +2,7 @@
 // temp folder per box. Usage: bun runtime-box.ts <repo root>. Prints "ok <name>" / "bad <name>" lines and exits 1 on any bad.
 // New file: the lane's own fixture; no existing fixture owns the box driver. Every pass here is a stand-in pass: no Docker daemon, no real wall.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -18,10 +18,10 @@ const src = (p: string): string => join(root, "loki-ts", "src", p);
 const { containerDriver } = await import(src("runner/box/container.ts"));
 const { conformance } = await import(src("runner/box/conformance.ts"));
 const { BOX_LABEL, boxIdFor, installId, labelArgs, labelMap } = await import(src("runner/box/labels.ts"));
-const { JOB_DIR, jobStart, parseJobStatus } = await import(src("runner/box/jobs.ts"));
+const { JOB_DIR, jobStart, jobStatus, parseJobStatus } = await import(src("runner/box/jobs.ts"));
 const { sweep, stopBoxes } = await import(src("runner/box/sweep.ts"));
 const { BoxError } = await import(src("runner/box/types.ts"));
-const { isolationRefusal, boxDriverName, requiredIsolation } = await import(src("runner/box/open.ts")).catch(() => ({} as Record<string, never>));
+const { isolationRefusal, boxDriverName, requiredIsolation, wallLevel } = await import(src("runner/box/open.ts")).catch(() => ({} as Record<string, never>));
 const { containerRunArgv } = await import(src("engine10/session.ts"));
 const { extraLabelArgs } = await import(src("runner/container_check.ts"));
 const { containerAsked } = await import(src("runner/providers.ts"));
@@ -162,6 +162,16 @@ try {
   say(labelMap(lab("i"), "key")[BOX_LABEL.key]?.length === 20, "labelMap carries a 20 hex key hash");
   say(parseJobStatus("running\n").state === "running" && parseJobStatus("exited 7").exit_code === 7 && parseJobStatus("what").state === "lost", "parseJobStatus reads two lines and calls the rest lost");
   say(jobStart("0123456789abcdef", ["echo", "hi"])[0] === "sh" && JOB_DIR === "/tmp/.loki-jobs", "jobStart is plain sh");
+  { // a job that ends between the look for its exit code and the look at its process: the stand-in cat writes the code as the pid is read. Red when STATUS looks for the code once
+    const at = mkdtempSync(join(tmpdir(), "loki-job-")), id = "0123456789abcdef", bin = join(at, "bin");
+    mkdirSync(join(at, id)); mkdirSync(bin);
+    writeFileSync(join(at, id, "pid"), "999999999\n");
+    writeFileSync(join(bin, "cat"), '#!/bin/sh\ncase "$1" in */pid) echo 3 > "${1%pid}code" ;; esac\nexec /bin/cat "$1"\n', { mode: 0o755 });
+    const [cmd, ...rest] = jobStatus(id, at) as string[];
+    const r = Bun.spawnSync([cmd!, ...rest], { env: { PATH: `${bin}:/usr/bin:/bin` } }), st = parseJobStatus(r.stdout.toString());
+    rmSync(at, { recursive: true, force: true });
+    say(st.state === "exited" && st.exit_code === 3, "a job that ends while its status is read is ended, not lost", JSON.stringify(st));
+  }
   say(await Promise.resolve().then(() => jobStart("zz", ["x"])).then(() => false, (e: unknown) => e instanceof BoxError), "a job id that is not 16 hex is refused");
 
   // capabilities from the runtime, never a setting
@@ -194,9 +204,39 @@ try {
   if (boxDriverName) {
     say(boxDriverName({}) === "host" && boxDriverName({ LOKI_BOX_DRIVER: "bogus" }) === "host" && boxDriverName({ LOKI_BOX_DRIVER: "container" }) === "container", "boxDriverName: unset or unknown is host");
     say(requiredIsolation({}) === null && requiredIsolation({ LOKI_BOX_REQUIRE_ISOLATION: "microvm" }) === "microvm" && isolationRefusal("container", "microvm") !== null && isolationRefusal("vm", "microvm") === null && isolationRefusal("none", null) === null, "isolationRefusal: one line below the need, null otherwise");
+    const box = { LOKI_BOX_DRIVER: "container", LOKI_BOX_RUNTIME_CLASS: "runsc" };
+    say(wallLevel({}) === "container" && wallLevel(box) === "user-space-kernel", "wallLevel reads the class of a box");
+    say(wallLevel({ LOKI_BOX_RUNTIME_CLASS: "runsc" }) === "container" && wallLevel({ LOKI_ISOLATION: "container", LOKI_BOX_RUNTIME_CLASS: "runsc" }) === "container" && wallLevel({ ...box, LOKI_BOX_DRIVER: "kubernetes" }) === "container", "a session no driver starts never claims the class");
   } else {
     console.log("note open.ts did not load here: it imports kubernetes.ts, the kube lane's file, which exists after the merge");
   }
+  // the package gate of a session with a goal
+  const net = await import(src("runner/container_network.ts"));
+  const { REGISTRY_HOSTS, closedPlan, packageAsk, packageGate } = net;
+  const shut = closedPlan({ hosts: [...REGISTRY_HOSTS, "private.example.com", "listed.example.com"], endpoint: "model.example.com:443", logins: [{ name: "npm0", url: "https://private.example.com/npm", auth: "x", kind: "npm", scopes: [""] }] });
+  say(!shut.hosts.some((h: string) => /npmjs|yarnpkg|jsr\.io|private/.test(h)) && shut.hosts.includes("listed.example.com") && shut.hosts.includes("pypi.org") && shut.logins.length === 0 && shut.endpoint === "model.example.com:443", "closedPlan drops every npm registry and npm login, and keeps the other ecosystems", JSON.stringify(shut));
+  const noName = await packageAsk({ goal: "g", repo: "o/r", manager: "npm", name: "../x y" }, { LOKI_CONTROL: "0" });
+  const noHub = await packageAsk({ goal: "g", repo: "o/r", manager: "npm", name: "left-pad" }, { LOKI_CONTROL: "0" });
+  say(!noName.allowed && noName.why === "not a package name" && !noHub.allowed && noHub.code === "no_hub", "packageAsk refuses a name that is no package without asking");
+  const repo = join(work, "gate-repo");
+  mkdirSync(repo);
+  const git = (...a: string[]): Promise<number | null> => new Promise((done) => spawn("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { stdio: "ignore" }).on("close", done));
+  await git("init", "-q");
+  await git("remote", "add", "origin", "https://github.com/o/r.git");
+  writeFileSync(join(repo, "package-lock.json"), JSON.stringify({ packages: { "": {}, "node_modules/left-pad": {} } }));
+  await git("add", "package-lock.json");
+  await git("commit", "-qm", "lock");
+  writeFileSync(join(repo, "package-lock.json"), JSON.stringify({ packages: { "node_modules/added-later": {} } }));
+  say(packageGate(repo, {}) === null && packageGate(repo, { LOKI_GOAL_ID: "g" })?.known.join() === "left-pad", "packageGate is null without a goal, and reads names from HEAD not the worktree");
+  const first = await new Promise<string>((done) => { let o = ""; const c = spawn("git", ["-C", repo, "rev-parse", "HEAD"]); c.stdout.on("data", (d) => { o += d; }); c.on("close", () => done(o.trim())); });
+  await git("commit", "-qam", "a session's own commit");
+  say(packageGate(repo, { LOKI_GOAL_ID: "g", LOKI_E10_BASE_SHA: first })?.known.join() === "left-pad", "a name a run committed itself is still asked about");
+  writeFileSync(join(repo, ".npmrc"), "registry=https://npm.acme.test/\n");
+  await git("add", ".npmrc");
+  await git("commit", "-qm", "registry");
+  say(packageGate(repo, { LOKI_GOAL_ID: "g", HOME: work }) === null, "a repository with its own default registry is never pointed at the public one");
+  const proxy = readFileSync(join(root, "autonomy", "sandbox.sh"), "utf8");
+  say(proxy.includes("name in KNOWN") && proxy.includes("time.monotonic() - since > 30") && proxy.split("OPEN = False").length === 2, "the proxy asks only for a name the lock does not hold");
   console.log("stand-in only: no Docker daemon was used");
 } catch (e) {
   bad++;

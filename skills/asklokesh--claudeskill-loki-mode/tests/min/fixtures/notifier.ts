@@ -31,7 +31,7 @@ const smtp: Server = createServer((c) => {
 await new Promise<void>((r) => smtp.listen(0, "127.0.0.1", r));
 const dead = await new Promise<number>((r) => { const t = createServer(); t.listen(0, "127.0.0.1", () => { const p = (t.address() as { port: number }).port; t.close(() => r(p)); }); });
 const base = `http://127.0.0.1:${http.port}`, smtpUrl = `smtp://loki:${PASS}@127.0.0.1:${(smtp.address() as { port: number }).port}`;
-const env = { HOME: home, LOKI_CONTROL: "0", LOKI_WEBHOOK_URL: `${base}/hook`, LOKI_WEBHOOK_SECRET: SECRET, LOKI_SMTP_URL: smtpUrl, LOKI_NOTIFY_EMAIL_TO: "me@stand-in.test", LOKI_NOTIFY_EMAIL_FROM: "loki@stand-in.test", LOKI_SLACK_WEBHOOK_URL: `${base}/slack`, LOKI_TEAMS_WEBHOOK_URL: `${base}/teams` } as NodeJS.ProcessEnv;
+const env = { HOME: home, LOKI_CONTROL: "0", LOKI_NOTIFY_DESKTOP: "0", LOKI_WEBHOOK_URL: `${base}/hook`, LOKI_WEBHOOK_SECRET: SECRET, LOKI_SMTP_URL: smtpUrl, LOKI_NOTIFY_EMAIL_TO: "me@stand-in.test", LOKI_NOTIFY_EMAIL_FROM: "loki@stand-in.test", LOKI_SLACK_WEBHOOK_URL: `${base}/slack`, LOKI_TEAMS_WEBHOOK_URL: `${base}/teams` } as NodeJS.ProcessEnv;
 const notice = { id: "n_1", kind: "finished" as const, title: "Loki run r1: VERIFIED", lines: [["Done", "the change is made"], ["Left", "nothing"], ["Who", "nobody"], ["Next", "merge it"]] as [string, string][], link: "http://127.0.0.1:47821/needs?answer=yes&token=abc123#x" };
 
 const rs = await n.sendNotice(notice, env);
@@ -79,8 +79,25 @@ const std = n.webhookHeaders(`whsec_${Buffer.from("0123456789abcdef").toString("
 say("a key that starts with whsec_ signs the standard header with the bytes it stands for", std["webhook-signature"] === `v1,${createHmac("sha256", "0123456789abcdef").update("m1.100.{}").digest("base64")}`);
 const none = await n.testNotice({ HOME: home, LOKI_CONTROL: "0" } as NodeJS.ProcessEnv);
 say("no channel set: nothing is sent", none.length === 0);
+const { listParts } = await import(`${ROOT}/loki-ts/src/util/parts.ts`);
+const screen = listParts({ HOME: home, LOKI_PARTS_ROOT: ROOT } as NodeJS.ProcessEnv).find((x: { id: string }) => x.id === "notices/desktop");
+say("the notice on your own screen is a part a person can remove", screen?.removable === true && screen?.default === false);
 const sn = s.noticeFor("blocked", { result: { run_id: "r9", label: "BLOCKED", left: [], who: "you", next: { say: "answer it", command: null }, ended: "finished", cost_usd: null, pr_url: null }, needs: "http://127.0.0.1:47821/needs" } as never);
 say("a link keeps the page of the Hub it opens and drops any other fragment", n.cleanLink("http://127.0.0.1:47821/?token=abc#needs/answer") === "http://127.0.0.1:47821/#needs/answer" && n.cleanLink("http://127.0.0.1:47821/#open=abc123") === "http://127.0.0.1:47821/");
 say("slack_events builds a notice with the label as its title and the Hub page as its link", /NEEDS ANSWER/.test(sn.title) && sn.link === "http://127.0.0.1:47821/needs" && sn.lines.length === 4);
+
+// a Hub stand-in: a finished notice the Hub sends is not sent a second time from the run; a Hub with no channel leaves the direct sends
+let asked = 0, status = 200;
+const hubStand = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch(req) { if (new URL(req.url).pathname !== "/v1/notices/send") return new Response("ok"); asked++; return status === 200 ? Response.json({ records: [{ channel: "slack", outcome: "delivered", note: "by the Hub", at: new Date().toISOString(), stand_in: true }] }) : new Response("{}", { status }); } });
+const viaEnv = { ...env, LOKI_CONTROL: "1", LOKI_CONTROL_URL: `http://127.0.0.1:${hubStand.port}` } as NodeJS.ProcessEnv;
+const ids = { source_id: null, run_id: "r1", goal: null, work: null, session: null, trace_id: null }, opened = { ...notice, id: "n_2", kind: "pr_opened" as const };
+hits.length = 0; const before = mails.length;
+const viaHub = await n.sendNotice(opened, viaEnv, ids);
+say("a pull request notice the Hub sent is not sent again by the run", asked === 1 && viaHub.length === 1 && hits.length === 0 && mails.length === before);
+status = 409;
+const direct = await n.sendNotice(opened, viaEnv, ids);
+say("a Hub with no channel leaves the direct sends as they were", asked === 2 && direct.length === 4);
+hubStand.stop(true);
+say("no notice on the screen without a terminal, or when it is turned off", (process.stdout.isTTY === true || n.NOTIFIERS.desktop?.address({ ...env, LOKI_NOTIFY_DESKTOP: undefined }) === null) && n.NOTIFIERS.desktop?.address(env) === null);
 
 http.stop(true); smtp.close(); rmSync(home, { recursive: true, force: true });

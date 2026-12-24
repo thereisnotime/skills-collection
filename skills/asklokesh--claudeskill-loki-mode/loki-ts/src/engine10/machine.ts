@@ -1,5 +1,5 @@
 // Loki 10 state machine (ENGINE.md section 4): stage table, Plan || Wall, optional() loader, stage limits, global cap, stop reasons (stalled, fatal). Siblings arrive only through RunContext; stages come from ./stages/<name>.ts.
-import { joinUnderstood } from "../util/intent_card.ts";
+import { joinUnderstood, runReading } from "../util/intent_card.ts";
 import { spawnSync } from "node:child_process";
 import { boxDriverName } from "../runner/box/open.ts";
 import { BOX_KILL_GRACE_MS } from "../runner/worker_proc.ts";
@@ -9,11 +9,11 @@ import { noteRegenerated, regenDropOn } from "../e10ext/commit_filter.ts";
 import { readEvents } from "./events.ts"; import { hooks, settleWithin } from "./hooks.ts"; import { cascadeIntroducedOn, cascadeV0On, wallConcurrent } from "../util/wall_knobs.ts"; import { attemptModel, CASCADE_INTRODUCED_LEAD, cascadeIntroducedTail, cascadeWallNote, wallFailedOf } from "../features/attempts.ts"; import { closurePlan, closureMoved, closureRounds, closureStop, CLOSURE_ROUNDS_BUILT, failureClasses, recordClosureRound, verifiedBounds, verifiedOn } from "./closure.ts"; import { judgeOff } from "../features/opus_consult.ts"; import { wallEnabled } from "./sizing.ts";
 import { QUICK_ONLY_NOTE } from "../e10ext/select.ts"; import { safeGit, treeDiffStat, treeSnapshot } from "../util/safe_git.ts"; import { growthFact, noteBuilt, recordRound } from "./rounds_record.ts";
 import { assumptionOf, consultAvailable, judge, neverStopActive, readConsults, type NeverStopRecord } from "../features/opus_consult.ts";
-import { rerunOnQuota, sessionKind, usageLimitOf, usageResetAtMs, type UsageWait } from "../runner/retry_class.ts"; import { INTERRUPTED_BRIEF, interruptedSession } from "../runner/session_resume.ts";
+import { awayOf, rerunOnQuota, sessionKind, usageLimitOf, usageResetAtMs, type UsageWait } from "../runner/retry_class.ts"; import { INTERRUPTED_BRIEF, interruptedSession } from "../runner/session_resume.ts";
 import { LOKI_ASKS } from "./hold_labels.ts"; import { issueAcceptanceOf } from "../util/intent_card.ts"; import { REGISTRY } from "./registry.ts"; import { cachedRerun } from "./proof_rerun.ts"; import { environmentShaped } from "./failures.ts";
-import { readRunControl, runControlBoundary } from "../util/run_control.ts"; import { timeBudgetNote, timeNoteOn } from "../util/run_cap.ts"; import { FINISH_LINE, issueRunBrief } from "../e10ext/context.ts"; import { discardedData, withSteer } from "../util/steer.ts"; import { declinedLines, linesNamed } from "./stages/xreview.ts"; import { attemptDeps, QUESTION_HOLD_LEAD, questionSentence, restoreReadOnly, savedImplementBrief, type ReadOnlyFile } from "./stages/implement.ts"; import { AttemptsRestoreError, attemptsEarly, attemptsK, isClean, MIN_ATTEMPT_WINDOW_S, runExtraAttempts, signalNotProven, type AttemptSignal } from "../features/attempts.ts"; import { buildModelNow, type Escalation, escalateBuild, nextBuildModel, policyInForce } from "../runner/router/policy.ts"; import { blindChecks, eventForLog, builderWords, decideNext, isBlind, type NextDecision, nextEvent, type NextState, type NextStep, noStrongerLine, NO_STRONGER_LEAD } from "./fix_in_run.ts"; import { removeHoldout } from "../util/holdout.ts"; import { distrustGreenBase } from "./stages/wall.ts";
+import { readRunControl, runControlBoundary } from "../util/run_control.ts"; import { readAllowedHosts } from "../runner/container_network.ts"; import { timeBudgetNote, timeNoteOn } from "../util/run_cap.ts"; import { FINISH_LINE, issueRunBrief } from "../e10ext/context.ts"; import { discardedData, withSteer } from "../util/steer.ts"; import { declinedLines, linesNamed } from "./stages/xreview.ts"; import { attemptDeps, QUESTION_HOLD_LEAD, questionSentence, restoreReadOnly, savedImplementBrief, type ReadOnlyFile } from "./stages/implement.ts"; import { AttemptsRestoreError, attemptsEarly, attemptsK, isClean, MIN_ATTEMPT_WINDOW_S, runExtraAttempts, signalNotProven, type AttemptSignal } from "../features/attempts.ts"; import { buildModelNow, type Escalation, escalateBuild, nextBuildModel, policyInForce } from "../runner/router/policy.ts"; import { blindChecks, eventForLog, builderWords, decideNext, isBlind, type NextDecision, nextEvent, type NextState, type NextStep, noStrongerLine, NO_STRONGER_LEAD } from "./fix_in_run.ts"; import { removeHoldout } from "../util/holdout.ts"; import { distrustGreenBase } from "./stages/wall.ts";
 import { backstopS, clockHold, defaultBudgetsOn, DEEP_IMPLEMENT_LIMIT_S, DEFAULT_CAP_S, hangSilenceS, MAX_FIX_ROUNDS, noProgressRounds, STAGE_BUDGETS, VERIFY_STOPPED_NOTE, type EventType, type Obj, type RunContext, type Stage, type StageName, type StageResult } from "./types.ts";
-import { changedFiles, newFailingIds, stallSame, stallSignature, SUITE_FIX_SKIP_NOTE, suiteSkipHolds } from "../util/check_result.ts"; import { NOOP_FIX_LINE, noopFixHolds, repeatedNoopFix } from "../util/anti_loop.ts"; import { deliverOverWallConflict, wallOnlyAfterFix, wallSignature } from "../util/conflict_resume.ts";
+import { treeFingerprint } from "../util/anti_loop.ts"; import { changedFiles, newFailingIds, stallSame, stallSignature, SUITE_FIX_SKIP_NOTE, suiteSkipHolds } from "../util/check_result.ts"; import { NOOP_FIX_LINE, noopFixHolds, repeatedNoopFix } from "../util/anti_loop.ts"; import { deliverOverWallConflict, wallOnlyAfterFix, wallSignature } from "../util/conflict_resume.ts";
 import { PROVE_MIN_S, proveApplies, proveBudgetS, proveReserveOfS, proveNotRun, proveScope, recheckProve, type ProveRecord } from "./stages/prove.ts"; import { capCeilingS } from "../util/run_cap.ts"; import { parseCapUsd } from "../e10ext/budget_cap.ts";
 
 /** WC-01b: optional split halves a wall stage may carry (see wall.ts `stage.split`). */
@@ -99,9 +99,11 @@ export function carriedToFullPass(last: Obj | undefined, now: Obj): Obj {
 /** G5: the fix loop's full-suite-only stop. From round 2 on, when only full suites are red, the loop stops only if the full suite's NEW failing ids did not shrink
  *  since the round before (suiteNow >= suitePrev); a suite whose new ids are still falling gets its next round. Round 1 is never stopped here (suiteSkip owns it). */
 /** G5 fix-loop progress: fewer NEW failing ids than the best so far, or more checks that ran than ever before (a round that makes a not_run check run, showing
- *  its real failing ids, unblocked it: summary-parse review D3). Both are bounded, so the loop always ends. */
+ *  its real failing ids, unblocked it: summary-parse review D3). The count of failing ids is bounded; the count of checks that ran is not (a round can add a test
+ *  file every time), so it counts as progress only when the failure changed (`same` false). */
 export const checksRan = (d: Obj | undefined): number => (Array.isArray(d?.checks) ? (d!.checks as Obj[]) : []).filter((c) => c?.result !== "not_run").length;
-export const fixRoundMoved = (newNow: number, ranNow: number, fewestNew: number, mostRan: number): boolean => newNow < fewestNew || ranNow > mostRan;
+export const fixRoundMoved = (newNow: number, ranNow: number, fewestNew: number, mostRan: number, same = false): boolean => newNow < fewestNew || (ranNow > mostRan && !same);
+const CANCELLED_STOP = "cancelled by request";
 export const suiteOnlyStop = (round: number, onlySuiteRed: boolean, suiteNow: number, suitePrev: number): boolean => round > 1 && onlySuiteRed && suiteNow >= suitePrev;
 export const onlyFullSuiteRed = (d: Obj | undefined): boolean => Array.isArray(d?.failures_grouped) && d.failures_grouped.length > 0 && (d.failures_grouped as { signature?: unknown; sample?: unknown }[]).every((g) => String(g.signature ?? "").startsWith("full suite") || environmentShaped([{ signature: String(g.signature ?? ""), sample: String(g.sample ?? "") }]));
 /** LOKI_E10_SUITE_FIX_SKIP (default on; =0/off/false opts out): no fix round at all when every blocking group is a full-suite or startup failure (onlyFullSuiteRed),
@@ -194,22 +196,42 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
   const userSessionLimit = (stage: string): boolean => stage === "wall" && Number(process.env["LOKI_E10_WALL_LIMIT_S"]) > 0;
   type SessionCall = Parameters<typeof ctx.sessions.run>[0]; type SessionRun = ReturnType<typeof ctx.sessions.run>;
   const withDiskNote = (brief: string): string => brief.includes(INTERRUPTED_BRIEF) ? brief : brief.endsWith(FINISH_LINE) ? `${brief.slice(0, -FINISH_LINE.length)}${INTERRUPTED_BRIEF}\n\n${FINISH_LINE}` : `${brief}\n\n${INTERRUPTED_BRIEF}`;
-  const usageWait = (imp: SessionCall, call: (x: SessionCall) => SessionRun): UsageWait<Awaited<SessionRun>> => ({
+  /** True only when the session's own record was read and holds no token; an unreadable record is not proof. */
+  const noTokens = (id: string): boolean => {
+    try {
+      const c = ctx.cost.read(ctx.repoDir, [id]);
+      return !c.tokensMeasured && c.inputTokens + c.outputTokens + c.cacheReadTokens + (c.cacheCreationTokens ?? 0) === 0;
+    } catch { return false; }
+  };
+  const usageWait = (imp: SessionCall, call: (x: SessionCall) => SessionRun): UsageWait<Awaited<SessionRun>> => {
+    let waitedMs = 0, triedMs = 0, treeBefore: string | null = null; // NET-WAIT: the facts of the last try after a lost connection
+    const goOn = async (): Promise<Awaited<SessionRun>> => {
+      const own = interruptedSession(ctx, imp.iterationId);
+      if ("id" in own) { const s = await call({ ...imp, brief: INTERRUPTED_BRIEF, resumeSessionId: own.id }); if (s.killed || s.exit === 0 || sessionKind(s) === "usage_limit" || awayOf(s)) return s; } // a resume that fails another way starts fresh, as runFixSession does
+      return call({ ...imp, brief: withDiskNote(imp.brief) });
+    };
+    return {
     limitOf: (x) => usageLimitOf(x), resetAtMs: (x, now) => usageResetAtMs(x, now),
     onWait: (w) => {
-      ctx.emit("session.waiting" as EventType, imp.stage, { reason: "usage_limit", provider_line: w.line, resets: w.resets, resets_at: w.resetAtMs === null ? null : new Date(w.resetAtMs).toISOString(), wait_s: Math.round(w.leftMs / 1000), heartbeat: w.beat });
-      if (!w.beat) process.stderr.write(`loki: provider usage limit at stage ${imp.stage} (${w.line}); waiting ${w.resetAtMs === null ? `${Math.round(w.leftMs / 1000)} s, then trying again` : `until ${new Date(w.resetAtMs).toISOString()}`}; the run goes on by itself\n`);
+      const away = w.reason === "provider_away", triesAt = new Date(ctx.clock.now() + w.leftMs).toISOString();
+      if (away && !w.beat) waitedMs = w.leftMs;
+      ctx.emit("session.waiting" as EventType, imp.stage, { reason: w.reason, provider_line: w.line, ...(away ? { tries_again_at: triesAt } : { resets: w.resets, resets_at: w.resetAtMs === null ? null : new Date(w.resetAtMs).toISOString() }), wait_s: Math.round(w.leftMs / 1000), heartbeat: w.beat });
+      if (!w.beat) process.stderr.write(away ? `loki: the model provider cannot be reached at stage ${imp.stage} (${w.line}); waiting, trying again at ${triesAt}; the run goes on by itself\n` : `loki: provider usage limit at stage ${imp.stage} (${w.line}); waiting ${w.resetAtMs === null ? `${Math.round(w.leftMs / 1000)} s, then trying again` : `until ${new Date(w.resetAtMs).toISOString()}`}; the run goes on by itself\n`);
     },
     // After the wait the same session goes on when the provider recorded its id (a killed session's resume convention); else a fresh one starts with the note that work is already in the tree.
     rerun: async () => {
-      const own = interruptedSession(ctx, imp.iterationId);
-      if ("id" in own) { const s = await call({ ...imp, brief: INTERRUPTED_BRIEF, resumeSessionId: own.id }); if (s.killed || s.exit === 0 || sessionKind(s) === "usage_limit") return s; } // a resume that fails another way starts fresh, as runFixSession does
-      return call({ ...imp, brief: withDiskNote(imp.brief) });
+      treeBefore = treeFingerprint(ctx.repoDir, ctx.baseSha);
+      const at = ctx.clock.now(), s = await goOn();
+      triedMs = ctx.clock.now() - at;
+      return s;
     },
+    // NET-WAIT: a try whose record says no token was used never reached the provider: it paid nothing, so it is waited out however long the provider's own retries took.
+    // Else a try that lasted longer than the wait before it reached the provider; with the same tree after it, another try would pay for the same again.
+    sameAsBefore: () => !noTokens(imp.iterationId) && triedMs > waitedMs && treeBefore !== null && treeFingerprint(ctx.repoDir, ctx.baseSha) === treeBefore,
     beatMs: Math.min(300_000, hangSilenceS() * 500), // under half the supervisor's hang window (worker_proc.ts hang guard), never more than 5 minutes
     pastResetLimit: noProgressRounds(),
     cancelled: () => readRunControl(ctx.runDir) === "cancel",
-  });
+  }; };
   const startedIds = new Set<string>(); // TEN-COST-11 r3: every session this run started, whatever its stage later returned; seal unions these into the cost read so a killed or failed stage's spend is never lost
   const sessions = { run: async (o0: Parameters<typeof ctx.sessions.run>[0]) => {
     if (limited) return { exit: null, markers: { done: false, alreadyDone: null, specConflict: null }, durationS: 0, killed: true }; // USAGE-LIMIT: no session starts after a limit
@@ -218,8 +240,13 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     if (intentRevs.length > n0) ctx.emit("intent.revised", o.stage, { revisions: intentRevs }); // P12-07h will seed ctx from these on re-entry; durable in events.jsonl
     const left = implementStartMs === null ? Infinity : Math.max(1, implementBudgetS - (ctx.clock.now() - implementStartMs) / 1000), imp = o.stage === "implement" ? { ...o, limitS: Math.min(Math.max(o.limitS, implementBudgetS), left) } : o;
     const call = (x: SessionCall): SessionRun => ctx.sessions.run(x.stage === "implement" && typeof x.brief === "string" && x.limitS > 0 && Number.isFinite(x.limitS) && !issueRunBrief(ctx.provider, outputs.intake?.source) && timeNoteOn() ? { ...x, brief: withTimeNote(x.brief, x.limitS) } : x);
-    const r = await rerunOnQuota(() => call(imp), sessionKind, ctx.clock, imp.signal, Number.isFinite(capAtMs) ? capAtMs : ctx.clock.now() + hangSilenceS() * 1000, () => ctx.overCap?.() === true, userCapped() ? undefined : usageWait(imp, call)); // FC-21 (c): the time note goes after the byte-stable prefix and body; FC-21b A2: a resumed session gets only the budget left, and the note sits BEFORE the closing FINISH_LINE
+    const waitKind = (x: Awaited<SessionRun>): string | null => { const k = sessionKind(x); return k !== "usage_limit" && k !== "auth" && k !== "quota_exhausted" && awayOf(x) ? "provider_away" : k; }; // NET-WAIT: only the wait reads this; every other reader keeps sessionKind
+    const r = await rerunOnQuota(() => call(imp), waitKind, ctx.clock, imp.signal, Number.isFinite(capAtMs) ? capAtMs : ctx.clock.now() + hangSilenceS() * 1000, () => ctx.overCap?.() === true || readRunControl(ctx.runDir) === "cancel", userCapped() ? undefined : usageWait(imp, call)); // FC-21 (c): the time note goes after the byte-stable prefix and body; FC-21b A2: a resumed session gets only the budget left, and the note sits BEFORE the closing FINISH_LINE
     const k = r.exit === 0 ? null : sessionKind(r as { exit: number; stderrTail?: string }); // P12-09: quota waits and reruns inside rerunOnQuota; it is fatal only if no cap ended the wait
+    if (k === "quota_exhausted" && fatal === null && readRunControl(ctx.runDir) === "cancel") { // a person ended the wait: the run ends as their cancel, never as spent credit
+      fatal = CANCELLED_STOP;
+      void runControlBoundary(ctx.runDir, (t, d) => ctx.emit(t as EventType, null, d ?? {}));
+    }
     if (k === "auth" || (k === "quota_exhausted" && !capReached())) fatal ??= `fatal:${k}`; if (ctx.overCap?.() || (k === "quota_exhausted" && capReached())) capCtl.abort(); // D60-5: dollar cap reached, stop the running stage too
     const lim = k === "usage_limit" ? usageLimitOf(r as { exit: number | null; killed?: boolean; stderrTail?: string }) : null;
     if (lim && !limited) { limited = { stage: o.stage, ...lim }; limitCtl.abort(); } // USAGE-LIMIT: not a failure of the stage; the run stops here
@@ -252,6 +279,14 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
   /** FIX IN RUN: the reading closeOpenItems kept. The seal stage then publishes exactly it (one evaluation per run, as a run with nothing open had
    *  before), instead of evaluating again. Used once; null means the seal stage evaluates as always. */
   let sealKept: import("./stages/seal.ts").SealEvaluation | null = null;
+  const toldHosts = new Set<string>();
+  const hostsNow = async (): Promise<void> => {
+    for (const h of await readAllowedHosts(ctx.repoDir)) {
+      if (toldHosts.has(h.host)) continue;
+      toldHosts.add(h.host);
+      ctx.emit("network.allowed", null, { host: h.host, by: h.by, until: h.until, grant: h.grant });
+    }
+  };
   const runStage = async (name: StageName, underCap: boolean): Promise<StageResult | null> => {
     if (limited) throw new UsageLimitCut(); // USAGE-LIMIT: nothing runs after a limit, the tail (commit, seal) included
     const st0 = await load(name), kept = name === "seal" ? sealKept : null; if (name === "seal") sealKept = null;
@@ -261,6 +296,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
       return null;
     }
     if (underCap && capReached()) { markCap(name); return null; }
+    if (name === "fix") await hostsNow(); // fix rounds run inside one step of the flow, for hours at times: a host taken back is gone at the next round
     const limitS0 = name === "implement" ? (ctx.deep ? DEEP_IMPLEMENT_LIMIT_S : st.limitS >= STAGE_BUDGETS.implement.limitS ? implementLimitS(st.limitS) : st.limitS) : (name === "verify" && st.limitS >= STAGE_BUDGETS.verify.limitS ? verifyLimitS(st.limitS) : name === "fix" ? fixLimitS(st.limitS) : name === "prove" ? (sctx.proveBudgetS ?? st.limitS) : st.limitS) + (st.extraLimitS?.(sctx) ?? 0), limitS = unbounded && !(name === "verify" || (name === "implement" && Number.isFinite(ctx.capS))) ? Infinity : limitS0; /* a user time limit still sizes implement and verify from the time left */ if (name === "implement") { implementBudgetS = limitS; implementStartMs = ctx.clock.now(); } // FC-19: implement gets the run budget left, not a fixed 480s
     ctx.emit("stage.started", name, { target_s: st.targetS, limit_s: limitS, ...(name === "wall" ? { start_ms: ctx.clock.now() } : {}) });
     const t0 = ctx.clock.now();
@@ -330,11 +366,12 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
   };
   /** EXP-0010: the first implement attempt ended with the repo's checks red (fix rounds included). Run k more attempts in parallel (on the session model, or one LOKI_E10_ATTEMPT_MODELS entry each) and keep the best by features/attempts.ts.
    *  `changed`: another attempt's tree is now in the primary (the caller re-verifies it); `ran`: extra sessions started. Never throws: any failure keeps the incumbent tree and says why in implement.attempts. */
-  const scaffoldNow = (): void => { if (!hooks.scaffold || outputs.implement?.exit !== "done") return; try { const sc = hooks.scaffold(ctx.repoDir, ctx.baseSha, String(outputs.intake?.task ?? ""), String(outputs.implement.summary_tail ?? "")); if (sc && typeof sc.skipped === "string") { if (!outputs.implement.scaffold) outputs.implement = { ...outputs.implement, scaffold_skipped: sc.skipped }; } else if (sc) { outputs.implement = { ...outputs.implement, scaffold: sc }; ctx.emit("scaffold.applied", "implement", sc); } } catch { /* best-effort: a scaffold failure never stops the run */ } }; // idempotent: a tree that already carries the fragment writes nothing
+  const scaffoldNow = (): void => { if (!hooks.scaffold || outputs.implement?.exit !== "done") return; try { const sc = hooks.scaffold(ctx.repoDir, ctx.baseSha, String(outputs.intake?.task ?? ""), String(outputs.implement.summary_tail ?? ""), runReading(outputs.intake)); if (sc && typeof sc.skipped === "string") { if (!outputs.implement.scaffold) outputs.implement = { ...outputs.implement, scaffold_skipped: sc.skipped }; } else if (sc) { outputs.implement = { ...outputs.implement, scaffold: sc }; ctx.emit("scaffold.applied", "implement", sc); } } catch { /* best-effort: a scaffold failure never stops the run */ } }; // idempotent: a tree that already carries the fragment writes nothing
   const extraAttempts = async (): Promise<{ changed: boolean; ran: boolean }> => {
     const impl = outputs.implement, model = typeof impl?.model === "string" ? impl.model : ctx.model, k = attemptsK(model), none = { changed: false, ran: false };
     if (k === 0 || !impl || (impl.exit !== "done" && impl.exit !== "spec_conflict")) return none;
     const note = (why: string): typeof none => { outputs.implement = { ...impl, attempts: { skipped: why } }; return none; };
+    if (readRunControl(ctx.runDir) === "cancel") return note("a stop was asked for"); // no paid session starts after a stop
     const brief0 = savedImplementBrief(ctx);
     if (!brief0) return note("the implement brief was not saved");
     const wallNote = cascadeV0On() ? cascadeWallNote(outputs.verify) : null, introTail = !wallNote && cascadeIntroducedOn() ? cascadeIntroducedTail(ctx.runDir) : null; // CASCADE-V0: the retry is told that independent tests failed, never what they are; VERIFY-PLAN V11: else verify's own introduced failures
@@ -451,10 +488,10 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
   const fullPass = async (): Promise<void> => {
     if (outputs.implement?.exit !== "done" || outputs.implement?.already_satisfied === true || outputs.commit === undefined || outputs.commit.failed === true) return;
     const v = outputs.verify, { editedBetween } = await import("./stages/xreview.ts"), delivered = ((): string[] | null => { try { return safeGit(ctx.repoDir, ["-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", ctx.baseSha, "HEAD", "--", ".", ":(exclude).loki"]).split("\0").filter(Boolean); } catch { return null; } })();
-    if (v?.verify_scope === "complete" && v.stopped_at === undefined && typeof v.tree === "string" && delivered !== null && editedBetween(ctx.repoDir, v.tree, "HEAD", delivered, null)?.length === 0) return; // the files of the change, byte for byte: a file the commit left out is no part of what is delivered
+    if (v?.verify_scope === "complete" && v.full_suite_deferred !== true && v.stopped_at === undefined && typeof v.tree === "string" && delivered !== null && editedBetween(ctx.repoDir, v.tree, "HEAD", delivered, null)?.length === 0) return; // the files of the change, byte for byte: a file the commit left out is no part of what is delivered
     if (fatal || capHit || capReached()) { sealKept = null; return; }
-    const kept: Obj | undefined = outputs.fix, last = outputs.verify; if (typeof kept?.round === "number") outputs.fix = { full_pass_after: kept.round }; else delete outputs.fix; // the count only, never `round`: roundScope then reads no round and the verify stays complete
-    const ok = await remeasure(); if (kept) outputs.fix = kept;
+    const kept: Obj | undefined = outputs.fix, last = outputs.verify; outputs.fix = { full_pass_after: typeof kept?.round === "number" ? kept.round : 0 }; // the count only, never `round`: roundScope then reads no round and the verify stays complete; and no candidate follows this one, so it puts no full suite off
+    const ok = await remeasure(); if (kept) outputs.fix = kept; else delete outputs.fix;
     if (outputs.verify && outputs.verify !== last) outputs.verify = carriedToFullPass(last, outputs.verify);
     const k = sealKept; sealKept = null;
     if (ok && k) { const { evaluateSeal } = await import("./stages/seal.ts"), again = await evaluateSeal(sctx, capCtl.signal, k.review); if (!("failed" in again)) sealKept = again; }
@@ -497,7 +534,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
     const note = (line: string): void => { const f = outputs.fix ?? holder; f.not_proven = [...((f.not_proven as string[] | undefined) ?? []), line]; };
     const judged = new Map<string, import("./fix_in_run.ts").ItemJudgment>(), asked = new Set<string>(); let roundsRun = 0, roundsKept = 0, firstVerdict = "";
     const tried = new Set<NextStep>(), earlier: string[] = []; let again: NextDecision | null = null; // the step decided after a round that was undone
-    let ev = start ?? await evaluateSeal(sctx, capCtl.signal);
+    let ev = start ?? await evaluateSeal(sctx, capCtl.signal, await (await import("./review_since.ts")).reviewSince(sctx));
     for (let round = 1; ; round++) {
       if ("failed" in ev) { sealKept = null; return false; } // the seal stage evaluates and fails as it always did
       sealKept = ev; if (!firstVerdict) firstVerdict = ev.verdict;
@@ -506,7 +543,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
       if (capReached() || fatal || limited) break;
       const open = fir.openItemsOf(ev.reasons), kinds = open.map((i) => i.kind);
       let work: { kind: string; why: string; detail: string }[] = [], legacy: ReturnType<typeof closurePlan> | null = null;
-      const js = useJudge && open.length ? (open.every((i) => i.measured) ? fir.judgmentsOf({ items: [] }, open) : await judge({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "seal", emit: (t, st, d) => ctx.emit(t as EventType, st as StageName | null, d) }, fir.openItemsAsk(String(outputs.intake?.task ?? ""), open, fir.checkEvidence(outputs as Parameters<typeof fir.checkEvidence>[0], cachedRerun(ctx.repoDir, ctx.runDir)), ev.notProven, blindChecks(outputs as Parameters<typeof blindChecks>[0]), growthFact(ctx.runDir)))) : null;
+      const js = useJudge && open.length ? (open.every((i) => i.measured) ? fir.judgmentsOf({ items: [] }, open) : await judge({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "seal", emit: (t, st, d) => ctx.emit(t as EventType, st as StageName | null, d) }, fir.openItemsAsk(String(outputs.intake?.task ?? ""), open, fir.checkEvidence(outputs as Parameters<typeof fir.checkEvidence>[0], cachedRerun(ctx.repoDir, ctx.runDir)), ev.notProven, blindChecks(outputs as Parameters<typeof blindChecks>[0]), growthFact(ctx.runDir), fir.measuredNow(ctx.runDir, ctx.repoDir)))) : null;
       if (js) {
         for (const j of js) judged.set(`${j.kind}\n${j.detail}`, j);
         const blind = blindChecks(outputs as Parameters<typeof blindChecks>[0]);
@@ -690,7 +727,8 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
       if (wallJob && (jumped || capReached())) abortWall();
       const isTail = todo.every((n) => TAIL.includes(n));
       if (jumped && !isTail) continue;
-      if (!isTail && !jumped && await runControlBoundary(ctx.runDir, (t, d) => ctx.emit(t as EventType, null, d ?? {}))) { jumped = true; stopped = "cancelled by request"; continue; } // P12-10: pause/cancel read at stage boundaries only
+      if (!isTail && !jumped && await runControlBoundary(ctx.runDir, (t, d) => ctx.emit(t as EventType, null, d ?? {}))) { jumped = true; stopped = CANCELLED_STOP; continue; } // P12-10: pause/cancel read at stage boundaries only
+      await hostsNow(); // before each stage, tail stages too: what a person allows or takes back holds from here
       if (!isTail && capReached()) markCap(todo[0] as StageName);
       if (capHit && !isTail) { jumped = true; continue; }
       if (wallConcurrent() && wallEnabled() && todo.includes("plan") && todo.includes("wall") && !wallJob && await startWallAuthor()) todo = todo.filter((n) => n !== "wall"); // the Wall is now a background job, joined before verify
@@ -797,6 +835,7 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
             if (more) continue;
             break;
           }
+          if (fx.status === "completed" && outputs.fix?.exit === "spec_conflict" && outputs.verify?.full_suite_deferred === true) await runStage("verify", true); // no candidate follows a conflict, so the full suite this one put off runs now (no model session): seal measures the conflict by it
           if (fx.status === "completed" && outputs.fix?.exit === "spec_conflict") { outputs.implement = { ...outputs.implement, exit: "spec_conflict", spec_conflict_reason: outputs.fix.spec_conflict_reason ?? null }; break; } // FC-FIX-CONFLICT-STALLED: a confirmed fix-round conflict is the implement conflict for seal, output and the supervisor
           const settle = (why: string, o: { stalled: boolean; grace?: boolean }): void => { // the round moved nothing: what was tried is not offered again until something moves
             signal = why; stalled = o.stalled; grace = o.grace === true;
@@ -813,12 +852,13 @@ export async function runMachine(ctx: RunContext, opts: MachineOptions = {}): Pr
           }
           const v = await runStage("verify", true);
           sigs.push(sigOf(outputs.verify, v));
-          const now = newFailingIds(outputs.verify).size, ran = checksRan(outputs.verify), better = fixRoundMoved(now, ran, fewestNew, mostRan);
+          const same = hasFailures(outputs.verify) && sigs.length >= 2 && stallSame(sigs[sigs.length - 2]!, sigs[sigs.length - 1]!);
+          const now = newFailingIds(outputs.verify).size, ran = checksRan(outputs.verify), better = fixRoundMoved(now, ran, fewestNew, mostRan, same);
           suitePrev = suiteNow; suiteNow = newFailingIds(outputs.verify, true).size;
           if (better) { fewestNew = Math.min(now, fewestNew); mostRan = Math.max(ran, mostRan); stillRounds = 0; } else stillRounds++;
           if (mustJump("verify", v)) break;
           if (wallOnlyAfterFix(outputs, ctx.repoDir) && wallSignature(outputs, ctx.repoDir) === wallBefore) break; // only Loki's own Wall still fails, the same tests the same way, while the repo's own tests pass: the round made no progress on it, so delivery below decides; a round that moved the Wall gets the rounds left
-          const same = hasFailures(outputs.verify) && sigs.length >= 2 && stallSame(sigs[sigs.length - 2]!, sigs[sigs.length - 1]!), left = unbounded && stillRounds < noProgressRounds();
+          const left = unbounded && stillRounds < noProgressRounds();
           if (suiteOnlyStop(rounds + 1, onlyFullSuiteRed(outputs.verify), suiteNow, suitePrev)) settle("only the full test suite is still red, and this round did not lower its new failures", { stalled: false });
           else if (same) settle("the same checks fail the same way as before this round", { stalled: true, grace: left || (rounds === 1 && consultAvailable(ctx.runDir)) }); // LOKI_E10_OPUS_CONSULT: a red verify after the first fix round gets the one consult in round 2 before any stall stop
           else if (!better && unbounded && !left) settle(`${stillRounds} rounds in a row did not lower the number of failing checks`, { stalled: false });

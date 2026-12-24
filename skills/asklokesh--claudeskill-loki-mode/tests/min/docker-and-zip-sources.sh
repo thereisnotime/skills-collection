@@ -32,6 +32,7 @@
 #   7. values-enterprise.yaml: drop `- podSelector: {}` under ingressFrom: the static leg and the NetworkPolicy leg fail.
 #   8. _helpers.tpl: delete the `set as a plain value` range: the plain-token leg fails (the render succeeds).
 #   9. _helpers.tpl: delete the SQLite single-writer check in autonomi.controlplane.preflight: the replicas legs fail.
+#   _helpers.tpl: drop the Secret test in autonomi.controlplane.preflight, or render LOKI_CONTROL_DB as a value: the --render row fails.
 #  10. _helpers.tpl autonomi.image: drop the digest branch: the air-gapped image leg fails (image renders by tag).
 #  11. templates/tests/test-controlplane-health.yaml: hard-code curlimages/curl again: the air-gapped image leg fails.
 #  12. deployment-controlplane.yaml: use security.containerSecurityContext only: the read-only root leg fails.
@@ -141,6 +142,7 @@ for df in ("docker/Dockerfile", "docker/Dockerfile.sandbox"):
             if top in ignored_top and top not in reincluded and not src.startswith("tests/docker"):
                 ignored.append(src)
     res("%s: %d COPY sources exist in git" % (df, n), missing)
+    res("%s: copies all of loki-ts/dist, the chunks beside loki.js included" % df, [] if re.search(r"(?m)^COPY [^\n]*loki-ts/dist/ ", text) else ["loki-ts/dist/"])
     res("%s: .dockerignore keeps every COPY source" % df, ignored)
     if n < 10:
         res("%s: parsed too few COPY lines (%d)" % (df, n), ["parse"])
@@ -479,6 +481,8 @@ if command -v helm >/dev/null 2>&1; then
     check "helm lint: a values file valid before the profiles (profile: prod, airgap: true, string switches)" helm lint "$H" -f "$T/old-values.yaml"
     t="$(helm template rel "$H" -f "$T/old-values.yaml" --set-string config.airgap=true --set-string image.digest=latest 2>&1)"
     case "$t" in *LOKI_AIRGAP*|*LOKI_TENANCY*|*@latest*|*"Error"*) bad "old-typed values switched a profile setting on or failed to render" ;; *) ok "old-typed values switch no profile setting on (string config.airgap, tenancy, malformed digest ignored)" ;; esac
+    t="$(helm template rel "$H" --set config.maxWorkers=4 --set config.logLevel=INFO --set config.dashboardAllowedHosts=a.example -s templates/configmap.yaml 2>&1)"
+    case "$t" in *LOKI_MAX_WORKERS*|*LOKI_LOG_LEVEL*|*LOKI_DASHBOARD_HOST*|*LOKI_DASHBOARD_ALLOWED_HOSTS*|*Error*) bad "an old values file fails to render or still sets an unread name" ;; *) ok "an old values file renders and the ConfigMap sets no unread name" ;; esac
     if helm template rel "$H" --set secrets.controlToken=E3PINNED > "$T/def.yaml" 2>"$T/def.err"; then
         d="$(cat "$T/def.yaml")"
         case "$d" in *writable-*|*LOKI_TENANCY*|*LOKI_AIRGAP*|*"from:"*|*"@sha256:"*) bad "default render carries a profile setting" ;; *) ok "default render carries no profile setting (writable dirs, tenancy, air-gap switches, ingress from, digest; seccomp RuntimeDefault is the default since #828)" ;; esac
@@ -615,6 +619,15 @@ ALLOW
     # #835: no volume setting lets a second Hub replica render (each would open its own SQLite store behind one Service).
     t="$(helm template rel "$H" --set persistence.controlDb.enabled=false --set persistence.auditLogs.enabled=false --set controlplane.replicas=2 2>&1)"; rc=$?
     if [ "$rc" -ne 0 ] && case "$t" in *"single writer"*) true ;; *) false ;; esac; then ok "persistence off and no audit volume with replicas=2 still refuses to render"; else bad "replicas=2 with persistence and the audit volume off rendered (rc=$rc)"; fi
+    t="$(bash "$ROOT/deploy/helm/exercise.sh" --render 2>&1)"; rc=$?
+    if [ "$rc" -eq 0 ] && [ "$(grep -c '^PASS  render: ' <<< "$t")" = 2 ]; then ok "chart: two Hubs need the database Secret, and the manifest holds its name and no address"; else bad "exercise --render rc $rc: $(head -c 200 <<< "$t")"; fi
+    # Plant: drop (?i) or \s* from the config.controlDb test of autonomi.controlplane.preflight (the Hub trims the address and reads it in any case).
+    r=""
+    for u in postgres://u:DBPLANTED@h/d ' postgres://u:DBPLANTED@h/d' PostgreSQL://u:DBPLANTED@h/d; do
+        t="$(helm template rel "$H" --set-string "config.controlDb=$u" 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ] || case "$t" in *DBPLANTED*) true ;; *"as a plain value"*) false ;; *) true ;; esac; then r="$r [$u: rc $rc]"; fi
+    done
+    if [ -z "$r" ]; then ok "chart: a database address as a plain value is refused in every spelling the Hub reads, and never printed"; else bad "chart: plain database address:$r"; fi
     if helm template rel "$H" "${A[@]}" > "$T/air.yaml" 2>"$T/air.err"; then
         imgs="$(grep -E '^[[:space:]]+image:' "$T/air.yaml" | sed 's/^[[:space:]]*image:[[:space:]]*//; s/"//g')"
         n="$(printf '%s\n' "$imgs" | grep -c .)"
@@ -656,6 +669,12 @@ AIR
 else
     echo "  SKIP: install profile render legs: helm is not installed (the static legs above still ran)"
 fi
+
+un=""
+for n in $(sed -nE 's/^ +(- )?(LOKI_[A-Z0-9_]+)[:=].*/\2/p' "$ROOT/deploy/helm/autonomi/templates/configmap.yaml" "$ROOT/deploy/docker-compose/docker-compose.yml"); do
+    grep -rqw --exclude-dir=node_modules "$n" "$ROOT/loki-ts/src" "$ROOT/packages/control-plane/src" "$ROOT/autonomy" "$ROOT/bin" || un="$un $n"
+done
+[ -z "$un" ] && ok "every LOKI_ name the ConfigMap and the compose file set is named by the code" || bad "set in a container and named by no code:$un"
 
 # --- lane IMAGE: the Hub chart (deploy/helm/control-plane) ---
 if command -v helm >/dev/null 2>&1; then

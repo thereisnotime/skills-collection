@@ -8,7 +8,7 @@
 //     produced by python3 in cmd_doctor_json. Exit 1 when summary.ok is false,
 //     matching text mode and the documented CI/init-container gate contract.
 //
-// Network probes (ChromaDB, MiroFish) use AbortSignal.timeout(2000) so a slow
+// Network probes (MiroFish) use AbortSignal.timeout(2000) so a slow
 // probe never hangs the CLI. Secret env vars are checked for presence only --
 // the value is never read or echoed.
 import { PROVIDER_INSTALL } from "./provider.ts";
@@ -16,18 +16,17 @@ import { appendFileSync, writeFileSync, mkdirSync, accessSync, constants as fsCo
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { REPO_ROOT } from "../util/paths.ts";
+import { installRoot, REPO_ROOT } from "../util/paths.ts";
 import { agentSdkHome, fetchAgentSdk, fetchedNodeModules, installedClaudeCode, npmOnPath } from "../runner/agent_fetch.ts";
 import { commandExists, run } from "../util/shell.ts";
 import { findPython3, runInline } from "../util/python.ts";
 import { BOLD, CYAN, DIM, GREEN, NC, RED, YELLOW } from "../util/colors.ts";
+import { firstRunOpen } from "../util/first_label.ts";
 import { emitFunnel } from "../util/funnel.ts";
 import { readEvents } from "../engine10/events.ts";
 import { eventsRelPath } from "../util/engine_origin.ts";
 import { runOwnerAlive } from "../util/run_pid.ts";
 import { getVersion } from "../version.ts";
-import { advisorPair, probeAdvisor } from "../runner/router/advisor_probe.ts";
-import { routerEnabled } from "../runner/router/flag.ts";
 import { classifyFailure } from "../runner/retry_class.ts";
 import { withholdGithubTokens } from "../runner/github_token.ts";
 import { tokenFreeEnv } from "../util/safe_git.ts";
@@ -38,8 +37,10 @@ import { ghHost } from "../util/code_host.ts";
 import { hostOf, nameHost } from "../integrations/host_names.ts";
 import { askHost, hostReady, OTHER_HOSTS, otherHostFor } from "../integrations/other_hosts.ts";
 import { remoteParts } from "../integrations/git_plain.ts";
-import { loopModel } from "../runner/agent_loop.ts";
-import { isProtocolProvider, LOOP_PROVIDER, loopTarget, PROTOCOL_KEYS, protocolKeyName, PROVIDERS } from "../runner/types.ts";
+import { loopAdapter, loopModel } from "../runner/agent_loop.ts";
+import { opencodeAdapter } from "../runner/provider_opencode.ts";
+import { PROTOCOL_AGENTS, protocolAdapter } from "../runner/provider_acp.ts";
+import { IMAGE_PROVIDERS, isProtocolProvider, LOOP_PROVIDER, loopTarget, PROTOCOL_KEYS, protocolKeyName, PROVIDERS, type ProviderName } from "../runner/types.ts";
 
 // ---------- Setup requirements per execution path -----------------------------
 // The table lives in autonomy/lib/setup-requirements.json (one source for doctor, loki setup,
@@ -132,7 +133,7 @@ async function defaultVersion(cmd: string): Promise<string | null> {
 export function sdkSearchRoots(env: Record<string, string | undefined>, root: string = REPO_ROOT): string[] {
   const seam = env["LOKI_SDK_NODE_MODULES"];
   if (seam) return [seam];
-  return [resolve(root, "node_modules"), resolve(root, "loki-ts/node_modules"), resolve(root, ".."), resolve(root, "../.."), fetchedNodeModules(env, root)]; // the last: the copy fetched on first use (#901)
+  return [resolve(root, "node_modules"), resolve(root, "loki-ts/node_modules"), resolve(root, ".."), resolve(root, "../.."), ...(root === REPO_ROOT && installRoot() !== REPO_ROOT ? [resolve(installRoot(), "node_modules"), resolve(installRoot(), ".."), resolve(installRoot(), "../..")] : []), fetchedNodeModules(env, root)]; // the last: the copy fetched on first use (#901)
 }
 
 /** The first executable Agent SDK platform binary under the search roots, or null. */
@@ -328,6 +329,8 @@ export type DoctorJson = {
   // of every supported provider. Null when providers/loader.sh is unavailable,
   // so the section is omitted rather than erroring.
   provider_availability: ProviderAvailability | null;
+  // Every agent Loki can drive, found or not; see agentRows.
+  agents: AgentRow[];
   disk: DiskCheck;
   ai_provider: AiProviderCheck;
   // R100-001: true when an installed provider CLI is also logged in (or has an API key), so the first `loki start`
@@ -558,7 +561,6 @@ const integrationImpl: IntegrationProbeFns = {
 export interface IntegrationProbes {
   numpyOk: boolean;
   stOk: boolean;
-  chromaOk: boolean;
   lsp: string[];
   mirofishOk: boolean | null;
   sentruxVersion: string | null;
@@ -568,10 +570,9 @@ export interface IntegrationProbes {
 // section takes the slowest probe, not the sum. Callers render in their own
 // fixed order, so output is byte-identical to the sequential version.
 export async function probeIntegrations(mfUrl: string | undefined): Promise<IntegrationProbes> {
-  const [numpyOk, stOk, chromaOk, lspHits, mirofishOk, sentruxVersion] = await Promise.all([
+  const [numpyOk, stOk, lspHits, mirofishOk, sentruxVersion] = await Promise.all([
     pyImpl.fn("numpy", true),
     pyImpl.fn("sentence_transformers", true),
-    integrationImpl.http("http://localhost:8100/api/v2/heartbeat"),
     Promise.all(LSP_BINS.map(async (bin) => ((await integrationImpl.command(bin)) ? bin : null))),
     mfUrl ? integrationImpl.http(`${mfUrl}/health`) : Promise.resolve<boolean | null>(null),
     (async (): Promise<string | null> =>
@@ -580,7 +581,6 @@ export async function probeIntegrations(mfUrl: string | undefined): Promise<Inte
   return {
     numpyOk,
     stOk,
-    chromaOk,
     lsp: lspHits.filter((b): b is string => b !== null),
     mirofishOk,
     sentruxVersion,
@@ -630,17 +630,6 @@ export function bundledClaudeCodeVersion(): string | null {
     }
   }
   return null;
-}
-
-// Informational only: an unavailable advisor never flips the doctor exit code.
-export function advisorStatusLine(
-  env: Record<string, string | undefined>,
-  provider: string,
-  claudeCodeVersion: string,
-  runDir: string,
-): string {
-  const probe = probeAdvisor(env, provider, claudeCodeVersion, runDir, advisorPair(env));
-  return probe.available ? "advisor: available" : `advisor: unavailable (${probe.reason})`;
 }
 
 // ---------- Skills check ------------------------------------------------------
@@ -1181,6 +1170,50 @@ export async function numbersCheck(env: NodeJS.ProcessEnv = process.env, repoDir
   } catch { return null; }
 }
 
+// ---------- The agents on this machine ----------------------------------------
+/** One agent Loki can drive. Read from PATH and the adapter tables: no agent is started. Advisory, so it is in no tally. */
+export type AgentRow = { name: string; program: string | null; on_path: boolean | null; chosen: string; cannot: string[] };
+
+async function agentCannot(name: ProviderName): Promise<string[]> {
+  // Claude Code is the full path; asking its command line for capabilities would start it.
+  if (name === "claude") return [];
+  const caps = isProtocolProvider(name) ? protocolAdapter(PROTOCOL_AGENTS[name]).capabilities() : name === "opencode" ? opencodeAdapter().capabilities() : loopAdapter().capabilities();
+  const out = ["run outside a container"];
+  if (!caps.mcp) out.push("use MCP servers");
+  if (!caps.subagents) out.push("start subagents");
+  if (!caps.structuredOutput) out.push("give structured output");
+  if (isProtocolProvider(name)) {
+    const def = PROTOCOL_AGENTS[name];
+    out.push("use its own login (an API key only)");
+    if (def.usageGap) out.push(`report all usage (${def.usageGap})`);
+    if (def.keyInside) out.push("keep the key outside its session");
+  }
+  return out;
+}
+
+export async function agentRows(onPath: (cmd: string) => Promise<string | null> = commandExists): Promise<AgentRow[]> {
+  return Promise.all(
+    [...PROVIDERS, ...IMAGE_PROVIDERS].map(async (name) => {
+      // Loki's own loop has no agent program, and `loki` on PATH is this command itself.
+      const program = name === LOOP_PROVIDER ? null : isProtocolProvider(name) ? PROTOCOL_AGENTS[name].command("")[0]! : name;
+      const chosen = name === "claude" ? "the default, or --provider claude"
+        : name === "opencode" ? "--provider opencode, or picked when Claude Code is not on PATH"
+        : name === LOOP_PROVIDER ? "only when named: --provider loki --model <id>; runs from the sandbox image"
+        : `only when named: --provider ${name}; runs from the sandbox image, not from this machine's PATH`;
+      return { name, program, on_path: program === null ? null : (await onPath(program)) !== null, chosen, cannot: await agentCannot(name) };
+    }),
+  );
+}
+
+export function renderAgentRows(rows: AgentRow[]): string {
+  const lines = rows.map((r) => {
+    const found = r.program === null ? "no program needed" : `${r.program} ${r.on_path ? "found" : "not found"} on PATH`;
+    const cannot = r.cannot.length ? `\n          cannot: ${r.cannot.join("; ")}` : "";
+    return `  ${DIM}  --  ${NC}  ${r.name}: ${found}\n          chosen: ${r.chosen}${cannot}`;
+  });
+  return `${CYAN}Agents Loki can drive:${NC}\n${lines.join("\n")}\n\n`;
+}
+
 export async function buildDoctorJson(): Promise<DoctorJson> {
   const rows = await runAllToolChecks();
   // Strip the displayName field for JSON output -- bash JSON has bare names.
@@ -1243,6 +1276,7 @@ export async function buildDoctorJson(): Promise<DoctorJson> {
     loki_mode_version: getVersion(),
     checks,
     provider_availability: readProviderAvailability(),
+    agents: await agentRows(),
     disk,
     ai_provider: aiProvider,
     provider_autodetected: providerAutodetected(checks),
@@ -1749,6 +1783,7 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
     process.stdout.write(`\n`);
   }
 
+  process.stdout.write(renderAgentRows(await agentRows()));
   // API Keys (presence only -- never echo values)
   process.stdout.write(`${CYAN}API Keys:${NC}\n`);
   const claudeFound = byCmd.get("claude")?.found ?? false;
@@ -1821,20 +1856,6 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   }
   process.stdout.write(`\n`);
 
-  // Router: advisor availability and the bundled Claude Code version. Not
-  // tallied; the advisor is optional and falls back to plan-on-Opus. Printed
-  // only when the router flag is on: the router ships OFF and the default
-  // output stays unchanged.
-  if (routerEnabled(process.env)) {
-    const provider = process.env["LOKI_PROVIDER"] || readEffectiveProvider() || "none";
-    const ccVersion = bundledClaudeCodeVersion();
-    const runDir = process.env["LOKI_DIR"] ?? ".loki";
-    process.stdout.write(`${CYAN}Router:${NC}\n`);
-    process.stdout.write(`  ${advisorStatusLine(process.env, provider, ccVersion ?? "", runDir)}\n`);
-    process.stdout.write(`  Bundled Claude Code: ${ccVersion ?? "unknown"}\n`);
-    process.stdout.write(`\n`);
-  }
-
   // Skills
   process.stdout.write(`${CYAN}Skills:${NC}\n`);
   for (const s of checkSkills()) {
@@ -1869,7 +1890,6 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   };
   on(numpyOk, "numpy (vector search)");
   on(stOk, "sentence-transformers (embeddings)");
-  on(integ.chromaOk, "ChromaDB server (port 8100)");
   on(integ.lsp.length > 0, `LSP servers detected (${integ.lsp.length}): ${integ.lsp.join(", ")}`);
   // MiroFish: only check if env var is set (we can't run docker inspect cheaply
   // without spawning docker; bash also gates on env var or docker inspect).
@@ -1968,14 +1988,12 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   process.stdout.write(`${CYAN}Runtime route:${NC}\n`);
   const isBun = (process.versions as Record<string, string | undefined>)["bun"] !== undefined;
   const argv0 = process.argv[0] ?? "(unknown)";
-  // With LOKI_LEGACY_BASH set the user's `loki` is the bash shim target, which
-  // delegates here, so the route they are on is bash even though this process is
-  // Bun. Report what they selected, not the delegate's engine.
+  // doctor always runs here; LOKI_LEGACY_BASH moves only the commands bash still answers.
   const legacyBash = process.env["LOKI_LEGACY_BASH"] === "1" || process.env["LOKI_LEGACY_BASH"] === "true";
-  const runtimeLabel = legacyBash ? "Bash (autonomy/loki)" : `${isBun ? "Bun" : "Node"} (${argv0})`;
+  const runtimeLabel = `${isBun ? "Bun" : "Node"} (${argv0})`;
   process.stdout.write(`  ${badge("pass")}  Active runtime: ${runtimeLabel}\n`);
   if (legacyBash) {
-    process.stdout.write(`  ${badge("warn")}  LOKI_LEGACY_BASH set: shim routes every command to autonomy/loki (bash)\n`);
+    process.stdout.write(`  ${badge("warn")}  LOKI_LEGACY_BASH set: commands that bash still answers run in autonomy/loki; the others, doctor included, run in TypeScript\n`);
   }
   if (process.env["LOKI_TS_ENTRY"]) {
     process.stdout.write(`  ${badge("pass")}  LOKI_TS_ENTRY override: ${process.env["LOKI_TS_ENTRY"]}\n`);
@@ -2177,13 +2195,16 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
       process.stdout.write(`  - ${b}\n`);
     }
     process.stdout.write(`\n`);
-    process.stdout.write(`Then re-run: loki doctor\n`);
-    process.stdout.write(
-      `Meanwhile 'loki tour' works right now -- no provider, no key, no spend.\n`,
-    );
     emitFirstRunBlocked(tally.blockers.join("\n"));
-    // A-123: the LAST line is the one blocking reason, exactly.
-    process.stdout.write(`${tally.blockers[0]}\n`);
+    // On a first run cli.ts ends with the one next step, so the reason above is not said twice.
+    if (!firstRunOpen()) {
+      process.stdout.write(`Then re-run: loki doctor\n`);
+      process.stdout.write(
+        `Meanwhile 'loki tour' works right now -- no provider, no key, no spend.\n`,
+      );
+      // A-123: the LAST line is the one blocking reason, exactly.
+      process.stdout.write(`${tally.blockers[0]}\n`);
+    }
     return 1;
   }
   if (tally.warn > 0) {
@@ -2195,7 +2216,7 @@ async function runText(deps: DoctorDeps = {}): Promise<number> {
   // first build with a copy-paste command, so they never dead-end here. The
   // fail branch returns above, so a failing setup is never told to build.
   process.stdout.write(`\n`);
-  process.stdout.write(`Next: loki "<goal>"  (or: loki start ./prd.md, loki start owner/repo#123)\n`);
+  if (!firstRunOpen()) process.stdout.write(`Next: loki "<goal>"  (or: loki start ./prd.md, loki start owner/repo#123)\n`);
   // A-123: the last stdout line. The key state is read WITHOUT creating a key, by the
   // same node:crypto signer the engine seals receipts with (L050: no python3 needed).
   const id = process.env["LOKI_PROVIDER"] || readEffectiveProvider() || "claude";

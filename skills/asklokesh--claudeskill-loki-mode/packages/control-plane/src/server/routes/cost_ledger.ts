@@ -9,7 +9,7 @@ import { endedCostUsd, fold, readEvents, runCostUsd } from "../../../../../loki-
 import { repoRuns, runDirsIn, runHome } from "../../../../../loki-ts/src/util/repo_record.ts";
 import { probeAllowed, type RouteCtx } from "./index.ts";
 import { PRICING } from "../../../../../loki-ts/src/runner/budget.ts";
-import { readVerdict } from "../../../../../loki-ts/src/util/label_gate.ts";
+import { outcomeOf } from "../../../../../loki-ts/src/features/receipt_dsse.ts";
 import { quotedBand } from "../../../../../loki-ts/src/runner/router/cost_preview.ts";
 import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/migrate.ts";
@@ -246,7 +246,7 @@ export function costTimeline(lokiDir: string, o: { runs?: readonly string[]; cur
     runs.push({
       run_id: p.run_id ?? basename(dir), generated_at: sealed, model: typeof p.model === "string" ? p.model : null,
       cost_usd: usd !== null ? r6(usd) : null, cost_partial: isNum(cost.measured_sessions) && isNum(cost.total_sessions) && cost.measured_sessions < cost.total_sessions,
-      final_verdict: typeof p.verdict === "string" ? readVerdict(p).verdict : null,
+      final_verdict: typeof p.verdict === "string" ? outcomeOf(p) : null,
     });
   }
   runs.sort((a, b) => String(b.generated_at ?? "").localeCompare(String(a.generated_at ?? "")));
@@ -271,13 +271,14 @@ export function storedCost(r: CostRow): number | null {
   const usd = r.costUsd ?? (r.partialUsd > 0 ? r.partialUsd : null);
   return usd === null ? null : micros(usd);
 }
-/** The number of acceptance lines the run proved, read from the sentence resultLines gives (the engine's own words: "all 3 things asked for are proven"); null when the run recorded no list. */
+/** The number of acceptance lines the run proved, read from the sentence resultLines gives (the engine's own words: "all 3 things asked for are proven", or "passed their checks" below a pass); null when the run recorded no list. */
 export function linesThatHold(done: string | null | undefined): number | null {
   const d = done ?? "";
-  if (/^the one thing asked for is proven/.test(d)) return 1;
-  const all = /^all (\d+) things asked for are proven/.exec(d);
+  if (/^the one thing asked for (?:is proven|passed its checks)/.test(d)) return 1;
+  if (/^(?:the one thing|none of the \d+ things) asked for (?:did not pass|passed) its checks/.test(d)) return 0;
+  const all = /^all (\d+) things asked for (?:are proven|passed their checks)/.exec(d);
   if (all) return Number(all[1]);
-  const some = /^(\d+) of \d+ things asked for (?:is|are) proven/.exec(d);
+  const some = /^(\d+) of \d+ things asked for (?:(?:is|are) proven|passed (?:its|their) checks)/.exec(d);
   return some ? Number(some[1]) : null;
 }
 export interface RunCostView {

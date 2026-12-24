@@ -6,11 +6,16 @@ import type { Context } from "hono";
 import { personOf } from "../../../../../loki-ts/src/ship/ledger.ts";
 import { actorLabel, currentActor } from "../actor.ts";
 import { isAgentActor } from "../agent_actor.ts";
-import { cliAnswer, deliveringRepos } from "../follow.ts";
+import { cliAnswer, reposToStop } from "../follow.ts";
 import { runCollect } from "../spawn.ts";
 import type { RouteCtx } from "./index.ts";
+import { endUpdates } from "./changes.ts";
+import { endLooks } from "./looks.ts";
+import { endChecks } from "./proof_page.ts";
+import { stopScans } from "./org_ready.ts";
+import { endPractices } from "./practice.ts";
 import { sameOrigin } from "./session_control.ts";
-import { liftStop, listStops, stopNow, type StopDriver, type StopKind } from "../stopper.ts";
+import { liftStop, listStops, openStopOf, stopNow, type StopDriver, type StopKind } from "../stopper.ts";
 
 const MAX_BODY = 4_000;
 const ID_RE = /^stp_[0-9a-f]{16}$/;
@@ -30,13 +35,13 @@ async function driverNow(): Promise<StopDriver | null> {
 /** A test stands in for the command. */
 export const stopIo = { run: runCollect };
 
-/** Stop everything also turns delivery off, which disarms every armed merge. It stays off after the stop is lifted. A run or a goal stop reaches no repository. */
+/** Stop everything also turns delivery off, which disarms every armed merge, a person's own too. It stays off after the stop is lifted. A run or a goal stop reaches no repository. */
 async function deliveryOff(ctx: RouteCtx, stop: { kind: StopKind; target: string }): Promise<{ off: string[]; not_reached: string[] }> {
   const out: { off: string[]; not_reached: string[] } = { off: [], not_reached: [] };
   if (stop.kind !== "all" && stop.kind !== "org") return out;
   const a = currentActor(), name = a?.kind === "user" && a.userId ? a.userId : actorLabel(), by = personOf(name).startsWith("error:") ? userInfo().username : name;
   try {
-    for (const r of deliveringRepos(ctx.db)) {
+    for (const r of reposToStop(ctx.db)) {
       if (stop.kind === "org" && r.org !== stop.target) continue;
       const got = cliAnswer(await stopIo.run([ctx.startBin ?? "loki", "deliver", "off", "--by", by, "--why", "Stop everything", "--json"], r.dir, 0));
       if (got.ok) out.off.push(r.repo);
@@ -92,10 +97,13 @@ export function mount(ctx: RouteCtx): void {
         if (where?.o) org = where.o;
       }
     }
-    const view = await stopNow(sqlite, { kind: scope as StopKind, target, org, within: own, reason, by: actorLabel(), driver: await driverNow() });
+    const driver = await driverNow(); // read first: nothing may run between the look for an open stop and the row stopNow writes
+    const open = openStopOf(sqlite, scope as StopKind, target, org);
+    const view = await stopNow(sqlite, { kind: scope as StopKind, target, org, within: own, reason, by: actorLabel(), driver, ...(open ? { again: open.id } : {}) });
     const delivery = await deliveryOff(ctx, { kind: scope as StopKind, target });
     view.reached.not_reached.push(...delivery.not_reached);
-    return c.json({ stop: view, delivery }, 200);
+    if (scope === "all" || scope === "org") view.reached.not_reached.push(...stopScans(sqlite, scope === "org" ? target : null), ...endUpdates(sqlite, ctx.requests?.dir ?? null, scope === "org" ? target : null), ...endLooks(sqlite, scope === "org" ? target : null), ...endChecks(sqlite, scope === "org" ? target : null), ...endPractices(ctx.db, scope === "org" ? target : null));
+    return c.json({ stop: view, delivery, ...(open ? { already: true } : {}) }, 200);
   });
 
   app.get("/v1/stop", (c) => {

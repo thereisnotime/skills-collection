@@ -2,7 +2,7 @@
 
 Loki Mode 10.8 removes the classic dashboard UI (`dashboard-ui/`, `dashboard/static/`, and the UI served on port 57374). The Control Plane (`packages/control-plane`, UI in `packages/control-plane/ui`) is the only UI. Deploy files (Helm, compose, ECS) and the clients (SDKs, VS Code) already point at it.
 
-The classic API server that remained (FastAPI on port 57374, `server.py` in `dashboard/`) is removed too (#677). The Control Plane is the only dashboard and API server. `loki dashboard`, `loki api start`, `loki serve`, `loki start --api` and `loki docker start` start or reuse it; none of them starts a Python server. `dashboard/` keeps only library modules the CLI imports (project registry, phase and release readers, `loki migrate`, `loki audit scan`, and `dashboard.audit.verify_log_integrity` for audit logs written by older installs).
+The classic API server that remained (FastAPI on port 57374, `server.py` in `dashboard/`) is removed too (#677). The Control Plane is the only dashboard and API server. `loki dashboard`, `loki api start`, `loki serve`, `loki start --api` and `loki docker start` start or reuse it; none of them starts a Python server. `dashboard/` keeps only library modules the CLI imports (project registry, and `dashboard.audit.verify_log_integrity` for audit logs written by older installs).
 
 ## What changed
 
@@ -90,14 +90,14 @@ These classic features have no Control Plane route today:
 - The `/lab/` web app and the memory browser.
 - Classic-server options: `loki dashboard --host` (non-loopback), `--tls-cert`, `--tls-key`, `LOKI_DASHBOARD_CORS`, `LOKI_DASHBOARD_PORT`. They refuse or do nothing now.
 - `~/.loki/dashboard/tokens.json`, which only the removed classic server read, is no longer written: `loki enterprise token` creates scoped tokens in the Control Plane store.
-- The migration routes (`/api/migration/*`): use `loki migrate status`.
+- The migration routes (`/api/migration/*`): use `loki modernize status` for a system you move with `loki modernize <repo> --to "<target>"`.
 
 ## Deploy
 
 - Container, Helm and ECS overview: [control-plane-container.md](control-plane-container.md).
 - Docker Compose: `deploy/docker-compose/README.md`. The UI is on host port 47821 by default (`LOKI_DASHBOARD_PORT`), mapped to the Control Plane on container port 47821. `LOKI_CONTROL_TOKEN` is required in `.env`; open the UI with `#token=<token>` appended.
 - Helm: `deploy/helm/README.md` (chart at `deploy/helm/autonomi`, Control Plane deployment in `templates/deployment-controlplane.yaml`).
-- ECS: `deploy/ecs/README.md` and `deploy/ecs/control-plane-task.json` (run exactly one task, the database is single-writer).
+- ECS: `deploy/ecs/README.md` and `deploy/ecs/control-plane-task.json` (several tasks on one Postgres database, or one task on a SQLite file).
 
 ## Clients
 

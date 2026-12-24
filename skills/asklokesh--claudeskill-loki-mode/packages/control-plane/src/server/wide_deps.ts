@@ -31,9 +31,10 @@ import { BATCH, runSource, sourceId } from "../shipper/ship.ts";
 import { actorStore, HUB_SERVICE, actorLabel } from "./actor.ts";
 import { audit } from "./audit.ts";
 import { ingest } from "./ingest.ts";
-import { effectiveVerdict } from "./integrity.ts";
+import { readResult } from "./integrity.ts";
 import { diffStatFor } from "./diffstat.ts";
 import { knownToKnowledge, listedRepos, prSoon, rememberRepo, runFolderOf } from "./repos.ts";
+import { commandFailed } from "./error_words.ts";
 import { resultLines } from "./result_lines.ts";
 import { pausedRuns, pausedSay } from "./routes/work.ts";
 import { startClash, startKeys } from "./routes/start.ts";
@@ -306,7 +307,8 @@ export function hubDeps(ctx: RouteCtx): WideDeps {
         return { ...none, ended: true, waits: over.why ?? "Loki ended before a run began." };
       }
       const base = { source_id: row.sourceId, run_id: row.runId };
-      const word = row.verdict === null ? null : effectiveVerdict({ verdict: row.verdict, tampered: row.tampered === 1, attested: row.attested === 1, sig_checked: row.sigChecked === 1 });
+      const read = row.verdict === null ? null : readResult({ verdict: row.verdict, tampered: row.tampered === 1, attested: row.attested === 1, sig_checked: row.sigChecked === 1, reread: row.reread });
+      const word = read?.word ?? null;
       if (row.endedAt && word !== null && /^SPEC[_ ]CONFLICT\b/.test(word)) return { ...none, ...base, waits: "Loki has one question for you." };
       if (!row.endedAt) {
         const k = `${row.sourceId}/${row.runId}`, why = pausedNow().get(k);
@@ -323,8 +325,8 @@ export function hubDeps(ctx: RouteCtx): WideDeps {
       const seen = row.prUrl ? prNow()[row.prUrl] : undefined;
       const state = seen && (seen.state === "open" || seen.state === "merged" || seen.state === "closed") ? seen.state : null;
       const left = isGoodLabel(word) ? null : resultLines(ctx.db, row.sourceId, row.runId), why = left ? cut(left.left_items[0]?.what ?? left.left) : null;
-      return { ended: true, ...base, label: word, pr_url: row.prUrl, pr_state: state, cost_usd: row.costUsd, waits: null, why: why || null,
-        ...(state === "open" && typeof seen?.draft === "boolean" ? { pr_draft: seen.draft } : {}), ...(state === "closed" && t.pr_state !== "closed" && row.prUrl ? { owner_said: await closedWords(row.prUrl) } : {}) };
+      return { ended: true, ...base, label: word, lowered: read?.lowered ?? null, pr_url: row.prUrl, pr_state: state, cost_usd: row.costUsd, waits: null, why: why || null,
+        ...(state === "open" && typeof seen?.draft === "boolean" ? { pr_draft: seen.draft } : {}), ...(state === "closed" && t.pr_state !== "closed" && row.prUrl ? { owner_said: await closedWords(row.prUrl, process.env, item.folder) } : {}) };
     },
     async stop(rec, item, t) {
       if (!t.source_id || !t.run_id) { // it was started a moment ago: the run may have begun since the last look
@@ -358,7 +360,7 @@ export function hubDeps(ctx: RouteCtx): WideDeps {
       if (!folder) return line("Nothing can be undone from this Hub.", false, "This run ran on another machine, or its folder is no longer on this one, so this Hub cannot reach it.");
       const on = process.env["LOKI_UNDO"] === "1";
       const plan = await runCollect([bin, "undo", t.run_id, "--plan", "--json"], folder);
-      const sayErr = (r: { stderr: string; stdout: string }): string => (r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).join(" ").replace(/^loki undo:\s*/, "") || r.stdout.trim() || "The command did not finish.").slice(0, 600);
+      const sayErr = (r: { stderr: string; stdout: string }): string => commandFailed("", "Loki could not take this back from here. Run the command below in a terminal to see why.", r.stderr.split("\n").map((l) => l.trim()).filter(Boolean).join(" ").replace(/^loki undo:\s*/, "") || r.stdout.trim()).error;
       if (plan.exit !== 0) return line(sayErr(plan), false, sayErr(plan));
       let p: { actions?: unknown; warnings?: unknown };
       try { p = JSON.parse(plan.stdout) as typeof p; } catch { return line("The plan could not be read.", false, "The plan could not be read."); }

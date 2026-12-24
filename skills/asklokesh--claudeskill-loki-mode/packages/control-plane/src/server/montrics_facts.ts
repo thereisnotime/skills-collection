@@ -5,7 +5,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { CardParts } from "../../../../loki-ts/src/metrics/scorecard.ts";
 import { settledOf, STAY_DAYS } from "../../../../loki-ts/src/measures/kept.ts";
 import { LOST_AFTER_MS } from "../../../../loki-ts/src/measures/defs.ts";
-import { causeOf } from "../../../../loki-ts/src/measures/compute.ts";
+import { causeOf, kindOfRun } from "../../../../loki-ts/src/measures/compute.ts";
 import type { Delivered, Deploy, Facts, MeasureId, Period, Piece, Pr, Scope, Try } from "../../../../loki-ts/src/measures/types.ts";
 import { currentLabel } from "../../../../loki-ts/src/engine10/types.ts";
 import { wideOfChange } from "../../../../loki-ts/src/wide/types.ts";
@@ -16,10 +16,12 @@ import { covers, within, type View } from "../db/company.ts";
 import type { Db } from "../db/migrate.ts";
 import { tenantOf } from "../db/tenancy.ts";
 import { changes, events, localRepos, orgs, runs, scorecards, teamRepos, teams } from "../db/schema.ts";
-import { effectiveVerdict } from "./integrity.ts";
+import { readResult } from "./integrity.ts";
+import { ruleOf, type Rule } from "./routes/stats.ts";
 import { titleOf } from "./runs.ts";
+import { shownOf } from "./result_lines.ts";
 import { goalOfChange, type GoalView } from "./routes/programs.ts";
-import { goalWaits, groupOf, hiddenRun, outcomeRows, pausedRuns, pausedSay, prReads, retriedRuns, standReader } from "./routes/work.ts";
+import { goalWaits, groupOf, hiddenRun, outcomeRows, pausedRuns, pausedSay, prReads, prRunOf, retriedRuns, standReader } from "./routes/work.ts";
 
 const DAY_MS = 86_400_000;
 export const FACTS_TTL_MS = 30_000;
@@ -36,10 +38,11 @@ const repoOf = (r: Run): string | null => {
   return m ? m[1]!.toLowerCase() : null;
 };
 
-/** What the scorecard rows and the accuracy ledger say became of each pull request: reverted, stayed and edited, by the pull request's address. The ledger's rule (routes/stats.ts
+/** What the scorecard rows and the accuracy ledger say became of each pull request: reverted, stayed, edited, reviewed and repaired, by the pull request's address. The ledger's rule (routes/stats.ts
  *  ledgerRows) leads: a person's override decides, then a revert either of them knows, because a card made before the revert cannot know of it. */
-function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Map<string, { reverted: boolean | null; stayed: boolean | null; edited: boolean | null }> {
-  const out = new Map<string, { reverted: boolean | null; stayed: boolean | null; edited: boolean | null }>();
+type Said = Pick<Pr, "reverted" | "stayed" | "edited" | "grade" | "fixed">;
+function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Map<string, Said> {
+  const out = new Map<string, Said>();
   const want = new Set(urls);
   const cards = view ? (view.orgs.length ? db.select().from(scorecards).where(inArray(scorecards.orgId, [...view.orgs])).all() : []) : db.select().from(scorecards).all();
   for (const c of cards) {
@@ -47,7 +50,8 @@ function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Ma
     try { parts = JSON.parse(c.body) as CardParts; } catch { continue; }
     for (const r of Array.isArray(parts?.rows) ? parts.rows : []) {
       if (!r || !want.has(r.pr_url) || r.outcome?.state !== "merged") continue; // a card's stayed is false for a pull request that never merged; only a merge says anything here
-      out.set(r.pr_url, { reverted: typeof r.outcome.reverted === "boolean" ? r.outcome.reverted : null, stayed: r.stayed, edited: r.outcome.edit ? settledOf(r.outcome, r.stayed).edited : null });
+      const s = r.outcome.edit ? settledOf(r.outcome, r.stayed) : null;
+      out.set(r.pr_url, { reverted: typeof r.outcome.reverted === "boolean" ? r.outcome.reverted : null, stayed: r.stayed, edited: s?.edited ?? null, grade: s?.grade ?? "not_read", fixed: s?.fixed ?? null });
     }
   }
   for (const part of chunk([...want])) {
@@ -61,7 +65,7 @@ function outcomesOf(db: Db, view: View | undefined, urls: readonly string[]): Ma
         const readAt = said ? o.overrideAt : o.revertCheckedAt;
         if (stayed === null && merged && reverted === false && o.mergedAt && readAt && Date.parse(readAt) - Date.parse(o.mergedAt) >= STAY_DAYS * DAY_MS) stayed = true;
       }
-      out.set(o.prUrl, { reverted, stayed, edited: have?.edited ?? null }); // the ledger knows nothing of edits
+      out.set(o.prUrl, { reverted, stayed, edited: have?.edited ?? null, grade: have?.grade ?? (merged ? "not_read" : null), fixed: have?.fixed ?? null }); // the ledger knows nothing of edits or reviews
     }
   }
   return out;
@@ -117,9 +121,10 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   const outcomes = new Map<string, Record<string, unknown>>();
   for (const x of db.select({ s: events.sourceId, r: events.runId, d: events.data, q: events.seq }).from(events).where(eq(events.type, "outcome")).orderBy(events.seq).all()) if (wantKeys.has(`${x.s}/${x.r}`)) outcomes.set(`${x.s}/${x.r}`, x.d as Record<string, unknown>);
 
-  const prUrls = [...new Set([...groups.values()].map((l) => l.findLast((r) => !!r.prUrl)?.prUrl).filter((u): u is string => !!u))];
+  const prUrls = [...new Set([...groups.values()].flat().map((r) => r.prUrl).filter((u): u is string => !!u))];
   const prs = prReads(db, prUrls);
   const outcome = outcomesOf(db, view, prUrls);
+  const verified = db.$client.query("select data from events where source_id = ? and run_id = ? and stage = 'verify' order by seq"); // one statement for all: it is asked once per piece
 
   const teamsOf = new Map<string, string[]>();
   for (const t of db.select().from(teamRepos).all()) { const k = `${t.orgId}/${t.repo.toLowerCase()}`; const l = teamsOf.get(k); if (l) l.push(t.teamId); else teamsOf.set(k, [t.teamId]); }
@@ -129,14 +134,14 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   const pieces: Piece[] = [], asked = new Set<string>(); // asked: the paused runs a piece of work asks for
   for (const [id, list] of groups) {
     const latest = list[list.length - 1]!;
-    const prRun = list.findLast((r) => !!r.prUrl);
+    const prRun = prRunOf([...list].reverse(), (u) => prs.get(u)?.state);
     const url = prRun?.prUrl ?? null;
     const seen = url ? prs.get(url) : undefined, state = seen?.state ?? null;
     const pr: Pr | null = url ? {
       url, state: state === "merged" || state === "open" || state === "closed" ? state : null, merged_at: seen?.merged_at ?? null,
-      reverted: outcome.get(url)?.reverted ?? null, stayed: state === "merged" ? outcome.get(url)?.stayed ?? null : null, edited: outcome.get(url)?.edited ?? null, checked_at: seen?.checked_at ?? null,
+      reverted: outcome.get(url)?.reverted ?? null, stayed: state === "merged" ? outcome.get(url)?.stayed ?? null : null, edited: outcome.get(url)?.edited ?? null, grade: state === "merged" ? outcome.get(url)?.grade ?? "not_read" : null, fixed: outcome.get(url)?.fixed ?? null, checked_at: seen?.checked_at ?? null,
     } : null;
-    const verdict = (r: Run): string => String(effectiveVerdict({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1 }) ?? "UNKNOWN");
+    const verdict = (r: Run): string => String(readResult({ verdict: r.verdict, tampered: r.tampered === 1, attested: r.attested === 1, sig_checked: r.sigChecked === 1, reread: r.reread }).word ?? "UNKNOWN");
     const sayOutcome = outcomes.get(keyOf(latest)) ?? null;
     const delivered = pr?.state === "merged", openPr = pr?.state === "open";
     const tries: Try[] = list.map((r, i) => {
@@ -151,6 +156,7 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     // what it waits for is the Hub's own answer (routes/work.ts standReader), the one Needs you, Work and the badge count
     const p = latest.endedAt ? undefined : paused.get(keyOf(latest));
     const s = standOf({ id, latest, verdict: verdict(latest), pr: pr?.state, hasPr: !!url, outcome: sayOutcome, paused: p ? pausedSay(p.why) : null });
+    const shown = shownOf({ latest, prRun: prRun ?? null, prState: pr?.state, bucket: s.bucket, distrust: s.distrusted });
     const later: Piece["later"] = s.later ? { since: s.later.since, why: s.later.why } : null;
     let waiting: Piece["waiting"] = s.waiting ? { on: s.waiting.on, since: p ? p.at : s.waiting.on === s.queue?.ending ? s.queue.since : latest.endedAt, why: s.waiting.why } : null;
     if (p) asked.add(keyOf(latest));
@@ -158,9 +164,10 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     else if ((later || waiting) && !latest.endedAt) tries[tries.length - 1]!.state = "waiting";
     const repo = repoOf(latest), org = latest.orgId, goal = goalBy.get(goalOfChange(latest.changeId) ?? "");
     if (goal && waiting?.on !== "paused") waiting = null; // the goal's row asks for all of its parts; a part the watch paused is asked for by itself, as in Needs you
+    const kind = kindOfRun((verified.all(shown.sourceId, shown.runId) as { data: string }[]).map((x) => JSON.parse(x.data) as Record<string, unknown>));
     pieces.push({
-      id, title: titles.get(keyOf(latest)) ?? latest.issueRef ?? latest.runId, org, teams: org && repo ? teamsOf.get(`${org}/${repo}`) ?? [] : [], repo, asked_at: list[0]!.startedAt,
-      goal_id: list.findLast((r) => !!r.goalId)?.goalId ?? wideOfChange(latest.changeId) ?? null, tries, pr, waiting, later, ...(goal?.open || s.answered ? { goes_on: true } : {}), ...(s.app ? { app: true } : {}), ...(s.distrusted && prRun === latest ? { distrusted: true } : {}),
+      id, kind, title: titles.get(keyOf(latest)) ?? latest.issueRef ?? latest.runId, org, teams: org && repo ? teamsOf.get(`${org}/${repo}`) ?? [] : [], repo, asked_at: list[0]!.startedAt,
+      goal_id: list.findLast((r) => !!r.goalId)?.goalId ?? wideOfChange(latest.changeId) ?? null, tries, ...(shown !== latest ? { shown: { source_id: shown.sourceId, run_id: shown.runId } } : {}), pr, waiting, later, ...(goal?.open || s.answered ? { goes_on: true } : {}), ...(s.app ? { app: true } : {}), ...(s.distrusted && prRun === latest ? { distrusted: true } : {}),
     });
     if (goal) { const p = pieces[pieces.length - 1]!, have = partOf.get(goal.id); if (!have || (latest.startedAt ?? "") > (have.tries[have.tries.length - 1]!.started_at ?? "")) partOf.set(goal.id, p); }
   }
@@ -221,6 +228,12 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     now: iso(now), pieces, deploys, delivered, ship_records: ships.length, read_at: { runs: lastRun || iso(now), prs: [...prs.values()].map((s) => s.checked_at).sort().pop() ?? null },
     late: [...lateBy].map(([what, last]) => ({ what, last })).sort((a, b) => a.what.localeCompare(b.what)), removed_runs: removed.n, names,
   };
+}
+
+/** The rule line of the page: the caller's runs that ended in the period, or all of them when none is given. */
+export function ruleFor(db: Db, view: View | undefined, period?: { from: string; to: string }): Rule {
+  const rows = db.select().from(runs).where(view ? within(view, runs.orgId, runs.originRepo) : undefined).all();
+  return ruleOf(db, period ? rows.filter((r) => r.endedAt !== null && r.endedAt >= period.from && r.endedAt < period.to) : rows);
 }
 
 const cache = new WeakMap<object, Map<string, { at: number; facts: Facts }>>();

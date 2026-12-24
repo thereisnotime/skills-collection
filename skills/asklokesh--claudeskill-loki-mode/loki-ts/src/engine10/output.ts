@@ -1,9 +1,11 @@
 // E-13: live stage lines, the 60s heartbeat line, and the end of a run (endOfRun). Pure formatting: callers feed in already-folded numbers (events.ts fold(), section 5), this module never reads events.jsonl itself. Null is never rendered as 0 (section 5, section 10): a missing cost reads "not measured", a partially-priced run reads "partial: $X for N of M sessions" (E-69), and a priced-but-zero-usage session is never shown as a real $0.00.
 import { currentLabel, type EventEnvelope, type Verdict } from "./types.ts";
+import { COST_KEY, STAGE_OF, stageRows, type StageKey } from "../measures/stages.ts";
 import { clipWords, collapseNotProven, formatClock, formatDuration, formatTokens, shortenNameList } from "../util/term_width.ts"; import { plainHold } from "./hold_labels.ts"; import { faultOf } from "./receipt_story.ts";
 export { formatClock, formatDuration, formatTokens }; // one owner: util/term_width.ts
+import { prRefOf } from "../util/receipt_record.ts";
 import { redactSecrets } from "../util/redact.ts"; import { fatalReason } from "../runner/retry_class.ts";
-import { conflictReasonOf, summaryCost } from "./events.ts"; import { fourLines, leftAsk, type DisplayLabel, type RunResult } from "./hold_labels.ts"; import { flagsFirst, LOKI_OWN_LEAD, ownReason } from "./closure.ts"; import { isBlockingFail } from "../util/failure_memory.ts";
+import { conflictReasonOf, summaryCost } from "./events.ts"; import { fourLines, leftLines, lineAsk, type DisplayLabel, type RunResult } from "./hold_labels.ts"; import { flagsFirst, LOKI_OWN_LEAD, ownReason } from "./closure.ts"; import { isBlockingFail } from "../util/failure_memory.ts";
 const NAME_WIDTH = 12; // fits "implement" + padding to align the next column
 const STATUS_WIDTH = 8; // E-44: "skipped" plus one separating space (7 ran it into the duration)
 const LABEL_WIDTH = 12; // fits "NOT PROVEN:" + one space
@@ -158,7 +160,7 @@ export interface SummaryInput {
     /** E-69: some sessions priced, some not (usd above is null because the run isn't FULLY  measured). Renders "partial: $X for N of M sessions" instead of "not measured". Omit,  or leave  measuredSessions 0, for a run with no priced sessions at all. */
     partialUsd?: number;
     measuredSessions?: number;
-    totalSessions?: number; stageShares?: string | null; /* TEN-COST-28: stageShareText line, printed as Spend */ capUsd?: number; // Q17-02: run cap USD when set; the measured Cost line adds "N% of cap $X"
+    totalSessions?: number; capUsd?: number; // Q17-02: run cap USD when set; the measured Cost line adds "N% of cap $X"
   };
   wallS: number; // no model tier line: the summary reports Loki's own cost only, never a model comparison (the receipt keeps the model)
   stages: { label: string; seconds: number }[]; firstSealed?: boolean; // TEN-UX-11: first sealed PR in repo (METRICS row 14); only literal true marks Time
@@ -200,25 +202,81 @@ export type PublishClass = (typeof PUBLISH_CLASSES)[number];
 const CLASS_MARK = / \[class: ([a-z-]+)\]/;
 /** The note of a pull request that was due and not opened, with its class when the push step gave one. */
 export const notOpenedNote = (reason: unknown, cls: unknown): string => `${PR_NOT_OPENED}${String(reason)}${PUBLISH_CLASSES.some((c) => c === cls) ? ` [class: ${String(cls)}]` : ""}`;
+/** The note of a run that changed nothing: no pull request was due, so it is no failure and nothing can publish it. */
+export const NOTHING_CHANGED = "nothing changed, so there is nothing to open";
+export const notOpenedWhy = (notProven: readonly string[]): string | null => (notProven.includes(`${PR_NOT_OPENED}${NOTHING_CHANGED}`) ? NOTHING_CHANGED : null);
 /** The command that puts a run's work where its pull request is: that pull request's own branch, else a new branch of the run's name. */
 export const pushByHand = (run: string, prBranch: string | null): string => (prBranch && prBranch !== run ? `git push origin ${run}:${prBranch}` : `git push -u origin ${run}`);
 /** True for a "PR not opened" note a publish can fix (the push or the pull request call failed): never a policy deny, a moved draft (continue:) or a
  *  refused stacked base, which a second try meets again. The one rule for the publish hint and for util/run_outputs.ts publishFinished. */
-export const publishableNote = (n: unknown): n is string => typeof n === "string" && n.startsWith(PR_NOT_OPENED) && !/^PR not opened: (policy denied|continue: |nothing to push: )/.test(n);
+export const publishableNote = (n: unknown): n is string => typeof n === "string" && n.startsWith(PR_NOT_OPENED) && !/^PR not opened: (policy denied|continue: |nothing to push: |nothing changed, )/.test(n);
 export function prFailureOf(notProven: readonly string[], runId: string): PrFailure | null {
   const no = notProven.find((n) => typeof n === "string" && n.startsWith("not pushed: ")); if (no) return { kind: "secret", branch: `loki/${runId}`, why: no.slice("not pushed: ".length), publish: null }; // a secret match (seal.ts secretPushLine): its own words name the place and the command
-  const l = notProven.find((n) => typeof n === "string" && n.startsWith(PR_NOT_OPENED)); if (!l) return null;
+  const l = notProven.find((n) => typeof n === "string" && n.startsWith(PR_NOT_OPENED)); if (!l || l === `${PR_NOT_OPENED}${NOTHING_CHANGED}`) return null;
   const cls = PUBLISH_CLASSES.find((c) => c === CLASS_MARK.exec(l)?.[1]), why = l.replace(CLASS_MARK, "").slice(PR_NOT_OPENED.length).replace(/^engine10-push(?:-gitlab)?\.sh push-(?:pr|mr) failed \(exit \d+\): /, "").replace(/^engine10-push(?:-gitlab)?: /, "").replace(/[\x00-\x1f\x7f]+/g, " ").trim();
   return { kind: /^policy denied\b/.test(why) ? (/fail-closed/.test(why) ? "policy check" : "policy") : why.startsWith("continue: ") ? "moved" : "failed", ...(cls ? { class: cls } : {}), branch: `loki/${runId}`, why: why || "the push script gave no reason", publish: publishableNote(l) ? `loki start --resume ${runId}` : null };
 }
 /** An outcome on the terminal: the names docs/exit-codes.md lists, with NOT_PROVEN in the words of the label. */
 export const labelWords = (o: string): string => o.replace(/^NOT_PROVEN\b/, "NOT PROVEN");
+/** What this attempt kept and did not do again, one line each, at most three; empty for a run that kept nothing. */
+export function keptLines(ev: readonly EventEnvelope[]): string[] {
+  const at = currentAttempt(ev);
+  const built = at.findLast((e) => e.type === "stage.completed" && e.stage === "implement")?.data;
+  const from = (built?.["proof_author"] as { reused_from?: unknown } | undefined)?.reused_from;
+  const turns = at.filter((e) => e.type === "proof.kept" && e.data["reason"] !== "worse of two runs").length;
+  const lines: string[] = [];
+  if (typeof from === "string" && from !== "") lines.push(`Kept from run ${plainLine(from, 80)}: its proof ran again here and was not written again.`);
+  if (built?.["checks_only"] === true) lines.push("No builder session ran: only the checks that were open were run.");
+  if (turns > 0) lines.push(`The proof was not run again after a turn that changed no file (${turns} ${turns === 1 ? "time" : "times"}).`);
+  return lines;
+}
+/** The command that asks the code host to merge a ready change at the sealed commit, pasteable into a shell as it is; null unless every condition holds. */
+export function mergeLine(r: RunResult, headSha: string | null, draft: boolean): string | null {
+  if (r.label !== "VERIFIED" || r.verdict !== "VERIFIED" || draft || r.done === null || r.left.length !== 0) return null;
+  const ref = prRefOf(r.pr_url ?? "");
+  if (ref === null || headSha === null || !/^[0-9a-f]{40}$/.test(headSha)) return null;
+  return `loki deliver arm ${ref.number} --head ${headSha} --by "$USER"`;
+}
 /** THE end of a run on the terminal: the label, the four lines (each open item on a line of its own), the pull request, what it cost and where the rest is.
  *  The supervisor prints this and nothing else. cost: a caller's own cost words (a partly measured run). more: the file that holds the details. */
-export function endOfRun(r: RunResult, o: { draft?: boolean; cost?: string; models?: string | null; more?: string | null; dashboard?: string | null; unsigned?: string | null } = {}): string[] {
-  const row = (name: string, text: string): string => `${labelCol(name)}${plainLine(text, 600)}`, pad = " ".repeat(LABEL_WIDTH);
-  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : labelWords(r.label)), ...(o.unsigned ? [row("Signed", o.unsigned)] : []), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && r.left.length > 1 ? [...r.left.slice(0, HOLD_LINES).map((i) => `${pad}${plainLine(leftAsk(i), 300)}`), ...(r.left.length > HOLD_LINES ? [`${pad}and ${r.left.length - HOLD_LINES} more`] : [])] : [])]),
-    ...(r.pr_url ? [`${row("PR", r.pr_url)}${o.draft ? " (draft)" : ""}`] : []), row("Cost", o.cost ?? (r.cost_usd === null ? "not measured" : `$${r.cost_usd.toFixed(2)}`)), ...(o.models ? [row("Models", o.models)] : []), ...(o.dashboard ? [row("Dashboard", o.dashboard)] : []), ...(o.more ? [row("Details", o.more)] : [])];
+export function endOfRun(r: RunResult, o: { draft?: boolean; cost?: string; models?: string | null; more?: string | null; dashboard?: string | null; unsigned?: string | null; kept?: readonly string[]; merge?: string | null; numbers?: { said: readonly string[]; worse: readonly string[] } | null; /** under the label, never part of it */ note?: string | null } = {}): string[] {
+  const row = (name: string, text: string): string => `${labelCol(name)}${plainLine(text, 600)}`, pad = " ".repeat(LABEL_WIDTH), left = leftLines(r.left); // the lines the Left row counts
+  return [row("Outcome", r.label === "CANCELLED" ? "Stopped" : labelWords(r.label)), ...(o.note ? [`${pad}${plainLine(o.note, 300)}`] : []), ...(o.unsigned ? [row("Signed", o.unsigned)] : []), ...fourLines(r).flatMap(([name, text]) => [row(name, text), ...(name === "Left" && left.length > 1 ? [...left.slice(0, HOLD_LINES).map((l) => `${pad}${plainLine(lineAsk(l), 300)}`), ...(left.length > HOLD_LINES ? [`${pad}and ${left.length - HOLD_LINES} more`] : [])] : [])]),
+    ...[...(o.numbers?.said ?? []), ...(o.numbers?.worse ?? [])].map((s) => row("Number", s)),
+    ...(r.pr_url ? [`${row("PR", r.pr_url)}${o.draft ? " (draft)" : ""}`] : []), ...(o.merge ? [row("Merge", `when the rules of the branch pass: ${o.merge}`)] : []), row("Cost", o.cost ?? (r.cost_usd === null ? "not measured" : `$${r.cost_usd.toFixed(2)}`)), ...(o.models ? [row("Models", o.models)] : []), ...(o.dashboard ? [row("Dashboard", o.dashboard)] : []), ...(o.kept ?? []), ...(o.more ? [row("Details", o.more)] : [])];
+}
+/** The one line a run ends with: which part of it took longest, and what that part cost. null when no stage ended.
+ *  Dollars print only when every cost event carries them (the unmetered invoker's zero is not a measurement), so a partial sum is never shown as the run's. */
+export function longestPartLine(events: readonly EventEnvelope[]): string | null {
+  const seconds = new Map<StageKey, number>();
+  const usd = new Map<StageKey, number>();
+  const ultra = new Set<string>();
+  const firstBuild = new Set<string>();
+  let costs = 0;
+  let unpriced = 0;
+  for (const e of events) {
+    const d = e.data;
+    const stage = e.stage ?? "";
+    const session = typeof d["session_id"] === "string" ? d["session_id"] : "";
+    if ((e.type === "stage.completed" || e.type === "stage.failed") && typeof d["duration_s"] === "number") {
+      const key = Object.hasOwn(STAGE_OF, stage) ? STAGE_OF[stage]! : "build";
+      seconds.set(key, (seconds.get(key) ?? 0) + d["duration_s"]);
+    } else if (e.type === "cost") {
+      costs++;
+      if (typeof d["usd"] !== "number" || d["source"] === "cli-invoker-unmetered") unpriced++;
+      else usd.set(COST_KEY(stage), (usd.get(COST_KEY(stage)) ?? 0) + d["usd"]);
+      if (stage === "implement" && session.endsWith("-impl")) firstBuild.add(session);
+    } else if (e.type === "session.started" && d["ultracode"]) ultra.add(session);
+  }
+  const top = [...seconds].sort((a, b) => b[1] - a[1])[0];
+  const all = [...seconds.values()].reduce((n, s) => n + s, 0);
+  if (!top || all <= 0) return null;
+  const name = stageRows([], [], []).rows.find((r) => r.key === top[0])!.name;
+  const minutes = (s: number): string => (s / 60).toFixed(s < 60 ? 1 : 0);
+  const usdAll = [...usd.values()].reduce((n, v) => n + v, 0);
+  const money = costs > 0 && unpriced === 0 ? `, ${(usd.get(top[0]) ?? 0).toFixed(2)} of ${usdAll.toFixed(2)} dollars` : "";
+  const own = [...firstBuild].some((id) => ultra.has(id)) ? " The first build started its own agents." : "";
+  return `Longest part: ${name}, ${minutes(top[1])} min of ${minutes(all)} (${Math.round((top[1] / all) * 100)} percent)${money}.${own}`;
 }
 export const NO_MODEL_COST = "$0.00 (no model was used)";
 /** What the run cost, in the words of the Cost row. */

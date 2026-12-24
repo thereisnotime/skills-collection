@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getRepoIssues, getWorkCaps, startIssues, type IssueAnswer, type IssuesResponse, type WorkCaps } from "../api";
 import { ago, canDo, startQueueLine } from "../lib/model";
-import { Button, Radio, Select, TextField } from "./Controls";
+import { Field, Button, Radio, Select, TextField, Tip } from "./Controls";
+import { BacklogGroups } from "./BacklogGroups";
 import { Empty, ErrorNote, Note, Tag, Time } from "./Status";
 import { BulkBar, DataTable, FilterBar, usePhone, type Column } from "./Table";
 import { usd } from "../lib/pages";
@@ -12,11 +13,13 @@ import { answerText, capWords, costLine, ISSUES_AT_ONCE, issueBlock, keepSelecte
 
 export interface IssuesState { data: IssuesResponse | null; err: string | null; loading: boolean }
 export interface StartOutcome { ok: boolean; text: string; issues: IssueAnswer[] }
+/** The start form with the tries asked for each issue (absent or 1: one try). */
+export type IssuesForm = StartForm & { tries?: number };
 export interface IssuesViewProps {
-  repo: string; st: IssuesState; form: StartForm; busy: boolean; outcome: StartOutcome | null; now?: number;
+  repo: string; st: IssuesState; form: IssuesForm; busy: boolean; outcome: StartOutcome | null; now?: number;
   /** what this Hub can do (GET /v1/work caps): Start is off with canDo's reason when it cannot start or queue; null (an older server) leaves it on */
   caps?: WorkCaps | null;
-  onToggle: (n: number) => void; onAll: () => void; onClear: () => void; onForm: (p: Partial<StartForm>) => void; onStart: () => void; onRefresh: () => void;
+  onToggle: (n: number) => void; onAll: () => void; onClear: () => void; onForm: (p: Partial<IssuesForm>) => void; onStart: () => void; onRefresh: () => void;
 }
 
 /** The reason the list itself turns Start off: it did not load, this machine cannot start runs of the repository, or this Hub can neither start
@@ -37,9 +40,9 @@ export function IssuesView(p: IssuesViewProps) {
   const checkouts = d?.checkouts ?? [];
   const phone = usePhone(); // no two-line rows on a phone: they have no checkbox, and ticking issues is how they are started
   const cols: Column<IssuesResponse["issues"][number]>[] = [
-    { key: "issue", label: "Issue", cell: (i) => <><a className={phone ? "lk-name" : "lk-name lk-cut"} href={i.url} target="_blank" rel="noreferrer" title={i.title}>#{i.number} {i.title}</a>{phone && issueBlock(i) ? <span className="lk-f3 lk-xs lk-line">{issueBlock(i)}</span> : null}{i.last_run ? <span className="lk-f3 lk-xs lk-line">Loki has run on it before</span> : null}</> },
-    { key: "labels", label: "Labels", w: 200, from: 1280, cell: (i) => (i.labels.length ? <span className="lk-line">{i.labels.slice(0, 3).map((l) => <Tag key={l}>{l}</Tag>)}</span> : <span className="lk-f3" title="No labels">-</span>) },
-    { key: "changed", label: "Changed", w: 112, cell: (i) => (i.updated_at ? <Time at={i.updated_at} now={now} /> : <span className="lk-f3" title="Unknown">-</span>) },
+    { key: "issue", label: "Issue", cell: (i) => <><a className={phone ? "lk-name lk-long" : "lk-name lk-cut"} href={i.url} target="_blank" rel="noreferrer">#{i.number} {i.title}</a>{phone && issueBlock(i) ? <span className="lk-f3 lk-xs lk-line">{issueBlock(i)}</span> : null}{i.last_run ? <span className="lk-f3 lk-xs lk-line">Loki has run on it before</span> : null}</> },
+    { key: "labels", label: "Labels", w: 200, from: 1280, cell: (i) => (i.labels.length ? <span className="lk-line">{i.labels.slice(0, 3).map((l) => <Tag key={l}>{l}</Tag>)}</span> : <Tip text="No labels"><span className="lk-f3">-</span></Tip>) },
+    { key: "changed", label: "Changed", w: 112, cell: (i) => (i.updated_at ? <Time at={i.updated_at} now={now} /> : <Tip text="Unknown"><span className="lk-f3">-</span></Tip>) },
     { key: "can", label: "Can start", w: 240, from: 1400, cell: (i) => issueBlock(i) ?? "Yes" },
   ];
   const where: { value: string; label: string }[] = checkouts.map((c) => ({ value: c.id, label: `${c.name}${c.last_seen ? `, Loki last ran there ${ago(c.last_seen, now)}` : ""}` }));
@@ -47,7 +50,7 @@ export function IssuesView(p: IssuesViewProps) {
     <section aria-label="Open issues" data-testid="issues">
       <FilterBar filters={[]} lead={<span className="lk-f2 lk-sm" aria-live="polite">{d ? `${form.selected.length} of ${free} that can start selected${free < d.issues.length ? `, ${d.issues.length - free} cannot start now` : ""}` : "Open issues"}</span>}
         right={<Button icon="running" busy={st.loading} onClick={p.onRefresh}>Refresh</Button>} />
-      {blocked ? <Note tone="warn">{blocked}</Note> : null}
+      {blocked && !st.err && d ? <Note tone="warn">{blocked}</Note> : null}
       {d && !d.prs_checked ? <Note tone="warn">Loki could not read the open pull requests of {d.repo}, so it cannot tell which issues are already in review. Starting is off until a refresh can read them.</Note> : null}
       {d?.truncated ? <p className="lk-f3 lk-xs">Showing the {d.issues.length} newest open issues. {d.repo} has more on GitHub.</p> : null}
       {form.selected.length > 0 && d && !st.err ? (
@@ -56,27 +59,30 @@ export function IssuesView(p: IssuesViewProps) {
         </BulkBar>
       ) : null}
       <div className="lk-scroll" tabIndex={0} aria-label="Open issues of the repository">
+        <BacklogGroups repo={p.repo} />
         <DataTable label="Open issues" columns={phone ? cols.filter((c) => c.key === "issue") : cols} rows={d?.issues ?? []} rowId={(i) => String(i.number)} flush wrap={phone}
           loading={!d && !st.err}
           error={st.err ? <ErrorNote title="The issues did not load" what={st.err} action={<Button onClick={p.onRefresh}>Try again</Button>} /> : undefined}
-          empty={<Empty icon="list" title="No open issues">{p.repo} has no open issues on GitHub.</Empty>}
+          empty={<Empty small icon="list" title="No open issues">{p.repo} has no open issues on GitHub.</Empty>}
           select={{ ids: chosen, column: true, canSelect: (i) => issueBlock(i) === null && d?.can_start !== false,
             onChange: (ids) => { if (ids.size > ISSUES_AT_ONCE && ids.size > chosen.size) { p.onAll(); return; } for (const n of new Set([...chosen, ...ids])) if (chosen.has(n) !== ids.has(n)) p.onToggle(Number(n)); } }} />
       </div>
       {form.selected.length > 0 && d && !st.err ? (
-        <section className="lk-sect" aria-label="Start the selected issues">
+        <div className="lk-pad"><section className="lk-sect" aria-label="Start the selected issues">
           <h2>How to start them</h2>
           <Radio name="iss-where" label="In Loki's own copy of the repository on this machine" checked={form.where === "managed"} onChange={() => p.onForm({ where: "managed" })} />
           {checkouts.length === 0 ? <p className="lk-f3 lk-xs">No folder on this machine has run Loki on this repository yet.</p> : (
             <>
               <Radio name="iss-where" label="From a folder on this machine" checked={form.where === "checkout"} onChange={() => p.onForm({ where: "checkout", checkout: form.checkout ?? checkouts[0]?.id ?? null })} />
-              {form.where === "checkout" ? <><Select label="Folder to start from" value={form.checkout} options={where} onChange={(v) => p.onForm({ checkout: v || null })} /><p className="lk-f3 lk-xs">Each run works in its own copy of it. Changes you have not committed are not included, and the folder is not changed.</p></> : null}
+              {form.where === "checkout" ? <><Field label="Folder to start from">{(f) => <Select id={f.id} label="Folder to start from" value={form.checkout} options={where} onChange={(v) => p.onForm({ checkout: v || null })} />}</Field><p className="lk-f3 lk-xs">Each run works in its own copy of it. Changes you have not committed are not included, and the folder is not changed.</p></> : null}
             </>
           )}
           <TextField label="Cost cap per run in USD (optional)" help="Leave empty and each run continues until it is done." inputMode="decimal" placeholder="No cap" value={form.cap} onChange={(e) => p.onForm({ cap: e.target.value })} error={form.cap.trim() !== "" && bar.cap === null ? "Write a number, such as 5 or 2.50." : undefined} />
-          {bar.count > 1 ? <Select label="How many at once" value={String(bar.parallel)} options={Array.from({ length: Math.min(bar.count, PARALLEL_MAX) }, (_, k) => ({ value: String(k + 1), label: String(k + 1) }))} onChange={(v) => p.onForm({ parallel: Number(v) })} /> : null}
+          {bar.count > 1 ? <Field label="How many at once">{(f) => <Select id={f.id} label="How many at once" value={String(bar.parallel)} options={Array.from({ length: Math.min(bar.count, PARALLEL_MAX) }, (_, k) => ({ value: String(k + 1), label: String(k + 1) }))} onChange={(v) => p.onForm({ parallel: Number(v) })} />}</Field> : null}
+          <Field label="Tries" help="More than one: if the first try of an issue does not pass every check, Loki makes the others and keeps the one the checks favour.">{(f) => <Select id={f.id} label="Tries" value={String(form.tries ?? 1)} options={["1", "2", "3", "4", "5", "6"].map((n) => ({ value: n, label: n }))} onChange={(v) => p.onForm({ tries: Number(v) })} />}</Field>
+          {(form.tries ?? 1) > 1 ? <p className="lk-text lk-f2">Up to {form.tries} tries for each issue, so up to {form.tries} times the cost of each. {bar.cap === null ? "No cost limit is set." : "The cost you set holds for all tries of one issue together."}</p> : null}
           <p className="lk-text lk-f2">{costLine(bar, usd)}</p>
-        </section>
+        </section></div>
       ) : null}
       {p.outcome ? (
         <section className="lk-sect" aria-label="Result of the start">
@@ -88,13 +94,13 @@ export function IssuesView(p: IssuesViewProps) {
   );
 }
 
-const EMPTY: StartForm = { selected: [], cap: "", parallel: PARALLEL_DEFAULT, where: "managed", checkout: null };
+const EMPTY: IssuesForm = { selected: [], cap: "", parallel: PARALLEL_DEFAULT, where: "managed", checkout: null };
 
 /** Loads the open issues (on mount, after a start, and on Refresh; each load asks GitHub twice, so never on a timer). Repo.tsx keys the card by the
  *  repository, so another repository gets a new card; a start's answer that comes back after that is dropped (the alive check), never shown on it. */
 export function IssuesCard({ repo }: { repo: string }) {
   const [st, setSt] = useState<IssuesState>({ data: null, err: null, loading: true });
-  const [form, setForm] = useState<StartForm>(EMPTY);
+  const [form, setForm] = useState<IssuesForm>(EMPTY);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<StartOutcome | null>(null);
   const [caps, setCaps] = useState<WorkCaps | null>(null);
@@ -112,7 +118,7 @@ export function IssuesCard({ repo }: { repo: string }) {
     const body = startBody(repo, form, st.data ? st.data.prs_checked : true, listBlock(st, caps));
     if (!body || busy) return;
     setBusy(true); setOutcome(null);
-    startIssues(body)
+    startIssues({ ...body, ...((form.tries ?? 1) > 1 ? { tries: form.tries } : {}) })
       .then((r) => { if (!alive.current) return; setOutcome({ ok: r.ok, text: outcomeText(r.ok, r.issues, r.ok ? undefined : r.error, capWords(body.per_run_usd, body.numbers.length, usd)), issues: r.issues }); if (r.ok) setForm((f) => ({ ...f, selected: [] })); })
       .catch((e: unknown) => { if (alive.current) setOutcome({ ok: false, text: (e as Error).message || "The start failed.", issues: [] }); }) // a lost answer says runs may have started (api.ts)
       .finally(() => { if (!alive.current) return; setBusy(false); load(); });

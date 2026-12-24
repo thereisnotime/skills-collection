@@ -1,10 +1,13 @@
+import { promises as fs } from "fs"
 import path from "path"
+import { isContainedPath } from "../targets/managed-artifacts"
 import { parseFrontmatter } from "../utils/frontmatter"
 import { assertSafePathSegment, readJson, readText, pathExists, walkFiles } from "../utils/files"
 import type {
   ClaudeAgent,
   ClaudeCommand,
   ClaudeHooks,
+  ClaudeInlineHooks,
   ClaudeManifest,
   ClaudeMcpServer,
   ClaudePlugin,
@@ -19,9 +22,9 @@ export async function loadClaudePlugin(inputPath: string): Promise<ClaudePlugin>
   const manifest = await readJson<ClaudeManifest>(manifestPath)
   if (manifest.name !== undefined) assertSafeComponentName(manifest.name, "plugin", manifestPath)
 
-  const agents = await loadAgents(resolveComponentDirs(root, "agents", manifest.agents))
-  const commands = await loadCommands(resolveComponentDirs(root, "commands", manifest.commands))
-  const skills = await loadSkills(resolveComponentDirs(root, "skills", manifest.skills))
+  const agents = await loadAgents(await resolveMarkdownComponentPaths(root, "agents", manifest.agents))
+  const commands = await loadCommands(await resolveMarkdownComponentPaths(root, "commands", manifest.commands))
+  const skills = await loadSkills(await resolveComponentDirs(root, "skills", manifest.skills))
   const hooks = await loadHooks(root, manifest.hooks)
 
   const mcpServers = await loadMcpServers(root, manifest)
@@ -72,8 +75,8 @@ function assertSafeComponentName(name: unknown, kind: string, sourceFile: string
   for (const part of name.split(":")) assertSafePathSegment(part, label)
 }
 
-async function loadAgents(agentsDirs: string[]): Promise<ClaudeAgent[]> {
-  const files = await collectMarkdownFiles(agentsDirs)
+async function loadAgents(agentPaths: string[]): Promise<ClaudeAgent[]> {
+  const files = await collectMarkdownFiles(agentPaths)
 
   const agents: ClaudeAgent[] = []
   for (const file of files) {
@@ -93,8 +96,8 @@ async function loadAgents(agentsDirs: string[]): Promise<ClaudeAgent[]> {
   return agents
 }
 
-async function loadCommands(commandsDirs: string[]): Promise<ClaudeCommand[]> {
-  const files = await collectMarkdownFiles(commandsDirs)
+async function loadCommands(commandPaths: string[]): Promise<ClaudeCommand[]> {
+  const files = await collectMarkdownFiles(commandPaths)
 
   const commands: ClaudeCommand[] = []
   for (const file of files) {
@@ -152,43 +155,38 @@ async function loadHooks(root: string, hooksField?: ClaudeManifest["hooks"]): Pr
     hookConfigs.push(await readJson<ClaudeHooks>(defaultPath))
   }
 
-  if (hooksField) {
-    if (typeof hooksField === "string" || Array.isArray(hooksField)) {
-      const hookPaths = toPathList(hooksField)
-      for (const hookPath of hookPaths) {
-        const resolved = resolveWithinRoot(root, hookPath, "hooks path")
-        if (await pathExists(resolved)) {
-          hookConfigs.push(await readJson<ClaudeHooks>(resolved))
-        }
-      }
-    } else {
-      hookConfigs.push(hooksField)
+  for (const source of hooksField ? [hooksField].flat() : []) {
+    if (typeof source !== "string") {
+      hookConfigs.push(wrapInlineHooks(source))
+      continue
     }
+    const resolved = await resolveListedPath(root, source, "hooks path")
+    hookConfigs.push(await readJson<ClaudeHooks>(resolved))
   }
 
   if (hookConfigs.length === 0) return undefined
   return mergeHooks(hookConfigs)
 }
 
+/** Claude Code loads `.mcp.json` first and merges what the manifest declares into it. */
 async function loadMcpServers(
   root: string,
   manifest: ClaudeManifest,
 ): Promise<Record<string, ClaudeMcpServer> | undefined> {
-  const field = manifest.mcpServers
-  if (field) {
-    if (typeof field === "string" || Array.isArray(field)) {
-      return mergeMcpConfigs(await loadMcpPaths(root, field))
-    }
-    return field as Record<string, ClaudeMcpServer>
-  }
-
+  const configs: Record<string, ClaudeMcpServer>[] = []
   const mcpPath = path.join(root, ".mcp.json")
   if (await pathExists(mcpPath)) {
-    const raw = await readJson<Record<string, unknown>>(mcpPath)
-    return unwrapMcpServers(raw)
+    configs.push(unwrapMcpServers(await readJson<Record<string, unknown>>(mcpPath)))
   }
 
-  return undefined
+  const field = manifest.mcpServers
+  if (typeof field === "string" || Array.isArray(field)) {
+    configs.push(...(await loadMcpPaths(root, field)))
+  } else if (field) {
+    configs.push(field)
+  }
+
+  return field || configs.length > 0 ? mergeMcpConfigs(configs) : undefined
 }
 
 function parseAllowedTools(value: unknown): string[] | undefined {
@@ -205,16 +203,42 @@ function parseAllowedTools(value: unknown): string[] | undefined {
   return undefined
 }
 
-function resolveComponentDirs(
+async function resolveComponentDirs(
   root: string,
   defaultDir: string,
   custom?: string | string[],
-): string[] {
+): Promise<string[]> {
   const dirs = [path.join(root, defaultDir)]
   for (const entry of toPathList(custom)) {
-    dirs.push(resolveWithinRoot(root, entry, `${defaultDir} path`))
+    dirs.push(await resolveListedPath(root, entry, `${defaultDir} path`))
   }
   return dirs
+}
+
+/**
+ * Claude Code scans the default `agents/` or `commands/` directory only when the manifest leaves the key unset:
+ * listed paths replace it. A listed file must be Markdown.
+ */
+async function resolveMarkdownComponentPaths(
+  root: string,
+  defaultDir: string,
+  custom?: string | string[],
+): Promise<string[]> {
+  if (custom === undefined) return [path.join(root, defaultDir)]
+  const label = `${defaultDir} path`
+  const paths: string[] = []
+  for (const entry of toPathList(custom)) {
+    const resolved = await resolveListedPath(root, entry, label)
+    if (!resolved.endsWith(".md") && (await fs.stat(resolved)).isFile()) {
+      throw new Error(`Invalid ${label}: ${entry}. Files must be Markdown (.md).`)
+    }
+    paths.push(resolved)
+  }
+  return paths
+}
+
+async function isRegularFile(filePath: string): Promise<boolean> {
+  return (await pathExists(filePath)) && (await fs.stat(filePath)).isFile()
 }
 
 function toPathList(value?: string | string[]): string[] {
@@ -223,9 +247,13 @@ function toPathList(value?: string | string[]): string[] {
   return [value]
 }
 
-async function collectMarkdownFiles(dirs: string[]): Promise<string[]> {
-  const entries = await collectFiles(dirs)
-  return entries.filter((file) => file.endsWith(".md"))
+async function collectMarkdownFiles(paths: string[]): Promise<string[]> {
+  const files = new Set<string>()
+  for (const entry of paths) {
+    const entryFiles = (await isRegularFile(entry)) ? [entry] : await collectFiles([entry])
+    for (const file of entryFiles) files.add(file)
+  }
+  return [...files].filter((file) => file.endsWith(".md"))
 }
 
 function deriveMarkdownStem(filePath: string): string {
@@ -240,6 +268,11 @@ async function collectFiles(dirs: string[]): Promise<string[]> {
     for (const file of entries) files.add(file)
   }
   return [...files]
+}
+
+/** Claude Code declares inline manifest hooks as the bare event map, without the `hooks` key a hooks file has. */
+function wrapInlineHooks(inline: ClaudeInlineHooks): ClaudeHooks {
+  return "hooks" in inline ? (inline as ClaudeHooks) : { hooks: inline }
 }
 
 function mergeHooks(hooksList: ClaudeHooks[]): ClaudeHooks {
@@ -261,11 +294,8 @@ async function loadMcpPaths(
 ): Promise<Record<string, ClaudeMcpServer>[]> {
   const configs: Record<string, ClaudeMcpServer>[] = []
   for (const entry of toPathList(value)) {
-    const resolved = resolveWithinRoot(root, entry, "mcpServers path")
-    if (await pathExists(resolved)) {
-      const raw = await readJson<Record<string, unknown>>(resolved)
-      configs.push(unwrapMcpServers(raw))
-    }
+    const resolved = await resolveListedPath(root, entry, "mcpServers path")
+    configs.push(unwrapMcpServers(await readJson<Record<string, unknown>>(resolved)))
   }
   return configs
 }
@@ -287,5 +317,23 @@ function resolveWithinRoot(root: string, entry: string, label: string): string {
   if (resolvedPath === resolvedRoot || resolvedPath.startsWith(resolvedRoot + path.sep)) {
     return resolvedPath
   }
-  throw new Error(`Invalid ${label}: ${entry}. Paths must stay within the plugin root.`)
+  throw outsideRootError(label, entry)
+}
+
+/** Claude Code rejects a manifest component path that doesn't exist or resolves outside the plugin root. */
+async function resolveListedPath(
+  root: string,
+  entry: string,
+  label: string,
+): Promise<string> {
+  const resolved = resolveWithinRoot(root, entry, label)
+  const realPath = await fs.realpath(resolved).catch(() => {
+    throw new Error(`Invalid ${label}: ${entry}. Path not found.`)
+  })
+  if (!isContainedPath(await fs.realpath(root), realPath)) throw outsideRootError(label, entry)
+  return resolved
+}
+
+function outsideRootError(label: string, entry: string): Error {
+  return new Error(`Invalid ${label}: ${entry}. Paths must stay within the plugin root.`)
 }

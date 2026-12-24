@@ -5,6 +5,1966 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.85.3 - A failed test is told once, and never as no test at all
+
+### Fixed
+- A run whose test ran and failed no longer also lists "no tests ran" among what is left.
+- When the code host does not answer, a run asks it once for the repository's merged pull requests, not once in each stage.
+
+## v13.85.2 - The Hub shows each person what they may see, and the last small Hub faults are gone
+
+### Fixed
+- A member of an organisation no longer meets errors on pages that ask for something only the owner of the Hub may read: the page now shows what that person can see.
+- The j and k keys step through the rows of Work and the other lists again, as the keyboard help says.
+- Work done in a folder with no remote shows the name of its folder on Home and on Work, in place of no repository at all.
+- A card that Loki goes on with by itself says so again on a Hub with organisations turned off.
+- Montrics opens in about half the time on a Hub with many runs.
+- A long branch name no longer pushes the pull request checks page sideways on a phone.
+
+### Removed or replaced
+- The inline styles of the security page; it uses the shared parts now.
+
+## v13.85.1 - A Hub on PostgreSQL works again, the backlog starts again, and seven small Hub fixes
+
+### Fixed
+- **A Hub on PostgreSQL works again.** Since 13.83.0 marking a run ready, merging, publishing and every other step that first asks whether a stop is in force ended with "The Hub hit a problem it did not expect". Hubs on the built-in store were not touched by this.
+- **`loki backlog` and work split into parts start again.** Since 13.43.0 they ended with a Python error about a module that is gone, before any work began.
+- **A question stays a question.** On changes of medium risk, a fix round could end because the request and a test disagree. Loki had put the full test suite off and then never ran it, so the run ended as FAILED, or its receipt promised a suite run that never came. The suite now runs at that point, and you get the question and the command that answers it. Since 13.30.0.
+- **"Going on after a restart" goes on with all of the work.** It passed over work whose page nobody had opened since the run began. Since 13.46.0.
+- **Settings can be saved on a Hub that others reach.** Events sent out, stations, playbooks, team budgets, version rules, edge replays and saved environments answered "not found" when the Hub listened beyond its own computer. The same people as before may change them. Since 13.24.0 to 13.28.0.
+- **Learning finds a repository whose folder has another name.** Learning in the Hub, and what Loki may do alone, said there was no checkout when the folder was not called like the repository.
+- **The list at the end of a run matches its count.** Items that were counted as one line were listed one by one, and two findings of a review could be written as one. Since 13.48.0.
+- **Going on with only the open checks costs no model call for the text about the change.** The sentences of the earlier run stay, and the end of the run and the receipt name the same cost. Since 13.56.0.
+- **"See it" explains what a picture is only when there is one.** It also said so beside lines that have no picture.
+- **"Needs you" is one number.** The Work tab and Home show the same count, and the Work tab says so when Home lists more than work.
+- **Times are true.** A recurring job says when it starts next, such as "in 3h", and the time on running work moves while you watch it.
+- **Cards and titles say which work they mean.** A paused run is named by its task and repository, and a run whose task has not been read says so instead of showing an id.
+- **One name for one step.** The page of a piece of work calls it "Check" everywhere, and the Work list marks recurring runs as the Table view does.
+- **`loki practice --help`** prints its help and exits 0.
+- **A step in a container that ends while Loki looks at it** is no longer read as lost.
+
+### Changed: please read
+- A run of medium risk that ends in such a question takes as much longer as your full test suite needs.
+- The page that explains the measures words "kept" as it is counted: a change nobody else reviewed counts only when it was VERIFIED and every host check was green.
+
+### Removed or replaced
+- Two places started the GitHub command line by themselves; they use the shared call now.
+
+## v13.85.0 - Services for a pull request's tests, npm packages by name, and one road for a workspace
+
+### New
+- **Services beside the box:** `loki verify-pr` starts the services and databases that the base commit's CI file names, or its compose file when the CI file names none, on a network with no way out. Every run gets them new, and they answer under their own names, not localhost. A service Loki cannot see listening is named as not prepared.
+- **npm packages by name:** in a container session of a goal, in a GitHub repository with an npm lock, a package the lock does not hold needs the leave you gave the goal, and so does each new package it brings with it. Outside a container, without a goal or without an npm lock, nothing closes.
+- **Unsteady tests are remembered:** with `--label-version 2`, `loki verify-pr` keeps the tests whose result changed on the same code and names them the next time. Jest test files are run in a second order too.
+- **A workspace runs as one goal:** `loki workspace run` and `loki start --workspace` use the same work orders, ledger and questions as a goal. The workspace's own integration command runs on the final trees and can only lower the label. A member that names no path and has no checkout is still cloned into `~/.loki/repos`; when one cannot be cloned, nothing starts and one sentence says why.
+- **An agent's name on a runner's work:** a session started from the queue or with a run token carries its own read-only agent token.
+
+### Changed: please read
+- `loki start --workspace NAME --deploy` now deploys the finished change through a target: add `--target NAME`, listed in the `.loki/policies.json` of each repository it changes. They move in the order of the goal, and the ones that moved are taken back when a later one fails. Production still needs a named person's yes for each build, and the build on staging first; a repository that several work orders changed cannot reach production this way, because no single run sealed its final files. Without a target only `--destination preview` works; anything else is refused before the goal starts.
+- With a target, a workspace start refuses `--health-url`, `--health-match`, `--auto-rollback`, `--canary`, `--env-file` and `--domain`. A target of provider `cli` takes only previews of a workspace change.
+- A workspace run no longer selects only the affected repositories, and no longer writes its own integration record. The signed statement of the goal takes the place of the workspace's signed composite.
+- The pull requests of a workspace run name each other, the merge order and the signed statement in their text, no longer in a comment.
+- The `loki.yaml` of the checkout a workspace run works from must name the workspace. One kept only in `~/.loki/loki.yaml` or in a folder that is not a member is not enough.
+- These `loki.yaml` workspace keys no longer affect a run, and it names the ones you still have once at its start: `concurrency`, `plan`, `affected`, `setup`, `integration_files`, `integration.timeout_s` and `integration.per_stage`. The variables `LOKI_WORKSPACE_CONCURRENCY`, `_AFFECTED`, `_PLAN`, `_COMMENT`, `_LAUNCHER` and `_VERIFY` no longer do either.
+- `loki workspace status` lists only runs made by older versions. See a new run with `loki status`.
+- A goal started in a repository that belongs to a workspace runs the workspace's integration command too.
+- A workspace goal keeps the cost limit you set.
+- In a goal's container session with the npm gate, `npm audit` is refused.
+- A repository with one test suite at its root now gets your stored test values on the change, the base and the merge, masked in everything kept. Before, only package suites got them.
+- An ordinary run counts edits outside its own plan's files, as the parts of a goal already do.
+- The command log of a run holds every command, also one with no timing ("not timed"), and counts a repeated command each time.
+- A package name such as one containing "token" can now be asked for and allowed by name.
+- Labels are given by the same rules as before. A test with a history, or a red workspace check, can only take a label away.
+
+### Removed or replaced
+- The sentence "Service containers are not started".
+- The old workspace runner, its pull request comment and its choice of affected repositories; a workspace run is a goal now, and `loki wide` says which repositories a change touches.
+- The reason "Jest picks the order of the test files".
+
+### Not in this version
+- A session on the Kubernetes box driver: a cluster box has no gate of its own, so a session there would carry the model key.
+- The batch landing code for groups stays, because the group road still uses it.
+
+## v13.84.0 - The Hub says when a run used something withdrawn, and the proof comment keeps its history
+
+### New
+- **A run that used something withdrawn says so in the Hub:** on a run's page, inside "What it reached and who acted", one quiet line reads "Note: this run used N items that were later withdrawn." It is the sentence `loki status` already prints, and it shows where the run's record is on the Hub's machine. The label of the run does not change.
+- **The proof comment keeps its history:** with proof publishing on (`LOKI_PROOF_ON_PR=1`, off unless you set it), the comment now holds one entry for each head commit. The newest is open; earlier ones are folded and name the commit and the result. Where your workflow uploaded the run's folder, the entry names the pictures and the recording on separate lines with the link.
+- **The agent contract on a runner:** in a source checkout, `bun loki-ts/scripts/conformance.ts --adapter <name> --runner` runs the time bound and canary cases with what a runner's worker is started with, on the stand-in model.
+
+### Fixed
+- A slow publish no longer writes an older proof over the proof of a newer head commit: the head is asked for just before the write.
+
+### Changed: please read
+- `python3 dashboard/audit.py verify|tip|prefix <dir>` is now `python3 autonomy/lib/audit_verify.py verify|tip|prefix <dir>`. It still reads a log an older version wrote. The old path has no forwarding line.
+- The deployment guide lists what must hold before the Hub's one-file store could go. Postgres stays the way to more than one replica.
+
+### Removed or replaced
+- `tools/outcome-router.py`. Nothing called it.
+- The folder `dashboard/` and the Python package of that name. The project list that `loki stop` and `loki projects` use moved to `autonomy/lib/project_registry.py`.
+- The overwrite of the proof comment at every new commit.
+
+### Not in this version
+- `loki trigger` and its server stay: the chart's receiver and the PagerDuty, Linear, Jira and Teams doors have no other home yet.
+- The bash CLI is not ported in full, and other shipped Python stays.
+
+## v13.83.0 - Agents are named, leave a fuller record, can ask first and can be stopped
+
+### New
+- **The command record:** the commands a session's output reported are kept on the run's record, masked before they are stored. The Safety part of a run shows how many there were and lists them; where the full list is not on the Hub it shows the longest of each session and how to print the rest with `loki runs --network <run> --commands`. A command reported without a time, or repeated word for word, may be missing from the count.
+- **One trace for a goal:** a goal has its own span, every run of the goal hangs under it, and tool calls are spans of their session.
+- **A preview deploy can wait for you:** once a goal has been given leave, a preview deploy outside that leave is held with a question. It is also held if the Hub refuses or does not answer. With no Hub, or no leave ever given for the goal, it deploys as before. Merging still follows your merge policy.
+- **Answer a question on the goal's page:** choose "Only this once", "For this repository" or "For this goal". `loki control grants give` takes the same choice with `--widen`. Leave is not used while the goal's work is stopped.
+- **Walls above the container:** when a run uses the container box driver with a stronger runtime class, a required level above the container is checked against that class. The statement names the wall and says DNS was not checked. The statement schema is now version 3.
+- **Named agents:** commits carry a Loki-Agent line, notes and facts record the agent that made them, and the AI marker on a pull request names the agent when AI marking is on. An agent's token stops working when its session ends or a stop reaches its run, goal or organisation.
+- **A note when something was withdrawn:** a run that used a note, fact or lesson that was later withdrawn says so under its label and in `loki status`. The label itself does not change.
+- **Edits outside the plan:** where a part of a goal has a list of files in its plan, edits outside the list are counted.
+- **A rule that stops the run:** with LOKI_WATCH_STOP_AT you set the counts at which a run is stopped on the Hub. With no Hub, or when the Hub refuses, the run pauses. Without the setting no rule stops a run. Safety shows that a run was stopped and why.
+- **Stop one goal or one organisation from the Hub:** you give a reason and type a word to confirm, and the stop stays until a person lifts it. Parts of a goal that were started without a runner go on; use Stop on the goal's page for those. A goal stop does not hold back a merge already armed or a staging deploy; stopping the organisation or everything does.
+- **Where a run was built:** the run page shows the endpoint and the label rules version beside the adapter and the model.
+
+### Fixed
+- Pressing Stop again finishes a stop that was cut off halfway.
+- With LOKI_TENANCY=0 a standing take goes on.
+- A task that comes from chat no longer carries channel, here or group marks.
+
+### Replaced or removed
+- The longest five commands as the only list of what a session ran.
+- The fixed container or none level when a required isolation level is checked.
+- The count of edits read from refusal wording, where the plan has a file list.
+- The stop dialog that could only stop everything.
+- The missing agent name on notes and facts a session made.
+
+## v13.82.0 - Loki ships less and says only what is true
+
+### New
+- **More than one Hub server on Kubernetes and ECS:** the autonomi chart and the ECS task take a Postgres database from a Secret you made (for the chart, `controlplane.database.existingSecret` with the key `LOKI_CONTROL_DB`). The chart allows more than one replica only with it, and a SQLite file keeps exactly one writer. Several Hubs on one database have not yet been run on a real cluster or ECS service.
+- **opencode is compared by checksum on Linux:** the pinned opencode version now has checksums for Linux x64 and arm64 beside macOS. A binary that does not match stops the run before any model spend.
+- **The unattended helper names a path that survives an update:** when the `loki` on your PATH leads to this install, the login unit names it, so an update does not leave the unit pointing at a folder that is gone. The unattended status says when the installed unit names a missing program or comes from another version, and how to fix it.
+
+### Changed: please read
+- **Kubernetes:** a Postgres address in `config.controlDb`, or `LOKI_CONTROL_DB` in `controlplane.extraEnv`, is now refused, so it is never written into a manifest. Put it in a Secret and set `controlplane.database.existingSecret`.
+- **Kubernetes, enterprise values:** the network rule lets the Hub reach only DNS and its own namespace. With a database outside the cluster, add the rule described in that values file.
+- **Kubernetes and ECS storage:** with the database Secret, the Hub's `/data` folder is temporary storage and is lost when the pod or task is replaced.
+- **ECS:** the sample task no longer mounts an EFS volume or uses SQLite, and needs the `loki/control-db` secret. The new database starts empty, so copy existing runs first with `loki control copy`. The ECS README also gives the one-task SQLite form.
+- **opencode on musl systems, or x64 processors without AVX2:** opencode ships a different binary there, which has no checksum and is refused. `--allow-unpinned-agent` lets it run.
+- A wrong VERIFIED label has its own report form, now linked from the launch page.
+- The launch page says that the loki-seal plugin is for Claude Code only.
+- The README's install step names the coding agents Loki works with.
+- Labels are given by the same rules as before.
+
+### Removed or replaced
+- `loki audit scan`, `loki audit --preset` and `loki audit --export` now exit 2. Use `loki verify`.
+- `loki proof releases` and `loki receipt releases` now exit 2. Use `git tag --sort=-v:refname`.
+- The classic Python under `dashboard/` that only those commands called.
+- The MCP tools `loki_code_search` and `loki_code_search_stats`, which needed a container started by hand, and the `search` profile in the Docker Compose file. Ask `loki_graph_query` or the project model instead. An existing `chroma-data` volume is not deleted.
+- The ChromaDB line in `loki doctor`: nothing uses that server any more.
+- Six scripts under `tools/`: `index-codebase.py`, `token-guard.py`, `estimate-run.py`, `model-advisor.py`, `calibration-audit.py` and `preflight.sh`.
+- Shipped lines: 145148 (python 20507, bash 39093, typescript 37112, javascript 4090, other 44346); net change since v13.79.0: -3765.
+
+## v13.81.0 - One pull request per issue, with its proof, repaired in place
+
+### New
+- **The proof on the pull request:** with `LOKI_PROOF_ON_PR=1` ("Publish the proof on the pull request", off by default) a run and `loki verify-pr reseal --post` write one comment named "Loki proof" for the head commit. A later push replaces it. It is written with your own `gh` sign-in as a person; a workflow's own token is not one. Pictures are linked when your workflow uploads them and names the artifact in `LOKI_PROOF_ARTIFACT`; otherwise the comment says they are not attached. If it cannot be written you get a warning and the run goes on.
+- **Tests that need a value:** the test values you gave for a repository's preview and staging places now reach the package test suites too, on the change, its base and the merge. They are masked in what Loki keeps. A repository with a single suite at its root does not get them yet.
+- **verify-pr prepares the sandbox like your CI:** the steps your CI file lists before its test step run first, in a tree with a git repository, with stand-in values for env names that have no plain value. Steps that call an action or need a value Loki does not have are left out. Service containers are not started. The result says what was run and left out.
+
+### Changed: please read
+- `loki issues run` and `loki issues watch` no longer skip an issue only because it has an open pull request of Loki's. The work goes on in that pull request, and that costs like any other run. It stays as it is, with the reason printed, when nothing moved there since the last try, when it came from a fork, when the steward label is on it, when it is one part of a split issue, when it was opened for another issue, or when you start with `--no-pr`. A pull request that somebody else reviews is left alone.
+- In the `--json` plan, an issue that goes on in its pull request has the decision `go_on`.
+- A new pull request names the older ones of the same issue that are not verified. They are no longer closed unasked: set `LOKI_ISSUES_CLOSE_OLDER=1`, and a newer verified one closes them.
+- A pull request for one part of a split issue says which part on its Refs line.
+- "Fix the red check" in the Hub now starts with that check: its name and the end of its output go to the run. Nothing is started when the check is no longer red, or when the repository belongs to another organisation.
+- With `--label-version 2`, verify-pr also runs the base tests with the test files in another order where it can. A test that changes its result does not count there.
+- A verify-pr run does not count when a setup step wrote a file the tests load.
+
+### Fixed
+- A repair that came after a pull request merged by rebase was not seen, because only its last commit was read. The commits it landed are read now.
+
+### Removed or replaced
+- The skip of every issue with an open pull request of Loki's.
+- The empty request behind "Fix the red check".
+- The unasked closing of older pull requests.
+- An internal helper that nothing called.
+
+## v13.80.0 - What you meant is read once, and Loki can practise on your past work
+
+### New
+- **Practice on past work:** `loki practice N` takes the N newest merged changes of your repository that somebody other than their author reviewed, builds each one again from the code as it was before, with only the title and body of its issue, and scores it by the tests that change added: they must fail before and pass on Loki's change. The answer is your own number, "Built: K of N reviewed past changes", with the cost and the time. It needs Bun, Docker and gh, and says so before the price when Docker is not running.
+- **Only reviewed merges count:** a review by the author or by a bot is none, the same rule as in `loki verify-pr --history`. When fewer than N were reviewed, practice says how many of the last merged changes were, and takes those. `--unreviewed`, or the box in the Hub, fills up with the others, and their result is a line of its own.
+- **Your own sign-in:** a practice build signs in to the model as `loki start` does, with your Claude command line login, your provider settings or a key in your environment. Its home folder holds nothing Loki keeps about the repository, and your GitHub login is withheld from it.
+- **The price first:** before it starts, practice shows what N is likely to cost, from the runs already finished on this repository. With no finished run it says the price is not measured. It starts only when a person says yes; an agent session cannot start it.
+- **It stays a rehearsal:** practice opens no pull request and pushes nothing. Each build starts from a tree with no history and no remote, without your GitHub token, and a score does not count when the build's record shows it looked at the merged change, your checkout, or your earlier Claude sessions about it. It changes no label and no setting, and its numbers are kept apart from every other number.
+- **Limits and Stop:** an admin's spend limit and model endpoint list are asked about before each build. You can stop a practice, and Stop everything ends it too. If a practice dies before its end, running `loki practice` again shows the price of what is left and goes on after your yes. A build whose practice was killed ends within seconds and does not go on spending.
+- **Practice in the Hub:** the About tab of a repository has a section "Practice on past work" with the same answer, one row per past change, the price before a start and Stop. A start that fails after the press, for example because gh is not signed in or Docker is not running, shows its reason there.
+- **One recorded reading of the task:** the model says how it read the request: whether a changelog line is wanted, whether every place is meant, whether formatting or lint changes were asked for, and whether the issue offers choices and which it prefers. A point has to quote your own words, not a comment, or it is dropped. The reading is kept in the run's record, and later steps and retries use it.
+- **How the task was read, in the receipt:** a receipt has a line for each point, in plain words, so a wrong reading can be seen.
+- **Correct a reading in the Hub:** the section "How Loki read it" shows the reading, and while the run works each line has "Not what I meant". The run reads the correction before its next plan or build session. "What was asked" now opens with the list of what was asked.
+
+### Changed: please read
+- Loki no longer guesses these things from lists of words. When the model gave no reading, the receipt says so once and each step keeps to its careful side: the repository's own changelog rule is followed, formatting and lint edits are left out of the commit except in files the task names, and no choice is assumed.
+- When a person answered a question about a choice the issue offers, their answer stands. A line that settled the same choice another way, from the repository's tests or comments, is no longer given beside it.
+- A change that edits a function the task did not name is set aside for a look unless your own words say that every place is meant. Words such as "all" or "any" elsewhere in the task no longer lift this, so it applies to more tasks and can lower a label.
+- With no reading of its size, a task is planned as a normal one, or a large one when its structure shows it. The settings `LOKI_E10_SMALL_MAX_CHARS` and `LOKI_E10_SMALL_NO_RUNNER` are gone.
+- An open choice is now settled after Loki has read the task. A run that stops early, because the work is already done or does not belong to this repository, leaves the choice open.
+- A reading gives no permission.
+
+### Removed or replaced
+- The word lists that guessed choices and preferences in an issue.
+- The word list that guessed whether a task covers more than one place.
+- The word lists that guessed whether formatting or lint changes were asked for.
+- The word pattern that guessed whether a changelog line was not wanted.
+- The rule that sized a task by its number of characters, with `LOKI_E10_SMALL_MAX_CHARS` and `LOKI_E10_SMALL_NO_RUNNER`.
+
+### Not in this version
+- A change with no added test, or no issue that can be read, is counted as having nothing to judge by.
+- Each build runs with its own temporary home folder. A program in your Claude settings that fetches a key and reads other files of your home folder may not find them, and the change then reads "Could not run".
+- Practice spending is not part of an admin's totals.
+- Practice tries each past change once, and does not start by itself.
+
+## v13.79.0 - What you see in the Hub you can do there
+
+### New
+- **Check it in the running app:** the See it part of a piece of work has a button that starts Loki's own look at the running product. Loki opens the app and tries each line of the acceptance list. It uses model calls, so it starts only when a person presses it. Beside the button is what earlier checks of the repository cost, or a line saying this is not measured yet. It needs a finished run with an acceptance list.
+- **Where the check runs:** on the Hub's computer when the run's folder is there, or else on a connected runner of this version, which keeps to your organisation's allowed model endpoints.
+- **Stop the check:** ends the check and stops the app it started. Stop everything, and a stop of an organisation, end these checks too.
+- **Stop on running work:** the owner of the Hub can stop a run from its row in the Work list, and a running piece of work has a Stop. It asks once and says what is kept.
+- **What a runner proved:** lines Loki checked on a runner now show in See it with their pictures, as they do for work built on the Hub's computer.
+- **Why a line was not shown:** See it gives the reason under the line.
+- **Steps in the pull request:** the Before / After part of a pull request lists the steps Loki took for that change.
+
+### Changed: please read
+- Stopping a single run does not end a check that is already running for it. Use "Stop the check" for that.
+- On a phone, the Table view of the Work list has no Stop. The List view has it.
+- A running piece of work opens on What was asked. What is left opens first once the run has ended.
+- A run with nothing checked or held no longer says how many things are left.
+- While a run works, its lines read "Not checked yet" and nothing is counted as missing.
+- The card "Shown by using the app" moved from History to See it.
+- The package is smaller: the Ask tools now run from the Hub's own server file. Asking in the Hub works as before. If a script of yours started `dist/ask-tools-server.js` by its path, start `dist/server.js --ask-tools` instead, and change a `LOKI_ASK_TOOLS_SERVER` setting that names the old file.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge or start spending by itself.
+
+### Fixed
+- Stopping `loki app-proof run`, with Ctrl-C for example, now also stops the app it started.
+- An error line and its button no longer both say "Try again".
+- Raw notes of the engine on the Work pages are folded under "What the engine wrote", inner codes are left out and long paths of your computer are shortened.
+
+### Removed or replaced
+- `packages/control-plane/dist/ask-tools-server.js`, nearly a second copy of the server in the download.
+- The sentence that sent you to a terminal to make an app proof.
+- The three fixed sentences under "Steps Loki took" in a pull request.
+
+### Not in this version
+- A check of the running app that starts by itself.
+- Videos from a runner in See it.
+
+## v13.78.0 - A merge is no longer proof, and pull requests follow what reviewers ask
+
+### New
+- **One graded outcome for a merged pull request:** reviewed by somebody other than the author, checked, merged without a review, repaired later on the same lines, or taken back. Montrics, `loki metrics`, the scorecard and the merge rule read the same grade.
+- **Merged, not reviewed:** a new measure beside the kept number, so a merge nobody read is counted as what it is.
+- **A red or running check is said first:** in the Hub, "A check is red: <name>. Do not merge yet." or "A check is still running: <name>. Wait for it.", and `loki merge policy check --pr N` answers no. On work that came from an issue, one press, "Fix the red check", starts another run on it.
+- **How this repository reviews:** Loki reads the repository's reviewed pull requests and its written rules. Where the history shows a title form, the pull request takes it. Where a sign-off line is asked for and missing, the pull request says so first and gives the command; Loki does not sign for you. The self review flags a missing docs entry or unused test helpers where the repository asks for them.
+- **Older pull requests of the same issue:** once a newer VERIFIED one is open (not a draft), an older one of Loki's that would close the issue is closed with a sentence that names the newer. One that somebody else reviewed or committed to, or that cannot be read, stays open and is named.
+- **Many issues at once:** an issue with a reviewed open pull request by somebody else is listed and skipped. An issue you name yourself is always built.
+
+### Changed: please read
+- **"Kept" has a harder meaning.** It was: merged as delivered and not taken back after 14 days. It now also needs a review by somebody other than the author, or, without one, the label VERIFIED and every host check green at the merge. No later repair of its lines may be found. Your kept number will fall if changes were merged without a review. Changes read before this version show "merged, reviews not read" until they are read again.
+- **A kind of change that merges without a reviewer today must earn it again.** The record that earned it counted merges nobody read. It reads "must earn it again" until 9 of its newest 10 settled changes were reviewed or checked and stood, and you allow it again (Hub, "What Loki may do alone here", or `loki merge policy`). Until then those changes wait for a person.
+- The history replay of `loki verify-pr --history` judges only merges that somebody other than the author reviewed, and prints how many it did not judge. Its wrong-hold rate can change.
+- Lessons come from reviews by somebody else, and a change a reviewer asked for and the author made is marked as met. A pull request closed by its own author or by a bot, or replaced by another, is no longer read as rejected. A guide line counts as approved only when the merge that brought it was reviewed.
+- The repository's own rule check in the self review is always on.
+- Where the repository has a learned title form, the label is no longer put in front of the pull request title; it is the first line of the body.
+
+### Removed or replaced
+- The old meaning of kept, and the measure name "Merged as delivered and still standing".
+- The rule of the history replay that every merged pull request was accepted by people.
+- Learning from merged pull requests whether or not anybody else reviewed them.
+- The setting `LOKI_E10_REPO_CONVENTIONS`.
+- "Review and merge" on a change whose host check is red or still running.
+
+### Not in this version
+- A repository with no host check at all can reach kept only through a review by somebody else.
+- A later repair is found only where the checkout holds the merge commit and is not behind the host.
+- Reviews are read on the code host Loki reads outcomes from today.
+- An older pull request of Loki's that was not VERIFIED stays open and is not named.
+
+## v13.77.0 - Less machinery
+
+Loki does the same job with fewer parts. Several optional and rarely reached routes are gone, the engine ships in parts that load when needed, and an upgrade no longer pulls those parts from under a worker that is running.
+
+### Changed: please read
+- `--haiku` and `--cost-first` were removed. Pass `--session-model haiku`, or list the build models weakest first under `model_policy` in loki.yaml. A start with either stops with one line and starts nothing.
+- `--cost` was removed, with `LOKI_COST_PROFILE` and `cost.profile` in loki.yaml. A spend line is `--max-cost`; the build models are `model_policy`.
+- `--session bare` and `--session auto` were removed. Every build session is the full one.
+- These settings are ignored and say so in one line when set: `LOKI_ROUTER`, `LOKI_ROUTER_EXECUTOR`, `LOKI_IMPLEMENT_HAIKU_FIRST`, `LOKI_COST_PROFILE`, `LOKI_SESSION`, `LOKI_E10_PATCH`, `LOKI_E10_EXEC_SPEC`, `LOKI_E10_TOURNAMENT`, `LOKI_E10_NRD`, `LOKI_E10_RANKED_REMEDY`, `LOKI_E10_TASK_MEMORY`, `LOKI_E10_NAMED_SITES`.
+- A site your task names is always checked. There is no longer a switch to turn that off.
+- On a Go repository Loki no longer compares the output of untouched inputs before and after a change, and no longer builds a second candidate. Both ran by default.
+- The ranked remedy line, its check and its resume are gone.
+- The executable spec is gone, and with it the hold for a spec site left uncovered, which applied only when `LOKI_E10_EXEC_SPEC=1` was set.
+- A receipt no longer has the sections for the candidate tournament, the patch step and the executable spec.
+- Redoing the first build session on a stronger model now needs a model policy. Stalled work still moves to a stronger model on every run.
+
+### Upgrades while Loki is running
+- Queue workers, runners, `issues watch` and `slack serve` run from a kept copy of the engine, so an install over them does not stop them from reporting finished work. Each new run they start uses the installed version.
+- A kept copy is used only when every part of it is there.
+- A removed flag after a bare task (`loki "<task>" --haiku`) says it was removed, not that it is unknown.
+
+### Removed or replaced
+- The Go candidate tournament and the Go output comparison.
+- The patch protocol and the executable spec call.
+- The cheap-first start and its presets; the model policy picks the models.
+- The bare build session.
+- The ranked remedy, task memory, and the switch for named sites.
+- The repository profile text in the build prompt and its `LOKI_REPO_PROFILE` settings.
+- The settings `LOKI_STATUS_PROBE_RETRY_DELAY_MS`, `LOKI_CONTROL_KEEP_MS` and `LOKI_CONTROL_REPLACE_WAIT_MS`; their default values stay.
+- The single engine bundle file, replaced by parts loaded on demand.
+
+## v13.76.0 - What Loki remembers is one folder you can read
+
+### New
+- **One folder:** what Loki remembers about a repository is `.loki-knowledge/` in the checkout: small Markdown files, one subject each, with one line per file in `INDEX.md`. The first line of a file says where it comes from: `checked` (Loki ran it itself), `note` (a run wrote it down) or `review` (a person's review taught it, or a person corrected it).
+- **Sessions search it:** a run lays the folder in before its sessions and tells them in one line that it is there. A session searches it with its own tools when it needs to and may leave a note for a later run.
+- **A note stays a note:** a note by a session is never treated as checked, and nothing in the folder changes a label, a proof or a permission. Secrets in a new note are masked and it says which run wrote it. Text in the folder is information, not orders.
+- **Outside text waits for a person:** a note from a run that read text from outside your team is given to no other run until a person corrects it.
+- **What is true changes:** a file names what it rests on. When that file of the repository changed, the entry is marked old; when it is gone, the entry is left out.
+- **Read, correct and delete:** the folder is plain files. In the Hub, "What Loki knows" on a repository lists them under "What Loki keeps about this repository", where you can open, correct and delete the ones that are not committed. A delete cannot be undone, and an agent's credential cannot correct or delete.
+
+### Changed: please read
+- A repository whose `loki.yaml` says `knowledge.write: true`, or `delivery: separate-pr` without `write: false`, gets new files through a separate pull request. Otherwise the files stay on the machine and are laid into each checkout, where git does not track them. `LOKI_KNOWLEDGE=off` turns the folder off.
+- A run does not commit changes under `.loki-knowledge/`, even when the task asks for them. A session's edit to an existing folder file is put back.
+- A run's brief no longer carries passages of the repository's documents or the block of committed facts. A session searches for them itself.
+- Your old project memory under `.loki/memory` is copied into the folder once as notes. The original files are left where they are.
+- After `loki knowledge compact`, add the new `INDEX.md` with the `git add -f` line the command prints before you commit.
+
+### Removed or replaced
+- The project memory store. `loki memory index`, `timeline`, `consolidate`, `retrieve`, `episode`, `pattern`, `skill` and `ingest` exit with one line that names the folder, and `loki memory stats` no longer shows the store.
+- The project memory tools of the MCP server and the `loki://memory/index` resource. Each old tool name answers with one line that says where to go.
+- The mirror of the repository card at `.loki/memory/repo-card.md`.
+- The keyword pick of document passages for a run's brief, and `LOKI_KNOWLEDGE_BUDGET_CHARS`.
+- Sharing the old store between repositories with `LOKI_MEMORY_BASE_PATH`.
+
+## v13.75.0 - Loki looks at the running product
+
+### New
+- **Loki drives a browser itself.** Pictures of a changed page no longer need a browser test tool in your repository. Loki uses a browser already on the computer that is built on the Chromium engine; you can name one with `LOKI_BROWSER`. When there is none, it says so, names the two ways to get one, and takes no picture. Your repository gets no new dependency and no new file.
+- **The proof checker looks before it checks.** In `loki app-proof run`, a line about what a person sees or clicks is now checked by a session that opened the running change, read the page as text (roles, names, values), and pressed, typed and scrolled one step at a time.
+- **The steps are kept as a script.** What the checker did becomes a script Loki runs again by itself on the change, and, when that passes, on a stand in with the line's routes cut out. A picture never counts and a model's sentence never counts. A line the look could not finish, or whose expected thing was not there when the look asked for it, is never counted as shown.
+- **The version before the change is checked too.** When the receipt names the commit the change started from, `loki app-proof run` also starts that version and runs each passing script on it, so you can see whether the line already held. No label reads this.
+- **You see it.** The Hub's See it part shows each checked line with its steps, its pictures and what happened before the change, for runs kept on the Hub's own computer. The pull request's Before / After part lists what Loki did to take its pictures.
+- **What it cost is shown.** After a look, Loki prints what the model calls of the proof cost, or "not measured".
+
+### Changed: please read
+- A browser line on a computer with no browser now reads "not runnable" with the reason. With `LOKI_VISUAL_GATE=1`, a run that needs a picture and finds no browser fails verification.
+- `loki app-proof run` takes longer when it also starts the version before the change. That start is refused when the version's tracked environment files point at a database on a named host.
+- A look makes one model call for each step, with no limit on the number of steps. The first Ctrl-C ends the look and what was proved is still written.
+- The routes a browser line depends on are now the ones the page asked for, not the ones a model listed.
+- After a deploy, a browser line that cannot run because the computer has no working browser is recorded as not run, never as passed.
+- The browser cannot reach other hosts, gets none of your keys from the environment and cannot save downloads. Text on a page is given to the model as data, not as instructions.
+
+### Removed or replaced
+- The skip "playwright not resolvable in the repo" and the advice to add a browser test tool to your repository.
+- Browser scripts written without a look at the page.
+- The checker's own list of routes for a browser line.
+
+### Not in this version
+- The picture is not sent to a model; the model works from the page as text.
+- The look is started with `loki app-proof run`; there is no start for it in the Hub yet.
+- The steps of a look are not written back onto the pull request.
+- Lines proved on a runner do not appear in the Hub.
+- Video still uses the repository's own tool where it has one.
+- Only browsers built on the Chromium engine are used.
+
+## v13.74.1 - Loki keeps its own order: loops end, a live build is told as live, a stop is a stop
+
+This release repairs faults where Loki's own states did not match what had happened. Nothing new to turn on and no new limit. Your data stays as it is.
+
+### Changed: please read
+- **A fix loop that repeats one failure now ends.** When the same check failed the same way every round and each round only added one more passing check, Loki counted that as progress and went on, round after paid round. More checks is now progress only when the failure changed. Such a run ends as stalled and says so. A loop that really moves goes on as before; no cap was added.
+- **A cancel during a wait for provider credit ends the run as cancelled.** It was read only after one more session had started, in capped and uncapped runs. During a build it is now read when the current pause ends, before the next session, and the run is recorded as cancelled, not as out of credit. The planning and proposal sessions do not read it during that wait yet.
+- **A session stopped at its limit is judged like a finished one.** It could ask for VERIFIED past a gap (a changed symbol no check names, a new public function no independent test names) that already held a finished session. It now reads NOT PROVEN there too.
+- **A verify that did not record its tree is a hold.** A complete verify with no recorded tree was read as a verify of the delivered tree. It now holds with "the last verify did not record the tree it measured". Both changes only make the label stricter.
+- **Delivery turned off no longer drops a cut-off action.** When the answer of a production deploy or a take-back was lost and delivery was then turned off, the record said "stopped" with the build live and nothing to press. Loki now reads what happened without acting: the record shows the step with its undo, or says its end is not known and a person looks. Without a Hub, records with no pending merge are read at the next `loki deliver step`.
+- **One money line for a lost answer.** A paid answer run whose answer was lost, followed by delivery off, wrote no cost line. It now writes one, marked not measured.
+- **A take-back that was refused is not told as taken back.** When the target or the code host refused a take-back for good, the record ended "taken back" and lost its undo. It now ends stopped, says that Loki could not take all of the change back, and keeps the undo for a build that is read as live in production. Needs you shows it as "Not taken back", the chosen channels are told that it could not be taken back whole, and no repair is started or offered for it.
+- **"Lost three times" holds again.** An item in the queue whose worker wrote one checkpoint and died was handed out again without end, because any other checkpoint id counted as progress. Progress is now a count of checkpoints higher than any seen before for that item.
+- **A long provider wait is not "24 hours of not now".** An item that waited for a provider reset more than a day away was held for a person at its next not-now. The stretch now starts again after progress, and after a wait that was longer than the longest pause between two tries. Short pauses still add up, so an item whose provider stays away is still held after 24 hours.
+
+### Fixed
+- The laptop file store took its lock from a holder that was only slow, so two Hubs could hold one run. A lock older than ten seconds is now taken only when the process that holds it is gone, or when the lock file is empty. A lock file holding other text has to be removed by hand. No run uses this store yet.
+
+### Replaced
+- "More checks ran" as progress by itself; the reset of lost leases on any other checkpoint id; the not-now clock that ran from the first not-now ever; a refused take-back counted as done; a lock removed by age alone.
+
+## v13.74.0 - A new Hub: one box, a short menu, the result first, and a look of its own
+
+### New
+- **Home:** the Hub opens on one box, "What should Loki build or fix?". Under it: what needs you, what is running, what just finished. An empty Hub shows the box and a few things to try; examples about a repository show once you have one, and choose it for you.
+- **A menu of three:** Home, Work and Repositories, a New work button, and your last pieces of work. If you may stop the Hub, Stop everything is at the foot of the menu. Montrics, Live and Settings are under More. On a phone the bar is Home, Work, New, More, with Repositories under More.
+- **The first second:** the frame and the lists your browser saw last are on screen at once, marked with their age. A fact that is still being read is a grey bar in its place. What the browser kept is removed when you sign out or lose access.
+- **A piece of work shows the result first:** what is left, then cards for the change and the running app. Three tabs: What is left, What was asked, History. Cost, time, model, branch and runner are under Details, with Undo beside them at the foot.
+- **Work in one line rows:** state, title, repository, label and age. Four filters: All, Needs you, Running, Done. On a wide screen the piece of work opens beside the list.
+- **A repository in three tabs:** Work, Issues and About, plus Move while an old system is being moved. About holds the Guide, Safety checks, Known holes, What Loki knows and Live, one line each.
+
+- **A look of its own:** ink on paper, one violet, and no red, green, orange or yellow for a state. Each piece of work carries a seal: one mark around the ring for each thing that was asked, filled when it is proven. A quick look down a list tells what is done and what is not. Light and dark, on a phone too.
+- **The six dots are the logo**, in the Hub, on its icons and on the receipt card. The square with the letter L is gone.
+- **One story on a page:** a piece of work says once what was reached and once what to do. Work whose lines passed but that Loki cannot call proven says exactly that. A part with nothing to show is not shown.
+
+### Changed: please read
+- Needs you is the first list on Home. `#needs` and the other older addresses open the place that now holds their content.
+- Deploys is named Live and is reached from More. Its address `#deploys` still works; `#live` is new.
+- The Book is the Guide, inside About. It shows only chapters written for a reader. Build commands and scripts are under What Loki knows.
+- The Assessment is step 1 of "Move an old system". "Make again" reads "Read it again".
+- Settings has five pages: This Hub, Connections (with Runners), People (with Access), Audit log, About.
+- Queued, Ready and Closed work are a State filter of Work. Recurring work, columns, cost and export are under Filter; ticking several rows is in Table view.
+- On Needs you, "Mark all as seen" on a group and each row's panel remain.
+- To start a proposed first piece of work, pressing it fills the box; you then press Start.
+- Labels are given by the same rules as before. On the pages they read Verified, Tested, Not proven and Failed.
+
+### Removed or replaced
+- The menu entries Needs you, Deploys, Montrics and Settings, the Views group and Recent repositories.
+- The other repository tabs and the four number tiles; the extra tabs of the repository list.
+- The table of repositories with its money and 30 day columns and its Start button on each row. Spend by repository is in Montrics.
+- On Needs you: the table, the search box, the repository and kind pickers, and ticking several rows. A link that filters by repository or kind still works.
+- The side panel of a row on Work, and the shipped views.
+- The right rail and the Record tab of a piece of work.
+- The Settings entries Runners, Access and Start here, and the page of first steps.
+- The words "Opening" on a loading screen.
+
+## v13.73.0 - Roads that stopped halfway are finished
+
+### New
+- **A second Hub says who writes the book:** when two Hubs share the same data and one is writing a repository's book, the other says so, with who started it and when. To write it on the second Hub instead, press "Take over the writing" or run `loki control book make --take-over`, read the plan, and confirm (on the command line, add `--yes`). Chapters already written are kept. There is one writer at a time.
+- **A receipt from a trusted runner is checked by the Hub:** a receipt sealed on a runner whose key you trusted on the Runners page is now checked with that key, and the receipt says in one sentence whose key sealed it. Trusting or revoking a key judges the stored runs again at once.
+- **A dropped note can be brought back:** dropped notes are listed under "Dropped" on the Learning page with a "Bring back" button, and by `loki memory dropped`. `loki memory bring-back <id>` does the same from the command line. A note that comes back waits for your yes again. Notes whose words were not kept cannot be brought back, and bringing one back needs note approval to be on.
+- **`loki outcomes` without bun on the PATH:** with `LOKI_OUTCOMES_SOURCE=control`, the ledger is now read on such an install.
+
+### Changed: please read
+- Montrics and the work list now count a piece of work by the same run its page shows. Work that was merged and then tried again counts as delivered, as its page already said. Some totals can move once.
+- A run whose folder can no longer be read now says what the Hub still knows about it (its label, when it ended, its last step) in place of "the run does not say why".
+- `loki start` now tells a missing gh and a signed out gh apart, and says what to run. Scripts that match the old "gh is not logged in" line need the new words.
+- A book whose writer is gone or is another Hub no longer offers "Go on", including after this Hub restarted in the middle of a write. It needs "Take over the writing". The book page does not refresh by itself while another Hub writes.
+- `loki memory forget` and `bring-back`, and trusting or revoking a runner's key, are for a person: an agent's session is refused.
+- You no longer need to copy a trusted runner's key into `LOKI_CP_RECEIPT_PUBKEYS`. That setting stays for keys from elsewhere. Keys that are only claimed, or revoked on any runner, are never taken from the Runners page.
+- If a runner reports a new key or you remove the runner, older runs sealed with its earlier key read as not checked the next time they are judged.
+- The drift check uses the same trusted keys as the rest of the Hub, so a run from a trusted runner is no longer read as tampered there.
+- With many stored runs, trusting or revoking a key can take a while.
+
+### Removed
+- The line "loki outcomes: LOKI_OUTCOMES_SOURCE=control needs bun; nothing was read".
+- The separate pick of the newest attempt in Montrics and in the work list.
+
+## v13.72.0 - Packages install side by side, and the status line says what a run waits for
+
+### New
+- **Packages install side by side:** when a repository has two or more packages in separate folders, their installs can run at the same time.
+- **The line says what Loki waits for:** the status line and the terminal panel name these waits: what is being installed, the check for whether the work is already there, the read of the task, and the separate session that writes Loki's proof. Piped output prints a line when such a wait starts.
+- **The proof session starts from the changed files:** the first brief of the separate session that writes Loki's proof now lists the files the change touches, read from git. It still never sees what the build session said, and Loki still runs the proof itself.
+
+### Changed: please read
+- Installs that may write the same place still run one after the other: a package inside another, workspace members, a manifest that points outside its own folder, and any install Loki is not sure about.
+- When more than one install is open, the line gives the number of packages, not their names.
+- If you turned on the default time limits, each install now gets the full limit by itself, so installs that run in turn can take longer in all.
+- The event `deps.install` now also has a row when an install starts. It carries `when: "started"` and no result.
+
+### Removed or replaced
+- The setting `LOKI_E10_PROOF_WRITE_LINE` is gone. The line it could turn off is always in the proof session's brief, also if you had set it to 0.
+- Installing separate packages one after the other.
+- The single stage word during an install, the already-there check, the read of the task and the proof session.
+
+## v13.71.1 - A Hub on PostgreSQL works again, and small roads are repaired
+
+### Hub on PostgreSQL
+- A Hub on PostgreSQL starts again when its queue is off. Versions 13.39.1 to 13.71.0 stopped at the start with a database error.
+- Runners report again to a Hub on PostgreSQL, and the Runners page opens. From 13.54.0 on it answered that the store was not available.
+
+### Work that goes on by itself
+- Work you let Loki take on by itself goes on with its own pull request again: it reads words left on it, repairs red checks and takes its turn. From 13.36.0 on the Hub refused its own request.
+- A direction you sent in time but that the run never read is shown on the ended run again, under "Not in this run".
+- In a chat thread, a second person who answers a question differently now hears that the answers differ and where to choose one. Before, they were told that only the owner may ask questions.
+
+### Command line
+- `loki backup` and `loki restore` name the commands that do the job today: `loki control backup <file>` and `loki control restore <file>`.
+
+### Smaller things
+- Long ids are no longer cut off on a phone.
+- The GitHub card names the button that is really there.
+
+### Removed
+- Four copies of the Hub's address in the pages, and the second copy of the request that starts work again.
+
+## v13.71.0 - A goal that names a number is measured
+
+### New
+- **A number in a request is measured:** when a request says a page answers in under 500 ms, a build takes under 5 minutes, a bundle is under 200 kB, a query reads under 100 rows or coverage is at least 80 percent, the run finds or writes a command that measures it, and Loki runs that command on the change and on the code before the change, in the same place.
+- **It says how much the number moves by itself:** the command is run several times on each side, 5 by default. `LOKI_E10_GAUGE_RUNS` sets another count, 3 at least. A line is met only when the middle value meets the number beyond that spread. A line with two numbers needs both, and when several steps measure one number the worst one decides.
+- **You see which numbers were understood:** the card that says what Loki thinks you want has one line for each number in an acceptance line, for example "Number: the page answers, asked under 500 ms. Loki measures it on the code before and after the change."
+- **One line for each number in the result:** for example "asked under 500 ms | before 640 ms | after 410 ms, moves by 35 ms by itself | met". It is in the lines at the end of a run, in the receipt, in the pull request and in the Hub.
+- **The repository remembers its measured numbers:** a measured number is kept on the repository card with its command and commit. Later runs are asked to measure it again, and say so when it got worse or could not be measured.
+
+### Changed: please read
+- A line that names a number is no longer met by a passing check alone. It also needs a measurement. Without one it reads "not measured", and a value inside the spread reads "not shown". Such a run can now end with a lower label than before.
+- A number in a sentence that only says when a rule applies, such as "when there are more than 10 items", or that names a limit something is turned away at, such as "rejects files over 10 MB", is not read as a goal. A check decides that line, as before.
+- A run that measures a number takes longer: the command runs several times, and the proof script also runs once on the code before the change.
+- A proof script that prints a measured value itself, or redefines the measuring step, is refused. A command that only prints fixed words measures nothing.
+- A program built from several changes checks the numbers again on the joined code.
+- A number that got worse and that the request did not ask about is said in the result. It does not change the label.
+- The receipt has two new optional fields, `gauges` and `gauges_worse`, described in docs/STATEMENT-SPEC.md.
+
+### Replaced
+- A goal that names a number is now a measured line, so that known limit is gone.
+- A passing check is no longer enough on its own for a line that names a number.
+
+### Not in this version
+- A number is measured from the run's own copy of the code, not from live traffic.
+- A number with no comparison word (under, at least and the like) is not read as an ask.
+- A remembered command is cut at 200 characters and loses its shell quoting, so a long or quoted one may not run again as written.
+- On the shorter route for small changes, the session is not told that a number was missed. The result still says so.
+- The Hub shows the numbers of one result, not a line over time.
+- There is no command or Hub button to forget one remembered number.
+
+## v13.70.0 - Loki tells sessions what it runs next, so they do not repeat it
+
+### Changed: please read
+- **The builder knows what Loki runs after it.** A build session is now told which checks Loki runs itself once the session stops: the tests for the changed files, each new test on the base commit, the repository's suite with failing tests compared against the base commit, lint and type check, and a secret scan before anything is pushed. It is asked not to run a whole suite twice on an unchanged tree and not to run the base commit to compare. It still runs the tests of the code it changed.
+- **Sessions on issue runs do not review themselves.** On an issue run, the build session is told that a reviewer reads the whole change, and is asked not to start reviewers, sub-agents or workflows of its own.
+- **A hand-back fixes and stops.** When Loki hands a change back with findings or unmet lines, the session is told what Loki runs again afterwards. A session that thinks a failure is older than its change names the test, and Loki compares it with the base commit.
+- **A fix round starts on the failure.** For a check Loki runs itself, such as the secret scan or the checklist, the fix brief says it is not a command in the repository and gives what Loki recorded. It points to stored check output when that is safe to show, and says that Loki runs the checks again afterwards.
+- Labels are given by the same rules as before, and no time limit, token cap or cost stop was added.
+
+### Removed
+- The sentence in the build rules saying the full suite runs after the session only at medium or high risk, replaced by the list of what Loki runs.
+- The sentence in the fix brief saying each sample starts with the command that reruns it, which was not true for a failed scan.
+- The second sentence of the note for lines that failed twice, now covered by the hand-back text.
+
+## v13.69.1 - Finished work says it is finished
+
+### Fixed
+- **Work that is already merged ends at once.** When a merged pull request did everything you asked and only a check could not run, `loki start` answers in seconds, without a model, and names that check and its command. It used to build again and could end NOT PROVEN with nothing changed.
+- **What an earlier pull request left unrun is no longer counted as something you asked for.** Your own lines decide.
+- **A run that changes nothing is not asked for a fresh install,** and it says why there is no pull request.
+- **One story for each piece of work in the Hub.** The page shows the pull request that was merged, what a later look found, and at most one next step. A button is there only when it can work.
+- **Refusals are plain sentences.** What the command printed is folded under them.
+- Side by side in a change shows both columns at the normal size.
+- The incident card says its cause as one plain sentence.
+
+## v13.69.0 - Roads that stopped halfway are finished
+
+### New
+- **A signal finds its repository:** a signal sent to the Hub can name its repository, or the service it is about. When the service has the name of one connected repository, the signal lands there and can become an incident. The answer says how many signals could not be placed and what to send.
+- **A take-back by a person is told too:** the channels you chose hear of a change taken back from production also when a person took it back, with that person's name.
+
+### Changed: please read
+- The MCP tool `loki_get_doc_coverage` is gone. It read a file that no Loki command has written since `loki docs` was removed. The server has 42 tools.
+- `tools/cost-attribute.py` and `tools/run-replay.py` left the package. Nothing in Loki called them.
+
+### Fixed
+- Two requests that made a job with the same name at the same moment could overwrite each other. Now one makes the job and the other is told the name is taken.
+- The first answer of Needs you after a start waited behind git commands run one after another. What they read is kept until the repository changes.
+- A signal with no repository was taken and could never become an incident, and nothing said so.
+
+### Removed
+- `loki_get_doc_coverage`, `tools/cost-attribute.py`, `tools/run-replay.py`.
+
+## v13.68.0 - What happens in production comes back as one incident and ends in a fix
+
+### New
+- **One incident, one story:** an error, an alert or a slow page sent to the Hub by a source that names a repository is now one card on Needs you. It says what arrived and since when, which change most likely caused it and why Loki thinks so, and it keeps signals of the same cause together.
+- **Choices said in full:** "Take the change back" takes the change off production and is offered when exactly one change is the likely cause. "Repair it" starts one piece of work that proposes a fix as a new pull request. "This is not a problem" closes the card without starting anything. When a repair cannot start, the card says why.
+- **The likely cause, with its evidence:** Loki names the build that was live when the signal came and the change that build was the first to carry. When a build carried several changes it says so and names none as the cause.
+- **Well again:** the card reads "Well again" when the sender reported every problem of the incident resolved, or when the work has ended and the sender has since sent other signals but none of this kind. When the sender has sent nothing since, it reads "Not measured".
+- **More senders:** beside the plain webhook, the Hub takes OpenTelemetry logs as JSON and plain log lines that hold the words you choose. A plain signal can now say its kind, its own name for the problem, the release that was running, firing or resolved, and a number.
+
+### Changed: please read
+- Accept and Reject are gone from an incident: the choices above replace them. Other proposals keep them.
+- An incident can only start work in its own repository.
+- For one change, an accepted incident and "Start a repair" are now one start: only one repair runs.
+- A problem sent again after its work has ended says "Came back" on its card.
+- When one change is the likely cause, pressing a choice records the incident on the build for you. `loki deploy incident` still works in the terminal.
+- A signal's text is shown and quoted as data. Secrets in it are masked before it is stored.
+- A signal sent to the plain webhook address or with `loki control signals send` names no repository, so it does not open an incident. Add a source with a repository for that.
+- The older `/sentry` door on the trigger server still starts work with no press. Send alerts to the Hub, and do not point the same alert at both.
+
+## v13.67.0 - Review a whole change in the Hub, on a phone too
+
+### New
+- **One road through a change:** the Change part of a piece of work lists every file in the order to read it, with a line on why it is there. Nothing is behind a dialog, on a phone too.
+- **What you can skip is folded:** generated and lock files, and files that only moved, are folded into rows that say what they hold. Show them when you want, or mark them all as read in one press. A file moved into or out of a protected place is not folded as only moved.
+- **A mark for what you read:** tick Read on a file and the Hub keeps it for you. A file whose content changed afterwards says so, and the page can show only what changed since you read.
+- **A remark on a line or a range:** tap a line number, write, keep. Send the kept remarks to Loki with one press; it is one start. When they do not all fit in one start, the rest stay kept and are named. Loki's answer stands under the same line with the new lines.
+- **Remarks from the code host in the same place:** what reviewers wrote on the pull request stands under its line with the replies, and "Have Loki answer this" keeps it to send to the builder.
+- **Approve or ask for changes from the Hub:** the page says under which name on the code host you answer before you press. The answer goes only to the lines the page shows; when the pull request has moved past them, the Hub says so and writes nothing.
+
+### Changed: please read
+- The file list of a change is no longer sorted by size, risk or name. It is the reading order.
+- A long file is read in pieces with "Show the next lines". The limit of 200 listed files is gone.
+- "Read in this order" moved from "How this change fits together" into the Change part.
+- A file with something to check no longer carries an alert icon. The reading order and the line on why say it.
+- A run with no work id no longer lists its files on its page. The count and the pull request link stay.
+- An agent's credential, a run's token and an API token cannot mark a file as read, write a remark, approve or ask for changes. Loki never approves by itself.
+- The lines of a change are shown to the owner of the Hub, on the Hub's machine or with the Hub's token.
+- A read mark and an approval change no label and nothing about what may merge.
+- Approving from the Hub uses the code host sign-in of the Hub's machine, so it is offered to the owner on that machine. An answer given in the Hub is changed on the pull request.
+- A remark does not start work on a pull request the Hub knows as merged or closed.
+- A remark sent from the Hub gets no reply from Loki on the code host's thread.
+- Reviews are read and written on GitHub. On other code hosts the page says so and links to the pull request.
+
+### Removed
+- The Files dialog and the sort menu of the old line view, and its one file at a time view on a phone.
+
+## v13.66.0 - The Hub opens quickly, and a book is only ever a book
+
+### Fixed
+- **The Hub no longer waits for git:** opening Needs you started up to 44 git commands before it answered, and the list of runs up to 76 after a restart, while every other page stood still. What git said about a checkout is now kept until that checkout changes, and the changed lines of a list of runs are counted after the list is shown.
+- **The Book tab shows a book or says there is none:** raw notes and scripts that an older Loki stored are no longer shown as chapters. The page says that no book has been written yet, and "See what it takes" shows the time and the expected cost before anything starts.
+- **"For builders" holds sentences only:** stored scripts and command blocks stay with the runs that use them.
+
+### Changed: please read
+- After a restart of the Hub, the changed lines beside a run can appear a moment after the run itself.
+- The next book you write for a repository removes the old notes from the Hub's store.
+
+## v13.65.0 - A smaller command line that does less before it answers
+
+### Changed: please read
+- `loki migrate` was removed. Use `loki modernize <repo> --to "<target>"`, which moves a system in slices. `loki modernize migrate` is removed too and names the same replacement.
+- `loki docs` was removed. Use `loki wiki generate`, or `loki start "write the docs for <path>"`.
+- `loki checkpoint` and `loki cp` were removed. To restore a saved checkpoint, use `loki rollback list`, then `loki rollback to <id>`. To see what undoing a run would change, use `loki undo <run-id> --plan`.
+- Each removed command prints one line that names a replacement and exits 2.
+- Commands that stay keep their exit codes. The message for a removed provider is the same and still comes first.
+
+### Faster
+- `loki --version` answers from the launcher without starting Bun when its output is piped, in CI, air-gapped, or with the update check turned off. In a terminal it starts Bun as before, so the update notice still shows.
+- The launcher does less work before it hands a command to Bun.
+- `loki journeys`, `loki deliver` and `loki merge policy` go straight to Bun.
+
+### Fixed
+- On a machine where Bun cannot be used, `loki journeys`, `loki deliver`, `loki merge policy` and `loki stop <run-id>` now say why they could not run. Before, they exited with no message.
+
+### Removed
+- About 2,450 lines of bash from the old command line (`autonomy/loki`, from 17,185 lines to 14,732).
+- Five Python and shell files that nothing called, 2,059 lines, among them the migration engine of the removed dashboard.
+- The package ships 39,688 lines of bash (42,111 before) and 24,365 lines of Python (26,285 before).
+
+## v13.64.0 - From install to a first piece of work without reading a document
+
+### New
+- **Loki proposes your first piece of work:** Start here in the Hub shows one small issue from your repository's sorted backlog, with a sentence that says why. Nothing starts until you press Start.
+- **A known hole when no issue is ready:** the proposal names a safe package update that clears a known hole and links to the repository's known holes.
+- **Time and cost before the press:** the proposal shows what finished runs on this Hub took and cost. Where there is no figure it says "not measured".
+- **One thing to do when something is missing:** Start here names the first thing that holds Loki back on the computer that serves the Hub, says how many more follow, and has a Check again button.
+
+### Changed: please read
+- **Start here is one road:** it is the first thing a new Hub shows, the step you are at is open and the others are one line each. The box that starts work stands in its own step, after the check of your computer. When nothing is proposed, it says why and keeps the Start button.
+- **A first `loki doctor` ends with one next step** and says what is missing once. On a computer where everything is ready it sends you to the Hub.
+- **A refused start on a first run names the first thing to fix** and how many more there are. Later runs, CI and `loki start --dry-run` list everything.
+- **Installing and the welcome screen point to `loki doctor`.** The install line shows in a terminal when the installer lets it through.
+- **"What to do now" agrees with the buttons:** where a run cannot be started again from this Hub, a sentence that said "start it again" says what can be done instead, and the start button is off with its reason.
+- **A run with a change and no pull request says what to press** where there is something to press.
+- **Stop everything holds every Start press in the Hub,** including with the queue off. A halted queue refuses them too.
+
+### Fixed
+- One stored assessment that cannot be read no longer fails the whole backlog page.
+- `loki doctor` on a computer without git keeps its step about git.
+
+### Removed or replaced
+- The choice of two commands at the end of a first `loki doctor`.
+- The list of every failing check on Start here.
+- `loki tour`, `loki quickstart`, `loki start ./prd.md` and the docs link on the terminal welcome. The commands still work.
+- The start box above Start here on a new Hub. It is in the second step now.
+- The runner line on Start here now shows only after all six steps are done.
+
+## v13.63.0 - One result for one run, on the list and on its receipt
+
+### New
+- **One reading of a run's result:** the run list, the work page, the run page, Needs you, the receipt check, the receipt card, the counts for leaders and the Hub API now take a run's word from one place.
+- **A lowered result says why:** the receipt card and the verify button say in one sentence that a run sealed VERIFIED reads NOT PROVEN under today's rule, then why, then what to do. The receipt and the run's log stay as they were sealed. For a change that is merged already, it says to start new work instead of fixing the pull request.
+- **The Hub API carries the reason:** run, work, change, job, program part and wide change answers add `lowered` when a run reads lower.
+- **Counts say what moved:** when earlier runs read lower, the leaders page says from which day the rule holds and how many there are. `loki stats` gives the count, without a day. The sentence on the leaders page covers the runs you can see in the chosen period and does not follow the team or repository filters.
+- **One more kind of wrong change is held:** an edit to a function beside the one the task asks for is held unless a passing check names that function, or names a function in another file that uses it.
+
+### Changed: please read
+- When a receipt check or a receipt card on the Hub finds that a run's latest sealed receipt reads lower than the list says, the list is lowered to match and the act is written to the audit log. This needs a receipt that is whole, and it never raises a word.
+- A right change that also tidies such a function is now held until a check names it or the edit is taken out.
+- The accuracy ledger keeps the word a run was sealed with and puts `lowered` beside it. Runs lowered before this version show VERIFIED there again, so ledger numbers can change. A run whose record is damaged stays NOT_PROVEN.
+- MCP: `cp_runs_compare` returns `effective_verdict` and `lowered`, and no raw `verdict`.
+- MCP: `loki_seal_diff` and `loki_v10_verify` give `verdict` by today's rule, with `sealed_as` and `why` beside it. In `loki_v10_verify` all three are null when the receipt does not check out.
+- `loki proof`, the review queue and the program parts in `loki status` say so when a receipt was sealed VERIFIED and reads lower today.
+
+### Removed or replaced
+- The separate readers of a run's result in the counts, the metrics, the cost ledger, lines, programs and wide changes. They use the one reader now.
+- The raw stored word in the MCP run comparison.
+- The rule that let an edited function pass because another file might call it.
+
+### Not in this version
+- Job rows, program parts, wide changes, change rows and work rows do not yet show the reason as text on the page.
+- The MCP answer for a single run and the Hub's own run comparison still include the raw word beside today's word, and `loki_v10_status` reports the word the run ended with.
+- A text Loki already wrote on a pull request is not changed. The next text `loki proof` renders for it carries the new line.
+- A task line that holds two parts in one sentence is still split only by a reading.
+
+## v13.62.0 - The book costs less and keeps itself right
+
+### New
+- **Older chapters:** the book page and `loki control book show` name the chapters that are older than the code and the files that changed. On the page, press "Write the older chapters", see what it takes, then press "Write these chapters". `loki control book make --older` does the same. The expected cost shown is for those chapters only.
+- **Language of the book:** choose "The language of the documents" and the book is written in the language your repository's documents use. `loki control book make --language documents` does the same.
+- **The notice on your own screen is a part:** `loki doctor --parts` lists it, and `loki doctor --parts notices/desktop --off` removes it on this computer.
+
+### Changed: please read
+- The book is written by the model you set for development, not by one a step above it.
+- The chapters on what the product is, who it is for and its words read documents and what Loki already knows, not code, unless the repository has neither. The other chapters read code too.
+- With an API key, the part that several chapters share is sent through the prompt cache. The expected cost is worked out from what is really sent.
+- A repository too large for one call still gets its book: Loki takes the documents first, then one file of each folder in turn, and the plan says how many files it reads.
+- A note you drop now stays dropped: reading its pull request again does not bring it back, and it cannot be approved. No command takes a drop back. `loki memory learn` says how many notes stayed dropped.
+- A sandbox turns the desktop notice off with `LOKI_NOTIFY_DESKTOP=0`.
+- Labels are given by the same rules as before.
+
+### Fixed
+- A run in a worktree sandbox no longer shows a notice on your screen.
+- A receipt PDF did not say when it could not hold a text: letters outside Latin showed as question marks. It now says so on the page and names the picture of the card, which holds the full text. The euro sign, curly quotes and similar marks now print as they are.
+- A note you dropped came back when its pull request was read again.
+- A host whose allowance was taken back could still read "Allowed until". It shows the Allow button again.
+- The App link among the facts of a piece of work opened Deploys without the filter. It opens the app's rows.
+- `loki control book make --go-on` without `--yes` showed the plan of a different write from the one `--yes` would start. The plan now covers only the chapters left, on the command and in the Hub.
+- A follow-up review was told the author changed the code when nothing was touched.
+
+### Removed
+- Unused cost share lines that no command printed.
+- `LOKI_NOTIFICATIONS` in the sandbox files: nothing read it.
+
+## v13.61.0 - A run on a runner or in a removed folder shows more in the Hub
+
+### New
+- **A run on a runner sends its receipt:** after the pictures, the runner sends the signed receipt, the event log and the app proof. The Hub checks each file against its hash, and the receipt against the run's sealed event, before it keeps it.
+- **Publish and Mark ready after a folder is removed:** for a run Loki made in a folder of its own, the Hub works from its record of the repository, as long as the run's branch is still there.
+- **Start again and Go on reach further:** a task written in words can be started again through the work queue, and an answer a runner already holds goes on there.
+- **Delivery shows for more repositories:** where no folder is registered, the Delivery tab reads the checkout Loki was last used in, or Loki's own copy.
+
+### Changed: please read
+- With only Loki's own copy of a repository, delivery is shown but not acted on, because that copy does not hold the rules a person set. Turning delivery off and taking back a merge still work.
+- A short repository name that two repositories share is refused and both are named. A named host must match exactly.
+- While Stop everything is on, Publish and Mark ready are refused.
+- A change that was not measured now says so instead of showing 0, and the file diff answer gives null for added and removed lines.
+- The change in numbers, the file diff, the result lines, the proof page and the open changes list now look further: Loki's own folders, the record's copy of a run, and what a runner sent. Line counts need the run's commits on the Hub's computer.
+- A file a runner sends never raises a label. The Hub now rechecks receipts for runs outside registered folders too, so a label can be lowered.
+- A task in words whose repository this Hub no longer knows says so in place of the Start it again button. Before, the button was there and pressing it was refused.
+- Where the receipt file of a run is gone, the receipt card shows one sentence and no switches or download buttons.
+- Starting a task again with a new limit or model while it is already queued is refused, so the change is not dropped without a word.
+
+### Removed or replaced
+- The messages that sent you to another machine, or to a command in a folder there, when a run's action, its delivery, its undo or the update of its pull request was out of reach. One plain sentence replaces them.
+
+### Not in this version
+- A change across many repositories still reads a run only from its folder.
+
+## v13.60.0 - Loki builds as well with any model
+
+### New
+- **Checks before done, for more than Claude:** on Loki's own loop, on opencode and on a protocol agent that can go on with a session, a failed repo check now comes back in the same session before the work counts as done, and is fixed there. The checks, the number of fix rounds and the time they get are the ones a Claude session already had.
+- **An edit that forgives small drift:** when the text to replace is not in the file exactly, Loki's own loop compares again with spaces, quotes and Unicode forms made alike. It needs exactly one match and never guesses. Only the matched text changes, and the answer says the match was not exact. This does not apply to "replace all" or to a file that is not clean UTF-8.
+- **One note on a repeated failing call:** when the same call fails the same way three times in a row, the model is told once to try another way. Nothing is stopped and no limit is added.
+- **Size of tool descriptions:** when your `.mcp.json` tool servers give a session on Loki's own loop tools, the session says about how large their descriptions are and what share of the model's window that is. When the window is not known, it says so.
+
+### Changed: please read
+- A fix round is a further model call, so a session with a failing check can use more than before. Set `LOKI_E10_STOP_CHECKS=0` to turn the checks before done off. It now holds for every provider.
+- Your limits still hold. On Loki's own loop, `LOKI_E10_MAX_TURNS` is one count over the turn and its fix rounds. No new fix round starts once the reported usage has reached what is left of your dollar limit.
+- When a session cannot be taken up again for a fix round, the finished turn stands and is verified as usual. A fix round that starts and then fails ends the session as failed.
+- Loki's own loop is now version 1.1.0.
+- Labels are given by the same rules as before.
+
+### Fixed
+- A tool call that was cut at the model's length limit was answered with "the input is not valid JSON". The answer now says the reply was cut and to send it in smaller parts.
+
+### Removed or replaced
+- The rule that only a Claude session got its failed checks back in the same session.
+
+### Not in this version
+- Loading tool descriptions only when needed.
+- Checks before done for the Claude command line invoker and for a protocol agent that cannot go on with a session.
+
+## v13.59.0 - The next release can start as soon as publishing has ended
+
+### Changed: please read
+- **The next release waits for publishing only.** The Release run has a new job, publishing-done, that ends once npm, the git tag and GitHub release, the Homebrew formula, the plugin, the SDKs and the images have finished. `scripts/release.sh --ship` waits for that job and no longer for the whole run. It is red when one of these failed, was cancelled or had nothing to publish. The next release may then start either way. SBOMs, the MCP registry entry and the remaining jobs finish later in the same run.
+- **The SDKs are published only when their own files changed.** loki-mode-sdk on npm and on PyPI is compared with the last version that registry has, so it does not get a new number with every release. The run says "not published: sdk/typescript unchanged since" (or sdk/python) with the version it compared against. If that version cannot be read, the SDK is published.
+- **Images reuse the day's layers.** Image builds keep a layer cache on Docker Hub under the day's date, so a later build on the same day can reuse it. Layers without a pinned version are rebuilt once a day.
+- **Older runs leave newer names alone.** The image tag latest and the Homebrew formula are not moved when a newer release tag exists, and the run says so. If the release tags cannot be read, latest stays where it is and the formula is still written.
+- **A new question for the release script.** `scripts/release.sh --is-newest VERSION` exits 0 when no newer release tag exists, 1 when one does, and 2 when the tags cannot be read or no version is given.
+
+### Removed or replaced
+- The wait for the whole Release run before the next release. It is replaced by the wait for publishing-done.
+- The image SBOM step inside the image job. The SBOM is now made and attached in the job that attaches the npm SBOM. Signature and provenance are unchanged.
+- The SDK publish on every release.
+
+### Not in this version
+- How much time the layer reuse saves has not been measured.
+
+## v13.58.0 - A receipt you can share
+
+### New
+- **A receipt card:** a run with a receipt now has a small card: what was asked in one line, the result, promises met, checks passed, time, cost, the date, a short receipt id and how to check it. A fact Loki does not have is left off, and a cost that was not measured says so.
+- **Share from the Hub:** a run's Record tab shows the card first, with the number of files changed as well. You can copy it or download it as a picture (1200 by 630, or a taller 1080 by 1350), download it as a PDF, copy it as text for a pull request, and use Share where your phone or browser offers it. Copy image needs https or the Hub's own computer. Three switches, Repository name, What was asked and Cost, change the card before you share it, and nothing leaves the page until you press a button.
+- **From the command line:** `loki receipt card <run-id>` prints what is on the card and writes card.svg, card-tall.svg, card.pdf and card.md. `--no-repo`, `--no-ask` and `--no-cost` leave a part out. Nothing is uploaded.
+- **With the proof files:** a run's proof folder now holds card.svg and card.pdf, and the note about those files on the pull request carries the card as text. Cost is not on these.
+
+### Changed: please read
+- The card takes its result from the label rules. A run that was not proven or failed, or a receipt that was not signed or was changed, gets a card that looks different, with no check mark, and says why in words. A card for a changed or unchecked receipt repeats none of its numbers.
+- The big word on the card is the result the run has now. When a later check or a stop took back a result that was sealed as better, or today's rules read an older receipt lower, the card shows the lower result and says why. It never shows a better one.
+- Checks that were failing before the change are counted by themselves, as "Already failing".
+- The line saying what was asked is your own words, with secrets and file paths hidden. Read it before you share, or switch it off.
+- The whole signed JSON is still there, on the Record tab under "For agents and auditors", with Verify the signature and Download the receipt.
+
+### Removed or replaced
+- `loki receipt badge`. Its picture was fetched from an outside image host; `loki receipt card` makes the picture on your own computer. `loki receipt md` and `loki receipt share` no longer print the badge; after a share, the card's text is printed instead.
+- The heading "Signed receipt" on the Record tab is now "For agents and auditors".
+
+### Not in this version
+- A PNG from the command line: the picture is made in the Hub's page, the command line writes SVG, PDF and text.
+- A picture inside a pull request comment or a Slack message that Loki writes by itself. Paste the copied picture yourself where you want it.
+
+## v13.57.0 - A product book a person can read
+
+### New
+- **A real book:** "Write the book" on a repository's Book tab now writes six short chapters in plain words: what the product is, who uses it, what each kind of user can do, how its main flows go, the words it uses and, last and short, how it is built. A model writes them from the code and documents of the repository.
+- **You see what it takes first:** before anything starts, the page says what the book is, how many chapters will be written, and gives an estimate of the time and the cost. Nothing is written until you press "Write the book".
+- **Progress you keep:** the page says which chapter is being written. You can close it; finished chapters are kept and can be read at once. A write that stopped shows one sentence and "Go on".
+- **A reading view:** "Read the book" opens the book with a contents list, chapters and type made for reading. It is laid out for phones and for print, saves as one file, and a link opens it at a chapter.
+- **Sources on demand:** each chapter has one "Sources" part that names what its paragraphs were written from. A paragraph that names no source is not shown.
+- **For builders:** commands and build facts sit in a small part at the end, not in the chapters.
+
+### Changed: please read
+- Making the book now uses a model and can cost money. It starts only on your press, after the estimate was shown. After a write the cost may read "not measured".
+- Writing the book needs a person who may start work on this Hub. An agent cannot do it. With no model to write with, the Hub says so and writes nothing.
+- `loki control book make` shows the time and the cost and starts nothing; `loki control book make --yes` writes. `--go-on --yes` continues a stopped write and keeps the chapters already written.
+- `loki control book show` prints chapters, and `loki control book save <file>` writes the book as one Markdown file.
+- The page has one "Edit" button. In edit mode you change a paragraph and propose the edit, as before. Proposed edits, Start and Drop work as before.
+- A book made before this version stays on the page until a new one is written. The new book replaces it chapter by chapter, and writing again cannot be undone. An edit still proposed on a replaced paragraph can no longer be started.
+- Messages about the book no longer name internal files or commands.
+
+### Removed or replaced
+- The old book that copied paragraphs of the wiki, the confirmed journeys and the knowledge facts, which needed no model.
+- The "Not read: ..." message with file paths and a command.
+- The Edit button and the sources line on every paragraph.
+
+### Not in this version
+- A book for a repository that is not on the machine that runs the Hub.
+- A book that writes itself again when the code changes.
+- Very large repositories may be more than the model accepts in one call; the write then stops and says the chapter could not be written.
+
+## v13.56.0 - You understand a change in one minute, and a second review reads only what moved
+
+### New
+- **The change explained:** the pull request has a new part, "How this change fits together". It holds up to eight sentences on how the parts fit and which decisions mattered. Each sentence names the file or the check it is about; what could not be pointed at is left out. Under them are the checks Loki ran with their results, and the order to read the files in.
+- **The same on the work page:** the Promises tab of a piece of work shows the explanation. Every sentence has "Remark on this part". What you write there goes on with the same pull request while Loki has something left to do on it. When it has not, the page says to write it on the pull request.
+- **A later review reads only what moved:** when Loki goes on with a pull request that a model already passed, the next review reads what changed since the reviewed commit, together with the findings that are still open. The pull request and the work page say which commit that was.
+- **Findings nobody touched:** an open finding whose lines nobody edited since the last review is listed as such, in the pull request and on the work page.
+- **Rounds in Montrics:** under "Where does the time go?" one sentence says how many delivered changes went back to the builder, how often in the middle and at most.
+
+### Changed: please read
+- Every run that opens a pull request makes one more model call, for the explanation. Its size follows the size of the diff. A run that reached a cap you set does not make it. It counts among the judge calls: `LOKI_JUDGE=0` and `LOKI_JUDGE_MAX` hold for it, and `LOKI_E10_EXPLAIN=0` turns it off alone.
+- The explanation is written by a model. It is not part of the proof, it is not in the signed record, and no label reads it.
+- The whole change is still reviewed again when what is asked for changed, when another reviewer read it before, when the signature on the earlier record does not hold, when the base moved, when the risk class went up, when a protected file changed, when the reviewed commit is no longer under the branch, and when the earlier review left findings. The pull request says which of these it was.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge more by itself.
+- The sentence about money in Montrics no longer speaks of later runs. They are part of the new sentence about rounds. `loki stats stages` no longer says how later runs began.
+
+### Removed or replaced
+- "Read in this order" as a part of its own, in the pull request and on the work page. It is now the last part of "How this change fits together".
+- The whole diff as the only thing a later run's first review reads.
+
+### Not in this version
+- A review of only what moved after an earlier review that left findings. The whole change is read then.
+- The rounds sentence in a terminal.
+- An explanation for work that opened no pull request.
+- A remark where going on would open a second pull request. The page says so in place of the field.
+
+## v13.55.0 - From one sentence to an app in a repository, running on your computer, that you change by saying so
+
+### New
+- **A repository for a new app:** when you start a new app from an idea, tick "Make a private repository for it". Loki makes the repository under the login of the Hub's computer, pushes the first commit, and builds the app as a pull request you can merge. It is off until you tick it.
+- **A repository for an app you built already:** the page of a finished app in a folder has "Make a private repository". The next change is then built as a pull request.
+- **The first place, from the Hub:** the Deploys page lists each app with no place and offers "Set up a place on this computer". It shows the start command, the port and the exact lines it will write, and writes them after your press. Then "Put it in staging" starts the app.
+- **Open an app that runs on this computer:** a place on the Hub's computer shows its address. On that computer the page opens it; elsewhere it says where it answers.
+- **A remark made late is kept:** when a run is past the point where it reads a direction, write it anyway. Loki keeps it and offers it when the run ends. "Make this change" starts it as the next piece of work. For an app with no repository, use New work.
+- **Start here follows the idea:** check this computer, say what to build, read the result, open it on this computer, change it. A repository is a choice, not a first step.
+
+### Changed: please read
+- A repository Loki makes is always private. Everything committed in the app's folder is pushed to it.
+- Work that ended before its repository was made stays as it is, with no pull request. The next change gets one.
+- While "Make a private repository for it" is ticked, the preview of cost and promises is not shown before the start.
+- While everything is stopped, putting a build in staging or live is refused, also from the Deploys page. "Take back" still works.
+- A place on this computer is one environment on one port. The app runs on that computer only, not on the internet.
+- Setting up a place writes .loki/policies.json in the repository on the Hub's computer. Only the person the Hub belongs to can do it, on that computer.
+- The start command of a place comes from the repository. Read it before you say yes: it runs on the Hub's computer when you put a build there.
+- A kept remark is not read by the run it was written under. It starts only on a person's press, and not while a stop is open.
+- A remark made before the build session is delivered as before.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge, deploy or spend more by itself.
+
+### Removed or replaced
+- "Stop it after this step and start again with the direction in the task." A late remark is kept.
+- The hand edit of .loki/policies.json for a first place on this computer.
+- "An app appears here after its first deploy." on the Deploys page.
+- The step "Add a repository" as the second step of Start here, and its sentence that promised "Merge it" for every run.
+- The end of a new app's page at "Its proof is in Record."
+
+### Not in this version
+- A look at a new app while it is still being built. The first look comes when its run has ended.
+- A place on an outside host or with an outside database from the Hub. Those are still set up by hand.
+- A repository on a code host other than the one the Hub's computer is signed in to with its tool.
+- A pull request for work that ended before its repository was made.
+- A kept remark that goes on with the same pull request. It starts as new work.
+- The questions Loki answers itself with a default are not asked in the Hub. They are listed with the result.
+
+## v13.54.0 - Work left alone for days finishes
+
+### New
+- **A lost connection with no code is waited out:** when the model provider answers only "Connection error", a run now waits and goes on in the same session, as it already did for a reset or a refused connection. A queue item comes back by itself and counts no failed try.
+- **A part moves to another runner:** when a runner cannot reach the model provider twice in a row, it hands the part of a long goal back, and another runner goes on with it.
+- **A runner that lost its sign-in waits for it:** it holds one item, says on which runner to sign in, takes no more work, and takes work again by itself once it is signed in. The Runners page shows "Waits for a sign-in".
+- **The Hub comes back after a restart:** where you installed the login helper (`loki control unattended install`), it now also starts the Hub when it is not running. Work the restart cut, the queue and recurring jobs then go on as your switches allow.
+- **Settings says what happens after a restart:** the Hub's card says whether it starts with the computer, after you sign in, or not at all.
+
+### Changed: please read
+- The login helper starts the Hub after a restart unless you stopped it with `loki dashboard stop` or in Settings. A Hub that a shutdown ended no longer counts as stopped by you.
+- A run that stopped while the Hub was off is no longer called cut by the restart, and Loki does not go on with it by itself. Its card says so and offers "Start it again".
+- **On Linux, run `loki control unattended install` once more** if you installed the login helper before. Until then the Hub does not come back after a restart, and Settings says so.
+- `loki dashboard stop`, or Stop in Settings, is the stop that stands. Ctrl-C or a plain kill no longer keeps the Hub down after the computer restarts.
+- A runner no longer ends itself when its sign-in expired during a part of a long goal. It waits and goes on. `loki queue run`, and a worker started with `--once`, still end and say why.
+- Labels are given by the same rules as before. Nothing in this version lets Loki start or merge more by itself.
+
+### Fixed
+- A runner with an expired sign-in held every item in the queue, one after another.
+- A part of a long goal stayed on a runner that could not reach the model provider.
+- Words that a test or git printed about a failed sign-in could stop a runner.
+
+### Removed or replaced
+- Four separate lists of words for "the provider is away" are one.
+- The stop record a shutdown left for the Hub.
+
+### Not in this version
+- The Hub does not install its own start at login from Settings; the command is named there.
+- A runner on your own machine outside a container does not start again by itself after a restart; the container does.
+
+## v13.53.0 - A refused host and a run that stopped on a limit go on from the Hub
+
+### New
+- **Allow a refused host where you read it:** on a run's page, and on the card of a paused run, each host the run was refused has "Allow". You choose an end and say why. Every run of that repository can then reach that one host, from its next stage on. The same press lets a paused run go on, or starts an ended one again; the button says which.
+- **Who allowed what:** the run's page lists the hosts allowed for the repository, with who allowed each, why and until when, and "Take back". A stage that is running keeps a host until it ends; the next one, or the next round of fixes, does not.
+- **The run's record says it:** beside the hosts of `LOKI_SANDBOX_ALLOW_HOSTS`, the network sentence names each host allowed in the Hub, by whom and until when.
+- **A new cost limit from the card:** a run that stopped on its cost limit has "Start it again with a new limit" in Needs you. You type the amount.
+- **A stronger model from the card:** a run that stopped because no stronger model was allowed has "Start it again with a stronger model". You type the model's name.
+- **A failed model session:** such a run has "Start it again" on its card.
+
+### Changed: please read
+- An allowed host can be sent to and fetched from by every run of that repository until the end you chose, at most 90 days. Only a person who may start work can allow one or take it back; a run, an agent or a service cannot.
+- One host at a time, for one repository. Addresses, wildcards and local names are refused, and so are names that look like production, data, sign-in, payments or access rights. For those, the person who runs the machine still sets `LOKI_SANDBOX_ALLOW_HOSTS`.
+- When the Hub does not answer, a run reaches none of the hosts allowed there.
+- A run that has a Hub asks it before each stage which hosts are allowed. With no Hub nothing changes. An allowance matters only to sessions in containers; other sessions have no such wall.
+- `loki control grants list` also shows the allowed hosts.
+- Starting a run again with a higher limit or a stronger model costs what that run costs. Nothing starts without your press.
+- While everything is stopped, "Start it again" on the computer that runs the Hub starts nothing either, until a person lifts the stop.
+- Who gave an allowance that still stands, and why, is kept until it ends, also when your organisation removes older audit rows.
+- A person held to some repositories sees and takes back only what was allowed for those.
+
+### Replaced
+- The list "Hosts refused" with nothing to press.
+- A command with a blank as the only way on for the three stops above.
+- `LOKI_SANDBOX_ALLOW_HOSTS` as the only way to let a session reach one more host.
+
+### Not in this version
+- Allowing a host from the command line or from chat, or for more than one repository at once.
+- A new time limit from the card.
+- Allowed hosts in sessions that are not part of a run, such as `loki plan`.
+
+## v13.52.0 - You see the change work before you merge it
+
+### New
+- **See it:** a finished piece of work has a part "See it" on its first tab, on a computer and on a phone. It shows each page the change touched, before and after, as pictures. For a change with no page it shows each web answer that changed, before and after, as the request with its answer.
+- **Open it running:** one press starts the change itself on the Hub's computer, from a clean copy of its commit. "Stop it" takes it away again. It also ends when the work is merged or closed, and when everything is stopped.
+- **Its own data:** the running change gets a new, empty database of its own and no key of yours. When the repository has its own command that fills a database, Loki runs it and says that the data is made up and which command made it.
+- **Say what should change:** under each picture and each answer you can write what should change. After a yes from a person who may start work, Loki goes on with the same pull request. It does not open a second one.
+- **Work built on a runner:** the runner sends the pictures and answers to its Hub with the run.
+
+### Changed: please read
+- `loki control preview up` now starts the commit, not the folder as it lies there. Edits that are not committed are not in the preview, and files that are not tracked are not read. It can be called with `--work` and no folder.
+- A yes on a remark about work that has an open draft pull request with something left to do goes on with that pull request. Before, it started new work. When Loki cannot go on with it, the page says so and the remark keeps waiting.
+- When there is nothing to see, the page says why in one sentence, and what to do. The pull request says it for a change that touched a page. The line "before/after: NOT CAPTURED" is gone.
+- A picture shows what a page looked like. It is never what a label is given for. Labels are given by the same rules as before, and nothing in this version merges or deploys more by itself.
+- In a repository that describes its web answers in an OpenAPI file, a run whose change has no page starts the app twice and sends read requests to it. No model is called for this.
+- A preview does not start when a tracked environment file names a database that Loki does not replace, on another host or on this computer, or when the app needs PostgreSQL or Redis and it is not installed. The page says which.
+- The pictures and answers a runner sent go away with their run.
+- Preview stays off until you turn on the switch "Preview pointing", in the group "How Loki builds".
+
+### Removed or replaced
+- The flag `--cmd` of `loki control preview up`. Loki starts the app the way the repository documents it.
+- A preview that started a working folder with that folder's own environment files and data.
+- The advice on the work page to run a command in a terminal.
+
+### Not in this version
+- A running preview opens on the computer that runs it. From a phone or another computer you see the pictures and the answers, start and stop the preview, and write what should change.
+- A preview does not start on a runner. When the Hub's computer has no copy of the repository, the page says so and names the command to run on a computer that has one.
+- Loki gives the running change no key, and does not cut its network.
+- Recordings stay on the Record tab.
+
+## v13.51.1 - Every run's receipt can be downloaded and checked from the Hub
+
+### Fixed
+- **Download the receipt** and **Verify the signature** work for every run whose receipt Loki still has. Loki works in a folder of its own and removes that folder when a run is over. The Hub looked for the receipt only there, so both buttons answered "artifact not available". It now also reads the copy that Loki keeps for the repository.
+- Both buttons work from a phone and from another computer, for everybody who may read the run. Before, they worked only in a browser on the Hub's own computer.
+- When the receipt file is gone, the Hub says so and why. It no longer tells you to restart the Hub.
+- When a receipt was signed with one verdict and Loki's rules read it differently today, the answer names both and gives the reason.
+
+### Changed: please read
+- A person or an API token with the right to read runs can now read a run's receipt. A receipt names files, checks, cost and the folder the run worked in.
+- They get only the file whose hash is the one the run was sealed with. The owner of the Hub also gets a file that was changed since, so that the check can say so.
+- The other files of a run stay with the owner, on the Hub's own computer.
+
+### Not in this version
+- The receipt of a run made on another computer is not copied to the Hub.
+
+## v13.51.0 - A taken back change tests the reviewer, upkeep from one sentence, and what your repository cares about reaches every review
+
+### New
+- **A taken back change becomes a test for the reviewer:** when a merged change of Loki was reverted, Loki proposes it as a case: the change, and the lines its revert touched. You confirm it with one press on the Knowledge tab of the repository, or with `loki review eval confirm <id>`. Only a person can confirm.
+- **The reviewer's score, for each model:** after `loki review eval run` and `loki review eval report`, the Knowledge tab says for each model how many of the repository's own known bugs the reviewer found, how many extra findings it made on clean changes, and what a review cost. Only confirmed cases count.
+- **Upkeep from one sentence:** in Work, Recurring, write what Loki should keep doing and how often, for example "delete code that nothing uses, every Monday". The Hub reads the schedule from the sentence and writes the job. Six upkeep jobs are offered by name: delete dead code, find crashes, remove finished experiments, make CI quicker, make what ships smaller, keep the docs true.
+- **A job for unsteady tests:** when Loki's own runs of the base commit saw a test give two results, the form offers "Fix the cause of unsteady tests" for that repository, with the tests named.
+- **What your repository cares about:** Loki's reviewer and builder now read docs/PRODUCT.md, docs/DESIGN.md, docs/SECURITY.md and docs/THREAT-MODEL.md from the base branch when they exist. The root REVIEW.md can name more with a line "Also read: <path>". The repository's page lists the files that were found.
+
+### Changed: please read
+- A job made in the Hub is written into the repository's folder on the Hub's machine as `loki/jobs/<name>.json`. It is off until you turn it on, as before. Commit the file to keep it.
+- `loki review eval build`, `run` and `report` now keep cases and results in the repository's own record on this computer when you name no folder. A folder you name still wins.
+- `loki review eval report` prints one row for each model as well as for each arm.
+- A file about what the repository cares about can add weight to a finding. It cannot remove a check or change a result. A finding about something the file calls trusted is still reported, and its reason ends with "(outside the stated scope)".
+- A long file of that kind is quoted as far as it fits beside the review rules, and the review says how far. Set `LOKI_REVIEW_CARES_WHOLE=1` to have it read whole; the change is then reviewed more than once, as with long review rules.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge, deploy or spend more by itself.
+
+### Replaced
+- The last step of "Add a recurring job" that only showed a file to copy. It stays for a repository that is not on the Hub's machine.
+- A schedule picked from four lines as the only way to say when.
+- A hand edit of a case file to confirm it.
+- A terminal as the only place to read a reviewer's score.
+- REVIEW.md as the only file a reviewer is told.
+
+### Not in this version
+- A scoring run is started from a terminal, not from the Hub or on a clock.
+- The score is on the Knowledge tab, not yet in Montrics.
+- A change that was rolled back with no revert commit proposes no case.
+- The form says which tests were unsteady in the newest measurement, not how often over time.
+- A host that Loki refused in a run can still be allowed only with `LOKI_SANDBOX_ALLOW_HOSTS`.
+
+## v13.50.0 - A long wait no longer makes a session pay for its whole context again and again
+
+### Better
+- **A session Loki goes back to after a wait keeps its context for an hour:** when Loki returns to a session more than five minutes after its last answer, for a correction, a repair or a change to its proof, that turn now runs with the one hour cache. Before, it ran with the five minute cache, and every later wait of more than five minutes on a command made the next answer write the whole conversation into the cache again.
+- **The cache is chosen from what that session did:** the choice rests on the wait Loki measured for this very session. It no longer rests on a stored middle value from earlier sessions of the same stage.
+- **You can see why:** the start of such a session says in the event log that the one hour cache was chosen because of a wait, and how long the wait was. The Hub says it in the session's line of the work's timeline.
+
+### Changed: please read
+- The first answer of a session Loki returns to after more than five minutes writes its context with the one hour cache. The provider bills such a write at a higher rate than a five minute write. A turn that then never waits pays that difference once.
+- `LOKI_E10_CACHE_TTL` still wins: `5m` keeps the five minute cache for every session, `1h` the one hour cache.
+- A return after more than sixty minutes keeps the five minute cache, because neither cache holds that long.
+- Labels are given by the same rules as before. No check is skipped, no session is told anything new, and no model is changed. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Replaced
+- The five minute cache for a session that Loki returns to after a wait.
+- The stored middle gap between earlier sessions as the fact that picks the cache.
+
+### Not in this version
+- What a real issue costs with this version is not measured yet.
+- The first session of a run still starts with the five minute cache. Its first return after a wait writes the context once more.
+- A repair still continues the conversation that built the change, with all of it.
+- The check of the request's lines still sends the whole change twice, with nothing read from a cache.
+- Verify still runs its steps one after the other.
+
+## v13.49.0 - One goal over many repositories, each part on the runner that holds its repository
+
+### New
+- **A part in another repository runs on a runner:** a goal started with remote parts (`loki start --program --hub`) can now have parts in other repositories. Each is sent to the Hub's queue and runs on a runner that holds that repository. It starts only after the parts it depends on have landed. The computer that drives the goal fetches the work into its own checkout of that repository, checks the receipt, merges it and gives the label.
+- **Where each part runs, on the goal's page:** every part says where it is: "Runs on this computer.", "Waits in the queue for a runner that holds acme/api." or "Runs on build-2." A part that waits on a person is listed at the top with what to do, for example that no runner has reported to this Hub.
+- **Whose turn it is to merge:** in a goal over several repositories, each repository's row says "Merge this one now.", "Merge after acme/api." or "Merged."
+- **Pull requests that link each other:** each pull request of such a goal lists the other pull requests of the goal with their links, in the order to merge them.
+- **Parts on runners, from the Hub:** New work has a tick "Run the parts on runners" under the long goal tick. It is off until you tick it, for that goal only.
+
+### Changed: please read
+- In a goal with remote parts, a part of another repository no longer ends as not run. Loki asks for that repository's folder on the computer that drives the goal, as a goal without remote parts does, and then sends the part to a runner.
+- For each attempt of such a part, one branch is pushed to that repository's origin, after the same secret scan as for the goal's own repository.
+- A runner spends for such a part as it does for any queued work. Nothing is sent to a runner unless you asked for runners when you started the goal.
+- A cost limit you set on a goal also holds for its parts on runners. Under a limit those parts run one after another.
+- Labels are given by the same rules as before. A part that ran on a runner counts only under a key you registered or trusted. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Replaced
+- The refusal "remote parts run only in this checkout" and its advice to start the goal again.
+- "Running" as all the goal's page said about a part on a runner or in a queue.
+- The merge order as one sentence with no word on whose turn it is.
+- A terminal as the only place to ask for parts on runners.
+
+### Not in this version
+- The order of the merges is said, not held: Loki does not keep a later pull request closed to merging until the one before it merged.
+- Undoing the code of a merged goal in every repository at once. A deploy over several repositories can be taken back in reverse on Deploys, as before.
+- The computer that drives a goal still needs a folder of every repository the goal changes.
+- A goal driven on another computer shows on the Hub as queue items, not as a goal.
+- `loki start --workspace` keeps its own runner for now.
+- With a cost limit on the goal, three cases can go past it: a runner that is lost halfway and starts the part again, a runner that reports no cost, and a runner on an older Loki.
+- Whose turn it is to merge is read for repositories on GitHub. For other code hosts the row says only what it comes after.
+
+## v13.48.0 - A finished change leaves less for you to settle, and a repair goes where the fault is
+
+### Better
+- **Loki's proof and Loki's check read a test run the same way:** a step of Loki's own proof now runs its command with plain output, as Loki's checks always did. Before, a step could fail on a test run in which every test passed, because the output carried colour codes.
+- **A check that contradicts itself is repaired by the session that wrote it:** when a check of Loki's own proof fails while the test runner it started printed that every test passed, Loki hands that check back to the session that wrote it. The session that built the change is not sent to look for a fault that is not in the change. The line stays not shown until the check passes.
+- **A suite's count is read from the right place:** when a test runner writes its summary on one stream and other lines follow on the other, Loki now reads the summary. Before, such a suite read "executed count unmeasured". A suite Loki still cannot count keeps its reason in the run's record.
+- **The base is run before you are asked:** for a test that needs a database or a cache, Loki now runs the base commit's copy with the same services of its own. A failure that was there before the change is said as such; one that comes with the change goes back to the builder as a failing check.
+- **Decisions rest on what Loki measured:** when Loki decides what a run does next, it is given the results of its own checks on the code as it is now, above what a session wrote.
+- **The same question once:** files that raise the same question are listed in one line with one question. A limit of Loki's own is a note and no longer a question, and one check is one line.
+
+### Changed: please read
+- A step of Loki's proof runs with NO_COLOR=1 and FORCE_COLOR=0. A proof of a change that is about colour sets them in its own step.
+- A test that fails with Loki's own services, while the base commit's copy passes with them, is now a failing check of the change. Before, it was a question to you. A test that fails only now and then can cost one more repair round this way.
+- The result block of a pull request and the Hub list count lines, so "Left" can be a smaller number than before. Every item is still in the record, and each still has its own row where you decide it.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Replaced
+- The question "Can the change merge without this check?" on an item that is Loki's own limit.
+- One line for each file where the words were the same.
+- The builder's turn for a proof check that misread its own test runner.
+- A not run suite with no reason in the run's record.
+
+### Not in this version
+- A check that still misreads its own test runner after its one repair stays not shown, with the same words as before.
+- A test file that timed out with Loki's services is run again on every check of a run, also when the file did not change.
+- The base comparison still gives no result in a repository whose copy of the base commit cannot load its packages. Loki says so and asks.
+- What an independent proof runs stays hidden from the session that built the change.
+
+## v13.47.0 - One Loki, not two
+
+### Changed: please read
+- **`loki state` is removed.** It read a store that nothing has written since 13.0. It now prints one line that names `loki status` and exits 2.
+- **`loki completions install` writes a completion file** where your shell already loads completions, for bash, zsh and fish. It no longer adds a line to your rc file. A line an older version added keeps working. `loki completions` with no shell prints one usage line and exits 2; before, it printed a help page and exited 1.
+- **An npm install with no bun on your PATH** now runs the same command line as every other install, on the bun that npm brought. Before, `loki status`, `loki doctor`, `loki control` and 38 other commands fell back to older bash copies there. `loki runner start` and `loki runner listen` still need bun on your PATH, and now say so in one line.
+- **On a machine with no working bun**, `loki status`, `loki control`, `loki estimate` and `loki wiki show` print one line that says so and exit 1. The older status page is gone: it read files of the removed loop and said "No active session found" for every run of today's engine.
+- **`LOKI_LEGACY_BASH=1`** no longer moves a command that TypeScript answers. It still applies to the commands only bash answers.
+- **`loki completions install` always writes the file when you ask for it,** also when an update already wrote it once.
+- `loki dashboard stop` and `loki api stop` say so when they cannot look for a running Hub because bun is missing.
+- Labels are given by the same rules as before. No command that stops, pauses or cancels a run changed.
+
+### Faster
+- `loki doctor` starts once. Before, the launcher started the whole command line a first time to see whether it would start.
+- A start with a task looks for bun once, not twice.
+
+### Removed or replaced
+- Two hand-written completion files (1,044 lines). Completions are generated from the command list, the same list help is printed from.
+- The bash copies of `status`, `control`, `estimate` and `wiki show`, and a terminal drawing file only the old status page used.
+- Ten files nothing could start: the voice script (its command left earlier), an issue parser, the agents of the first migration road, two hooks, the adapter and the skill page of the `--openspec` flag that `loki start` refuses, and an event bus in Python and TypeScript that nothing read.
+- The Python reader of the state store, with its command.
+
+### Diet
+- Diet ledger: shipped lines 150295 (python 26285, bash 42110, typescript 33318, javascript 4051, other 44531); net change since v13.46.0: -6466 (python -1681, bash -3535, typescript -480); lines added 139, removed 6605.
+
+### Not in this version
+- `loki stop`, `loki config` and `loki chat` are still answered by bash.
+- `loki heal` and `loki migrate` stay as they are.
+
+## v13.46.0 - Loki remembers what you agreed to, and goes on after a restart or a lost connection
+
+### New
+- **A note you agreed to is told to every run:** when you say "Yes, later runs may read it" to a note from a review, every later run in that repository is told it once, at its start, in a few short lines. Before, a run read such a note only with `LOKI_PR_LESSONS=1` set.
+- **Notes belong to the repository, not to a folder:** what Loki learned from reviews and from its own runs is kept once for a repository on this machine. Work the Hub starts, which runs in its own copy of the repository, now reads the same notes as work you start in your folder.
+- **Go on after a restart:** a new switch, "Go on after a restart", under Settings, Connections, "How work starts". It is off until you turn it on. With it, work that was cut off when this computer restarted goes on by itself from where it was. Steps that were finished are kept and not paid again. Loki asks first whether the person who started the work may still start work there, and whether anything is stopped.
+- **A lost connection is a wait:** when the model provider cannot be reached, a run with no limit of yours waits, tries again, and goes on in the same session. Before, the session ended as failed. A try that reached the provider, cost something and changed nothing ends the run as before, so Loki does not pay for the same thing again and again.
+- **Why a run waits, in one sentence:** the Hub says "Waiting for your AI provider's usage limit. It goes on by itself in about 2 hours." or "Your AI provider cannot be reached. Loki tries again in about 4 minutes and goes on by itself." Before, such a run only read as running.
+- **How long a command took:** where Loki measured a repository's test or build command in its own run, the next session is told how long it took.
+
+### Changed: please read
+- A note you agreed to is now read by every run of that repository on this machine, with nothing to set. To stop that, drop the note in the Hub, or set `LOKI_NO_PR_LESSONS=1`. `LOKI_PR_LESSONS=1` still adds the notes that fit the task and the lessons of earlier runs.
+- A note is no longer told once reviewers sent the same thing back twice after runs that were told it. It is kept, and you can drop it.
+- Notes that were kept in a folder's `.loki/memory` are carried over the first time Loki reads them from that folder. Other copies of the same repository see them after that.
+- Only a person can agree to a note: `loki lessons approve` refuses an agent. A notes file that came with the commits of a repository is not read.
+- "Go on after a restart" does not start work that a person paused or stopped, work of a run marked not trusted, or work whose record was changed.
+- With "Go on after a restart" on, Loki starts once for each time a restart cuts a run. When it went on and stopped again before it finished a step, it waits for you.
+- A run you ended yourself, and a run that stopped while the computer stayed up, is never started again by itself.
+- A run with a time or cost limit you set does not wait for a lost connection. It ends as before.
+- A script that waited for the event `session.waiting` should read its `reason`: it is now "usage_limit" or "provider_away".
+- Labels are given by the same rules as before. Nothing Loki remembers is read when a label is given, and nothing in this version lets Loki merge or deploy more by itself.
+
+### Replaced
+- `LOKI_PR_LESSONS=1` as the only way a note you agreed to reaches a run.
+- The notes file inside the folder a run worked in.
+- The press on "Start it again" after a restart, where the switch is on.
+- "Running" with nothing more for a run that waits.
+- The failed session at the first lost connection.
+
+### Not in this version
+- A long goal that a restart cut off goes on when you start it again. Its finished parts are kept.
+- Lessons from Loki's own earlier runs ("this check failed last time") still reach a run only on the full route, or with `LOKI_PR_LESSONS=1`.
+- The time a command took is kept on this machine. It is not written into the card you can commit.
+- The result line of a run that a restart cut off still says it was stopped. The card in Needs you says what happened.
+
+## v13.45.0 - Answer Loki in the thread, a Hub that stays quick with many repositories, and teams kept in one place
+
+### New
+- **Answer in the thread:** when Loki has a question about work that was started from team chat, answer it right there. Mention Loki and write "answer", then your words. The run goes on with that answer. Only a chat user who is matched to a person on the Hub, and who may answer questions there, is heard. The link to the Hub stays in the question for everyone else.
+- **Teams and repositories on the People page:** a person's panel has a new part, "Teams and repositories". An admin holds a person to teams and to single repositories there, and gives the whole organisation back by clearing both.
+
+### Better
+- **A Hub with hundreds of repositories keeps answering:** the Hub no longer asks git about every folder each minute. A folder is asked again only when its git settings changed.
+- **Delivery keeps its minute:** while the Hub reads the pull requests of many repositories, the delivery steps of each repository still run every minute.
+- **A part in another repository says what to do:** in a goal started with remote parts, such a part still does not run. It now says so at once and names the two ways on: start the goal again without remote parts, or give that repository its own goal.
+
+### Changed: please read
+- **A team your identity provider keeps is the one place for that team.** A person who is held to such a team has its repositories only while the provider lists them in it. Someone the provider takes out loses them at once; someone held to teams who is put into another one gets its repositories at once. If you held a person to a provider's team they are not a member of, they lose those repositories with this version: add them to the group, or hold them to the repositories by name.
+- **A team made by hand has one list.** Holding a person to such a team also makes them a member of it, for budgets and for what they may search; ending the hold ends the membership.
+- A reply in a thread that starts with "answer", while a question of Loki's waits there, is an answer and no longer a question to Ask. It counts only for the question asked in that thread; when the run already waits on another one, the thread gives the link and keeps nothing.
+- If two people answer differently, the thread says so and the run waits until one answer is chosen on the Hub. The thread never repeats what the other person wrote.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Fixed
+- "Merged in 30 days" on the page of a repository opened a page that said something went wrong. It opens the merged work of that repository.
+
+### Replaced
+- "Answer it here" with a link as the only way to answer from chat.
+- Two git processes for every look at a repository that did not change.
+- The second list of who is in a team, which rights never read.
+
+### Not in this version
+- "Let Loki decide", and choosing between two answers, from the thread: both stay on the Hub.
+- A reply without a mention is not read.
+- `loki runner listen` keeps its own list of people for now.
+- Parts of a goal in another repository do not run on a runner yet. A goal still needs a folder of every repository it changes on the machine that drives it.
+
+## v13.44.0 - A run that waits is not a run that stalled, and a repair is told what Loki knows
+
+### Better
+- **A command that runs is not a stall:** while a session waits on a command that is working, Loki no longer calls the session idle or stalled, in the terminal, in the event log and in the Hub. The two stops for a session that is really silent keep their clocks.
+- **A check that gives two results goes to the session that can read it:** when a check of Loki's own proof fails, Loki runs the proof once more on the same code. A check that failed once and passed once is handed to the session that wrote it, to make it say the same thing every time. The session that built the change is asked only about lines that failed both times, and is told so.
+- **The failed run counts:** when two runs of a proof on the same code differ, the worse one is that code's result. A second run never makes a line met.
+- **Told which check failed:** where the building session wrote the proof itself, a failed run now names each failed check with its last lines, before the end of the output.
+- **What fails before any change is kept:** tests that failed, or gave two different results, on the base commit in Loki's own run are kept for the repository and said once to the sessions of the next run, with the commit they were measured on. They are never written into the card you can commit.
+- **The cost lines say when waiting cost the context again:** the report names a stage whose answers paid for the whole context again, with the tokens and the longest wait, beside the setting that fits, `LOKI_E10_CACHE_TTL=1h`.
+
+### Changed: please read
+- A run whose proof has a failing check takes one more run of the proof script on your machine before anyone is asked to fix it. No model is called for it.
+- The event `session.stalled` is no longer written while a command works. A reader that waited for it to notice a long command should read the `running` field of the heartbeat, which now also carries a short id of the code the command ran on.
+- `session.started` of a Claude session says which cache lifetime the session runs with.
+
+### Fixed
+- **The chart exercise ends its port-forward:** `deploy/helm/exercise.sh` left `kubectl port-forward` running after it stopped.
+
+### Replaced
+- The rule that only some kinds of session counted a running command as activity.
+- The sentence that guessed why a proof failed, where Loki can name the check.
+- The cache hint that came only from the middle gap between calls, for a stage with a measured answer that paid again.
+
+### Not in this version
+- Loki does not choose the one hour cache by itself yet. It now records what that choice needs.
+- A session can still run the same suite twice on the same code. Loki now records the code each command ran on.
+- What an independent proof runs stays hidden from the session that built the change.
+
+## v13.43.0 - Less code, same product
+
+Nothing new to learn in this version. It removes what nothing used, and one check that was written five times is written once.
+
+### Removed or replaced
+- **The first workspace runner:** `autonomy/lib/workspace.py` and `autonomy/lib/workspace_comment.py` are gone from the install. `loki workspace` and `loki start --workspace` already run in TypeScript and are unchanged. `autonomy/lib/outcome_contract.py`, left over from the removed `loki proof passport`, is gone too. Together 1,277 lines.
+- **`GET /v1/improve/causes`:** no page and no command asked it. Montrics shows what was not delivered by cause as before, and `loki improve` prints the ranked causes.
+- **Settings that did nothing:** the chart no longer sets `LOKI_MAX_WORKERS`, `LOKI_LOG_LEVEL`, `LOKI_DASHBOARD_HOST` and `LOKI_DASHBOARD_ALLOWED_HOSTS`, and `config.maxWorkers`, `config.logLevel` and `config.dashboardAllowedHosts` left its values. The compose file no longer sets `LOKI_MODE`, `LOKI_ENTERPRISE_AUTH`, `LOKI_OIDC_ISSUER` and `LOKI_OIDC_CLIENT_ID`. No code read any of them.
+- **Four OpenTelemetry packages** that no code used are no longer installed. Traces are sent as before.
+- **One rule for a person's right:** before Loki starts work under a standing take, a rule for known holes or a rule about versions, it asks whether the person who set it may still start work in that repository. That question now has one answer in one place. What it answers did not change.
+- **A wait in the queue worker for a message that no run prints any more.**
+- **Hub code that no page used.**
+
+### Changed: please read
+- If a script of yours ran `python3 autonomy/lib/workspace.py`, use `loki workspace`. `autonomy/lib/workspace_metrics.py` stays.
+- A values file that still sets `config.maxWorkers`, `config.logLevel` or `config.dashboardAllowedHosts` installs as before; the values were ignored and still are. `config.dashboardHost` stays: it is the address the Hub binds to. A chart upgrade changes the ConfigMap once.
+- The Terraform module for ECS keeps the variables `log_level` and `dashboard_allowed_hosts`, so a call that sets them still plans. They set nothing in the task any more.
+- `GET /v1/improve/causes` answers 404. For the same list use `loki improve --json`.
+- Labels are given by the same rules as before. Nothing in this version starts, merges or deploys more by itself.
+
+### Fixed
+- The compose example said that `LOKI_ENTERPRISE_AUTH` turns sign-in on. It never did on the Hub. Sign-in is set with `loki enterprise sign-in`, and the Hub is protected by its owner token.
+
+### Not in this version
+- `loki workspace run` stays as it is. A goal over several repositories does not yet run a workspace's integration command, so it cannot take its place.
+- Reading the pull requests of several repositories at the same time.
+- Deleting a saved view in the Hub.
+
+## v13.42.0 - One person, one computer, one phone
+
+### New
+- **Answer on your phone and the work goes on:** on a Hub on one computer, an answer you give from your phone lets the run go on at once. Before, the phone showed a command to type at the computer.
+- **Start it again, Send back and Stop it from your phone:** the owner's signed-in phone can press them on a Hub on one computer. Undo, deploy decisions and adding a repository stay at the computer.
+- **Start work from your phone:** the Start box works there too. The work runs on the computer of the Hub.
+- **Work from another agent runs here:** a task another agent hands over, and that a person agreed to, runs on the computer of the Hub. It needs no work queue.
+- **A repair waits and then starts:** when Loki took a change back while other work of that repository was running, the repair now waits and starts when the repository is free. The switch for repairs must still be on then.
+- **Told when your work ends:** a device you add for notices is also told when work you started ends, with what ended. Each device has a check box, "Also tell this device when work I started ends".
+- **Work Loki started says so:** the list shows "Started by Loki" and one sentence why, for a standing take or a rule.
+- **Start here, in the order you take it:** this computer, a repository, the first work, read and merge, what to turn on.
+
+### Changed: please read
+- A device you added before this version is not told when work ends until you tick its check box. A device you add from now on is, and you can untick it.
+- Start it again from a phone spends a run, as it does at the computer. Only the owner, signed in, can press it there, and a stop of everything holds it back.
+- "Asked by" never shows an internal id any more.
+- An answer a person gives in the Hub to a run in a folder of the Hub's own computer also lets that run go on when the work queue is on. An answer sent with a service key is only stored.
+- "See what it promises and costs first" is shown only at the Hub's own computer, where it works.
+- The step "Point it at the Hub" is no longer one of the five steps. Adding a runner is one line under them.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Fixed
+- An answer given on a phone was saved and the run did not go on.
+- A repair that found its repository busy never started by itself.
+- Work handed over by another agent was refused on a Hub on one computer.
+
+### Removed or replaced
+- The sentence that the queue of this Hub is off, for work from another agent.
+- "The person who runs this Hub does this from their own machine." on the owner's own phone, for start again, send back and stop.
+- The command shown after an answer on a phone.
+- The step about runners in the count of the first steps.
+
+### Not in this version
+- An answer typed into a chat thread itself. The thread says where to answer.
+- Several issues at once, a long goal and a new app from a phone.
+- A notice to chat or mail when work ends.
+- Recurring jobs of another organisation still need the work queue.
+
+## v13.41.0 - Say it in plain words, and hear back where you asked
+
+### New
+- **Questions reach the thread:** when work you started in a chat thread stops on a question, Loki says so in that thread once, with the question and where to answer it. How the work really ended is still told there afterwards.
+- **A start without the repository:** "start" and then what to do is enough in chat and in Talk. With one repository Loki plans for it; with several it asks which, and Talk offers each as a button. The plan still waits for your yes.
+- **An issue named in chat or Talk starts as the issue:** "start acme/api#12" now runs from the issue's own text, as the Start box does.
+- **A goal over several repositories reads as one:** the goal's page lists every repository with its parts and its pull request, names the repository of each part, and says in which order to merge.
+- **A folder Loki asks for is one press:** when a goal waits to learn where a repository is and the Hub knows a folder for it, the page offers that folder as a button.
+- **An update no longer disturbs a run:** installing a new Loki while a run is working used to mix two versions in that run. A run now works from its own copy of Loki, kept under `~/.loki/engines` and removed when nothing uses it.
+- **Proposals know where they belong:** a proposal from a source that is about one repository carries it, and an accepted proposal says how its work ended.
+
+### Changed: please read
+- "start acme/api#12" in chat or Talk used to hand a run the words "Fix issue acme/api#12". It now starts the issue itself. A plan that was shown before the update keeps the old way.
+- The dialog that accepts a proposal no longer starts on the first repository of the list. Choose one, unless the proposal brought its own.
+- Talk now says how work ended in the same words as chat.
+- When a run is resumed with another version of Loki than it began with, it says so.
+- Labels are given by the same rules as before. Nothing in this version starts work by itself.
+
+### Fixed
+- The dialog that accepts a proposal offered no repository on a Hub whose repositories were never put into an organisation by hand. It now offers the repositories of this computer.
+- Starting an issue a second time no longer tells the end of its earlier run.
+
+### Removed or replaced
+- The reply "Name the repository: start owner/name and then the goal."
+- Talk's own wording of how work ended.
+- The command typed in a terminal to tell a goal where a repository is, where the Hub knows the folder.
+
+### Not in this version
+- Answering Loki's question in the chat thread itself.
+- A goal whose parts in another repository run on a runner of another machine.
+- Telling the sender of a signal in its own system how the work ended.
+- "Make this work" in Talk still opens the Start box.
+
+## v13.40.0 - GitLab and Forgejo go all the way, and runners leave by themselves
+
+### New
+- **Delivery on GitLab and Forgejo:** a change merged there goes on to preview and staging, asks for your yes before it goes live, is watched, and can be taken back. Before, it stood still after the merge.
+- **Pull requests of other hosts in the Hub:** the Hub reads them and shows and counts them as open, draft, merged or closed.
+- **One change in many repositories on these hosts:** each change is counted, its owners are told once, and the whole change ends when its parts are done.
+- **Open the pull request:** the press works on these hosts and shows the link.
+- **Runners leave by themselves:** a replaced pod, container or CI runner leaves the Runners page about a day after it was last heard. One whose key you trusted or revoked stays. A new runner is no longer refused because old ones fill the list.
+
+### Changed: please read
+- Where delivery is on for a repository on GitLab or Forgejo, a change that stood at "The merged commit could not be read." goes on to preview and staging at the next pass. Production still waits for a named yes. Turn delivery off first if you do not want that.
+- A change whose branch comes from somebody else's copy of the repository is left out of delivery on these hosts, as on GitHub.
+- Labels are given by the same rules as before.
+
+### Fixed
+- On GitLab, a merged commit is taken for the merged one only when the base branch itself stood at it.
+- A slow code host no longer holds up what the Hub asks GitHub.
+- "Open the pull request" answered with an error on these hosts after the change was already open, again at every press.
+
+### Removed or replaced
+- "Loki cannot read or update a pull request on this host yet." The Hub now reads there. It still cannot update one.
+- The press on "Forget this runner" for every replaced pod.
+
+### Not in this version
+- Bitbucket and Azure Repos.
+- Going on from comments and failed checks, merging by itself, and findings at their lines on hosts other than GitHub.
+
+## v13.39.1 - Work Loki starts by itself also runs on a Hub on one computer
+
+### Fixed
+- **Standing takes, repairs, safe fixes and scans on one computer:** a Hub on one computer has no work queue, and work that Loki starts by itself went into one all the same. The Hub said "Took 1 of 1 today" and nothing ran. Such work now runs on the computer of the Hub, with nothing to set up. The same holds for the presses under Signals, the book, playbooks, previews, known holes and "Start a repair".
+- The Hub no longer says that it took an issue when nothing could run it.
+
+### Changed: please read
+- On one computer, work that Loki starts by itself runs one at a time in each repository, because two runs in one folder would disturb each other. The next issue waits and is not counted for the day.
+- A repair that finds other work running in its repository does not start by itself later. The change says so, and "Start a repair" starts it.
+- Work an older version put in the queue of such a Hub, and that never ran, is cancelled when the Hub starts. A standing take that is on may then take the same issue again. A queue that runners have used is left as it is.
+- The repair and the first scan under the rule no longer need a queue. A Hub that other machines reach still needs `LOKI_QUEUE=control` and a runner, and says so.
+- Labels are given by the same rules as before.
+
+### Removed or replaced
+- Eight separate refusals that said the queue of this Hub is off. One road starts work, through the queue or on the computer of the Hub.
+
+### Not in this version
+- Work handed over by another agent, "Send back" and jobs of another organisation still need the queue.
+
+## v13.39.0 - You are told, you answer in one place, and rules keep watch over every repository
+
+### New
+- **Told when production was touched:** when Loki takes a change back from a live place, the people who chose a channel in the Hub are told once, with what Loki did about a repair.
+- **"Start a repair" on a change that was taken back:** one press starts a piece of work that looks for the cause and proposes a fix as a new pull request. It is on the card in Needs you and on the Delivery tab, also when the switch for repairs is off and when a person took the change back. A change gets one repair.
+- **Notes in Needs you:** a note that waits for your yes stands in Needs you, for every repository, with "Yes, later runs may read it" and "No, drop it".
+- **A version rule opens its change by itself:** a new switch, "Version rules", under Settings. When repositories fall below a rule, Loki opens the change for them, and it waits for your go before anything is built. It is off until you turn it on, and the first start of a rule stays yours.
+- **A first scan under the rule:** the rule for known holes has a new switch, "Also scan repositories nobody has scanned yet". It is off until you turn it on. A scan sends the names and versions of a repository's packages to the advisory source. Names with a private prefix are never sent.
+- **Versions come with each scan:** a runner that scans a checkout for known holes sends its versions to the Hub in the same step.
+- **A number for every change:** tick "Watch it for every change that goes live here" and Loki reads the number after each change of that repository that goes live through delivery.
+
+### Changed: please read
+- The repair and the first scan under the rule need the work queue: a Hub started with `LOKI_QUEUE=control`, and a runner. Without it the button is not shown, and the pass says that the repair could not start.
+- The button "Approve this note" now reads "Yes, later runs may read it". A note you drop is removed and no run reads it.
+- A version rule names a repository as fallen once. After a start that named it, it is not named again. Your own Start still covers every repository below the rule.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge or deploy more by itself.
+
+### Fixed
+- Where the work queue is off, Loki said that a repair was started, and nothing ran.
+- Versions sent with the owner's token went to the owner's organisation also when the repository belongs to another one.
+- A version rule no longer names a repository that left its organisation.
+- Two Hubs on one store could start the same repair twice.
+- On a phone, the row of a version rule is short again. What Loki did stands under the table.
+
+### Removed or replaced
+- Opening the page of each repository to find the notes that wait.
+- `loki control estate scan` on a machine whose runner scans the checkout for known holes.
+- Adding the same watched number again after each change.
+
+### Not in this version
+- A notice when a person takes a change back. It is sent only for what Loki took back itself.
+- Going on from comments and checks on code hosts other than GitHub.
+- A watched number that says which way is better.
+
+## v13.38.0 - Loki repairs, updates and learns with less asking
+
+### New
+- **A repair after a take-back:** when Loki takes a change back from a live place, it can start one piece of work that looks for the cause and proposes a fix as a new pull request. Turn it on under Settings, Connections, How changes land. It is off until you do. Loki starts one repair for a change, never a repair of a repair, and none for a change a person took back. The Delivery tab and the card in Needs you say what it did.
+- **Safe fixes of known holes by themselves:** the rule for known holes has a new field, "Safe fixes Loki starts by itself each day". Empty means none. A safe fix moves a package to a version that breaks nothing known and brings nothing new. Loki tries each hole once by itself, one fix at a time in a repository.
+- **A watched number reads itself:** when a change goes live through delivery, Loki notes the time and reads the number one window later. You can still say when a change went live.
+- **Versions are read by themselves:** the Hub reads the versions of every repository on its machine every six hours. A rule names the repositories that stopped meeting it since it was last started.
+- **A closed pull request teaches:** what reviewers wrote on a pull request of Loki's that was closed without merging becomes a note that waits for your yes.
+- **Too big for one run:** a standing take can start such an issue in parts. Agree to its sentence again to allow it.
+
+### Changed: please read
+- A watched number is read without a press while the switch for numbers is on. The time a change went live is no longer required when you start to watch.
+- A start in parts waits for a runner of this version or newer.
+- `LOKI_LESSONS_REJECTED` is gone. Closed pull requests of Loki's are always read, and their notes wait for a yes. If you turned that yes off with `LOKI_PR_LESSONS_APPROVAL=0`, the notes `loki memory learn` takes from a closed pull request are used at once.
+- Labels are given by the same rules as before. Nothing in this version lets Loki merge more by itself.
+
+### Fixed
+- A known hole now shows the pull request of its fix: open, merged, or closed. Before, the row went back to open as soon as the run ended. A fix that was merged and did not clear the hole can be started again.
+- A start in parts that went through the queue lost its parts and ran as one piece.
+- Choices and switches without a visible name now have one, among them the rule for known holes, proposals, moves and chat.
+
+### Removed or replaced
+- The press for the first read of a watched number.
+- The command in every checkout of the Hub's machine to read its versions. For a checkout on another machine it stays.
+
+### Not in this version
+- A first scan for known holes with no person asking for it.
+- A rule about versions that starts work by itself.
+- Parts when several issues are started at once.
+
+## v13.37.0 - Loki goes on by itself, and says plainly what is missing
+
+### New
+- **Going on by itself, twice more:** a standing take has a second box, "Also go on when the repository's checks fail on Loki's pull request, or when the next step is Loki's own, inside the same number a day." It is off until you tick it. Loki stops and says so when a try closes nothing more, when the same checks still fail after its last try, and when those checks fail on the main branch as well. It never goes on by itself after a run that a person stopped or marked as not trusted. GitHub only.
+- **Needs you holds what needs you:** a card Loki will go on with by itself says so and stands below the ones that wait for a person.
+- **Findings on GitLab:** open findings stand at their lines of a merge request. Closed ones are answered and their threads are resolved.
+- **Several tries for many issues:** the bar that starts many issues at once has a "Tries" field and says what it can cost.
+- **Looks on any runner:** a runner that takes every repository now also does "Look into this first". It gets its own copy of the repository and removes it afterwards.
+
+### Changed: please read
+- A row that read "Not proven 17 of 17" now says what holds it back, such as "Not proven: 17 of 17 met, but no tests ran". The label is the same as before.
+- The sentence you agree to for a standing take names each option you ticked. A take that is already on keeps exactly what it had. If its page was open during the update, read the sentence again before you agree.
+- A start made by a standing take carries the name of the person who set it.
+- Montrics and `loki stats stages` count the final review and the early reads that were thrown away, for runs from this version on.
+- "Start it again" is a plain button on a card Loki takes by itself.
+- Labels are given by the same rules as before. Loki still never merges by itself.
+
+### Fixed
+- A thread on a pull request whose reply went out but that was not resolved is resolved at the next run. The page of the change says which threads could not be closed and why. A thread that a person opened again stays open.
+- When the same words are written twice on a pull request, the take says that it did not go on.
+
+### Removed or replaced
+- The rule that a runner for every repository takes no looks.
+- One try as the only choice when many issues start at once.
+
+### Not in this version
+- Going on from comments or checks on code hosts other than GitHub.
+- Threads on Forgejo and Bitbucket.
+
+## v13.36.0 - Loki goes on when people write, and every page says the same
+
+### New
+- **Going on by itself when people write:** a standing take has a new box, "Also go on when people write on Loki's pull requests, inside the same number a day." It is off until you tick it. With it, a comment from somebody with write access sends Loki on with their words, in your name, and it counts toward the number a day you agreed to. The take says what it did, such as "Went on with pull request 41 after 2 people wrote." GitHub only.
+- **Closed findings are closed on the pull request too:** a finding a later run closed gets a reply that names the commit, and its thread is resolved. A thread a person wrote in gets the reply and stays open. The pull request text has a folded part, "Since the last review", with what was closed, what is still open and what is new.
+- **Several tries on a shared Hub:** a start with more than one try can now go through the work queue. It waits for a runner that can make several tries, and the start box says so.
+- **Look into it first, on a runner:** when the Hub's machine does not have the repository, a runner that has it does the look. The page says when it waits for one.
+- **The second reader's cost:** Montrics shows what the second reader's early reads cost as a part of building, and one line for looks before a yes, which belong to no run. `loki stats stages` counts the reads too.
+- **Known holes on a phone:** a hole's row opens with its text and all its buttons. Where the same hole was decided in another repository, "Decide the same" takes that decision and its reason over, under your name.
+- **What an agent cannot do:** the start box says it under the agent you choose, with the same list as `loki doctor`.
+
+### Changed: please read
+- Work, Needs you, the page of a change, the repository page and the export show one label for a run. Where this Hub holds no key to check the signature, they all say "Verified, signature not checked here". In the API the label is now plain `VERIFIED` with `sig` beside it, which is `checked` or `not_checked`. A program that reads the label from the API should read `sig` as well.
+- A run whose record was changed after sealing reads "Failed" on every page. The Work list called it "Not proven" before.
+- A retry makes one try unless you ask for more, and says so when the first start asked for several.
+- Every comment Loki writes on a pull request now carries its hidden mark, so Loki never takes its own words for a request.
+- opencode no longer says it can start subagents, because Loki does not use them there.
+- Labels are given by the same rules as before. Loki still never merges by itself.
+
+### Fixed
+- The parts of building in Montrics add up to the building row.
+
+### Removed or replaced
+- The setting `notifications.sound` and `LOKI_NOTIFICATION_SOUND`. Nothing read them.
+- The refusal of more than one try through the work queue.
+
+### Not in this version
+- Comments and threads on code hosts other than GitHub.
+- Looks on a runner started with `--any-repo`.
+
+## v13.35.0 - Look before you say yes, and what moved since the last review
+
+### New
+- **Look into this first:** on a proposal and on a finding another scanner reported, one press has a model read the repository and tell you whether it is real, before you say yes. It only reads, sees that one repository and has no shell. The answer and its cost stay with the row.
+- **What people wrote on a pull request:** a waiting pull request in Needs you now says how many people wrote on it since Loki last answered, shows the newest words, and has one button, "Act on the comments", that sends Loki on with them. GitHub only, for work that came from an issue.
+- **Findings at their line:** the open findings of a change are placed on the lines they are about in its GitHub pull request.
+- **Since the last review:** the page of a change shows what the last review closed, what is still open and what is new.
+- **Send back with a note, through the queue too:** your note now reaches the new run also when the Hub's queue starts it on another machine.
+- **More than one try:** the start box can ask for up to 6 tries. The others are made only when the first does not pass every check, with the same choices, and checks choose which one to keep. The box says what that can cost before you press, and a cost limit holds for all tries together.
+- **The agents on this machine:** `loki doctor` lists every agent Loki can drive, whether it is installed, how to choose it and what it cannot do.
+- **Where settings come from:** Settings says for each key whether it comes from `loki.yaml`, the Hub's environment or the default, and which ones a pull request cannot set.
+
+### Changed: please read
+- The Loki skill is now a short file that asks your installed `loki` for its guide with `loki help skill`, so the guide always fits the program. Where `loki` is not installed, the skill says how to install it. The zip uploads of the skill hold only this short file.
+- Sending work back with a note that looks like it holds a secret is now refused. Before, the note was left out without a word.
+- An imported finding opens when you press its row, so its text and its buttons are also there on a phone.
+- On a card that shows people's comments, "Act on the comments" takes the place of "Start it again".
+- More than one try cannot be combined with a long goal, a split, many repositories or the work queue. A stop also stops the tries that have not started.
+- Labels are given by the same rules as before. Loki still never merges by itself.
+
+### Fixed
+- A comment Loki wrote itself through a code host adapter is no longer read as a request from a reviewer.
+
+### Removed or replaced
+- The sentence that a note is not carried to a run on another machine.
+- The version lines of the skill file and the release step that changed them.
+
+### Not in this version
+- Findings at their line on code hosts other than GitHub.
+- Starting by itself when somebody writes on a pull request.
+- The cost of a look is on its row and not yet in the totals of Montrics.
+
+## v13.34.0 - The command that merges it, and costs that add up
+
+### New
+- **The merge command at the end of a run:** a run that ends VERIFIED with every line shown now prints the one command that asks your code host to merge it at the commit Loki checked: `loki deliver arm <number> --head <commit> --by "$USER"`.
+- **A decision made before:** when a person already decided that a known hole does not apply, or accepted it until a date, the same hole in another repository shows that decision, who made it and why.
+- **Costs that add up:** the short model calls that judge a plan, a change or a result now count in the cost of the step they belong to, on Montrics and in `loki stats stages`. Inside building they have a row of their own, "Review and judging calls". Steps that had such calls show a little more than before.
+- **Which agents you can plug in:** the provider guide lists every agent that works today and how to choose one.
+
+### Changed: please read
+- `loki deliver arm` now refuses a pull request that Loki built when its last run did not end VERIFIED, when the pull request moved past the commit Loki checked, or while Loki is still working on it. Before, it checked only that the commit was the one you typed. A pull request Loki never ran is armed as before, and the answer says Loki did not check it. You can always merge on the code host yourself.
+- On a phone, "Parts of building" shows each part as a row with its numbers under it. On a wide screen its last column is no longer cut off.
+- The short reason beside a waiting piece of work no longer stops in the middle of a sentence.
+- Labels are given by the same rules as before. Nothing in this version makes VERIFIED easier to reach.
+- Loki still never merges by itself.
+
+### Removed or replaced
+- Four rows of "What is real today" that said the same thing twice, and one that was false: Send back does carry your note to the new run on the same machine.
+- The ending of a ready run that told you to merge and gave no command.
+- Sentences in the provider guide that called an agent removed when it can be plugged in.
+
+### Not in this version
+- A note of Send back is not yet carried when the Hub's queue runs the work on another machine.
+
+## v13.33.0 - You hear when it is done, and merge what is ready in one press
+
+### New
+- **Told where you chose:** when a run ends, its notice, with the pull request, now goes through your Hub to the channels each person chose there. Before, it went only to channels set in the terminal that started the run, so a run from a plain terminal ended in silence.
+- **A notice on your own screen:** a run started in a terminal tells you on that computer when it ends or needs you. Nothing to set up. `LOKI_NOTIFY_DESKTOP=0` turns it off.
+- **The chat thread hears the end:** work you started from a chat thread says in that thread how it ended, with its proof and its pull request, also when the Hub's queue ran it. It also says when the change is merged.
+- **Several ready changes, one press:** when two or more changes are ready, Needs you offers "Merge these when the rules pass". It lists each change with the commit Loki checked. Your one yes asks the code host for each of them. A change that cannot be merged stays, with its reason.
+- **Read in this order, on the card:** a change of four files or more shows on its Hub page which files to read first and why, the same order its pull request gives.
+- **A yes says what it started:** the answer to your yes in chat names the work, and says the day you asked when that was an earlier day.
+
+### Changed: please read
+- With a Hub that has channels, the notice of a finished run comes once per person, on the first of their channels that delivers. Without a Hub it goes to every channel set in the terminal, as before.
+- A run in a terminal on a computer with a screen now shows a notice there by default. When your Hub already told you, it does not.
+- A change is called ready only when it is VERIFIED and at least one line of the request was counted and every counted line is shown. A VERIFIED change with no counted line now waits under review. Its label does not change.
+- Labels are given by the same rules as before. Nothing in this version makes VERIFIED easier to reach.
+- Loki still never merges by itself. One press merges only the changes it listed, each at the commit Loki checked, and you can take each one back until it merges.
+
+### Removed or replaced
+- `loki notify` (test, slack, discord, webhook, desktop, status): an older second way to send a notice that no run used. The notices of a run need no command. `loki control notify test` sends a test notice.
+- A run that opened a pull request sent two notices, one that it was opened and one that the run ended. It now sends one, which carries the pull request. A run whose last check is still going says that the pull request is open, and says the result when the check ends. If you read the signed webhook, expect the finished event where the opened event came before it.
+- The settings `LOKI_SLACK_WEBHOOK` and `LOKI_DISCORD_WEBHOOK` and the config keys `notify.slack` and `notify.discord`, which nothing read any more. The pages now name the setting that works: `LOKI_SLACK_WEBHOOK_URL`.
+- The "ready" state that the merge button then refused.
+- The answer "Started." that did not say what was started.
+
+### Not in this version
+- The last line of a run in a terminal still says "Review and merge the pull request" and gives no command for it.
+- The reading order shows on changes made from this version on; older runs did not record it.
+- Work the Hub starts on its own computer shows no notice on the screen; it uses the Hub's channels.
+- The channels of a Hub belong to its own organisation; another organisation on the same Hub is not told through them.
+
+## v13.32.0 - Less done twice in a run, and a merge from chat
+
+### New
+- **The same code is not proven twice:** when the builder is sent back and changes no file, and the proof had passed whole, Loki keeps the result it already has for that code. It no longer runs the whole proof again, and it no longer calls the proof writer back with nothing new to say.
+- **What each part read and wrote:** the parts of building on Montrics and in `loki stats stages` now say how many tokens the model wrote, how many it read from its cache, and how many were put in the cache. For sessions that were called back after a wait they also say how much was put in again.
+- **Went on or started over:** the sentence on how many runs a delivered piece took now says how many of the later runs went on from the run before and how many started over.
+- **A run says what it kept:** a run that goes on from an earlier one ends with what it kept and did not do again: a proof it ran without writing it anew, checks it ran without a builder session.
+- **Merge from chat:** in a public thread, write `merge owner/repo#12`. Loki answers with the commit it checked. Your plain yes in that thread asks the code host to merge it when the rules of the branch pass; a branch with no rules merges at once. Only you can say that yes. You take a merge back in the Hub or with `loki deliver disarm`.
+
+### Fixed
+- On a phone, a folded group on Needs you, such as "Older than 14 days", opens when you tap it. Before, only its count was shown.
+- On a phone, "Accept these" is shown beside the heading of its group.
+- Long titles wrap in the window that accepts a group.
+- A review note that comes from a change that was merged and then taken back says so.
+
+### Changed: please read
+- A run where the builder was sent back and changed nothing shows one proof run where it showed three, and a line that the result was kept.
+- Labels are given by the same rules as before. Nothing in this version makes VERIFIED easier to reach.
+- `loki stats stages` prints one more line under each part of building.
+- A yes in a chat thread acts on your newest line there and on nothing older. If you wrote something else after a start or a merge, write that line again first.
+
+### Removed or replaced
+- The second and third run of an unchanged proof on unchanged code.
+- The call back to the proof writer that carried no finding.
+- The merge button's own copy of the merge checks: the Hub and chat now use the same one.
+
+### Not in this version
+- A builder that is called back after a long wait still reads its own work in again. The new token lines show how much.
+- The review still runs beside the proof, and its findings still go back after the proof.
+- Tokens are shown as a sum for the period, not per piece, and not in the csv.
+- The reviewer's own cost is not yet a part of building.
+- A plain yes acts on your newest line however old it is, as long as the pull request has not changed.
+- One merge for one yes. A kind of change that has earned merging alone is not offered in chat.
+
+## v13.31.0 - Where the dollars go, and a finished change that comes to you
+
+### New
+- **Dollars beside time:** the table "Where does the time go?" on Montrics now shows what each part of Loki's work cost, from what the runs themselves recorded. A part that was not measured says so.
+- **Building, opened:** the building row opens into its parts: the first build, writing the proof, going back after the proof or the review, and fix rounds, each with dollars, minutes and sessions.
+- **What delivered nothing:** one sentence says how many dollars went to runs of work that is not merged, how many runs a delivered piece took, and what first builds that started their own agents cost beside the others.
+- **The same on the command line:** `loki stats stages` prints the dollars and the parts of building. No Hub is needed.
+- **Every run names its longest part:** the last lines of a run say which part took longest and what it cost.
+- **A finished change comes to you:** the notice that a pull request was opened now says the label, how many lines of the request are shown, what is not proven and the longest part, and links to the change in your Hub.
+- **"Merge it when the rules pass":** on a change that is VERIFIED with every line shown, Needs you offers this beside "Review and merge". The code host merges when the rules of your branch pass. A branch with no rules merges at once. You can take it back until it merges. Your yes is for the commit Loki checked: when the pull request has later commits, Loki refuses and says so. `loki deliver arm` and `loki deliver disarm` do the same from a terminal.
+- **A kind that has earned it is offered:** when the changes of one kind have been kept often enough to merge without you, an administrator sees the offer on Needs you, with the record behind it. Nothing merges alone until you press it.
+- **Read in this order:** a pull request of four files or more lists its files in the order to read them, each with a short reason.
+
+### Changed: please read
+- The notice of an opened pull request is longer by up to three lines and carries a link to your Hub.
+- Loki still never merges by itself. "Merge it when the rules pass" asks the code host for one change, on your press.
+- "Stop everything" and `loki deliver off` also take back every merge a person asked for this way.
+- `loki deliver arm` and `loki deliver disarm` take the number of the pull request.
+
+### Removed or replaced
+- The Ask routes of the Hub (`/v1/ask` and the four under it) and the setting `LOKI_CP_ASK` are gone. No page used them. Questions are asked on Talk and in team chat, as before.
+- The time-only table is replaced by time and dollars.
+- An earned kind that waited to be found under Learning is replaced by an offer where you already look.
+
+### Not in this version
+- When delivery is off, a commit pushed after your yes is checked by the rules of your branch, not by Loki. The answer to your press says so.
+- The offer to let a kind of change merge alone stays on Needs you until you use it or its record falls.
+- Building is not faster or cheaper in this version; it now says where its dollars go.
+- Dollars are shown as a sum for the period, not per piece, and not on the target or in the csv.
+- One press merges one change, not several.
+- Merge and the earned kind are not offered in chat.
+- The reading order is in the pull request, not yet on the card in the Hub.
+- A change that turns ready after your yes sends no second notice.
+- Loki cannot yet run today's reviewer over past changes that were taken back.
+- A signal is not looked into before you say yes.
+
+## v13.30.0 - Where the time goes, a target you set, and calls that lead somewhere
+
+### New
+- **Where does the time go:** Montrics splits the time of delivered work into its parts: asked to started, understanding and planning, building, checking, review by a second reader, sealing and opening the pull request, finished to merged, merged to live. The longest part is marked, and when a part of the Hub can shorten it, the page says which.
+- **The same on the command line:** `loki stats stages` prints that table for the runs of a repository on this computer. No Hub is needed.
+- **A target:** pick one time figure and a goal. Loki keeps the numbers of the 30 days before as the baseline. After 30 days the page says one of four plain things: go wider, add checks, look again at the longest wait, or go back to looking at each change. Nothing is changed for you.
+- **"Too low" leads somewhere:** when you say Loki read a change as less risky than it was, the page shows the exact line that makes Loki always look at changes under that folder. Add it to the settings file of the repository and commit it.
+- **A change that was taken back leaves a note:** when a merged change of Loki is reverted or rolled back, a proposed note appears on the Knowledge tab of the repository. No run reads it until you press "Approve this note".
+
+### Changed: please read
+- "Stop everything" now also refuses new questions on the Ask route of the Hub.
+- At the medium risk level, when a check of the change itself is red, the full test command now runs on the final candidate and not on a candidate that is about to change. Results and labels are decided as before. Set `LOKI_E10_FULL_SUITE_FINAL_ONLY_MEDIUM=0` to keep the old order.
+- Saying "too high" is still only kept. Loki does not lower a level from a call.
+- The Hub adds one table the first time it starts on this version, on SQLite and on Postgres.
+
+### Removed or replaced
+- The total time as the only answer about time is replaced by the split.
+- A risk call that led nowhere is replaced by a line that acts.
+- One full test run on a candidate that was certain to change is gone at the medium level.
+
+### Not in this version
+- `loki stats stages` cannot say how long work waited before it was started; only the Hub knows when it was asked for.
+- A person limited to some repositories does not see the target, because it counts the whole organisation.
+- Loki does not add the "always look here" line for you; it never changes its own settings file in a change.
+- Money per part is not measured; the table is time only.
+- Time a run spent waiting for a person inside a run is not split out.
+- A target is one per organisation, not per team or repository.
+- Loki cannot yet run today's reviewer over past changes that were taken back.
+- A signal is not looked into before you say yes; you read what was sent.
+- The full test command at the high risk level runs as before.
+
+## v13.29.0 - Fewer switches, one set-up, and work that goes on when you answer on the issue
+
+### New: each part is on a page you already have
+- **Set up for me:** Start here and the top of Settings, Connections offer "Just me", "A team" and "A company". Pick one, read the list of parts with what each one uses, untick any, and say yes once. "Put it back" undoes exactly what it turned on. `loki control setup` does the same.
+- **Answer on the issue:** when Loki stops on a question about an issue, a member of the repository can answer in a comment on that issue. Loki continues, and the Hub says who answered. Answering in the Hub works as before.
+- **Loki reads the review of its own changes:** after a pull request of Loki is merged, what the reviewers wrote arrives as proposed notes on the Knowledge tab of the repository. No run reads a note until you press "Approve this note".
+- **Questions on any Hub:** Talk and Ask answer on a Hub that runs on a database server. When Loki cannot answer, the thread says why.
+
+- **Start work from Slack and from Talk on any Hub:** say what to build in the thread, read the plan, answer yes, and the work starts on this computer. No queue and no runner is needed. The thread says how it ended. When you answer a question in the thread, that work goes on by itself.
+
+### Changed: please read
+- A person you matched in Settings and who may start work can now start it on the computer that runs the Hub, from Slack or Talk. Spend limits and "Stop everything" hold there too.
+- Answers in Slack are short lists with working links, in place of raw tables.
+- The Slack set-up steps follow the pages Slack shows today.
+- Connections opens with the parts of the Hub; the outside systems are listed below them.
+- Work that waits behind other work names that work by its title.
+- If you had "Saved environments" on and "Keep environments by itself" off, runs in a box now keep their environment by themselves: one image per repository, replaced and never added. The total size is beside the switch. Turn Environments off to stop it.
+- "Saved environments" and "Keep environments by itself" are one switch, Environments. "Backlog sorting" and "Standing take" are one switch, Backlog. A standing take is on when you set its number and Backlog is on.
+- Settings, Connections is in four groups: How work starts, How Loki builds, How changes land, What leaves this Hub. Each group says how many of its parts are on, and a field at the top finds a part by name.
+- A part that needs an address or a key has no bare switch any more. It reads "Not set up" with a Set up button, and "Turn off" once it is on.
+- Nothing is turned on by itself. The guided set-up never turns on a part that needs an address, and never "Choose for me".
+- If Backlog was already on, Loki now also reads answers on the issue. Turn Backlog off to stop it.
+- An answer on an issue counts only from an owner, member or collaborator of a repository your organisation holds, only when it was written after Backlog was turned on, and only once per question. Comments by bots and apps are not answers.
+- The goals list shows the last read at once with its age and reads again behind it.
+- On a phone, buttons beside a list keep their words on one line, and the assessment tables show as cards.
+- Text follows the text size of your phone or browser, and pages hold at 200 percent zoom.
+- A cost that was not measured reads "not measured" on every page. A run with no recorded tokens no longer reads $0.00.
+- An environment kept by a runner that holds only a run token is now in the Hub's list.
+- The Hub adds new tables and merges the switch rows the first time it starts on this version, on SQLite and on Postgres.
+
+### Removed or replaced
+- The refusal "The queue of this Hub is off, so work cannot start from chat" is gone.
+- The pointer to a "Compose page" that does not exist is gone.
+- The switches "Keep environments by itself" and "Standing take" are gone; their work is under Environments and Backlog.
+- The flat list of fourteen sections in Settings, Connections is replaced by four groups.
+- Turning parts on one by one is no longer the only way.
+- `loki memory learn` is no longer the only way a review remark becomes a note.
+- The refusal "Ask Loki works on the local file store only" is gone.
+- The wait for a fresh read on every open of the goals list is gone.
+- The first script no longer carries the set-up pages, the palette and the new work sheet; they load when used.
+- Fixed text sizes are replaced by sizes that follow your device.
+- Six ways of writing a cost are replaced by one.
+
+### Not in this version
+- A start is not faster or cheaper in this version.
+- A new sign-in from outside your network still needs a link made at the computer. Passkeys come later.
+- Loki does not post its question as a comment where it did not before, and reads answers only on the code host it reads issues from.
+- Review remarks are read on pull requests of Loki only, for repositories this computer holds.
+- A part that needs an address still has its switch underneath; Set up turns it on for you.
+- The Hub does not open without a network.
+- On a Hub with its queue on, work started from Slack does not yet say in the thread how it ended.
+- An agent that comments with a person's own login cannot be told apart from that person.
+## v13.28.0 - Talk to Loki in the Hub, reach it away from home, and work that starts and lands with fewer presses
+
+### New: each part is on a page you already have
+- **Talk to Loki:** the New work sheet has a Talk tab. Ask a question, or type "start owner/repo" and what you want; Loki shows the expected cost and time and starts on your yes. It tells you in the same thread how the work ended. A question can be turned into work with one press. There is nothing to connect, on a computer or a phone.
+- **Away from home:** `loki dashboard share --away --through '<command>'` starts a carrier program you name and puts the Hub on the address it gives. A phone opens a one-time link made at the computer once, then stays signed in at that address. Settings shows the address and its state.
+- **Notices on your device:** turn on "Notices on this device" in Settings and your phone or computer shows "Loki needs you" when something waits for you. A tap opens Needs you. The notice carries no text of your work.
+- **Environments keep themselves:** with "Keep environments by itself" on, the first run in a box that installed a repository keeps that environment and later runs start from it. Files that look like secrets are not kept unless git tracks them. When the default branch moved, the kept one is replaced after the run. The run page says where the run started from and the seconds.
+- **A standing take:** tell Loki to start up to a number of ready issues of a repository each day. It takes only issues written by members, oldest first, and the backlog page says what it took today.
+- **A rule that starts its change:** a standing rule of your estate has "Start this change", which opens the change across the repositories that do not comply.
+- **Changes stay up to date:** with the switch on, a change that waits for you is brought up to date when its base moves, once per move, and the page says when.
+- **Accept alike changes together:** Needs you groups approvals by owner and kind, such as "4 dependency changes", with one yes for the group after you have seen every title.
+- **Your own step in the line:** name an address and Loki tells it about each change before you are asked to accept. It answers pass or hold with a note when it is ready; a hold shows in Needs you and a person who may approve can pass it anyway. When Loki updates the branch, your step is asked again by itself.
+- **Events are sent again:** an event that did not arrive is sent again until it does or you stop it.
+- **A faster first open:** the Hub loads the frame and the page you asked for, then the rest in the background.
+- **Copy and move the Hub:** `loki control backup <file>` writes the whole Hub to one file and `loki control restore <file>` brings it back, on this computer or another.
+
+### Changed: please read
+- The switches for these parts are in Settings, Connections, each in a section of its own. Keeping environments by itself is on People and limits.
+- An empty section in Settings is one line instead of a tall block, and on a phone only the newest message shows, above the bottom bar.
+- The Hub adds new tables the first time it starts on this version, on SQLite and on Postgres.
+- Keeping environments by itself, the standing take, keeping changes up to date and your own steps are off until an administrator turns each one on. A take has no default number: it is the number you give.
+- Keeping environments uses disk: one image per repository, replaced and never added. The People and limits page shows the total size. An environment kept by a runner that holds only a run token is not in that list.
+- With changes kept up to date, the code host runs its checks again each time the base of a waiting change moves.
+- The away address is set only at the computer that runs the Hub. From that address no settings can be changed: keys, people, switches, connections, your own steps, network and carrier stay at home. You can still start, answer, approve and stop work, and set a standing take.
+- A backup leaves the values of kept keys out unless you ask for them with `--with-keys`; after a restore the Hub says which keys to paste again. Everyone signs in again, tokens are made anew, and the Hub comes back stopped until you lift the stop. A restore moves the present data aside and never deletes it.
+- A group yes counts only for the titles that were shown; a change that moved since is left out and named.
+- `loki backup` and `loki restore`, removed earlier, now point at the new commands.
+
+### Removed or replaced
+- The seven set-up steps are no longer the only way to talk to Loki; team chat stays as it is.
+- `loki control env save` is no longer the only way an environment is kept.
+- The copied words of a standing rule are replaced by a Start button.
+- The Update button is replaced by Loki doing it, where the switch is on.
+- The single script that carried every page is replaced by a part per page.
+
+### Not in this version
+- Notices need the Hub on an address whose certificate the device trusts: the away address or a certificate of your own. They do not work with the certificate this computer makes for itself.
+- A new sign-in from outside your network still needs a link made at the computer. Passkeys come later.
+- Loki names no carrier and starts none by itself; if the carrier's address changes, the phone opens the new link once.
+- A standing take asks no question on an issue, and a rule does not start again by itself when a repository drifts.
+- Changes are not yet landed side by side.
+- A station is asked before a person accepts, not before a deploy.
+- A Hub on a database server is copied with that server's own tools.
+- The Hub does not open without a network.
+
+## v13.27.1 - Hub pages easier to read, on a phone and on a computer
+
+### On a phone
+
+- **Tables:** Repository readiness, playbooks, tool calls, team budgets, matched chat users and the other wide tables read as short rows instead of squeezed columns.
+- **Scrolling:** long Settings pages no longer let the whole screen, with its title and bottom bar, slide away.
+
+### On every screen
+
+- **Nothing cut off:** the expected cost and time of each part of an assessment, and the state of each repository in Repository readiness, show in full.
+- **Settings:** one heading per part, one Choose for me switch, and more space between items.
+- **A part that cannot be read** says so in one line with Try again, instead of a large box above the page.
+- **Plain words:** times and names are written as on the other pages, and an accepted proposal links to its work.
+- **Screen readers:** each Copy button says what it copies.
+
+### Replaced
+
+- The second Choose for me switch in the model table, the repeated headings in Connections, and the large error boxes of optional parts.
+
+## v13.27.0 - The Hub works fully in a phone browser and can sit on your home screen
+
+### New: read and steer Loki from a phone
+- **Every page fits a phone:** nothing scrolls sideways at 360 px and wider. Buttons, tabs, boxes and links are large enough for a thumb, and a field no longer makes an iPhone zoom in when you tap it.
+- **One way to get around:** the bar at the bottom holds Needs you, Work, Deploys and More. More now holds everything the side bar holds: Repositories, Montrics, Settings, your saved views, recent repositories, your organisation, theme and Sign out.
+- **Put it on your home screen:** add the Hub to the home screen and it opens full screen with its own icon and colours, around the notch and the home bar.
+- **Dialogs are sheets:** New work, Search, Filters and every menu rise from the bottom, stay above the keyboard and close with the back button or gesture.
+- **Work you can read:** the road of a piece of work is one tappable column, logs wrap, and a code change shows one file at a time with a file picker.
+- **Montrics on a phone:** tables of figures keep their first column in view while the rest scrolls, a figure is a full cell to tap, and a tap on a chart column says its number.
+- **Fresh when the phone wakes:** live pages read again the moment the phone comes back or the network returns, and a line says when you are looking at an older read.
+- **Paste a phone link:** the sign-in page takes the one-time link that `loki dashboard share --phone` prints, which is how a home screen app signs in the first time.
+- **Copy works everywhere:** one copy button, which also works when the Hub is reached over plain http on your own network.
+- **The right keyboard:** email, address, code and number fields open the keyboard made for them, and code fields are not corrected or capitalised.
+- **A phone on its side and a tablet:** the narrow rail stays, controls are thumb sized, and a dialog uses the whole height.
+- **Faster on a slow network:** the Hub's files are sent compressed and kept by the browser between visits.
+
+### Changed: please read
+- Nothing changes at 1024 px and wider.
+- A hint that showed only under the mouse now opens on tap and on keyboard focus; key hints are hidden on touch screens.
+- The back button closes an open sheet first. Typing in a search box no longer adds a step to the back button; a tab, a filter or an opened row still does.
+- Work that waits behind other work is a list, not a table, at every width.
+- A home screen app on an iPhone keeps its own sign-in: the first open asks you to sign in once.
+- The Hub now has an icon and a manifest, answered without sign-in, as browsers ask for them that way.
+
+### Removed or replaced
+- The copy code kept in sixteen files is replaced by one copy button.
+- The separate timers that read again are replaced by one that stops when the page is hidden and reads when it returns.
+- Heights in vh and the separate rule for screens without hover are replaced by the one list of five breakpoints.
+
+### Not in this version
+- No notices on the phone yet; the Hub tells you when you open it.
+- The Hub does not open without a network.
+- The first open still loads the whole Hub at once.
+- Text does not yet follow the phone's own text size setting.
+
+## v13.26.0 - Open the Hub from your phone, start runs from a saved environment, and nine more parts of the factory floor
+
+### New: each part is on a page you already have
+- **The Hub on your phone:** `loki dashboard share --phone`, or "Use it on my phone" in Settings, opens it over https on your network and prints a link that works once, for ten minutes, and signs the phone in as the owner. Loki makes and renews the certificate itself when you gave none. The sign-in is listed in Settings, where you can end it. Chat keys can be pasted from there.
+- **Saved environments:** `loki control env save` keeps the built environment of a repository after a ready scan. A run in a box starts from it and says so with the seconds the start took. If it cannot be restored, the run starts the way it did before and says that. The organization page lists each one with its age.
+- **Work that would collide waits:** with the footprint switch on, two pieces on one repository whose planned files meet are not built at once, and two whose files do not meet can be. The work list says what waits behind what and which files they share.
+- **A sorted backlog:** one press sorts every open issue of a repository into ready, needs one answer, too big, not for an agent, or same as another, each with its reason and the expected cost and time. It starts nothing and posts nothing.
+- **Point at the page:** `loki control preview up` serves a local preview of your app. Switch on Point, click a part of the page and type the change. It shows on the page of that work with its expected range and starts only on a yes for exactly that text.
+- **Your estate at a glance:** `loki control estate scan` reads which runtime and library versions each repository is on. Write a standing rule such as "this runtime at least this version" and see who complies, with the words of the change across repositories ready to copy.
+- **A budget per team:** give a team one shared pool with one owner. Work for that team's repositories stops when the pool is spent, and the cap per person stays as a guard inside it. The organization page shows spend per team.
+- **Did the number move:** name one number for a shipped change and a metrics source that speaks the open query interface. Loki reads it before and after the change went live and says "went from 41 to 3" or "did not change".
+- **Models compared per kind of change:** the model table and `loki metrics --by model` now show documents, tests, dependencies, schema, user interface and code as separate rows under each model.
+- **Events out:** name one address and what happens in the Hub arrives there as signed events in the open CloudEvents format, so your own systems can follow along.
+- **Move a service at its edge:** `loki modernize edge record` captures what an old service answers over HTTP and `edge replay` really sends the same requests to the new one, so use a test address, and shows the first difference. It works for a service in any language, Java and .NET included.
+
+### Changed: please read
+- After `share --phone` everyone on your network uses the https address; the old http address stops answering. The phone warns once, because this computer made the certificate.
+- The Hub adds new tables the first time it starts on this version, on SQLite and on Postgres.
+- The footprint rule, the backlog sort, the preview, the number reading and events out are off until an administrator turns each one on in Settings.
+- A run in a box starts from a saved environment only after somebody saved one with `loki control env save`. The switch in Settings decides whether the Hub lists it.
+- Only the owner of the Hub can name a secret, or an address on the Hub's own computer, for a number source or for events out.
+- With the footprint switch on, more than one piece can run on a repository at a time when their planned files do not meet. With it off, nothing changes.
+- A team pool, once set, can stop a start for that team's repositories. No pool exists until an administrator sets one.
+- A modernize plan no longer says only "left as it is" for a language Loki cannot move unit by unit; it names the edge commands.
+- A yes given for a pointed change counts only for the text that was shown; if the text changed, Loki asks again.
+
+### Not in this version
+- Saved environments are kept in a folder on the machine that runs the work. A registry, boxes kept warm on a cluster and a rebuild when main moves come later.
+- Loki does not yet land changes side by side or bring a change up to date when its base moves.
+- The backlog sort reads the issues of the code host with this Hub's own sign-in, so it is for the Hub's own organization. It asks no question on the issue and takes no work by itself.
+- The preview is local, and a first preview still takes the full road.
+- A standing rule shows who complies; Loki does not start the change from it yet.
+- Loki does not shift traffic, set flags, widen or take back a release by a number.
+- A model is still chosen across all kinds of change.
+- Events go to one address and a failed event is not sent again by itself.
+- Loki records and replays a service at its edge; it does not write the new part from the record by itself.
+
+## v13.25.0 - Connect Slack from Settings, let Loki pick the model, and see the expected cost before every yes
+
+### New: the parts from the last version now do the whole job
+- **Slack from Settings:** the page shows the steps in order, gives you the app description to copy, and takes the keys right there. It works on a computer with no public address. Turn on chat, match your chat user to your name, invite the bot to a public channel, and ask or start work in a thread.
+- **Choose for me picks the model:** when an administrator turns it on, a run uses the cheapest model whose changes held up in that repository, then in the organization. The run page says "built by X because Y". A model you or your project pinned always wins, and the model that checks the work never changes.
+- **Expected cost and time before a yes:** a range with its reason: how many of Loki's own runs it comes from, or the size and price it assumed. It works from another computer too, and in chat, playbooks, findings, signals, the product book and A2A.
+- **Modernization with a price:** the assessment gives a cost and time range per part and in total, marked rough for languages Loki cannot move yet.
+- **Company tools inside a run:** a session that builds can use the tools an administrator allowed. The key stays with the Hub, and the checker is never given a tool.
+- **Signals from Zendesk, Intercom, PostHog and labeled GitHub issues:** each post is checked by that service's own signature, beside the plain JSON and CSV address.
+- **Other platforms:** the A2A card is at its standard address, a task's state can be streamed, and an outside agent can ask to be told at an https address.
+- **A whole organization:** the scan installs dependencies first, then builds and tests with no network. Each repository shows how long it has run and has a stop button.
+
+### Changed: please read
+- The Hub adds new tables the first time it starts on this version, on SQLite and on Postgres.
+- Everything here stays off until an administrator turns it on in Settings.
+- A question from a chat user who is not matched to a person is refused in one line, since it reads code and spends money.
+- A service that calls over A2A can start work only after an administrator names it and sets its spending limit.
+- Only the owner of the Hub can hand over a key, name a secret or add a signal source, and only on this computer or over https.
+- A yes to a plan in chat counts as a plain "yes" or as a mention of Loki, not of somebody else.
+- Stop everything now also ends organization scans.
+
+### Not in this version
+- An outside system reads "not connected yet" until its Test succeeds against the real service.
+- Choose for me and the expected range treat all changes as one kind.
+- Company tools are for runs started through the Hub, and not for a run inside a container.
+- On a Hub that keeps its data in Postgres, starting work from chat is there but questions are not answered in the thread.
+- Loki does not move Java, PHP, COBOL or C yet.
+
+## v13.24.0 - Bring a whole organization to Loki, ask from team chat, share playbooks, and seven more first parts
+
+### New: each part is on a page you already have
+- **A whole organization:** `loki onboard org <owner>` lists the repositories, tries to build each one and start its tests in a box with no secrets, and says ready or not yet with the first error in plain words. It writes the environment recipe to a file, and the rows show on the organization page in the Hub.
+- **Team chat:** ask and start work in one public thread. Every line has its author, and the thread shows on the page of that work. Only a chat user matched to a person in the Hub can ask or start, with that person's own rights.
+- **Models compared on your own work:** `loki metrics --by model` and Settings show, per model and kind of change, how many merged and stayed and the cost per kept change, or "not enough yet" under 10. Choose for me names the model Loki would pick; it does not change which model a run uses yet.
+- **Playbooks:** write one by hand or save one from a good run, share it with the organization, and choose it when you start work.
+- **Security findings:** import SARIF from any scanner into one list per organization and start a fix for the ones you choose.
+- **Company tools:** an administrator adds an MCP tool server once, with allow or refuse per tool. Keys stay with the Hub, and each call is recorded with its run.
+- **Business signals:** a support ticket or usage signal posted to one intake address becomes a ranked proposal. Nothing starts until a person accepts it.
+- **An estimate before modernizing:** `loki modernize <repo> --assess` lists languages, size, parts, what stands in the way and a rough order of work, for Java, PHP, COBOL and C too. Nothing is converted.
+- **Product book:** what the product does in plain words, tied to the code. Edit a paragraph and the edit becomes a proposed piece of work.
+- **Other platforms:** an A2A agent card and an endpoint that takes a task through the normal line and returns its state and result.
+
+### Changed: please read
+- The Hub adds new tables the first time it starts on this version, on SQLite and on Postgres.
+- Chat, company tools, the signal intake, A2A and Choose for me are off until an administrator turns each one on in Settings.
+- Anything new that starts work shows its expected cost, when it can be read, and waits for a yes.
+- A modernize plan shows Java, PHP, COBOL and C by language and part in the assessment, no longer unit by unit.
+
+### Not in this version
+- Saved environments, fix pull requests for a whole organization, and a replay of past issues.
+- The assessment gives no cost or time, and Java, PHP, COBOL and C are still not moved.
+- The product book does not update by itself after a merge.
+- Choose for me does not change a run's model, and a session inside a run cannot call the company tools yet.
+
+## v13.23.4 - Fewer wrong changes read VERIFIED, secrets stay out of kept files, and a Hub that asks less of many projects
+
+### Changed: please read
+- **Three more kinds of wrong change no longer read VERIFIED:** one that works only behind a switch nobody asked for, one that works only with an extra argument nobody asked for, and one that edits a neighbouring function the task does not speak of. If you want such an extra edit, name it in the task.
+
+### Fixed
+- A provider key or private key typed into a task is masked in the proof script Loki keeps, and session files Loki keeps are masked too. A check that needs a real key reads it from the environment.
+- `loki receipt list` and `loki report cost` show a run that has no receipt, with its cost when the run recorded one and "cost not recorded" when it did not.
+- The Hub asks a project folder about its goals again only when something there changed. With many projects, a page no longer waits for goals that have ended.
+- In the Hub, the name column of a table keeps a readable width on a narrow window and with the side panel open. On Deploys the app name used to disappear under about 1,200 px.
+- On Linux without `shasum`, `loki quickstart` no longer says a PRD changed.
+- On a Postgres Hub, refused requests are counted, and one damaged date no longer stops the clean-up of old records.
+
 ## v13.23.3 - Loki stays up when things go wrong, take-back by itself when it is sure, and a Hub that works on a phone
 
 ### Changed: please read

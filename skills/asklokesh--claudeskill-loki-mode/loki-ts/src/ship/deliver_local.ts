@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { followUpPass, stopPass, type FollowState } from "../commands/issues_watch.ts";
 import { applyUndo } from "../commands/undo_apply.ts";
 import { readEvents } from "../engine10/events.ts";
-import { STATUS_NAME, allowedKinds, answeredFor, deliverLine, deliverOff, deliverSay, deliverState, mergeAnswer, takeBackAlone, type DeliverState } from "./merge_policy.ts";
+import { STATUS_NAME, allowedKinds, answeredFor, deliverLine, deliverOff, deliverSay, deliverState, mergeAnswer, takeBackAlone, type DeliverState, type HeadChecks } from "./merge_policy.ts";
 import { codeHost } from "../integrations/code_hosts.ts";
 import { unsupported, type AdapterResult } from "../integrations/adapter.ts";
 import { appendDeliveryEvent, originRepo } from "../integrations/delivery.ts";
@@ -16,14 +16,15 @@ import { runCost } from "../util/child_ledger.ts";
 import { isLokiPrBranch } from "../util/pr_lessons.ts";
 import { cleanQuoted, redactSecrets } from "../util/redact.ts";
 import { rawHostId } from "../util/outbox.ts";
-import { createExclusive, ensureSub, holderLive, repoId, withGate } from "../util/repo_record.ts";
-import { processStartTime } from "../util/run_pid.ts";
+import { deliveredHeadOf, outcomeRows, prRefOf } from "../util/receipt_record.ts";
+import { createExclusive, ensureSub, holderLive, listRuns, recordDir, repoId, withGate } from "../util/repo_record.ts";
+import { processStartTime, runOwnerAlive } from "../util/run_pid.ts";
 import { safeGit } from "../util/safe_git.ts";
 import { liveUrl } from "./after_deploy.ts";
 import { actAt, goesBackTo, linesFor, moveTo, placeOf, rollBack, verifiedReceipt, yesLine, type Place } from "./environments.ts";
 import type { TargetSpec } from "./targets.ts";
-import { liveBefore, shipRecordDir, standings, type Environment, type Standing } from "./ledger.ts";
-import { JOURNEYS_EVERY, ended, endUnknown, liveFails, mayBeArmed, mayKey, newRecord, readRecords, stateSay, step, undoOf, writeRecord, type DeliverDeps, type DeliverStep, type DeliverStateName, type DeliveryRecord, type JourneysAsked, type LiveFail } from "./deliver.ts";
+import { liveBefore, readShip, shipRecordDir, standings, type Environment, type Standing } from "./ledger.ts";
+import { JOURNEYS_EVERY, ended, endUnknown, liveFails, mayBeArmed, mayKey, newRecord, notAllBack, readRecords, stateSay, step, undoOf, writeRecord, type DeliverDeps, type DeliverStep, type DeliverStateName, type DeliveryRecord, type JourneysAsked, type LiveFail } from "./deliver.ts";
 import { NONE_CONFIRMED, checkJourneys, journeysAnswer, journeysState, livedOn, passedIn } from "./journeys.ts";
 
 const no = (reason: string, unsure = false): { ok: false; reason: string; retryable: boolean; unsure?: true } => ({ ok: false, reason, retryable: true, ...(unsure ? { unsure: true as const } : {}) });
@@ -50,6 +51,14 @@ const tryGit = (repoDir: string, ...args: string[]): string | null => {
 /** A commit the host named may not be here yet. A name that is not a branch or a full commit is never handed to git. */
 const fetched = (repoDir: string, ref: string): void => {
   if (/^[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$/.test(ref)) tryGit(repoDir, "fetch", "--quiet", "origin", ref);
+};
+/** A fast-forward merge has no commit of its own: git on this machine, not the host, says the head was once the tip of the base. A head that came in under a merge
+ *  commit is in the base too, but that build never was the base, so being an ancestor is not enough. */
+const wasTip = (repoDir: string, head: string, base: string): boolean => {
+  if (tryGit(repoDir, "merge-base", "--is-ancestor", head, base) === null) return false;
+  const since = tryGit(repoDir, "rev-list", "--first-parent", "--parents", `${head}..${base}`);
+  if (since === null) return false;
+  return since === "" || since.split("\n").at(-1)!.split(" ")[1] === head;
 };
 /** Whether build `big` holds commit `small`; null when either is not here to be asked. */
 const holds = (repoDir: string, big: string, small: string): boolean | null => {
@@ -253,6 +262,150 @@ function addressCost(root: string, before: ReadonlySet<string>): number | null {
   return usd;
 }
 
+// ---------- merge one: a person's yes for one change at one commit ----------
+
+const BY_PERSON = "by_person";
+/** The arm is over without anybody taking it back: the change merged or closed, or the host refused. */
+const ARM_OVER = "by_person_over";
+const UNCHECKED = "This pull request has commits that Loki did not check, so it is not merged by this press. Look at them, or let Loki run on it again.";
+/** The changes a person armed and nobody took back, each with the commit the yes was for. */
+export function personArms(record: string): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const l of readShip(record)) {
+    const change = l.data["change"], head = l.data["head"];
+    if (l.kind !== "deliver" || !l.trusted || typeof change !== "string" || (l.data["about"] !== BY_PERSON && l.data["about"] !== ARM_OVER)) continue;
+    if (l.data["act"] === "arm" && typeof head === "string") out.set(change, head);
+    else out.delete(change);
+  }
+  return out;
+}
+
+/** Whether `head` is the commit of the run's own sealed tests on top of the commit it sealed (LOKI_COMMIT_WALL): the rule the Hub's yes to merge uses. */
+async function sealedChild(run: { path: string; run_id: string }, sealed: string, head: string): Promise<boolean> {
+  if (!run.path) return false;
+  const { headCovered, sealedHeadOf } = await import("../util/sealed_head.ts");
+  const own = sealedHeadOf(run.path, run.run_id, null);
+  return !("error" in own) && own.head === sealed && headCovered(run.path, run.run_id, own, head);
+}
+
+/** What Loki's own record says of this pull request: why nothing is armed, or whether Loki checked this very commit. It reads a verdict and writes none. */
+async function checkedByLoki(repoDir: string, change: string, head: string, env: NodeJS.ProcessEnv): Promise<{ refuse: string } | { checked: boolean }> {
+  const unreadable = (why: string) => ({ refuse: `Loki's record of this repository could not be read (${why}), so nothing was armed.` });
+  try {
+    const rec = await outcomeRows(repoDir, env);
+    const id = repoId(repoDir);
+    if (id.local || id.segments.length !== 2) return { checked: false };
+    const dir = recordDir(id, env);
+    // outcomeRows and listRuns both swallow a read error, which must not pass for "Loki never ran here"
+    if (existsSync(join(dir, "runs.jsonl"))) readFileSync(join(dir, "runs.jsonl"));
+    if (!rec) return existsSync(join(dir, "record.json")) ? unreadable("a file in it is damaged or closed to you") : { checked: false };
+    // oldest first by the time in the run id: a run read in from another machine is written down later than it ran
+    const when = (p: { start: { run_id: string; started_at: string } }): string => /^e10-(\d{8}T\d{6})Z/.exec(p.start.run_id)?.[1] ?? p.start.started_at.replace(/[-:]/g, "").slice(0, 15);
+    const all = listRuns(rec.dir).sort((a, b) => when(a).localeCompare(when(b)));
+    // the number alone: this is the record of one repository, and one that was renamed has its older address in it
+    const onThis = (url: string | null | undefined): boolean => (url ? prRefOf(url)?.number === Number(change) : false);
+    const mine = all.filter((p) => onThis(p.end?.pr_url));
+    // a run still going has no address yet: it is this pull request's by its branch or its issue
+    const same = (p: (typeof all)[number]): boolean => mine.some((m) => m.start.branch === p.start.branch || (m.start.issue !== null && m.start.issue === p.start.issue));
+    // a run that died wrote no end and pushes nothing more: the run before it speaks, and only for the commit it sealed
+    const going = (p: (typeof all)[number]): boolean => !p.end && (p.start.host_id !== rawHostId() || runOwnerAlive(join(p.start.path, ".loki", "runs", p.start.run_id)));
+    const run = [...all].reverse().find((p) => onThis(p.end?.pr_url) || (going(p) && same(p)));
+    if (!run) return { checked: false };
+    if (!run.end) return { refuse: "Loki is still working on this pull request, so nothing was armed." };
+    if (run.end.verdict !== "VERIFIED") return { refuse: `Loki's last run on this pull request ended ${run.end.verdict ?? "with no verdict"}, not VERIFIED, so nothing was armed. Merge it on the code host yourself if you have checked it.` };
+    const sealed = deliveredHeadOf(rec.dir, run);
+    if (sealed === null) return { refuse: "The commit Loki checked could not be read on this machine, so nothing was armed." };
+    if (sealed !== head && !(await sealedChild(run.start, sealed, head))) return { refuse: `Loki checked commit ${sealed.slice(0, 7)}; the pull request is now at ${head.slice(0, 7)}. Run it again, or merge it on the code host yourself.` };
+    return { checked: true };
+  } catch (e) {
+    return unreadable(said(e));
+  }
+}
+
+/** The code host is asked to merge this one change at this one commit when the branch's rules pass. Delivery need not be on; Loki never merges itself. */
+export async function armByPerson(repoDir: string, change: string, head: string, by: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string }> {
+  const refused = (say: string) => ({ ok: false, say });
+  const { stopMarkerPath } = await import("../commands/control.ts");
+  if (existsSync(stopMarkerPath(env))) return refused("Stop everything is in force on this machine, so nothing was armed. Lift it with: loki control unattended resume");
+  const pinnedOrigin = originOf(repoDir);
+  const host = codeHost(pinnedOrigin, env);
+  const can = (await host.can(pinnedOrigin, env))["armMerge"];
+  if (can !== true || typeof host.armMerge !== "function") return refused(String(can ?? "This repository has no code host Loki can ask to merge."));
+  const ask = { repoDir, pinnedOrigin, env, change };
+  const seen = await host.mergeState(ask);
+  if (!seen.ok) return refused(seen.reason);
+  if (seen.value.state !== "open") return refused(`This pull request is ${seen.value.state}, so there is nothing to arm.`);
+  if (seen.value.head !== head) return refused(UNCHECKED);
+  const loki = await checkedByLoki(repoDir, change, head, env);
+  if ("refuse" in loki) return refused(loki.refuse);
+  const checks = await headChecks(repoDir, change, env); // a branch with no rules merges at once, so a red check is asked for here too; a host that does not answer is left to its rules
+  if (checks.ok && checks.value.red.length) return refused(`A check is red: ${checks.value.red[0]!.split(/[\r\n]/)[0]}. Do not merge yet.`);
+  const unchecked = loki.checked ? "" : " Loki did not build or check this pull request.";
+  const record = shipRecordDir(repoDir, env);
+  const had = personArms(record).has(change); // a second press the host refuses does not end the first
+  const over = (): void => deliverLine(repoDir, "Loki", { act: "disarm", change, head, about: ARM_OVER }, env);
+  // written before the host is asked: when this process dies, or the answer is cut off, Stop everything and a later push still find the merge
+  deliverLine(repoDir, by, { act: "arm", change, head, about: BY_PERSON }, env);
+  const got = await host.armMerge({ ...ask, head });
+  if (!got.ok && "unsure" in got && got.unsure) return refused(got.reason);
+  if (!got.ok || !got.value.armed) {
+    if (!had) over();
+    return refused(got.ok ? "the host did not arm the merge" : got.reason);
+  }
+  if (personArms(record).get(change) !== head || existsSync(stopMarkerPath(env))) {
+    const back = await disarmByPerson(repoDir, change, "Loki", env);
+    return refused(`This was stopped or taken back while the code host was being asked. ${back.say}`);
+  }
+  const now = await host.mergeState(ask);
+  if (now.ok && now.value.state === "merged") {
+    over();
+    return { ok: true, say: `Change ${change} is merged at ${head.slice(0, 12)}: no rule of the branch was left to wait for.${unchecked}` };
+  }
+  const watched = deliverState(repoDir, env).on && readRecords(record).some((r) => r.change === change && !ended(r));
+  return { ok: true, say: `The code host merges change ${change} at ${head.slice(0, 12)} when the rules of the branch pass. ${watched ? "If delivery sees a later push before then, it takes this back." : "A later push is checked by the rules of the branch, not by Loki."}${unchecked}` };
+}
+
+/** Takes the arm back. Nothing but the host itself can refuse this. */
+export async function disarmByPerson(repoDir: string, change: string, by: string, env: NodeJS.ProcessEnv = process.env): Promise<{ ok: boolean; say: string; over?: true }> {
+  const pinnedOrigin = originOf(repoDir);
+  const host = codeHost(pinnedOrigin, env);
+  if (typeof host.disarmMerge !== "function") return { ok: false, say: `${host.title ?? host.system} cannot disarm a merge.` };
+  const ask = { repoDir, pinnedOrigin, env, change };
+  const got = await host.disarmMerge(ask);
+  if (!got.ok) {
+    const now = await host.mergeState(ask);
+    if (!now.ok || now.value.state === "open") return { ok: false, say: got.reason };
+    if (personArms(shipRecordDir(repoDir, env)).has(change)) deliverLine(repoDir, "Loki", { act: "disarm", change, about: ARM_OVER }, env);
+    return { ok: false, over: true, say: `Change ${change} is ${now.value.state} already, so there is nothing to take back.` };
+  }
+  deliverLine(repoDir, by, { act: "disarm", change, about: BY_PERSON }, env);
+  return { ok: true, say: `Taken back: the code host will not merge change ${change} by itself.` };
+}
+
+/** Turning delivery off and Stop everything take back every merge a person armed too. Returns a sentence for each one that may still merge. */
+export async function disarmAllByPerson(repoDir: string, by: string, env: NodeJS.ProcessEnv = process.env): Promise<string[]> {
+  const failed: string[] = [];
+  for (const change of personArms(shipRecordDir(repoDir, env)).keys()) {
+    try {
+      const got = await disarmByPerson(repoDir, change, by, env);
+      if (!got.ok && !got.over) failed.push(`Change ${change} may still merge by itself, because it could not be disarmed: ${got.say}`);
+    } catch (e) {
+      failed.push(`Change ${change} may still merge by itself: ${said(e)}`);
+    }
+  }
+  return failed;
+}
+
+/** The host's own checks of a change as they are now. Loki's own answer is not one of them. */
+export async function headChecks(repoDir: string, change: string, env: NodeJS.ProcessEnv): Promise<AdapterResult<NonNullable<HeadChecks>>> {
+  const pinnedOrigin = originOf(repoDir);
+  const seen = await codeHost(pinnedOrigin, env).checks({ repoDir, pinnedOrigin, env, change, ignore: STATUS_NAME });
+  if (!seen.ok) return seen;
+  const { state, red, running } = seen.value;
+  const unnamed = "its name was not read"; // a host that gives no names
+  return yes({ red: red ?? (state === "red" ? [unnamed] : []), running: running ?? (state === "pending" ? [unnamed] : []) });
+}
+
 export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env): DeliverDeps {
   const pinnedOrigin = originOf(repoDir);
   const host = codeHost(pinnedOrigin, env);
@@ -272,8 +425,19 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env)
     fetched(repoDir, r.branch);
     const last = new Map<string, string>();
     for (const v of reviews.ok ? reviews.value : []) if (v.state !== "comment") last.set(v.by, v.state);
+    const forward = m.value.state === "merged" && !m.value.merge_commit && m.value.head !== null && wasTip(repoDir, m.value.head, `origin/${base}`);
+    const commit = forward ? m.value.head : (m.value.merge_commit ?? null);
     const behind = m.value.state === "open" && m.value.head !== null && tryGit(repoDir, "merge-base", "--is-ancestor", `origin/${base}`, m.value.head) === null;
-    return yes({ state: m.value.state, head: m.value.head, merge_commit: m.value.merge_commit ?? null, merged_by: r.armed_head !== null ? null : (m.value.merged_by ?? null) /* an armed merge is the host's: GitHub names the account that armed it */, checks: checks.ok ? checks.value.state : "none", behind, open_remarks: [...last.values()].filter((s) => s === "changes").length, armed: m.value.armed === true, base });
+    let armed = m.value.armed === true;
+    // a person's yes is for one commit, and the host does not promise to drop it on a later push: a pass that sees a moved head takes it back
+    const theirs = armed && r.armed_head === null ? personArms(record).get(r.change) : undefined;
+    if (theirs !== undefined && m.value.head !== null && m.value.head !== theirs) {
+      const back = typeof host.disarmMerge === "function" ? await host.disarmMerge({ ...ask, change: r.change }) : null;
+      if (!back?.ok) return back ?? unsupported(`${host.title ?? host.system} cannot disarm a merge.`);
+      deliverLine(repoDir, "Loki", { act: "disarm", change: r.change, head: m.value.head, about: BY_PERSON }, env);
+      armed = false;
+    }
+    return yes({ state: m.value.state, head: m.value.head, merge_commit: commit, merged_by: r.armed_head !== null ? null : (m.value.merged_by ?? null) /* an armed merge is the host's: GitHub names the account that armed it */, checks: checks.ok ? checks.value.state : "none", behind, open_remarks: [...last.values()].filter((s) => s === "changes").length, armed, base });
   };
   return {
     now: () => new Date(),
@@ -312,7 +476,7 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env)
     answer: async (r) => {
       if (!on()) return no(OFF);
       const slug = originRepo(repoDir);
-      if (!slug) return unsupported("Loki answers review comments on GitHub only.");
+      if (!slug) return unsupported(`Loki does not answer remarks or failed checks on ${host.title ?? host.system} yet. Answer them there; delivery goes on when the change is merged.`);
       if (!r.head) return no("the head of the pull request is not known", true);
       const now = await look(r);
       if (!now.ok) return now;
@@ -358,7 +522,11 @@ export function localDeps(repoDir: string, env: NodeJS.ProcessEnv = process.env)
       try {
         fetched(repoDir, r.base);
         fetched(repoDir, head);
-        const a = await mergeAnswer(placeOf(repoDir, env), git(repoDir, "rev-parse", `origin/${r.base}`), head);
+        const checks = await headChecks(repoDir, r.change, env);
+        if (!checks.ok) return checks;
+        // the answer is given once the checks have ended: a no because one still runs would send the change to a person for good. An armed merge waits for them on the host.
+        if (checks.value.running.length && !checks.value.red.length && r.armed_head === null) return no("The checks on the code host are still running.");
+        const a = await mergeAnswer(placeOf(repoDir, env), git(repoDir, "rev-parse", `origin/${r.base}`), head, { red: checks.value.red, running: [] });
         if (!on()) return no(OFF);
         const answer = { may: a.may, category: a.category as string, reasons: a.reasons };
         if (a.may && r.done.includes(mayKey(r))) return yes(answer); // the commit says so already
@@ -796,7 +964,7 @@ export function deliveryAsks(repoDir: string, env: NodeJS.ProcessEnv = process.e
     say: deliverSay(repoDir, env),
     changes: records.map((r) => ({ change: r.change, pr_url: r.pr_url, title: r.title, state: r.state, say: stateSay(r), waits: r.waits, run_id: r.run_id, trace_id: r.trace_id, steps: r.steps.map((s) => ({ ...s, can_undo: !s.undone && undoOf(r, s.n) !== null })) })),
     batches,
-    taken_back: records.filter((r) => r.state === "taken_back").map((r) => ({ change: r.change, pr_url: r.pr_url, at: r.ended_at ?? r.opened_at, say: stateSay(r), revert_url: revertUrl(record, r.change), answered: !!r.steps.at(-1)?.by /* a person took it back themselves */ || answered(r.change, r.ended_at ?? r.opened_at) })),
+    taken_back: records.filter((r) => r.state === "taken_back" || notAllBack({ state: r.state, say: r.waits })).map((r) => ({ change: r.change, pr_url: r.pr_url, at: r.ended_at ?? r.opened_at, say: stateSay(r), revert_url: revertUrl(record, r.change), answered: (r.state === "taken_back" && !!r.steps.at(-1)?.by) /* a person took it back themselves */ || answered(r.change, r.ended_at ?? r.opened_at) })),
     failing: records.flatMap((r) => { const f = liveFails(r); return f ? [{ change: r.change, pr_url: r.pr_url, ...f, merged_at: r.merged_at ?? "" }] : []; }).sort((a, b) => b.merged_at.localeCompare(a.merged_at)).slice(0, 1).map(({ merged_at: _, ...f }) => f),
     can: state.on ? ["off"] : ["on"],
   };

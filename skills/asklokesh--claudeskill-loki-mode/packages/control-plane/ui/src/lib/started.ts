@@ -21,7 +21,7 @@ export function firstSentence(text: string): string {
 /** The phase and the words of a start's answer or its later state. */
 const read = (a: Partial<StartAck> & { reason?: string | null; tail?: string[] }): Pick<Started, "phase" | "run" | "said"> => {
   const v = startView(a);
-  return { phase: v.phase, run: v.run, said: v.phase === "refused" || v.phase === "exited" || v.phase === "queued" ? v.text : null };
+  return { phase: v.phase, run: v.run, said: v.phase === "refused" || v.phase === "exited" || v.phase === "queued" || a.here === true ? v.text : null };
 };
 
 function poll(my: number, address: string, from: number): void {
@@ -55,3 +55,9 @@ export function useStarted(): Started | null {
   const now = (): Started | null => current;
   return useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, now, now);
 }
+
+export interface Draft { text: string; /** the repository chosen beside the words; "" is a new app */ pick: string }
+let draft: Draft | null = null;
+/** Words typed on Home, and the repository chosen for them, that follow the person into New work: kept in memory, read once. */
+export function keepDraft(d: Draft): void { draft = d; }
+export function takeDraft(): Draft | null { const d = draft; draft = null; return d; }

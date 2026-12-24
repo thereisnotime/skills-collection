@@ -28,7 +28,7 @@ import { sumOddInput } from "./child_ledger.ts";
 import { redactSecrets } from "../util/redact.ts";
 import { formatDuration } from "../engine10/output.ts";
 import type { EventEnvelope } from "../engine10/types.ts"; 
-import { fourLines, labelOf, leftAsk, quoteSafe, type RunResult as RunEndResult } from "../engine10/hold_labels.ts";
+import { fourLines, labelOf, leftLines, lineAsk, quoteSafe, type RunResult as RunEndResult } from "../engine10/hold_labels.ts";
 import { controlRunLink } from "./run_outputs.ts";
 import { hubHeaders } from "./credential_env.ts"; import { checksSaid, type CheckSaid, withheldPath } from "./withheld.ts";
 import { clipWords, collapseNotProven } from "./term_width.ts";
@@ -97,8 +97,8 @@ export function readRiskRecord(repoDir: string, sinceMs = 0): { tier?: unknown; 
   } catch { return null; }
 }
 export { quoteSafe } from "../engine10/hold_labels.ts"; // one quoting rule for every text put on GitHub
-/** RELEASE A WHAT I ASSUMED: what the run assumed about the request, read from its events as machine.ts joined them (intake's own choice lines, then the
- *  understand call's decisions and assumptions), and the understand call's summary (outcome, failure) from the plan stage, completed or skipped. */
+/** RELEASE A WHAT I ASSUMED: what the run assumed about the request, read from its events as machine.ts joined them (the understand call's decisions, the
+ *  settled choices and the assumptions), and the understand call's summary (outcome, failure) from the plan stage, completed or skipped. */
 export type Understood = { outcome?: unknown; failure?: unknown } | null | undefined;
 export function assumedOf(events: readonly EventEnvelope[]): { assumptions: string[]; understand: Understood } {
   const intake = events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data, plan = events.findLast((e) => (e.type === "stage.completed" || e.type === "stage.skipped") && e.stage === "plan")?.data;
@@ -223,7 +223,7 @@ export function renderHandoff(i: HandoffInput): string {
   const skipped = i.checks.filter((c) => c.result !== "pass" && c.result !== "fail");
   const unc = (i.requirements ?? []).filter((r) => r.status !== "covered").map((r) => clip(r.text ?? r.id ?? "requirement", 80));
   const d = decisionCommands(i), L: string[] = [];
-  const left = i.result ? i.result.left.map((x) => leftAsk(x, 400)) : [];
+  const left = i.result ? leftLines(i.result.left, 400).map(lineAsk) : [];
   if (i.result) L.push(`# Review handoff: ${labelOf(i.result.label).words}${i.draft ? " (draft)" : ""}`, ...fourLines(i.result).map(([name, text]) => `- ${name}: ${clip(text, 400)}`), ...(left.length > 1 ? left.map((t) => `  - ${clip(t, 400)}`) : []), ...(i.outcome !== i.result.label ? [`The signed record of this run says ${i.outcome}.`] : []), `Task: ${clip(i.task || "not recorded")}`);
   else L.push(`# Review handoff: ${i.outcome}${i.draft ? " (draft)" : ""}`, `Task: ${clip(i.task || "not recorded")}`);
   if (i.reason) L.push(`Reason: ${clip(i.reason)}`);

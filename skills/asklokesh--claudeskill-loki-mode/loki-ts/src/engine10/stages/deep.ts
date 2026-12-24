@@ -12,7 +12,7 @@ import { harnessLoad } from "../../runner/load_owner.ts"; import { hangReason } 
 import { assertWorkerEnv } from "../worker.ts";
 import { canonicalJson, sha256, signReceipt } from "./seal.ts";
 import { baseMemo, changedFiles } from "./verify.ts";
-import { type DependentPlan, type DependentSuite, fullSuiteSpecs, NA_PREFIX, narrowRootSuite, naNote, naText, runPackageSuites, scopeJudgmentOf, type ScopeJudgment, suiteEnv, suiteTimeoutOn } from "../../project_model/package_suite.ts";
+import { type DependentPlan, type DependentSuite, fullSuiteSpecs, NA_PREFIX, narrowRootSuite, naNote, naText, runPackageSuites, scopeJudgmentOf, type ScopeJudgment, suiteEnv, suiteGiven, suiteTimeoutOn, valuesNote } from "../../project_model/package_suite.ts";
 import { dependentTests } from "../../features/dependents.ts"; import { loadProjectApi } from "../../project_model/resolve.ts";
 import { classifyCheck, corroboratePass, failureExcerpt, failureShape, suiteFacts, type StartFacts, firstError, fullSuiteCmd, goRunner, NO_TESTS_REASON, stripAnsi } from "../../util/check_result.ts"; import { errorsById, failIds, unhandledBlock, lineNamesChange, changeLines, failedCount, unstartedSignature } from "../failures.ts"; import { asyncShellRunner, attributeFullSuite, baselineSuiteOnDemand, baseRedIds, BASELINE_CMD_TIMEOUT_S, changedForLines, suiteEmptyOnBase, type AsyncBaselineRunner } from "../../runner/repo_profile.ts";
 import { baseDepsLinker, baseDepsView, manifestBlocksBaseLink, zeroGate } from "../../util/base_guard.ts"; import { safeGit } from "../../util/safe_git.ts"; import { MANIFESTS } from "../../contrib/wall_snapshot.ts";
@@ -39,6 +39,7 @@ export interface DeepCheck extends ReceiptCheck { duration_s: number;
   reason?: string; exit?: number | null; shape?: string; executed?: number; load_errors?: string[]; start?: StartFacts; names_changed?: boolean; change_lines?: string[] | null; failed?: number | null; ids?: string[]; errors?: Record<string, string[]>; unhandled?: string[]; first_error?: string; excerpt?: string; unstarted?: string; base_red?: boolean; // first_error: the suite's first failing line (L005 stall signature); base_red: a full-suite fail whose every failing id already failed on base (repo-profile suites), never a red status; excerpt: redacted failure text for the fix brief; ids: failing test ids of the real run (failIds), read by verify's baseline attribution
 }
 export interface DeepOptions {
+  values?: Record<string, string>; // the run's test values (prove.ts valuesOf), for the package suites
   secretScanShPath?: string;
   appProbe?: (repoDir: string, lokiDir: string) => Promise<AppProbeResult>; // TEN-GATES-06: defaults to util/app_probe.ts appProbe (boots via app-runner.sh, always stops)
   secureScanPath?: string; // secure-scan.py override, tests only
@@ -113,12 +114,16 @@ export const verifyDependentPlan = (ctx: RunContext) => async (deps: DependentSu
 };
 /** One check per detected runner, run to completion (no retry: flaky-rerun  is a fast-verify concept, ENGINE.md never asks for it in deep verify). */
 export async function runFullSuite(ctx: RunContext, signal: AbortSignal, opts: DeepOptions, checks: DeepCheck[], notProven: Set<string>): Promise<void> {
-  if (await runPackageSuites(ctx.repoDir, signal, { dependentPlan: opts.scope ? verifyDependentPlan(ctx) : undefined, scopeJudge: verifyScopeJudge(ctx), path: opts.path, timeoutMs: opts.suiteTimeoutMs ?? opts.fullSuiteTimeoutMs ?? fullSuiteMs(), baseSha: ctx.baseSha, skip: installOwned(ctx.repoDir, ctx.outputs().intake?.install_created), changed: opts.changed, symbols: opts.symbols, proofFiles: opts.proofFiles, wallBaseRed: opts.wallBaseRed, targetPassed: opts.targetPassed, ...(opts.ownedOnly ? { ownedOnly: true } : {}), ...(opts.scope ? { scope: true } : {}), ...(opts.ensureBase ? { ensureBase: opts.ensureBase } : {}), ...(opts.reuse ? { reuse: opts.reuse } : {}) }, checks, notProven)) return;
+  if (await runPackageSuites(ctx.repoDir, signal, { dependentPlan: opts.scope ? verifyDependentPlan(ctx) : undefined, scopeJudge: verifyScopeJudge(ctx), path: opts.path, timeoutMs: opts.suiteTimeoutMs ?? opts.fullSuiteTimeoutMs ?? fullSuiteMs(), baseSha: ctx.baseSha, skip: installOwned(ctx.repoDir, ctx.outputs().intake?.install_created), changed: opts.changed, symbols: opts.symbols, proofFiles: opts.proofFiles, wallBaseRed: opts.wallBaseRed, targetPassed: opts.targetPassed, ...(opts.ownedOnly ? { ownedOnly: true } : {}), ...(opts.scope ? { scope: true } : {}), ...(opts.ensureBase ? { ensureBase: opts.ensureBase } : {}), ...(opts.reuse ? { reuse: opts.reuse } : {}), ...(opts.values ? { values: opts.values } : {}) }, checks, notProven)) return;
   const map = await ctx.tests.detect(ctx.repoDir);
   if (map.runners.length === 0) {
     notProven.add("full suite (no test runner detected)");
     return;
   }
+  const given = suiteGiven(ctx.repoDir, opts.values ?? {});
+  const masked = given ? given.mask : (s: string): string => s;
+  const note = valuesNote(opts.values ?? {});
+  if (note) notProven.add(note);
   for (const runner of map.runners) {
     const less = opts.scope ? narrowRootSuite(ctx.repoDir, runner, opts.changed, map.tests.map((t) => t.path)) : null; // #805: the packages the change reaches, not the whole workspace
     if (less) notProven.add(less.note);
@@ -136,7 +141,7 @@ export async function runFullSuite(ctx: RunContext, signal: AbortSignal, opts: D
       check: true,
       cwd: ctx.repoDir,
       timeoutMs: opts.fullSuiteTimeoutMs ?? fullSuiteMs(),
-      env: suiteEnv(opts.path),
+      env: suiteEnv(opts.path, opts.values),
       ...(suiteTimeoutOn() ? { group: true, signal } : {}), // SUITE-TIMEOUT: the whole process tree stops at the limit, and at an abort (its own group is outside the worker's)
     });
     const durationS = (Date.now() - started) / 1000;
@@ -146,11 +151,11 @@ export async function runFullSuite(ctx: RunContext, signal: AbortSignal, opts: D
       continue;
     }
     if (r.timedOut && suiteTimeoutOn()) { const why = r.hung ? hangReason(r.hung) : r.silent ? `stopped after ${cmdSilenceS()}s with no output` : `timed out after ${Math.round((opts.fullSuiteTimeoutMs ?? fullSuiteMs()) / 1000)}s`; checks.push({ name, cmd: shown, result: "not_run", duration_s: durationS, reason: why }); notProven.add(`not run: ${name} (${why})`); continue; } // SUITE-TIMEOUT (dev2 ink s1, pipx s2): a suite killed at its limit is not_run, never FAILED
-    const out = stripAnsi(`${r.stdout}\n${r.stderr}`), hl = r.exitCode === 0 ? undefined : await harnessLoad({ repoDir: ctx.repoDir, baseSha: ctx.baseSha, skip: installOwned(ctx.repoDir, ctx.outputs().intake?.install_created), out, cmd: spec.cmd, args: spec.args, signal, ...(opts.path ? { env: { PATH: opts.path } } : {}) }), lr = hl?.reason;
+    const out = masked(stripAnsi(`${r.stdout}\n${r.stderr}`)), hl = r.exitCode === 0 ? undefined : await harnessLoad({ repoDir: ctx.repoDir, baseSha: ctx.baseSha, skip: installOwned(ctx.repoDir, ctx.outputs().intake?.install_created), out, cmd: spec.cmd, args: spec.args, signal, ...(opts.path ? { env: { PATH: opts.path } } : {}) }), lr = hl?.reason;
     if (lr) { const note = `${lr} (${name}; harness-owned)`; checks.push({ name, cmd: shown, result: "not_run", duration_s: durationS, ...(hl!.external.length ? { load_external: hl!.external, load_note: note } : {}) }); notProven.add(note); continue; } // FC-02: harness-owned, never a code failure; UNRUNNABLE-EXTERNAL: the missing external modules and the line they produced
-    const cls = await corroboratePass(classifyCheck({ kind: "test", ok: r.exitCode === 0, out, ...goRunner(spec.cmd, spec.args) }), out, less?.spec ? less.spec.run : spec.cmd, less?.spec ? undefined : spec.args, { cwd: ctx.repoDir, env: suiteEnv(opts.path), signal });
+    const cls = await corroboratePass(classifyCheck({ kind: "test", ok: r.exitCode === 0, out, streams: { stdout: masked(stripAnsi(r.stdout)), stderr: masked(stripAnsi(r.stderr)) }, ...goRunner(spec.cmd, spec.args) }), out, less?.spec ? less.spec.run : spec.cmd, less?.spec ? undefined : spec.args, { cwd: ctx.repoDir, env: suiteEnv(opts.path, opts.values), signal });
     if (cls.result === "not_run" && r.exitCode === 0 && opts.targetPassed === true && suiteEmptyOnBase(ctx.repoDir, ctx.baseSha, shown, shown, cls, out)) { notProven.add(`${NA_PREFIX}${name} (ran 0 tests on base and head; the Wall or a task-named check passed with executed tests)`); continue; } // a full suite that discovers nothing is a disclosed note, not a gate, once a target check proved the change
-    checks.push({ name, cmd: shown, result: cls.result, duration_s: durationS, ...(cls.result === "fail" ? { exit: r.exitCode, ...(failIds(out).length ? {} : { shape: failureShape(out) }), ids: failIds(out), errors: Object.fromEntries(errorsById(out)), ...(unhandledBlock(out).length ? { unhandled: unhandledBlock(out) } : {}), first_error: firstError(out), excerpt: failureExcerpt(out, ctx.repoDir), ...suiteFacts(out), names_changed: stripAnsi(out).split("\n").some(lineNamesChange(opts.changed ?? [])), change_lines: changeLines(out, changedForLines(ctx.repoDir, ctx.baseSha, opts.changed ?? []), opts.symbols ?? []), failed: failedCount(out), ...(unstartedSignature(out) ? { unstarted: unstartedSignature(out)! } : {}) } : {}) }); // UNSTARTED: the one start error every test stopped on, compared with the base run in verify // SILENT-IDS facts: the lines naming the change and the printed failed count // FC-16: exit 0 with no executed tests is not a pass
+    checks.push({ name, cmd: shown, result: cls.result, duration_s: durationS, ...(cls.result === "not_run" ? { reason: cls.reason ?? NO_TESTS_REASON } : {}), ...(cls.result === "fail" ? { exit: r.exitCode, ...(failIds(out).length ? {} : { shape: failureShape(out) }), ids: failIds(out), errors: Object.fromEntries(errorsById(out)), ...(unhandledBlock(out).length ? { unhandled: unhandledBlock(out) } : {}), first_error: firstError(out), excerpt: failureExcerpt(out, ctx.repoDir), ...suiteFacts(out), names_changed: stripAnsi(out).split("\n").some(lineNamesChange(opts.changed ?? [])), change_lines: changeLines(out, changedForLines(ctx.repoDir, ctx.baseSha, opts.changed ?? []), opts.symbols ?? []), failed: failedCount(out), ...(unstartedSignature(out) ? { unstarted: unstartedSignature(out)! } : {}) } : {}) }); // UNSTARTED: the one start error every test stopped on, compared with the base run in verify // SILENT-IDS facts: the lines naming the change and the printed failed count // FC-16: exit 0 with no executed tests is not a pass
     if (cls.result === "not_run") notProven.add(`not run: ${name} (${cls.reason ?? NO_TESTS_REASON})`);
   }
 }
@@ -282,8 +287,8 @@ export async function runSecretScan(ctx: RunContext, changed: string[], opts: De
  *  dependency dirs linked under the same guards verify's base tree uses (baseDepsLinker, baseDepsView, BASE-LINK-SCOPE), bounded by the head run's own
  *  timeout (none by default: the silence guard and deep's stage cap, as on head). The record goes to the repo profile (what attributeFullSuite and baseRedIds read) and to base-runs.json in
  *  the BASE-MEMO format. A suite whose deps cannot be linked is not run: a base run without them measures nothing. The worktree is removed on every path. */
-export async function measureSuiteBases(ctx: RunContext, signal: AbortSignal, checks: DeepCheck[], changed: readonly string[], timeoutMs: number, runner0?: AsyncBaselineRunner): Promise<void> {
-  const red = checks.filter((c) => c.result === "fail" && c.cmd && baseRedIds(ctx.repoDir, ctx.baseSha, c.cmd) === null);
+export async function measureSuiteBases(ctx: RunContext, signal: AbortSignal, checks: DeepCheck[], changed: readonly string[], timeoutMs: number, runner0?: AsyncBaselineRunner, values: Record<string, string> = {}): Promise<void> {
+  const given = suiteGiven(ctx.repoDir, values), red = checks.filter((c) => c.result === "fail" && c.cmd && (given || baseRedIds(ctx.repoDir, ctx.baseSha, c.cmd) === null)); // with values the record may be of a run without them: baselineSuiteOnDemand says
   if (!red.length || signal.aborted) return;
   let specs: { name: string; cmd: string; cwd: string; run: string }[] = [];
   try { specs = fullSuiteSpecs(ctx.repoDir, (await ctx.tests.detect(ctx.repoDir)).runners); } catch { return; }
@@ -296,9 +301,9 @@ export async function measureSuiteBases(ctx: RunContext, signal: AbortSignal, ch
       if (signal.aborted) break;
       const cwd = join(dir, sp.cwd), linked = link(cwd) && (cwd === dir || link(dir));
       if (!linked && [sp.cwd, "."].some((d) => ["node_modules", ".venv"].some((x) => existsSync(join(ctx.repoDir, d, x))))) continue; // not_measured: its deps cannot be given to the base run
-      const shell = runner0 ?? asyncShellRunner(signal);
-      const rec: AsyncBaselineRunner = async (cmd, at, ms) => { const r = await shell(cmd, at, ms); if (!r.timedOut && !r.missing && !signal.aborted) memo.put(memo.key(dir, { cmd: "sh", args: ["-c", cmd], cwd: at }, linked), { ok: r.code === 0, out: r.out } as never); return r; };
-      await baselineSuiteOnDemand(ctx.repoDir, ctx.baseSha, sp, dir, rec, Number.isFinite(timeoutMs) ? Math.floor(timeoutMs / 1000) : Infinity, () => signal.aborted);
+      const shell = runner0 ?? asyncShellRunner(signal, given);
+      const rec: AsyncBaselineRunner = async (cmd, at, ms) => { const r = await shell(cmd, at, ms); if (!given && !r.timedOut && !r.missing && !signal.aborted) memo.put(memo.key(dir, { cmd: "sh", args: ["-c", cmd], cwd: at }, linked), { ok: r.code === 0, out: r.out } as never); return r; };
+      await baselineSuiteOnDemand(ctx.repoDir, ctx.baseSha, sp, dir, rec, Number.isFinite(timeoutMs) ? Math.floor(timeoutMs / 1000) : Infinity, () => signal.aborted, given?.names);
     }
     memo.save();
   });
@@ -339,7 +344,7 @@ export function sharedVolumes(repoDir: string): boolean {
 }
 /** Copies what git does not track from the checkout into the base copy (which only this user can read, and which is removed right after). Dependency folders are linked instead, and caches are left out. False when something could not be copied whole: the base would then start with less. */
 export function copyUntracked(from: string, to: string): boolean {
-  const skip = ["node_modules", ".venv", ".loki", ".git", "coverage", "__pycache__", ".pytest_cache", ".next", ".turbo", ".cache"].map((d) => `:(exclude,glob)**/${d}/**`);
+  const skip = ["node_modules", ".venv", ".loki", ".loki-knowledge", ".git", "coverage", "__pycache__", ".pytest_cache", ".next", ".turbo", ".cache"].map((d) => `:(exclude,glob)**/${d}/**`);
   let files: string[];
   try { files = safeGit(from, ["ls-files", "-z", "--others", "--", ".", ...skip], { maxBuffer: 16 * 1024 * 1024 }).split("\0").filter((f) => f !== "" && !/(?:^|\/)\.DS_Store$|\.(?:log|tsbuildinfo)$/.test(f)); } catch { return false; }
   if (files.length > 500) return false;
@@ -372,7 +377,7 @@ async function withDeepBase(ctx: RunContext, changed: readonly string[], use: (d
 /** DEEP-BASE: the full-suite checks' base side, in order: measure a red suite never measured on base, then the same base attribution verify uses (L003), so a
  *  suite already red on base never marks the PR red. Exported for the units: runDeep's own wiring. */
 export async function attributeDeep(ctx: RunContext, signal: AbortSignal, checks: DeepCheck[], changed: string[], opts: DeepOptions = {}): Promise<void> {
-  if (!opts.noBaseMeasure) await measureSuiteBases(ctx, signal, checks, changed, opts.fullSuiteTimeoutMs ?? fullSuiteMs(), opts.baseRunner);
+  if (!opts.noBaseMeasure) await measureSuiteBases(ctx, signal, checks, changed, opts.fullSuiteTimeoutMs ?? fullSuiteMs(), opts.baseRunner, opts.values);
   const fa = attributeFullSuite(ctx.repoDir, ctx.baseSha, checks, [], changed);
   for (const c of checks) if (fa.preExistingChecks.includes(c.name)) Object.assign(c, { base_red: true, reason: `every failing test id already failed on base ${ctx.baseSha.slice(0, 12)}` });
 }
@@ -408,8 +413,10 @@ export async function runDeep(ctx: DeepContext, signal: AbortSignal, opts: DeepO
   try { changed = changedFiles(ctx.repoDir, ctx.baseSha, installOwned(ctx.repoDir, ctx.outputs().intake?.install_created)); } catch (err) { return { status: "failed", data: {}, reason: `git diff against base failed: ${(err as Error).message}` }; }
   const checks: DeepCheck[] = [];
   const notProven = new Set<string>();
-  await runFullSuite(ctx, signal, { ...opts, changed }, checks, notProven);
-  await attributeDeep(ctx, signal, checks, changed, opts);
+  const stored = opts.values ? { values: opts.values, why: null } : (await import("./prove.ts")).valuesOf(ctx.repoDir, ctx.runDir), withValues: DeepOptions = { ...opts, values: stored.values };
+  if (stored.why) notProven.add(`${NA_PREFIX}test values: none given (${stored.why})`);
+  await runFullSuite(ctx, signal, { ...withValues, changed }, checks, notProven);
+  await attributeDeep(ctx, signal, checks, changed, withValues);
   const suiteNames = new Set(checks.map((c) => c.name)); // the full-suite checks: the only ones compared with a base run
   const appLog = await runAppBoot(ctx, opts, checks, notProven);
   await compareAppWithBase(ctx, signal, checks, changed, notProven, appLog, opts);
@@ -481,7 +488,7 @@ export async function endLastCheck(a: { repoDir: string; runDir: string; runId: 
   const env = { ...a.env, _LOKI_ORIGIN_PINNED: "1", _LOKI_PINNED_ORIGIN: a.origin, ...(claim ? { _LOKI_CLAIM_FENCE: `${claim.branch} ${claim.tip}` } : {}) };
   const last = ro.lastCheckOf(a.runDir, a.runId), add = last === "running" ? null : last;
   const out = a.origin ? await publishResult({ r, notes: lastCheckNotes(add), repoDir: a.repoDir, runDir: a.runDir, headSha: SHA_RE.test(head) ? head : "", pinnedOrigin: a.origin, env, ...(a.scriptPath ? { scriptPath: a.scriptPath } : {}) }) : ["no pinned origin: nothing was posted"];
-  await (await import("../../util/slack_events.ts")).notifyEvent(a.env, "finished", ro.noticeOf(a.repoDir, a.runDir, r));
+  await (await import("../../util/slack_events.ts")).notifyEvent(a.env, "finished", { ...ro.noticeOf(a.repoDir, a.runDir, r), events: (await import("../events.ts")).readEvents(join(a.runDir, "events.jsonl")) });
   return out;
 }
 

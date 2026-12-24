@@ -127,25 +127,49 @@ const byModel = C.split(two, {}, P, "model", addr), inModel = (id: string, model
 leg("M23b work that failed on one model and runs on another is not delivered by neither", byModel.length === 2 && byModel.every((r: any) => r.not_delivered.n === 0) && inModel("running", "medium") === 1 && inModel("running", "small") === 0 && inModel("sessions", "small") === 1 && /newest try/.test(C.splitNote("model")) && fig("not_delivered", {}, P, two).n === 0, byModel.map((r: any) => [r.key, r.not_delivered.n]));
 leg("M24 the stay period is imported, not copied", !/STAY_DAYS\s*=\s*14/.test(readFileSync(join(root, "loki-ts/src/measures/defs.ts"), "utf8")) && /from "\.\/kept\.ts"/.test(readFileSync(join(root, "loki-ts/src/measures/defs.ts"), "utf8")), null);
 leg("M25 a try whose record was edited leaves its money out and is named", (() => { const f2 = structuredClone(facts); f2.pieces[0].tries[0].label = "TAMPERED"; const g = fig("spent", {}, P, f2); return g.value === 34.15 && /edited/.test(g.note); })(), null);
+const { tokensSay } = await m("stages.ts"), part = { key: "proof", name: "Writing the proof", usd: 1, minutes: 2, sessions: 1, share_pct: 5 };
+leg("M25b a part with no token counts, or from a Hub that does not send them, says nothing about tokens", tokensSay(part) === null && tokensSay({ ...part, tokens: null, called_back: 0, written_again: null }) === null && /^Writing the proof: the model wrote 4 tokens and read 2 from its cache/.test(tokensSay({ ...part, tokens: { fresh: 1, read: 2, written: 3, out: 4 }, called_back: 0, written_again: null }) ?? ""), null);
+const S = await m("stages.ts"), one = [{ id: "x", asked_at: null, started_at: null, ended_at: null, merged_at: null, live_at: null, runs: ["s/r"] }];
+const cost = (stage: string, session: string, usd: number | null) => ({ run: "s/r", stage, session, usd, seconds: null, own_agents: false, tokens: null });
+const building = S.stageRows(one, [], [], [cost("implement", "r-impl", 1.004), cost("implement", "reader:7", 0.314), cost("implement", "judge:k", 0.004), cost("other", "s2", 0.004)]).rows.find((r: { key: string }) => r.key === "build");
+leg("M28 the second reader is its own part and the parts sum to the building row", building.parts.some((p: { name: string }) => p.name === "The second reader's reads") && building.parts.reduce((n: number, p: { usd: number }) => n + Math.round(p.usd * 100), 0) === Math.round(building.usd * 100), building);
+const unread = S.stageRows(one, [], [], [cost("implement", "reader:7", null)]).rows.find((r: { key: string }) => r.key === "build");
+leg("M29 a read with no price is not measured, never zero", unread.usd === null && unread.parts[0].usd === null, unread);
+const ev = (seq: number, type: string, data: Record<string, unknown>) => ({ type, stage: type === "review.cost" ? null : "implement", seq, data });
+const read = [ev(1, "review.cost", { cost_iteration: "a", early: true, usd: 0.2 }), ev(2, "review.early", { level: "flags", usd: 0.2 }), ev(3, "review.cost", { cost_iteration: "b", early: true, usd: 0.1 }), ev(4, "review.discarded", { cost_iteration: "b" }), ev(5, "review.cost", { cost_iteration: "c", early: false, usd: 0.12 })];
+const split = S.stageRows(one, [], [], [cost("implement", "r-impl", 1), ...S.readerReads("s/r", read)]).rows;
+const [made3, seen] = ["build", "review"].map((key) => split.find((r: { key: string }) => r.key === key));
+const reader = made3.parts.find((p: { key: string }) => p.key === "reader");
+leg("M31 an early, a thrown away and a final read are each priced once and the parts sum to the building row", S.readerReads("s/r", read).length === 3 && seen.usd === 0.12 && reader.usd === 0.3 && made3.usd === 1.3 && made3.parts.reduce((n: number, p: { usd: number }) => n + Math.round(p.usd * 100), 0) === 130 && reader.note === "The second reader's reads: 2, $0.30. 1 of them was thrown away because the change moved on.", [made3, seen]);
+leg("M32 an old run is read from review.early, and a read with no price is not measured", S.readerReads("s/r", [ev(1, "review.early", { level: "flags", usd: 0.2 }), ev(2, "review.early", { level: "not_run" })]).map((c: { usd: number | null }) => c.usd).join() === "0.2" && S.readerReads("s/r", [ev(1, "review.cost", { cost_iteration: "a", early: false })])[0].usd === null, null);
+leg("M30 a look of 5 cents shows, and looks with no price read not measured", S.looksSay({ n: 1, usd: 0.05, unpriced: 0 }) === "Looks before a yes: 1, $0.05. They belong to no run." && S.looksSay({ n: 4, usd: null, unpriced: 4 }) === "Looks before a yes: 4, cost not measured. They belong to no run.", null);
 const throwaway = join(process.env["TMPDIR"] ?? "/tmp", `loki-measures-${process.pid}`);
 const local = (await import("node:fs")).mkdirSync(throwaway, { recursive: true }) && localFacts(throwaway, at(NOW));
 leg("M26 a machine with no runs and no Hub gives sentences", local.pieces.length === 0 && C.figure("delivered", local, {}, P, addr).text === "Nothing recorded yet", local);
 (await import("node:fs")).rmSync(throwaway, { recursive: true, force: true });
-// ---- the one number (13.22.0): of the settled changes, how many were merged as delivered and stayed
+// ---- the one number (13.22.0): of the settled changes, how many were reviewed or checked and stood
 const K = await m("kept.ts");
-const outcome = (edit: Record<string, unknown> = {}, o: Record<string, unknown> = {}): any => ({ state: "merged", merged_at: "2026-11-01T00:00:00Z", read_at: NOW, reverted: false, edit: { kind: "as-delivered", commits: 0, base_merges: 0, ...edit }, ...o });
-const ruled = (o: any): boolean => K.keptAsDelivered(K.settledOf(o, K.stayedOf(o, at(NOW))));
+const outcome = (edit: Record<string, unknown> = {}, o: Record<string, unknown> = {}): any => ({ state: "merged", merged_at: "2026-11-01T00:00:00Z", read_at: NOW, reverted: false, edit: { kind: "as-delivered", commits: 0, base_merges: 0, ...edit }, verdict: "VERIFIED", review: { others: 1 }, later_fix: false, ...o });
+const ruled = (o: any): boolean => K.kept(K.settledOf(o, K.stayedOf(o, at(NOW))));
 leg("K1 kept counts only merged, not edited and stayed", JSON.stringify([ruled(outcome()), ruled(outcome({ kind: "edited", commits: 1 })), ruled(outcome({}, { reverted: { sha: "a" } })), ruled(outcome({}, { merged_at: "2026-12-20T00:00:00Z" })), ruled(outcome({}, { state: "open" }))]) === JSON.stringify([true, false, false, false, false]), null);
 leg("K2 a merge of the base after delivery is not an edit", ruled(outcome({ kind: "edited", commits: 1, base_merges: 1 })) && !ruled(outcome({ kind: "edited", commits: 2, base_merges: 1 })), null);
 const shut = K.settledOf(outcome({ kind: "unknown", commits: null }, { state: "closed", merged_at: null }), false);
-leg("K3 closed without a merge is settled and not kept", K.isSettled(shut) && !K.keptAsDelivered(shut), shut);
-const made = (n: number, extra: Record<string, unknown> = {}): any => ({ ...facts, deploys: [], pieces: Array.from({ length: n }, (_, i) => merged(`k${i}`, "acme/k", "2026-11-02T10:00:00Z", 4, 1, { stayed: true, edited: false, ...extra })) });
+leg("K3 closed without a merge is settled and not kept", K.isSettled(shut) && !K.kept(shut), shut);
+const green = { passed: 1, failed: 0, pending: 0 };
+const alone = (more: Record<string, unknown> = {}): boolean => ruled(outcome({}, { review: { others: 0 }, checks: green, ...more }));
+leg("K10 a team of one is kept only with green checks and VERIFIED", alone() && !alone({ checks: { ...green, failed: 1 } }) && !alone({ checks: { ...green, pending: 1 } }) && !alone({ checks: { ...green, passed: 0 } }) && !alone({ verdict: "NOT_PROVEN" }), null);
+const result = (more: Record<string, unknown> = {}, edit: Record<string, unknown> = {}): string => { const o = outcome(edit, more); return K.resultOf(K.settledOf(o, K.stayedOf(o, at(NOW)))); };
+leg("K11 a later fix reads repaired and an unread one is not kept", result({ later_fix: { sha: "a" } }) === "repaired" && !ruled(outcome({}, { later_fix: null })), null);
+leg("K12 a line with no review facts reads merged, not read", result({ review: undefined }) === "merged_not_read", null);
+const results = [result({ state: "open" }), result({ state: "closed", merged_at: null }), result({ reverted: { sha: "a" } }), result({ later_fix: { sha: "a" } }), result({ review: { others: 0 } }), result({ review: null }), result({ merged_at: "2026-12-20T00:00:00Z" }), result({}, { kind: "edited", commits: 1 }), result()];
+leg("K13 each of the nine results has its words", results.join() === "open,closed,taken_back,repaired,merged_unreviewed,merged_not_read,too_early,merged_edited,kept" && Object.keys(K.RESULT_SAY).length === 9, results);
+const made = (n: number, extra: Record<string, unknown> = {}): any => ({ ...facts, deploys: [], pieces: Array.from({ length: n }, (_, i) => merged(`k${i}`, "acme/k", "2026-11-02T10:00:00Z", 4, 1, { stayed: true, edited: false, grade: "reviewed", fixed: false, ...extra })) });
 leg("K4 under 10 settled the text says so", fig("kept", {}, P, made(3)).text === "Not enough yet: 3 of 3 settled (10 are needed)" && fig("kept", {}, P, made(0, {})).text === "Nothing recorded yet" && K.keptText(0, 0) === "Not enough yet: no change has settled" && C.costPerKeptText(made(3), {}, P) === "Not enough yet" && fig("kept", {}, P, made(10)).text === "10 of 10 (100%)", [fig("kept", {}, P, made(3)).text]);
 leg("K5 the figure's n equals its rows and of equals the settled rows", fig("kept").n === rows("kept").length && fig("kept").of === rows("settled").length && rows("settled").length > 0, [fig("kept"), rows("settled").length]);
 const long = C.weeks(made(3), {}, 13), sum = (key: string): number => long.reduce((n: number, w: any) => n + w[key], 0);
 leg("K6 the weeks carry settled and kept and they add up to the figure", long.every((w: any) => typeof w.settled === "number" && typeof w.kept === "number") && sum("kept") === 3 && sum("settled") === 3, long);
 const unsure = made(1, { edited: null });
-leg("K9 a piece whose edit is not known is settled, not kept, and named in the note", fig("settled", {}, P, unsure).n === 1 && fig("kept", {}, P, unsure).n === 0 && /1 not compared/.test(fig("kept", {}, P, unsure).note), fig("kept", {}, P, unsure));
+leg("K9 a piece whose edit is not known is settled, not kept, and named in the note", fig("settled", {}, P, unsure).n === 1 && fig("kept", {}, P, unsure).n === 0 && /1 merged, reviews not read/.test(fig("kept", {}, P, unsure).note), fig("kept", {}, P, unsure));
 {
   // K7: a checkout with one read pull request and one the record never read
   const fsx = await import("node:fs"), rr = await import(join(root, "loki-ts/src/util/repo_record.ts"));
@@ -159,12 +183,17 @@ leg("K9 a piece whose edit is not known is settled, not kept, and named in the n
   }
   const rec = rr.recordDir(rr.repoId(dir));
   fsx.mkdirSync(rec, { recursive: true });
-  fsx.writeFileSync(join(rec, "outcomes.jsonl"), `${JSON.stringify({ v: 1, run_id: "read", pr_url: "https://github.com/a/b/pull/1", read_at: NOW, verdict: "VERIFIED", state: "merged", merged_at: "2026-11-02T00:00:00Z", delivered_head: null, final_head: null, edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 0, added: 0, deleted: 0, names: [] }, reverted: false, checks: null })}\n`);
+  fsx.writeFileSync(join(rec, "outcomes.jsonl"), `${JSON.stringify({ v: 1, run_id: "read", pr_url: "https://github.com/a/b/pull/1", read_at: NOW, verdict: "VERIFIED", state: "merged", merged_at: "2026-11-02T00:00:00Z", delivered_head: null, final_head: null, edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 0, added: 0, deleted: 0, names: [] }, reverted: false, checks: null, review: { others: 1, approvals: 1, asked: 0, rounds: 0, own: 0, open_minutes: 60 }, later_fix: false })}\n`);
   const lf = localFacts(dir, at(NOW));
   leg("K7 local facts read the record's outcomes and an unread pull request is never kept", C.rowsOf("kept", lf, {}, P).length === 1 && C.rowsOf("pr_not_read", lf, {}, P).length === 1, lf.pieces);
   process.env["HOME"] = was;
   fsx.rmSync(dir, { recursive: true, force: true });
   fsx.rmSync(home, { recursive: true, force: true });
 }
+const trips = [{ ...one[0], id: "p1", runs: ["s/a", "s/b"] }, { ...one[0], id: "p2", runs: ["s/c"] }];
+const gone = S.stageRows(trips, [], [], [cost("implement", "r-impl", 1)], [], [{ run: "s/b", step: "continue_pr" }], [{ run: "s/a", back: 1 }, { run: "s/b", back: 2 }]);
+const unasked = S.stageRows(trips, [], [], []);
+leg("M41 rounds inside runs and later runs are one count, a run with no record is not zero rounds, and the money sentence says nothing of later runs",
+  gone.rounds.went_back === 1 && gone.rounds.most === 4 && gone.rounds.no_record === 1 && /1 has no record of rounds/.test(gone.rounds_say) && /went on from the run before/.test(gone.rounds_say) && !/later run/.test(gone.money_say) && unasked.rounds === null && unasked.rounds_say === "", gone);
 const same = readFileSync(join(root, "docs/montrics.md"), "utf8") === docText();
 leg("M27 docs/montrics.md is exactly what MEASURES prints", same, "regenerate: bun tests/min/fixtures/measures.ts <root> doc > docs/montrics.md");

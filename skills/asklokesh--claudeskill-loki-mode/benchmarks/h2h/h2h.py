@@ -58,7 +58,7 @@ def suite_task_ids(suite):
 
 
 CONFIGS = ["raw-haiku", "raw-sonnet", "raw-opus", "raw-haiku-verify", "raw-sonnet-verify", "raw-opus-verify",
-           "loki-haiku", "loki-sonnet", "loki-opus", "loki-default", "loki-haiku-flag"]
+           "loki-haiku", "loki-sonnet", "loki-opus", "loki-default"]
 # Low-effort Opus arms: every session runs at effort low (raw: `claude --effort low`; Loki: LOKI_E10_EFFORT=low, the
 # user effort that wins over the per-stage and fix-round policy, contrib/effort_policy.ts resolveEffort), so a Loki
 # multiple can be cited against what a user gets from raw Opus at low effort. Named with --configs only: they are not
@@ -68,9 +68,8 @@ LOW_EFFORT = "low"
 # #821: Loki as a user gets it, but with a short text task on the plain road (LOKI_E10_ONE_ROAD=0): its promise lines are shown and not
 # proved. Run beside loki-default it gives the cost and the accuracy of proving them by default (proof_road). Named with --configs only.
 PROOF_ROAD_CONFIGS = ["loki-default-plain"]
-# loki-haiku-flag is `loki start --haiku` as a user types it (no env pin): the cheap-model opt-in route.
-# Loki pinned to one model for the whole build, with no stronger one allowed. loki-default (starts on Sonnet) and loki-haiku-flag
-# (starts on Haiku) have no pin, so stalled work may move to the next model of the policy; the summary counts what each starting
+# Loki pinned to one model for the whole build, with no stronger one allowed. loki-default (starts on Sonnet)
+# has no pin, so stalled work may move to the next model of the policy; the summary counts what each starting
 # model solved alone and what it solved after such a move (#933).
 LOKI_PINS = {"loki-haiku": "haiku", "loki-sonnet": "sonnet", "loki-opus": "opus", "loki-opus-low": "opus"}
 # The -verify configs are raw Claude Code with the same task text plus this one sentence: what a careful user
@@ -103,10 +102,9 @@ ALL_CONFIGS = CONFIGS + LOW_EFFORT_CONFIGS + PROOF_ROAD_CONFIGS + CHECK_CONFIGS 
 # Learning protocol (--sequences): Loki on Haiku with what it learns from earlier runs in the same repo.
 # learn: run lessons and the worked example both on; lessons: run lessons only; example: the worked example
 # only; nolearn: both off. Each arm sets every knob explicitly, so an engine default never decides an arm.
-# loki-<model>-<knob> pins that model; loki-auto-learn pins none and sets LOKI_ROUTER=auto (outcome-routed executor from
-# router_history.json) with both learn knobs. The raw arms have no Loki memory: they are the same-model floor to compare against.
+# loki-<model>-<knob> pins that model. The raw arms have no Loki memory: they are the same-model floor to compare against.
 SEQUENCE_CONFIGS = ["loki-haiku-learn", "loki-haiku-lessons", "loki-haiku-example", "loki-haiku-nolearn",
-                    "loki-sonnet-learn", "loki-sonnet-nolearn", "loki-auto-learn"]
+                    "loki-sonnet-learn", "loki-sonnet-nolearn"]
 SEQUENCE_RAW_CONFIGS = ["raw-haiku", "raw-sonnet"]
 BOOTSTRAP_SEED = 20261104
 BOOTSTRAP_RESAMPLES = 2000
@@ -374,8 +372,6 @@ def contestant_cmd(config, task):
                     ["--effort", LOW_EFFORT] if config in LOW_EFFORT_CONFIGS else [])
     if config in LOKI_PINS or config == "loki-default" or config in PROOF_ROAD_CONFIGS or config in SEQUENCE_CONFIGS or config in CALIBRATE_CONFIGS:
         return ["bash", str(ROOT / "bin" / "loki"), text, "--no-pr"]
-    if config == "loki-haiku-flag":
-        return ["bash", str(ROOT / "bin" / "loki"), text, "--no-pr", "--haiku"]
     raise ValueError(f"unknown config {config}")
 
 
@@ -384,7 +380,7 @@ def config_env(config, env):
         # LOKI_SESSION_MODEL names the one model the build may use (loki-ts/src/runner/router/policy.ts), so stalled work never
         # moves to another. The checker's own roles stay on their pinned model.
         env["LOKI_SESSION_MODEL"] = LOKI_PINS[config]
-    if config in SEQUENCE_CONFIGS and config != "loki-auto-learn":
+    if config in SEQUENCE_CONFIGS:
         env["LOKI_SESSION_MODEL"] = config.split("-")[1]
     # util/pr_lessons.ts lessonsInjected (LOKI_PR_LESSONS, "0" off) and workedExampleInjected (LOKI_WORKED_EXAMPLE, "1" on).
     # The arm's knobs come from its name suffix, whatever the model.
@@ -402,8 +398,6 @@ def config_env(config, env):
         elif suffix == "nolearn":
             # LOKI_NO_PR_LESSONS=1 turns both off whatever else is set.
             env["LOKI_NO_PR_LESSONS"] = "1"
-    if config == "loki-auto-learn":
-        env["LOKI_ROUTER"] = "auto"  # runner/router/flag.ts routerActive: history-routed executor (repoHistoryFloor)
     if config in CALIBRATE_CONFIGS:  # VERIFY-PLAN V1: the stub CLI replays the change; no model, no dashboard, no capture
         stub = ROOT / "tests" / "min" / "fixtures" / "e2e" / "bin"
         env["PATH"] = f"{stub}:{env.get('PATH', '')}"
@@ -426,8 +420,6 @@ def config_env(config, env):
         if env.get("LOKI_E10_ONE_ROAD", "0") != "0":
             raise SystemExit(f"h2h: {config} runs with LOKI_E10_ONE_ROAD=0; H2H_LOKI_ENV may not set LOKI_E10_ONE_ROAD={env['LOKI_E10_ONE_ROAD']}")
         env["LOKI_E10_ONE_ROAD"] = "0"
-    if config == "loki-auto-learn" and env.get("LOKI_ROUTER") != "auto":
-        raise SystemExit(f"h2h: {config} runs with LOKI_ROUTER=auto; H2H_LOKI_ENV may not set LOKI_ROUTER={env['LOKI_ROUTER']}")
     if config in LOW_EFFORT_CONFIGS and config.startswith("loki-"):
         if env.get("LOKI_E10_EFFORT", LOW_EFFORT) != LOW_EFFORT:
             raise SystemExit(f"h2h: {config} runs at effort {LOW_EFFORT}; H2H_LOKI_ENV may not set LOKI_E10_EFFORT={env['LOKI_E10_EFFORT']}")
@@ -915,9 +907,16 @@ def load_sequence(seq_id):
     return {"id": seq_id, "dir": d, "lang": meta["lang"], "steps": steps}
 
 
-def lesson_counts(repo):
-    """What Loki could learn from before a step: the repo's lessons file (util/pr_lessons.ts lessonsPath)."""
-    p = repo / ".loki" / "memory" / "semantic" / "pr-lessons.json"
+def lessons_file(repo, home):
+    """Where Loki keeps this repository's notes (util/pr_lessons.ts lessonsPath): in the repository's record or, with no record yet, in improve/
+    under the same HOME; an older Loki kept them in the checkout. One throwaway HOME serves one repository, so there is one file."""
+    kept = sorted((home / ".loki").glob("repos/**/improve/pr-lessons.json")) + sorted((home / ".loki" / "improve").glob("*/pr-lessons.json"))
+    return kept[0] if kept else repo / ".loki" / "memory" / "semantic" / "pr-lessons.json"
+
+
+def lesson_counts(repo, home):
+    """What Loki could learn from before a step: the repository's notes (lessons_file)."""
+    p = lessons_file(repo, home)
     try:
         data = json.loads(p.read_text())
     except (OSError, ValueError):
@@ -931,8 +930,8 @@ def lesson_counts(repo):
     }
 
 
-def run_lessons(repo):
-    p = repo / ".loki" / "memory" / "semantic" / "pr-lessons.json"
+def run_lessons(repo, home):
+    p = lessons_file(repo, home)
     try:
         data = json.loads(p.read_text())
     except (OSError, ValueError):
@@ -941,11 +940,11 @@ def run_lessons(repo):
     return [x for x in items if isinstance(x, dict) and x.get("kind") == "run"]
 
 
-def step_learning(repo, before_ids, run_id):
+def step_learning(repo, home, before_ids, run_id):
     """What one step taught and what it was told. `mistakes`: the recurring-class lessons this run added a
     sub-lesson to (its own mistakes, recorded in every arm); `repeats`: those whose class an earlier step in
     this repo had already made; `injected_*`: the run's lessons-injected.json (util/pr_lessons.ts lessonsForBrief)."""
-    mine = [l for l in run_lessons(repo) if l.get("category") in RECURRING
+    mine = [l for l in run_lessons(repo, home) if l.get("category") in RECURRING
             and any((s or {}).get("run_id") == run_id for s in l.get("subs") or [])] if run_id else []
     inj = {}
     if run_id:
@@ -997,13 +996,13 @@ def run_sequence(config, seq, rep, work, timeout_s, keep_dir, laps=1):
         base = git(repo, "rev-parse", "HEAD").strip()
         rec = {"config": config, "sequence": seq["id"], "step": i, "task": st["task_id"], "lang": seq["lang"], "rep": rep,
                "lap": lap, "run_index": (lap - 1) * nsteps + i,
-               "lessons_before": lesson_counts(repo),
+               "lessons_before": lesson_counts(repo, home),
                # Any step's hidden test file already in the repo when this step starts (must stay empty).
                "stale_hidden": sorted(dest for other in seq["steps"] for dest in other["hidden"].values() if (repo / dest).exists())}
         if i == 1:
             rec["lap_start_clean"] = git(repo, "rev-parse", "HEAD^{tree}").strip() == git(repo, "rev-parse", f"{base0}^{{tree}}").strip()
         before = loki_branches(repo)
-        before_ids = {l["id"] for l in run_lessons(repo) if l.get("category") in RECURRING and (l.get("seen") or 0) > 0}
+        before_ids = {l["id"] for l in run_lessons(repo, home) if l.get("category") in RECURRING and (l.get("seen") or 0) > 0}
         if config == "oracle":
             apply_oracle(st, repo)
             rc, secs, timed_out = 0, 0.0, False
@@ -1019,7 +1018,7 @@ def run_sequence(config, seq, rep, work, timeout_s, keep_dir, laps=1):
             m = loki_metrics(repo)
             m["loki_outcome"] = LOKI_EXIT.get(rc, "OTHER")
             m["loki_tail"] = tail_text(d / f"step{i}.out", 800)
-            m.update(step_learning(repo, before_ids, m.get("run_id")))
+            m.update(step_learning(repo, home, before_ids, m.get("run_id")))
         elif config.startswith("raw"):
             m = raw_metrics(d / f"step{i}.out")
         else:
@@ -1147,8 +1146,8 @@ def paired(results, a, b):
             "cost_ratio": {"point": round(r0, 4) if r0 is not None else None, "ci95": _boot_ci(bc), "n_cost_pairs": len(cp)}}
 
 
-# (loki arm prefix, raw baseline). loki-auto-learn has no model pin, so its baseline is labelled mixed-model.
-PAIR_BASELINES = (("loki-haiku-", "raw-haiku"), ("loki-sonnet-", "raw-sonnet"), ("loki-auto-learn", "raw-sonnet"))
+# (loki arm prefix, raw baseline).
+PAIR_BASELINES = (("loki-haiku-", "raw-haiku"), ("loki-sonnet-", "raw-sonnet"))
 
 
 def paired_all(results, configs):
@@ -1156,10 +1155,7 @@ def paired_all(results, configs):
     for c in configs:
         for prefix, raw in PAIR_BASELINES:
             if c.startswith(prefix) and c in SEQUENCE_CONFIGS and raw in configs:
-                p = paired(results, c, raw)
-                if c == "loki-auto-learn":
-                    p["note"] = "mixed-model: the router picks the executor, raw-sonnet is pinned"
-                out.append(p)
+                out.append(paired(results, c, raw))
     return out
 
 
@@ -1277,7 +1273,7 @@ def main_sequences(a, ap):
         print("\n| loki | raw | pairs | d pass (95% CI) | d first-pass (95% CI) | cost ratio (95% CI) |")
         print("|---|---|---|---|---|---|")
         for p in pairs:
-            print(f"| {p['a']} | {p['b']}{' (mixed-model)' if p.get('note') else ''} | {p['n_pairs']} | {_ci_txt(p['delta_pass'], True)} "
+            print(f"| {p['a']} | {p['b']} | {p['n_pairs']} | {_ci_txt(p['delta_pass'], True)} "
                   f"| {_ci_txt(p['delta_first_pass'], True)} | {_ci_txt(p['cost_ratio'])} |")
     print(f"\nresults: {out}")
     if any(r["hidden_leaked_before_scoring"] or r.get("stale_hidden") for r in results):

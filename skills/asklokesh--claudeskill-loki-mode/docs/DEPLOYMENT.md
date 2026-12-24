@@ -273,6 +273,15 @@ and follow-up replies inside a thread Loki already answered (`loki address` take
 thread roots and review summaries; a new inline comment starts a new item). The CI repair starts from the checkout the trigger server runs in and does not
 fetch first, so keep that checkout on the default branch and up to date.
 
+On the Hub, the card of a waiting GitHub pull request says how many people with write access wrote on it since Loki last answered, and shows the newest words.
+**Act on the comments** starts the same issue again, and Loki answers the open comments. Nothing starts from a comment alone. Runs that did not come from an
+issue, and pull requests on other code hosts, get no such line.
+
+On a proposal and on an open imported finding, **Look into this first** starts one read-only model session in the repository's checkout on the Hub's machine.
+The session opens files of that checkout only, has no shell, and is kept from credential stores and untracked secret files. The answer and its cost are kept on the row. A Hub with no checkout of the repository hands the look to a runner that has it when its work queue is on, and says so when it is off. A machine without the claude command line says so. Stop everything ends a
+look that is running. The cost of a look stands on its row. Montrics counts the looks of the period and
+their cost on a line of their own under Where does the time go, outside every total, because a look belongs to no run.
+
 ## Recurring jobs: work that starts by itself
 
 A recurring job is a file in `loki/jobs/` of a repository, named after itself. It says when work starts, what it is and what it may do. The Hub reads
@@ -362,6 +371,13 @@ The chart is `deploy/helm/autonomi`: the Control Plane, the workers (see
 values file documents every setting, and `values-enterprise.yaml`,
 `values-airgap.yaml`, `values-ha.yaml` and `values-production.yaml` are the
 install profiles.
+
+**The Hub's store.** By default the Hub keeps its store in one SQLite file with one writer, so the chart refuses more than one Hub replica unless `controlplane.database.existingSecret` names a Postgres database (`LOKI_CONTROL_DB` takes a `postgres://` URL). The one-file store stays the default. It could go only when all of these hold; none is promised:
+- every Hub read and write passes on Postgres as it does on the file (not measured);
+- `loki control backup` and `loki control restore` work against Postgres;
+- a one-machine install gets a Postgres without a person setting one up;
+- an existing file store is carried over, with a way back;
+- the old audit log, which has one writer, is no longer mounted by any replica.
 
 ```bash
 helm template loki deploy/helm/autonomi --set worker.mode=deployment | less
@@ -526,6 +542,8 @@ It shows a code and opens the Hub. The person, signed in there, checks the code 
 
 ```bash
 loki dashboard share                         # open it; prints the addresses
+loki dashboard share --phone                 # for your own phone: https and a one-time owner link
+loki dashboard link --phone                  # a new link for a phone
 loki dashboard share --name loki.office      # another name people use for this computer
 loki dashboard share --cert cert.pem --key key.pem    # https with your certificate
 loki dashboard share status
@@ -536,6 +554,23 @@ The Hub keeps its address on this computer exactly as it was. The network gets a
 page. Nobody on the network gets in without an invite or your company sign-in, and this computer's own sign-ins do not work there. Without a certificate the
 connection is not encrypted, and the command says so. When the port is taken or the certificate cannot be read, the Hub on this computer goes on and
 `loki dashboard share status` says what is wrong.
+
+**Your own phone.** `loki dashboard share --phone` (or "Use it on my phone" in Settings, This Hub) opens the Hub over https and prints a link that signs the
+phone in as the owner of this Hub. Then paste the chat keys on the phone under More, Settings, Connections, Chat.
+
+- The link works once, for ten minutes, on the network address and over https only. It is short enough to type. Do not share it: whoever opens it first is the owner.
+- When you gave no certificate, this computer makes one with its `openssl` (`~/.loki/control/loki-made-cert.pem`, the key beside it is readable by you only). It
+  names this computer's network addresses, its `.local` name and the names you gave, and lasts 397 days. It is made again when an address or a name is not in it or it ends
+  within 30 days; a certificate you gave is never touched. With no `openssl` the command says so and opens nothing: pass `--cert` and `--key`.
+- The phone warns once, because no company vouches for a certificate your computer made. Compare the SHA-256 fingerprint the command prints. iPhone (Safari):
+  Show Details, visit this website, Visit Website. Android (Chrome): Advanced, Proceed. After the certificate is made again it warns once more.
+- Everyone on the network then uses the https address; the http one no longer answers.
+- The phone's sign-in shows in Settings, This Hub, "Browsers and computers signed in" as "A link for a phone". It lasts until you sign it out there. Making and
+  using a link are both in the audit log. Ten wrong links from one device stop its tries for ten minutes.
+- The phone is the owner, but these stay on this computer: opening or closing the network and making a phone link, starting, stopping or changing runs that work in this computer's own
+  folders, its settings file, restarting or stopping the Hub, and the list of parts and the notices under Connections (chat is not one of them).
+- When the phone cannot open the address, check that both are on the same Wi-Fi (a guest network often keeps devices apart) and that the firewall of this
+  computer allows Loki to take connections.
 
 ---
 
@@ -774,7 +809,7 @@ not deploy, it counts only for the change that is that commit.
 ### Merging without a reviewer
 
 `loki merge policy allow docs tests --by Dana` names the kinds of change that may merge without a reviewer when they are VERIFIED and touch none of the exceptions.
-Loki refuses a kind whose record is under the bar: of the newest 10 settled changes of that kind by Loki here, 9 merged as delivered and stayed, and none taken back.
+Loki refuses a kind whose record is under the bar: of the newest 10 settled changes of that kind by Loki here, 9 reviewed or checked and stood, and none taken back.
 `loki merge policy` shows each record. The first revert, rollback or linked incident takes the kind back, and so does `loki merge policy take-back docs --by Dana`;
 `loki merge policy log` lists both. A change to data, to `.github/`, `.loki/`, an `.env` file or CODEOWNERS, and one that adds or moves a link, always needs a person.
 A kind that only the policy file names, as before 13.22.0, needs a reviewer until a person allows it with the command.

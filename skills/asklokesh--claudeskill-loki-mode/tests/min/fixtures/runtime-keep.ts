@@ -51,6 +51,16 @@ try {
   await new Promise((r2) => setTimeout(r2, 60));
   check("watchParent calls onGone once when the parent is gone", gone === 1);
   stop();
+  const kid = join(tmp, "kid.ts"), starter = join(tmp, "starter.ts");
+  writeFileSync(kid, `const { endWithStarter } = await import(${JSON.stringify(src("util/run_control.ts"))}); endWithStarter(process.env, 50); console.log(process.pid); setInterval(() => {}, 1000);`);
+  writeFileSync(starter, `Bun.spawn([process.execPath, ${JSON.stringify(kid)}], { stdout: "inherit", env: { ...process.env, LOKI_E10_END_WITH: String(process.pid) } }); setInterval(() => {}, 1000);`);
+  const first = Bun.spawn([process.execPath, starter], { stdout: "pipe" }), kidPid = Number(new TextDecoder().decode((await first.stdout.getReader().read()).value)), lives = (): boolean => { try { process.kill(kidPid, 0); return true; } catch { return false; } };
+  await new Promise((r2) => setTimeout(r2, 200));
+  const before = lives();
+  first.kill("SIGKILL");
+  for (let i = 0; i < 40 && lives(); i++) await new Promise((r2) => setTimeout(r2, 50));
+  check("a run that ends with its starter lives while it does and stops after a hard kill of it", before && !lives());
+  if (lives()) process.kill(kidPid, "SIGKILL");
 
   const s = await import(src("contrib/slack_inbound.ts"));
   const dd = join(tmp, "dedup");
@@ -64,6 +74,22 @@ try {
   s.forgetSeen(st, "Ev2");
   check("forgetSeen makes the id new again", s.firstSeen(st, "Ev2", false) === true);
   mkdirSync(join(tmp, "x"), { recursive: true });
+  // what a model writes, as the chat system shows it (toMrkdwn). Plant: escaped() returning its text unchanged.
+  const md = (name: string, text: string, want: string): void => { const got = s.toMrkdwn(text); check(`chat marks: ${name}`, got === want, JSON.stringify(got)); };
+  md("a link", "see [#115](https://example.com/a?b=1&c=2) now", "see <https://example.com/a?b=1&amp;c=2|#115> now");
+  md("a link in bold", "**[a|b](https://example.com/x_(y))**", "*<https://example.com/x_(y)|a b>*");
+  md("a link that is not a web address", "[here](javascript:alert) and [page](#work/1)", "here and page");
+  md("bold and a heading", "## The **state** ##\n**two** done", "*The state*\n*two* done");
+  md("a table", "| Repo | State |\n|---|:--:|\n| **a/b** | [#1](https://example.com/1) |\n| c | x \\| y | z |\nafter", "*a/b* <https://example.com/1|#1>\n*c* x | y, z\nafter");
+  md("escaping", "a < b & c > d &lt;", "a &lt; b &amp; c &gt; d &amp;lt;");
+  md("code is left as it is", "`**x** <y>`\n```ts\n**a** [b](https://example.com)\n```", "`**x** &lt;y&gt;`\n```\n**a** [b](https://example.com)\n```");
+  for (const t of ["<!channel>", "<!here|x>", "<@U012AB3CD>", "<#C012AB3CD>", "[x](<!channel>)", "[<!channel>](https://example.com)", "**<!everyone>**", "# <@U012AB3CD>", "| <!here> |\n|---|\n| <@U012AB3CD> |", "`<!channel>`", "<https://example.com|<!here>"])
+    check(`chat marks: no mention from ${JSON.stringify(t)}`, !/<[!@#]/.test(s.toMrkdwn(t)), s.toMrkdwn(t));
+  // marks a person's message carries into a task. Plant: parseMention stripping user marks only.
+  for (const [text, want] of [["<@U012AB3CD> <!here> <#C012AB3CD|dev> <!subteam^S1|@team> fix acme/api#12", "fix acme/api#12"], ["<!channel>", null], ["<#C1> <!here|here>", null], ["see <https://example.com/a|the page> <!everyone>", "see https://example.com/a"], ["a &lt;!here&gt; b", "a <!here> b"]] as const)
+    check(`chat task: ${JSON.stringify(text)}`, s.parseMention(text) === want, JSON.stringify(s.parseMention(text)));
+  const steps = s.slackChat.steps("socket").join(" ");
+  check("the setup steps name what the chat system's pages show", ["Paste a manifest", "Continue", "Install App", "Add Scope", "connections:write", "OAuth Tokens", "/invite @Loki"].every((w) => steps.includes(w)) && !steps.includes("From a manifest"));
 } catch (e) {
   bad++;
   console.log(`bad fixture crashed: ${(e as Error).message}`);

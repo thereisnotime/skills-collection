@@ -148,6 +148,19 @@ for (const [who, token] of askers) {
   say("M2 asking for another organisation by name is a 404, and the owner's session rows are the three organisations' together", other.status === 404 && new Set(ownerAll.body.rows.map((r: any) => r.org)).size === 3, [other.status, ownerAll.body.total]);
 }
 
+// ---- M2: the target is of one organisation, for the owner too. Plant: targets.ts measure() with an empty scope for the owner ----
+{
+  const own = tn.ownerOrg(a.db) as string;
+  const put = async (token: string) => call(a, "PUT", "/v1/montrics/target", token, { speed: "time_to_delivered", goal_ms: 3_600_000 });
+  const member = await put(tokens.bob!), ann = await put(tokens.ann!), cat = await call(a, "GET", "/v1/montrics/target", tokens.cat!), mine = await put("owner-token");
+  const kept = a.db.$client.query("select org_id o, base_n n from targets order by org_id").all() as { o: string; n: number }[];
+  say("M2 a target belongs to one organisation: a member cannot set it, another does not see it, and the owner's baseline counts the owner's organisation only",
+    member.status === 403 && ann.body.set === true && ann.body.base.n > 0 && cat.body.set === false && mine.status === 200 && kept.find((x) => x.o === own)?.n === 0 && kept.length === 2, [member.status, ann.body, cat.body, kept]);
+  const gone = await call(a, "DELETE", "/v1/montrics/target", tokens.ann!, {});
+  say("M2 removing a target removes that organisation's only", gone.body.set === false && (await call(a, "GET", "/v1/montrics/target", "owner-token")).body.set === true, gone.body);
+  await call(a, "DELETE", "/v1/montrics/target", "owner-token", {});
+}
+
 // ---- M3: names ----
 {
   const asked = async (token: string) => call(a, "GET", "/v1/montrics/split?by=person", token);
@@ -218,6 +231,9 @@ for (const [who, token] of askers) {
   }
   const f1 = mf.factsOf(h.db, undefined, NOW);
   say("M7 a known revert or a person's override decides over an older card, and a card's rollback still counts", JSON.stringify([ids(f1, "standing"), ids(f1, "taken_back")]) === JSON.stringify([["pr-2"], ["pr-1", "pr-3", "pr-4"]]), f1.pieces.map((x: any) => [x.pr?.url, x.pr?.reverted, x.pr?.stayed]));
+  // planted faults: outcomesOf gives a merge it knows no review of as reviewed; merged_unreviewed and its note count different rows
+  const k9 = (id: string): any => comp.figure(id, f1, {}, per, () => ""), settled = comp.rowsOf("settled", f1, {}, per);
+  say("K9 kept is the length of its rows; a merge with no review read says so and is not kept; the not reviewed rows are the note's count", k9("kept").n === comp.rowsOf("kept", f1, {}, per).length && comp.rowsOf("kept", f1, {}, per).length === 0 && settled.some((r: any) => r.result === "merged, reviews not read") && !k9("kept").note.includes("merged, not reviewed") && comp.rowsOf("merged_unreviewed", f1, {}, per).length === 0, [k9("kept"), settled.map((r: any) => r.result)]);
   // a long goal with three failed parts, and a Loki command typed as a task
   const { a: g } = hub(), gid = "ab".repeat(8);
   for (const n of [1, 2, 3]) await ingest(g, "src-goal", `part-${n}`, eventsOf(`part-${n}`, "red/api", "failed", 2, { change_id: `program-${gid}`, issue_ref: `red/api#${n}` }));
@@ -264,6 +280,17 @@ for (const [who, token] of askers) {
     const ends = Object.fromEntries((dq.query("select run_id r, verdict v from runs where run_id in ('go', 'again')").all() as any[]).map((x) => [x.r, x.v]));
     say("M7 a continued run whose process is gone asks its question again; one that never ended is stopped", JSON.stringify([ends["again"], ends["go"]]) === JSON.stringify(["SPEC_CONFLICT", "STOPPED"]), ends);
   }
+  // a run that waits for its provider says why, and only while the wait is its newest event
+  {
+    const { a: w } = hub(), soon = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const waits = (id: string, reason: string) => [...eventsOf(id, "red/api", "running", 0.01), ev(id, 2, at(0.01, 2), "session.waiting", { reason, resets_at: soon }, "implement")];
+    const open: [string, any[]][] = [["limit", waits("limit", "usage_limit")], ["went-on", [...waits("went-on", "usage_limit"), ev("went-on", 3, at(0.01, 3), "stage.started", {}, "verify")]],
+      ["ended", [...waits("ended", "usage_limit"), ev("ended", 3, at(0.01, 3), "run.completed", { verdict: "FAILED" })]], ["pause", waits("pause", "paused")]];
+    for (const [id, evs] of open) await ingest(w, "src-w", id, evs);
+    const list = (await call(w, "GET", "/v1/work?bucket=all", "owner-token")).body.work as any[], by = Object.fromEntries(list.map((x) => [x.latest.run_id, x]));
+    const said = work.waitingRuns(w.db).map((x: any) => x.run_id);
+    say("says-why a run that waits for its provider reads WAITING with the time left; one that went on, ended or paused does not", by["limit"]?.label === "WAITING" && by["limit"]?.queue?.why === "Waiting for your AI provider's usage limit. It goes on by itself in about 2 hours." && by["went-on"]?.label === "RUNNING" && by["pause"]?.label === "RUNNING" && JSON.stringify(said) === JSON.stringify(["limit"]), [by["limit"]?.label, by["limit"]?.queue?.why, by["went-on"]?.label, by["pause"]?.label, said]);
+  }
   // the same logs with no Hub
   const repo = join(scratch, "checkout"), { a: l } = hub(), local = await import(`${root}/loki-ts/src/measures/local.ts`);
   const unsigned = eventsOf("l-ok", "red/api", "verified_no_pr", 2), conflict = [...eventsOf("l-ask", "red/api", "failed", 2).slice(0, -2), ev("l-ask", 2, at(2, 5), "run.completed", { verdict: "SPEC_CONFLICT" })];
@@ -280,6 +307,27 @@ for (const [who, token] of askers) {
   sql.query("update runs set cost_usd = 9 where run_id in ('blue-1', 'red-1')").run();
   const cost = (): unknown => sql.query("select run_id r, cost_usd c from runs where run_id in ('blue-1', 'red-1') order by run_id").all(), mended = await call(h, "POST", "/v1/montrics/check", t.ann!, {}), c1 = cost(); await call(h, "POST", "/v1/montrics/check", "owner-token", {});
   say("M7 an admin's check mends their own organisation's rows and leaves another's to its own", mended.status === 200 && JSON.stringify([c1, cost()]) === JSON.stringify([[{ r: "blue-1", c: 9 }, { r: "red-1", c: 0.5 }], [{ r: "blue-1", c: 0.5 }, { r: "red-1", c: 0.5 }]]), [mended.status, c1, cost()]);
+}
+
+// ---- counts-since: a lowered run is counted by the word every page uses, and the count says from which day ----
+// Planted fault: a reader in computeStats that drops `reread` -> "counts-since one word" fails on rule.lowered.
+{
+  const { a: h } = hub(), sql = h.db.$client, stats = await import(`${cp}/server/routes/stats.ts`), { readFileSync } = await import("node:fs");
+  await ingest(h, "src-since", "since-1", eventsOf("since-1", "red/api", "verified_no_pr", 1));
+  await call(h, "GET", "/v1/work", "owner-token"); // the work index makes work_meta
+  const quiet = (await call(h, "GET", "/v1/stats", "owner-token")).body;
+  say("counts-since quiet: with no lowered run the rule counts 0", quiet.rule?.lowered === 0, quiet.rule);
+  sql.query("update runs set verdict = 'NOT_PROVEN', reread = 'sealed VERIFIED; its receipt says NOT_PROVEN: a reviewer finding is still open' where run_id = 'since-1'").run(); // as underReceipt leaves it
+  sql.query("insert into work_meta (k, v) values ('receipts_lowered_since', '2026-12-24') on conflict(k) do update set v = excluded.v").run();
+  const got = (await call(h, "GET", "/v1/stats", "owner-token")).body;
+  const want = "A run with an open reviewer finding, or without a check that stands, no longer counts as verified, a rule since 2026-12-24. 1 earlier run reads lower because of it.";
+  say("counts-since one word: a lowered run is in no VERIFIED count and is named with its day", !Object.keys(got.by_verdict).some((k) => k.startsWith("VERIFIED")) && got.rule?.lowered === 1 && got.rule?.since === "2026-12-24" && stats.ruleSay(got.rule) === want, [got.by_verdict, got.rule]);
+  const text = (f: string): string => readFileSync(join(root, f), "utf8"), SERVER = "packages/control-plane/src/server";
+  const sentence = (f: string): string => text(f).split("\n").filter((l) => /no longer counts as verified|const from = rule\.since/.test(l)).join("\n");
+  const two = [sentence(`${SERVER}/routes/stats.ts`), sentence("packages/control-plane/ui/src/lib/montrics.ts")];
+  say("counts-since same text: the Hub and the page write one sentence", two[0] !== "" && two[0] === two[1], two);
+  const own = [`${SERVER}/routes/stats.ts`, `${SERVER}/montrics_facts.ts`, `${SERVER}/routes/metrics.ts`, `${SERVER}/routes/cost_ledger.ts`, "loki-ts/src/commands/stats.ts", "loki-ts/src/measures/local.ts"].filter((f) => /effectiveVerdict\(|readVerdict/.test(text(f)));
+  say("counts-since no own reader: no count works a word out by itself", own.length === 0, own);
 }
 
 // ---- M8: a person held to some repositories ----
@@ -354,4 +402,43 @@ for (const [who, token] of askers) {
   const { oneWait } = await import(`${root}/packages/control-plane/ui/src/components/Montrics.tsx`), text = "Loki delivered 4 pieces. 17 wait on people; the oldest has waited 29 hours. 5 were not delivered.";
   const all = oneWait(text, 23, false), some = oneWait(text, 23, true), none = oneWait("Nothing waits on people.", 2, false);
   say("patch 13.23.1: one number waits on people on Montrics", all.includes("23 wait on people; the oldest") && some.includes("17 wait on people in this choice") && none === "2 wait on people.", [all, some, none]);
+}
+
+// ---- ends one-story: the page, the list and Montrics tell a piece of work by the same run ----
+{
+  const rl = await import(`${cp}/server/result_lines.ts`), wi = await import(`${cp}/server/work_index.ts`), mf = await import(`${cp}/server/montrics_facts.ts`), comp = await import(`${root}/loki-ts/src/measures/compute.ts`), { readFileSync } = await import("node:fs");
+  const r = (id: string, endedAt: string | null = at(1)) => ({ id, endedAt }), pick = (o: Record<string, unknown>): string => rl.shownOf({ latest: r("latest"), prRun: r("pr"), prState: "merged", bucket: "delivered", distrust: false, ...o }).id;
+  say("ends one-story 1 the merged run is shown only when it and the newest ended, the piece is delivered and it is trusted", pick({}) === "pr" && [{ distrust: true }, { prRun: r("pr", null) }, { bucket: "needs" }, { prRun: null }].every((o) => pick(o) === "latest"));
+
+  const { a: h } = hub(), url = (n: number): string => `https://github.com/red/api/pull/${n}`;
+  const attempt = async (run: string, daysAgo: number, change: string, pull: number | null, state: "merged" | "closed", file: string): Promise<void> => {
+    const e: any[] = eventsOf(run, "red/api", "verified_no_pr", daysAgo, { change_id: change });
+    e.push(ev(run, e.length, at(daysAgo, 11), "stage.completed", { changed_files: [file] }, "verify"));
+    if (pull !== null) {
+      e.push(ev(run, e.length, at(daysAgo, 12), "pr.opened", { url: url(pull), draft: false }));
+      h.db.insert(schema.prState).values({ prUrl: url(pull), state, mergedAt: state === "merged" ? at(2) : null, checkedAt: new Date(NOW).toISOString() }).run();
+    }
+    await ingest(h, "src-one", run, e);
+  };
+  await attempt("one-a", 6, "one-a", 901, "merged", "README.md");
+  await attempt("one-b", 4, "one-a", null, "merged", "src/server/db.ts");
+  await attempt("two-a", 6, "two-a", 902, "merged", "README.md");
+  await attempt("two-b", 4, "two-a", 903, "closed", "README.md");
+  h.db.$client.query("update runs set tampered = 0, attested = 1, sig_checked = 1 where source_id = 'src-one'").run(); // signed runs: an unsigned one that says Verified waits for a person
+  const work = (await call(h, "GET", "/v1/work", "owner-token")).body.work as any[], pieces = mf.factsOf(h.db, undefined, NOW).pieces as any[];
+  const of = (list: any[], run: string): any => list.find((x) => (x.runs ?? x.tries).some((t: any) => t.run_id === run));
+  const want = comp.kindOfRun([{ changed_files: ["README.md"] }]);
+  say("ends one-story 2 a merged piece tried again is shown and counted by the merged run", of(work, "one-a")?.shown.run_id === "one-a" && of(pieces, "one-a")?.kind === want, [of(work, "one-a")?.shown, of(pieces, "one-a")?.kind, want]);
+  say("ends one-story 3 a closed newest pull request does not take away an earlier merged one, on Montrics as in Work", of(pieces, "two-a")?.pr?.state === "merged" && of(work, "two-a")?.pr?.state === "merged", [of(pieces, "two-a")?.pr, of(work, "two-a")?.pr]);
+
+  const row = (source: string, run: string) => ({ proofLabel: "not_proven", proofProven: 1, proofTotal: 1, latestSource: source, latestRun: run }), told = (source: string, run: string): string => wi.proofSaid("not_proven", 1, 1, "checked", wi.proofMissing(h.db, row(source, run)));
+  const gone: any[] = eventsOf("gone-a", "red/api", "not_proven", 3);
+  gone.at(-1)!.data.not_proven = [];
+  await ingest(h, "src-gone", "gone-a", gone);
+  const end = h.db.select().from(schema.runs).all().find((x: any) => x.runId === "gone-a")!.endedAt!;
+  say("ends one-story 4 a run whose folder is gone says what the store still knows", told("src-gone", "gone-a") === `Not proven: 1 of 1 met, but the run's folder cannot be read any more. The store has: Not proven, ended ${end.slice(0, 16).replace("T", " ")} UTC, last step seal.`, told("src-gone", "gone-a"));
+  say("ends one-story 4 with nothing known it says so", told("src-gone", "no-such-run") === "Not proven: 1 of 1 met, but the run's folder cannot be read any more and the store holds nothing about how it ended.", told("src-gone", "no-such-run"));
+
+  const src = (f: string): string => readFileSync(`${cp}/server/${f}`, "utf8"), files = ["routes/work.ts", "montrics_facts.ts", "work_index.ts"];
+  say("ends one-story 5 one rule picks the run a piece is told by, and no sentence gives up", files.every((f) => src(f).includes("shownOf(") && !src(f).includes("does not say why")) && !src("routes/work.ts").includes("? prRun! : latest"));
 }

@@ -35,6 +35,7 @@
 #   V7e verificationStamp: read `there` before `alreadyOk`; S2a fails.
 #   V7f seal.ts: write observed entries into notProven (shown red by the V2 W2 cell in run-safety.sh, which reads seal.ts).
 #
+#   The proof: rows of fixtures/receipt-card.ts hold publishProof (receipt_surface.ts): one comment by gh's own login with one entry per head commit, written only on the head the proof is of, off unless LOKI_PROOF_ON_PR=1.
 #   F849a receipt_surface.ts buildProofFolder: copy the screens without checkScreens; the altered-picture leg copies a changed file.
 #   F849b receipt_surface.ts plainFile: drop the link check; the linked-recording leg copies a file from outside the run.
 #   F849c receipt_surface.ts renderProofPage: drop noLocalPaths; the secret and home-folder leg prints them in the page.
@@ -748,7 +749,7 @@ has "V7 S3: a VERIFIED receipt carries verified_by with a proof and no observe k
 mkdir -p "$T/r2"
 R2OUT="$(cd "$ROOT/loki-ts" && R2D="$T/r2" bun -e '
 import { visualVideoEnabled, e2eSpecSource, e2eConfigSource, videoRels, e2eSkipNote, e2eRels, receiptScreensProblem, evidenceSection, sha256File } from "./src/features/visual_evidence.ts";
-import { beforeAfterSection } from "./src/integrations/before_after.ts";
+import { beforeAfterSection, pairAnswers, plainWhy, seenRecord } from "./src/integrations/before_after.ts";
 import { mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 const D = String(process.env.R2D);
@@ -775,13 +776,28 @@ const want6 = "\n## Evidence\n- evidence/ab/index.png (sha256:h1)\n  - video: ev
 const got6 = evidenceSection(sp); console.log("R2-6", got6 === want6 ? "nested" : "got " + JSON.stringify(got6));
 const bb = { before: [{ path: "before_after/before/evidence/x/index.png", sha256: "p1" }], after: [{ path: "before_after/after/evidence/y/index.png", sha256: "p2" }], reason: null, routes: ["/"] };
 const head = "\n## Before / After\n| Route | Before | After |\n| --- | --- | --- |\n";
-const want7a = head + "| index | before_after/before/evidence/x/index.png (sha256:p1)<br>video: before_after/before/evidence/x/index.webm (sha256:v1) | before_after/after/evidence/y/index.png (sha256:p2)<br>video: before_after/after/evidence/y/index.webm (sha256:v2) |\n";
-const want7b = head + "| index | before_after/before/evidence/x/index.png (sha256:p1) | before_after/after/evidence/y/index.png (sha256:p2) |\n";
+const tail = "\nSteps Loki took:\n1. Opened `/` in the change and in the version before it. Took a picture of each.\n\nA picture shows the change. It is not what the label rests on.\n";
+const want7a = head + "| index | before_after/before/evidence/x/index.png (sha256:p1)<br>video: before_after/before/evidence/x/index.webm (sha256:v1) | before_after/after/evidence/y/index.png (sha256:p2)<br>video: before_after/after/evidence/y/index.webm (sha256:v2) |\n" + tail;
+const want7b = head + "| index | before_after/before/evidence/x/index.png (sha256:p1) | before_after/after/evidence/y/index.png (sha256:p2) |\n" + tail;
 const got7a = beforeAfterSection({ ...bb, beforeVideos: [{ path: "before_after/before/evidence/x/index.webm", sha256: "v1" }], afterVideos: [{ path: "before_after/after/evidence/y/index.webm", sha256: "v2" }] });
 const got7b = beforeAfterSection(bb);
 const e8 = (v: boolean, sv: string[], of: string[]) => { const r = e2eRels(v, sv, of); return r.rels.join(",") + ">" + String(r.skipped); }, outs = ["e/e2e/out/t/video.webm", "e/e2e/out/t/trace.zip"];
 console.log("R2-8", [e8(true, ["e/a.webm"], outs), e8(true, [], outs), e8(false, [], outs), e8(true, [], ["x.zip"]), e8(true, [], [])].join(" | "));
 console.log("R2-7", got7a === want7a ? "with-video" : "got " + JSON.stringify(got7a), got7b === want7b ? "unchanged" : "got " + JSON.stringify(got7b));
+const whys = ["LOKI_VISUAL_EVIDENCE is 0", "no changed UI route identified", "base tree: no dev, preview or start script", "changed tree: no browser on this computer", "base tree: dev server did not answer within 30s", "base worktree failed: x", "capture failed: y"].map(plainWhy);
+console.log("SEEN-1", new Set(whys).size, whys.some((w) => w.includes("CAPTURED")) ? "captured" : "plain", whys[6]);
+const none = seenRecord({ run_id: "r", base_sha: "b", head_sha: "h", made_at: "t" }, { before: [], after: [], reason: "no changed UI route identified", routes: [] });
+console.log("SEEN-2", none.pictures.length, none.answers.length, none.why === whys[1] ? "why" : "nowhy");
+const pair = pairAnswers([], [{ method: "GET", path: "/a", status: 200, body: "ok" }]);
+console.log("SEEN-3", JSON.stringify(pair));
+console.log("SEEN-4", plainWhy("x: no browser on this computer").includes("Name one with LOKI_BROWSER, or install one") ? "names both ways out" : "no", /browser test tool|Add it to the repository/.test(whys.join()) ? "old" : "gone", beforeAfterSection({ ...bb, reason: "x" }).includes("Steps Loki took") ? "steps on a miss" : "no steps on a miss");
+const b = await import("./src/util/own_browser.ts"), pick = (named: string | undefined, places: string[], there: boolean) => { const a = b.pickBrowser(named, places, () => there); return [a.browser?.from ?? "none", a.say].join(" "); };
+console.log("SIGHT-1", [pick("/n", ["/i"], true), pick(undefined, [], false), pick(undefined, ["/i"], true)].join(" | "));
+const vis = await Bun.file("./src/features/visual_evidence.ts").text(), shotCall = q + "screenshot" + q + ",", foreign = b.DRIVER_SOURCE.split("\n").filter((l: string) => l.startsWith("import ") && !l.includes("from " + q + "node:"));
+console.log("SIGHT-3", [vis.includes("playwright not resolvable"), vis.includes(shotCall), vis.includes("ensureBrowser"), foreign.length].join(","));
+const env4 = { HOME: join(D, "home") }, f4 = b.driverFile(env4), drv = await import(f4), app4 = "http://127.0.0.1:1";
+console.log("SIGHT-4", [drv.sameOrigin(app4 + "/a", app4), drv.sameOrigin("http://127.0.0.1:2/a", app4), drv.sameOrigin("http://localhost:1/a", app4), drv.routeOf("GET", "/orders/123?x=1") === "GET /orders/:id", b.driverFile(env4) === f4].join(","));
+console.log("SIGHT-5", [Object.keys(drv.browserEnv({ PATH: "/b", HOME: "/h", GH_TOKEN: "x", DATABASE_URL: "y", LOKI_CONTROL_TOKEN: "z" })).join("+"), b.DRIVER_SOURCE.includes("env: browserEnv(process.env)"), b.DRIVER_SOURCE.includes("Browser.setDownloadBehavior")].join(","));
 ' 2>&1)"
 has "R2-1 LOKI_VISUAL_VIDEO: on when unset, empty or 1; 0 turns it off" "$R2OUT" "R2-1 true,false,true,true"
 has "R2-2 the e2e spec is one test per page from a JSON-encoded [route, video path] list, saves each page video, and parses" "$R2OUT" "R2-2 pairs,encoded,per-route,saves,parses"
@@ -790,6 +806,15 @@ has "R2-4 each page video sits beside its screenshot under the screen name; the 
 has "R2-5 verify rechecks a video hash: untouched passes, a changed byte or a symlinked video is named" "$R2OUT" "R2-5 null | evidence video was altered: evidence/ab/index.webm | evidence video path is a symlink: evidence/ab/index.webm"
 has "R2-6 the PR Evidence section lists each page video under its screenshot; a trace stays top-level" "$R2OUT" "R2-6 nested"
 has "R2-8 receipt files: saved page videos win, the runner's own out/ video is the fallback, video off keeps only traces, a missing video is named" "$R2OUT" "R2-8 e/a.webm,e/e2e/out/t/trace.zip>null | e/e2e/out/t/video.webm,e/e2e/out/t/trace.zip>null | e/e2e/out/t/trace.zip>null | x.zip>playwright e2e video skipped: no video was produced | >playwright e2e video and trace skipped: no video or trace was produced"
+has "SEEN-1 each cause of no picture reads as its own plain sentence" "$R2OUT" "SEEN-1 7 plain No picture: capture failed: y"
+has "SEEN-2 a record with no picture and no answer has two empty lists and says why" "$R2OUT" "SEEN-2 0 0 why"
+has "SEEN-3 an answer with one side missing keeps before null" "$R2OUT" 'SEEN-3 [{"method":"GET","path":"/a","before":null,"after":{"status":200,"body":"ok"}}]'
+has "SEEN-4 no browser names the two ways out, the old advice is gone, steps stand only under real pictures" "$R2OUT" "SEEN-4 names both ways out gone no steps on a miss"
+# Planted defects: an installed browser ranked before the named one (SIGHT-1); a run that asks for a download (SIGHT-3); hosts compared without the port (SIGHT-4).
+has "SIGHT-1 the named browser comes first, then an installed one; none says the two ways out" "$R2OUT" "SIGHT-1 named Loki uses the browser at /n. | none No browser on this computer. Name one with LOKI_BROWSER, or install one that is built on Chromium. | installed Loki uses the browser at /i."
+has "SIGHT-3 a run's picture calls no tool of the repository and no download, and the driver imports node builtins only" "$R2OUT" "SIGHT-3 false,false,false,0"
+has "SIGHT-4 the driver counts another port and another host as foreign, writes a changing part as :id, and is written once" "$R2OUT" "SIGHT-4 true,false,false,true,true"
+has "SIGHT-5 the browser is started without Loki's keys and tokens and may save no file" "$R2OUT" "SIGHT-5 PATH+HOME,true,true"
 has "R2-7 Before / After cells carry each side video; with no video the table bytes are unchanged" "$R2OUT" "R2-7 with-video unchanged"
 
 # ---- C1: attestation bundle (LOKI_ATTEST=1 at seal, loki proof bundle --attest after the fact) ----
@@ -1461,7 +1486,8 @@ const prRows = rows(part("Fields of a pull request check"));
 const paths = (o: any, at: string): string[] => Array.isArray(o) ? (o[0] && typeof o[0] === "object" ? paths(o[0], `${at}[]`) : [at]) : o && typeof o === "object" ? Object.entries(o).flatMap(([k, v]) => paths(v, at ? `${at}.${k}` : k)) : [at];
 const covered = (f: string): boolean => prRows.some((r) => f === r || f.startsWith(`${r}.`) || f.startsWith(`${r}[]`));
 console.log(`receipt:${fields.length > 60 ? "" : " (fields not read)"} ${fields.filter((f) => !receiptRows.includes(f)).join(" ")}`);
-console.log(`receipt-gone: ${receiptRows.filter((r) => !fields.includes(r)).join(" ")}`);
+const older = [...part("Fields of a receipt").matchAll(/^\| `([^`]+)` \| Only in receipts of older runs; read as data\. \|$/gm)].map((m) => m[1]!); // a field no run writes any more keeps its row and says so; one still written may not say it
+console.log(`receipt-gone: ${receiptRows.filter((r) => fields.includes(r) === older.includes(r)).join(" ")}`);
 console.log(`pull-request: ${paths(p, "").filter((f) => !covered(f)).join(" ")}`);
 console.log(`label: ${spec.includes(`\`label_definition_version\` is ${LABEL_DEFINITION_VERSION}`) ? "" : LABEL_DEFINITION_VERSION}`);
 TS
@@ -1593,9 +1619,11 @@ case "$(d1v hubItem)" in "review defect | a reviewer found a fault and it is sti
 [ "$(d1v outcomeLesser)" = "VERIFIED" ] && [ "$(d1v lesserLabel)" = "VERIFIED" ] && [ "$(d1v lesserResult)" = "VERIFIED" ] && ok "D1 the same receipt with only LIMIT and INFO lines still reads VERIFIED" || bad "D1 lesser: $d1o"
 case "$(d1v hubItem)" in *LIMIT*|*INFO*) bad "D1 a lesser note leaked into the defect item" ;; esac
 d1c() { (cd "$T/d1r" && LOKI_DIR="$T/d1r/.loki" LOKI_RECEIPT_SIGNING_KEY_FILE="$T/d1.pem" bun "$ROOT/loki-ts/src/cli.ts" receipt "$@" 2>&1); }
-d1b="$(d1c badge e10-d1open)"; d1m="$(d1c md e10-d1open)"; d1g="$(d1c badge e10-d1less)"; d1n="$(d1c md e10-d1less)"; d1l="$(d1c list)"
-case "$d1b$d1m" in *img.shields.io*) bad "D1 a receipt with a finding open gets the VERIFIED badge: $d1b / $d1m" ;; *) case "$d1m" in "**Loki receipt \`e10-d1open\`: NOT_PROVEN**"*) ok "D1 loki receipt badge and md: a receipt sealed VERIFIED with a finding open gets no badge and its headline says NOT PROVEN" ;; *) bad "D1 md of the open one: $d1m" ;; esac ;; esac
-case "$d1g" in *img.shields.io*VERIFIED*) case "$d1n" in "**Loki receipt \`e10-d1less\`: VERIFIED**"*img.shields.io*) ok "D1 loki receipt badge and md: a sound receipt keeps its badge and its headline" ;; *) bad "D1 md of the sound one: $d1n" ;; esac ;; *) bad "D1 badge of the sound one: $d1g" ;; esac
+d1b="$(d1c card e10-d1open --out "$T/d1card-open")"; d1m="$(d1c md e10-d1open)"; d1g="$(d1c card e10-d1less --out "$T/d1card-less")"; d1n="$(d1c md e10-d1less)"; d1l="$(d1c list)"
+case "$d1b" in "Loki receipt: NOT PROVEN"*) case "$d1m" in "**Loki receipt \`e10-d1open\`: NOT_PROVEN**"*) ok "D1 loki receipt card and md: a receipt sealed VERIFIED with a finding open reads NOT PROVEN on both" ;; *) bad "D1 md of the open one: $d1m" ;; esac ;; *) bad "D1 card of the open one: $d1b" ;; esac
+case "$d1g" in "Loki receipt: VERIFIED"*) case "$d1n" in "**Loki receipt \`e10-d1less\`: VERIFIED**"*) ok "D1 loki receipt card and md: a sound receipt reads VERIFIED on both" ;; *) bad "D1 md of the sound one: $d1n" ;; esac ;; *) bad "D1 card of the sound one: $d1g" ;; esac
+[ "$(ls "$T/d1card-less" | tr '\n' ' ')" = "card-tall.svg card.md card.pdf card.svg " ] && ok "loki receipt card writes the two pictures, the PDF and the text" || bad "card files: $(ls "$T/d1card-less" 2>&1)"
+d1x="$(d1c badge e10-d1less)"; d1xc=$?; [ "$d1xc" = 64 ] && case "$d1x" in *"loki receipt card"*) true ;; *) false ;; esac && ok "loki receipt badge is removed and names loki receipt card" || bad "receipt badge: rc=$d1xc $d1x"
 grep 'e10-d1open' <<< "$d1l" | grep -q 'NOT_PROVEN' && grep 'e10-d1less' <<< "$d1l" | grep -q 'VERIFIED' && ok "D1 loki receipt list shows the same words" || bad "D1 list: $d1l"
 
 # A damaged signing key: the end of the run says beside its outcome that the receipt is not signed and how to mend the key; a signed one says nothing.
@@ -1604,5 +1632,7 @@ mkdir -p "$T/badkey" && printf 'junk\n' > "$T/badkey/k.pem"
 usg="$(cd "$ROOT/loki-ts" && env -u LOKI_RECEIPT_SIGNING_KEY LOKI_RECEIPT_SIGNING_KEY_FILE="$T/badkey/k.pem" bun --no-env-file -e 'const { unsignedNote } = await import("./src/util/receipt_signer.ts"); const { endOfRun } = await import("./src/engine10/output.ts"); const r = { v: 1, run_id: "r", at: "", label: "VERIFIED", verdict: "VERIFIED", ended: "finished", cause: null, done: "d", left: [], who: "you", next: { say: "s", command: null }, pr_url: null, tree: null, cost_usd: null }; const note = unsignedNote({ verification: { jwt: null } }); console.log(endOfRun(r, { unsigned: note }).slice(0, 2).join(" / ")); console.log(unsignedNote({ verification: { jwt: "a.b.c" } }) === null);' 2>&1)"
 grep -q '^Outcome: *VERIFIED / Signed: *no: this receipt is not signed, so loki verify will not accept it (signing key is not a valid PEM private key). To mend the key, set LOKI_RECEIPT_SIGNING_KEY_FILE' <<< "$usg" && [ "$(tail -1 <<< "$usg")" = true ] \
     && ok "an unsigned receipt is said beside the outcome, with how to mend the key" || bad "unsigned note: $usg"
+
+out="$(cd "$ROOT/loki-ts" && LOKI_CONTROL=0 bun --no-env-file "$ROOT/tests/min/fixtures/receipt-card.ts" "$ROOT" 2>&1)" && ok "receipt card rows" || bad "receipt card rows: $(printf '%s\n' "$out" | grep -v '^PASS' | head -3)"
 
 finish

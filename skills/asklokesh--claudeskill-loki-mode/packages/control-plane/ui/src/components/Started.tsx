@@ -1,9 +1,10 @@
-// The line that says what was started and links to it. It lives outside the start box, so it is still there when the first screen turns into
-// Needs you or the dialog has closed (lib/started.ts keeps the start and reads its poll address until the run is known).
+// The line that says what was started and links to it. It lives outside the start box, so it is still there when Home draws
+// again or the dialog has closed (lib/started.ts keeps the start and reads its poll address until the run is known).
 import { useState } from "react";
 import { clearStarted, useStarted } from "../lib/started";
 import { href } from "../lib/router";
-import { Fold, IconButton } from "./Controls";
+import { CopyButton, Fold, IconButton } from "./Controls";
+import { CommandSaid } from "./Status";
 
 export function StartedLine({ onFollow }: { onFollow?: () => void }) {
   const s = useStarted(), [more, setMore] = useState(false);
@@ -16,14 +17,16 @@ export function StartedLine({ onFollow }: { onFollow?: () => void }) {
   return (
     <div className="lk-sect" role="status" data-testid="started">
       <div className="lk-line">
-        <p className={`lk-grow${bad ? " lk-bad" : ""}`}>
+        <p className={`lk-grow${bad ? " lk-name" : ""}`}>
           {bad ? `${s.said ?? "The start did not go through."} Nothing is running for ${said}.`
             : s.phase === "queued" ? `${s.said ?? "Queued."} ${said}`
+            : s.said ? <>{s.said} {said}. <a href={link} onClick={() => onFollow?.()}>Follow it</a></>
             : <>Loki is {verb} {said}{s.where ? ` in ${s.where}` : ""}. {s.phase === "starting" ? "It is starting. " : ""}<a href={link} onClick={() => onFollow?.()}>Follow it</a></>}
         </p>
         <IconButton label="Close this line" icon="x" onClick={clearStarted} />
       </div>
-      {s.folder || s.where ? <><Fold label="Details" open={more} onToggle={() => setMore(!more)} />{more ? <pre className="lk-code">{s.folder ? `folder ${s.folder}` : `in ${s.where}`}</pre> : null}</> : null}
+      {bad ? <CommandSaid of={s.said} /> : null}
+      {s.folder || s.where ? <><Fold label="Details" open={more} onToggle={() => setMore(!more)} />{more ? <><pre className="lk-code">{s.folder ? `folder ${s.folder}` : `in ${s.where}`}</pre><div><CopyButton small text={(s.folder || s.where)!} what="the folder" /></div></> : null}</> : null}
     </div>
   );
 }

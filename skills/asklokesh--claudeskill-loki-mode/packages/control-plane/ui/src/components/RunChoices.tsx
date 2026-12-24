@@ -18,17 +18,19 @@ interface Props { value: RunChoice; onChange: (c: RunChoice) => void }
 /** The model of one role: a list of tiers, or a typed model id with any agent other than Claude Code: they have no tiers. */
 export function ModelField({ role, name, value, onChange }: Props & { role: keyof RoleModels; name: string }) {
   const set = (v: string): void => onChange({ ...value, roles: { ...value.roles, [role]: v } }), now = value.roles[role] ?? "";
-  return value.provider !== "" && value.provider !== "claude" ? <input className="lk-in" aria-label={name} value={now} onChange={(e) => set(e.target.value)} placeholder={value.provider === "loki" && role === "dev" ? "Model id, for example openrouter/vendor/model" : "Default"} />
+  return value.provider !== "" && value.provider !== "claude" ? <input className="lk-in" type="text" autoCapitalize="off" autoCorrect="off" spellCheck={false} enterKeyHint="done" aria-label={name} value={now} onChange={(e) => set(e.target.value)} placeholder={value.provider === "loki" && role === "dev" ? "Model id, for example openrouter/vendor/model" : "Default"} />
     : <select className="lk-in" aria-label={name} value={now} onChange={(e) => set(e.target.value)}><option value="">Default</option>{TIERS.map((t) => <option key={t} value={t}>{t}</option>)}</select>;
 }
 /** The provider and the model of each role asked for, as labels to put in a grid. */
 export function RunChoices({ value, onChange, roles = ROLES }: Props & { roles?: typeof ROLES }) {
   const [providers, setProviders] = useState<ProviderRow[]>([]);
   useEffect(() => { let alive = true; getProviders().then((p) => { if (alive) setProviders(p.providers.filter((x) => x.installed || (x.in_image && x.auth_present))); }).catch(() => undefined); return () => { alive = false; }; }, []);
+  const cannot = providers.find((p) => p.id === value.provider)?.cannot ?? [];
   return (
     <>
       <label className="lk-field"><span className="lk-label">Provider</span>
         <select className="lk-in" value={value.provider} onChange={(e) => onChange({ ...value, provider: e.target.value })}><option value="">Default</option>{providers.map((p) => <option key={p.id} value={p.id}>{p.id === "loki" ? "loki (Loki's own loop, any model)" : p.id}</option>)}</select>
+        {cannot.length > 0 ? <span className="lk-note">{value.provider} cannot: {cannot.join("; ")}.</span> : null}
       </label>
       {roles.map((r) => <label key={r.key} className="lk-field"><span className="lk-label">{r.label} model</span><ModelField role={r.key} name={`${r.label} model`} value={value} onChange={onChange} /></label>)}
     </>

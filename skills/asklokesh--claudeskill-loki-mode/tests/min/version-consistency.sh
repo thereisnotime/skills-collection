@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Every file that advertises the release version agrees with VERSION: package.json,
-# server.json (MCP registry, two places), the Claude plugin manifest, SKILL.md header
-# and footer, both Dockerfiles, the dashboard and MCP package versions, the Helm
+# server.json (MCP registry, two places), the Claude plugin manifest,
+# both Dockerfiles, the MCP package version, the Helm
 # charts, and the committed Bun bundle (embedded at build time). Also runs the two
 # manifest freshness checks release.yml already calls.
 #
@@ -31,18 +31,15 @@ expect package.json "\"version\": \"$VERSION_NOW\"" 1
 expect server.json "\"version\": \"$VERSION_NOW\"" 2
 expect plugins/loki-mode/.claude-plugin/plugin.json "\"version\": \"$VERSION_NOW\"" 1
 expect packages/loki-seal/.claude-plugin/plugin.json "\"version\": \"$VERSION_NOW\"" 1 # #918: the loki-seal plugin is published at the release version (release.yml publish-plugin). Plant: set it back to 0.1.0.
-expect SKILL.md "# Loki Mode v$VERSION_NOW" 1
-expect SKILL.md "**v$VERSION_NOW |" 1
 expect docker/Dockerfile "LABEL version=\"$VERSION_NOW\"" 1
 expect docker/Dockerfile "org.opencontainers.image.version=\"$VERSION_NOW\"" 1
 expect docker/Dockerfile.sandbox "LABEL version=\"$VERSION_NOW\"" 1
-expect dashboard/__init__.py "__version__ = \"$VERSION_NOW\"" 1
 for c in deploy/helm/autonomi/Chart.yaml deploy/helm/control-plane/Chart.yaml; do
     [ -f "$c" ] && expect "$c" "appVersion: \"$VERSION_NOW\"" 1
 done
 
-n="$(grep -c -F "\"$VERSION_NOW\"" loki-ts/dist/loki.js)"
-[ "$n" -ge 1 ] && ok "loki-ts/dist/loki.js embeds $VERSION_NOW" || bad "loki-ts/dist/loki.js does not embed $VERSION_NOW (stale bundle)"
+n="$(cat loki-ts/dist/*.js | grep -c -F "\"$VERSION_NOW\"")"
+[ "$n" -ge 1 ] && ok "the loki-ts/dist bundle embeds $VERSION_NOW" || bad "the loki-ts/dist bundle does not embed $VERSION_NOW (stale bundle)"
 
 # The Agent SDK pin: both package.json files name one version, and SDK_BUNDLED_CLAUDE_CODE (advisor probing on the
 # SDK route, runner/providers.ts) equals that SDK's claudeCodeVersion, so a bump that forgets the constant fails here.
@@ -87,6 +84,47 @@ print("missing:" + ",".join(miss) if miss else ("continue-on-error" if "continue
 PY
 )"
 [ "$pp" = ok ] && ok "release.yml publish-plugin: manifest check, tarball, marketplace install smoke, and it fails the release" || bad "release.yml publish-plugin: $pp"
+# The publishing part of release.yml ends at publishing-done, which lets the next release start: it waits for every job that publishes, no such job waits for
+# a check, and an older version never takes a moving name. Plants: drop docker from its needs; put -t latest back in the fixed tags; unpin an action.
+rp="$(python3 - <<'PY'
+import json, os, re, subprocess, textwrap
+y = open(".github/workflows/release.yml").read()
+jobs = dict(re.findall(r"\n  ([a-z][a-z0-9-]*):\n(.*?)(?=\n  [a-z][a-z0-9-]*:\n|\Z)", y.split("\njobs:", 1)[1], re.S))
+def needs(j):
+    m = re.search(r"^    needs: (.*)$", jobs.get(j, ""), re.M)
+    return set(re.findall(r"[a-z][a-z0-9-]*", m.group(1))) if m else set()
+ends = {"publish-npm", "release", "update-homebrew", "publish-plugin", "publish-ts-sdk", "publish-python-sdk", "docker"}
+after = {"verify-npm-registry", "verify-sdk-registry", "publish-mcp-registry", "attach-sbom", "smoke-channels", "notify-slack"}
+done, docker = jobs.get("publishing-done", ""), jobs.get("docker", "")
+bad = []
+def want(name, good):
+    if not good:
+        bad.append(name)
+want("publishing-done needs", needs("publishing-done") == ends)
+want("publishing-done always", "    if: ${{ always() }}\n" in done and "    permissions: {}\n" in done and "    name:" not in done.split("    steps:")[0])
+want("a job in no part", set(jobs) == ends | after | {"pack-npm", "docker-build", "publishing-done"})
+want("a publishing job waits for a check", not any(needs(j) & after for j in ends | {"pack-npm", "docker-build", "publishing-done"}))
+want("signature and provenance in docker", "- name: Sign the image digest" in docker and "- name: Attest build provenance for the image digest" in docker)
+want("image SBOM from the pushed digest", "image SBOM" not in docker and "digest: ${{ steps.build.outputs.digest }}" in docker and "needs.docker.outputs.digest" in jobs.get("attach-sbom", ""))
+want("latest only when newest", y.count("asklokesh/loki-mode:latest") == 1 and 0 < docker.find("--is-newest") < docker.find("asklokesh/loki-mode:latest"))
+want("formula only when newest", "--is-newest" in jobs.get("update-homebrew", ""))
+want("SDK published output", all("        id: new\n" in jobs.get(j, "") and "      published: " in jobs.get(j, "") for j in ("publish-ts-sdk", "publish-python-sdk")))
+want("SDK compared with the last one published", all(src in jobs.get(j, "") and "ls-remote" not in jobs.get(j, "") for j, src in (("publish-ts-sdk", "npm view loki-mode-sdk versions"), ("publish-python-sdk", "pypi.org/pypi/loki-mode-sdk/json"))))
+brew = jobs.get("update-homebrew", "")
+want("formula sha read before the question", 0 < brew.find("CURRENT_SHA=") < brew.find("--is-newest"))
+want("formula checked first", 'c="homebrew,${c}"' in jobs.get("smoke-channels", ""))
+def done_exit(**other):
+    res = {j: {"result": "success"} for j in ends}
+    res.update({j.replace("_", "-"): {"result": r} for j, r in other.items()})
+    script = textwrap.dedent(done.split("        run: |\n", 1)[-1])
+    return subprocess.run(["bash", "-e", "-c", script], env={**os.environ, "RESULTS": json.dumps(res), "GITHUB_STEP_SUMMARY": os.devnull}, capture_output=True).returncode
+want("publishing-done result", [done_exit(), done_exit(update_homebrew="skipped", publish_plugin="skipped"), done_exit(docker="skipped"), done_exit(publish_npm="skipped"), done_exit(release="failure"), done_exit(docker="cancelled")] == [0, 0, 1, 1, 1, 1])
+want("cache tag", re.findall(r"^ +cache-to: .*$", y, re.M) != [] and all("ignore-error=true" in c for c in re.findall(r"^ +cache-to: .*$", y, re.M)) and all(c.rstrip().endswith("buildcache-${{ matrix.arch }}") for c in re.findall(r"^ +cache-from: .*$", y, re.M)))
+want("an action not pinned to a commit", all(re.search(r"@[0-9a-f]{40}\b", u) for u in re.findall(r"^ +(?:- )?uses: .*$", y, re.M)))
+print("; ".join(bad) or "ok")
+PY
+)"
+[ "$rp" = ok ] && ok "release.yml: publishing-done waits for every publishing job and for no check, moving names go only to the newest version, every action is pinned" || bad "release.yml publishing part: $rp"
 bash tests/test-server-json-current.sh >"$T/sj.out" 2>&1 && ok "tests/test-server-json-current.sh" || bad "tests/test-server-json-current.sh: $(tail -3 "$T/sj.out" | tr '\n' ' ')"
 bash tests/test-plugin-json-current.sh >"$T/pj.out" 2>&1 && ok "tests/test-plugin-json-current.sh" || bad "tests/test-plugin-json-current.sh: $(tail -3 "$T/pj.out" | tr '\n' ' ')"
 
@@ -140,7 +178,7 @@ rm8_cell knob-haiku 'null'
 rm8_cell small-catalog 'null'
 rm8_cell small-alias 'null'
 # Both routes read the one helper: the CLI route folds it into its --settings JSON, the SDK route into Options.settings.
-n="$(grep -cE '^ +const window = compactWindowSettings\(model\);|const sessionSettings = routed\?\.settings \|\| window \|\| memory \? \{ \.\.\.window,' loki-ts/src/runner/providers.ts)"
+n="$(grep -cE '^ +const window = compactWindowSettings\(model\);|const sessionSettings = routed\?\.settings \|\| window \? \{ \.\.\.window,' loki-ts/src/runner/providers.ts)"
 [ "$n" = 2 ] && ok "RM8 the CLI route builds its --settings JSON from compactWindowSettings" || bad "RM8 the CLI route no longer folds compactWindowSettings into --settings ($n of 2 lines)"
 n="$(grep -cE '^  const window = compactWindowSettings\(out\.model \?\? args\.model\);|^  if \(window\) out\.settings = \{ \.\.\.window, \.\.\.out\.settings \};' loki-ts/src/runner/providers.ts)"
 [ "$n" = 2 ] && ok "RM8 the SDK route builds Options.settings from compactWindowSettings" || bad "RM8 the SDK route no longer folds compactWindowSettings into Options.settings ($n of 2 lines)"

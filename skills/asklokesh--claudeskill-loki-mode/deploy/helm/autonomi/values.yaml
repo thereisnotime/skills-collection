@@ -78,6 +78,12 @@ controlplane:
   # recommendation would be worse than admitting the gap.
   replicas: 1
 
+  # The store of a team: a Postgres database that several Hubs write to at once. Create the Secret yourself:
+  #   kubectl create secret generic loki-hub-db --from-literal=LOKI_CONTROL_DB='postgres://user:password@host/database'
+  # Empty: a SQLite file on the volume below, and one replica.
+  database:
+    existingSecret: ""
+
   # Mount a Kubernetes API token in the Control Plane pod. The Control Plane
   # never calls the Kubernetes API; values-enterprise.yaml sets false (and turns
   # security.rbac off). Only a boolean false changes it.
@@ -540,7 +546,7 @@ ingress:
 #
 #   controlplaneAudit -- mounted at /home/loki/.loki/dashboard/audit on the
 #     control-plane Deployment ONLY. The dashboard hash-chain audit
-#     (dashboard/audit.py) writes hash-chained JSONL to $HOME/.loki/dashboard/
+#     (checked by autonomy/lib/audit_verify.py) writes hash-chained JSONL to $HOME/.loki/dashboard/
 #     audit (HOME=/home/loki). This is a separate concern from the worker audit.
 #
 # NOTE: a single ReadWriteOnce workspace PVC backs ONE job-mode build per
@@ -552,7 +558,9 @@ persistence:
   # chart 0.2.0. Set false only for a throwaway install: the database then lives
   # in the pod filesystem and is LOST on every restart, reschedule and upgrade.
   # The claim is ReadWriteOnce, so the Deployment uses the Recreate strategy;
-  # SQLite must not be shared by two pods.
+  # SQLite must not be shared by two pods. With
+  # controlplane.database.existingSecret set no pod mounts this claim; set
+  # enabled=false once the file is no longer needed.
   controlDb:
     enabled: true
     # Keep the claim when the release is uninstalled, so the record outlives a
@@ -574,7 +582,7 @@ persistence:
 
   # Control-plane audit volume. Mounted on the control-plane only, at
   # /home/loki/.loki/dashboard/audit. The worker does NOT use this. Full SIEM
-  # ingestion is not built.
+  # ingestion is not built. Not mounted when controlplane.replicas is above 1.
   auditLogs:
     enabled: true
     storageClass: ""
@@ -602,10 +610,6 @@ config:
   # Hub's actions (GET /v1/audit). Neither has a switch.
   # NOTE: there is intentionally no auditLogPath / checkpointDir knob: run state
   # is written relative to the working directory (/workspace).
-  # Log level (DEBUG, INFO, WARNING, ERROR)
-  logLevel: "INFO"
-  # Exported as LOKI_MAX_WORKERS; no runtime code reads it today
-  maxWorkers: "4"
   # Provider (claude, opencode)
   provider: "claude"
   # Control Plane bind address (LOKI_CONTROL_HOST). Name kept for compatibility.
@@ -619,13 +623,6 @@ config:
   # SQLite file for the Control Plane (LOKI_CONTROL_DB). Lost on pod restart
   # unless persistence.controlDb.enabled is true.
   controlDb: "/home/loki/.loki/control/control.db"
-  # Comma-separated Host headers the dashboard accepts besides loopback
-  # (LOKI_DASHBOARD_ALLOWED_HOSTS), e.g. "loki.example.com". Needed when the
-  # dashboard is bound to 0.0.0.0 WITHOUT enterprise auth; with enterprise auth
-  # enabled any Host is accepted. /health is always exempt.
-  # DEPRECATED and ignored: the Control Plane has no Host allowlist off loopback;
-  # it is protected by the bearer token (secrets.controlToken) instead.
-  dashboardAllowedHosts: ""
 
 # ---------------------------------------------------------------------------
 # Secrets

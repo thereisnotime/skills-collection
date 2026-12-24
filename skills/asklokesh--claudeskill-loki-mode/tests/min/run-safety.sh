@@ -315,7 +315,7 @@ run_case failed wrong ""
 check_case failed 'FAILED|STALLED'
 run_case sigterm done TERM
 check_case sigterm Stopped
-grep -Eq '^Who:[[:space:]]+you$' <<< "$OUT" && grep -Eq '^Left:[[:space:]]+you stopped it before it finished$' <<< "$OUT" && [ "$RC" != 0 ] && python3 -I -c 'import glob, json, sys; e = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]; d = [x["data"] for x in e if x["type"] == "run.completed"]; sys.exit(0 if d and d[-1].get("outcome") == "CANCELLED" else 1)' "$R" && ok "sigterm: the screen says Stopped, whose turn it is and what is left; the log keeps CANCELLED and the exit code is not 0" || bad "sigterm: rows, log or exit code: rc $RC $(grep -E '^(Outcome|Left|Who):' <<< "$OUT" | tr '\n' '|')"
+grep -Eq '^Who:[[:space:]]+you$' <<< "$OUT" && grep -Eq '^Left:[[:space:]]+the run was stopped before it finished$' <<< "$OUT" && [ "$RC" != 0 ] && python3 -I -c 'import glob, json, sys; e = [json.loads(l) for f in glob.glob(sys.argv[1] + "/.loki/runs/*/events.jsonl") for l in open(f) if l.strip()]; d = [x["data"] for x in e if x["type"] == "run.completed"]; sys.exit(0 if d and d[-1].get("outcome") == "CANCELLED" else 1)' "$R" && ok "sigterm: the screen says Stopped, whose turn it is and what is left; the log keeps CANCELLED and the exit code is not 0" || bad "sigterm: rows, log or exit code: rc $RC $(grep -E '^(Outcome|Left|Who):' <<< "$OUT" | tr '\n' '|')"
 has "sigterm: the summary names the branch holding the run's work" "$OUT" "the run's work is on branch loki/"
 }
 
@@ -352,6 +352,19 @@ const incident = "[rate_limit]\n\n[rate_limit]\n" + LIMIT + "\n" + LIMIT; // the
 console.log("incident_old_log=" + JSON.stringify(rc.usageLimitOf({ exit: 1, stderrTail: tailOf(incident) })));
 let reruns = 0; await rc.rerunOnQuota(async () => { reruns++; return { exit: 1, stderrTail: tailOf(real.capturedText) }; }, rc.sessionKind, { now: () => 0, sleep: async () => {} }, undefined, 10_000_000);
 console.log("reruns=" + reruns);
+// Loop ends. Plants: drop "&& !same" in fixRoundMoved (c9 reads true first); drop usage?.cancelled from ended (c8b reads 2); restore the single return of fullPassGap (c2 reads false).
+const mc = await import("./src/engine10/machine.ts"), clo = await import("./src/engine10/closure.ts");
+console.log("c9=" + [mc.fixRoundMoved(1, 6, 1, 5, true), mc.fixRoundMoved(1, 6, 1, 5, false), mc.fixRoundMoved(0, 5, 1, 5, true)].join(","));
+const quotaCancel = async (byStop) => {
+  let t = 0, n = 0, cancel = false;
+  const clock = { now: () => t, sleep: async (ms) => { t += ms; cancel = true; } };
+  const run = async () => { n++; return { k: n === 1 ? "quota_exhausted" : null }; };
+  const usage = byStop ? undefined : { limitOf: () => null, resetAtMs: () => null, onWait: () => {}, rerun: run, beatMs: 60000, pastResetLimit: 2, cancelled: () => cancel };
+  await rc.rerunOnQuota(run, (r) => r.k, clock, undefined, Infinity, () => byStop && cancel, usage);
+  return n;
+};
+console.log("c8a=" + (await quotaCancel(true)) + " c8b=" + (await quotaCancel(false)));
+console.log("c2=" + [clo.fullPassGap({ verify_scope: "complete" }, "T2"), clo.fullPassGap({ verify_scope: "complete", tree: "" }, "T2")].every((g) => g === clo.FULL_PASS_LEAD + "the last verify did not record the tree it measured") + "," + (clo.fullPassGap({ verify_scope: "complete", tree: "T2" }, "T2") === null));
 ' 2>&1)"
     has "usage limit: the parser writes the engine-only usage-limit line from the rate_limit frame" "$U" "parser_line=yes"
     has "usage limit: the classifier reads the provider line and its reset" "$U" 'hit={"line":"You'"'"'ve hit your weekly limit · resets Nov 18 at 12pm (America/New_York)","resets":"Nov 18 at 12pm (America/New_York)"}'
@@ -363,6 +376,9 @@ console.log("reruns=" + reruns);
     has "usage limit: an allowed rate_limit_event heartbeat writes no limit line" "$U" "allowed=none"
     has "usage limit: the incident's old log carried no engine line (why the parser line exists)" "$U" "incident_old_log=null"
     has "usage limit: with no usage wait passed (a capped run), rerunOnQuota runs the limited call once, never waits and reruns it" "$U" "reruns=1"
+    has "fix loop: more checks ran is progress only when the failure changed; fewer failing ids always is" "$U" "c9=false,true,true"
+    has "quota wait: a cancel during the wait starts no further session, with or without a usage wait" "$U" "c8a=1 c8b=1"
+    has "full pass: a complete verify that recorded no tree, or an empty one, is a hold; the sealed tree is none" "$U" "c2=true,true"
 
     # e2e (CLI invoker, stub claude, a 1800 s time cap): the limit cuts a fix round, then an implement session; each run pauses and the next start resumes it
     for name in fix implement; do
@@ -664,8 +680,8 @@ const F = {
   "pkg/inscope.py": { base: "import sys  # noqa: F401\n", head: "import sys\n" },
 };
 const st = Object.keys(F).map((f) => ({ st: "M", f })), rd = (f) => F[f], outside = ["tools/other.py", "src/routeTree.gen.ts", "pkg/quotes.py", "pkg/block.py"];
-const d = (task, env = { LOKI_E10_DIFF_NEED: "1" }) => cf.needDrops(st, task, rd, outside, env).map((x) => `${x.f}=${x.why === "formatting-only change" ? "fmt" : "supp"}`).join(",") || "-";
-console.log([d("Fix the count"), d("Please reformat the routes"), d("Fix the count", { LOKI_E10_DIFF_NEED: "0" }), d("Fix the count in src/routeTree.gen.ts"), cf.needDropNote({ f: "tools/other.py", why: "lint-suppression-only change outside the fix" })].join(" | "));
+const d = (task, env = { LOKI_E10_DIFF_NEED: "1" }, reading) => cf.needDrops(st, task, rd, outside, env, reading).map((x) => `${x.f}=${x.why === "formatting-only change" ? "fmt" : "supp"}`).join(",") || "-";
+console.log([d("Fix the count"), d("Please reformat the routes", undefined, { formatting: { value: true, quote: "reformat the routes" } }), d("Fix the count", { LOKI_E10_DIFF_NEED: "0" }), d("Fix the count in src/routeTree.gen.ts"), cf.needDropNote({ f: "tools/other.py", why: "lint-suppression-only change outside the fix" })].join(" | "));
 ' 2>&1)"
 [ "$DNR" = 'src/routeTree.gen.ts=fmt,pkg/quotes.py=fmt,tools/other.py=supp | tools/other.py=supp | - | pkg/quotes.py=fmt,tools/other.py=supp | lint-suppression-only change outside the fix left out of the delivered diff: tools/other.py' ] && ok "DN commit filter: a formatting-only change and a suppression-only edit outside the fix are left out; a real change, Python indentation, an in-scope suppression edit, a reformat task and a task-named file stay; =0 drops nothing ($DNR)" || bad "DN diff-need drop gave: $DNR"
 grep -q 'const drop = \[...drop0, ...regen, ...need\];' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q '...need.map(needDropNote)' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "DN wiring: the commit stage drops and names what the fix does not need" || bad "DN wiring missing in seal.ts"
@@ -885,6 +901,16 @@ const look = (t) => JSON.stringify([cr.ran(t), cr.skipped(t), failIds(t).sort(),
 console.log(look(real) === look(synth) ? "same" : look(real) + " vs " + look(synth));
 ' 2>&1)"
 [ "$PAR" = same ] && ok "a batched vitest file gives the same count, ids, first error and result as the file run alone" || bad "batched vs per-file parse differs: $PAR"
+
+# A suite's count is read from the stream the runner wrote its summary on, only when the joined text gives none.
+# Red by: dropping the "other stream holds no summary" test (row 2), raising the 12 lines of tailLines (row 3).
+STRM="$(ROOT="$ROOT" bun --no-env-file --config=/dev/null -e '
+const cr = await import(process.env.ROOT + "/loki-ts/src/util/check_result.ts");
+const sum = " Test Files  1 passed (1)\n      Tests  16 passed (16)", noise = Array.from({ length: 13 }, (_, i) => "warning " + i).join("\n");
+const n = (stdout, stderr, streams = true) => cr.classifyCheck({ kind: "test", ok: true, out: stdout + "\n" + stderr, ...(streams ? { streams: { stdout, stderr } } : {}) }).n ?? null;
+console.log(JSON.stringify([n(sum, noise), n(sum, noise, false), n(sum, sum + "\n" + noise), n(sum + "\n" + noise, "")]));
+' 2>&1)"
+[ "$STRM" = '[16,null,null,null]' ] && ok "a suite summary on one stream is read past the other stream's lines, never past a second summary" || bad "count by stream: $STRM"
 
 # A batch vouches only for what a file run alone would say: a file whose afterAll throws (status failed, every test passed) runs alone, and
 # an unhandled rejection anywhere makes the batch vouch for nothing, also when a failed file already explains the nonzero exit (a mixed
@@ -1752,6 +1778,7 @@ console.log([names, r.checks.every((c) => c.carried === CARRIED_FROM_COMPLETE), 
 unit_envchg() {
 # ---- 6b: envChangedSince on a real directory tree: a runner adding its cache is no change, a deleted or renamed package is -------------------------
 ENVR="$T/envchg"; mkdir -p "$ENVR/pkg/node_modules/dep-a" "$ENVR/pkg/node_modules/@sc/dep-b"; printf 'node_modules\n' > "$ENVR/.gitignore"; git -C "$ENVR" init -q -b main
+mkdir -p "$ENVR/.loki-knowledge"; printf 'x\n' | tee "$ENVR/.loki-knowledge/a.md" > "$ENVR/.loki-knowledge/INDEX.md"; git -C "$ENVR" add .loki-knowledge/a.md; printf '.loki-knowledge/\n' >> "$ENVR/.git/info/exclude"
 printf 'x\n' > "$ENVR/pkg/node_modules/dep-a/index.js"; printf 'y\n' > "$ENVR/pkg/node_modules/@sc/dep-b/index.js"
 cat > "$T/envchg.ts" <<'TS'
 import { mkdirSync, writeFileSync, renameSync, rmSync } from "node:fs";
@@ -1764,6 +1791,7 @@ const probe = async (label: string, mutate: () => void): Promise<void> => {
 await probe("cache", () => { mkdirSync(nm + "/.vitest-cache", { recursive: true }); writeFileSync(nm + "/.vitest-cache/r.json", "{}"); mkdirSync(nm + "/dep-a/__pycache__", { recursive: true }); });
 await probe("delete", () => rmSync(nm + "/@sc/dep-b", { recursive: true }));
 await probe("rename", () => renameSync(nm + "/dep-a", nm + "/dep-z"));
+await probe("folder", () => rmSync(e + "/.loki-knowledge/INDEX.md")); // Loki's own folder, beside a tracked file, so git lists its files one by one
 if (process.env.VENV) {
   const vp = process.env.VENV + "/pkg"; process.chdir(vp);
   const vz = await (async () => { await Bun.sleep(1100); const z = lazyZeroBaseline(process.env.VENV!); await Bun.sleep(1100); return z; })();
@@ -1775,7 +1803,7 @@ TS
 VENVR="$T/venvchg"; mkdir -p "$VENVR/pkg"; printf '.venv\n' > "$VENVR/.gitignore"; git -C "$VENVR" init -q -b main
 VENVWANT=""; if (cd "$VENVR/pkg" && python3 -m venv .venv >/dev/null 2>&1) && [ -d "$VENVR/pkg/.venv" ]; then VENVWANT=" venvlist recorded venvclean false"; else printf '  SKIP: .venv leg: python3 -m venv failed\n'; fi
 ENVOUT="$(env ROOT="$ROOT" E="$ENVR" ${VENVWANT:+VENV="$VENVR"} bun --no-env-file --config=/dev/null "$T/envchg.ts" 2>&1)"
-[ "$ENVOUT" = "cache false delete true rename true$VENVWANT" ] && ok "envChangedSince: a runner cache entry is no change; a deleted scoped package and a renamed package are${VENVWANT:+; a real python3 -m venv is listed (no Lib/site-packages ENOENT on a case-insensitive volume) and unchanged is false}" || bad "envChangedSince gave: $ENVOUT (want: cache false delete true rename true$VENVWANT)"
+[ "$ENVOUT" = "cache false delete true rename true folder false$VENVWANT" ] && ok "envChangedSince: a runner cache entry is no change; a deleted scoped package and a renamed package are${VENVWANT:+; a real python3 -m venv is listed (no Lib/site-packages ENOENT on a case-insensitive volume) and unchanged is false}" || bad "envChangedSince gave: $ENVOUT (want: cache false delete true rename true folder false$VENVWANT)"
 
 }
 
@@ -1927,8 +1955,8 @@ unit_rv() { # unit_rv <version> <case>
         || { bad "real vitest $ver delpkg: $(printf '%s\n' "$RVS" | tr '\n' ' ') (rc $RVRC)"; printf '%s\n' "$RVOUT" | tail -6 | sed 's/^/    | /'; }
     ;;
     fixdel0)
-    rv_fixture "$T/rv-$ver-fixdel0" 2 "$RVROOT/$ver" dep
-    LOKI_E10_COLLATERAL_RERUN=0 E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
+    rv_fixture "$T/rv-$ver-fixdel0" 2 "$RVROOT/$ver" dep # since 13.30.0 a red check puts the suite off at medium tier too; it is run at once here, so there is a failure to carry
+    LOKI_E10_FULL_SUITE_FINAL_ONLY_MEDIUM=0 LOKI_E10_COLLATERAL_RERUN=0 E2E_STUB_FIX=replace E2E_STUB_FIX_FILE=frontend/src/lib/api.ts E2E_STUB_FIX_FROM='`PUT ${p}`' E2E_STUB_FIX_TO='`GET ${p}`' RVRM=frontend/node_modules/dep-x \
         rv_run "$T/rv-$ver-fixdel0" '  get: (p: string): string => `GET ${p}`,' $'  get: (p: string): string => `PUT ${p}`,\n  del: (p: string): string => `DELETE ${p}`,'
     printf '%s\n' "$RVS" | sed "s/^/    real vitest $ver fixdel0: /"
     grep -qx 'q_cleared api.test.ts,p2,p3,p4' <<< "$RVS" && grep -qx 'q_suite fail carried' <<< "$RVS" && ! grep -qE '^verdict (NOT_PROVEN|VERIFIED)$' <<< "$RVS" && grep -qx 'suite_last fail' <<< "$RVS" \
@@ -2694,7 +2722,7 @@ const strip = (d: Record<string, unknown>) => { const { elapsed_s: _e, ...rest }
 out.push(`quiet:${hb(q).every((d) => !("running" in d))}:${strip(hb(q)[0]!)}`);
 out.push(`frames:${hb(f).some((d) => (d["running"] as { tool?: string; what?: string } | undefined)?.tool === "Bash" && (d["running"] as { what?: string }).what === "npm test")}`);
 out.push(`stall:${q.res.killed}/${f.res.killed}:${stall(q).join(",")}/${stall(f).join(",")}:${q.res.durationS < 3.5}/${f.res.durationS < 3.5}`);
-out.push(`cmds:${JSON.stringify(f.ev.filter((e) => e.type === "session.commands").map((e) => e.data["commands"]))}:${q.ev.some((e) => e.type === "session.commands")}`);
+out.push(`cmds:${JSON.stringify(f.ev.filter((e) => e.type === "session.commands").map((e) => e.data["commands"]))}:${q.ev.filter((e) => e.type === "session.commands").map((e) => e.data["total"]).join()}`);
 console.log(out.join("|"));' 2>&1)"
 IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5A[0]}" = "Bash/true/npm test with [REDACTED:ANTHROPIC_KEY] xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx none Bash/false/-" ] \
@@ -2709,63 +2737,18 @@ IFS='|' read -r -a RM5A <<<"$RM5P"; IFS='|' read -r -a RM5B <<<"$RM5S"
 [ "${RM5B[0]}" = 'quiet:true:{"waiting_on":"implement","diff":{"files":0,"insertions":0,"deletions":0},"progress":"progressing"}' ] && [ "${RM5B[1]}" = "frames:true" ] \
     && ok "RM5: a session with no frame emits today's heartbeat (no running key); one with a fresh frame emits running with tool and what" || bad "RM5 heartbeat gave: ${RM5B[0]} ${RM5B[1]}"
 [ "${RM5B[2]}" = "stall:true/true:1/1:true/true" ] && ok "RM5: the stall flag and the silence stop fire at the same second with and without frames (a running tool never counts as output)" || bad "RM5 stall gave: ${RM5B[2]}"
-[ "${RM5B[3]}" = 'cmds:[[{"tool":"Bash","seconds":120,"what":"npm test"}]]:false' ] && ok "RM5: the session records its longest commands once at its end, and none when it ran no command" || bad "RM5 commands event gave: ${RM5B[3]}"
-# BARE-SESSION C3: a bare session waiting on a Bash call whose tool_progress frames are fresh is alive, so a quiet long command is not ended as a stalled session;
-# a truly dead session still ends. Same harness as above, on a claude bare implement call (stage implement, the scratch, LOKI_E10_SESSION_MODE=bare). (a) fresh
-# frames for 5 s: not killed, no session.stalled; (b) no frame: killed at the same second as a full session; (c) one frame 80 s old, then silence: killed;
-# (d) the same fresh frames in a full session (mode unset): killed as before, so the alive signal is bare-only; (e) the loop threshold (loopKillFor). Plants:
-# session.ts: pass `running !== null` as alive for every session (d goes red); watchdog.ts tick: ignore alive (a goes red).
-C3="$(cd "$ROOT/loki-ts" && RD="$T/c3" bun -e '
-import { createSessionRunner, loopKillFor } from "./src/engine10/session.ts";
-import { bareBashMaxMs } from "./src/runner/worker_proc.ts";
-import { mkdirSync, writeFileSync } from "node:fs"; import { execSync } from "node:child_process"; import { join } from "node:path";
-const frame = (ago: number) => `mkdir -p .loki/sessions; printf "{\\"running\\":{\\"tool\\":\\"Bash\\",\\"elapsed_s\\":30,\\"what\\":\\"npm test\\",\\"at\\":%s000},\\"commands\\":[]}" $(( $(date +%s) - ${ago} )) > .loki/sessions/e10-running-$LOKI_ITERATION.json`;
-const idle = (ms: number) => `exec bun -e "setTimeout(() => {}, ${ms})"`; // hung, as above: not `sleep`
-const freshJs = `${process.env.RD}-frames.js`; writeFileSync(freshJs, `const f = require("fs"), w = () => f.writeFileSync(".loki/sessions/e10-running-" + process.env.LOKI_ITERATION + ".json", JSON.stringify({ running: { tool: "Bash", elapsed_s: 30, what: "npm test", at: Math.floor(Date.now() / 1000) * 1000 }, commands: [] })); w(); setInterval(w, 100); setTimeout(() => process.exit(0), 5000);`);
-const fresh = `mkdir -p .loki/sessions; exec bun ${freshJs}`;
-const one = async (name: string, script: string, mode: string | undefined) => {
-  const d = `${process.env.RD}-${name}`; mkdirSync(join(d, ".loki"), { recursive: true }); execSync("git init -q", { cwd: d });
-  for (const [k, v] of Object.entries({ LOKI_E10_STALL_S: "1", LOKI_E10_STALL_KILL_S: "2", LOKI_E10_HANG_WATCH_S: "1", LOKI_E10_HANG_SAMPLE_S: "0.25", LOKI_RETRY_WATCHDOG: "0", LOKI_E10_SESSION_MODE: mode })) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-  const ev: { type: string; data: Record<string, unknown> }[] = [];
-  const rn = createSessionRunner({ provider: "claude", lokiRoot: join(d, ".loki"), heartbeatMs: 200, emit: (type: string, _s: string | null, data: Record<string, unknown>) => ev.push({ type, data }), childCommand: ["bash", ["-c", script]] });
-  const res = await rn.run({ stage: "implement", brief: "b", tier: "development", iterationId: "it" + name, limitS: 30, signal: new AbortController().signal, cwd: d, sessionEnv: { LOKI_SCRATCH: d } });
-  return `${res.killed}:${ev.some((e) => e.type === "session.stalled")}:${res.durationS < 3.5}`;
-};
-const out = [await one("a", fresh, "bare"), await one("b", idle(5000), "bare"), await one("c", `${frame(80)}; ${idle(5000)}`, "bare"), await one("d", fresh, undefined)];
-const noLimit = bareBashMaxMs(Infinity, {}) / 1000;
-out.push(`${loopKillFor(3600, true, Infinity, {}) === 3600 + noLimit}:${loopKillFor(3600, false, Infinity, {})}:${loopKillFor(40, true, Infinity, { LOKI_E10_LOOP_KILL_S: "40" })}:${loopKillFor(0, true, 900, {})}`);
-console.log(out.join("|"));' 2>&1)"
-[ "$C3" = "false:false:false|true:true:true|true:true:true|true:true:true|true:3600:40:0" ] \
-    && ok "BARE-SESSION C3: a bare session waiting on a command with fresh progress frames is not ended as stalled; with no frame, or a frame 80 s old, it is ended at the same second as before; the same frames in a full session change nothing; the loop threshold of a bare session adds its Bash maximum, a set LOKI_E10_LOOP_KILL_S wins and 0 stays 0" \
-    || bad "BARE-SESSION C3 gave: $C3"
-# BARE-SESSION meter (D4): consumeSdkStream reports each assistant message's turn and context size (input + cache read + cache write + output) to onTurn; the
-# meter's PostToolUse hook gives one line per turn ("[loki] turn N of this session, XmYYs elapsed, context Kk tokens") and {} for a second tool call in the same
-# turn; LOKI_SESSION_METER=0 turns it off; postToolUseHooks keeps today's single trim entry for a full session and gives a bare session only the meter on Bash
-# (no trim, which would cut its file reads), or nothing with the meter off. Delivery of the line to the model is checked only in a real run. Plants:
-# sdk_stream_parser.ts createTurnMeter: drop the said-turn check (the second call is not {}); providers.ts postToolUseHooks: keep trim for bare (red).
-MTR="$(cd "$ROOT/loki-ts" && RD="$T/mtr" bun -e '
-import { consumeSdkStream, createTurnMeter, meterOn } from "./src/runner/sdk_stream_parser.ts";
-import { postToolUseHooks } from "./src/runner/providers.ts";
-import { mkdirSync } from "node:fs";
-const cwd = process.env.RD!; mkdirSync(cwd, { recursive: true });
-let now = 0; const m = createTurnMeter(0, () => now), turns: string[] = [], lines: unknown[] = [];
-const ctxOf = (r: Record<string, unknown>) => ((r["hookSpecificOutput"] as { additionalContext?: string } | undefined)?.additionalContext ?? "{}");
-const u = (i: number, o: number, cr: number, cw: number) => ({ input_tokens: i, output_tokens: o, cache_read_input_tokens: cr, cache_creation_input_tokens: cw });
-await consumeSdkStream((async function* () {
-  lines.push(ctxOf(await m.hook()));
-  yield { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }], usage: u(1000, 200, 5000, 0) } };
-  now = 65_000; lines.push(ctxOf(await m.hook())); lines.push(ctxOf(await m.hook()));
-  yield { type: "assistant", message: { id: "m2", content: [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "cat a" } }], usage: u(2000, 300, 9000, 700) } };
-  now = 130_000; lines.push(ctxOf(await m.hook()));
-  yield { type: "result", subtype: "success", is_error: false, result: "LOKI_DONE", num_turns: 2, total_cost_usd: 0, usage: u(0, 0, 0, 0) };
-})() as never, { cwd, iteration: "i1", hookEventsEnabled: false, write: () => {}, onTurn: (t, c) => { turns.push(`${t}:${c}`); m.onTurn(t, c); } });
-const shape = (l: Array<{ matcher?: string; hooks: unknown[] }>) => JSON.stringify(l.map((e) => [e.matcher ?? "-", e.hooks.length]));
-const full = postToolUseHooks({ bare: false, trim: true, meter: m }), fullOff = postToolUseHooks({ bare: false, trim: false, meter: m }), bare = postToolUseHooks({ bare: true, trim: true, meter: m }), bareOff = postToolUseHooks({ bare: true, trim: true, meter: null });
-console.log([turns.join(","), JSON.stringify(lines), meterOn({}), meterOn({ LOKI_SESSION_METER: "0" }), shape(full), shape(fullOff), shape(bare), bare[0]?.hooks[0] === m.hook, shape(bareOff)].join(" "));
-' 2>&1)"
-[ "$MTR" = '1:6200,2:12000 ["{}","[loki] turn 1 of this session, 1m05s elapsed, context 6k tokens","{}","[loki] turn 2 of this session, 2m10s elapsed, context 12k tokens"] true false [["-",1]] [] [["Bash",1]] true []' ] \
-    && ok "BARE-SESSION meter: one line per turn with the turn, the elapsed time and the context size, nothing before the first turn or twice in a turn, off with LOKI_SESSION_METER=0; a full session keeps the single trim entry, a bare one gets only the meter on Bash" \
-    || bad "BARE-SESSION meter gave: $MTR"
+[ "${RM5B[3]}" = 'cmds:[[{"tool":"Bash","seconds":120,"what":"npm test"}]]:0' ] && ok "RM5: the session records its longest commands once at its end, and a total of 0 when it ran no command" || bad "RM5 commands event gave: ${RM5B[3]}"
+# A command that runs is not a stall. Edits that turn these red: watchdog.ts tick, drop the `working` return (first row); set lastChange = t under `working` (second row);
+# session.ts, stop passing `running !== null && treeOn && !idleFresh()` to tick (third row).
+WRK="$(cd "$ROOT/loki-ts" && bun -e '
+import { createWatchdog } from "./src/runner/watchdog.ts";
+let t = 0; const w = createWatchdog(() => t, 900), seen: string[] = []; let flagged = 0, idle = 0;
+for (let i = 0; i < 34; i++) { t += 30_000; const r = w.tick(0, "", false, true); seen.push(r.cls); if (r.stalledNow) flagged++; idle = r.idleS; }
+t += 30_000; const a = w.tick(0, ""); t += 30_000; const b = w.tick(0, "");
+console.log(`${[...new Set(seen)].join(",")}:${flagged}:${idle >= 1000} ${a.cls}:${a.stalledNow}:${b.stalledNow}`);' 2>&1)"
+[ "${WRK%% *}" = "progressing:0:true" ] && ok "a working command: 1000 s with no output and no tree move read progressing, never stalled" || bad "working command class gave: $WRK"
+[ "${WRK#* }" = "stalled:true:false" ] && ok "a working command: the silence clock ran the whole time, so the first tick without it reads stalled, once" || bad "working command clock gave: $WRK"
+grep -qF 'running !== null && treeOn && !idleFresh()' "$ROOT/loki-ts/src/engine10/session.ts" && ok "a working command: session.ts tells the watchdog only while the process tree is judged working" || bad "session.ts does not pass the working command to the watchdog"
 # RM5 end
 
 # RELEASE D1 and D3 (written 2026-12-10, not run: suites deferred to the final pass).
@@ -2841,7 +2824,7 @@ console.log("reset=" + [rc.usageResetAtMs(both, NOW) === NOW + H, rc.usageResetA
 has "usage wait: a parsed future reset is waited to plus 60 s, in heartbeats at most every 5 min, then the call goes on once" "$UW" "parsed=ok,1,7260,1,24,true"
 has "usage wait: an unparsed reset (CLI wording) polls 30 s then 60 s and never counts toward giving up" "$UW" "cli=ok,2,90,2,null"
 has "usage wait: a reset that has passed while the limit holds ends after noProgressRounds reruns with the limit (the resumable pause)" "$UW" "passed=usage_limit,2,"
-has "usage wait: a cancel ends the wait at the first step, no rerun" "$UW" "cancel=usage_limit,0,5"
+has "usage wait: a cancel already asked for starts no wait and no rerun" "$UW" "cancel=usage_limit,0,0"
 has "usage wait: credit exhaustion keeps its deadline (never waits without bound)" "$UW" "quota=quota_exhausted,true,true"
 has "usage wait: the ISO reset of the rate_limit_event marker is read past the wording marker; a past, unparsed or absent reset is null" "$UW" "reset=true,null,null,null"
 
@@ -2962,7 +2945,7 @@ SK3="$(sk_run "$SKR" "$SKR/sk-inside")"
 has "session keep: a settings file that resolves inside the working directory is refused" "$SK3" "sentry=false cloud=false stripe=false kept=0:"
 # The list wins for connection settings: a listed PGPASSWORD reaches a session given the run's scratch folder (implement, prove) and a container
 # session's allowlist; an unlisted DB_PASSWORD is still removed there and counted as withheld. A non-session model call (modelCallEnv: tool-less
-# judges, the patch protocol, the review agent; claudeCallOverlay through run()) keeps only the provider login, never the person's list. Plants: drop `&& !userKeepsName(k)` at the
+# judges, the review agent; claudeCallOverlay through run()) keeps only the provider login, never the person's list. Plants: drop `&& !userKeepsName(k)` at the
 # connection delete (pg=false); drop the connection count (withheld=1); drop the container userKeepsName arm (container=false).
 SK4="$(cd "$T/sk-empty" && env -i PATH="$PATH" HOME="$T/sk-home2" TMPDIR="${TMPDIR:-/tmp}" SK_SRC="$ROOT/loki-ts/src" PGPASSWORD=x DB_PASSWORD=x STRIPE_SECRET_KEY=x ANTHROPIC_API_KEY=x \
   bun --no-env-file --config=/dev/null -e '

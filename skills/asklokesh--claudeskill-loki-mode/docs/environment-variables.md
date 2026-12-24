@@ -2,7 +2,7 @@
 
 Generated from `SETTINGS` in `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-command-lists.ts settings`. Do not edit by hand: a test fails when this page differs from that list.
 
-These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
+These 103 are the settings Loki supports. The code reads 1232 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
 
 ## Running a change
 
@@ -13,8 +13,21 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_NO_RESUME` | `--fresh` | a stopped run goes on from where it stopped | Set to 1 to start a new run instead. |
 | `LOKI_E10_FIX_RESUME` | - | on: the plan session continues into implement | Set to 0 to start a fresh session for each step instead. |
 | `LOKI_PR_FORK` | - | on: a repo you cannot push to gets your fork | Set to 0 to stop Loki pushing to your fork when you cannot push to the repo. |
+| `LOKI_E10_EXPLAIN` | - | on: one model call writes how the change fits together into the pull request | Set to 0 to leave the explanation out. |
 | `LOKI_E10_ULTRACODE` | - | off: one session builds | Set to 1 to let the build session start many agents of its own. It costs more. |
 | `LOKI_PLAN_WAIT` | - | 0: the build starts at once; 10m for a long goal started from the Hub or by a queue worker | How long a long goal shows its plan and waits for your changes when nobody is at a terminal: a time such as 30s, 10m or 2h, or go to hold it until you say go. |
+| `LOKI_PR_AUTHOR` | - | me, or pr.author in loki.yaml | Who opens the pull request: me or bot. |
+| `LOKI_PROOF_ON_PR` | - | off | Publish the proof on the pull request: set to 1 for one comment that follows the head commit, written with your own gh. |
+| `LOKI_ISSUES_CLOSE_OLDER` | - | off: they are named in the new pull request and left open | Close older pull requests of the same issue that are not verified: set to 1. Only a verified one closes them. |
+| `LOKI_PR_FOOTER` | - | on | Set to 0 to leave the Built with Loki Mode line out of the pull request. |
+| `LOKI_PR_PUSH_TIMEOUT_MS` | - | 50000 | How long one push or pull request call may take, in milliseconds. |
+| `LOKI_E10_ISSUE_CAP_FACTOR` | - | 1.5 | How much more time a whole-issue run gets than its plan sizes, from 1 to 4. |
+| `LOKI_E10_ISSUE_MIN_CAP_S` | - | 2400 | The least time a whole-issue run is sized to, in seconds; 0 turns the floor off. |
+| `LOKI_E10_HYGIENE_BOX_MS` | - | 20000 | How long the review waits for git to say which added files are ignored, in milliseconds. |
+| `LOKI_E10_REVIEW_BOX_S` | - | no limit | How long one review may take, in seconds. |
+| `LOKI_STATUS_PROBE_TIMEOUT_MS` | - | 10000 | How long loki status waits for the health address of a deploy, in milliseconds. |
+| `LOKI_ISSUES_GH_TIMEOUT_MS` | - | 120000 | How long one gh call of an issues run may take, in milliseconds. |
+| `LOKI_BROWSER` | - | a browser installed on this computer, else Loki's own | The browser program Loki opens pages with, built on the Chromium engine (docs/visual-evidence.md). |
 
 ## Spend and time
 
@@ -23,8 +36,8 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_BUDGET_LIMIT` | `--max-cost`, `budgets.per_run` | no cap: a run stops when it is done or makes no progress | A spend cap in USD for one run. A value Loki cannot read stops the run before it spends anything. |
 | `LOKI_E10_CAP_S` | `--max-duration`, `budgets.run_cap_s` | no cap | A run time cap in seconds. |
 | `LOKI_RUN_DEADLINE_S` | `--max-time` | no limit | An outer wall-clock limit in seconds that the run finishes inside, sealing what is done with a draft pull request. |
-| `LOKI_COST_PROFILE` | `--cost` | off | lean is the opt-in cost profile; off is the default. One of: lean, off. |
-| `LOKI_ROUTER` | - | off: the build uses Sonnet | Set to auto to start the build on Haiku and move up to Sonnet, then Opus, when work stalls (--haiku and --cost lean set it). A value you set wins over those flags. |
+| `LOKI_UNIT_USD_PER_MTOK` | - | 15 | The price per million tokens that turns a unit spec's token cap into a spend line. |
+| `LOKI_REVIEW_CARES_WHOLE` | - | what fits beside the review rules in one review | Set to 1 to read long files about what the repository cares about whole, in more reviews of the same change. |
 
 ## Safety
 
@@ -36,12 +49,14 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_ISOLATION` | `--isolation` | worktree, with Claude Code on this machine and any other agent in containers | Where a run works (worktree or checkout) and where its sessions and checks run (container or host), one or both, as worktree,container. none is checkout,host. |
 | `LOKI_BOX_DRIVER` | - | host: LOKI_ISOLATION decides as before | Where a run's sessions run. container: each session runs in a box made through the container driver, with an end time, and its work comes back as a bundle. kubernetes: the stop and loki doctor use it; sessions stay where they are until a cluster box has its own gate. Naming host in LOKI_ISOLATION wins. One of: host, container, kubernetes. |
 | `LOKI_INSTALL_ID` | - | made once and kept in ~/.loki/install-id | The name this install puts on every box it makes, so a stop reaches only its own. |
-| `LOKI_BOX_REQUIRE_ISOLATION` | - | no level is required | The weakest wall a run's sessions may have; a run that would have a weaker one is refused with one line. Sessions run on this machine (none) or in a container today, so a level above container refuses every run. One of: none, container, user-space-kernel, microvm, vm. |
+| `LOKI_BOX_REQUIRE_ISOLATION` | - | no level is required | The weakest wall a run's sessions may have; a run that would have a weaker one is refused with one line. Sessions run on this machine (none) or in a container. A level above container needs LOKI_BOX_DRIVER=container and a runtime that gives it in LOKI_BOX_RUNTIME_CLASS; any other run is refused. One of: none, container, user-space-kernel, microvm, vm. |
 | `LOKI_CHECKPOINT_STORE` | - | checkpoints stay on this machine | Where a run's checkpoints are kept off this machine: a folder (an absolute path, for example a mounted volume) or s3://bucket/prefix. A checkpoint is scanned for secrets first; one with a secret stays on this machine. |
+| `LOKI_ENV_STORE` | - | ~/.loki/envs | The folder where saved set-up environments are kept. |
+| `LOKI_PREVIEW_PORT` | - | a free port | The port a preview of an app listens on. |
 | `LOKI_CHECKPOINT_S3_ENDPOINT` | - | the store's default address | The address of an S3-style store that is not AWS. |
 | `LOKI_BOX_END_MINUTES` | - | 15 | Minutes a box lives before it ends by itself. A session's box is renewed while Loki watches it. |
 | `LOKI_BOX_NAMESPACE` | - | the pod's own namespace | The Kubernetes namespace boxes are made in. |
-| `LOKI_BOX_RUNTIME_CLASS` | - | none: a box has the container level | The Kubernetes runtime class a box uses, which sets its wall. With LOKI_BOX_DRIVER=container, the name of the Docker or Podman runtime (runsc, kata-runtime). |
+| `LOKI_BOX_RUNTIME_CLASS` | - | none: a box has the container level | The Kubernetes runtime class a box uses, which sets its wall. With LOKI_BOX_DRIVER=container, the name of the Docker or Podman runtime (runsc, kata-runtime); the wall a run requires is checked against it at the start. |
 | `LOKI_BOX_NODE_SELECTOR` | - | none | A JSON object of node labels a box must land on. |
 | `LOKI_BOX_TOLERATIONS` | - | none | A JSON list of taints a box tolerates. |
 | `LOKI_BOX_SANDBOX_API` | - | agents.x-k8s.io/v1beta1 | The group and version of the sandbox object on your cluster. |
@@ -49,7 +64,7 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_KUBE_TOKEN_FILE` | - | the service account's token file in the pod | The file the Kubernetes API token is read from. |
 | `LOKI_KUBE_CA_FILE` | - | the service account's ca.crt in the pod | The certificate file that proves the Kubernetes API. |
 | `LOKI_SANDBOX_IMAGE` | - | loki-mode:sandbox, built once for each version of Loki | The image those containers start from, when your project needs a tool that one does not have. Build it on loki-mode:sandbox. |
-| `LOKI_SANDBOX_ALLOW_HOSTS` | - | the model's endpoint and the package registries only | More hosts a session in a container may reach, separated by commas. |
+| `LOKI_SANDBOX_ALLOW_HOSTS` | - | the model's endpoint and the package registries only | More hosts a session in a container may reach, separated by commas. One host for one repository can also be allowed from the run's page in the Hub. |
 | `LOKI_SANDBOX_MEMORY` | - | 4g | Memory for each of those containers. |
 | `LOKI_SANDBOX_CPUS` | - | 2 | CPUs for each of those containers. |
 | `LOKI_SANDBOX_PIDS` | - | 256 | How many processes each of those containers may hold. |
@@ -72,6 +87,7 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_TRACE_HEADERS` | - | none | Headers sent with each trace request, as name=value pairs separated by commas. `OTEL_EXPORTER_OTLP_HEADERS` is read when this is unset. Both are treated as secrets: kept out of every session. |
 | `LOKI_WATCH` | - | on: a session's counts are read after it ends | Set to 0 to stop the watch that counts refused hosts, denied commands and credential reads for each session. |
 | `LOKI_WATCH_PAUSE_AT` | - | no hard rule | Pause a run when a count reaches a value, as name=count pairs separated by commas, for example refused_requests=3,credential_reads=1. |
+| `LOKI_WATCH_STOP_AT` | - | no stop rule | Stop a run on the Hub when a count reaches a value, as name=count pairs separated by commas, for example far_edits=5,credential_reads=1. With no Hub, or when the Hub refuses, the run pauses. |
 
 ## Models and providers
 
@@ -100,6 +116,12 @@ These 81 are the settings Loki supports. The code reads 1279 `LOKI_` names in al
 | `LOKI_LINEAR_APPROVERS` | - | nobody can approve from the tracker | Linear user ids that may approve what holds a run, separated by commas. |
 | `LOKI_LINEAR_LABEL` | - | loki | The ticket label that starts work. |
 | `LOKI_TRACE_LINK` | - | no link is shown | A https address with {trace_id} in it, where the Hub links a run's trace. |
+| `LOKI_CHAT_ADAPTER` | - | slack, once it is connected in Settings | Which chat adapter the Hub answers through. One of: slack, stand-in. |
+| `LOKI_CHAT_SLACK_SIGNING_SECRET` | - | no inbound chat message is accepted | The secret that proves an inbound chat message. A key pasted in the Hub (Settings, Connections, Chat) is used first. |
+| `LOKI_CHAT_SLACK_TOKEN` | - | no answer is posted | The token the Hub posts answers with. A key pasted in the Hub (Settings, Connections, Chat) is used first. |
+| `LOKI_CHAT_SLACK_APP_TOKEN` | - | no listening connection is opened | The app token for a Hub with no public address: the Hub opens the connection and listens on it. A key pasted in the Hub (Settings, Connections, Chat) is used first. |
+| `LOKI_TOOL_DOOR_URL` | - | set by Loki for a run that may call company tools | The address on this machine where a building session finds the company tools. |
+| `LOKI_CHAT_STAND_IN_URL` | - | none | The address the stand-in chat adapter posts to. |
 
 ## Support
 

@@ -128,7 +128,7 @@ tracked = [f for f in subprocess.check_output(["git", "ls-files", "-z", "--cache
 tset = set(tracked)
 dirs = {"/".join(t.split("/")[:i]) for t in tracked for i in range(1, len(t.split("/")))}
 docs = [t for t in tracked if t.endswith(".md")
-        and (t in ("README.md", "SKILL.md", "CLAUDE.md") or t.startswith(("skills/", "references/", "docs/", "wiki/")))]
+        and (t in ("README.md", "SKILL.md", "CLAUDE.md", "loki-ts/data/skill-guide.md") or t.startswith(("skills/", "references/", "docs/", "wiki/")))]
 rx = re.compile(r"(?<![A-Za-z0-9_./~$-])((?:%s)/[A-Za-z0-9_./@+-]*[A-Za-z0-9_/])" % "|".join(ROOTS))
 bad = []
 for f in docs:
@@ -192,7 +192,7 @@ bad += ["tracked under internal/: " + f for f in files if f.startswith("internal
 NAME = re.compile(r"(ROADMAP|BACKLOG|STRATEGY|MOAT|COMPETITIVE|SCORECARD)[^/]*\.(md|html|txt|json)$", re.I)
 bad += ["internal-looking doc name: " + f for f in files if NAME.search(f.split("/")[-1])]
 WORD = re.compile(r"\bmoat\b|\b8090\b|factory\.ai", re.I)
-shipped = [f for f in files if f.endswith(".md") and (f in ("README.md", "SKILL.md") or f.startswith(("docs/", "references/", "skills/", "wiki/")))]
+shipped = [f for f in files if f.endswith(".md") and (f in ("README.md", "SKILL.md", "loki-ts/data/skill-guide.md") or f.startswith(("docs/", "references/", "skills/", "wiki/")))]
 for f in shipped:
     try:
         text = open(f, encoding="utf-8").read()
@@ -389,24 +389,26 @@ grep -q '^name: loki-watch' "$CW" && grep -q '"issues", "watch", "\${LOKI_WATCH_
 
 
 # Skill hand-off (plan row 5): the "Loki Mode" skill entry runs the Loki 10 engine, it does not
-# run an in-session loop. SKILL.md must stay under 500 lines, name the hand-off, follow and receipt
+# run an in-session loop. SKILL.md is a short stub for `loki help skill`; the guide it prints must name the hand-off, follow and receipt
 # commands, and carry none of the legacy loop's state files. Every `loki start ...` example and every
 # flag in its table must route to engine10 through the real router (autonomy/route.sh), and each
 # flag it says the engine refuses must be refused. Planted defects: add "Read .loki/state/orchestrator.json"
-# to SKILL.md (text leg fails); change the issue example to `loki start --detach 123` (it routes as a
+# to the guide (text leg fails); change the issue example to `loki start --detach 123` (it routes as a
 # brief, the input leg fails); add `--model` to the accepted-flags table (route leg fails); drop `--model`
 # from the refused-flags sentence (route leg fails).
 skill_out="$(python3 -I - <<'PY2'
 import re
-s = open("SKILL.md", encoding="utf-8").read()
+s = open("loki-ts/data/skill-guide.md", encoding="utf-8").read()
 bad = []
-n = s.count("\n")
-if n >= 500: bad.append("SKILL.md is %d lines (limit 499)" % n)
+stub = open("SKILL.md", encoding="utf-8").read()
+n = stub.count("\n")
+if n >= 40: bad.append("SKILL.md is %d lines (limit 39): it only asks the program for the guide" % n)
+if "loki help skill" not in stub or "npm install -g loki-mode" not in stub: bad.append("SKILL.md does not ask the program for its guide or say how to install it")
 for w in (".loki/proofs", "orchestrator.json", "queue/pending.json", "RARV", "session.json"):
     if w in s: bad.append("legacy loop text present: " + w)
 for w in ("loki start --detach", "loki status", "loki verify", "loki answer", "loki cancel", "loki_v10_run", "loki_v10_status", "loki_v10_verify", ".loki/runs/<run-id>/receipt.json"):
     if w not in s: bad.append("hand-off text missing: " + w)
-print(("OK SKILL.md (%d lines) hands off to the engine and names no legacy loop state" % n) if not bad else "NO " + "; ".join(bad))
+print(("OK SKILL.md (%d lines) asks the program and its guide hands off to the engine and names no legacy loop state" % n) if not bad else "NO " + "; ".join(bad))
 PY2
 )"
 case "$skill_out" in "OK "*) ok "${skill_out#OK }" ;; *) bad "${skill_out#NO }" ;; esac
@@ -418,7 +420,7 @@ skill_route() { # skill_route ARGS... -> "<rc> <engine> <input type>"
 }
 skill_ex="$(python3 -I - <<'PY2'
 import re, shlex
-s = open("SKILL.md", encoding="utf-8").read()
+s = open("loki-ts/data/skill-guide.md", encoding="utf-8").read()
 for c in re.findall(r"\x60(loki start --detach [^\x60]+)\x60", s):
     print("\x1f".join(shlex.split(c)[2:]))
 PY2
@@ -436,12 +438,12 @@ while IFS= read -r line; do
 done <<EOF
 $skill_ex
 EOF
-[ "$n_ex" -ge 4 ] && [ -z "$ex_bad" ] && ok "SKILL.md: all $n_ex loki start examples route to engine10 with the input kind the table names" \
-    || bad "SKILL.md examples: $n_ex found, mis-routed:$ex_bad"
+[ "$n_ex" -ge 4 ] && [ -z "$ex_bad" ] && ok "skill guide: all $n_ex loki start examples route to engine10 with the input kind the table names" \
+    || bad "skill guide examples: $n_ex found, mis-routed:$ex_bad"
 # The accepted-flags table is read from SKILL.md itself; N and DUR placeholders get sample values.
 skill_flags="$(python3 -I - <<'PY2'
 import re
-s = open("SKILL.md", encoding="utf-8").read()
+s = open("loki-ts/data/skill-guide.md", encoding="utf-8").read()
 part = s.split("Flags the engine accepts", 1)[1].split("\n\n", 2)[1]
 for cell in re.findall(r"^\| \x60(--[^\x60]+)\x60 \|", part, re.M):
     print(" ".join({"N": "5", "DUR": "90m"}.get(w, w) for w in cell.split()))
@@ -458,11 +460,13 @@ $skill_flags
 EOF
 [ "$n_fl" -ge 4 ] || fl_bad="$fl_bad [only $n_fl accepted flags found in the table]"
 for f in "--model x/y" "--parallel"; do # --isolation worktree runs (ISOLATION #232); docker is container since 11.238.0
-    grep -q -e "${f%% *}" SKILL.md || fl_bad="$fl_bad [${f%% *} not named as refused]"
+    grep -q -e "${f%% *}" loki-ts/data/skill-guide.md || fl_bad="$fl_bad [${f%% *} not named as refused]"
     # shellcheck disable=SC2086
     r="$(skill_route "add a hello function" $f)"; [ "${r%% *}" = "8" ] || fl_bad="$fl_bad [$f not refused: $r]"
 done
-[ -z "$fl_bad" ] && ok "SKILL.md flags: the $n_fl it lists route to engine10 and the two it calls refused exit as a usage error" || bad "SKILL.md flags:$fl_bad"
+[ -z "$fl_bad" ] && ok "skill guide flags: the $n_fl it lists route to engine10 and the two it calls refused exit as a usage error" || bad "skill guide flags:$fl_bad"
+HOME="$SK" bash "$ROOT/bin/loki" help skill 2>/dev/null </dev/null | head -n1 | grep -q "^# Loki skill guide, version $(cat "$ROOT/VERSION")\$" \
+    && ok "loki help skill prints the guide of this version" || bad "loki help skill does not print the guide of this version"
 
 # Code hidden behind a trailing comment: a `//` added in the middle of a packed line removes every field after it, and nothing fails.
 # fixtures/comment-swallow.ts reads comment ranges from the TypeScript parser. Planted defect (fails this leg, run 2026-12-09): moving
@@ -479,13 +483,17 @@ else
 fi
 
 # A python -c block in the bash CLI imports a module that is in the tree. `loki secrets validate` once imported dashboard.secrets (gone) with the
-# error sent to /dev/null, so the command printed "unavailable" on every machine. Planted defect: add `from dashboard.secrets import load_secrets`
-# to a python3 -c block in autonomy/loki.
+# error sent to /dev/null, so the command printed "unavailable" on every machine. Since the dashboard folder is gone the modules are in autonomy/lib, and each
+# block that imports the project registry puts that folder on its path first. Planted defect: rename project_registry in one block of autonomy/loki, or take
+# "autonomy", "lib" out of one block's sys.path line.
 imp_bad=""
-for m in $(grep -ohE '(from|import) dashboard\.[a-z_]+' "$ROOT"/autonomy/loki "$ROOT"/autonomy/*.sh "$ROOT"/autonomy/lib/*.sh "$ROOT"/bin/loki | awk '{print $2}' | sort -u | sed 's/^dashboard\.//'); do
-    [ -f "$ROOT/dashboard/$m.py" ] || imp_bad="$imp_bad dashboard.$m"
+for m in $(grep -ohE 'import [a-z_]+ as registry' "$ROOT"/autonomy/loki | awk '{print $2}' | sort -u); do
+    [ -f "$ROOT/autonomy/lib/$m.py" ] || imp_bad="$imp_bad $m"
 done
-[ -z "$imp_bad" ] && ok "every dashboard module the bash CLI imports exists" || bad "the bash CLI imports a module that is not in the tree:$imp_bad"
+imp_n="$(grep -cE '^ *import project_registry as registry$' "$ROOT/autonomy/loki")"
+imp_p="$(grep -cE "^sys\.path\.insert\(0, os\.path\.join\(os\.environ\.get\(.*, [\"']autonomy[\"'], [\"']lib[\"']\)\)\$" "$ROOT/autonomy/loki")"
+[ "$imp_n" -gt 0 ] && [ "$imp_n" = "$imp_p" ] || imp_bad="$imp_bad ($imp_n imports of the project registry, $imp_p paths to it)"
+[ -z "$imp_bad" ] && ok "every module of autonomy/lib the bash CLI imports as its registry exists and is on the path" || bad "the bash CLI imports a module that is not in the tree:$imp_bad"
 
 # #922 incident runbook for a reported false VERIFIED: the runbook names the step that publishes the cause and the calibration set, the report template exists and links to
 # it, the README links to both, and the dry run is recorded. Plant: delete the README line that links docs/INCIDENT-RUNBOOK.md, or drop "Publish the cause" from the runbook.
@@ -496,6 +504,8 @@ grep -q 'docs/INCIDENT-RUNBOOK.md' "$ROOT/.github/ISSUE_TEMPLATE/false_verified.
 grep -q 'docs/INCIDENT-RUNBOOK.md' "$ROOT/README.md" && grep -q 'template=false_verified.md' "$ROOT/README.md" || rb_bad="$rb_bad [README does not link the runbook and the report template]"
 [ -s "$ROOT/docs/dev/incident-dry-run.md" ] || rb_bad="$rb_bad [dry run not recorded]"
 [ -z "$rb_bad" ] && ok "false VERIFIED runbook: the published cause, the report template, the README link and the dry run record are all there" || bad "false VERIFIED runbook:$rb_bad"
+# Plants: restore the blank report link on the launch page; take the install markers out of the README.
+grep -q 'issues/new?template=false_verified.md' "$ROOT/docs/launch.html" && ! grep -q 'issues/new"' "$ROOT/docs/launch.html" && grep -q 'Claude Code only' "$ROOT/docs/launch.html" && grep -q '<!-- generated:install -->' "$ROOT/README.md" && ok "public pages: the launch page reports through the form; the plugin names its limit; README has the install block" || bad "public pages: report form, plugin limit or install markers"
 
 
 # The launch page (docs/launch.html, #921): it says what the plan fixes, claims nothing on the not-claimed list, and stays a marked draft while a number or a
@@ -558,5 +568,65 @@ vn_n="$(printf '%s\n' "$vn_listed" | sed '/^$/d' | wc -l | tr -d ' ')"
 [ -z "$vn_new" ] && ok "no file outside the adapters names a vendor that is not on the list ($(printf '%s\n' "$vn_found" | sed '/^$/d' | wc -l | tr -d ' ') files found)" || bad "a vendor name is in a file that is not on the list: $(printf '%s' "$vn_new" | tr '\n' ' ')"
 [ -z "$vn_gone" ] && ok "every listed file still names a vendor" || bad "a listed file no longer names a vendor, remove it from the list and lower the count: $(printf '%s' "$vn_gone" | tr '\n' ' ')"
 [[ "$vn_count" =~ ^[0-9]+$ ]] && [ "$vn_n" -le "$vn_count" ] && ok "the list holds $vn_n files, no more than its first line ($vn_count)" || bad "the list holds $vn_n files, more than its first line says ($vn_count)"
+
+# ---- Every test file parses: a file cut short by a merge runs none of its rows and looks like a file with no rows.
+# Planted defect: delete the last line of tests/min/fixtures/control-hub.ts.
+echo "TEST: every test file parses"
+(cd "$ROOT" && bun -e '
+const T = { ts: new Bun.Transpiler({ loader: "ts" }), tsx: new Bun.Transpiler({ loader: "tsx" }) }; let n = 0, bad = "";
+for (const f of new Bun.Glob("tests/min/**/*.{ts,tsx}").scanSync(".")) { n++; try { T[f.endsWith("x") ? "tsx" : "ts"].transformSync(await Bun.file(f).text()); } catch { bad += ` ${f}`; } }
+console.log(bad || (n > 100 ? "ok" : `only ${n} files read`));') > "$T/parse.txt" 2>&1
+[ "$(cat "$T/parse.txt")" = ok ] && ok "every test file parses" || bad "a test file does not parse: $(head -c 300 "$T/parse.txt")"
+
+# ---- Every name the Hub's page code exports is named somewhere else, in ui/src or in a test.
+# Planted defect: add `export const plantedDeadName = 1;` to packages/control-plane/ui/src/lib/real.ts. This file is not read as a test: it holds the names it lets stay.
+echo "TEST: no Hub export that nothing names"
+(cd "$ROOT" && bun -e '
+const word = /[A-Za-z_$][\w$]*/g, seen = new Map(), tested = new Set(), lib = [];
+// labelTone, workTone, workLabelText word a label; deleteView is a road not finished.
+const keep = new Set("labelTone workTone workLabelText deleteView".split(" "));
+for (const f of new Bun.Glob("packages/control-plane/ui/src/**/*.{ts,tsx}").scanSync(".")) { const s = await Bun.file(f).text(); for (const w of s.match(word) ?? []) seen.set(w, (seen.get(w) ?? 0) + 1); if (/ui\/src\/(api\.ts|lib\/[^/]+\.ts)$/.test(f)) lib.push(s); }
+for (const f of new Bun.Glob("tests/**/*.{ts,tsx,sh,py,js,mjs}").scanSync(".")) if (!f.endsWith("min/hygiene.sh")) for (const w of (await Bun.file(f).text()).match(word) ?? []) tested.add(w);
+const dead = lib.flatMap((s) => [...s.matchAll(/^export (?:async )?(?:function|const|let|interface|type|class|enum) ([A-Za-z_$][\w$]*)/gm)].map((m) => m[1])).filter((n) => seen.get(n) === 1 && !tested.has(n) && !keep.has(n));
+console.log(lib.length > 3 ? dead.join(" ") || "ok" : "page code not read");') > "$T/dead.txt" 2>&1
+[ "$(cat "$T/dead.txt")" = ok ] && ok "every Hub export is named somewhere else" || bad "exported and named nowhere: $(head -c 300 "$T/dead.txt")"
+
+# ---- Every list of work the Hub links to by a word is a list the router knows: any other word is read as the id of one piece of work and the page says it went wrong.
+# Planted defect: write "#work/merged" in packages/control-plane/ui/src/components/Repo.tsx.
+echo "TEST: every link to a list of work names a list"
+(cd "$ROOT" && bun -e '
+const router = await Bun.file("packages/control-plane/ui/src/lib/router.ts").text(), known = new Set([/WORK_STATES = \[([^\]]*)\]/, /WORK_TABS = \[([^\]]*)\]/].flatMap((re) => [...re.exec(router)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]))), bad = []; let n = 0;
+for (const g of ["packages/control-plane/ui/src/**/*.{ts,tsx}", "packages/control-plane/src/**/*.ts", "loki-ts/src/**/*.ts"]) for (const f of new Bun.Glob(g).scanSync(".")) if (!f.includes("/ui/src/dev/")) for (const m of (await Bun.file(f).text()).matchAll(/["`]#work\/([a-z]+)["`?]/g)) { n++; if (!known.has(m[1])) bad.push(`${f} ${m[1]}`); }
+console.log(bad.join(", ") || (known.size > 5 && n > 0 ? "ok" : `read ${known.size} lists and ${n} links`));') > "$T/lists.txt" 2>&1
+[ "$(cat "$T/lists.txt")" = ok ] && ok "every link to a list of work names a list" || bad "a link names no list: $(head -c 300 "$T/lists.txt")"
+
+# ---- One reader of a result: a surface takes a run's word from readResult (CP/integrity.ts) or a receipt's from outcomeOf; a file that works one out itself is on the list below.
+# The list is pinned: a new entry fails the row, and so does an entry that no longer matches.
+# Planted defect: add `r.verdict === "VERIFIED"` to packages/control-plane/src/server/routes/lines.ts.
+echo "TEST: no surface works a result out by itself"
+(cd "$ROOT" && bun -e '
+const CP = "packages/control-plane/src/server/", E = "loki-ts/src/commands/";
+const ALLOW = {
+  [CP + "runs.ts"]: "the writer of the row: only a stored VERIFIED is read again",
+  [CP + "routes/verify.ts"]: "the reader of the receipt file",
+  [CP + "routes/metrics.ts"]: "reads a receipt file in a repository folder with outcomeOf, no row at hand",
+  [CP + "routes/cost_ledger.ts"]: "reads a receipt file in a repository folder with outcomeOf, no row at hand",
+  [E + "proof.ts"]: "the one receipt reader of the command line (sealedRead)",
+  [E + "issues_run.ts"]: "reads a receipt comment or file with readVerdict to carry its open findings on",
+  [E + "issues_combine.ts"]: "judges a combined receipt it is about to write, not a stored run",
+  [E + "verify_pr.ts"]: "the pull request check makes its own result, not a stored run",
+  [E + "memory.ts"]: "a memory unit, not a run",
+};
+const PINNED = 9, seen = new Set(), bad = [];
+for (const [dir, g] of [["packages/control-plane/src/server", "**/*.ts"], ["packages/control-plane/ui/src", "**/*.{ts,tsx}"], ["loki-ts/src/mcp", "**/*.ts"], ["loki-ts/src/commands", "**/*.ts"]]) for (const p of new Bun.Glob(g).scanSync(dir)) {
+  const f = `${dir}/${p}`, s = await Bun.file(f).text();
+  if (!/effectiveVerdict\(/.test(s) && !/^\s*(?:import|export)\b[^;]*?\b(?:readVerdict|outcomeOf)\b[^;]*?\bfrom\b/m.test(s) && !/verdict["\x27]?\]?\s*===?\s*["\x27]VERIFIED["\x27]/.test(s)) continue;
+  seen.add(f);
+  if (!ALLOW[f]) bad.push(`${f} is not on the list`);
+}
+for (const f of Object.keys(ALLOW)) if (!seen.has(f)) bad.push(`${f} no longer matches`);
+if (Object.keys(ALLOW).length !== PINNED) bad.push(`the list holds ${Object.keys(ALLOW).length} files, pinned ${PINNED}`);
+console.log(bad.join(", ") || "ok");') > "$T/oneword.txt" 2>&1
+[ "$(cat "$T/oneword.txt")" = ok ] && ok "every surface takes a result from one reader, or is on the list with its reason" || bad "a result is worked out off the list: $(head -c 300 "$T/oneword.txt")"
 
 finish

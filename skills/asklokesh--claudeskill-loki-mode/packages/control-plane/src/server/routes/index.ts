@@ -5,6 +5,9 @@ import type { Context, Hono } from "hono";
 import type { Db } from "../../db/migrate.ts";
 import { StartRequests, type runCheck, type spawnStart } from "../spawn.ts";
 import { isLoopbackHost } from "../auth.ts";
+import { codeHost } from "../../../../../loki-ts/src/integrations/code_hosts.ts";
+import { githubAdapter } from "../../../../../loki-ts/src/integrations/github.ts";
+import type { AdapterResult, SourceControlAdapter } from "../../../../../loki-ts/src/integrations/adapter.ts";
 import { mountRepos, prReader, type GhRunner, type PrReader } from "../repos.ts";
 import { mount as artifacts } from "./artifacts.ts";
 import { mount as ask } from "./ask.ts";
@@ -29,6 +32,7 @@ import { mount as lines, type Jobs } from "./lines.ts";
 import { mount as memory } from "./memory.ts";
 import { mount as metrics } from "./metrics.ts";
 import { mount as montrics } from "./montrics.ts";
+import { mount as targets } from "./targets.ts";
 import { mount as moves } from "./moves.ts";
 import { mount as needs } from "./needs.ts";
 import { mount as safety } from "./safety.ts";
@@ -53,11 +57,38 @@ import { mount as views } from "./views.ts";
 import { mount as workspace } from "./workspace.ts";
 import { mount as work } from "./work.ts";
 import { mount as wide } from "./wide.ts";
+import { mount as orgReady } from "./org_ready.ts";
+import { mount as chat } from "./chat.ts";
+import { mount as playbooks } from "./playbooks.ts";
+import { mount as tools } from "./tools.ts";
+import { mount as signals } from "./signals.ts";
+import { mount as assess } from "./assess.ts";
+import { mount as looks } from "./looks.ts";
+import { mount as book } from "./book.ts";
+import { mount as a2a } from "./a2a.ts";
+import { mount as switches } from "./switches.ts";
+import { mount as expected } from "./expected.ts";
+import { mount as choose } from "./choose.ts";
+import { mount as envs } from "./envs.ts";
+import { mount as footprint } from "./footprint.ts";
+import { mount as backlog } from "./backlog.ts";
+import { mount as preview } from "./preview.ts";
+import { mount as estate } from "./estate.ts";
+import { mount as teamPools } from "./team_pools.ts";
+import { mount as numbers } from "./numbers.ts";
+import { mount as events } from "./events.ts";
+import { mount as edge } from "./edge.ts";
+import { mount as talk } from "./talk.ts";
+import { mount as push } from "./push.ts";
+import { mount as mountReview, NOT_READ, type HostReview } from "./review.ts";
+import { mount as stations } from "./stations.ts";
+import { mount as backup } from "./backup.ts";
 import { registerContract } from "./contract.ts";
 import { registerDecisions } from "./decisions.ts";
 import { registerPrograms, type GoalView } from "./programs.ts";
 import { registerRunners } from "./runners.ts";
 import { registerSteer } from "./steer.ts";
+import { registerPractice } from "./practice.ts";
 
 export interface RouteCtx {
   app: Hono;
@@ -103,9 +134,11 @@ export interface RouteCtx {
   service?: ServiceCtl;
   /** the version this process started as and the one on disk now (the /health fields), and E3 the newest published release (null: not known or the check is off). */
   versions?: () => { version: string; installed_version: string; latest_version: string | null };
-  /** routes/door.ts: this app is the loopback one (browsers of this machine ask here) / the second app other machines reach (owner token and lkb_ never accepted) */
+  /** routes/door.ts: this app is the loopback one (browsers of this machine ask here) / the second app other machines reach (the owner token is never accepted, and of the browsers only a phone that came by a link) */
   loopback?: boolean;
   far?: boolean;
+  /** on the second app: whether a request came over https (auth.ts cameSecure) */
+  secure?: (c: Context) => boolean;
   /** the name the owner's actions are recorded under, and where share.json is (serve.ts); the tests' seams for the process lookup and the window of the operating system */
   owner?: string;
   shareFile?: string | null;
@@ -119,12 +152,31 @@ export interface RouteCtx {
  *  wrapper for a new server; exit(0) ends it. stateFile is where the stop record goes. */
 export interface ServiceCtl { keeperPid: number | null; stateFile?: string; startedAt: number; exit: (code: number) => void; leaving?: () => boolean }
 
-export const routeModules: ReadonlyArray<(ctx: RouteCtx) => void> = [artifacts, ask, stream, start, control, stats, cost, costLedger, doctor, fleet, metrics, checkpoints, memory, knowledge, sessionControl, config, providers, verify, audit, workspace, company, sso, scim, service, door, improve, changes, queue, campaigns, work, needs, ship, moves, proofPage, montrics, drift, registerDecisions, registerRunners, registerContract, registerSteer, registerPrograms, grants, trust, safety, stop, outside, undo, connections, lines, views, holes, wide];
+export const routeModules: ReadonlyArray<(ctx: RouteCtx) => void> = [artifacts, ask, stream, start, control, stats, cost, costLedger, doctor, fleet, metrics, checkpoints, memory, knowledge, sessionControl, config, providers, verify, audit, workspace, company, sso, scim, service, door, improve, changes, queue, campaigns, work, needs, ship, moves, proofPage, montrics, targets, drift, registerDecisions, registerRunners, registerContract, registerSteer, registerPractice, registerPrograms, grants, trust, safety, stop, outside, undo, connections, lines, views, holes, wide, orgReady, chat, playbooks, tools, signals, assess, looks, book, a2a, switches, expected, choose, envs, footprint, backlog, preview, estate, teamPools, numbers, events, edge, talk, push, stations, backup];
+
+/** Reviews on the code host that owns a pull request's address; a host without a call answers one sentence. gh: the tests' seam. */
+function hostReview(gh?: GhRunner): HostReview {
+  const of = (url: string): SourceControlAdapter => {
+    const h = codeHost(url.replace(/\/pull\/\d+$/, ""));
+    return gh && h.system === "github" ? githubAdapter({ gh }) : h;
+  };
+  const said = async <T>(call: Promise<AdapterResult<T>> | undefined): Promise<T | { err: string; unsure?: true }> => {
+    const r = await call;
+    if (!r) return { err: NOT_READ };
+    return r.ok ? r.value : { err: r.reason, ...(r.unsure ? { unsure: true as const } : {}) };
+  };
+  return {
+    whoAmI: (url) => said(of(url).whoAmI?.({ url })),
+    lineRemarks: (url) => said(of(url).lineRemarks?.({ url })),
+    writeReview: (a) => said(of(a.url).writeReview?.(a)),
+  };
+}
 
 export function registerRoutes(ctx: RouteCtx): void {
   const shared: RouteCtx = { ...ctx, inflight: ctx.inflight ?? new Set<string>(), requests: ctx.requests ?? new StartRequests(ctx.requestsDir ?? null), prs: ctx.prs ?? prReader(ctx.db, ctx.ghImpl), goals: ctx.goals ?? { rows: [] } };
   mountRepos(shared.act, shared.db, shared.peerIsLoopback, shared.repoDir, shared.ghImpl, shared.inflight, shared.prs);
   for (const m of routeModules) m(shared);
+  mountReview(shared, hostReview(shared.ghImpl));
 }
 
 /** Spawning/probing read routes: with a token set the bearer (enforced by tokenGuard) is the gate; without one they are loopback-only (peer and Host), like the act routes. */

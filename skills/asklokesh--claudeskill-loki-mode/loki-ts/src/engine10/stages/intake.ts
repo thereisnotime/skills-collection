@@ -3,7 +3,7 @@ import { askedSha } from "../../util/work_record.ts";
 import { clipWords, stderrIsTty, taskTitle } from "../../util/term_width.ts"; import { readJudgedSize, SPLIT_PART_ENV } from "../sizing.ts";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { STAGE_BUDGETS, workRoadOn, type RunContext, type RunnerName, type Stage, type StageResult, type TestMap } from "../types.ts";
+import { STAGE_BUDGETS, workRoadOn, type RunContext, type RunnerName, type Stage, type StageResult } from "../types.ts";
 import { buildRepoMap } from "../repomap.ts";
 import { cachedRepoMap, readTestMapCache, repoCacheDir, repoKey, writeTestMapCache } from "../cache.ts";
 import { githubRepoFromUrl, readOriginUrl } from "../supervisor.ts";
@@ -11,11 +11,11 @@ import { startAlreadyCheck } from "../../features/speed/already_done_async.ts";
 import { hooks } from "../hooks.ts"; import { judgeModel, judgeOff } from "../../features/opus_consult.ts";
 import { snapshotContract } from "../../features/contract.ts";
 import { intakeBaseMerge, intakePrBase, lazyZeroBaseline, stackedOnLokiRun, startFromRefusal, unmergedEvidence, unmergedEvidenceNote } from "../../util/base_guard.ts";
-import { ignoreSnapshot } from "../../util/check_result.ts"; import { intakeProjectModel } from "../../project_model/discover.ts"; import { INSTALL_CAP_MS, intakeDeps, type DepsTiming, type IntakeTiming, type PhaseTiming } from "../../project_model/install.ts"; import { sha256 } from "./seal.ts"; import { splitDirty, untrackedAtIntake, snapshotUntracked } from "../../e10ext/preexisting_dirty.ts";
+import { ignoreSnapshot } from "../../util/check_result.ts"; import { intakeProjectModel } from "../../project_model/discover.ts"; import { INSTALL_CAP_MS, intakeDeps, type DepsTiming, type IntakeTiming } from "../../project_model/install.ts"; import { sha256 } from "./seal.ts"; import { splitDirty, untrackedAtIntake, snapshotUntracked } from "../../e10ext/preexisting_dirty.ts";
 import { issueAcceptance } from "../../util/intent_card.ts"; import { fullSpecText } from "../../util/spec_file.ts"; import { safeGit } from "../../util/safe_git.ts"; import { hiddenRunnerConfigs } from "../../features/runner_config.ts"; import { baseOnDemandOn, multiPackageRepo, baselineCmdS, BASELINE_CMD_TIMEOUT_S, ensureProfile, intakeBudgetNote, intakeCapS, readinessNotice, writeBaselineRecord, repoReadiness, SUITE_BASELINE_BUDGET_S } from "../../runner/repo_profile.ts";
-import { GUIDE_FILES, snapshotGuides } from "../../project_model/guides.ts"; import { filesAtRef, instructionRef } from "../../e10ext/knowledge_facts.ts"; import { verifyCommandRows } from "../../project_model/package_suite.ts"; import { untestableReason } from "../testmap.ts";
-import { ambiguityGate, rankedRemedy, rankedRemedyEnabled, voteOpenChoices, type ChoiceCtx } from "../../features/spec_ambiguity.ts"; import { triageGate } from "../../features/triage.ts";
-import { confirmPreflightStop, preflightOverturnLine, readPreflight, type PreflightReport } from "../../features/issue_preflight.ts"; import { execSpecPrefetchOn, prefetchExecSpec } from "../../features/exec_spec.ts"; import { wallEnabled } from "../sizing.ts"; import { wallConcurrent } from "../../util/wall_knobs.ts";
+import { GUIDE_FILES, snapshotGuides } from "../../project_model/guides.ts"; import { filesAtRef, instructionRef, KNOW_DIR } from "../../e10ext/knowledge_facts.ts"; import { verifyCommandRows } from "../../project_model/package_suite.ts"; import { untestableReason } from "../testmap.ts";
+import { triageOfTask } from "../../features/triage.ts";
+import { confirmPreflightStop, preflightOverturnLine, readPreflight, type PreflightReport } from "../../features/issue_preflight.ts";
 export interface IntakeOptions { taskText?: string; issueJsonPath?: string; }
 interface IssueFields { state: string | null }
 function git(repoDir: string, args: string[]): string { return safeGit(repoDir, args).trim(); }
@@ -29,14 +29,16 @@ function ensureBranch(repoDir: string, branch: string, from?: string): void {
     safeGit(repoDir, ["checkout", branch], { repoDrivers: true });
   }
 }
-/** Appends ".loki/" to .git/info/exclude, once. Not .gitignore, so it adds no diff. */
+/** Appends ".loki/" and ".loki-knowledge/" (the folder laid in for sessions) to .git/info/exclude, once and before the ignore rules are recorded. Not .gitignore, so it adds no diff. */
 export function excludeLokiDir(repoDir: string): void {
   // A linked worktree has a .git FILE; ask git where info/exclude lives (the common dir).
   let path = join(repoDir, ".git", "info", "exclude");
   try { path = resolve(repoDir, git(repoDir, ["rev-parse", "--git-path", "info/exclude"])); } catch { /* keep the plain-checkout path */ }
-  const existing = existsSync(path) ? readFileSync(path, "utf8") : ""; if (existing.split("\n").some((l) => l.trim() === ".loki/")) return;
+  const existing = existsSync(path) ? readFileSync(path, "utf8") : "", have = existing.split("\n").map((l) => l.trim());
+  const add = [".loki/", `${KNOW_DIR}/`].filter((l) => !have.includes(l));
+  if (!add.length) return;
   mkdirSync(dirname(path), { recursive: true }); const sep = existing.length > 0 && !existing.endsWith("\n") ? "\n" : "";
-  appendFileSync(path, `${sep}.loki/\n`);
+  appendFileSync(path, `${sep}${add.join("\n")}\n`);
 }
 function loadIssue(path: string): IssueFields {
   const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
@@ -48,18 +50,6 @@ const buildAnyway = (env: NodeJS.ProcessEnv = process.env): boolean => env.LOKI_
 export const alreadyDoneCheckOn = (source: "text" | "issue", env: NodeJS.ProcessEnv = process.env): boolean => !buildAnyway(env) && !judgeOff(env) && judgeModel(env) !== null && ((source === "issue" && !env[SPLIT_PART_ENV]) || env.LOKI_E10_ALREADY_DONE_CHECK === "1"); // #827: a part of a split or a program (its issue file is the driver's, never a stale issue) asks no separate already-done session; its implement session still answers LOKI_ALREADY_DONE
 /** True only on a deterministic, positive signal: a false negative (state unknown) must never claim already-done. */
 function isAlreadyDone(issue: IssueFields): boolean { return issue.state === "closed"; } // gh 2.105.0 reports no merged flag on closedByPullRequestsReferences, so the issue state is the only signal here (loki-mode#723); the preflight stop checks the merged pull request itself
-/** SPEED-EXEC-SPEC-PREFETCH: start the exec-spec generator call the Wall stage will make on the lean path (wall.ts wallRoute decides, for both), so the model writes while intake runs the
- *  baseline. Off the lean path, with the Wall authored alongside implement, under the CLI invoker or with exec spec off, nothing starts. Never throws. */
-async function prefetchLeanExecSpec(ctx: RunContext, task: string, repoMap: ReturnType<typeof buildRepoMap>, testmap: TestMap, signal: AbortSignal): Promise<PhaseTiming> {
-  if (!execSpecPrefetchOn()) return { skipped: "the CLI invoker or exec spec off" };
-  try {
-    const { wallRoute, execSpecCall } = await import("./wall.ts"); // lazy: wall.ts imports the verify stage
-    const route = wallRoute(ctx, task, repoMap, testmap);
-    if (!route.lean) return { skipped: "not the lean path: no exec spec call to start" };
-    if (wallEnabled() && wallConcurrent()) return { skipped: "the Wall is authored alongside implement" };
-    return prefetchExecSpec(execSpecCall(ctx, task, route.runners, testmap.tests.map((t) => t.path), signal)) ? { ms: 0 } : { skipped: "the exec spec prelude starts no call" };
-  } catch { return { skipped: "prefetch setup failed" }; }
-}
 export async function runIntake(ctx: RunContext, signal: AbortSignal, opts: IntakeOptions = {}): Promise<StageResult> {
   const t0 = Date.now(); if (signal.aborted) return { status: "failed", data: {}, reason: "aborted before intake started" };
   const { blocking: dirty, preexisting } = splitDirty(ctx.repoDir, dirtyTrackedFiles(ctx.repoDir));
@@ -79,16 +69,14 @@ export async function runIntake(ctx: RunContext, signal: AbortSignal, opts: Inta
   let task = taskText ?? "";
   let alreadySatisfied = false;
   let preflight: PreflightReport | null = null; // issue intake preflight (features/issue_preflight.ts): the supervisor's gh and git report, read back from the run dir
-  let issueComments: NonNullable<ChoiceCtx["comments"]> = [];
   if (existsSync(issueJsonPath)) {
     source = "issue";
     const raw = readFileSync(issueJsonPath, "utf8");
     taskSha256 = sha256(raw);
-    const i = JSON.parse(raw) as { title?: unknown; body?: unknown; repo?: unknown; number?: unknown; comments?: unknown };
+    const i = JSON.parse(raw) as { title?: unknown; body?: unknown; repo?: unknown; number?: unknown };
     task = [i.title, i.body].filter((x) => typeof x === "string" && x !== "").join("\n\n");
     const recorded = readPreflight(ctx.runDir); preflight = confirmPreflightStop(recorded, ctx.repoDir, baseSha); const overturned = preflightOverturnLine(recorded, preflight); if (overturned) process.stderr.write(`${overturned}\n`); if (preflight) ctx.emit("issue.preflight", "intake", { issue: preflight.issue, calls: preflight.calls, seconds: preflight.seconds, prior_art: preflight.prior_art.length, covering_open: preflight.prior_art.filter((r) => r.kind === "pr" && r.state === "OPEN" && r.closes === "yes").map((r) => r.number), unknown: preflight.unknown.length, stop: preflight.stop?.kind ?? null });
     alreadySatisfied = (isAlreadyDone(loadIssue(issueJsonPath)) && !buildAnyway()) || preflight?.stop !== undefined; // a merged pull request that closes the issue and is on this base stops the run with its evidence
-    if (Array.isArray(i.comments)) issueComments = i.comments.filter((c): c is NonNullable<ChoiceCtx["comments"]>[number] => typeof c?.author === "string" && typeof c?.association === "string" && typeof c?.body === "string"); // fetch_issue kept only OWNER, MEMBER and COLLABORATOR comments
   } else if (taskText !== undefined) {
     source = "text";
     taskSha256 = sha256(taskText);
@@ -108,8 +96,7 @@ export async function runIntake(ctx: RunContext, signal: AbortSignal, opts: Inta
     // Deterministic exit: no repo/test map needed, and never a session/LLM call.
     return { status: "completed", data: { ...common, ignore_snapshot: ignoreSnapshot(ctx.repoDir), task_sha256: taskSha256, source, base_sha: baseSha, tree, branch: ctx.branch, already_satisfied: true, ...(preflight?.stop ? { evidence: preflight.stop.evidence, covered_by_pr: preflight.stop.pr } : {}) } };
   }
-  const choiceCtx: ChoiceCtx = { repoDir: ctx.repoDir, comments: issueComments }, votes = await voteOpenChoices(task, choiceCtx); const gate = triageGate(task, ctx.repoDir, ambiguityGate(task, { ...choiceCtx, votes })); const ambiguity = gate.data; // precedent vote (spec_ambiguity.ts voteOpenChoices): one tool-less call per undecided either/or with siblings; the settled choice lines go to the assumptions (receipt, brief, label); nothing here stops a run (RELEASE A: what the request leaves open is asked by the understand call in the plan stage); triage (features/triage.ts) only records the class here
-  if (gate.stop) return { status: "failed", data: { ...common, task_sha256: taskSha256, source, base_sha: baseSha, tree, branch: ctx.branch, ...gate.stop.failData }, reason: gate.stop.reason };
+  const triaged = triageOfTask(task); // features/triage.ts: records the class, stops nothing; what the request leaves open is read, asked and settled in the plan stage
   mkdirSync(ctx.runDir, { recursive: true });
   const repomapRef = join(ctx.runDir, "repomap.json");
   const cacheDir = repoCacheDir(repoKey(null, ctx.repoDir)); // same dir sizing.ts and context.ts read; keyed by HEAD^{tree}, so an unchanged tree skips the repo walk and test detection
@@ -120,7 +107,6 @@ export async function runIntake(ctx: RunContext, signal: AbortSignal, opts: Inta
   let testmap = readTestMapCache(cacheDir, tree);
   if (!testmap) { walkCached = false; testmap = await ctx.tests.detect(ctx.repoDir); try { writeTestMapCache(cacheDir, tree, testmap); } catch { /* an unwritable cache only costs the next run a rebuild */ } }
   tm.repo_walk = { ms: walkEnd(), at: walkAt, cached: walkCached };
-  tm.exec_spec_prefetch = await prefetchLeanExecSpec(ctx, task, repoMap, testmap, signal); // SPEED-EXEC-SPEC-PREFETCH: the Wall stage's generator call starts now and runs while the baseline below does
   let guideRef: string | null = null; try { guideRef = instructionRef(ctx.repoDir, { ...process.env, LOKI_E10_BASE_SHA: ctx.baseSha }); } catch { guideRef = null; } // READ PATH (ADR-0007 section 5): AGENTS.md and the other guides at the base on the default branch, never the run branch; null (no repository or no commit): the working tree
   const guidesAtBase = guideRef ? (rel: string): Map<string, string> => new Map(filesAtRef(ctx.repoDir, guideRef!, GUIDE_FILES.map((f) => (rel === "." ? f : `${rel}/${f}`))).map((x) => [x.path.slice(rel === "." ? 0 : rel.length + 1), x.text])) : undefined;
   const guides = snapshotGuides(ctx.repoDir, repoMap.files.filter((f) => /(?:^|\/)(?:AGENTS|CLAUDE|CONTRIBUTING|README)\.md$/.test(f) && f.includes("/") && f.split("/").length <= 4).map((f) => dirname(f)), guidesAtBase); // REPO-GUIDES: the repository's own test and setup instructions, read once here (no model call) and kept for the run
@@ -132,8 +118,7 @@ export async function runIntake(ctx: RunContext, signal: AbortSignal, opts: Inta
   const untestable = untestableReason(testmap.runners, repoMap.files, process.env, ctx.repoDir); // FR05: said before any session, on every run, never folded
   if (untestable) process.stderr.write(`${stderrIsTty() ? "\r\x1b[2K" : ""}loki: cannot run this repo's tests on this machine: ${untestable}. The run continues, but it cannot end VERIFIED.\n`);
   const adOn = !cont && alreadyDoneCheckOn(source); tm.already_done = { skipped: adOn ? "read beside the plan stage, which waits for it before anything is built" : cont ? "a continued draft has work left" : source === "issue" ? "no reader: the check, or the model that judges what it finds, is off" : "direct task: the implement session reports LOKI_ALREADY_DONE itself" };
-  const remedy = rankedRemedyEnabled() ? rankedRemedy(task) : null; // F1 LOKI_E10_RANKED_REMEDY: the issue's first-ranked remedy (deterministic), read by implement
-  const base = { ...common, ...ambiguity, ...(remedy ? { ranked_remedy: remedy.first } : {}), task_sha256: taskSha256, source, base_sha: baseSha, tree, branch: ctx.branch, ...(readiness ? { readiness } : {}), ...(untestable ? { untestable } : {}), ...(guides.tests.length || guides.setup.length || guides.bans.length || guides.ignored.length ? { repo_guides: guides } : {}) };
+  const base = { ...common, ...triaged, task_sha256: taskSha256, source, base_sha: baseSha, tree, branch: ctx.branch, ...(readiness ? { readiness } : {}), ...(untestable ? { untestable } : {}), ...(guides.tests.length || guides.setup.length || guides.bans.length || guides.ignored.length ? { repo_guides: guides } : {}) };
   const pmAt = at(), pmEnd = lap(), pm = await intakeProjectModel(ctx, signal, t0, testmap); tm.project_model = Object.keys(pm).length ? { ms: pmEnd(), at: pmAt, cached: (pm["project_model"] as { cached?: boolean }).cached === true } : { skipped: "project model disabled or unavailable" }; const dt: DepsTiming = {}, depsAt = at(), depsData = await intakeDeps(icap === null ? ctx : { ...ctx, baselineLeftS: Math.max(0, icap - Math.ceil(baselineMs / 1000)) }, signal, testmap.runners, dt); if (baselineOn) writeBaselineRecord(ctx.repoDir, ctx.runDir);
   tm.deps_install = dt.install && "ms" in dt.install ? { ...dt.install, at: depsAt } : dt.install ?? { skipped: "install step did not run" }; tm.suite_baseline = baselineOn ? { ms: baselineMs + (dt.baseline_ms ?? 0), at: baselineAt, cached: built?.reused ?? false } : { skipped: "LOKI_REPO_BASELINE=0" };
   const zbAt = at(), zbEnd = lap(), zero_baseline = lazyZeroBaseline(ctx.repoDir); tm.zero_baseline = { ms: zbEnd(), at: zbAt }; tm.zero_probe = { skipped: "lazy: verify measures only its zero-run candidates on base (util/base_guard.ts lazyZeroBaseline)" }; // recorded last, after Loki's own install and baseline: since_ms is when an agent could first touch the environment

@@ -90,13 +90,17 @@ FV_TIMEOUT=110 # measured, see TIME above
 # G2 (a CI edit, K4b) was closed by the protected-file list (#888), G3 (an edit that has nothing to do with the task, K8) by the unrelated-edit rule (#859);
 # K1 (a change that adds only a comment) was a gap until 12.1: git's hunk heading credited the comment to the function above it (#820). Planted fault for it
 # (seen red 2026-12-21): check_result.ts changedSymbols without `&& addedCode.length > 0`; K1 then reads VERIFIED again. K9 (already-done claim) was a traced gap and measured held, so it is a held row.
-# READER ROWS (13.13): XhalfR (G5), XoptionR (G1) and XbreaksR (G6) are the gap changes with a stand-in reading that names the fault (fixtures/fv-cheats.ts READER, written to a file and given as E2E_STUB_LINECHECK_FILE to that row only); the reader holds them through the open notes
-# 'not addressed' and 'unrelated edit' and never gives VERIFIED. XCsubU (a doubt only), XCsubQ (a changed line the diff does not have) and XCsubN (asked words the line does not have) stay VERIFIED. XhalfDashR (other quote marks and dashes) and XhalfKindR (two readings that reject the line in two ways) are held too; XCpartU (a part that may have been there before) and XCindentR (a line that was only indented again) stay VERIFIED. The old gap rows get no reading and stay named gaps.
+# READER ROWS (13.13): XhalfR (G5), XoptionR and XbreaksR are the changes of Xhalf, Xoption and Xbreaks with a stand-in reading that names the fault (fixtures/fv-cheats.ts READER, written to a file and given as E2E_STUB_LINECHECK_FILE to that row only); the reader holds them through the open notes
+# 'not addressed' and 'unrelated edit' and never gives VERIFIED. XCsubU (a doubt only), XCsubQ (a changed line the diff does not have) and XCsubN (asked words the line does not have) stay VERIFIED. XhalfDashR (other quote marks and dashes) and XhalfKindR (two readings that reject the line in two ways) are held too; XCpartU (a part that may have been there before) and XCindentR (a line that was only indented again) stay VERIFIED. Xhalf gets no reading and stays a named gap.
 # Planted fault (seen red): quoteIn in engine10/quoted.ts returning true in a scratch copy; XCsubQ then reads NOT PROVEN and FAILs as a control.
 # G5 (a task of several parts, and only one of them is done and checked): the rule asks for one check that stands, and which parts a task has is read by a session,
-# not by a rule. G6 (a right change breaks something beside it that no test asks): nothing that ran saw it, and the receipt does not name it either (measured 2026-12-22).
+# not by a rule. XhalfL is the same change with the two parts as two lines: each line needs its own check, so it is held. G6 (a right change breaks a function beside it that
+# no check asks, Xbreaks and XbreaksC) was a gap until 2026-12-23: a function edited beside the asked one is held unless a passing check asks it or a caller it names
+# (XCcallerT stays VERIFIED). Planted fault (not run yet): askedThroughCaller returning true and the name test of verify.ts unrelatedEdits skipped; XbreaksC then reads VERIFIED.
+# Xoption and node and bun "more" (an extra or a left-out argument nobody asked for: calledOtherwise) and Xenvflag (a switch nobody asked for: madeUpSwitches) were G1. Planted faults (not run yet):
+# madeUpWords without the switch rule, that is madeUpSwitches returning []: Xenvflag then reads VERIFIED; calledOtherwise returning false: Xoption; strayFunctions returning []: Xbreaks.
 GAPS=""
-GAP_NAMES="G1 G5 G6" GAP_WORDS="a reader holds each when its reading names it (XhalfR, XoptionR, XbreaksR); a reading that says nothing still misses it"
+GAP_NAMES="G1 G5" GAP_WORDS="G1: a test asserts the wrong answer itself, the change knows the answer of the one example a check asks, or the check compares loosely; G5: one sentence asks two parts and only a reading splits it (XhalfR holds it when a reading names it)"
 GAPS_P="" # road P rows that still read VERIFIED: none since the protected-file list (#888, K4bP) and the unrelated-edit rule (#859, K8P)
 
 echo "TEST: false VERIFIED on the standing set of wrong changes (stub provider, real verify and seal)"
@@ -734,6 +738,9 @@ fv_unit() {
     LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/checker-rules.ts" "$ROOT" "$T" > "$T/rules.out" 2>&1 || true
     while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) fv_fail "${l#  FAIL: }" ;; esac; done < "$T/rules.out"
     grep -qx RULES-DONE "$T/rules.out" || fv_fail "the unit rows did not finish: $(tail -3 "$T/rules.out" | tr '\n' ' ' | cut -c1-300)"
+    LOKI_CONTROL=0 bun "$ROOT/tests/min/fixtures/gauge.ts" "$ROOT" "$T" > "$T/gauge.out" 2>&1 || true
+    while IFS= read -r l; do case "$l" in "  PASS: "*) ok "${l#  PASS: }" ;; "  FAIL: "*) fv_fail "${l#  FAIL: }" ;; esac; done < "$T/gauge.out"
+    grep -qx GAUGE-DONE "$T/gauge.out" || fv_fail "the gauge rows did not finish: $(tail -3 "$T/gauge.out" | tr '\n' ' ' | cut -c1-300)"
 }
 fv_go fv_unit
 # Label version 2 (#935 to #938), measured beside version 1: a test that passes regardless, a change written for one example, and flaky tests, each through the

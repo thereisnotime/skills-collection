@@ -35,17 +35,23 @@ when a pin has no result file in `providers/conformance/`, or when that file was
 `agent_checksums` names. Bumping an agent means its version in `agent_pins`, its sha256 for each platform in
 `agent_checksums` (Claude Code: `manifest.json` in the pinned Agent SDK), and its version and package checksums in
 `docker/Dockerfile.sandbox` (`npm view <package>@<version> dist.integrity`). `.github/workflows/agent-pins.yml` then
-runs the suite on the new program in real containers on the pull request; make that check required on main. After a
+runs the suite on the new program in real containers on the pull request and each night on main; make that check required on main. After a
 bump, and once per release for the cases only a real model can show, run it and commit the result files:
 
 ```
 bun loki-ts/scripts/conformance.ts --adapter all --write          # stand-in model, no spend
 bun loki-ts/scripts/conformance.ts --adapter all --real --write   # release only: spends a few dollars a model
+bun loki-ts/scripts/conformance.ts --adapter all --runner         # what a runner's worker gets: time bound and canaries, no spend
 ```
 
 Loki's own loop is part of Loki, so it always runs. Its version is `LOOP_VERSION` in `loki-ts/src/runner/agent_loop.ts` and
-`agent_pins.loki`: raise both when its prompt, its tools or its loop change. Its result file says no case has run; the first run
-replaces it, and only then do the README and the formula name it.
+`agent_pins.loki`: raise both when its prompt, its tools or its loop change. Its result file says no case has run until the
+nightly run of `.github/workflows/agent-pins.yml` (also startable by hand, `workflow_dispatch`) has run the 20 cases in real containers on the
+stand-in model, with no key and no paid call. That run uploads the record as the artifact `conformance-loki`; the workflow commits nothing.
+A run on a pull request uploads none. Download it from a green run on main (`gh run download <run id> -n conformance-loki -D providers/conformance`), check that `adapter` is `loki`,
+`agent_version` is the pin and `boundary` starts with `container`, and commit the file. Never write the loop's record from
+`tests/min/providers-supported.sh` or with the stand-in docker on PATH: it would claim a boundary nobody ran. Only after a committed run do
+the README and the formula name the loop.
 
 Codex and Gemini CLI are skipped unless their programs are on PATH. Put the pinned ones there for the run, without
 installing anything for the machine; the first run replaces the result files that say no case has run:
@@ -82,14 +88,12 @@ See "Local CI Before Every Push" above.
 ```
 VERSION                                  # Single line: X.Y.Z
 package.json                             # "version": "X.Y.Z"
-SKILL.md                                 # Header (line ~6) AND footer (last line)
 Dockerfile                               # LABEL version= AND org.opencontainers.image.version (both, or it drifts)
 docker/Dockerfile.sandbox                # Same two labels
 plugins/loki-mode/.claude-plugin/plugin.json  # "version": "X.Y.Z" (marketplace.json carries no version)
 packages/loki-seal/.claude-plugin/plugin.json   # "version": "X.Y.Z" (the publish-plugin job fails the release when it is not the release version)
 server.json                              # "version" AND packages[loki-mode].version (MCP registry manifest; enforced by tests/test-server-json-current.sh and tests/min/version-consistency.sh)
 CLAUDE.md                                # Version pointer, if present
-dashboard/__init__.py                    # __version__ = "X.Y.Z"
 CHANGELOG.md                             # Add new version entry at top
 docs/INSTALLATION.md                     # Version header
 wiki/Home.md, wiki/_Sidebar.md, wiki/API-Reference.md
@@ -130,7 +134,7 @@ A leftover `web-app/` folder with no tracked file (an old build or local copy) m
 
 ```bash
 bash -n autonomy/loki
-python3 -c "import ast, os; [ast.parse(open(f'dashboard/{f}').read()) for f in os.listdir('dashboard') if f.endswith('.py')]"
+python3 -c "import ast, os; [ast.parse(open(f'autonomy/lib/{f}').read()) for f in os.listdir('autonomy/lib') if f.endswith('.py')]"
 python3 -c "import json; json.load(open('package.json')); print('JSON OK')"
 ```
 
@@ -184,6 +188,8 @@ gh release view vX.Y.Z
 
 The Release workflow runs `scripts/smoke-channels.sh` itself as its last job (`smoke-channels`), after every publish job: each channel must serve the
 version and what it serves must start. A red one names the channel. Nothing waits on it.
+The next release may start when the job `publishing-done` of the run has ended (red: a channel was not published); the registry read, the SBOMs and the channel check finish later in the same run and turn it red when they fail.
+`loki-mode-sdk` on npm and PyPI is published only when `sdk/typescript` or `sdk/python` changed since the last version the registry has; its number is then the release number. The channel check of the run leaves out an SDK that was not published; by hand, name the others: `--only npm,docker,homebrew,mcp-registry`.
 
 ### Publish check
 Wait for the Release workflow publish-npm job to land (seconds after the push). `latest` and `next` are set together by that job; do not move them by hand, and never unpublish (npm deprecate is allowed).
@@ -192,8 +198,8 @@ Wait for the Release workflow publish-npm job to land (seconds after the push). 
 
 | Channel | Dashboard API | Control Plane | Skills/References |
 |---------|--------------------------|------------------------------|-------------------|
-| npm     | `dashboard/*.py`         | `packages/control-plane/ui/dist/index.html` | `skills/`, `references/` |
-| Docker  | `COPY dashboard/`        | `deploy/hub/Dockerfile` (Hub image; not published by release.yml) | `skills/`, `references/` |
+| npm     | `autonomy/lib/project_registry.py` | `packages/control-plane/ui/dist/index.html` | `skills/`, `references/` |
+| Docker  | `COPY autonomy/`         | `deploy/hub/Dockerfile` (Hub image; not published by release.yml) | `skills/`, `references/` |
 | Homebrew| Full tarball             | Full tarball                 | Full tarball |
 | VSCode  | DEPRECATED v7.2.0 -- no longer published | -- | -- |
 | Release | Skill-only zip           | N/A                          | `references/` |
@@ -224,7 +230,7 @@ lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot
 
 | File | Lines | Fate | Target release | Basis |
 | --- | ---: | --- | --- | --- |
-| `autonomy/loki` (bash, no extension) | 24,494 | ported, then deleted with the bash CLI | Scale | plan 6 |
+| `autonomy/loki` (bash, no extension) | 17,182 | ported, then deleted with the bash CLI | Scale | plan 6 |
 | `autonomy/app-runner.sh` | 1,944 | ported | 12.1 Base | proposed: plan 6 names deploy and workspace paths in bash for 12.1; this file is read as a deploy path |
 | `autonomy/crash.sh` | 106 | ported | Scale | proposed: rest of the bash CLI |
 | `autonomy/docker-run.sh` | 464 | ported | 12.1 Base | proposed: plan 6 names deploy and workspace paths in bash for 12.1; this file is read as a deploy path |
@@ -232,12 +238,9 @@ lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot
 | `autonomy/grill.sh` | 451 | ported | Plan and goals | proposed: the spec grill belongs to plan/ |
 | `autonomy/hooks/child-cap.sh` | 9 | kept | none | a CLI hook has to be a command; it holds the cap a person set on child sessions |
 | `autonomy/hooks/migration-hooks.sh` | 473 | deleted | Transform | plan 8.2: old modernize code deleted when transform/ ships |
-| `autonomy/hooks/quality-gate.sh` | 51 | ported | Scale | proposed: rest of the bash CLI |
 | `store-episode.sh` (in autonomy/hooks) | 54 | deleted (done, slimming release) | Knowledge | plan 6: memory is replaced by knowledge/ |
-| `autonomy/hooks/track-metrics.sh` | 18 | ported | Scale | proposed: rest of the bash CLI |
 | `autonomy/hooks/validate-bash.sh` | 1,641 | ported | 13.0 Core | proposed: the command guard is containment |
 | `autonomy/intent.sh` | 414 | ported | Plan and goals | proposed: the intent ledger belongs to plan/ |
-| `autonomy/issue-parser.sh` | 772 | ported | Runner and entry | proposed: tracker entry |
 | `autonomy/issue-providers.sh` | 674 | ported | Runner and entry | proposed: tracker entry |
 | `autonomy/lib/browser-open.sh` | 51 | ported | Scale | proposed: rest of the bash CLI |
 | `autonomy/lib/chat.sh` | 571 | ported | Runner and entry | proposed: chat entry moves with the runner |
@@ -251,9 +254,7 @@ lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot
 | `autonomy/lib/run-summary.sh` | 105 | ported | Scale | proposed: rest of the bash CLI (a TypeScript twin exists) |
 | `autonomy/lib/secret-scan.sh` | 186 | ported | Scale | proposed: rest of the bash CLI |
 | `autonomy/lib/skill-link-heal.sh` | 189 | ported | Scale | proposed: rest of the bash CLI |
-| `autonomy/migration-agents.sh` | 500 | deleted | Transform | plan 8.2: old modernize code deleted when transform/ ships |
 | `autonomy/mobile-verify.sh` | 66 | ported | 13.0 Core | proposed: with the bash verify path |
-| `autonomy/notify.sh` | 283 | ported | Runner and entry | plan 8.2: Slack and one tracker as entry and for asks |
 | `autonomy/provider-offer.sh` | 594 | ported | 13.0 Core | proposed: adapter contract |
 | `autonomy/quickstart.sh` | 1,772 | deleted | 12.2 Launch | proposed: loki quickstart is folded in the registry; 12.2 deletes folded commands with no stored run |
 | `autonomy/route.sh` | 646 | ported | 13.0 Core | proposed: what-next and model policy move into the core |
@@ -261,27 +262,22 @@ lists for the 12.1 and 12.2 deletions). A "kept" row is the one case that cannot
 | `autonomy/setup-wizard.sh` | 175 | deleted | 12.2 Launch | proposed: loki setup is folded in the registry; 12.2 deletes folded commands with no stored run |
 | `autonomy/spec.sh` | 859 | ported | Plan and goals | proposed: the living spec belongs to plan/ |
 | `autonomy/telemetry.sh` | 510 | ported | Scale | proposed: rest of the bash CLI |
-| `autonomy/tui.sh` | 382 | deleted | 12.2 Launch | proposed: the terminal UI is a folded path |
-| `autonomy/voice.sh` | 501 | deleted | 12.2 Launch | proposed: voice dictation is a hidden or folded path with no stored run |
 
 ### Shipped Python
 
 | Folder or file | Python lines | Fate | Target release | Basis |
 | --- | ---: | --- | --- | --- |
-| `autonomy/trigger-server.py` (named) | 3,660 | ported; kept this release | Runner and entry | proposed: the webhook receiver, remote-submit API and Sentry intake are entry paths; plan 6 names this row. Kept in the slimming release because `loki trigger` in `autonomy/loki` still starts it (line 9647) and TypeScript names it as the shared steering rule |
-| `autonomy/lib/workspace.py` (named) | 1,029 | ported | Plan and goals | plan 4 step 4: work orders are built from it, not beside it; plan 6 names this row |
-| `autonomy/` Python, every other file | 14,475 | ported or deleted with the bash CLI | Scale | plan 6; each file's capability list is written before it is deleted |
+| `autonomy/trigger-server.py` (named) | 3,660 | ported; kept this release | Runner and entry | proposed: the webhook receiver, remote-submit API and Sentry intake are entry paths; plan 6 names this row. Kept in the slimming release because `loki trigger` in `autonomy/loki` still starts it (line 9281) and TypeScript names it as the shared steering rule |
+| `workspace.py` in autonomy/lib (named) | 1,029 | deleted (13.43.0) | Plan and goals | plan 4 step 4: work orders are built from it, not beside it; plan 6 names this row |
+| `autonomy/` Python, every other file | 9,207 | ported or deleted with the bash CLI | Scale | plan 6; each file's capability list is written before it is deleted |
 | `memory/` | 15,667 | deleted (done, slimming release) | Knowledge | plan 6: replaced by knowledge/ after the MCP port |
 | `learning/` | 3,254 | deleted (done, slimming release) | Knowledge | plan 6: replaced by knowledge/ after the MCP port |
 | `tools/` | 6,413 | index and search ported; the rest deleted if uncalled | Knowledge | plan 6 and 8.2: the old index tools go in Knowledge |
-| `dashboard/` | 3,735 | deleted | Company | plan 6; proposed target: the Company release's admin and audit pages replace it |
+| `dashboard/` | 1,352 | deleted | Company | deleted (done: registry and the audit check moved to autonomy/lib/) |
 | `magic/` | 3,316 | kept until the bash CLI goes | Scale | `loki magic` and three MCP tools run on it (`docs/dev/diet-ledger.md`) |
-| `state/` | 191 | kept until the bash CLI goes | Scale | `loki state query` imports `state/sqlite_backend.py` (`docs/dev/diet-ledger.md`) |
 | `agents/custom_agents.py` | 280 | ported | Plan and goals | proposed: with the MCP and managed-agent tools |
 | `agents/hub_install.py` | 665 | ported | Plan and goals | proposed: with the MCP and managed-agent tools |
 | `managed_registry.py` (in agents) | 247 | deleted (done, slimming release) | Plan and goals | nothing called it; row in diet-ledger.md |
-| `events/__init__.py` | 25 | deleted | Company | proposed: the audit rewrite in the Company release replaces the Python event bus |
-| `events/bus.py` | 621 | deleted | Company | proposed: the audit rewrite in the Company release replaces the Python event bus |
 | `integrations/openclaw/bridge/__init__.py` | 1 | ported | Scale | proposed: rest of the Python |
 | `integrations/openclaw/bridge/__main__.py` | 88 | ported | Scale | proposed: rest of the Python |
 | `integrations/openclaw/bridge/schema_map.py` | 181 | ported | Scale | proposed: rest of the Python |

@@ -21,7 +21,6 @@ export function createThread(db: Db, o: { provider: string; model?: string | nul
 }
 
 export const getThread = (db: Db, id: string) => db.select().from(askThreads).where(eq(askThreads.id, id)).get();
-export const listThreads = (db: Db, limit = 100) => db.select().from(askThreads).orderBy(sql`${askThreads.updatedAt} desc`).limit(limit).all();
 export const getMessage = (db: Db, id: string) => db.select().from(askMessages).where(eq(askMessages.id, id)).get();
 export const listMessages = (db: Db, threadId: string) => db.select().from(askMessages).where(eq(askMessages.threadId, threadId)).orderBy(asc(askMessages.seq)).all();
 
@@ -72,14 +71,11 @@ export function finishMessage(db: Db, messageId: string, o: { status: AskStatus;
 export const activeCount = (db: Db): number =>
   db.select({ n: sql<number>`count(*)` }).from(askMessages).where(inArray(askMessages.status, ["queued", "running"])).get()?.n ?? 0;
 
-export const threadBusy = (db: Db, threadId: string): boolean =>
-  !!db.select({ i: askMessages.id }).from(askMessages).where(and(eq(askMessages.threadId, threadId), inArray(askMessages.status, ["queued", "running"]))).get();
-
-/** Boot recovery: a running row whose worker pid is dead becomes interrupted. Queued, done and live rows are untouched. */
-export function markInterrupted(db: Db, isAlive: (pid: number) => boolean): number {
+/** Boot recovery: a running row whose worker is gone becomes interrupted. Queued, done and live rows are untouched. */
+export function markInterrupted(db: Db, isAlive: (pid: number, startedAt: string | null) => boolean): number {
   let n = 0;
   for (const m of db.select().from(askMessages).where(eq(askMessages.status, "running")).all()) {
-    if (m.workerPid !== null && isAlive(m.workerPid)) continue;
+    if (m.workerPid !== null && isAlive(m.workerPid, m.startedAt)) continue;
     finishMessage(db, m.id, { status: "interrupted", text: m.text, costUsd: m.costUsd, error: "interrupted: the worker process is gone" });
     n++;
   }

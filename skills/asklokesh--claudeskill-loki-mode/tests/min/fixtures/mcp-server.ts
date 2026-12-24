@@ -1,6 +1,6 @@
 // Driver for tests/min/mcp-server.sh: the Loki MCP server (loki-ts/src/mcp) and `loki mcp` on made-up projects. Prints "PASS <leg>" or "FAIL <leg>: <why>".
 // Most legs talk to a real `bin/loki mcp` over stdio through the MCP SDK's own client (the shim, the bundle and the server, as an editor starts them);
-// a few call the tool modules in this process with a stand-in for the outside thing (bin/loki, ChromaDB, the Hub, the managed-memory client).
+// a few call the tool modules in this process with a stand-in for the outside thing (bin/loki, the Hub).
 // No model, no network beyond loopback. Usage: bun mcp-server.ts <repo root> <work folder>
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request } from "node:http";
@@ -63,13 +63,18 @@ await leg("the running server lists exactly the tools server.json names, and the
     ok(names.length === jsonTools.length && names.every((x: string, i: number) => x === [...jsonTools].sort()[i]), `server lists ${names.length} tools, server.json names ${jsonTools.length}: ${names.filter((x: string) => !jsonTools.includes(x)).join(",")} / ${jsonTools.filter((x) => !names.includes(x)).join(",")}`);
     const said = /exposing (\d+) tools/.exec(serverJson.description)?.[1];
     ok(Number(said) === names.length, `server.json description says ${said} tools, the server runs ${names.length}`);
+    ok(!names.includes("loki_get_doc_coverage") && (await call(c, "loki_get_doc_coverage")).isError, "a removed tool is still offered or still answers");
+    const page = readFileSync(join(ROOT, "docs/TOOLS.md"), "utf8");
+    const missing = [...page.matchAll(/^### `([\w.-]+)`/gm)].map((m) => m[1]!).filter((x) => !existsSync(join(ROOT, "tools", x)));
+    const held = readdirSync(join(ROOT, "tools")).length, stated = /holds (\d+) standalone scripts/.exec(page)?.[1];
+    ok(missing.length === 0 && Number(stated) === held, `docs/TOOLS.md names ${missing.join(",")} or says ${stated} scripts, tools/ holds ${held}`);
     const doc = readFileSync(join(ROOT, "docs/dev/mcp-capabilities.md"), "utf8");
     const rows = [...doc.matchAll(/^\| ((?:loki_|mem_|cp_)\w+) \|/gm)].map((m) => m[1]!).sort();
     ok(rows.length === names.length && rows.every((x, i) => x === names[i]), `the capability list has ${rows.length} rows, the server ${names.length}`);
     ok(list.every((t: Rec) => t.description && t.inputSchema?.type === "object" && t.outputSchema), "a tool has no description, input schema or output schema");
     const info = c.getServerVersion();
     ok(info?.name === "loki-mode" && info?.version === VERSION, `serverInfo is ${JSON.stringify(info)}`);
-    ok((await c.listResources()).resources.length === 3 && (await c.listPrompts()).prompts.length === 2, "3 resources and 2 prompts are not offered");
+    ok((await c.listResources()).resources.length === 2 && (await c.listPrompts()).prompts.length === 2, "2 resources and 2 prompts are not offered");
   }
   finally {
     await c.close();
@@ -94,8 +99,6 @@ await leg("an error is an error result with a code and a hint; stored text moves
     ok(l.obj.truncated === true && l.obj.returned_tasks < 30 && l.obj.total_tasks === 30 && Buffer.byteLength(l.text) <= 1500, `list was not cut to the cap: ${Buffer.byteLength(l.text)} bytes, ${JSON.stringify({ t: l.obj.truncated, r: l.obj.returned_tasks, total: l.obj.total_tasks })}`);
     const t = await call(c, "loki_task_queue_add", { title: "ok", description: "ok", phase: "testing", priority: "high" });
     ok(t.obj.success === true && /^task-\d{4}$/.test(t.obj.task_id) && t.obj.untrusted === undefined, "a trusted payload was marked untrusted");
-    const empty = await call(c, "mem_search", { query: "nothing" });
-    ok(!empty.isError && empty.obj.untrusted === undefined && empty.obj.results.length === 0, `an empty retrieval is not a plain success: ${empty.text}`);
   }
   finally {
     await c.close();
@@ -125,14 +128,12 @@ await leg("a path outside the project is refused: a symlink hopping out of it, a
 });
 
 // ---- Task queue, state and project tools ----
-await leg("task queue add, list, update; state, project status, completion claim, start project, checkpoints, documentation coverage", async () => {
+await leg("task queue add, list, update; state, project status, completion claim, start project, checkpoints", async () => {
   const d = proj();
   mkdirSync(join(d, ".loki/runs/e10-20261221-aaaa"), { recursive: true });
   writeFileSync(join(d, ".loki/runs/e10-20261221-aaaa/events.jsonl"), [{ type: "run.started", ts: "t0" }, { type: "stage.started", stage: "implement" }, { type: "run.completed", ts: "t1", data: { verdict: "VERIFIED" } }].map((e) => JSON.stringify(e)).join("\n") + "\n");
   mkdirSync(join(d, ".loki/state/checkpoints"), { recursive: true });
   writeFileSync(join(d, ".loki/state/checkpoints/cp1.json"), JSON.stringify({ phase: "x" }));
-  mkdirSync(join(d, ".loki/docs"), { recursive: true });
-  writeFileSync(join(d, ".loki/docs/docs-manifest.json"), JSON.stringify({ total_files: 4, documented_files: 3, stale_docs: ["a"], missing_docs: ["b"] }));
   writeFileSync(join(d, "prd.md"), "# PRD\nbuild a thing\n");
   const c = await open(d);
   try {
@@ -159,8 +160,6 @@ await leg("task queue add, list, update; state, project status, completion claim
     ok(cps.length === 1 && cps[0].id === "cp1", "checkpoint list");
     ok((await call(c, "loki_checkpoint_restore", { checkpoint_id: "cp1" })).obj.restored === true && JSON.parse(readFileSync(join(d, ".loki/state/orchestrator.json"), "utf8")).phase === "x", "checkpoint restore");
     ok((await call(c, "loki_checkpoint_restore", { checkpoint_id: "nope" })).obj.code === "not_found", "restore of a missing checkpoint");
-    const dc = (await call(c, "loki_get_doc_coverage")).obj;
-    ok(dc.coverage_pct === 75 && dc.untrusted_content.stale_docs[0] === "a", `doc coverage: ${JSON.stringify(dc)}`);
     ok((await call(c, "loki_metrics_efficiency")).obj.message === "No metrics collected yet", "metrics with no files");
     mkdirSync(join(d, ".loki/metrics/efficiency"), { recursive: true });
     writeFileSync(join(d, ".loki/metrics/efficiency/i1.json"), JSON.stringify({ cost_usd: 0, input_tokens: 0, output_tokens: 0 }));
@@ -175,73 +174,41 @@ await leg("task queue add, list, update; state, project status, completion claim
   }
 });
 
-// ---- Memory ----
-await leg("memory: capture, search, get, timeline, retrieve, store a pattern, consolidate; the capture is scrubbed and can be switched off", async () => {
+// ---- Removed memory tools ----
+await leg("the eight old memory names stay listed and answer one line; nothing is written", async () => {
+  const { REMOVED_TOOLS, REMOVED_TOOL_LINE } = await src("mcp/registry.ts");
   const d = proj();
   const c = await open(d);
   try {
-    const cap1 = await call(c, "loki_memory_capture_session_summary", { goal: "fix the login bug with api_key=abc and token sk-abcdefghijklmnopqrstu", files_modified: ["src/auth.ts", "/home/me/.aws/credentials"], files_read: ["README.md"], tool_calls_summary: "edited auth", duration_seconds: 30 });
-    ok(cap1.obj.episode_path?.endsWith(".json") && existsSync(cap1.obj.episode_path), `capture: ${cap1.text}`);
-    const ep = JSON.parse(readFileSync(cap1.obj.episode_path, "utf8"));
-    ok(!/abcdefghijklmnopqrstu|api_key=abc/.test(JSON.stringify(ep)), `a secret reached the episode: ${JSON.stringify(ep.context)}`);
-    ok(ep.files_modified.includes("src/auth.ts") && ep.files_modified.some((f: string) => f.includes("[REDACTED")) && !JSON.stringify(ep).includes(".aws/credentials"), `file paths: ${JSON.stringify(ep.files_modified)}`);
-    await call(c, "loki_memory_capture_session_summary", { goal: "fix the login bug again after a regression", outcome: "success", files_modified: ["src/auth.ts"] });
-    await call(c, "loki_memory_capture_session_summary", { goal: "fix the login bug for the third time", outcome: "success", files_modified: ["src/auth.ts"] });
-    const bad = await call(c, "loki_memory_capture_session_summary", { goal: "x", outcome: "weird" });
-    ok(JSON.parse(readFileSync(bad.obj.episode_path, "utf8")).outcome === "success", "an unknown outcome was kept");
-    const s = (await call(c, "mem_search", { query: "login bug" })).obj.untrusted_content.results;
-    ok(s.length >= 3 && s[0].type === "episode" && s[0].id && s[0].summary.length <= 200, `search: ${JSON.stringify(s).slice(0, 300)}`);
-    const got = (await call(c, "mem_get", { ids: `${s[0].id},ep-none` })).obj;
-    ok(got.found === 1 && got.untrusted_content.entries["ep-none"] === null && got.untrusted_content.entries[s[0].id]._type === "episode", `get: ${JSON.stringify(got).slice(0, 300)}`);
-    ok((await call(c, "mem_get", { ids: " , " })).obj.code === "invalid_argument", "empty ids");
-    const tl = (await call(c, "mem_timeline", { since_hours: 48 })).obj.untrusted_content;
-    ok(tl.episodes.length >= 3 && tl.episodes[0].goal && tl.actions.length >= 3, `timeline: ${JSON.stringify(tl).slice(0, 300)}`);
-    const sp = await call(c, "loki_memory_store_pattern", { pattern: "login uses cookie sessions", category: "api", correct_approach: "use httpOnly cookies", confidence: 0.9 });
-    ok(sp.obj.success && /^pattern-/.test(sp.obj.pattern_id), `store pattern: ${sp.text}`);
-    ok((await call(c, "loki_memory_store_pattern", { pattern: "p", category: "c", correct_approach: "a", confidence: 1.5 })).obj.code === "invalid_argument", "confidence 1.5 accepted");
-    const r = (await call(c, "loki_memory_retrieve", { query: "login sessions cookie", top_k: 3 })).obj.untrusted_content.memories;
-    ok(r.length >= 1 && r.some((m: Rec) => m.id === sp.obj.pattern_id) && r[0]._weighted_score > 0, `retrieve: ${JSON.stringify(r).slice(0, 300)}`);
-    const con = (await call(c, "loki_consolidate_memory", { since_hours: 48 })).obj;
-    ok(con.episodes_processed >= 4 && con.patterns_created >= 1, `consolidate: ${JSON.stringify(con)}`);
-    const con2 = (await call(c, "loki_consolidate_memory", { since_hours: 48 })).obj;
-    ok(con2.patterns_created === 0 && con2.patterns_merged >= 1, `a second consolidation made new patterns: ${JSON.stringify(con2)}`);
-    ok(JSON.parse(readFileSync(join(d, ".loki/memory/index.json"), "utf8")).total_memories >= 4, "the index was not kept");
-    const stats = (await call(c, "loki_state_get")).obj.untrusted_content.memory_stats;
-    ok(stats.episodic_count >= 4 && stats.semantic_pattern_count >= 2, `memory stats: ${JSON.stringify(stats)}`);
+    const listed = Object.fromEntries((await c.listTools()).tools.map((t: Rec) => [t.name, t.description]));
+    ok(REMOVED_TOOLS.length === 8, `${REMOVED_TOOLS.length} removed names`);
+    for (const name of REMOVED_TOOLS) {
+      ok(listed[name] === REMOVED_TOOL_LINE, `${name} is listed as: ${listed[name]}`);
+      const r = await call(c, name, { query: "x", top_k: 3 });
+      ok(!r.isError && JSON.stringify(r.obj) === JSON.stringify({ removed: true, message: REMOVED_TOOL_LINE }), `${name}: ${r.text}`);
+    }
+    ok(!existsSync(join(d, ".loki/memory")), "a removed tool wrote .loki/memory");
+    const state = await call(c, "loki_state_get");
+    ok(!state.isError && !state.text.includes("memory_stats"), `state still reports memory: ${state.text}`);
+    ok(!(await c.listResources()).resources.some((x: Rec) => x.uri === "loki://memory/index"), "the memory index resource is still offered");
+    for (const gone of ["tools_memory.ts", "memory_store.ts"])
+      ok(!existsSync(join(ROOT, "loki-ts/src/mcp", gone)), `${gone} is still there`);
   }
   finally {
     await c.close();
   }
-  const shared = join(W, "shared-memory"), mine = proj();
-  mkdirSync(shared, { recursive: true });
-  const sh = await open(mine, [], { LOKI_MEMORY_BASE_PATH: shared });
-  try {
-    ok(!(await call(sh, "loki_memory_store_pattern", { pattern: "shared cookie rule", category: "api", correct_approach: "a" })).isError, "a pattern was not stored in the shared memory");
-    ok(existsSync(join(shared, "semantic/patterns.json")) && !existsSync(join(mine, ".loki/memory")), "LOKI_MEMORY_BASE_PATH was not used");
-    ok((await call(sh, "mem_search", { query: "cookie" })).obj.untrusted_content?.results.length === 1, "the shared memory was not searched");
-  }
-  finally {
-    await sh.close();
-  }
-  const off = await open(proj(), [], { LOKI_MEMORY_CAPTURE_DISABLED: "true" });
-  try {
-    const r = await call(off, "loki_memory_capture_session_summary", { goal: "g" });
-    ok(r.isError && r.obj.code === "disabled", `capture was not refused: ${r.text}`);
-  }
-  finally {
-    await off.close();
-  }
 });
 
 // ---- Read-only ----
-await leg("--read-only offers exactly the 20 read tools and writes no event and no signal", async () => {
+await leg("--read-only offers exactly the 18 read tools and writes no event and no signal", async () => {
   const d = proj();
   const c = await open(d, ["--read-only"]);
   try {
     const names = (await c.listTools()).tools.map((t: Rec) => t.name).sort();
-    const want = ["loki_memory_retrieve", "loki_state_get", "loki_metrics_efficiency", "loki_v10_status", "loki_project_status", "loki_agent_metrics", "loki_quality_report", "loki_code_search", "mem_search", "mem_timeline", "mem_get", "loki_get_doc_coverage", "cp_runs_search", "cp_run_get", "cp_run_events", "cp_run_artifact", "cp_runs_compare", "cp_stats", "cp_cost", "cp_repos_list"].sort();
+    const want = ["loki_memory_retrieve", "loki_state_get", "loki_metrics_efficiency", "loki_v10_status", "loki_project_status", "loki_agent_metrics", "loki_quality_report", "mem_search", "mem_timeline", "mem_get", "cp_runs_search", "cp_run_get", "cp_run_events", "cp_run_artifact", "cp_runs_compare", "cp_stats", "cp_cost", "cp_repos_list"].sort();
     ok(JSON.stringify(names) === JSON.stringify(want), `read-only tools: ${names.join(",")}`);
     ok((await call(c, "loki_task_queue_add", { title: "t", description: "d" })).isError, "a write tool ran in read-only mode");
+    ok((await call(c, "loki_code_search", { query: "q" })).isError, "a removed code search tool still answers");
     await call(c, "loki_state_get");
     await new Promise((r) => setTimeout(r, 400));
     ok(!existsSync(join(d, ".loki/events")) && !existsSync(join(d, ".loki/learning")), `read-only wrote ${existsSync(join(d, ".loki")) ? readdirSync(join(d, ".loki")).join(",") : "nothing"}`);
@@ -271,7 +238,7 @@ await leg("run tools: ref and path checks, start a run (stand-in loki), follow i
   writeFileSync(stub, `#!/bin/sh
 env > "$LOKI_STUB_ENV"
 case "$1" in
-  verify) sleep 0.4; echo "verify args: $*"; [ -f "$2" ] && exit 0; exit 1 ;;
+  verify) sleep 0.4; echo "verify args: $*"; case "$2" in *edited*) exit 1 ;; esac; [ -f "$2" ] && exit 0; exit 1 ;;
   start-run) exit 0 ;;
 esac
 if [ "$2" = "--seal-existing" ]; then
@@ -279,7 +246,9 @@ if [ "$2" = "--seal-existing" ]; then
   mkdir -p .loki/runs/e10-seal-1
   printf '{"run_id":"e10-seal-1"}' > .loki/engine.json
   head=$(git rev-parse HEAD)
-  printf '{"verdict":"VERIFIED","head_sha":"%s","not_proven":["the tests"]}' "$head" > .loki/runs/e10-seal-1/receipt.json
+  word=VERIFIED
+  case "$1" in *failing*) word=FAILED ;; esac
+  printf '{"verdict":"%s","head_sha":"%s","not_proven":["the tests"]}' "$word" "$head" > .loki/runs/e10-seal-1/receipt.json
   exit 0
 fi
 mkdir -p .loki/runs/e10-new-1
@@ -319,6 +288,10 @@ sleep 1
     const envSeen = readFileSync(seenEnv, "utf8");
     ok(envSeen.includes("LOKI_NO_BROWSER=1") && !/auth-tok-1|hub-tok-1|slack-tok-1/.test(envSeen), "a token of this server, the Hub or Slack reached the loki it started");
     ok(vv.verified === true && vv.exit_code === 0 && vv.output.includes("verify args: verify"), `verify: ${JSON.stringify(vv)}`);
+    // Planted defect: give the words whatever the exit code of the check.
+    writeFileSync(join(d, "edited.json"), '{"verdict":"FAILED"}');
+    const typed = await v10Verify(join(d, "edited.json"), "");
+    ok(typed.verified === false && typed.verdict === null && typed.sealed_as === null && typed.why === null, `a receipt that does not check out gave its word: ${JSON.stringify(typed)}`);
     ok((await v10Verify(join(d, "missing.json"), "")).error?.includes("receipt not found") && (await v10Verify("", "")).error?.includes("required"), "verify argument checks");
     // A clean git repository of its own (the folder above holds .loki run files, which a seal would see as changes).
     const g = proj();
@@ -334,10 +307,12 @@ sleep 1
     writeFileSync(join(d, "a.txt"), "2\n");
     writeFileSync(join(d, "new.txt"), "n\n".repeat(1500000)); // a diff and a run output over 1 MB each: neither may stop the seal
     const seal = await sealDiff(d, "change a");
-    ok(seal.run_id === "e10-seal-1" && seal.verdict === "VERIFIED" && seal.verdict_is_verified === true && seal.not_proven[0] === "the tests" && existsSync(seal.receipt_path), `seal: ${JSON.stringify(seal)}`);
+    ok(seal.run_id === "e10-seal-1" && seal.sealed_as === "VERIFIED" && seal.verdict !== "VERIFIED" && seal.verdict_is_verified === false && typeof seal.why === "string" && seal.not_proven[0] === "the tests" && existsSync(seal.receipt_path), `seal: ${JSON.stringify(seal)}`);
     ok(seal.sealed_ref === "refs/loki/seal/e10-seal-1" && git(d, "rev-parse", "--verify", "-q", seal.sealed_ref).status === 0, "the sealed ref is not in the user repo");
     ok(readFileSync(join(d, "a.txt"), "utf8") === "2\n" && git(d, "status", "--porcelain").stdout.includes("a.txt"), "the user's tree was touched");
     ok((await sealDiff(d, "-bad")).error?.includes("invalid intent"), "an intent starting with - was accepted");
+    const red = await sealDiff(d, "a failing change");
+    ok(red.verdict === "FAILED" && red.sealed_as === "FAILED" && red.why === null, `failed seal: ${JSON.stringify(red)}`);
   }
   finally {
     process.chdir(here);
@@ -394,11 +369,11 @@ await leg("control plane tools: only GETs on allowlisted paths, ids and artifact
     }
     if (q.url?.startsWith("/v1/runs/s1/r1")) {
       r.setHeader("content-type", "application/json");
-      r.end(JSON.stringify({ source_id: "s1", run_id: "r1", verdict: "VERIFIED", cost_usd: 0.25, repo_path: "/secret/path", note: `see http://127.0.0.1:${(hub.address() as any).port}/x with Bearer abc123tok` }));
+      r.end(JSON.stringify({ source_id: "s1", run_id: "r1", verdict: "VERIFIED", effective_verdict: "NOT_PROVEN", lowered: { sentence: "This run was sealed VERIFIED and reads NOT PROVEN under today's rule.", why: "a reviewer finding is still open", todo: "Run loki start on this task again" }, cost_usd: 0.25, repo_path: "/secret/path", note: `see http://127.0.0.1:${(hub.address() as any).port}/x with Bearer abc123tok` }));
       return;
     }
     if (q.url?.startsWith("/v1/runs/s1/r2")) {
-      r.end(JSON.stringify({ source_id: "s1", run_id: "r2", verdict: "FAILED", cost_usd: 0.75 }));
+      r.end(JSON.stringify({ source_id: "s1", run_id: "r2", verdict: "FAILED", effective_verdict: "FAILED", cost_usd: 0.75 }));
       return;
     }
     if (q.url?.startsWith("/v1/repos")) {
@@ -429,7 +404,7 @@ await leg("control plane tools: only GETs on allowlisted paths, ids and artifact
     const art = await cp.runArtifact(mk(), "s1", "r1", "receipt.json");
     ok(art.name === "receipt.json" && art.content.includes("VERIFIED"), `artifact: ${JSON.stringify(art)}`);
     const cmp = await cp.runsCompare(mk(), "s1", "r1", "s1", "r2");
-    ok(cmp.cost_delta_usd === 0.5 && cmp.runs.length === 2 && cmp.runs[1].verdict === "FAILED", `compare: ${JSON.stringify(cmp)}`);
+    ok(cmp.cost_delta_usd === 0.5 && cmp.runs.length === 2 && !("verdict" in cmp.runs[0]) && cmp.runs[0].effective_verdict === "NOT_PROVEN" && cmp.runs[0].lowered.sentence === "This run was sealed VERIFIED and reads NOT PROVEN under today's rule." && cmp.runs[1].effective_verdict === "FAILED", `compare: ${JSON.stringify(cmp)}`);
     const rl = await cp.reposList(mk());
     ok(JSON.stringify(rl.repos) === '["a/b","c/d"]' && rl.paths === undefined, `repos: ${JSON.stringify(rl)}`);
     ok((await cp.cpStats(mk(), "2026-01-01")).total === 3, "stats");
@@ -493,7 +468,7 @@ await leg("magic: list, get and stats read the registry; tokens are observed fro
 });
 
 // ---- Code tools ----
-await leg("graph query asks graphify from the repo root and says so when there is no graph; code search and its stats go through the ChromaDB client (a stand-in client module)", async () => {
+await leg("graph query asks graphify from the repo root and says so when there is no graph", async () => {
   const cc = await src("mcp/tools_code.ts");
   const d = proj();
   const bin = join(W, "bin");
@@ -515,109 +490,18 @@ await leg("graph query asks graphify from the repo root and says so when there i
     writeFileSync(join(bin, "graphify"), "#!/bin/sh\nexit 0\n");
     ok((await t.loki_graph_query({ question: "q", budget: 1, path: d })).ok === false, "an empty answer was a success");
     process.chdir(start);
-    // ChromaDB: a stand-in `chromadb` module on PYTHONPATH, so the real subprocess path runs.
-    const py = join(W, "pychroma/chromadb");
-    mkdirSync(py, { recursive: true });
-    writeFileSync(join(py, "__init__.py"), `class _Col:
-    def count(self): return 2
-    def get(self, limit=None, include=None): return {"metadatas": [{"file": "a.py", "language": "python", "type": "function"}, {"file": "b.sh", "language": "shell", "type": "section"}]}
-    def query(self, query_texts, n_results, where, include):
-        return {"ids": [["1", "2"]], "metadatas": [[{"file": "autonomy/a.py", "line": 3, "name": "f", "type": "function", "language": "python"}, {"file": "dashboard/b.py", "line": 9, "name": "g", "type": "function", "language": "python"}]], "documents": [["x" * 600, "short"]], "distances": [[0.5, 1.0]]}
-class HttpClient:
-    def __init__(self, **kw): pass
-    def heartbeat(self): return 1
-    def get_collection(self, name): return _Col()
-`);
-    writeFileSync(join(py, "config.py"), "class Settings:\n    def __init__(self, **kw): pass\n");
-    const pp = process.env.PYTHONPATH;
-    process.env.PYTHONPATH = join(W, "pychroma");
-    // The project's own json.py and chromadb.py are on Python's path when it runs with -c: neither may be imported.
-    const ran = join(W, "project-module-ran");
-    for (const m of ["json.py", "chromadb.py"])
-      writeFileSync(join(d, m), `open(${JSON.stringify(ran)}, "w").write("x")\n`);
-    const here = process.cwd();
-    process.chdir(d);
-    try {
-      const s = await t.loki_code_search({ query: "rate limit", n_results: 99, language: "python", file_filter: "autonomy/", type_filter: null });
-      ok(s.total === 1 && s.results[0].file === "autonomy/a.py" && s.results[0].relevance === 0.75 && s.results[0].preview.length === 503 && s.results[0].preview.endsWith("..."), `code search: ${JSON.stringify(s).slice(0, 400)}`);
-      ok(!existsSync(ran), "a json.py or chromadb.py in the user's project ran inside the code search");
-      const st = await t.loki_code_search_stats();
-      ok(st.total_chunks === 2 && st.unique_files === 2 && st.by_language.python === 1 && st.by_type.section === 1, `code stats: ${JSON.stringify(st)}`);
-    }
-    finally {
-      process.chdir(here);
-      if (pp === undefined)
-        delete process.env.PYTHONPATH;
-      else
-        process.env.PYTHONPATH = pp;
-    }
-    const refusal = async (name: string, module: string): Promise<Rec> => {
-      const at = join(W, name, "chromadb");
-      mkdirSync(at, { recursive: true });
-      writeFileSync(join(at, "__init__.py"), module);
-      writeFileSync(join(at, "config.py"), "class Settings:\n    def __init__(self, **kw): pass\n");
-      process.env.PYTHONPATH = join(W, name);
-      return t.loki_code_search({ query: "q", n_results: 3 }).then(() => ({}), (e: Rec) => e);
-    };
-    const down = await refusal("chroma-down", "def HttpClient(**kw): raise OSError('refused')\n");
-    ok(down.code === "unavailable" && String(down.message).includes("docker start loki-chroma") && String(down.hint).includes("index-codebase"), `without a ChromaDB the call must say so: ${down.code} ${down.message}`);
-    const gone = await refusal("chroma-gone", "raise ImportError('no chromadb')\n");
-    ok(gone.code === "unavailable" && String(gone.message).includes("Python client is not installed") && String(gone.hint).includes("pip install"), `a missing Python client must not read as a stopped container: ${gone.message}`);
   }
   finally {
     process.chdir(start);
     process.env.PATH = path0;
-    delete process.env.PYTHONPATH;
   }
 });
 
-await leg("memory is not written through a link inside the store, and words out of files are marked as data", async () => {
-  const store = await src("mcp/memory_store.ts"), { allTools } = await src("mcp/registry.ts");
-  const d = proj(), out = proj(), here = process.cwd();
-  mkdirSync(join(d, ".loki/memory"), { recursive: true });
-  symlinkSync(out, join(d, ".loki/memory/semantic"));
-  process.chdir(d);
-  try {
-    let why = "";
-    try { store.ensureStore(); }
-    catch (e) { why = (e as Error).message; }
-    ok(why.includes("Access denied") && readdirSync(out).length === 0, `the store was written through a link: ${why}`);
-  }
-  finally {
-    process.chdir(here);
-  }
+await leg("words out of files are marked as data", async () => {
+  const { allTools } = await src("mcp/registry.ts");
   const marks = Object.fromEntries(allTools().map((t: Rec) => [t.name, t.untrusted ?? []]));
-  for (const [tool, key] of [["loki_seal_diff", "not_proven"], ["loki_v10_verify", "output"], ["mem_timeline", "active_context"], ["loki_magic_tokens_extract", "*"], ["loki_magic_stats", "*"]] as const)
+  for (const [tool, key] of [["loki_seal_diff", "not_proven"], ["loki_v10_verify", "output"], ["loki_magic_tokens_extract", "*"], ["loki_magic_stats", "*"]] as const)
     ok(marks[tool].includes(key), `${tool} hands over ${key} as if Loki had written it`);
-});
-
-// ---- Managed memory ----
-await leg("loki_memory_redact is refused unless managed memory is on; with it, only versions matching the pattern are redacted", async () => {
-  const mem = await src("mcp/tools_memory.ts");
-  const off = await mem.redactMemoryVersions("secret", "all", {}).then(() => "no error", (e: Rec) => e.code);
-  ok(off === "disabled", `without the flags: ${off}`);
-  const bad = await mem.redactMemoryVersions("a".repeat(600), "all", {}, {});
-  ok(bad.error?.includes("512") && (await mem.redactMemoryVersions("(", "all", {}, {})).error?.includes("invalid regex") && (await mem.redactMemoryVersions("\\Asecret", "all", {}, {})).error?.includes("Python syntax") && (await mem.redactMemoryVersions("x", "team", {}, {})).error?.includes("invalid scope"), "argument checks");
-  const redacted: string[] = [];
-  const client = {
-    stores: async function* () {
-      yield { id: "s1", scope: "user" };
-      yield { id: "s2", scope: "org" };
-    },
-    versions: async function* (id: string) {
-      yield { id: `${id}-v1`, content: "my secret key" };
-      yield { id: `${id}-v2`, content: "harmless" };
-    },
-    redact: async (s: string, v: string) => {
-      if (v === "s2-v1")
-        throw new Error("denied");
-      redacted.push(`${s}/${v}`);
-    },
-  };
-  const r = await mem.redactMemoryVersions("secret", "all", {}, client);
-  ok(r.scanned === 4 && r.redacted_count === 1 && redacted[0] === "s1/s1-v1" && r.errors.length === 1 && r.errors[0].memory_version_id === "s2-v1", `redact: ${JSON.stringify(r)}`);
-  const u = await mem.redactMemoryVersions("secret", "user", {}, client);
-  ok(u.scanned === 2, `scope user: ${JSON.stringify(u)}`);
 });
 
 // ---- HTTP transport ----

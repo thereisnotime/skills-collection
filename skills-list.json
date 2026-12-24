@@ -11210,8 +11210,8 @@
       "description": "Execute a plan or concrete work prompt end-to-end. Use when implementing from a plan document, a spec path, or a clear build request; use ce-debug for open-ended bugs. Use when an outer orchestrator n",
       "path": "EveryInc--compound-engineering-plugin/skills/ce-work/SKILL.md",
       "remote_path": "skills/ce-work/SKILL.md",
-      "lines": 65,
-      "words": 1137,
+      "lines": 67,
+      "words": 1164,
       "code_blocks": 0,
       "languages": []
     },
@@ -12146,8 +12146,8 @@
       "description": "\"Guides researchers through Socratic questioning to clarify and sharpen their research thinking\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/socratic_mentor_agent.md",
       "remote_path": "deep-research/agents/socratic_mentor_agent.md",
-      "lines": 765,
-      "words": 8208,
+      "lines": 767,
+      "words": 8380,
       "code_blocks": 6,
       "languages": [
         "markdown"
@@ -12462,7 +12462,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/draft_writer_agent.md",
       "remote_path": "academic-paper/agents/draft_writer_agent.md",
       "lines": 689,
-      "words": 8468,
+      "words": 8519,
       "code_blocks": 10,
       "languages": [
         "json",
@@ -22058,12 +22058,12 @@
     },
     {
       "name": "accounting",
-      "description": "\"Process receipts, track expenses in Google Sheets, reconcile records, and generate entertainment supplement tables for Field Museum procurement card accounting\"",
+      "description": "\"Process receipts, track expenses in Google Sheets, reconcile records, code p-card charges in SmartData, and generate entertainment supplement tables for Field Museum procurement card accounting\"",
       "path": "brunoasm--my_claude_skills/accounting/SKILL.md",
       "remote_path": "accounting/SKILL.md",
-      "lines": 406,
-      "words": 3785,
-      "code_blocks": 10,
+      "lines": 441,
+      "words": 4478,
+      "code_blocks": 9,
       "languages": [
         "bash",
         "yaml"
@@ -22603,13 +22603,13 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/SKILL.full.md",
       "remote_path": "SKILL.full.md",
-      "lines": 1405,
-      "words": 32050,
+      "lines": 1407,
+      "words": 32314,
       "code_blocks": 1,
       "languages": [
         "bash"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22623,7 +22623,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22631,11 +22631,11 @@
       "description": "Audit and rewrite content to remove AI writing patterns (\"AI-isms\"). Use this skill when asked to \"remove AI-isms,\" \"clean up AI writing,\" \"edit writing for AI patterns,\" \"audit writing for AI tells,\"",
       "path": "conorbronsdon--avoid-ai-writing/dist/avoid-ai-writing.md",
       "remote_path": "dist/avoid-ai-writing.md",
-      "lines": 1402,
-      "words": 31720,
+      "lines": 1404,
+      "words": 31984,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22649,7 +22649,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22663,7 +22663,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22675,7 +22675,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22687,7 +22687,7 @@
       "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22699,7 +22699,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22714,7 +22714,7 @@
         "bash",
         "js"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22726,7 +22726,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22740,7 +22740,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     },
     {
@@ -22752,7 +22752,7 @@
       "words": 5703,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.42.0",
+      "version": "3.43.0",
       "license": "MIT"
     }
   ],
@@ -28567,7 +28567,7 @@
       "path": "sanity-io--agent-toolkit/commands/deploy-schema.md",
       "remote_path": "commands/deploy-schema.md",
       "lines": 60,
-      "words": 233,
+      "words": 270,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -29254,8 +29254,8 @@
       "description": ">",
       "path": "stripe--ai/skills/stripe-projects/SKILL.md",
       "remote_path": "skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29386,8 +29386,8 @@
       "description": ">",
       "path": "stripe--ai/providers/grok/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/grok/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29508,8 +29508,8 @@
       "description": ">",
       "path": "stripe--ai/providers/cursor/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/cursor/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29630,8 +29630,8 @@
       "description": ">",
       "path": "stripe--ai/providers/gemini/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/gemini/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29752,8 +29752,8 @@
       "description": ">",
       "path": "stripe--ai/providers/claude/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/claude/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29874,8 +29874,8 @@
       "description": ">",
       "path": "stripe--ai/providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/agent-plugins/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -29996,8 +29996,8 @@
       "description": ">",
       "path": "stripe--ai/providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
       "remote_path": "providers/antigravity/plugin/skills/stripe-projects/SKILL.md",
-      "lines": 81,
-      "words": 863,
+      "lines": 80,
+      "words": 861,
       "code_blocks": 0,
       "languages": []
     },
@@ -33770,12 +33770,10 @@
       "description": "Runs an autonomous software factory that knows what it is supposed to deliver and proves it did, with a signed receipt. Use when the user says Loki Mode or asks to build, fix or verify software autono",
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 115,
-      "words": 1380,
-      "code_blocks": 3,
-      "languages": [
-        "bash"
-      ]
+      "lines": 16,
+      "words": 194,
+      "code_blocks": 0,
+      "languages": []
     },
     {
       "name": "Feature Request",
@@ -62382,7 +62380,7 @@
         "bash",
         "json"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -62744,7 +62742,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -62825,7 +62823,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -63662,7 +63660,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -64310,6 +64308,20 @@
       "license": "MIT"
     },
     {
+      "name": "taskade-rate-limits",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-rate-limits/SKILL.md",
+      "remote_path": "skills/.curated/taskade-rate-limits/SKILL.md",
+      "lines": 86,
+      "words": 672,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "techsmith-deploy-integration",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/techsmith-deploy-integration/SKILL.md",
@@ -64411,7 +64423,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -64752,7 +64764,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -65742,7 +65754,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -66313,7 +66325,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -67320,7 +67332,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-local-dev-loop/SKILL.md",
       "remote_path": "skills/.curated/supabase-local-dev-loop/SKILL.md",
       "lines": 317,
-      "words": 1210,
+      "words": 1214,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -67328,7 +67340,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -67762,7 +67774,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -67964,6 +67976,21 @@
         "typescript"
       ],
       "version": "2.7.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-deploy-integration",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-deploy-integration/SKILL.md",
+      "remote_path": "skills/.curated/taskade-deploy-integration/SKILL.md",
+      "lines": 110,
+      "words": 681,
+      "code_blocks": 2,
+      "languages": [
+        "javascript",
+        "text"
+      ],
+      "version": "1.0.0",
       "license": "MIT"
     },
     {
@@ -68389,6 +68416,21 @@
         "typescript"
       ],
       "version": "1.20.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-common-errors",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-common-errors/SKILL.md",
+      "remote_path": "skills/.curated/taskade-common-errors/SKILL.md",
+      "lines": 89,
+      "words": 657,
+      "code_blocks": 2,
+      "languages": [
+        "json",
+        "text"
+      ],
+      "version": "1.0.0",
       "license": "MIT"
     },
     {
@@ -69141,10 +69183,10 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/validating-cors-policies/SKILL.md",
       "remote_path": "skills/.curated/validating-cors-policies/SKILL.md",
       "lines": 92,
-      "words": 781,
+      "words": 786,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.24.0",
+      "version": "1.25.0",
       "license": "MIT"
     },
     {
@@ -69811,7 +69853,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -69931,6 +69973,21 @@
         "typescript"
       ],
       "version": "2.7.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-hello-world",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-hello-world/SKILL.md",
+      "remote_path": "skills/.curated/taskade-hello-world/SKILL.md",
+      "lines": 97,
+      "words": 664,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
       "license": "MIT"
     },
     {
@@ -70154,7 +70211,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -70169,7 +70226,7 @@
         "bash",
         "yaml"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -71494,7 +71551,7 @@
         "markdown",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -73791,7 +73848,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -74324,7 +74381,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -75196,7 +75253,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -76007,7 +76064,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -76326,7 +76383,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -76967,14 +77024,14 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-enterprise-rbac/SKILL.md",
       "remote_path": "skills/.curated/supabase-enterprise-rbac/SKILL.md",
-      "lines": 153,
-      "words": 1085,
+      "lines": 156,
+      "words": 1098,
       "code_blocks": 4,
       "languages": [
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -77079,7 +77136,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -77616,6 +77673,21 @@
       "license": "MIT"
     },
     {
+      "name": "taskade-install-auth",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-install-auth/SKILL.md",
+      "remote_path": "skills/.curated/taskade-install-auth/SKILL.md",
+      "lines": 98,
+      "words": 856,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "building-gitops-workflows",
       "description": "'Execute use when constructing GitOps workflows using ArgoCD or Flux.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/building-gitops-workflows/SKILL.md",
@@ -77748,7 +77820,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -78350,7 +78422,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -79446,7 +79518,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -79625,14 +79697,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-performance-tuning/SKILL.md",
       "remote_path": "skills/.curated/supabase-performance-tuning/SKILL.md",
       "lines": 359,
-      "words": 1661,
+      "words": 1687,
       "code_blocks": 19,
       "languages": [
         "bash",
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -79832,7 +79904,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -80303,7 +80375,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -80319,7 +80391,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -80669,7 +80741,7 @@
         "bash",
         "text"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -81072,7 +81144,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -81154,6 +81226,21 @@
         "typescript"
       ],
       "version": "1.13.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-core-workflow-a",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-core-workflow-a/SKILL.md",
+      "remote_path": "skills/.curated/taskade-core-workflow-a/SKILL.md",
+      "lines": 95,
+      "words": 814,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
       "license": "MIT"
     },
     {
@@ -81294,7 +81381,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -81838,14 +81925,14 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-advanced-troubleshooting/SKILL.md",
       "remote_path": "skills/.curated/supabase-advanced-troubleshooting/SKILL.md",
-      "lines": 249,
-      "words": 1414,
+      "lines": 252,
+      "words": 1449,
       "code_blocks": 5,
       "languages": [
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -81981,7 +82068,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -82464,7 +82551,7 @@
       "languages": [
         "sql"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -82790,7 +82877,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -82805,6 +82892,20 @@
         "typescript"
       ],
       "version": "1.6.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-core-workflow-b",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-core-workflow-b/SKILL.md",
+      "remote_path": "skills/.curated/taskade-core-workflow-b/SKILL.md",
+      "lines": 87,
+      "words": 834,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ],
+      "version": "1.0.0",
       "license": "MIT"
     },
     {
@@ -82862,7 +82963,7 @@
         "bash",
         "text"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -83182,7 +83283,7 @@
       "words": 865,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -84175,7 +84276,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -85474,7 +85575,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -85614,7 +85715,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -86372,6 +86473,21 @@
       "license": "MIT"
     },
     {
+      "name": "taskade-webhooks-events",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/taskade-webhooks-events/SKILL.md",
+      "remote_path": "skills/.curated/taskade-webhooks-events/SKILL.md",
+      "lines": 102,
+      "words": 764,
+      "code_blocks": 2,
+      "languages": [
+        "javascript",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "evernote-core-workflow-b",
       "description": "'Execute Evernote secondary workflow: Search and Retrieval.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/evernote-core-workflow-b/SKILL.md",
@@ -86542,7 +86658,7 @@
         "json",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -86924,7 +87040,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -87567,7 +87683,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -87828,7 +87944,7 @@
         "sql",
         "text"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -88146,7 +88262,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -88782,7 +88898,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -89163,7 +89279,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -90033,7 +90149,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -90629,7 +90745,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -90951,7 +91067,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -91247,13 +91363,13 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/supabase-schema-from-requirements/SKILL.md",
       "remote_path": "skills/.curated/supabase-schema-from-requirements/SKILL.md",
       "lines": 159,
-      "words": 962,
+      "words": 992,
       "code_blocks": 3,
       "languages": [
         "bash",
         "sql"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -91663,7 +91779,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -91731,7 +91847,7 @@
       "words": 1697,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -91837,7 +91953,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -93989,7 +94105,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -94005,7 +94121,7 @@
         "diff",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -104969,10 +105085,10 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/security/cors-policy-validator/skills/validating-cors-policies/SKILL.md",
       "remote_path": "plugins/security/cors-policy-validator/skills/validating-cors-policies/SKILL.md",
       "lines": 92,
-      "words": 781,
+      "words": 786,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.24.0",
+      "version": "1.25.0",
       "license": "MIT"
     },
     {
@@ -105033,7 +105149,7 @@
         "bash",
         "json"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105048,7 +105164,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105062,7 +105178,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105076,7 +105192,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105091,7 +105207,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105107,7 +105223,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105121,7 +105237,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105137,7 +105253,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105152,7 +105268,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105166,7 +105282,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105181,7 +105297,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105196,7 +105312,7 @@
         "bash",
         "text"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105212,7 +105328,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105227,7 +105343,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105242,7 +105358,7 @@
         "bash",
         "text"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105256,7 +105372,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105271,7 +105387,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105287,7 +105403,7 @@
         "json",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105301,7 +105417,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105315,7 +105431,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105331,7 +105447,7 @@
         "text",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105346,7 +105462,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105361,7 +105477,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105376,7 +105492,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105391,7 +105507,7 @@
         "bash",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -105407,7 +105523,7 @@
         "diff",
         "yaml"
       ],
-      "version": "3.33.0",
+      "version": "3.34.0",
       "license": "MIT"
     },
     {
@@ -113379,11 +113495,11 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/governed-second-brain/skills/brain/SKILL.md",
       "remote_path": "plugins/mcp/governed-second-brain/skills/brain/SKILL.md",
-      "lines": 155,
-      "words": 1060,
+      "lines": 164,
+      "words": 1178,
       "code_blocks": 4,
       "languages": [],
-      "version": "1.2.1",
+      "version": "1.2.2",
       "license": "Apache-2.0"
     },
     {
@@ -113391,11 +113507,11 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/governed-second-brain/skills/brain-save/SKILL.md",
       "remote_path": "plugins/mcp/governed-second-brain/skills/brain-save/SKILL.md",
-      "lines": 174,
-      "words": 1454,
+      "lines": 178,
+      "words": 1563,
       "code_blocks": 2,
       "languages": [],
-      "version": "1.0.1",
+      "version": "1.0.2",
       "license": "Apache-2.0"
     },
     {
@@ -113646,6 +113762,120 @@
         "bash"
       ],
       "version": "\"0.2.0\"",
+      "license": "MIT"
+    },
+    {
+      "name": "tiktok-post",
+      "description": "Use when the user wants to upload or schedule a TikTok video through Publora, with privacy, comment, duet, stitch and commercial-disclosure settings. Video runs 3 seconds to 10 minutes at 23+ FPS; car",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/tiktok-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/tiktok-post/SKILL.md",
+      "lines": 153,
+      "words": 915,
+      "code_blocks": 4,
+      "languages": [],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "linkedin-analytics",
+      "description": "Analyze LinkedIn performance and manage engagement through Publora. Use when the user asks how a LinkedIn post or account performed (impressions, reach, reactions, comments, reshares, follower growth)",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/linkedin-analytics/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/linkedin-analytics/SKILL.md",
+      "lines": 217,
+      "words": 1315,
+      "code_blocks": 5,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "social-post",
+      "description": "Use when the user wants to post or schedule to YouTube, a Facebook Page or Mastodon through Publora. YouTube needs a video on every post, Facebook publishes to Pages only, Mastodon caps at 500 charact",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/social-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/social-post/SKILL.md",
+      "lines": 225,
+      "words": 1170,
+      "code_blocks": 9,
+      "languages": [
+        "json"
+      ],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "x-post",
+      "description": "Use when the user wants to post or schedule to X (Twitter) through Publora, including threads auto-split past 280 characters, up to 4 images, or a video up to 140 seconds. X needs a paid Publora plan.",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/x-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/x-post/SKILL.md",
+      "lines": 162,
+      "words": 949,
+      "code_blocks": 5,
+      "languages": [],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "telegram-post",
+      "description": "Use when the user wants to post or schedule to a Telegram channel or group through Publora, using a bot. Covers Telegram markdown, silent delivery, link previews and forward protection. Bot API caps m",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/telegram-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/telegram-post/SKILL.md",
+      "lines": 151,
+      "words": 959,
+      "code_blocks": 6,
+      "languages": [
+        "code"
+      ],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "threads-post",
+      "description": "Create and schedule Threads posts, multi-part chains, image carousels and reply control via Publora MCP. Use when the user wants to post to Meta's Threads, including long content that Publora splits i",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/threads-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/threads-post/SKILL.md",
+      "lines": 154,
+      "words": 1179,
+      "code_blocks": 4,
+      "languages": [],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "instagram-post",
+      "description": "'Use when the user wants to post or schedule to Instagram through Publora: a single image, a 2-10 image carousel, a Reel or a Story. Requires a Business account and an image or video; text-only posts ",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/instagram-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/instagram-post/SKILL.md",
+      "lines": 153,
+      "words": 961,
+      "code_blocks": 5,
+      "languages": [],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "linkedin-post",
+      "description": "'Use when the user wants to publish or schedule a LinkedIn post through Publora: text, a multi-image grid, a video, a PDF document, or @mentions. Not for analytics, reactions, comments or reshares (us",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/linkedin-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/linkedin-post/SKILL.md",
+      "lines": 132,
+      "words": 842,
+      "code_blocks": 6,
+      "languages": [],
+      "version": "1.0.5",
+      "license": "MIT"
+    },
+    {
+      "name": "bluesky-post",
+      "description": "Use when the user wants to post or schedule to Bluesky through Publora. Handles the 300-character cap, auto-detected hashtags and links, up to 4 images, and videos. Alt text cannot be set through the ",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/publora/skills/bluesky-post/SKILL.md",
+      "remote_path": "plugins/mcp/publora/skills/bluesky-post/SKILL.md",
+      "lines": 149,
+      "words": 960,
+      "code_blocks": 5,
+      "languages": [],
+      "version": "1.0.5",
       "license": "MIT"
     },
     {
@@ -120869,7 +121099,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120883,7 +121113,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120898,7 +121128,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120907,7 +121137,7 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-local-dev-loop/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-local-dev-loop/SKILL.md",
       "lines": 317,
-      "words": 1210,
+      "words": 1214,
       "code_blocks": 18,
       "languages": [
         "bash",
@@ -120915,7 +121145,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120930,7 +121160,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120944,7 +121174,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120959,7 +121189,7 @@
         "bash",
         "yaml"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120975,7 +121205,7 @@
         "markdown",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -120989,7 +121219,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121003,7 +121233,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121011,14 +121241,14 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-enterprise-rbac/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-enterprise-rbac/SKILL.md",
-      "lines": 153,
-      "words": 1085,
+      "lines": 156,
+      "words": 1098,
       "code_blocks": 4,
       "languages": [
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121032,7 +121262,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121050,7 +121280,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121059,14 +121289,14 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-performance-tuning/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-performance-tuning/SKILL.md",
       "lines": 359,
-      "words": 1661,
+      "words": 1687,
       "code_blocks": 19,
       "languages": [
         "bash",
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121083,7 +121313,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121100,7 +121330,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121116,7 +121346,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121131,7 +121361,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121139,14 +121369,14 @@
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-advanced-troubleshooting/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-advanced-troubleshooting/SKILL.md",
-      "lines": 249,
-      "words": 1414,
+      "lines": 252,
+      "words": 1449,
       "code_blocks": 5,
       "languages": [
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121160,7 +121390,7 @@
       "languages": [
         "sql"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121175,7 +121405,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121187,7 +121417,7 @@
       "words": 865,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121203,7 +121433,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121218,7 +121448,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121234,7 +121464,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121250,7 +121480,7 @@
         "sql",
         "text"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121265,7 +121495,7 @@
         "sql",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121274,13 +121504,13 @@
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/supabase-pack/skills/supabase-schema-from-requirements/SKILL.md",
       "remote_path": "plugins/saas-packs/supabase-pack/skills/supabase-schema-from-requirements/SKILL.md",
       "lines": 159,
-      "words": 962,
+      "words": 992,
       "code_blocks": 3,
       "languages": [
         "bash",
         "sql"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121296,7 +121526,7 @@
         "text",
         "typescript"
       ],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -121308,7 +121538,7 @@
       "words": 1697,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.56.0",
+      "version": "1.57.0",
       "license": "MIT"
     },
     {
@@ -138771,6 +139001,124 @@
       "license": "MIT"
     },
     {
+      "name": "taskade-rate-limits",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-rate-limits/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-rate-limits/SKILL.md",
+      "lines": 86,
+      "words": 672,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-deploy-integration",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-deploy-integration/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-deploy-integration/SKILL.md",
+      "lines": 110,
+      "words": 681,
+      "code_blocks": 2,
+      "languages": [
+        "javascript",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-common-errors",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-common-errors/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-common-errors/SKILL.md",
+      "lines": 89,
+      "words": 657,
+      "code_blocks": 2,
+      "languages": [
+        "json",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-hello-world",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-hello-world/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-hello-world/SKILL.md",
+      "lines": 97,
+      "words": 664,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-install-auth",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-install-auth/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-install-auth/SKILL.md",
+      "lines": 98,
+      "words": 856,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-core-workflow-a",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-core-workflow-a/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-core-workflow-a/SKILL.md",
+      "lines": 95,
+      "words": 814,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-core-workflow-b",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-core-workflow-b/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-core-workflow-b/SKILL.md",
+      "lines": 87,
+      "words": 834,
+      "code_blocks": 1,
+      "languages": [
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "taskade-webhooks-events",
+      "description": ">-",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/taskade-pack/skills/taskade-webhooks-events/SKILL.md",
+      "remote_path": "plugins/saas-packs/taskade-pack/skills/taskade-webhooks-events/SKILL.md",
+      "lines": 102,
+      "words": 764,
+      "code_blocks": 2,
+      "languages": [
+        "javascript",
+        "text"
+      ],
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "anima-local-dev-loop",
       "description": "'Set up iterative design-to-code development loop with Anima SDK.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/anima-pack/skills/anima-local-dev-loop/SKILL.md",
@@ -146644,6 +146992,16 @@
       ]
     },
     {
+      "name": "saas-pricing-to-signup",
+      "description": "Build a SaaS pricing page with billing toggle or volume slider that reliably preserves plan, interval, and usage selection across navigation into signup and page reloads.",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/saas-pricing-to-signup/SKILL.md",
+      "remote_path": "skills/saas-pricing-to-signup/SKILL.md",
+      "lines": 34,
+      "words": 336,
+      "code_blocks": 0,
+      "languages": []
+    },
+    {
       "name": "rust-systems",
       "description": "Rust systems programming patterns including ownership, traits, async runtime, error handling, and unsafe guidelines",
       "path": "rohitg00--awesome-claude-code-toolkit/skills/rust-systems/SKILL.md",
@@ -146692,6 +147050,18 @@
       ],
       "version": "3.2.0",
       "license": "MIT"
+    },
+    {
+      "name": "dual-width-verify",
+      "description": "Run a deterministic 1440px desktop and 390px mobile visual and DOM audit after building or modifying any web page.",
+      "path": "rohitg00--awesome-claude-code-toolkit/skills/dual-width-verify/SKILL.md",
+      "remote_path": "skills/dual-width-verify/SKILL.md",
+      "lines": 109,
+      "words": 673,
+      "code_blocks": 1,
+      "languages": [
+        "js"
+      ]
     },
     {
       "name": "golang-idioms",
@@ -147912,8 +148282,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ai-quota-calibrator/SKILL.md",
       "remote_path": "ai-quota-calibrator/SKILL.md",
-      "lines": 160,
-      "words": 1076,
+      "lines": 174,
+      "words": 1207,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -148028,7 +148398,7 @@
       "path": "daymade--claude-code-skills/github-ops/SKILL.md",
       "remote_path": "github-ops/SKILL.md",
       "lines": 295,
-      "words": 2447,
+      "words": 2452,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -148143,8 +148513,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/github-review-pr/SKILL.md",
       "remote_path": "github-review-pr/SKILL.md",
-      "lines": 674,
-      "words": 5078,
+      "lines": 712,
+      "words": 5409,
       "code_blocks": 17,
       "languages": [
         "bash",
@@ -148225,8 +148595,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/git-safety-net/SKILL.md",
       "remote_path": "git-safety-net/SKILL.md",
-      "lines": 1081,
-      "words": 12635,
+      "lines": 1083,
+      "words": 12662,
       "code_blocks": 14,
       "languages": [
         "bash"
@@ -148323,9 +148693,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/lark-cli-router/SKILL.md",
       "remote_path": "lark-cli-router/SKILL.md",
-      "lines": 309,
-      "words": 2387,
-      "code_blocks": 5,
+      "lines": 361,
+      "words": 2797,
+      "code_blocks": 6,
       "languages": [
         "bash"
       ]
@@ -148384,8 +148754,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/varun-reset-antigravity/SKILL.md",
       "remote_path": "varun-reset-antigravity/SKILL.md",
-      "lines": 150,
-      "words": 762,
+      "lines": 152,
+      "words": 847,
       "code_blocks": 3,
       "languages": [
         "bash"
@@ -148457,8 +148827,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/frontend-visual-qa/SKILL.md",
       "remote_path": "frontend-visual-qa/SKILL.md",
-      "lines": 836,
-      "words": 6410,
+      "lines": 857,
+      "words": 6600,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -148531,9 +148901,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1577,
-      "words": 17422,
-      "code_blocks": 77,
+      "lines": 1612,
+      "words": 17894,
+      "code_blocks": 79,
       "languages": [
         "bash",
         "json",
@@ -149800,10 +150170,24 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/SKILL.md",
       "remote_path": "daymade-macos/macos-watchdog/SKILL.md",
-      "lines": 363,
-      "words": 6436,
+      "lines": 377,
+      "words": 6940,
       "code_blocks": 0,
       "languages": []
+    },
+    {
+      "name": "deterministic-engine-escalation",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/daymade-macos/macos-watchdog/references/deterministic-engine-escalation.md",
+      "remote_path": "daymade-macos/macos-watchdog/references/deterministic-engine-escalation.md",
+      "lines": 303,
+      "words": 1635,
+      "code_blocks": 4,
+      "languages": [
+        "bash",
+        "json",
+        "python"
+      ]
     },
     {
       "name": "event-driven-observers",
@@ -149973,8 +150357,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-code-hooks/SKILL.md",
       "remote_path": "daymade-claude-code/claude-code-hooks/SKILL.md",
-      "lines": 1506,
-      "words": 16220,
+      "lines": 1516,
+      "words": 16279,
       "code_blocks": 11,
       "languages": [
         "bash",

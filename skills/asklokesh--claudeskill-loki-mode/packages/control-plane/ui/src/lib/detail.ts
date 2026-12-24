@@ -1,12 +1,11 @@
 // The work detail's own data: a run's events (paged, then live), the receipt verify and download calls, and the pure readings the detail tabs draw
 // (the stage bar, the running sentence, cost per stage, the plain feed). New file: api.ts belongs to the Foundation lane and has no client for the
 // events, run stream, verify or artifact routes; these use its exported authToken and failIfNotOk so every call is authorised and worded the same way.
-import { authToken, failIfNotOk, type RunDetail, type RunRow, type TimelineStage } from "../api";
-import { STAGES, STAGE_MAP, duration, stageIndex } from "./model";
+import { authToken, base, failIfNotOk, type Lowered, type RunDetail, type RunRow, type TimelineStage } from "../api";
+import { STAGES, STAGE_MAP, duration, moneyText, stageIndex, type RunSection } from "./model";
 
-const base = (): string => (globalThis as { LOKI_CONTROL_BASE?: string }).LOKI_CONTROL_BASE ?? "";
-const headers = (extra: Record<string, string> = {}): Record<string, string> => { const t = authToken(); return t ? { ...extra, authorization: `Bearer ${t}` } : extra; };
-const runPath = (source: string, run: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}`;
+export const headers = (extra: Record<string, string> = {}): Record<string, string> => { const t = authToken(); return t ? { ...extra, authorization: `Bearer ${t}` } : extra; };
+export const runPath = (source: string, run: string): string => `/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}`;
 
 /** One event as GET .../events and .../stream send it. */
 export interface RunEvent { seq: number; ts: string; type: string; stage: string | null; data: Record<string, unknown> }
@@ -14,8 +13,10 @@ export interface RunEvent { seq: number; ts: string; type: string; stage: string
 /** The event a run sends while it works: an event type, not words for a page. */
 export const BEAT = "heartbeat";
 /** Only the event types the detail reads are kept, so a long run's heartbeats and check results do not fill memory. */
-const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "receipt.sealed", "pr.opened", "issue.preflight", BEAT, "cost", "spend.now", "blocked", "fix.round", "next.decided", "route.escalated", "wall.sealed"]);
-export const keepEvent = (e: RunEvent): boolean => KEEP.has(e.type);
+const KEEP = new Set(["run.started", "run.resumed", "run.completed", "stage.started", "stage.completed", "stage.skipped", "stage.failed", "contract.frozen", "session.started", "session.stalled", "proof.rerun", "proof.kept", "receipt.sealed", "pr.opened", "issue.preflight", BEAT, "cost", "spend.now", "blocked", "fix.round", "next.decided", "route.escalated", "wall.sealed", "judge"]);
+/** A wait for a model provider that could not be reached, once per wait: its beats say nothing new. */
+const providerAway = (e: Pick<RunEvent, "type" | "data">): boolean => e.type === "session.waiting" && e.data?.reason === "provider_away" && e.data.heartbeat !== true;
+export const keepEvent = (e: RunEvent): boolean => KEEP.has(e.type) || providerAway(e);
 const MAX_KEPT = 2000;
 /** The newest MAX_KEPT events, the oldest heartbeats dropped first: a run of many hours sends thousands, and its rounds and dollars are counted from the rest. */
 function capped(es: RunEvent[]): RunEvent[] {
@@ -125,30 +126,40 @@ export function mergeEvents(have: readonly RunEvent[], add: readonly RunEvent[])
   return capped(out);
 }
 
-/** POST .../verify (loopback only): the engine's own receipt check. */
-export interface VerifyResult { verdict: string; integrity: string; outcome: string; reasons: string[]; receipt_sha256: string | null; verified_at: string }
+/** POST .../verify: the engine's own receipt check. */
+export interface VerifyResult { verdict: string; integrity: string; outcome: string; /** the verdict that was signed, and why today's rules read it lower, when they do */ signed?: string | null; read_why?: string | null; /** the word the list and the page show */ effective_verdict?: string | null; lowered?: Lowered | null; /** this check lowered the run */ lowered_now?: boolean; reasons: string[]; receipt_sha256: string | null; verified_at: string }
 export async function verifyReceipt(source: string, run: string): Promise<VerifyResult> {
   const res = await fetch(`${base()}${runPath(source, run)}/verify`, { method: "POST", headers: headers({ "content-type": "application/json" }), body: "{}" });
   await failIfNotOk(res);
   return (await res.json()) as VerifyResult;
 }
+/** What to do about a result that reads lower today. A merged change has no pull request left to fix it in. */
+export const todoOf = (l: { todo: string }, merged: boolean): string => (merged ? "The change is merged already. Start a piece of work in this repository to fix or prove it" : l.todo);
 /** The verify answer in plain words, from integrity and outcome (verdict folds the two together: an intact NOT PROVEN receipt reads NOT_VERIFIED there). */
-export function verifySentence(v: Pick<VerifyResult, "integrity" | "outcome" | "reasons">): { t: string; bad: boolean } {
-  const outcome = v.outcome && v.outcome !== "UNREADABLE" ? ` It records the run as ${v.outcome.replace(/_/g, " ")}.` : "";
+export function verifySentence(v: Pick<VerifyResult, "integrity" | "outcome" | "signed" | "read_why" | "lowered" | "reasons">, merged = false): { t: string; bad: boolean } {
+  const word = (x: string): string => x.replace(/_/g, " ");
+  const flat = (x: string): string => x.replace(/[.\s]+$/, "");
+  const outcome = v.lowered ? ` ${v.lowered.sentence} Why: ${flat(v.lowered.why)}. What to do: ${flat(todoOf(v.lowered, merged))}.` : !v.outcome || v.outcome === "UNREADABLE" ? "" : v.signed && v.signed !== v.outcome
+    ? ` It was signed as ${word(v.signed)}. By the rules Loki has today it reads ${word(v.outcome)}${v.read_why ? `: ${flat(v.read_why)}` : ""}.`
+    : ` It records the run as ${word(v.outcome)}.`;
   if (v.integrity === "VERIFIED") return { t: `The signature checks out: the receipt is exactly what Loki signed.${outcome}`, bad: false };
   if (v.integrity === "UNSIGNED") return { t: `The receipt is intact, but it was not signed, so its origin cannot be proven.${outcome}`, bad: false };
   if (v.integrity === "TAMPERED") return { t: `The receipt does not match what was signed: ${v.reasons[0] ?? "it was changed after sealing"}.`, bad: true };
   return { t: `Loki could not check the receipt: ${v.reasons[0] ?? v.integrity}.`, bad: true };
 }
 
-/** GET .../artifact/receipt.json (loopback only) as a file the browser saves. A plain link would carry no bearer header, so it is fetched first. */
+/** GET .../receipt as a file the browser saves. A plain link would carry no bearer header, so it is fetched first. */
 export async function downloadReceipt(source: string, run: string): Promise<void> {
-  const res = await fetch(`${base()}${runPath(source, run)}/artifact/receipt.json`, { headers: headers() });
+  const res = await fetch(`${base()}${runPath(source, run)}/receipt`, { headers: headers() });
   await failIfNotOk(res);
-  const url = URL.createObjectURL(await res.blob());
+  saveBlob(await res.blob(), `receipt-${run}.json`);
+}
+/** Bytes the page holds, as a file the browser saves. */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
   try {
     const a = document.createElement("a");
-    a.href = url; a.download = `receipt-${run}.json`;
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
   } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
@@ -160,6 +171,18 @@ export async function downloadReceipt(source: string, run: string): Promise<void
 // the current stage at Contract or after Build: it never moves the bar back, and its sentence names the tests, never Verify.
 /** The five steps in plain words, in the order of the engine's five shown stages (STAGES in lib/model.ts). Engine names stay in the raw log and in Record. */
 export const STEP_WORDS = ["Read the task", "Plan", "Build", "Check", "Hand over"] as const;
+/** A raw note of the engine as a person may read it, or null when it says no more than the plain sentence: a line that is only a code in capitals is left out,
+ *  a line that is only a stage name is said as its step, and a path of this computer is cut to its last two parts. */
+export function engineNote(raw: string, plain: string): string | null {
+  const bare = (t: string): string => t.toLowerCase().replace(/[.\s]+/g, " ").trim();
+  const text = raw.split("\n").flatMap((line) => {
+    const t = line.trim();
+    if (!t || /^[A-Z]*_[A-Z_]*$|^[A-Z]{4,}$/.test(t)) return [];
+    if (Object.hasOwn(STAGE_MAP, t)) return [STEP_WORDS[STAGE_MAP[t]!] ?? t];
+    return [line.replace(/(?<![\w.\/-])(?:\/(?:Users|home|private|tmp)\/|[A-Za-z]:[\\\/])[^\s'"`(),;:]+/g, (p) => p.split(/[\\\/]/).filter(Boolean).slice(-2).join("/"))];
+  }).join("\n");
+  return text && !bare(plain).includes(bare(text)) ? text : null;
+}
 export function runningStage(current: string | null | undefined, stages: readonly { stage: string }[]): { index: number; name: string; sentence: string } {
   let at = 0;
   for (const s of stages) at = Math.max(at, stageIndex(s.stage, at));
@@ -372,9 +395,15 @@ export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string |
     case "stage.skipped": { const r = str(d.reason); return `${stageWord(e.stage)} skipped${r ? `: ${clip(r)}` : ""}.`; }
     case "stage.failed": { const r = str(d.reason); return `${stageWord(e.stage)} stopped${r ? `: ${clip(r)}` : ""}.`; }
     case "contract.frozen": { const t = n(d.total) ?? n(d.lines); return t !== null ? `Contract frozen: ${t} acceptance line${t === 1 ? "" : "s"} to prove.` : "Contract frozen."; }
-    case "session.started": return `${e.stage === "prove" ? "Proof" : e.stage === "intake" ? "Reading the task" : stageWord(e.stage)} session started${str(d.model) ? ` on ${str(d.model)}` : ""}.`;
+    case "session.started": return `${e.stage === "prove" ? "Proof" : e.stage === "intake" ? "Reading the task" : stageWord(e.stage)} session started${str(d.model) ? ` on ${str(d.model)}` : ""}${str(d.cache_ttl_by) === "wait" && typeof d.resume_wait_s === "number" ? `, with the one hour cache after a wait of ${Math.max(1, Math.round(d.resume_wait_s / 60))} min` : ""}.`;
+    case "session.waiting": return providerAway(e) ? "The model provider could not be reached. Loki waited and tried again." : null;
     case "session.stalled": return "The session has gone quiet. Loki is watching it.";
     case "proof.rerun": { const p = n(d.proved), f = n(d.failed); return p !== null ? `Proof ran: ${p} passed, ${f ?? 0} failed.` : "Proof ran."; }
+    case "proof.kept": {
+      if (d.reason !== "worse of two runs") return null;
+      const f = n(d.flicker) ?? 0;
+      return `Loki ran the proof twice on the same code. ${f > 0 ? `${f} check${f === 1 ? "" : "s"} gave two different results; the failed run counts.` : "The failed run counts."}`;
+    }
     case "next.decided": { // the same words as loki status (loki-ts/src/engine10/fix_in_run.ts decisionLine)
       const step = NEXT_WORD[String(d.next)], r = str(d.reason);
       return step ? `${step}${r ? `: ${clip(r)}` : ""}${d.fallback === true ? ". The rule decided this" : ""}.` : null;
@@ -388,18 +417,17 @@ export function feedLine(e: Pick<RunEvent, "type" | "stage" | "data">): string |
     default: return null;
   }
 }
-/** The feed: known events in plain words, oldest first, consecutive heartbeats collapsed to the latest, the last `max` lines. */
-export function feedOf(events: readonly RunEvent[], max = 12): { ts: string; text: string; quiet: boolean }[] {
-  const out: { ts: string; text: string; quiet: boolean }[] = [];
-  for (const e of events) {
-    if (e.type === "cost") continue;
-    const t = feedLine(e);
-    if (!t) continue;
-    const quiet = e.type === BEAT;
-    if (quiet && out.length && out[out.length - 1]!.quiet) { out[out.length - 1] = { ts: e.ts, text: t, quiet }; continue; }
-    out.push({ ts: e.ts, text: t, quiet });
-  }
-  return out.slice(-max);
+/** The three tabs of a piece of work, and the fold an old address opens. Every section address ever drawn lands on one. */
+export type PieceTab = "left" | "asked" | "history";
+export function pieceTab(s: RunSection, running = false): { tab: PieceTab; fold: "change" | "rounds" | "attempts" | "details" | null } {
+  if (s === "overview" && running) return { tab: "asked", fold: null }; // nothing is left to show while it builds
+  if (s === "change") return { tab: "left", fold: "change" };
+  if (s === "cost") return { tab: "left", fold: "details" };
+  if (s === "promised") return { tab: "asked", fold: null };
+  if (s === "rounds") return { tab: "history", fold: "rounds" };
+  if (s === "history") return { tab: "history", fold: "attempts" };
+  if (s === "activity" || s === "proof" || s === "record") return { tab: "history", fold: null };
+  return { tab: "left", fold: null };
 }
 export const clock = (iso: string): string => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toLocaleTimeString("en-GB", { hour12: false }) : ""; };
 
@@ -407,7 +435,7 @@ export const clock = (iso: string): string => { const t = Date.parse(iso); retur
 export interface DetailExtras { fix_rounds?: number | null; cache_read_tokens?: number | null }
 export const extrasOf = (d: RunDetail | RunRow | null): DetailExtras => (d ?? {}) as DetailExtras;
 
-export const usd = (v: number | null | undefined): string => (typeof v === "number" && Number.isFinite(v) ? `$${v.toFixed(2)}` : "unpriced");
+export const usd = (v: number | null | undefined): string => moneyText(v);
 export const prNumber = (url: string | null | undefined): string | null => /\/(?:pulls?|merge_requests)\/(\d+)(?:[/?#]|$)/.exec(url ?? "")?.[1] ?? null;
 export const shortSha = (s: string | null | undefined): string => (s ? s.slice(0, 7) : "");
 

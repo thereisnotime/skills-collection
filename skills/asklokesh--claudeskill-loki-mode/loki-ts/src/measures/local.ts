@@ -9,19 +9,21 @@ import { readEvents } from "../engine10/events.ts";
 import { deployEnds, readShip } from "../ship/ledger.ts";
 import { readOutcomes, recordDir, repoId, repoRuns, type RunOutcome } from "../util/repo_record.ts";
 import { projectRun, titleOf } from "../../../packages/control-plane/src/server/runs.ts"; import { runJsonState } from "../../../packages/control-plane/src/server/diffstat.ts";
-import { effectiveVerdict } from "../../../packages/control-plane/src/server/integrity.ts";
+import { readResult } from "../../../packages/control-plane/src/server/integrity.ts";
 import { appFolders, groupOf, hiddenRun, waitingOf } from "../../../packages/control-plane/src/server/routes/work.ts";
 import { currentLabel } from "../engine10/types.ts";
 import { wideOfChange } from "../wide/types.ts";
-import { causeOf } from "./compute.ts";
+import { causeOf, kindOfRun, rowsOf } from "./compute.ts";
 import { settledOf, stayedOf } from "./kept.ts";
-import type { Deploy, Facts, Piece, Pr, Try } from "./types.ts";
+import { readerReads, stageRows, type PieceTimes, type RunStep, type StageCost, type StageSpan, type StagesAnswer } from "./stages.ts";
+import { lastDays, type Deploy, type Facts, type Piece, type Pr, type Try } from "./types.ts";
 
 /** The pull request a run opened, as the repository record last read it. */
 function prOf(url: string, o: RunOutcome | undefined, now: number): Pr {
-  if (!o || o.pr_url !== url) return { url, state: null, merged_at: null, reverted: null, stayed: null, edited: null, checked_at: null };
+  if (!o || o.pr_url !== url) return { url, state: null, merged_at: null, reverted: null, stayed: null, edited: null, grade: null, fixed: null, checked_at: null };
   const stayed = o.state === "merged" ? stayedOf(o, now) : null;
-  return { url, state: o.state === "draft" ? "open" : o.state, merged_at: o.merged_at, reverted: o.reverted === null ? null : o.reverted !== false, stayed, edited: settledOf(o, stayed).edited, checked_at: o.read_at };
+  const s = settledOf(o, stayed);
+  return { url, state: o.state === "draft" ? "open" : o.state, merged_at: o.merged_at, reverted: o.reverted === null ? null : o.reverted !== false, stayed, edited: s.edited, grade: s.grade, fixed: s.fixed, checked_at: o.read_at };
 }
 
 export function localFacts(repoDir: string, now: number = Date.now()): Facts {
@@ -33,7 +35,7 @@ export function localFacts(repoDir: string, now: number = Date.now()): Facts {
   const id = repoId(repoDir), outcomes = readOutcomes(recordDir(id));
   for (const { evs, row } of rows) {
     const group = groupOf(row as Parameters<typeof groupOf>[0], (_source, id) => ids.has(id)), last = evs[evs.length - 1], ended = row.endedAt !== null;
-    const label = effectiveVerdict({ verdict: row.verdict, tampered: row.tampered === 1, attested: row.attested === 1, sig_checked: row.sigChecked === 1 }) ?? (ended ? "UNKNOWN" : "running");
+    const label = readResult({ verdict: row.verdict, tampered: row.tampered === 1, attested: row.attested === 1, sig_checked: row.sigChecked === 1, reread: row.reread ?? null }).word ?? (ended ? "UNKNOWN" : "running");
     const title = titleOf(evs.find((e) => e.type === "stage.completed" && e.stage === "intake")?.data);
     const paused = !ended && /pause/.test(last?.type ?? "");
     const piece = groups.get(group) ?? { id: group, title: "", org: null, teams: [], repo: row.originRepo, asked_at: row.startedAt, goal_id: null, tries: [], pr: null, waiting: null };
@@ -42,6 +44,7 @@ export function localFacts(repoDir: string, now: number = Date.now()): Facts {
     const t: Try = { source_id: "local", run_id: row.runId, n: piece.tries.length + 1, started_at: row.startedAt, ended_at: row.endedAt, last_heard_at: row.lastEventAt, state: ended ? "ended" : paused ? "paused" : "running", label: currentLabel(label),
       model: row.model, person: personOfRun(row), usd: row.costUsd, partial_usd: row.partialUsd, agent_sessions: row.totalSessions, trace_id: row.traceId, cause: said?.cause ?? null, whose: said?.whose ?? null };
     piece.tries.push(t);
+    piece.kind = kindOfRun(evs.filter((e) => e.stage === "verify").map((e) => e.data));
     piece.title = title ?? row.issueRef ?? row.runId;
     piece.goal_id = row.goalId ?? wideOfChange(row.changeId) ?? piece.goal_id;
     const app = appOf(here, row.originRepo);
@@ -57,4 +60,76 @@ export function localFacts(repoDir: string, now: number = Date.now()): Facts {
   const deploys: Deploy[] = deployEnds(lines).map((d) => ({ id: d.id, piece_id: (d.run && pieceOf.get(d.run)) ?? null, org: null, repo: id.local ? null : id.segments.join("/"), env: d.environment, at: d.at, status: d.status, run: d.run && pieceOf.has(d.run) ? { source_id: "local", run_id: d.run } : null, trace_id: d.trace_id }));
   const iso = new Date(now).toISOString();
   return { now: iso, pieces: [...groups.values()], deploys, ship_records: lines.length > 0 ? 1 : 0, read_at: { runs: iso, prs: [...outcomes.values()].map((o) => o.read_at).sort().pop() ?? null }, late: [], removed_runs: 0 };
+}
+
+/** The dollars and tokens of one run, one entry per cost event, per judge call that cost something and per read of the second reader (readerReads), as the Hub counts them (routes/montrics.ts). A session that asked for its own agents says so on its session.started. */
+function costsOf(run: string, events: ReturnType<typeof readEvents>): StageCost[] {
+  const own = new Set(events.filter((e) => e.type === "session.started" && !!e.data["ultracode"]).map((e) => e.data["session_id"]));
+  const judged = events.filter((e) => e.type === "judge").flatMap((e): StageCost[] => {
+    const { key, usd } = e.data;
+    return typeof usd === "number" && usd > 0 ? [{ run, stage: e.stage ?? "", session: `judge:${String(key ?? "")}`, usd, seconds: null, own_agents: false, tokens: null }] : [];
+  });
+  const sessions = events.filter((e) => e.type === "cost").map((e) => {
+    const { session_id, usd, duration_ms, source, input_tokens, cache_read_tokens, cache_creation_tokens, output_tokens } = e.data;
+    // one of the four missing means the split was not measured
+    const tokens = typeof input_tokens === "number" && typeof cache_read_tokens === "number" && typeof cache_creation_tokens === "number" && typeof output_tokens === "number"
+      ? { fresh: input_tokens, read: cache_read_tokens, written: cache_creation_tokens, out: output_tokens }
+      : null;
+    // an unpriced session is written as a placeholder zero: not a measured figure
+    const measured = typeof usd === "number" && !(source === "cli-invoker-unmetered" && usd === 0);
+    return { run, stage: e.stage ?? "", session: typeof session_id === "string" ? session_id : "", usd: measured ? usd : null, seconds: typeof duration_ms === "number" ? duration_ms / 1000 : null, own_agents: own.has(session_id), tokens };
+  });
+  return [...sessions, ...judged, ...readerReads(run, events)];
+}
+
+/** How each run began, one entry per work.step event of its log. */
+function stepsOf(run: string, events: ReturnType<typeof readEvents>): RunStep[] {
+  return events.filter((e) => e.type === "work.step").flatMap((e) => {
+    const { step } = e.data;
+    return typeof step === "string" ? [{ run, step }] : [];
+  });
+}
+
+/** Where the time, dollars and tokens of the pieces delivered in the last `days` went, from this checkout's run logs. Nothing here records when work was asked for, so that
+ *  moment stays null and the wait before a start is not measured. Live is the first deploy of the piece at or after the merge that the ship record calls live. */
+export function localStages(repoDir: string, days = 30, now: number = Date.now()): StagesAnswer {
+  const facts = localFacts(repoDir, now);
+  const period = lastDays(days, now);
+  const delivered = new Set(rowsOf("delivered", facts, {}, period).map((r) => r.piece_id));
+  const dirs = new Map(repoRuns(repoDir).map((r) => [r.id, r.dir] as const));
+  const pieces: PieceTimes[] = [], spans: StageSpan[] = [], fullSuite: { run: string; seconds: number }[] = [];
+  const costs: StageCost[] = [];
+  const steps: RunStep[] = [];
+  for (const p of facts.pieces.filter((x) => delivered.has(x.id))) {
+    const merged = p.pr?.merged_at ?? null;
+    const live = merged === null ? [] : facts.deploys.filter((d) => d.piece_id === p.id && d.status === "live" && Date.parse(d.at) >= Date.parse(merged)).map((d) => d.at).sort();
+    const runs = p.tries.map((t) => `${t.source_id}/${t.run_id}`);
+    pieces.push({ id: p.id, asked_at: null, started_at: p.tries[0]?.started_at ?? null, ended_at: p.tries[p.tries.length - 1]?.ended_at ?? null, merged_at: merged, live_at: live[0] ?? null, runs });
+    for (const t of p.tries) {
+      const dir = dirs.get(t.run_id);
+      if (!dir) continue;
+      const run = `${t.source_id}/${t.run_id}`;
+      const events = readEvents(join(dir, "events.jsonl"));
+      costs.push(...costsOf(run, events));
+      steps.push(...stepsOf(run, events));
+      for (const e of events) {
+        if ((e.type !== "stage.completed" && e.type !== "stage.failed") || !e.stage) continue;
+        const data = e.data as { duration_s?: unknown; checks?: unknown } | undefined;
+        if (typeof data?.duration_s === "number") spans.push({ run, stage: e.stage, seconds: data.duration_s });
+        if (e.type !== "stage.completed" || (e.stage !== "verify" && e.stage !== "deep") || !Array.isArray(data?.checks)) continue;
+        for (const c of data.checks as { name?: unknown; duration_s?: unknown; reused?: unknown }[]) {
+          if (typeof c?.name === "string" && c.name.startsWith("full suite") && !c.reused && typeof c.duration_s === "number") fullSuite.push({ run, seconds: c.duration_s });
+        }
+      }
+    }
+  }
+  // the money of the period's runs whose piece is not merged; a run with an unpriced session has no full figure, so it sums what was priced
+  const notDelivered = facts.pieces.filter((x) => !delivered.has(x.id) && !x.pr?.merged_at).flatMap((p) => p.tries)
+    .filter((t) => t.started_at !== null && t.started_at >= period.from && t.started_at < period.to)
+    .map((t) => {
+      const run = `${t.source_id}/${t.run_id}`, dir = dirs.get(t.run_id);
+      const priced = dir ? costsOf(run, readEvents(join(dir, "events.jsonl"))).flatMap((c) => (c.usd === null ? [] : [c.usd])) : [];
+      return { run, usd: priced.length ? priced.reduce((n, usd) => n + usd, 0) : null };
+    });
+  return stageRows(pieces, spans, fullSuite, costs, notDelivered, steps);
 }

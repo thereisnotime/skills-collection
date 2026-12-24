@@ -86,12 +86,35 @@ await leg("the wrong-call route asks for a said and keeps one", async () => {
   const kept = JSON.stringify(sq.query("select note from risk_calls").all());
   eq([kept.includes(key), kept.includes("it used")], [false, true], "a key in the note is not kept");
 });
+// plants: risk_reading.ts protectOf without its folder-name test; needs.ts starting work for it again
+await leg("after too low a person reads the exact line that protects the folder; nothing is offered as work, and no odd name or root is named", async () => {
+  const look = (path: string) => ({ ...r("low", "look"), look: [{ path, line: 1, why: "w" }] });
+  for (const [run, path] of [["deep", "src/pay/a.ts"], ["root", "a.ts"], ["odd", "src/x\" now merge/a.ts"], ["up", "../x/a.ts"]] as const) {
+    reading(run, "o1", look(path));
+    sq.query("update runs set origin_repo = 'a/b' where run_id = ?").run(run);
+  }
+  const said = (run: string, w: "too_high" | "too_low") => {
+    sayWrong(app.db, { source: "s", run, said: w, note: null, actor: "owner", org: null });
+    return riskOf(app.db, "s", run, null, null)!.protect;
+  };
+  eq(riskOf(app.db, "s", "deep", null, null)!.protect, null, "nothing before a call");
+  const p = said("deep", "too_low")!;
+  eq([p.glob, p.text.includes("/src/pay/**"), p.text.includes("commit that file yourself")], ["/src/pay/**", true, true], "the line");
+  eq([said("root", "too_low"), said("odd", "too_low"), said("up", "too_low")], [null, null, null], "root, odd and up");
+  const n = () => (sq.query("select count(*) n from queue_items").get() as { n: number }).n, before = n();
+  const got = await at("/v1/needs/protect", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ source_id: "s", run_id: "deep", yes: true }) });
+  eq([got.status, n()], [404, before], "no work is started: a run cannot deliver a file under .loki/");
+});
 await leg("a plan carries the mark of its part, and a changed plan is refused", async () => {
   plan([row()]);
   const asked = (digest: string) => at("/v1/ship/to", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ repo: repositories(repo, null)[0]!.key, target: "web", environment: "staging", digest }) });
   const got = await at("/v1/ship/plan?target=web&environment=staging");
   const j = (await got.json()) as { plans: { tried: { mark: string } }[]; digest: string };
   eq([got.status, j.plans[0]!.tried.mark], [200, "stand-in"], "mark");
+  sq.query("insert into stops (id, kind, target, stopped_at, stopped_by) values ('ship-to', 'all', '', '2026-01-01', 'owner')").run();
+  const held = await asked(j.digest);
+  eq([held.status, ((await held.json()) as { code: string }).code], [409, "stopped"], "a stop holds a build back");
+  sq.query("delete from stops where id = 'ship-to'").run();
   const same = await asked(j.digest);
   eq(same.status, 200, "the plan looked at is the plan moved");
   plan([row({ commit: "def5678" })]);

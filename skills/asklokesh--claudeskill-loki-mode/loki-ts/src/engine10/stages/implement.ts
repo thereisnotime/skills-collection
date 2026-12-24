@@ -1,7 +1,6 @@
 // E-08: Implement (ENGINE.md 4, 16). One session; the brief marks Wall tests read-only, names only the impacted tests. Afterwards any changed Wall file is restored (tests_reverted) and the exit is classified.
 import { readEvents } from "../events.ts";
 import { readReceiptJson } from "../hold_labels.ts";
-import { execSpecBriefOf } from "../../features/exec_spec.ts"; import { recoverTournamentUndo, runTournamentGate, tournamentEnabled } from "../../features/tournament.ts"; import { startNrdGate } from "../../features/no_regression.ts";
 import { migrationAsk } from "../../ship/migrations.ts";
 import { installOwned, patchDepsInstall } from "../../project_model/install.ts";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,30 +8,29 @@ import { implementCostSplit } from "../../util/cost_breakdown.ts"; // IMPLEMENT-
 import { join, relative } from "node:path";
 import { closeToSessions, dropWithheld, proofWords, setAside, transcriptsOf, withheldFile, withheldPath } from "../../util/withheld.ts";
 import { withStagePrefix } from "../../features/lean_prefix.ts"; import { fragmentWriterOn, outOfRepoReask, outOfRepoTests } from "../../project_model/conventions.ts";
-import { recordKnowledgeRead, runKnowledge as committedKnowledge } from "../../e10ext/knowledge_facts.ts"; import { knowledgeOn, knowledgePack, loadStandardsPacks, standardsBlock, standardsConfigured, writePackSnapshot } from "../../util/knowledge.ts"; import { standardsEventError } from "../events.ts"; import { lessonsForBrief } from "../../util/pr_lessons.ts"; import { orgKnowledgeBlock } from "../../knowledge/knowledge.ts";
-import { baseMergeBriefBlock, finishBaseMerge } from "../../util/base_guard.ts"; import { outcomesBrief } from "../../util/receipt_record.ts"; import { preflightBriefBlock } from "../../features/issue_preflight.ts"; import { bareImplementBrief, CONTRACT_LEAD_BARE, FINISH_LINE, fixedRules, briefRecord, ISSUE_FINISH_LINE, TEXT_FINISH_LINE, issueRunBrief, pinnedTestUpdateEnabled, PLAN_HINT_LEAD, planHintsOn, proveByRunningBlock, thinImplementBrief, thinRoute, contractBlock, CONTRACT_MAX_LINES, repoRulesBlock, type BriefRecord } from "../../e10ext/context.ts"; import { pinnedTestUpdates } from "../../util/test_guard.ts";
-import { fastTierModel } from "../../runner/model_downgrades.ts"; import { noteRoleSkip, resolveClaudeModel, roleModel } from "../../util/claude_model.ts";
+import { loadStandardsPacks, standardsBlock, standardsConfigured, writePackSnapshot } from "../../util/knowledge.ts"; import { standardsEventError } from "../events.ts"; import { lessonsForBrief } from "../../util/pr_lessons.ts"; import { orgKnowledgeBlock } from "../../knowledge/knowledge.ts";
+import { baseMergeBriefBlock, finishBaseMerge } from "../../util/base_guard.ts"; import { outcomesBrief } from "../../util/receipt_record.ts"; import { preflightBriefBlock } from "../../features/issue_preflight.ts"; import { FINISH_LINE, fixedRules, briefRecord, ISSUE_FINISH_LINE, TEXT_FINISH_LINE, issueRunBrief, pinnedTestUpdateEnabled, PLAN_HINT_LEAD, planHintsOn, proveByRunningBlock, thinImplementBrief, thinRoute, contractBlock, CONTRACT_MAX_LINES, repoRulesBlock, type BriefRecord } from "../../e10ext/context.ts"; import { pinnedTestUpdates } from "../../util/test_guard.ts";
+import { fastTierModel } from "../../runner/model_downgrades.ts"; import { resolveClaudeModel, roleModel } from "../../util/claude_model.ts";
 import { untouchedSinceIntake, wordsOnly } from "../../e10ext/preexisting_dirty.ts";
 import { untouchedUntracked } from "../../features/untouched_untracked.ts";
 import { loadRepoMap, namedFiles } from "../sizing.ts"; import { alreadyBlock, alreadyThere, settleClaim, type AlreadyStop } from "../already_done.ts";
 import { attemptModels, attemptsK, type ExtraAttemptsDeps } from "../../features/attempts.ts";
-import { selectRelevantFiles } from "./plan.ts"; import { changedFiles, checkExcerpt, commandFor, runCheck, type VerifyCheck } from "./verify.ts"; import { loadProjectApi } from "../../project_model/resolve.ts"; import { suiteCmdsOpt } from "../../project_model/package_suite.ts"; import { planStopChecks } from "../../runner/stop_checks.ts";
-import { treeFingerprint } from "../../util/anti_loop.ts"; import { projectGuidanceRead, TASK_MEMORY_DIR_ENV, taskMemoryOn } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { baseFacts, keepProofScript, labelAsks, taskMemoryText, writeTaskMemory, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { ADJUDICATE_MIN_CONFIDENCE, ADJUDICATE_QUESTION, adjudicationOf, crossReview, declinedLines, disclosureLines, handBackReasons, linesNamed, rawFindings, issueLineCheck, modelReviewRan, type CrossReview, type FindingVerdict, type LineCheckRecord, type ReviewQuestion, checkedChange, buildReviewOf, mergeDefects, readLedger, readOn, sameFinding, saveLedger } from "./xreview.ts"; import type { Defect } from "../../util/label_gate.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { bothCleanups, PROVER_SCRATCH_RECORD, writeExitCleanup, cleanupSessionScratch, createSessionScratch, type ScratchCleanup, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, resolveModel } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
+import { selectRelevantFiles } from "./plan.ts"; import { changedFiles, commandFor, runCheck, type VerifyCheck } from "./verify.ts"; import { loadProjectApi } from "../../project_model/resolve.ts"; import { suiteCmdsOpt } from "../../project_model/package_suite.ts"; import { planStopChecks } from "../../runner/stop_checks.ts";
+import { treeFingerprint } from "../../util/anti_loop.ts"; import { projectGuidanceRead } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { baseFacts, gaugeProof, keepProofScript, labelAsks, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { ADJUDICATE_MIN_CONFIDENCE, ADJUDICATE_QUESTION, adjudicationOf, crossReview, declinedLines, disclosureLines, handBackReasons, linesNamed, rawFindings, issueLineCheck, modelReviewRan, type CrossReview, type FindingVerdict, type LineCheckRecord, type ReviewQuestion, checkedChange, buildReviewOf, mergeDefects, readLedger, readOn, sameFinding, saveLedger } from "./xreview.ts"; import type { Defect } from "../../util/label_gate.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { bothCleanups, PROVER_SCRATCH_RECORD, writeExitCleanup, cleanupSessionScratch, createSessionScratch, type ScratchCleanup, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, maskFilesIn } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
 import { DECIDE_REFUSED, decideChanges, decideSnapshot, questionCard } from "../../util/conflict_resume.ts"; // #746
-import { NAMED_SITE_LINE, namedSites, namedSitesEnabled, type ContinueRecord, asUnfinishedConflict, compactionsOf, conflictNeedsTestOn, lacksFinishLine, resumeToFinish, watchdogKilled, type NamedSitesRecord, type RemedyRecord, resumeForNamedSites, resumeForPrecedence, resumeForRemedy, adjudicateWallConflict, coverageFoldLines, coverageMode, coverageResumeEnabled, reaskFoldedClaims, resumeAfterAlreadyDone, resumeForProofScript, resumeForSelfReview, resumeNeverStop, resumeAfterConflict, resumeAfterEmptyDone, resumeForCoverage, runVerifiedFinish } from "../../util/conflict_resume.ts";
+import { type ContinueRecord, asUnfinishedConflict, compactionsOf, conflictNeedsTestOn, lacksFinishLine, resumeToFinish, watchdogKilled, resumeForPrecedence, adjudicateWallConflict, coverageFoldLines, coverageMode, coverageResumeEnabled, reaskFoldedClaims, resumeAfterAlreadyDone, resumeForProofScript, resumeForSelfReview, resumeNeverStop, resumeAfterConflict, resumeAfterEmptyDone, resumeForCoverage, runVerifiedFinish, namedSites, resumeForNamedSites, type NamedSitesRecord } from "../../util/conflict_resume.ts";
 import { INTERRUPTED_BRIEF, interruptedSession, planChain, readSessionId } from "../../runner/session_resume.ts"; import { FRESH_INSTALL_ASK, issueAcceptanceCapOn, issueAcceptanceOf, runNames } from "../../util/intent_card.ts";
-import { routerEnabled } from "../../runner/router/flag.ts";
-import { buildModelNow, buildPin, envOverride, redoOnNext } from "../../runner/router/policy.ts";
-import { bareRun, defaultBudgetsOn, noProgressRounds, type ImplementExit, type RunContext, type SessionResult, type SessionRunOptions, type Stage, type StageResult, type TestMap, type TestRef, taskBlock } from "../types.ts";
+import { buildModelNow, buildPin, redoOnNext } from "../../runner/router/policy.ts";
+import { defaultBudgetsOn, noProgressRounds, type ImplementExit, type RunContext, type SessionResult, type SessionRunOptions, type Stage, type StageResult, type TestMap, type TestRef, taskBlock } from "../types.ts";
 import { safeGit } from "../../util/safe_git.ts"; import { maskForModel } from "../../util/redact.ts"; import { runPickedChoice, sha256 } from "./seal.ts";
 import { adviceBlock, assumptionOf, consultEnabled, judge, neverStopActive, runConsult, type NeverStopRecord } from "../../features/opus_consult.ts"; import { currentDiff } from "../../runner/session_resume.ts";
-import { assumptionsBlock, rankedRemedyBlock, rankedRemedyEnabled } from "../../features/spec_ambiguity.ts";
+import { assumptionsBlock } from "../../features/spec_ambiguity.ts";
 import { loadSpecFile, specBriefBlock, type LoadedSpec } from "../../util/spec_file.ts";
-import { appliedTests, buildPatchBrief, patchCallFor, patchEnabled, runPatchProtocol, testConventions, type PatchCall, type PatchCheck, type PatchOutcome } from "../../features/patch_protocol.ts";
 import { isTestFile } from "../../util/test_file_text.ts";
 import { type FinishRecord, guardReviewTurn, type ReviewItem, reviewTurnGuardOn, selfReviewBrief, verifiedFinishBrief, verifiedFinishMaxTurns, verifiedFinishOn, selfReviewChecks, selfReviewMaxTurns, selfReviewMode, selfReviewWanted, settleItems, stripInventedReleaseRefs, treeStaged, type TurnGuardRecord } from "../../features/self_review.ts";
 import { type DiffEntry, snapshotDiff } from "../../e10ext/treeswap.ts";
-import { restoreTurnPaths, turnChangedPaths } from "../../features/self_review.ts"; import { runProofAuthor, type ProofAuthorRun } from "./prove.ts"; import type { ProofBase, ProofCheck, ProofRerun } from "../proof_rerun.ts"; import { fallbackLines, notRunBrief, reusePriorProof, reusedProofDidNotStart, SETUP_FILE, SETUP_FIX_FILE } from "../proof_rerun.ts"; // THIN-WRAP (#712)
+import { restoreTurnPaths, turnChangedPaths } from "../../features/self_review.ts"; import { runProofAuthor, type ProofAuthorRun } from "./prove.ts"; import type { ProofBase, ProofCheck, ProofRerun } from "../proof_rerun.ts"; import { cachedRerun, fallbackLines, notRunBrief, reusePriorProof, reusedProofDidNotStart, SETUP_FILE, SETUP_FIX_FILE } from "../proof_rerun.ts"; // THIN-WRAP (#712)
+import { CHECK_RECORDS_FILE } from "../../util/check_result.ts";
 import { noteBuilt, reviewRounds, startRounds, type RoundFact } from "../rounds_record.ts"; import { readUnderstand } from "./plan.ts"; import { GUIDANCE_PATHS_ENV } from "../../runner/providers.ts";
 /** RELEASE A: the acceptance lines the thin route counts: the issue's own list, else the promise lines the understand call wrote from what the request states.
  *  A title stand-in (proof_rerun.ts fallbackLines source "title") is not a line, so a request with nothing stated keeps the full route. */
@@ -79,22 +77,34 @@ export function reviewUsd(repoDir: string, xr: { cost_iteration?: string } | nul
   if (!xr?.cost_iteration) return {};
   try { const v = (JSON.parse(readFileSync(join(repoDir, ".loki", "metrics", `result-cost-${xr.cost_iteration}.json`), "utf8")) as { total_cost_usd?: unknown }).total_cost_usd; return typeof v === "number" && Number.isFinite(v) && v >= 0 ? { usd: v } : {}; } catch { return {}; }
 }
-/** The one resume text of a proof-loop round: the independent reviewer's whole findings first, then Loki's unmet acceptance lines. "" when both are empty. */
-export function combinedHandBack(found: string[], unmetText: string): string {
-  const review = found.length ? [`An independent reviewer read your whole change and found ${found.length} problem${found.length === 1 ? "" : "s"}:`, "", ...found.map((n, i) => `${i + 1}. ${n}`), "", "Check each one against the code. Where the reviewer is right, fix the product (and the documentation when the two disagree), add a check for it to $LOKI_SCRATCH/loki-proof.sh under the acceptance item it belongs to, and run the proof again until it passes. Close each finding where the code already is: when a finding says something has no caller, call it at the nearest existing call site or remove it. Add no mechanism the issue does not ask for. When the reviewer gave an input that shows a problem, add that exact input as a test in the repository's own tests, next to the tests for that code, and see it fail before your fix and pass after it. When the code you are fixing reads untrusted input (markup, an address, a query, a path, a file format), use the parser or escaping library this repository already depends on for it; do not replace a library call with matching you wrote yourself, and if the repository has no such dependency, say so in your reply. Where the reviewer is wrong, say why in one line and change nothing for it: write that line as `DECLINED <number>: <why>`, with the finding's number above, so the next review judges your reason. Every finding ends with a change or a DECLINED line. Do not remove or loosen an existing check. End with the same finish line as before."].join("\n") : "";
+/** An early read thrown away: its cost stays in the run's, and review.discarded says which read it was. */
+function discardRead(ctx: RunContext, xr: { cost_iteration?: string } | null, costs: string[]): void {
+  if (!xr?.cost_iteration) return;
+  costs.push(xr.cost_iteration);
+  try { ctx.emit("review.discarded", "implement", { cost_iteration: xr.cost_iteration }); } catch { /* the split is a record only */ }
+}
+/** The one resume text of a proof-loop round: the independent reviewer's whole findings first, then Loki's unmet acceptance lines, then what Loki runs next. "" when both are empty.
+ *  proof=false: no proof script is withheld on this route, so no proof run is promised. */
+export function combinedHandBack(found: string[], unmetText: string, proof = true): string {
+  const t = handBackBody(found, unmetText, false); return t ? `${t}\n\n${handBackRuns(proof)}` : "";
+}
+function handBackBody(found: string[], unmetText: string, thin: boolean): string {
+  const review = found.length ? [`An independent reviewer read your whole change and found ${found.length} problem${found.length === 1 ? "" : "s"}:`, "", ...found.map((n, i) => `${i + 1}. ${n}`), "", "Check each one against the code. Where the reviewer is right, fix the product (and the documentation when the two disagree)" + (thin ? "" : HANDBACK_PROOF_CLAUSE) + ". Close each finding where the code already is: when a finding says something has no caller, call it at the nearest existing call site or remove it. Add no mechanism the issue does not ask for. When the reviewer gave an input that shows a problem, add that exact input as a test in the repository's own tests, next to the tests for that code, and see it fail before your fix and pass after it. When the code you are fixing reads untrusted input (markup, an address, a query, a path, a file format), use the parser or escaping library this repository already depends on for it; do not replace a library call with matching you wrote yourself, and if the repository has no such dependency, say so in your reply. Where the reviewer is wrong, say why in one line and change nothing for it: write that line as `DECLINED <number>: <why>`, with the finding's number above, so the next review judges your reason. Every finding ends with a change or a DECLINED line. Do not remove or loosen an existing check. End with the same finish line as before."].join("\n") : "";
   return [review, unmetText].filter(Boolean).join("\n\n");
 }
-/** THIN-WRAP (#712): on the thin route the author never writes or repairs the proof. The one fix turn's text is combinedHandBack's with the proof sentence taken
- *  out of the review paragraph and this line after it, so a hand-back of failing checks alone carries it too. "" when there is nothing to hand back. */
+/** THIN-WRAP (#712): on the thin route the author never writes or repairs the proof. The one fix turn's text is the hand-back body built without the proof
+ *  sentence, then this line, then what Loki runs next, so a hand-back of failing checks alone carries both. "" when there is nothing to hand back. */
 export const THIN_FIX_LINE = "Fix the product. Do not write a proof script; Loki runs its own and withholds it. If one of these lines asks for something the issue does not, say so on a line starting CHECK WRONG <item number>: and leave it.";
+export const HAND_BACK_RUNS_LINE = "After this turn Loki runs the proof, the tests and the comparison with the base commit again. Fix what is named above and run only the tests that cover your fix. Do not run a whole suite to show that a failure was there before your change and never check out the base commit: name the test in your reply, and Loki compares it with the base commit.";
+const handBackRuns = (proof: boolean): string => proof ? HAND_BACK_RUNS_LINE : HAND_BACK_RUNS_LINE.replace("runs the proof, the tests and", "runs the tests and");
 const HANDBACK_PROOF_CLAUSE = ", add a check for it to $LOKI_SCRATCH/loki-proof.sh under the acceptance item it belongs to, and run the proof again until it passes";
-export function thinHandBack(found: string[], failing: string): string { const t = combinedHandBack(found, failing).replace(HANDBACK_PROOF_CLAUSE, ""); return t ? `${t}\n\n${THIN_FIX_LINE}` : ""; }
+export function thinHandBack(found: string[], failing: string, proof = true): string { const t = handBackBody(found, failing, true); return t ? `${t}\n\n${THIN_FIX_LINE}\n\n${handBackRuns(proof)}` : ""; }
 /** What the author is told when an independent proof failed: the text of each line of the request that is not shown yet. Never what the proof runs, nor its output. */
-export function linesNotShown(checks: ProofCheck[], asks: readonly string[]): string {
+export function linesNotShown(checks: ProofCheck[], asks: readonly string[], twice = false): string {
   const items = [...new Set(checks.filter((c) => !c.ok).map((c) => Number(c.item)))].sort((a, b) => a - b);
   if (items.length === 0) return "";
   const text = (n: number): string => asks[n - 1] ?? "a part of the request with no line of its own";
-  return [`Loki ran an independent proof of the request by itself, in a new empty directory, and ${items.length === 1 ? "this line is" : "these lines are"} not shown yet:`, "", ...items.slice(0, 40).map((n) => `- item ${n}: ${text(n)}`), "", "What the proof runs is withheld. Use the product the way a person would for each of these lines, from a clean start, find what does not happen as the line says, and fix it. End with the same finish line as before."].join("\n");
+  return [`Loki ran an independent proof of the request by itself, in a new empty directory, and ${items.length === 1 ? "this line is" : "these lines are"} not shown yet:`, "", ...items.slice(0, 40).map((n) => `- item ${n}: ${text(n)}`), "", "What the proof runs is withheld. Use the product the way a person would for each of these lines, from a clean start, find what does not happen as the line says, and fix it. End with the same finish line as before.", ...(twice ? ["", "Loki ran the proof twice on this code and these lines failed both times, so this is not a check that flickers."] : [])].join("\n");
 }
 /** The failing checks of Loki's own run of the independent proof script, for the session that wrote it: item, what the check proves, the end of its output. */
 export function thinFailingText(checks: ProofCheck[]): string {
@@ -114,6 +124,26 @@ export function regressedChecks(before: ProofCheck[] | undefined, after: ProofCh
   for (const c of before ?? []) if (c.ok) ok1.set(key(c), (ok1.get(key(c)) ?? 0) + 1);
   for (const c of after ?? []) { if (c.ok) ok2.set(key(c), (ok2.get(key(c)) ?? 0) + 1); else bad2.add(key(c)); }
   return [...ok1.keys()].filter((k) => bad2.has(k) && (ok2.get(k) ?? 0) < ok1.get(k)!);
+}
+/** The checks that failed in one of two runs of one tree and passed in the other, keyed and counted like regressedChecks. Pure. */
+export const flickerChecks = (a: ProofCheck[] | undefined, b: ProofCheck[] | undefined): string[] => [...new Set([...regressedChecks(a, b), ...regressedChecks(b, a)])];
+/** A failed check whose own test runner printed that every test passed (says_passed, the count it printed): the check reads its runner wrongly. It never makes a line met. Pure. */
+const selfSaid = (c: ProofCheck): number | null => {
+  const n = c.says_passed ?? 0;
+  return !c.ok && n > 0 ? n : null;
+};
+/** The checks whose failure the builder is asked about: not one that flickers, and not one that misreads its own test runner. Pure. */
+export const steadyChecks = (checks: ProofCheck[], flicker: { has(key: string): boolean }): ProofCheck[] => checks.filter((c) => !flicker.has(`${c.item}: ${c.what}`) && selfSaid(c) === null);
+/** What the session that wrote the proof is told about its checks that misread their own runner: item and what, never more output. A check is handed
+ *  over once in a run (`handed` remembers it): one that still says passed after that turn is handed to nobody again. A flickering check has its own paragraph. */
+export function selfSaidText(checks: ProofCheck[], flicker: { has(key: string): boolean }, handed: Set<string>): string {
+  const fresh = checks.filter((c) => {
+    const key = `${c.item}: ${c.what}`;
+    return selfSaid(c) !== null && !flicker.has(key) && !handed.has(key);
+  });
+  if (fresh.length === 0) return "";
+  for (const c of fresh) handed.add(`${c.item}: ${c.what}`);
+  return ["These checks exited with a failure, and the test runner each of them started printed that every test passed, none failed and none was left out. So the check reads its runner's result wrongly. Make each one pass or fail by the exit code of the test runner, never by words in its output. Do not weaken what it checks.", "", ...fresh.map((c) => `- item ${c.item}: ${c.what}`)].join("\n");
 }
 /** The CHECK WRONG lines of an author reply (THIN_FIX_LINE asks for them), in order. */
 export const checkWrongLines = (reply: string): string[] => reply.split("\n").map((l) => l.trim()).filter((l) => /^CHECK WRONG \d+:/.test(l)).slice(0, 20);
@@ -186,11 +216,10 @@ export function buildImplementBrief(task: string, plan: string | null, impactedT
     ...taskBlock(task),
     ...(contract ? [contract] : []), // E10 FROZEN CONTRACT: per-task quoted lines after the task block, never in the prefix; "" adds nothing
     ...assumptionsBlock(assumptions),
-    ...rankedRemedyBlock(remedy), // F1 LOKI_E10_RANKED_REMEDY: per-task, after the task block; nothing when intake found no ranked remedy
     ...(spec ? [spec] : []), // SPEC-FIRST-INTENT: the user-edited spec is the authoritative intent; absent adds nothing
     plan ? (planHintsOn() ? `${PLAN_HINT_LEAD}\n${plan}` : `Follow this plan:\n${plan}`) : "No separate plan was made: plan the change yourself in this session, then implement it." + (process.env.LOKI_E10_REPRO === "1" ? " " + REPRO_LINE : ""), // TEN-QUALITY-08: default off, lean path only
     ...(repoMap ? [repoMap] : []),
-    impactedTests.length ? `Impacted tests (a starting hint, not a limit): ${impactedTests.join(", ")}.` : "Impacted tests: none known; run the targeted tests for the code you change (the harness runs the full suite after you stop when the diff's risk tier is medium or high).",
+    impactedTests.length ? `Impacted tests (a starting hint, not a limit): ${impactedTests.join(", ")}.` : "Impacted tests: none known; run the targeted tests for the code you change (Loki runs the repository's suite after you stop).",
     issue === "text" ? TEXT_FINISH_LINE : issue ? ISSUE_FINISH_LINE : FINISH_LINE, // "text": a text task on the work road is sent the road's lines with "task" for "issue" (types.ts taskWording)
   ].join("\n\n"));
 }
@@ -246,25 +275,15 @@ export function attemptDeps(ctx: RunContext, k: number, brief: string, limitS: n
   };
 }
 
-/** LOKI_E10_PATCH: the patch protocol's harness-run check. The impacted tests of the applied files plus every applied test file (its runner from a mapped file with the same extension), at most PATCH_MAX_CHECKS, run by verify's own runner with no events emitted. */
-const PATCH_MAX_CHECKS = 6;
+/** The review turn guard's tests: the impacted tests of the applied files plus every applied test file (its runner from a mapped file with the same extension), at most TURN_MAX_CHECKS. */
+const TURN_MAX_CHECKS = 6;
 export function patchCheckRefs(ctx: RunContext, applied: string[], impacted: string[]): TestRef[] {
   const map = ctx.outputs().intake?.testmap as TestMap | undefined;
   const ext = (p: string): string => p.slice(p.lastIndexOf("."));
   const fromMap = map ? [...ctx.tests.impacted(map, applied.filter((f) => !isTestFile(f))), ...map.tests.filter((t) => impacted.includes(t.path) || applied.includes(t.path))] : [];
-  const extra = appliedTests(applied).filter((f) => !fromMap.some((t) => t.path === f)).flatMap((f): TestRef[] => { const r = map?.tests.find((t) => ext(t.path) === ext(f))?.runner ?? (map?.runners.length === 1 ? map.runners[0] : undefined); return r ? [{ runner: r, path: f }] : []; });
+  const extra = applied.filter((f) => isTestFile(f)).filter((f) => !fromMap.some((t) => t.path === f)).flatMap((f): TestRef[] => { const r = map?.tests.find((t) => ext(t.path) === ext(f))?.runner ?? (map?.runners.length === 1 ? map.runners[0] : undefined); return r ? [{ runner: r, path: f }] : []; });
   const seen = new Set<string>();
-  return [...extra, ...fromMap].filter((t) => !seen.has(t.path) && !!seen.add(t.path)).slice(0, PATCH_MAX_CHECKS);
-}
-export function patchCheck(ctx: RunContext, impacted: string[], wall: string[], signal: AbortSignal): (applied: string[]) => Promise<PatchCheck> {
-  return async (applied) => {
-    const refs = patchCheckRefs(ctx, applied, impacted), quiet = Object.assign(Object.create(ctx) as RunContext, { emit: () => undefined }), out: VerifyCheck[] = [];
-    const map = ctx.outputs().intake?.testmap as TestMap | undefined;
-    if (!refs.some((t) => impacted.includes(t.path) || (map?.tests ?? []).some((m) => m.path === t.path))) return { ok: false, ran: 0, names: refs.map((t) => `patch:${t.runner}:${t.path}=own test only`), digest: "no test that existed before the change covers it; the model's own new test alone is no proof" }; // never green on the model's own test alone: fall back
-    for (const t of refs) { const tc = commandFor(t, ctx.repoDir, loadProjectApi(ctx.repoDir)); await runCheck(quiet, `patch:${t.runner}:${t.path}`, tc.cmd, tc.args, signal, out, { ...(tc.interpreter ? { interpreter: tc.interpreter } : {}), ...(tc.pkgRoot !== "." ? { cwd: tc.cwd } : {}), wall: new Set(wall) }); }
-    const ran = out.filter((c) => c.result === "pass" || c.result === "fail" || c.result === "flaky");
-    return { ok: ran.length > 0 && ran.length === out.length && out.every((c) => c.result === "pass"), ran: ran.length, names: out.map((c) => `${c.name}=${c.result}`), digest: out.filter((c) => c.result !== "pass").map((c) => `${c.name}: ${c.result}${c.reason ? ` (${c.reason})` : ""}\n${checkExcerpt(c) || c.first_error || ""}`).join("\n").slice(0, 1500) };
-  };
+  return [...extra, ...fromMap].filter((t) => !seen.has(t.path) && !!seen.add(t.path)).slice(0, TURN_MAX_CHECKS);
 }
 /** TG: reruns the tests of the review turn's edits (patchCheckRefs: the impacted tests of its paths plus its test files, capped) and takes the turn back when one
  * that passes without it fails with it. Runs quietly through verify's own runner. */
@@ -276,16 +295,6 @@ export async function reviewTurnGuard(ctx: RunContext, pre: DiffEntry[], wall: s
     const res = out[out.length - 1]?.result; return res === "fail" ? "fail" : res === "pass" || res === "flaky" ? "pass" : "not_run";
   });
 }
-/** The patch brief: the context pack's code (the haiku pack), the impacted tests' heads and the exact check commands. */
-export function patchBrief(ctx: RunContext, task: string, impacted: string[]): string {
-  const bc = briefCtx(ctx, "haiku"), code = bc.packText ?? "";
-  const refs = patchCheckRefs(ctx, bc.files.filter((f) => !isTestFile(f)), impacted); // the tests of the code the dossier shows, not only the task's named files
-  const tests = [...new Set([...impacted.filter((p) => isTestFile(p)), ...refs.map((t) => t.path)])], cmds = refs.map((t) => { const c = commandFor(t, ctx.repoDir, loadProjectApi(ctx.repoDir)); return `${c.pkgRoot !== "." ? `cd ${c.pkgRoot} && ` : ""}${[c.cmd.startsWith(`${ctx.repoDir}/`) ? relative(ctx.repoDir, c.cmd) : c.cmd, ...c.args].join(" ")}`; });
-  return buildPatchBrief(task, code || bc.text, testConventions(ctx.repoDir, tests), cmds);
-}
-/** Test seam: the e2e drives the protocol with a recorded reply instead of a model. */
-let patchCallOverride: PatchCall | null = null;
-
 /** THIN-WRAP (#712) T1 to T7: the independent proof, one review and at most one fix turn. `author` is the one author turn after the first session (null when no
  *  author session exists, as on --seal-existing): it is given the hand-back text and says whether the session was resumed. The caller owns the review closure
  *  and the closing read (T8). No author turn is ever asked to write or repair the proof. */
@@ -316,15 +325,21 @@ export const reviewBesideProofOn = (env: NodeJS.ProcessEnv = process.env): boole
  *  (the reviewer reads the live checkout, so a read that overlapped a transient edit is never trusted). Pure. */
 export const earlyReadUsable = (s: { tree0: string | null; tree: string | null; restored: string[]; created: string[]; runRestored: string[] }): boolean =>
   !!s.tree0 && s.tree === s.tree0 && s.restored.length === 0 && s.created.length === 0 && s.runRestored.length === 0;
+/** The author turn left the tree Loki already measured: no file in the turn's diff and the same tree hash. Pure. */
+export const sameTreeAsMeasured = (paths: readonly string[], before: string | null, after: string | null): boolean => paths.length === 0 && !!before && before === after;
+/** A measurement that may stand for a second run of the same tree. A turn can change what git ignores (installed packages, a local database), so anything short of a whole pass is run again. */
+export const passedWhole = (r: ProofRerun | null): boolean => !!r && r.exit === 0 && !r.refused && r.failed === 0 && !r.not_run && (r.checks ?? []).every((c) => c.ok);
 export const thinNotRun = (reason: string): ThinProofResult => ({ proof_author: { status: "not run", reason, iteration_ids: [], restored: [], created: [], rounds: 0 }, fix_turn: null, still_open: null });
 /** One run of Loki's own copy of the proof script on this tree, and on the base when it passes in full, with its events and its round on record. */
-async function measureProof(ctx: RunContext, signal: AbortSignal, rounds: ThinProofDeps["proofRounds"]): Promise<{ pr: ProofRerun | null; pb: ProofBase | null }> {
+async function measureProof(ctx: RunContext, signal: AbortSignal, rounds: ThinProofDeps["proofRounds"], over?: ProofRerun /* the first run of this tree: only a run with more failing checks is recorded */): Promise<{ pr: ProofRerun | null; pb: ProofBase | null }> {
   const o = ctx.outputs();
   const entryMark = (pr: ProofRerun): Record<string, unknown> => { // fire marker only: entry checks held, failing, and a declined line in the kept script
     const e = entryChecks(pr.checks ?? []); let none = false; try { none = /^\s*# ENTRY none:/m.test(readFileSync(withheldFile(ctx.runDir, PROOF_SCRIPT), "utf8")); } catch { /* no kept script */ }
     return { entry: e.n, entry_failed: e.failed, ...(none ? { entry_none: true } : {}) };
   };
   const round = rounds.length, pr = await rerunProof(ctx.repoDir, ctx.runDir, signal), unseen = (s: { reason?: string }): string => proofWords(s.reason ?? ""); if (!pr) return { pr: null, pb: null };
+  await gaugeProof(ctx.repoDir, ctx.runDir, ctx.baseSha, pr, labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir).asks, signal); // sets pr.gauges, which ruleStatus reads
+  if (over && !(pr.failed > over.failed && !pr.not_run && !pr.refused && cachedRerun(ctx.repoDir, ctx.runDir)?.failed === pr.failed)) return { pr, pb: null }; // a run that was cut is not kept, so it is no result here either
   const pb = pr.exit === 0 && pr.failed === 0 ? await proofOnBase(ctx.repoDir, ctx.runDir, ctx.baseSha, pr, signal) : null;
   if (pb) ctx.emit("proof.base", "implement", { round: round + 1, available: pb.available, ...(pb.why ? { why: pb.why } : {}), seconds: pb.seconds, ...(pb.cached ? { cached: true } : {}), base_checks: pb.base_checks, base_proved: pb.base_proved, passing: pb.head_proved, also_pass_on_base: pb.same_total });
   rounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.not_run ? { not_run: pr.not_run, not_run_names: pr.not_run_names } : {}), ...(pr.restored?.length ? { restored: pr.restored } : {}), ...entryMark(pr), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: unseen(s) } : {}) })) }); }
@@ -356,6 +371,14 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
   writeProofKit(sd.dir, labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir).asks);
   for (const f of [SETUP_FILE, SETUP_FIX_FILE]) if (existsSync(join(d.scratch.dir, f))) copyFileSync(join(d.scratch.dir, f), join(sd.dir, f)); // what the repo card handed the author
   const measure = (): Promise<{ pr: ProofRerun | null; pb: ProofBase | null }> => measureProof(ctx, signal, d.proofRounds);
+  const twice = new Set<string>(), flicker = new Map<string, ProofCheck>(); // the trees run a second time (never a third), and each check that did not say the same thing both times
+  const handed = new Set<string>(); // each check that misread its own runner and was given to the prover: never given to anyone again in this run
+  const keptProof = async (paths: readonly string[], before: string | null, last: ProofRerun | null): Promise<boolean> => { // true: the earlier result of this same tree stands, and no second run is made
+    const after = await worktreeTree(ctx.repoDir);
+    if (!sameTreeAsMeasured(paths, before, after) || !last || !(passedWhole(last) || twice.has(after!))) return false;
+    ctx.emit("proof.kept", "implement", { round: d.proofRounds.length, reason: "same tree", tree: after!.slice(0, 12) });
+    return true;
+  };
   const provers: string[] = [], transcripts = (): string[] => provers.flatMap((id) => transcriptsOf(readSessionId(ctx.repoDir, id)));
   const toAuthor = async (found: string[], failing: string, text: string): Promise<boolean> => {
     const reopen = closeToSessions([sd.dir]), back = setAside(transcripts(), withheldPath(ctx.runDir, "sessions"));
@@ -387,27 +410,58 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
     pa1b = await runProofAuthor(ctx, { ...base, extra: notRunBrief(pr1), prior: { opts: pa1.opts, session: pa1.session }, suffix: "-rn" });
     if (pa1b.ran) { note(pa1b); rounds++; last1 = pa1b; if (!signal.aborted && keepProofScript(sd.dir, ctx.runDir)) ({ pr: pr1, pb: pb1 } = await measure()); }
   }
+  // T2c: a failed check is measured once more on the same tree, and the worse of the two runs is the tree's result
+  // cachedRerun: the first run finished and is this tree's kept result. A run that was cut has none to put back, and a second run that passes would stand alone.
+  const measured = pr1 && !pr1.refused && !pr1.not_run && !signal.aborted && (pr1.checks ?? []).some((c) => !c.ok) && cachedRerun(ctx.repoDir, ctx.runDir) ? await worktreeTree(ctx.repoDir) : null;
+  let bothRan = false, standing: string | null = null; // standing: the kept record of a tree that was run twice
+  const touched: string[] = [], putBack = (): void => { if (standing !== null) writeFileSync(withheldPath(ctx.runDir, "proof-rerun.json"), standing, { mode: 0o600 }); }; // an undone turn leaves the tree that was run twice: its result stands, seal makes no third run
+  if (pr1 && measured && !twice.has(measured)) {
+    twice.add(measured);
+    const kept = withheldPath(ctx.runDir, "proof-rerun.json"), records = join(ctx.runDir, CHECK_RECORDS_FILE);
+    const read = (f: string): string | null => existsSync(f) ? readFileSync(f, "utf8") : null;
+    const keptWas = read(kept), recordsWas = read(records);
+    const again = (await measureProof(ctx, signal, d.proofRounds, pr1)).pr;
+    const result = again && !again.refused && !again.not_run && !signal.aborted && read(kept) !== keptWas ? again : null; // kept: it finished
+    const worse = !!result && result.failed > pr1.failed;
+    const differ = new Set(result ? flickerChecks(pr1.checks, result.checks) : []);
+    for (const c of [...(pr1.checks ?? []), ...(result?.checks ?? [])]) if (!c.ok && differ.has(`${c.item}: ${c.what}`)) flicker.set(`${c.item}: ${c.what}`, c);
+    // the kept record is the first run again, with the variables its test files were given
+    if (!worse && keptWas !== null) writeFileSync(kept, keptWas, { mode: 0o600 });
+    // a test file one run passed and the other did not is no result: verify runs it itself
+    const stands = !result ? recordsWas : flicker.size ? (read(records) ?? "").split("\n").filter((l) => !l.includes('"by":"proof"')).join("\n") : null;
+    if (stands !== null) writeFileSync(records, stands, { mode: 0o600 });
+    else if (!result) rmSync(records, { force: true });
+    if (result) ctx.emit("proof.kept", "implement", { round: d.proofRounds.length, reason: "worse of two runs", flicker: flicker.size, items: [...new Set([...flicker.values()].map((c) => Number(c.item)))] });
+    touched.push(...(pr1.restored ?? []), ...(again?.restored ?? []));
+    const other = worse ? pr1 : result;
+    if (worse) pr1 = result!;
+    // "failed both times" is said only when it is true of every line the builder hears: a run that stopped early may not have reached one
+    bothRan = !!other && (pr1.checks ?? []).every((c) => c.ok || flicker.has(`${c.item}: ${c.what}`) || (other.checks ?? []).some((x) => !x.ok && x.item === c.item && x.what === c.what));
+    standing = read(kept);
+  }
+  const steady = (checks: ProofCheck[]): ProofCheck[] => steadyChecks(checks, flicker);
   // T3: the first review, whether or not the proof passed. Beside the proof: the early read is recorded here, so review.early still follows proof.rerun round 1;
   // when the prover or Loki's run touched the repository, or the tree moved, it is thrown away (its cost kept) and the review runs again in today's order.
   const tree = await worktreeTree(ctx.repoDir); let found: string[];
   if (early) {
     const xr = await early;
-    if (!signal.aborted && earlyReadUsable({ tree0, tree, restored: [...(pa1?.restored ?? []), ...(pa1b?.restored ?? [])], created: [...(pa1?.created ?? []), ...(pa1b?.created ?? [])], runRestored: pr1?.restored ?? [] })) found = d.early!.use(xr, tree0!);
+    if (!signal.aborted && earlyReadUsable({ tree0, tree, restored: [...(pa1?.restored ?? []), ...(pa1b?.restored ?? [])], created: [...(pa1?.created ?? []), ...(pa1b?.created ?? [])], runRestored: [...(pr1?.restored ?? []), ...touched] })) found = d.early!.use(xr, tree0!);
     else { d.early!.discard(xr); discarded = 1; found = tree && !signal.aborted ? await d.review(tree, "-2") : []; }
   } else found = tree && !signal.aborted ? await d.review(tree) : [];
   // T4: what the author hears: the review findings (while they may be handed back) and the text of each line the proof does not show. A line with no check, and a line whose every
   // passing check also passes on base, go to the prover (T7), never to the author.
-  const handFound = d.mayHand() ? found : [], failing = pr1?.not_run ? "" : linesNotShown(pr1?.checks ?? [], labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir).asks), text = d.author ? thinHandBack(handFound, failing) : "";
+  const handFound = d.mayHand() ? found : [], failing = pr1?.not_run ? "" : linesNotShown(steady(pr1?.checks ?? []), labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir).asks, bothRan), text = d.author ? thinHandBack(handFound, failing, !!pr1 && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))) : "";
   // T5: the one author turn after the first session; T6: Loki's copy again, and the turn is undone when a check that passed before it fails after it
   let fix: ThinProofResult["fix_turn"] = null, stillOpen: string[] | null = null, pr2: ProofRerun | null = null, pb2: ProofBase | null = null, wrong: string[] = [];
   const revRounds: NonNullable<ThinProofResult["review_rounds"]> = []; // filled as each turn's facts are written; the last one after the closing read, which the stage runs when this has returned
+  let stale = false; // a second run that gave no result: the last result held is then of an older tree and is never kept for this one
   if (text && d.author && !signal.aborted) {
     const pre = snapshotDiff(ctx.repoDir, ctx.baseSha); noteBuilt(ctx.runDir, ctx.repoDir, ctx.baseSha);
     if (await toAuthor(handFound, failing, text)) {
       const paths = turnChangedPaths(pre, snapshotDiff(ctx.repoDir, ctx.baseSha)); wrong = checkWrongLines(d.reply());
-      if (pr1 && !signal.aborted && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))) ({ pr: pr2, pb: pb2 } = await measure()); // Loki's own copy, never one from a directory a session works in
-      const regressed = pr1 && pr2 ? regressedChecks(pr1.checks, pr2.checks) : [];
-      if (regressed.length) { try { restoreTurnPaths(ctx.repoDir, ctx.baseSha, pre, paths); } catch { /* the closing read then reads what is left */ } fix = { undone: true, regressed, paths }; stillOpen = handFound.map((f) => f.slice(0, 300)); }
+      if (pr1 && !signal.aborted && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT)) && !(await keptProof(paths, tree, pr1))) { ({ pr: pr2, pb: pb2 } = await measure()); stale = !pr2; } // Loki's own copy, never one from a directory a session works in
+      const regressed = pr1 && pr2 ? regressedChecks(pr1.checks, pr2.checks).filter((k) => !flicker.has(k)) : [];
+      if (regressed.length) { try { restoreTurnPaths(ctx.repoDir, ctx.baseSha, pre, paths); } catch { /* the closing read then reads what is left */ } putBack(); fix = { undone: true, regressed, paths }; stillOpen = handFound.map((f) => f.slice(0, 300)); }
       else fix = { undone: false, paths };
       d.rounds?.turn({ raised: handFound, declined: declinedLines(d.reply()).size, paths, kept: !fix.undone });
     }
@@ -420,13 +474,13 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
     const t = await worktreeTree(ctx.repoDir); if (!t || signal.aborted) break;
     const again = await d.follow(t); if (!again.length || signal.aborted || ctx.overCap?.() === true) break; // the follow-up read itself costs: check the cap again before the author turn
     if (again.length < best) { best = again.length; still = 0; } else if (++still >= noProgressRounds()) break;
-    const text = thinHandBack(again, ""), pre = snapshotDiff(ctx.repoDir, ctx.baseSha), before = pr2 ?? pr1;
+    const before = pr2 ?? pr1, text = thinHandBack(again, "", !!before && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))), pre = snapshotDiff(ctx.repoDir, ctx.baseSha);
     if (!text || !(await toAuthor(again, "", text))) break;
     const paths = turnChangedPaths(pre, snapshotDiff(ctx.repoDir, ctx.baseSha)); wrong = [...wrong, ...checkWrongLines(d.reply())];
     let prN: ProofRerun | null = null, pbN: ProofBase | null = null;
-    if (before && !signal.aborted && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))) ({ pr: prN, pb: pbN } = await measure());
-    const regressed = before && prN ? regressedChecks(before.checks, prN.checks) : [];
-    if (regressed.length) { try { restoreTurnPaths(ctx.repoDir, ctx.baseSha, pre, paths); } catch { /* the closing read then reads what is left */ } d.rounds?.turn({ raised: again, declined: declinedLines(d.reply()).size, paths, kept: false, recorded: (f) => revRounds.push({ ...f, regressed }) }); stillOpen = again.map((f) => f.slice(0, 300)); break; }
+    if (before && !signal.aborted && existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT)) && !(await keptProof(paths, t, stale ? null : before))) { ({ pr: prN, pb: pbN } = await measure()); stale = !prN; }
+    const regressed = before && prN ? regressedChecks(before.checks, prN.checks).filter((k) => !flicker.has(k)) : [];
+    if (regressed.length) { try { restoreTurnPaths(ctx.repoDir, ctx.baseSha, pre, paths); } catch { /* the closing read then reads what is left */ } putBack(); d.rounds?.turn({ raised: again, declined: declinedLines(d.reply()).size, paths, kept: false, recorded: (f) => revRounds.push({ ...f, regressed }) }); stillOpen = again.map((f) => f.slice(0, 300)); break; }
     d.rounds?.turn({ raised: again, declined: declinedLines(d.reply()).size, paths, kept: true, recorded: (f) => revRounds.push(f) }); fix = { undone: false, paths: [...new Set([...fix.paths, ...paths])] };
     if (prN) { pr2 = prN; pb2 = pbN; }
   }
@@ -436,17 +490,28 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
     const noCheck = asks.flatMap((l, i) => { const e = last.lines[String(i + 1)]; return optionalAsk(l) || (e && e.proved + e.failed + (e.not_run ?? 0) > 0 /* a step that could not run is a check of its line: the prover was told once already (T2b) */) ? [] : [i + 1]; });
     const facts = baseFacts(asks, last, lastBase), lastFailing = (last.checks ?? []).filter((c) => !c.ok);
     const fault = last.refused ? `Loki did not run your script: ${last.refused}.` : last.exit !== 0 && !lastFailing.length ? `Your script did not pass when Loki ran it (exit ${last.exit === null ? "none, it did not finish in time" : last.exit}) and no check failed. The end of its output:\n${last.tail.slice(-2000)}` : "";
-    if (fix || noCheck.length || facts.length || fault) {
+    const misread = selfSaidText(lastFailing, flicker, handed);
+    if ((fix && (fix.paths.length > 0 || wrong.length > 0 || lastFailing.length > 0)) || noCheck.length || facts.length || fault || flicker.size || misread) { // a turn that changed nothing and left nothing open gives the prover nothing new
       const extra = [
         fix && fix.paths.length ? `After your script ran, the author changed: ${fix.paths.slice(0, 30).join(", ")}.` : "",
         wrong.length ? `The author says these checks are wrong against the issue:\n${wrong.join("\n")}` : "",
-        lastFailing.length ? thinFailingText(lastFailing).replace(/\n\nEnd with the same finish line as before\.$/, "") : "",
+        steady(lastFailing).length ? thinFailingText(steady(lastFailing)).replace(/\n\nEnd with the same finish line as before\.$/, "") : "",
+        misread,
+        flicker.size ? `These checks failed in one of two runs Loki made of your script on the same code, so they do not say the same thing each time. Make each one say the same thing every time: check what its line asks and nothing wider. Do not add a retry and do not weaken what it checks.\n\n${thinFailingText([...flicker.values()]).replace(/\n\nEnd with the same finish line as before\.$/, "")}` : "",
         noCheck.length ? `These acceptance items have no check in your script: ${noCheck.join(", ")}. Give each at least one real check of the product.` : "",
         ...facts, fault,
       ].filter(Boolean).join("\n\n");
       try { copyFileSync(withheldFile(ctx.runDir, PROOF_SCRIPT), join(sd.dir, PROOF_SCRIPT)); } catch { /* the prover rewrites it */ } // Loki's own copy, for a script that was reused too
       const pa2 = await runProofAuthor(ctx, { ...base, extra, ...(last1 ? { prior: { opts: last1.opts, session: last1.session } } : {}) }); // a reused script has no prover session to resume: a new one, given what Loki found
-      if (pa2.ran) { note(pa2); rounds++; if (!signal.aborted && keepProofScript(sd.dir, ctx.runDir)) await measure(); }
+      if (pa2.ran) {
+        note(pa2);
+        rounds++;
+        if (!signal.aborted && keepProofScript(sd.dir, ctx.runDir)) {
+          // the same script on the same tree, with a check that gave two results: a third run could pass by luck, so the kept result stands
+          if (flicker.size && cachedRerun(ctx.repoDir, ctx.runDir)) ctx.emit("proof.kept", "implement", { round: d.proofRounds.length, reason: "same tree" });
+          else await measure();
+        }
+      }
     }
   }
   return { proof_author: { status: reused || pa1?.script ? "script" : "no script", ...(reused ? { reused_from: reused.from } : {}), ...(reuseFailed ? { reuse_failed: reuseFailed } : {}), iteration_ids: ids, restored: [...new Set(restored)], created: [...new Set(created)], rounds }, fix_turn: fix, still_open: stillOpen, review_rounds: revRounds, ...(discarded ? { review_discarded: discarded } : {}), scratch: cleanupSessionScratch(sd) };
@@ -454,7 +519,7 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
     if (early) await early;
     if (existsSync(sd.dir)) cleanupSessionScratch(sd);
     process.off("exit", atExit);
-    try { setAside(transcripts(), withheldPath(ctx.runDir, "sessions")); } catch { /* no transcript is left where it was: setAside removes what it cannot move */ }
+    try { const into = withheldPath(ctx.runDir, "sessions"); setAside(transcripts(), into); if (existsSync(into)) maskFilesIn(into); } catch { /* no transcript is left where it was: setAside removes what it cannot move */ }
   }
 }
 
@@ -476,7 +541,7 @@ export async function sealExistingThin(ctx: RunContext, signal: AbortSignal, app
     return found;
   };
   const review = async (tree: string, costTag = ""): Promise<string[]> => record(await crossReview(ctx, "VERIFIED", tree, signal, true, undefined, costTag), tree);
-  const early: EarlyReviewDeps | undefined = reviewBesideProofOn() ? { read: (tree) => crossReview(ctx, "VERIFIED", tree, signal, true), use: (xr, tree) => record(xr, tree, true), discard: (xr) => { if (xr?.cost_iteration) discardedCosts.push(xr.cost_iteration); } } : undefined;
+  const early: EarlyReviewDeps | undefined = reviewBesideProofOn() ? { read: (tree) => crossReview(ctx, "VERIFIED", tree, signal, true), use: (xr, tree) => record(xr, tree, true), discard: (xr) => discardRead(ctx, xr, discardedCosts) } : undefined;
   const proofRounds: ThinProofDeps["proofRounds"] = [];
   const rec = await thinProof(ctx, signal, { scratch, issue: task, cardLine: card?.line ?? null, knownText: known?.text ?? null, ...(card?.pathAppend.length ? { pathAppend: card.pathAppend } : {}), limitS: implementStage.limitS, proofRounds, review, ...(early ? { early } : {}), mayHand: () => false, author: null, reply: () => "" });
   const endTree = (await worktreeTree(ctx.repoDir)) ?? "", read = lastRead as { level: string; findings: number; tree: string; read: ReviewRead } | null;
@@ -495,7 +560,6 @@ export const implementStage: Stage = {
 
   async run(ctx: RunContext, signal: AbortSignal): Promise<StageResult> {
     rmSync(join(ctx.repoDir, ".loki", "supply-declared.json"), { force: true }); // T10 B3: never judge this run by a stale declaration
-    try { recoverTournamentUndo(ctx.repoDir, ctx.runDir); } catch { /* an unreadable record is left for a person */ } // a displacement a kill cut short is undone before any session can write newer edits
     if (ctx.externalPatch) { const applied = applyExternalPatch(ctx, ctx.externalPatch); if (applied.status === "completed" && applied.data?.exit === "external") { try { const files = safeGit(ctx.repoDir, ["apply", "--numstat", "-z", ctx.externalPatch]).split("\0").map((l) => l.split("\t").pop() ?? "").filter(Boolean), pd = await patchDepsInstall(ctx, files, signal); if (pd.length) applied.data = { ...applied.data, patch_install: pd }; } catch { /* the patch's files could not be listed: nothing more is installed */ } } return applied.status === "completed" && applied.data?.exit === "external" ? sealExistingThin(ctx, signal, applied) : applied; } // THIN-WRAP part 4: an applied patch on the thin route gets the same prover and review
     const only = await import("../../commands/issues_run.ts").then((m) => m.continuedWork(ctx.runDir)).catch(() => null);
     if (only?.checks_only) { const r = await checksOnly(ctx, signal, only); if (r) return r; }
@@ -506,50 +570,44 @@ export const implementStage: Stage = {
     const impacted = impactedTests(ctx);
     const readOnly = (prior.wall?.readOnlyFiles as ReadOnlyFile[] | undefined) ?? [];
     const devPin = roleModel("dev"), planPin = roleModel("plan"); // ROLE-MODELS: a dev pin is exact; unset, nothing changes
-    const cheapFirst = routerEnabled() && envOverride(process.env) === null && !devPin; // LOKI_ROUTER: the build starts on a smaller model
     const startModel = buildModelNow(ctx); // the model policy's (runner/router/policy.ts)
-    const bc = briefCtx(ctx, cheapFirst ? undefined : startModel);
+    const bc = briefCtx(ctx, startModel);
 
     const spec = specFor(ctx);
-    // CH-03: resume plan's session on the same model (never when routed: per-unit models differ). Wall, verify and seal never join the chain. planChain owns eligibility; `!plan` here only keeps plan_chain out of the data when plan was skipped.
-    const chain = cheapFirst || !plan ? null : devPin || planPin ? planChain(ctx, resolveClaudeModel(startModel), resolveClaudeModel(planPin ?? fastTierModel(process.env))) : planChain(ctx, startModel, fastTierModel(process.env)); // ROLE-MODELS: the plan session ran on the plan role, so the chain compares resolved ids
-    const own = cheapFirst ? null : interruptedSession(ctx, `${ctx.runId}-impl`); // a rerun continues its own killed session before any plan link
+    // CH-03: resume plan's session on the same model. Wall, verify and seal never join the chain. planChain owns eligibility; `!plan` here only keeps plan_chain out of the data when plan was skipped.
+    const chain = !plan ? null : devPin || planPin ? planChain(ctx, resolveClaudeModel(startModel), resolveClaudeModel(planPin ?? fastTierModel(process.env))) : planChain(ctx, startModel, fastTierModel(process.env)); // ROLE-MODELS: the plan session ran on the plan role, so the chain compares resolved ids
+    const own = interruptedSession(ctx, `${ctx.runId}-impl`); // a rerun continues its own killed session before any plan link
     const ownId = own && "id" in own ? own.id : undefined;
     const resumeId = ownId ?? (chain && "id" in chain ? chain.id : undefined);
     let planChainMode: string | undefined = ownId ? "resumed (interrupted session)" : chain ? (resumeId ? "resumed" : `fresh (${(chain as { why: string }).why})`) : undefined;
     let sessionResume: string | undefined = own ? (ownId ? "resumed" : `fresh (${(own as { why: string }).why})`) : undefined;
-    const patchModel = startModel; // a named model only: "claude (provider default)" names none for a tool-less call
-    const patchOn = patchEnabled() && !plan && !cheapFirst && !resumeId && ctx.provider === "claude" && /^[\w.:@/-]+$/.test(patchModel);
     const issue = issueRunBrief(ctx.provider, prior.intake?.source); // candidate 1: issue-run rules, block, lines and card; a text goal and opencode keep today's brief
     let scratch: SessionScratch | null = null; try { scratch = issue ? createSessionScratch(ctx.runDir) : null; } catch { scratch = null; } // Q1 RUN-SCRATCH: the session's own short scratch directory; any error means none
     if (scratch) { const sc = scratch, rd = ctx.runDir; process.once("exit", () => { if (existsSync(sc.dir)) writeExitCleanup(rd, cleanupSessionScratch(sc)); }); } // safety net: an aborted stage still leaves nothing running or on disk
-    const bareAsked = bareRun(ctx.provider, prior.intake?.source), bare = bareAsked && scratch !== null; // BARE-SESSION D5: a bare session's brief drops the coaching, the map, the lessons, the retrieved passages and the folds (e10ext/context.ts bareImplementBrief); no scratch directory means no bare call (engine10/session.ts bareSession), so the brief stays full
     const attemptsNamed = (process.env.LOKI_E10_ATTEMPT_MODELS ?? "").trim() !== "", firstAttemptModel = attemptsK(startModel) > 0 && (!devPin || attemptsNamed) ? attemptModels()[0] : undefined; // ROLE-MODELS: under a dev pin only an explicit LOKI_E10_ATTEMPT_MODELS list (the narrower setting) names attempt 1, never the cascade default // LOKI_E10_ATTEMPT_MODELS entry 1: the first of the best-of-N attempts
     const implModel = firstAttemptModel ?? startModel; // the model the first session runs on
-    const thin = thinRoute(ctx.provider, prior.intake?.source, statedLineCount(prior.intake, prior.plan), plan, implModel) && !cheapFirst && !patchOn && scratch !== null && proofRerunOn(); // THIN-WRAP (#712): LOKI_E10_THIN_WRAP=0 restores the 11.185.0 route
-    const lessons = thin || bare ? "" : lessonsForBrief(ctx.repoDir, ctx.runId, task, [...((prior.plan?.relevant_files as string[] | undefined) ?? []), ...impacted], ctx.runDir, ctx.baseSha); // R3: a proposed lesson is read only once approved, approval by merged guidance read from ctx.baseSha. T6: reviewer lessons plus run lessons on the relevant files or their impacted tests (util/pr_lessons.ts), tagged as used by this run and recorded in lessons-injected.json // THIN-WRAP: not sent on the thin route, so not read and not recorded as used
-    const kpOn = !!issue && prior.intake?.source === "issue" && !bare, kpAll = kpOn ? knowledgePack(ctx.repoDir, task) : null, kp = kpAll && kpAll.record.passages > 0 ? kpAll : null; const kf = committedKnowledge(ctx.repoDir, ctx.baseSha), kfText = kf?.text ? `\n\n${kf.text}` : ""; recordKnowledgeRead(ctx.runDir, kf, process.env, kpAll ? { passages: kpAll.record.passages, chars: kpAll.record.chars } : null); /* #773: knowledge-read.json, with or without */ if (kpOn || kf) ctx.emit("knowledge.pack", "implement", { enabled: knowledgeOn(), passages: kpAll?.record.passages ?? 0, chars: kpAll?.record.chars ?? 0, ...(kpAll?.record.skipped ? { skipped: kpAll.record.skipped } : {}), ...(kf ? { committed: kf.record } : {}) }); /* KNOWLEDGE: merged .loki-knowledge/ facts at the base on the default branch; null (no field, no event change) when the folder is absent or LOKI_KNOWLEDGE=off */ /* LOKI_KNOWLEDGE=0 opts out; project docs passages, untrusted, cited */ const repoMap = thin || bare ? "" : bc.text + lessons + (await orgKnowledgeBlock(ctx.repoDir, task, ctx.runDir)) + (kp?.text ?? "") + kfText; // S41-10: up to 20 relevant files + impacted test commands, not the first 200 paths; the organisation block (knowledge/knowledge.ts) is there only for a repository a person connected
+    const thin = thinRoute(ctx.provider, prior.intake?.source, statedLineCount(prior.intake, prior.plan), plan, implModel) && scratch !== null && proofRerunOn(); // THIN-WRAP (#712): LOKI_E10_THIN_WRAP=0 restores the 11.185.0 route
+    const lessons = thin ? "" : lessonsForBrief(ctx.repoDir, ctx.runId, task, [...((prior.plan?.relevant_files as string[] | undefined) ?? []), ...impacted], ctx.runDir, ctx.baseSha); // R3: a proposed lesson is read only once approved, approval by merged guidance read from ctx.baseSha. T6: reviewer lessons plus run lessons on the relevant files or their impacted tests (util/pr_lessons.ts), tagged as used by this run and recorded in lessons-injected.json // THIN-WRAP: not sent on the thin route, so not read and not recorded as used
+    const repoMap = thin ? "" : bc.text + lessons + (await orgKnowledgeBlock(ctx.repoDir, task, ctx.runDir)); // S41-10: up to 20 relevant files + impacted test commands, not the first 200 paths; the organisation block (knowledge/knowledge.ts) is there only for a repository a person connected
     const stdBrief = standardsBriefFor(ctx, [...bc.files, ...impacted, ...((prior.plan?.relevant_files as string[] | undefined) ?? [])]); // D1 STANDARDS PACKS: "" with no pack (one existence check), else the applicable rules as per-task untrusted data after the task block on every route, never in the cache-stable prefix
     const picked = (Array.isArray(prior.intake?.assumptions) ? (prior.intake!.assumptions as unknown[]) : []).filter((a): a is string => typeof a === "string" && runPickedChoice(a)); // LOKI_E10_OPUS_CONSULT trigger open-choice: an either/or the run would settle by itself
-    const choiceAdvice = picked.length && !thin && !bare && consultEnabled() && !ownId && !signal.aborted ? await runConsult({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "implement", trigger: "open-choice", task, evidence: picked.join("\n"), diff: null, code: bc.packText ?? bc.text }) : null;
+    const choiceAdvice = picked.length && !thin && consultEnabled() && !ownId && !signal.aborted ? await runConsult({ runDir: ctx.runDir, repoDir: ctx.repoDir, stage: "implement", trigger: "open-choice", task, evidence: picked.join("\n"), diff: null, code: bc.packText ?? bc.text }) : null;
     const kitLabel = scratch ? labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir) : null, kitAsks = kitLabel?.asks ?? [];
     const guidePaths = knownFiles(ctx.runDir, bc.files, impacted, prior.plan?.relevant_files as unknown[] | undefined); if (guidePaths.length) process.env[GUIDANCE_PATHS_ENV] = JSON.stringify(guidePaths); // RELEASE A: the build session reads CLAUDE.md and AGENTS.md on the path to these files (runner/providers.ts projectGuidanceRead), and the brief record below reads the same list
     const rulesText = [issue ? repoRulesBlock(ctx.repoDir, ctx.baseSha, guidePaths) : "", migrationAsk(ctx.repoDir)].filter(Boolean).join("\n\n"); // RELEASE A: the repository's REVIEW.md rules, per-task untrusted data, every Claude route
     if (scratch) writeProofKit(scratch.dir, kitAsks); // the check functions and the numbered acceptance lines the proof script must use
-    const memText = scratch && !thin && !bare && ctx.provider === "claude" && taskMemoryOn() ? taskMemoryText({ title: task.split("\n").map((l) => l.trim()).find(Boolean) ?? "", asks: kitAsks, sites: namedSitesEnabled() ? namedSites(task, ctx.repoDir) : [], ...(namedSitesEnabled() ? { siteRule: NAMED_SITE_LINE } : {}) }) : null;
-    const memDir = scratch && memText ? writeTaskMemory(scratch.dir, memText) : null;
-    const cardEnv: Record<string, string> = scratch && !thin && !bare && ctx.provider === "claude" && compactCardOn() ? { [TASK_CARD_ENV]: taskCardText({ title: task.split("\n").map((l) => l.trim()).find(Boolean) ?? "", asks: kitAsks, sites: namedSitesEnabled() ? namedSites(task, ctx.repoDir) : [], briefPath: join(ctx.runDir, "implement-brief.txt"), finishRule: issue && prior.intake?.source !== "text" ? ISSUE_FINISH_LINE : FINISH_LINE }), [CARD_BASE_ENV]: ctx.baseSha, [CARD_RUN_DIR_ENV]: ctx.runDir } : {}; // COMPACT CARD (runner/compact_card.ts): re-sent with Loki's progress at every compaction, SDK route // TASK MEMORY: read again by Claude Code after each compaction; only a Haiku session loads it (runner/providers.ts taskMemorySettings)
+    const cardEnv: Record<string, string> = scratch && !thin && ctx.provider === "claude" && compactCardOn() ? { [TASK_CARD_ENV]: taskCardText({ title: task.split("\n").map((l) => l.trim()).find(Boolean) ?? "", asks: kitAsks, sites: namedSites(task, ctx.repoDir), briefPath: join(ctx.runDir, "implement-brief.txt"), finishRule: issue && prior.intake?.source !== "text" ? ISSUE_FINISH_LINE : FINISH_LINE }), [CARD_BASE_ENV]: ctx.baseSha, [CARD_RUN_DIR_ENV]: ctx.runDir } : {}; // COMPACT CARD (runner/compact_card.ts): re-sent with Loki's progress at every compaction, SDK route
     const setupCheck = issue && !ownId && !signal.aborted ? await settleSetupCheck(ctx.repoDir, ctx.runDir, (s) => runSetupScript(ctx.repoDir, s, signal, process.env, ctx.runDir)) : null; // SETUP CHECK: Loki's own run of the stored setup on this checkout (started beside plan), and the one-file edit that gets it through when it stops
     if (setupCheck) ctx.emit("repo.card", "implement", { when: "checked", result: setupCheck.result, seconds: setupCheck.seconds, trials: setupCheck.trials, ...(setupCheck.file ? { file: setupCheck.file } : {}) });
     const known = issue ? repoCardBrief(ctx.repoDir, scratch?.dir ?? null, process.env, setupCheck) : null; // REPO CARD: what earlier runs here verified (e10ext/repomemory.ts), in the brief and as $LOKI_SCRATCH/loki-setup.sh; LOKI_REPO_CARD=0 opts out
     if (known) { try { writeFileSync(join(ctx.runDir, "repo-card.json"), JSON.stringify(known.record) + "\n"); } catch { /* the record is evidence only */ } ctx.emit("repo.card", "implement", { when: "read", ...known.record }); }
-    const outcomesText = issue && prior.intake?.source === "issue" && !bare && !ownId && !signal.aborted ? await outcomesBrief({ runDir: ctx.runDir, repoDir: ctx.repoDir, runId: ctx.runId }, task) : null; // #772: what happened to earlier Loki pull requests here, read by the judge; advice only, per-task part (LOKI_OUTCOMES=off opts out)
+    const outcomesText = issue && prior.intake?.source === "issue" && !ownId && !signal.aborted ? await outcomesBrief({ runDir: ctx.runDir, repoDir: ctx.repoDir, runId: ctx.runId }, task) : null; // #772: what happened to earlier Loki pull requests here, read by the judge; advice only, per-task part (LOKI_OUTCOMES=off opts out)
     const card = issue ? envCard(ctx) : null; // the small environment card (util/stack_tools.ts envCard): server binaries off PATH that the repository needs
-    const contractAsks = !issue || kitLabel?.source === "title" ? [] : kitAsks.length ? kitAsks.map((a) => (kitLabel?.source === "issue" || a === FRESH_INSTALL_ASK ? a : `${a} (added by Loki)`)) : issueAcceptanceOf(prior.intake), contract = contractBlock(contractAsks, process.env, bare ? CONTRACT_LEAD_BARE : undefined); // E10 FROZEN CONTRACT (LOKI_E10_CONTRACT=0 opts out): the same lines acceptance.txt numbers
+    const contractAsks = !issue || kitLabel?.source === "title" ? [] : kitAsks.length ? kitAsks.map((a) => (kitLabel?.source === "issue" || a === FRESH_INSTALL_ASK ? a : `${a} (added by Loki)`)) : issueAcceptanceOf(prior.intake), contract = contractBlock(contractAsks, process.env); // E10 FROZEN CONTRACT (LOKI_E10_CONTRACT=0 opts out): the same lines acceptance.txt numbers
     if (contract) ctx.emit("contract.frozen", "implement", { lines: Math.min(contractAsks.filter((a) => a.trim()).length, CONTRACT_MAX_LINES), total: contractAsks.filter((a) => a.trim()).length, thin, chars: contract.length });
     const seen = readUnderstand(ctx.runDir), left = alreadyBlock(alreadyThere(seen?.answer), seen?.reader); // little is missing: the session builds that and no more
-    const fullBrief = withMergeTask(bare ? bareImplementBrief({ quotedTask: taskBlock(task).join("\n\n"), preflight: preflightBriefBlock(prior.intake, process.env, true), contract, route: thin ? "thin" : "full", specBlocks: [specBriefBlock(spec), execSpecBriefOf(ctx.runDir)].filter((b): b is string => !!b), decisions: assumptionsBlock(prior.intake?.assumptions), ...(rulesText ? { rules: rulesText } : {}), repoCard: known?.text ?? null, cardLine: card?.line ?? null, ...(stdBrief ? { standards: stdBrief } : {}), ...(kf?.text ? { knowledge: kf.text } : {}), finish: prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE }) // BARE-SESSION D5
-      : thin ? thinImplementBrief([...taskBlock(task), ...preflightBriefBlock(prior.intake), ...assumptionsBlock(prior.intake?.assumptions), rulesText].filter(Boolean).join("\n\n") + (kp?.text.trimEnd() ?? "") + kfText + (stdBrief ? `\n\n${stdBrief}` : "") + (known?.text ? `\n\n${known.text}` : ""), card?.line ?? null, contract, process.env, prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...preflightBriefBlock(prior.intake), specBriefBlock(spec), execSpecBriefOf(ctx.runDir), ...adviceBlock(choiceAdvice), stdBrief, rulesText, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, rankedRemedyEnabled() ? prior.intake?.ranked_remedy : undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)) + (outcomesText ? `\n\n${outcomesText}` : "") + (left ? `\n\n${left}` : ""); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix // LOKI_E10_EXEC_SPEC: the binding and advisory spec cases the lean Wall stage left
+    const fullBrief = withMergeTask(
+      thin ? thinImplementBrief([...taskBlock(task), ...preflightBriefBlock(prior.intake), ...assumptionsBlock(prior.intake?.assumptions), rulesText].filter(Boolean).join("\n\n") + (stdBrief ? `\n\n${stdBrief}` : "") + (known?.text ? `\n\n${known.text}` : ""), card?.line ?? null, contract, process.env, prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...preflightBriefBlock(prior.intake), specBriefBlock(spec), ...adviceBlock(choiceAdvice), stdBrief, rulesText, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)) + (outcomesText ? `\n\n${outcomesText}` : "") + (left ? `\n\n${left}` : ""); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix
     try { mkdirSync(ctx.runDir, { recursive: true }); writeFileSync(join(ctx.runDir, ATTEMPT_BRIEF_FILE), maskForModel(fullBrief), "utf8"); } catch { /* best effort: without it the machine starts no extra attempt */ } // EXP-0010: the extra attempts after a red verify start from this exact brief
     const first: SessionRunOptions = {
       stage: "implement",
@@ -557,7 +615,7 @@ export const implementStage: Stage = {
       tier: "development",
       iterationId: `${ctx.runId}-impl`,
       ...(card?.pathAppend.length ? { pathAppend: card.pathAppend } : {}),
-      ...(scratch ? { sessionEnv: { ...scratchSessionEnv(scratch), ...(memDir ? { [TASK_MEMORY_DIR_ENV]: memDir } : {}), ...cardEnv } } : {}), // RUN-SCRATCH: resumes inherit it (resumeWith spreads first) // appended to this session's PATH and every resume's (resumeWith spreads first)
+      ...(scratch ? { sessionEnv: { ...scratchSessionEnv(scratch), ...cardEnv } } : {}), // RUN-SCRATCH: resumes inherit it (resumeWith spreads first) // appended to this session's PATH and every resume's (resumeWith spreads first)
       limitS: implementStage.limitS,
       signal,
       cwd: ctx.repoDir,
@@ -565,28 +623,17 @@ export const implementStage: Stage = {
       ...suiteCmdsOpt(ctx.repoDir, prior.intake?.testmap), ...(resumeId ? { resumeSessionId: resumeId } : {}), ...planStopChecks(ctx.repoDir, prior, new Set(impacted), implementStage.limitS, ctx.baseSha), // in-session fix rounds, default on (LOKI_E10_STOP_CHECKS=0 off)
     };
     const unchained = (): SessionRunOptions => { const { resumeSessionId: _chained, ...rest } = first; return ownId ? { ...rest, brief: fullBrief } : rest; }; // read at call time: redoOnNext may rewrite its model; retries and conflict reruns never inherit the chain link
-    // LOKI_E10_PATCH (default off): lean path only (no plan, no router, no session to continue). Green skips the agentic session; anything else restored the tree and the session below runs as today.
-    let patch: PatchOutcome | undefined, patchS = 0, patchNote = ""; // patchNote: the patch reply's lines before its first edit block (its root cause), the green session's summary
-    if (patchEnabled() && ctx.provider !== "claude") noteRoleSkip("implement-patch", `LOKI_E10_PATCH: the patch protocol runs on the claude provider only (this run: ${ctx.provider})`); // recorded in the receipt's tool_calls_skipped
-    if (patchOn && !signal.aborted) {
-      const started = Date.now();
-      try { patch = await runPatchProtocol({ rules: { repoDir: ctx.repoDir, readOnly: readOnly.map((f) => relative(ctx.repoDir, f.path)), task }, brief: patchBrief(ctx, task, impacted), iterationId: `${ctx.runId}-impl-p`, signal,
-        call: patchCallOverride ?? patchCallFor(patchModel, join(ctx.repoDir, ".loki")), check: patchCheck(ctx, impacted, readOnly.map((f) => relative(ctx.repoDir, f.path)), signal),
-        record: (n, prompt, reply) => { if (reply && n === 1) patchNote = reply.split(/^FILE:/m)[0]!.trim(); mkdirSync(ctx.runDir, { recursive: true }); writeFileSync(join(ctx.runDir, `implement-patch-${n}.txt`), `${prompt}\n\n=== REPLY ===\n${reply ?? "(call failed)"}\n`, "utf8"); } });
-      } catch (e) { patch = { status: "error", calls: 0, applied: [], refused: [], restored: [], log: [`error before any edit: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}`], usd: null }; } // the brief or the call setup threw (the protocol restores its own writes): the agentic session runs
-      patchS = (Date.now() - started) / 1000;
-    }
-    let session: SessionResult = patch?.status === "green" ? { exit: 0, markers: { done: true, alreadyDone: null, specConflict: null }, durationS: patchS, killed: false, summary: patchNote || patch.log.join("\n") } : await ctx.sessions.run(first);
-    const ids = patch?.status === "green" ? [`${ctx.runId}-impl-p`] : [first.iterationId];
+    let session: SessionResult = await ctx.sessions.run(first);
+    const ids = [first.iterationId];
     { const blockMs = Number(process.env["LOKI_E10_TEST_BLOCK_AFTER_SESSION_MS"] ?? 0); if (blockMs > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, blockMs); } // tests only (tests/min/engine10-e2e-stub.sh BACKSTOP-SEAL): a worker whose event loop is blocked, as dev4 gitoxide's was
-    if (patch?.status !== "green" && resumeId && !session.killed && session.exit !== 0 && session.exit !== MAX_TURNS_EXIT) { // a failed resume reruns fresh with the same full brief
+    if (resumeId && !session.killed && session.exit !== 0 && session.exit !== MAX_TURNS_EXIT) { // a failed resume reruns fresh with the same full brief
       planChainMode = "fallback (resume failed)";
       if (ownId) { sessionResume = "fallback (resume failed)"; process.stderr.write(`implement: recorded session ${ownId} was not resumable, starting a fresh session\n`); }
       const retry = `${first.iterationId}f`; ids.push(retry);
       session = await ctx.sessions.run({ ...unchained(), iterationId: retry });
     }
     let redone: string | null = null; // why the first session was done again on a stronger model
-    if (!signal.aborted && patch?.status !== "green") ({ session, trigger: redone } = await redoOnNext(ctx, first, session, ids, () => treeIsEmpty(ctx)));
+    if (!signal.aborted) ({ session, trigger: redone } = await redoOnNext(ctx, first, session, ids, () => treeIsEmpty(ctx)));
     let pinConflict: string | undefined; // Z1 (LOKI_E10_PINNED_TEST_UPDATE): the cited test that pins the reported behavior, when the correction named it
     const h1 = issueRunBrief(ctx.provider, prior.intake?.source) && conflictNeedsTestOn(), h1n = (x: SessionResult): SessionResult => (h1 ? asUnfinishedConflict(x) : x); // H1: decided before the conflict correction, so a no-test conflict never gets the -r turn and is resumed once, by S1b
     session = h1n(session);
@@ -604,7 +651,7 @@ export const implementStage: Stage = {
     // A no-diff claim the router already redid on the next model (redoOnNext, trigger already_done_claim) was challenged in that redo's brief; an empty-done correction after it carries the challenge too.
     // A claim that cites real code is read against the whole request, as the plan stage reads it; when that and the tests agree, nobody is asked again.
     let there: { stop: AlreadyStop; checks: VerifyCheck[] } | null = null, missing: string[] = [];
-    const open = async (): Promise<string[] | null> => { if (scratch && existsSync(join(scratch.dir, PROOF_SCRIPT))) keepProofScript(scratch.dir, ctx.runDir); if (!existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))) return null; /* at the end the scratch is gone and the kept copy is what is left */ return (await import("./seal.ts")).claimOpen(labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir).asks, await rerunProof(ctx.repoDir, ctx.runDir, signal), runNames(prior.intake)); };
+    const open = async (): Promise<string[] | null> => { if (scratch && existsSync(join(scratch.dir, PROOF_SCRIPT))) keepProofScript(scratch.dir, ctx.runDir); if (!existsSync(withheldFile(ctx.runDir, PROOF_SCRIPT))) return null; /* at the end the scratch is gone and the kept copy is what is left */ const asks = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir).asks.filter((a) => a !== FRESH_INSTALL_ASK) /* asked only when the session changed nothing, which breaks no install */, mine = await rerunProof(ctx.repoDir, ctx.runDir, signal); await gaugeProof(ctx.repoDir, ctx.runDir, ctx.baseSha, mine, asks, signal); return (await import("./seal.ts")).claimOpen(asks, mine, runNames(prior.intake)); };
     const settle = async (last: boolean): Promise<void> => { if (there || signal.aborted || session.killed || !session.markers.alreadyDone || session.markers.specConflict || !treeIsEmpty(ctx)) return; const im = prior.intake; const r = await settleClaim(ctx, { claim: session.markers.alreadyDone, map: (im?.testmap as TestMap | undefined) ?? null, files: loadRepoMap(im?.repomap_ref as string | undefined)?.files ?? [], preflight: im?.issue_preflight, last, read: async (found) => (await import("./plan.ts")).readClaim(ctx, task, im, found), open }, signal); if ("stop" in r) there = r; else missing = r.missing; };
     await settle(false);
     let challenged = there !== null; const routerRedid = redone === "already_done_claim";
@@ -615,30 +662,31 @@ export const implementStage: Stage = {
     let finish: Omit<ContinueRecord, "compactions"> | undefined; // S1b FINISH-LINE (claude only): a session whose final text has no finish line is resumed before every follow-up gate
     // KILL-CONTINUE: a session the watchdog stopped (silence or looping) is continued the same way; its resumes count only measured progress or a new plan-scope
     // file (conflict_resume.ts resumeToFinish), and without either the stage keeps its "killed" exit. Every other kill and every non-zero exit is as before.
-    if (patch?.status !== "green" && (watchdogKilled(session) || (!session.killed && session.exit === 0)) && !signal.aborted && lacksFinishLine(ctx.provider, session)) {
+    if ((watchdogKilled(session) || (!session.killed && session.exit === 0)) && !signal.aborted && lacksFinishLine(ctx.provider, session)) {
       // G5: where Loki's own proof script exists, a continue's progress is its measured failing count, not the reply's words (resumeToFinish o.measure).
       const proofMeasure = async (): Promise<number | null> => { if (thin || !scratch || !proofRerunOn() || !existsSync(join(scratch.dir, PROOF_SCRIPT)) || !keepProofScript(scratch.dir, ctx.runDir)) return null; const pr = await rerunProof(ctx.repoDir, ctx.runDir, signal); return pr ? (pr.exit === 0 ? pr.failed : Math.max(1, pr.failed)) : null; };
       const r = await resumeToFinish(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, { fingerprint: () => treeFingerprint(ctx.repoDir, ctx.baseSha), spentUsd: () => ctx.cost.read(ctx.repoDir, ctx.sessionIds?.() ?? ids).usd, compactions: (xs) => compactionsOf(ctx, xs), signal, normalize: h1n, measure: proofMeasure });
       session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); finish = r.record;
     }
     const incomplete = finish !== undefined && finish.ended !== "finish line";
-    if (incomplete) session = { ...session, markers: { ...session.markers, done: false } }; // S1b: an unfinished session is never built on or replaced by a follow-up resume (coverage, remedy, precedence, named sites, -rv all require markers.done)
+    if (incomplete) session = { ...session, markers: { ...session.markers, done: false } }; // S1b: an unfinished session is never built on or replaced by a follow-up resume (coverage, precedence, named sites, -rv all require markers.done)
     let coverage: string | undefined; // L4: lean path only; an attempts run owns its own sessions
     let claimAbsent: string[] | undefined; // site-ledger claimed_change_absent: SITE lines naming a line the coverage turn did not change, re-asked once
-    if (bare) coverage = "skipped (bare session)"; // BARE-SESSION D5: no coverage turn, no claim re-ask (the brief carries no fold)
-    else if (!thin) /* THIN-WRAP: no coverage turn and no claim re-ask on the thin route */ if (coverageResumeEnabled() && !plan) { if (patch?.status !== "green" && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForCoverage(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); claimAbsent = r.claimAbsent; coverage = "resumed"; } else coverage = patch?.status === "green" ? "skipped (patch green)" : "skipped"; }
+    if (!thin) /* THIN-WRAP: no coverage turn and no claim re-ask on the thin route */ if (coverageResumeEnabled() && !plan) { if (!signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForCoverage(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); claimAbsent = r.claimAbsent; coverage = "resumed"; } else coverage = "skipped"; }
     else if (coverageMode() === "fold" && !plan) { // the brief carried COVERAGE_FOLD (buildImplementBrief), so no separate turn; with LOKI_E10_CLAIM_CHECK on, the session's own SITE lines get the claim check
-      coverage = patch?.status === "green" ? "skipped (patch green)" : "folded";
-      if (patch?.status !== "green" && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await reaskFoldedClaims(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); claimAbsent = r.claimAbsent; }
+      coverage = "folded";
+      if (!signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await reaskFoldedClaims(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); claimAbsent = r.claimAbsent; }
     }
 
-    let rankedRemedyRec: RemedyRecord | undefined; // F1 LOKI_E10_RANKED_REMEDY: one tool-less check of the diff against the issue's first-ranked remedy, at most one "-rr" resume
-    const remedy = rankedRemedyEnabled() && !thin && !bare && typeof prior.intake?.ranked_remedy === "string" ? prior.intake.ranked_remedy as string : null;
-    if (remedy && patch?.status !== "green" && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForRemedy(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, remedy, currentDiff(ctx.repoDir, ctx.baseSha, 12000, true) ?? ""); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); rankedRemedyRec = r.record; }
     let precedenceRec: { sites: number; resumed: boolean } | undefined; // F3 LOKI_E10_PRECEDENCE_CHECK: one "-pr" follow-up when the diff widened a check whose function holds other checks
-    if (!thin && patch?.status !== "green" && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForPrecedence(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); if (r.sites > 0) { session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); precedenceRec = { sites: r.sites, resumed: r.iterationIds.length > 0 }; } }
-    let namedRec: NamedSitesRecord | null = null; // R2 LOKI_E10_NAMED_SITES: every named site changed or explained; one "-ns" resume for any that is neither, seal judges the final diff
-    if (!thin && patch?.status !== "green" && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForNamedSites(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, task); session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); namedRec = r.record; }
+    if (!thin && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { const r = await resumeForPrecedence(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session); if (r.sites > 0) { session = r.session; for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id); precedenceRec = { sites: r.sites, resumed: r.iterationIds.length > 0 }; } }
+    let namedRec: NamedSitesRecord | null = null; // R2: every named site changed or explained; one "-ns" resume for any that is neither, seal judges the final diff
+    if (!thin && !signal.aborted && !session.killed && session.exit === 0 && session.markers.done && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) {
+      const r = await resumeForNamedSites(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, task);
+      session = r.session;
+      for (const id of r.iterationIds) if (!ids.includes(id)) ids.push(id);
+      namedRec = r.record;
+    }
     if (!thin && scratch && proofRerunOn() && !existsSync(join(scratch.dir, PROOF_SCRIPT)) && !signal.aborted && !session.killed && session.exit === 0 && !session.markers.specConflict && !session.markers.alreadyDone && !treeIsEmpty(ctx)) { // PROOF SCRIPT: the session ran the product by hand but left nothing Loki can re-run; one resume asks for the script, the session's own verdict and reply stay
       const r = await resumeForProofScript(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, `Loki found no proof script at $LOKI_SCRATCH/loki-proof.sh, so nothing you ran can count toward the label. Write it now from the commands you already ran in this session. ${PROOF_SCRIPT_LINE} Do not change the product code in this turn unless the script shows a real failure. When it passes, leave it in place and end with the same finish line as before.`);
       if (r.iterationId !== ids[ids.length - 1]) ids.push(r.iterationId);
@@ -668,13 +716,18 @@ export const implementStage: Stage = {
       lastReviewRan = modelReviewRan(xr); lastFound = found; takeDefects(xr); if (lastReviewRan) { addDisclosed(disclosed, xr); reviewedTree = tree; lastReadFound = found; lastRead = { level: xr!.level, findings: raw, follow: false, still_open: [], tree, read: readOf(xr!) }; }
       return found;
     };
+    // A run that goes on with a pull request reads only what moved since the commit a model passed (review_since.ts). A second such read keeps its own cost file: a follow-up's file is named by n, not by costTag.
+    const readFirst = async (tree: string, costTag = ""): Promise<CrossReview | null> => {
+      const { firstRead } = await import("../review_since.ts");
+      return firstRead(ctx, tree, (f) => crossReview(ctx, "VERIFIED", tree, signal, true, f && costTag ? { ...f, n: f.n + 1 } : f, costTag), (x) => discardRead(ctx, x, discardedCosts));
+    };
     const reviewFound = async (tree: string, costTag = ""): Promise<string[]> => {
       // REVIEW-THEN-FIX: the review is read first, with the first passing proof run, so the session hears the reviewer and the acceptance check in one turn.
       if (reviewedEarly) return [];
       reviewedEarly = true;
-      return reviewRecord(await crossReview(ctx, "VERIFIED", tree, signal, true, undefined, costTag), tree);
+      return reviewRecord(await readFirst(tree, costTag), tree);
     };
-    const earlyDeps: EarlyReviewDeps | undefined = reviewBesideProofOn() ? { read: (tree) => crossReview(ctx, "VERIFIED", tree, signal, true), use: (xr, tree) => reviewRecord(xr, tree, true), discard: (xr) => { if (xr?.cost_iteration) discardedCosts.push(xr.cost_iteration); } } : undefined;
+    const earlyDeps: EarlyReviewDeps | undefined = reviewBesideProofOn() ? { read: (tree) => readFirst(tree), use: (xr, tree) => reviewRecord(xr, tree, true), discard: (xr) => discardRead(ctx, xr, discardedCosts) } : undefined;
     // A follow-up review of what the last fix turn changed (reviewedTree..tree); the earlier findings are named so the reviewer says which are still open. It ends when it finds nothing (lastFound is then empty).
     const fullOf = new Map<string, string>(), keepFull = (xs: readonly string[]): void => { for (const x of xs) fullOf.set(x.slice(0, 300), x); }; // DELIVER-ENG: review_state.still_open keeps 300 characters (what seal reads); the whole finding is kept beside it
     const rounds = reviewRounds(ctx.runDir, ctx.repoDir, ctx.baseSha); startRounds(ctx.runDir); // ROUNDS: each turn after a review waits here for the next read of it, the closing one included
@@ -780,6 +833,7 @@ export const implementStage: Stage = {
     else for (let round = 0; (!noBudget || proofStill < noProgressRounds()) && proofFails < proofLoopMax() && scratch && proofRerunOn() && existsSync(join(scratch.dir, PROOF_SCRIPT)) && !signal.aborted && !session.killed && session.exit === 0 && !session.markers.specConflict && !session.markers.alreadyDone; round++) {
       if (!keepProofScript(scratch.dir, ctx.runDir)) break;
       const pr = await rerunProof(ctx.repoDir, ctx.runDir, signal); if (!pr) break;
+      await gaugeProof(ctx.repoDir, ctx.runDir, ctx.baseSha, pr, labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir).asks, signal); // the session hears the reason the seal will give
       const pb = pr.exit === 0 && pr.failed === 0 ? await proofOnBase(ctx.repoDir, ctx.runDir, ctx.baseSha, pr, signal) : null; // PROVES THE CHANGE: the same script against the base commit; a check that also passes there proves nothing about this change (proof_rerun.ts proofOnBase)
       if (pb) ctx.emit("proof.base", "implement", { round: round + 1, available: pb.available, ...(pb.why ? { why: pb.why } : {}), seconds: pb.seconds, ...(pb.cached ? { cached: true } : {}), base_checks: pb.base_checks, base_proved: pb.base_proved, passing: pb.head_proved, also_pass_on_base: pb.same_total });
       proofRounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.restored?.length ? { restored: pr.restored } : {}), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: s.reason } : {}) })) }); } // the live console turns each line green from this
@@ -809,7 +863,7 @@ export const implementStage: Stage = {
         continue;
       }
       proofStep(Math.max(1, pr.failed), Infinity); if (noBudget && proofStill >= noProgressRounds()) break; // the proof keeps failing the same number of checks
-      const r = await resumeForProofScript(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, `Loki ran your proof script ($LOKI_SCRATCH/loki-proof.sh) by itself, in a new empty directory, and it did not pass: exit ${pr.exit === null ? "none (it did not finish in time)" : pr.exit}, ${pr.proved} PROVED and ${pr.failed} FAILED line(s). This is the real end of its output:\n\n${pr.tail.slice(-4000)}\n\nFind out why it fails when it starts from nothing. A script that passed for you and fails for Loki usually depends on something your earlier commands left behind (a database, a file, a running server, an environment variable). Fix the product if the product is wrong, or the script if the script is wrong, run it yourself with a new empty directory as its argument until it exits 0, leave it in place, and end with the same finish line.`);
+      const r = await resumeForProofScript(ctx, { ...unchained(), iterationId: ids[ids.length - 1]! }, session, `Loki ran your proof script ($LOKI_SCRATCH/loki-proof.sh) by itself, in a new empty directory, and it did not pass: exit ${pr.exit === null ? "none (it did not finish in time)" : pr.exit}, ${pr.proved} PROVED and ${pr.failed} FAILED line(s). ${(pr.checks ?? []).some((c) => !c.ok) ? `${thinFailingText(pr.checks ?? []).replace(/\n\nEnd with the same finish line as before\.$/, "")}\n\n` : ""}This is the real end of its output:\n\n${pr.tail.slice(-4000)}\n\nFind out why it fails when it starts from nothing.${!(pr.checks ?? []).some((c) => !c.ok) && pr.exit !== 0 ? " A script that passed for you and fails for Loki usually depends on something your earlier commands left behind (a database, a file, a running server, an environment variable)." : ""} Fix the product if the product is wrong, or the script if the script is wrong, run it yourself with a new empty directory as its argument until it exits 0, leave it in place, and end with the same finish line.`);
       if (r.iterationId !== ids[ids.length - 1]) ids.push(r.iterationId); else break; // no room left to resume
       proofFails++;
       if (r.session.summary) session = { ...session, summary: `${session.summary ?? ""}\n\n[after Loki's own run of the proof failed, round ${round + 1}]\n${r.session.summary}` };
@@ -827,9 +881,7 @@ export const implementStage: Stage = {
     const pinnedUpdates = pinnedTestUpdateEnabled() && ctx.baseSha ? pinnedTestUpdates(ctx.repoDir, ctx.baseSha, session.summary ?? "", task) : []; // Z2: the UPDATED TEST lines of the final reply, each checked against base, head and the task
     if (process.env.LOKI_E10_REPRO === "1" && !plan && !thin && !signal.aborted && !session.killed && session.exit === 0) { let bad: { name: string; why: string }[] = []; try { bad = outOfRepoTests(ctx.repoDir, changedFiles(ctx.repoDir, ctx.baseSha, installOwned(ctx.repoDir, ctx.outputs().intake?.install_created))); } catch { /* unreadable tree: no re-ask */ } if (bad.length) { const redo = `${first.iterationId}-oor`; ids.push(redo); session = await ctx.sessions.run({ ...unchained(), brief: withStagePrefix(outOfRepoReask("Rewrite these new test files in place, keeping the same names and what they reproduce.", bad)), iterationId: redo }); } } // TEN-QUALITY-44: the repro test gets the Wall's out-of-repo check and one re-ask
     const testsReverted = restoreReadOnly(readOnly);
-    const tournament = tournamentEnabled() && !plan ? await runTournamentGate(ctx, signal, session, attemptDeps(ctx, 0, "", 0)) : undefined; // after the Wall files are restored, so candidates are checked against the original Wall and tests; LOKI_E10_TOURNAMENT (Go, lean path, on by default but inert without an exec-spec probe block; =0 opts out): features/tournament.ts
-    if (!plan) startNrdGate(ctx, signal, session, readOnly.map((f) => relative(ctx.repoDir, f.path))); // SPEED-NRD-OVERLAP: verify (or seal) settles it. LOKI_E10_NRD (Go, lean path, default on, =0 opts out): features/no_regression.ts, after the tournament and the Wall restore; the first verify hands its finding to one fix round
-    // REVIEW-HOLDS (#698): the last point where the stage can have changed code (after the self review, the Wall restore, the tournament and the no-regression gate). One closing read when a model review ran and the tree is not the tree it read; review_state records what the last read said.
+    // REVIEW-HOLDS (#698): the last point where the stage can have changed code (after the self review and the Wall restore). One closing read when a model review ran and the tree is not the tree it read; review_state records what the last read said.
     let reviewState: Record<string, unknown> | null = null;
     if (lastRead) {
       const endTree = (await worktreeTree(ctx.repoDir)) ?? "";
@@ -884,17 +936,14 @@ export const implementStage: Stage = {
       already_done_evidence: session.markers.alreadyDone, ...(there ? { already_satisfied: true, stop: (there as { stop: AlreadyStop }).stop, checks: (there as { checks: VerifyCheck[] }).checks } : {}),
       spec_conflict_reason: conflictReason, ...(qcard ? { spec_conflict_question: qcard } : {}),
       tests_reverted: testsReverted,
-      impacted_tests: impacted, ...(known ? { repo_card: known.record } : {}), ...(plan && planHintsOn() ? { plan_hints: true } : {}), brief_files: bc.files, ...(kp ? { knowledge_pack: kp.record } : {}), ...((): Record<string, unknown> => { try { const g = projectGuidanceRead(ctx.repoDir).record; return g.files.length ? { instructions: g } : {}; } catch { return {}; } })(), /* READ PATH: the instruction files sessions get, where from (base or tree) and the characters cut per file by the size budget */ ...(bc.pack ? { context_pack: bc.pack } : {}), // L022: the exact files the brief named; L021: pack paths and line ranges
+      impacted_tests: impacted, ...(known ? { repo_card: known.record } : {}), ...(plan && planHintsOn() ? { plan_hints: true } : {}), brief_files: bc.files, ...((): Record<string, unknown> => { try { const g = projectGuidanceRead(ctx.repoDir).record; return g.files.length ? { instructions: g } : {}; } catch { return {}; } })(), /* READ PATH: the instruction files sessions get, where from (base or tree) and the characters cut per file by the size budget */ ...(bc.pack ? { context_pack: bc.pack } : {}), // L022: the exact files the brief named; L021: pack paths and line ranges
       iteration_ids: earlyReviewCost || discardedCosts.length || followCosts.length || thinRec?.proof_author.iteration_ids.length ? [...ids, ...(thinRec?.proof_author.iteration_ids ?? []), ...discardedCosts, ...(earlyReviewCost ? [earlyReviewCost] : []), ...followCosts] : ids, /* THIN-WRAP: the prover sessions are in the receipt's cost, never in ids (the author's resume chain) */ model: redone ? buildModelNow(ctx) : implModel, session_id: readSessionId(ctx.repoDir, iterationId), // MW-2
       duration_s: session.durationS, ...(session.exit === MAX_TURNS_EXIT && !session.killed ? { stop_cause: "max_turns", owner: "harness", limit_s: implementStage.limitS, elapsed_s: session.durationS, ...(capStopOf(session.summary) ? { session_cap: capStopOf(session.summary) } : {}) } : {}),
       ...(planChainMode ? { plan_chain: planChainMode } : {}),
-      ...(bareAsked ? { session_mode: bare ? "bare" : "full (no scratch directory)" } : {}), // BARE-SESSION F11: key only in a bare run, so a full run's implement keys are unchanged
       ...(sessionResume ? { session_resume: sessionResume } : {}),
       ...(finish ? { finish: { ...finish, compactions: compactionsOf(ctx, ids) } } : {}),
       ...(proofRounds.length ? { proof_rounds: proofRounds } : {}), ...(lineRounds.length ? { acceptance_rounds: lineRounds } : {}), ...(reviewFollow.length ? { review_follow: reviewFollow } : {}), ...(reviewState ? { review_state: reviewState } : {}), ...(disputes.length ? { acceptance_disputes: disputes } : {}), ...(scratchRec && (scratchRec.stopped.length || scratchRec.left.length || !scratchRec.removed) ? { scratch_cleanup: scratchRec } : {}), // RUN-SCRATCH: recorded only when the harness had to stop something or could not remove the directory // S1b: only when it fired, so an unchanged run's receipt keys stay as they were; compactions are seen on the SDK route only (null on the CLI route)
-      ...(coverage ? { coverage_resume: coverage } : {}), ...(rankedRemedyRec ? { ranked_remedy: rankedRemedyRec } : {}), ...(precedenceRec ? { precedence_check: precedenceRec } : {}), ...(namedRec ? { named_sites: namedRec } : {}), ...(memDir && memText ? { task_memory: { bytes: Buffer.byteLength(memText), sha256: sha256(memText) } } : {}), ...(pinConflict ? { pin_conflict: pinConflict } : {}), ...(pinnedUpdates.length ? { pinned_test_updates: pinnedUpdates } : {}), ...(claimAbsent ? { claim_absent: claimAbsent } : {}),
-      ...(patch ? { patch: { status: patch.status, seconds: Math.round(patchS * 10) / 10, calls: patch.calls, applied: patch.applied, refused: patch.refused, restored: patch.restored, usd: patch.usd, log: patch.log, ...(patch.check ? { check: patch.check } : {}) } } : {}),
-      ...(tournament ? { tournament } : {}),
+      ...(coverage ? { coverage_resume: coverage } : {}), ...(precedenceRec ? { precedence_check: precedenceRec } : {}), ...(namedRec ? { named_sites: namedRec } : {}), ...(pinConflict ? { pin_conflict: pinConflict } : {}), ...(pinnedUpdates.length ? { pinned_test_updates: pinnedUpdates } : {}), ...(claimAbsent ? { claim_absent: claimAbsent } : {}),
       ...(thin ? { thin: true, proof_author: thinRec?.proof_author ?? thinNotRun("not reached").proof_author, ...(thinRec?.fix_turn ? { fix_turn: thinRec.fix_turn } : {}), ...(thinRec?.review_discarded ? { review_discarded: thinRec.review_discarded } : {}), ...(thinRec?.review_rounds?.length ? { review_rounds: thinRec.review_rounds } : {}) } : {}), // THIN-WRAP (#712): seal reads proof_author (proof_rerun.ts noOwnProofNotes)
       ...(neverStop || decided ? { never_stop: [...(neverStop ? [neverStop] : []), ...(decided ? [decided] : [])] } : {}),
       ...(contract ? { contract: true } : {}), ...(issueAcceptanceCapOn() && (issueAcceptanceOf(prior.intake).length || issue) && session.summary ? { final_reply: (preReviewReply && preReviewReply !== session.summary ? `${preReviewReply.slice(-12000)}\n\n[then, after the review turn]\n${session.summary.slice(-4000)}` : session.summary.slice(-16000)) } : {}), // Q1 ISSUE-ACCEPTANCE: the final reply the seal's line check reads
@@ -932,13 +981,13 @@ const TASK_LEAD = taskBlock("")[0]!;
 export const stage = implementStage;
 
 /** IMPLEMENT-COST: the stage's iteration ids, each with why it ran: a tag set where the session started (a hand-back's reason), else its suffix (the first build,
- *  the fresh retry "f", the patch protocol "-p", a missing proof script "-pf", the finish line "-fin", a conflict correction "-r", the Wall referee "-w"),
+ *  the fresh retry "f", a missing proof script "-pf", the finish line "-fin", a conflict correction "-r", the Wall referee "-w"),
  *  the reviewer's and the thin prover's own sessions; anything else is "other_resume". Plus the tool-less calls the stage made: the line check (its
  *  recorded dollars) and the review adjudicator (the child ledger's judge-review-adjudicate lines of this run). util/cost_breakdown.ts implementCostSplit sums them. */
 export function phaseOfIteration(id: string, runId: string, tags: ReadonlyMap<string, { phase: string }>, reviewer: ReadonlySet<string>, prover: ReadonlySet<string>): string {
   const t = tags.get(id); if (t) return t.phase;
   if (reviewer.has(id)) return "reviewer"; if (prover.has(id)) return "thin_prover";
-  if (id === `${runId}-impl`) return "first_build"; if (id === `${runId}-implf`) return "retry"; if (id === `${runId}-impl-p`) return "patch";
+  if (id === `${runId}-impl`) return "first_build"; if (id === `${runId}-implf`) return "retry";
   return /-pf$/.test(id) ? "proof_missing" : /-fin$/.test(id) ? "finish" : /-r$/.test(id) ? "conflict" : /-w[ab]?$/.test(id) ? "wall_referee" : id.startsWith(`${runId}-impl`) ? "other_resume" : "unattributed";
 }
 function implementSplitOf(ctx: RunContext, data: Record<string, unknown>, tags: ReadonlyMap<string, { phase: string; items: number }>, prover: readonly string[], reviewer: readonly string[], lineRounds: readonly { usd: number | null }[]): ReturnType<typeof implementCostSplit> {

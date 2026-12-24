@@ -141,6 +141,24 @@ await leg("ready is refused until every holding item is decided fair (409 not_al
 });
 // E4: the note is a realistic sentence (long, double quotes, an apostrophe, a colon, parentheses, an ellipsis, a slash, two lines): accepted, its lines
 // joined with a space. Red if clean() or the note check gains a character allowlist (the note is stored as data, never run).
+// Plant: decisions.ts without its runHold line in the decisions route (the yes is then stored).
+await leg("a change that waits for a company's own station takes no fair (409 held_by_station) and nothing is stored", async () => {
+  const sql = t.db.$client, before = rows(), at = "2026-12-23T00:00:00Z";
+  const org = (sql.query("select id from orgs where owner = 1").get() as { id: string }).id;
+  await call(t.app, "GET", "/v1/work", { tok: OWNER }); // the index is brought up to date when it is read
+  const w = sql.query("select id, change_id, latest_run from work_index where latest_source = 'srcH' and latest_run in ('hub-r1', 'hub-r4', 'hub-r2') limit 1").get() as { id: string; change_id: string; latest_run: string };
+  sql.query("update work_index set latest_run = 'hub-r1' where id = ?").run(w.id);
+  sql.query("insert into org_switches (org_id, name, state, by, at) values (?, 'stations', 'on', 'owner', ?)").run(org, at);
+  sql.query("insert into stations (id, org_id, name, address, state, by, at) values ('st1', ?, 'Licences', 'https://s.invalid', 'on', 'owner', ?)").run(org, at);
+  sql.query("insert into station_asks (id, org_id, station_id, change_id, head, state, asked_at) values ('sa1', ?, 'st1', ?, ?, 'asked', ?)").run(org, w.change_id, HEAD, at);
+  const receipt = join(REPO, ".loki", "runs", "hub-r1", "receipt.json"), kept = readFileSync(receipt, "utf8"); // the ask is about the base and head the receipt names
+  writeFileSync(receipt, JSON.stringify({ ...JSON.parse(kept), base_sha: HEAD }));
+  const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: itemId, decision: "fair" } });
+  writeFileSync(receipt, kept);
+  sql.query("delete from station_asks").run(); sql.query("delete from stations").run(); sql.query("delete from org_switches where name = 'stations'").run();
+  sql.query("update work_index set latest_run = ? where id = ?").run(w.latest_run, w.id);
+  eq([r.status, r.json.code, rows()], [409, "held_by_station", before], "a yes while the station has not answered");
+});
 await leg("not_fair is stored and returns the exact request the retry route accepts, with the restore-the-test note (not started)", async () => {
   const S = `The assertion was loosened: it's checking "any error" now (see backend/tests/unit/jobs/index.test.ts)... so a wrong status code would still pass.\nSecond line: restore expect(res.status).toBe(404) and keep the new fixture.`;
   const r = await call(t.app, "POST", D, { tok: OWNER, body: { item: "backend/tests/unit/jobs/index.test.ts", decision: "not_fair", note: S } });
@@ -220,6 +238,56 @@ await leg("head drift: this run's Wall child of the sealed commit is covered; a 
   eq([await dec.headCovered(REPO, "hub-r1", s, HEAD), await dec.headCovered(REPO, "hub-r1", s, WALL_CHILD), await dec.headCovered(REPO, "hub-r1", s, LATER)], [true, true, false], "A, W, C");
   eq(await dec.headCovered(REPO, "hub-r9", s, WALL_CHILD), false, "another run's trailer");
   eq(await dec.headCovered(REPO, "hub-r1", { ...s, wallFiles: [{ path: WALL_ABS, sha256: "0".repeat(64) }] }, WALL_CHILD), false, "other bytes");
+});
+// Plant: mayMerge taking the sealed commit when the Hub read another (the Wall child of a finished run is then called a commit Loki did not check).
+await leg("a merge is offered for the commit the Hub last read when the run covers it, never for a later push, and not while a harm is open", async () => {
+  const { mergeDoor } = await import(join(CP, "server/routes/ship.ts")), { syncWork } = await import(join(CP, "server/work_index.ts"));
+  const sql = t.db.$client;
+  syncWork(t.db);
+  const was = sql.query("select w.id id, w.state state, w.harm harm, w.proof_proven proven, w.proof_total total, w.latest_run run, w.change_id change, w.org_id org from work_index w join changes c on c.change_id = w.change_id where c.pr_url = ? limit 1").get(PR) as { id: string; state: string; harm: string | null; proven: number; total: number; run: string; change: string; org: string | null };
+  const put = (state: string, harm: string | null, proven: number, total: number, run: string) => sql.query("update work_index set state = ?, harm = ?, proof_proven = ?, proof_total = ?, latest_run = ? where id = ?").run(state, harm, proven, total, run, was.id);
+  const read = (head: string) => sql.query("insert into pr_outcomes(pr_url, repo, state, head_sha, checked_at) values(?, 'o/r', 'open', ?, '2026-12-09T17:00:00Z') on conflict(pr_url) do update set head_sha = excluded.head_sha").run(PR, head);
+  const offer = async () => { const r = await mergeDoor({ db: t.db, sqlite: sql } as never).offer(was.change, "o/r", ten.ownerOrg(t.db)) as { head?: string; code?: string }; return r.code ?? r.head; };
+  try {
+    put("ready", null, 3, 3, "hub-r1");
+    eq(await offer(), HEAD, "nothing read: the sealed commit");
+    read(WALL_CHILD); eq(await offer(), WALL_CHILD, "this run's Wall child");
+    read(LATER); eq(await offer(), "head_moved", "a later push");
+    read(HEAD); put("ready", "secret", 3, 3, "hub-r1"); eq(await offer(), "not_ready", "a harm is open");
+  } finally {
+    put(was.state, was.harm, was.proven, was.total, was.run);
+    sql.query("delete from pr_outcomes where pr_url = ?").run(PR);
+  }
+});
+// Plant: merge-many without its catch (one merge that breaks off then hides which of the others were asked for); or one that stops at the first refusal.
+await leg("several merges on one press: the ready one is asked for at its commit, a moved commit and an unknown change are named, and one that breaks off does not hide the others", async () => {
+  const { deliveryIo } = await import(join(CP, "server/routes/ship.ts")), { syncWork } = await import(join(CP, "server/work_index.ts"));
+  const sql = t.db.$client, run = deliveryIo.run, asked: string[][] = [];
+  sql.query("update local_repos set name = 'o/r' where realpath = ?").run(REPO);
+  git("remote", "add", "origin", "https://github.com/o/r.git"); // a folder is found by its origin
+  sql.query("insert into pr_outcomes(pr_url, repo, state, head_sha, checked_at) values(?, 'o/r', 'open', ?, '2026-12-09T17:00:00Z') on conflict(pr_url) do update set head_sha = excluded.head_sha").run(PR, HEAD);
+  syncWork(t.db);
+  const was = sql.query("select w.id id, w.state state, w.harm harm, w.proof_proven proven, w.proof_total total, w.latest_run run, w.change_id change from work_index w join changes c on c.change_id = w.change_id where c.pr_url = ? limit 1").get(PR) as { id: string; state: string; harm: string | null; proven: number; total: number; run: string; change: string };
+  const put = (state: string, harm: string | null, proven: number, total: number, latest: string) => sql.query("update work_index set state = ?, harm = ?, proof_proven = ?, proof_total = ?, latest_run = ? where id = ?").run(state, harm, proven, total, latest, was.id);
+  const press = async (...items: [string, string][]) => {
+    put("ready", null, 3, 3, "hub-r1");
+    const r = await call(t.app, "POST", "/v1/ship/delivery/merge-many", { tok: OWNER, body: { repo: "o/r", yes: true, items: items.map(([change, head]) => ({ change, head })) } });
+    return [r.status, r.json.ok, r.json.merged, (r.json.left as { change: string; code: string }[] | undefined)?.map((x) => [x.change, x.code])];
+  };
+  try {
+    deliveryIo.run = async (argv: string[]) => { asked.push(argv); return { exit: 0, stdout: `{"ok":true,"say":"asked"}\n`, stderr: "" }; };
+    eq(await press(["chg-none", HEAD], [was.change, HEAD], [was.change, LATER]), [200, true, [was.change], [["chg-none", "not_ready"]]], "one of two, the same change asked once");
+    eq([asked.length, asked[0]?.slice(1, 4), asked[0]?.includes(HEAD)], [1, ["deliver", "arm", "106"], true], "one command, for the checked commit");
+    eq(await press([was.change, LATER]), [409, false, [], [[was.change, "head_moved"]]], "a later push");
+    deliveryIo.run = async () => { throw new Error("broke off"); };
+    eq(await press([was.change, HEAD], ["chg-none", HEAD]), [409, false, [], [[was.change, "not_known"], ["chg-none", "not_ready"]]], "broke off");
+  } finally {
+    deliveryIo.run = run;
+    put(was.state, was.harm, was.proven, was.total, was.run);
+    sql.query("delete from pr_outcomes where pr_url = ?").run(PR);
+    sql.query("update local_repos set name = 'r' where realpath = ?").run(REPO);
+    git("remote", "remove", "origin");
+  }
 });
 await leg("ready: marks the draft ready through the push script (pr-ready, pinned origin), comments who accepted which item, sets loki/receipt pending, never success", async () => {
   const r = await call(t.app, "POST", READY, { tok: OWNER, body: {} });
@@ -369,6 +437,15 @@ await leg("hub actions: publish guards: a remote peer, a cross-site origin, a me
   eq(pubCalls.length - n0, 0, "nothing ran");
   ok(audits("run.publish").length - a0 >= 5 && audits("run.publish").slice(a0).every((x) => x.result === "refused"), "each handler refusal is audited as refused");
 });
+await leg("hub actions: publish is refused while a stop covers the run, nothing runs, and it goes on once the stop is lifted", async () => {
+  const { stopNow, liftStop } = await import(join(CP, "server/stopper.ts")), sql = t.db.$client, n0 = pubCalls.length;
+  const stop = await stopNow(sql, { kind: "run", target: HUB, org: null, reason: "guard", by: "owner", driver: null });
+  const r = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq([r.status, r.json.code, pubCalls.length - n0], [409, "stopped", 0], `stopped ${r.text.slice(0, 200)}`);
+  liftStop(sql, stop.id, "owner");
+  await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  eq(pubCalls.length - n0, 1, "after the stop is lifted");
+});
 await leg("hub actions: publish runs the one argv constant (PUBLISH_ARGV) in the run's checkout; the run page shows the same command", async () => {
   const sp = await import(join(CP, "server/spawn.ts"));
   eq(sp.PUBLISH_ARGV("loki", "r1"), ["loki", "start", "--resume", "r1"], "the constant");
@@ -382,11 +459,12 @@ await leg("hub actions: publish runs the one argv constant (PUBLISH_ARGV) in the
   const d = await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER });
   eq(d.json.delivery, { branch: `loki/${HUB}`, pr_url: null, published: null, not_opened: "engine10-push.sh push-pr failed (exit 2): engine10-push: push refused or failed (rc=1)", publish_command: `loki start --resume ${HUB}` }, "delivery on the detail");
 });
-await leg("hub actions: a failed publish answers 502 in git's own words; one that prints no link, or a link to another repository, is not reported as opened", async () => {
+await leg("hub actions: a failed publish answers 502 in one plain sentence with git's own words beside it; one that prints no link, or a link to another repository, is not reported as opened", async () => {
   pubOut = { exit: 1, stdout: "", stderr: "To github.com:asklokesh/FireLater.git\n ! [remote rejected] loki/x -> loki/x (permission denied)\nerror: failed to push some refs\n" };
   const f = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
   eq([f.status, f.json.code], [502, "publish_failed"], "failed");
-  ok(String(f.json.error).includes("[remote rejected] loki/x -> loki/x (permission denied)") && String(f.json.error).includes("(exit 1)"), `git's words: ${f.json.error}`);
+  ok(!/remote rejected|exit 1|error:|git@|loki start/.test(String(f.json.error)) && String(f.json.error).length > 20, `a plain sentence: ${f.json.error}`);
+  ok(String(f.json.command_said).includes("[remote rejected] loki/x -> loki/x (permission denied)"), `git's words: ${f.json.command_said}`);
   pubOut = { exit: 0, stdout: "done\n", stderr: "" };
   const u = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
   pubOut = { exit: 0, stdout: "https://github.com/someone/else/pull/9\n", stderr: "" };
@@ -426,10 +504,45 @@ await leg("B3 ready: a run whose folder is only a managed worktree in the record
   const n0 = pushCalls().length;
   const forged = await call(t.app, "POST", `/v1/runs/${SO}/${run}/ready`, { tok: OWNER, body: {} });
   eq([forged.status, forged.json.code, pushCalls().length - n0], [404, "repo_not_local", 0], `forged ${forged.text.slice(0, 200)}`);
+  const { stopNow, liftStop } = await import(join(CP, "server/stopper.ts"));
+  const stop = await stopNow(t.db.$client, { kind: "run", target: run, org: null, reason: "guard", by: "owner", driver: null });
+  const stopped = await call(t.app, "POST", `/v1/runs/${SW}/${run}/ready`, { tok: OWNER, body: {} });
+  eq([stopped.status, stopped.json.code, pushCalls().length - n0], [409, "stopped", 0], `stopped ${stopped.text.slice(0, 200)}`);
+  liftStop(t.db.$client, stop.id, "owner");
   const r = await call(t.app, "POST", `/v1/runs/${SW}/${run}/ready`, { tok: OWNER, body: {} });
   prState = before;
   eq([r.status, r.json.comment_posted, r.json.status_set], [200, true, true], `managed worktree ready ${r.text.slice(0, 300)}`);
   eq(pushCalls().slice(n0).map((c) => c[0]), ["pr-ready", "comment", "status"], "pushed through the script once");
+});
+await leg("WHOLE ready: a run whose checkout is gone is not marked ready through another checkout that does not show the policy its sealed commit carries", async () => {
+  if (!process.env.HOME || !realpathSync(process.env.HOME).startsWith(T)) throw new Error("HOME is not a throwaway directory under the temp dir; refusing to write a record");
+  const RR = await import(join(ROOT, "loki-ts/src/util/repo_record.ts")), ship = await import(join(CP, "shipper/ship.ts"));
+  const g2 = (cwd: string, ...a: string[]) => { const r = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: T, GIT_CONFIG_NOSYSTEM: "1" } }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); return r.stdout.trim(); };
+  const [gone, other] = ["ready-gone", "ready-other"].map((name) => {
+    const at = join(T, name);
+    g2(T, "clone", "-q", REPO, at);
+    g2(at, "remote", "set-url", "origin", "https://github.com/o/r.git");
+    RR.repoRecord(at);
+    return at;
+  }) as [string, string];
+  mkdirSync(join(gone, ".loki"), { recursive: true });
+  writeFileSync(join(gone, ".loki", "policies.json"), "{}\n");
+  g2(gone, "add", "-f", ".loki/policies.json");
+  g2(gone, "commit", "-q", "-m", "a policy");
+  const sealed = g2(gone, "rev-parse", "HEAD"), src = ship.sourceId(gone), run = "hub-gone1", rdir = RR.recordDir("github.com/o/r");
+  const body: Record<string, unknown> = { schema: "loki.v10.receipt/1", run_id: run, head_sha: sealed, not_proven: [] }, hash = computeReceiptHash(body) as string;
+  RR.appendRun(rdir, { ev: "start", run_id: run, host_id: "h-test", source_id: src, path: gone, kind: "user", issue: 101, branch: `loki/${run}`, started_at: "2026-12-23T00:00:00.000Z" });
+  mkdirSync(join(rdir, "runs", run), { recursive: true });
+  writeFileSync(join(rdir, "runs", run, "receipt.json"), JSON.stringify({ ...body, receipt_sha256: hash, verification: { jwt: null, kid: null } }) + "\n");
+  eq((await call(t.app, "POST", "/v1/ingest", { tok: OWNER, body: { source: src, run_id: run, events: runEvents(run, (e) => { if (e.type === "receipt.sealed") e.data.receipt_sha256 = hash; }) } })).status, 200, "ingest");
+  eq((await call(t.app, "POST", `/v1/runs/${src}/${run}/decisions`, { tok: OWNER, body: { item: itemId, decision: "fair" } })).status, 200, "decide");
+  rmSync(gone, { recursive: true });
+  const before = prState, n0 = pushCalls().length;
+  prState = { ...prState, isDraft: true, headRefOid: sealed };
+  try {
+    const r = await call(t.app, "POST", `/v1/runs/${src}/${run}/ready`, { tok: OWNER, body: {} });
+    eq([r.status, r.json.code, pushCalls().length - n0], [404, "repo_not_local", 0], `not through ${other} ${r.text.slice(0, 200)}`);
+  } finally { prState = before; }
 });
 await leg("hub actions: \"already opened\" is success with its link; published-pr.json (the signed log is never appended) puts the link on the detail and a second publish answers it without running", async () => {
   pubOut = { exit: 0, stdout: `publish: run ${HUB} already opened its pull request: https://github.com/asklokesh/FireLater/pull/121\n`, stderr: "" };
@@ -445,6 +558,42 @@ await leg("hub actions: \"already opened\" is success with its link; published-p
   writeFileSync(join(runDir, "published-pr.json"), JSON.stringify({ run_id: "another-run", url: "https://github.com/asklokesh/FireLater/pull/9" }) + "\n");
   eq((await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER })).json.delivery && ((await call(t.app, "GET", `/v1/runs/srcH/${HUB}`, { tok: OWNER })).json.delivery as { pr_url: unknown }).pr_url, null, "a record naming another run is ignored");
   rmSync(join(runDir, "published-pr.json"));
+});
+// Another code host: the command prints no github.com link, so the record it wrote for this run is the proof, under the checkout's origin only.
+await leg("hub actions: publish on another code host answers the link of this run's record; another run, host or path is unconfirmed; a second press reads the record", async () => {
+  git("config", "remote.origin.url", "git@git.example.test:team/app.git");
+  const runDir = join(REPO, ".loki", "runs", HUB); mkdirSync(runDir, { recursive: true });
+  const file = join(runDir, "published-pr.json"), link = "https://git.example.test/team/app/-/merge_requests/7";
+  const record = (run_id: string, url: string) => writeFileSync(file, JSON.stringify({ run_id, url, draft: false, existing: false, at: "2026-12-23T00:00:00.000Z" }) + "\n");
+  // The stub writes the record while it runs, as publishFinished does, so the first press does not find one before it.
+  const prior = deps.publish;
+  const press = async (run_id: string, url: string) => {
+    rmSync(file, { force: true });
+    deps.publish = async (argv: string[], cwd: string) => { pubCalls.push([argv, cwd]); record(run_id, url); return { exit: 0, stdout: `published run ${HUB}: PR ${url}\n`, stderr: "" }; };
+    return call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+  };
+  try {
+    for (const [run_id, url] of [["another-run", link], [HUB, "https://other.example.test/team/app/-/merge_requests/7"], [HUB, "https://git.example.test/team/other/-/merge_requests/7"]] as const) {
+      const r = await press(run_id, url);
+      eq([r.status, r.json.code], [502, "publish_unconfirmed"], `refused ${run_id} ${url}`);
+    }
+    // on a host Loki has an adapter for, a github.com link in the printed text is not this change's
+    git("config", "remote.origin.url", "https://gitlab.com/team/app.git");
+    deps.publish = async () => ({ exit: 0, stdout: "see https://github.com/asklokesh/FireLater/pull/1\n", stderr: "" });
+    rmSync(file, { force: true });
+    const quoted = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+    eq([quoted.status, quoted.json.code], [502, "publish_unconfirmed"], "a printed github.com link is not taken");
+    git("config", "remote.origin.url", "git@git.example.test:team/app.git");
+    const ok1 = await press(HUB, link);
+    eq([ok1.status, ok1.json.pr_url], [200, link], `success ${ok1.text.slice(0, 200)}`);
+    const n0 = pubCalls.length;
+    const again = await call(t.app, "POST", PUB, { tok: OWNER, body: {} });
+    eq([again.status, again.json.existing, again.json.pr_url, pubCalls.length - n0], [200, true, link, 0], "answered from the record, nothing run");
+  } finally {
+    deps.publish = prior;
+    rmSync(file, { force: true });
+    git("config", "--unset", "remote.origin.url");
+  }
 });
 await leg("a run that never uses decisions reads the same: GET /v1/runs/:source/:run is identical with and without the module registered", async () => {
   const with1 = (await call(t.app, "GET", "/v1/runs/srcH/hub-r2", { tok: OWNER })).text;

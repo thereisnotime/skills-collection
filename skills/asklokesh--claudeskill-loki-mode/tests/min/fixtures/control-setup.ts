@@ -1,23 +1,23 @@
-// Driver for tests/min/control-ui.sh: the Loki verify setup card on a repository's page, Get started's first card, and the network card on Deploy
+// Driver for tests/min/control-ui.sh: the Loki verify setup card on a repository's page, the one line of Home, and the network card on Deploy
 // and connect (release 11.250.0, items 3 and 4). Prints "PASS <leg>" or "FAIL <leg>: <why>". New file: control-ui.ts draws from fixed props only; these
 // legs also open the real components in a browser (switch, copy, axe-core, widths), with GitHub's answers stubbed. Nothing leaves this machine.
 // Usage: bun control-setup.ts <repo root> [<folder for screenshots>]
 //
 // Planted defects used to prove these legs can fail (each run once, then restored):
 //   Review fixes: U1 drop the sentence of what it can run; never draw `none`; U2 always the self-hosted sentence; U3 "The check is on" back; U4c the sign-in advice on every 502;
-//   U3c drop the focus listener; U3d noAction={pick ?? false}; U3e Refresh disabled={st.loading}, or drop its `if (!st.loading)`; U5 "no cost" back; U6 drop clip from the setup card, or qbtn from Get started's button; N1 change NETWORK_NOTE.
+//   U3c drop the focus listener; U3d noAction={pick ?? false}; U3e Refresh disabled={st.loading}, or drop its `if (!st.loading)`; U6 drop clip from the setup card; N1 change NETWORK_NOTE.
 //   U1b VerifySetup.tsx newPage: always d.link. U2 VerifySetup.tsx file: always d.file (the caller file under the switch). U3 VerifySetup.tsx on:
-//   `d ? d.installed ?? { version: null } : null` (claims "on" when the file is not there). U4 setupError: drop the 403 line. U5 GetStarted.tsx: take PickRepo out.
+//   `d ? d.installed ?? { version: null } : null` (claims "on" when the file is not there). U4 setupError: drop the 403 line.
 //   U6 VerifySetup.tsx: drop tabIndex from the file box. U7 Repo.tsx: draw the issues card first. U3b VerifySetup.tsx: drop refresh=1. N1 Connect.tsx: drop one line of NETWORK_LINES; docs/verify-pr.md: change one line.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 const ROOT = process.argv[2]!, SHOTS = process.argv[3];
 const CP = join(ROOT, "packages/control-plane"), ui = join(CP, "ui/src");
 const { createElement } = await import(join(CP, "ui/node_modules/react/index.js"));
 const { renderToStaticMarkup } = await import(join(CP, "ui/node_modules/react-dom/server.js"));
 const vs = await import(join(ui, "components/VerifySetup.tsx"));
-const gs = await import(join(ui, "components/GetStarted.tsx"));
+const { HomeView } = await import(join(ui, "components/Home.tsx"));
 const cn = await import(join(ui, "components/Connect.tsx"));
 const rp = await import(join(ui, "components/Repo.tsx"));
 const { HttpError } = await import(join(ui, "api.ts"));
@@ -76,7 +76,7 @@ await leg("U1 not set up: the sentence, what it can run, the three steps in orde
 });
 await leg("U2 the switch shows the longer file that calls no action, names its runner, and opens GitHub without the short file filled in", () => {
   const h = card({}, {}, { noAction: true });
-  has(h, "My organization allows only its own actions", "Not sure? On GitHub, open your organization's Settings, then Actions, then General.", "It runs on GitHub's own machines. If you use your own runners, replace ubuntu-latest with their label everywhere in the file.");
+  has(h, "My organisation allows only its own actions", "Not sure? On GitHub, open your organisation's Settings, then Actions, then General.", "It runs on GitHub's own machines. If you use your own runners, replace ubuntu-latest with their label everywhere in the file.");
   has(card({ file_no_action: initWorkflow("11.250.0", { runsOn: "self-hosted" }) }, {}, { noAction: true }), "with the label self-hosted", "To use GitHub's own machines, replace that label with ubuntu-latest everywhere in the file.");
   ok(/<label[^>]*><input type="checkbox"[^>]*checked=""/.test(h), "the switch is a checked checkbox inside its label");
   ok(shown(h) === file_no_action && file_no_action !== file, "the longer file is not the one shown");
@@ -104,7 +104,7 @@ await leg("U4 each state has its own sentence: reading, not signed in, not on th
   has(bad(new HttpError(502, "gh is not signed in. Run gh auth login, then refresh.")), "Run gh auth login, then refresh. Do that on the machine that serves this page."); for (const x of ["GitHub took too long to answer. Try again in a moment.", "GitHub gave no default branch for this repository. It may be empty."]) hasNot(bad(new HttpError(502, x)), "gh auth login"); 
   // U4c: the sign-in advice only where signing in helps.
   const net = bad(new HttpError(502, "GitHub could not give this repository: error connecting to api.github.com")), perm = bad(new HttpError(502, "This GitHub sign-in may not read this. Its token lacks the permission, or the organization does not allow it."));
-  has(net, "error connecting to api.github.com. Try Refresh in a moment."); has(perm, "Ask an admin of the organization to allow it."); for (const x of [net, perm]) hasNot(x, "gh auth login", "Sign in with");
+  has(net, "error connecting to api.github.com. Try Refresh in a moment."); has(perm, "Ask an admin of the organisation to allow it."); for (const x of [net, perm]) hasNot(x, "gh auth login", "Sign in with");
   has(bad(new HttpError(403, "loopback only")), vs.NOT_HERE); has(bad(new HttpError(404, "x"), "hub.example.com"), vs.NOT_HERE);
   has(bad(new HttpError(404, "x")), "This control service does not set up the check yet."); hasNot(bad(new HttpError(403, "This token lacks a scope.", "scope_missing")), vs.NOT_HERE);
   has(card({ fit: null }), "Loki has no copy of this repository on this machine, so it cannot read its files here. To see this, run loki verify-pr init inside a copy of the repository. It also writes the file there if it is missing.");
@@ -112,17 +112,34 @@ await leg("U4 each state has its own sentence: reading, not signed in, not on th
   for (const l of ["12 files: vitest in web, pytest in api", "npm ci, install scripts off", FIT[0]!]) has(card(), l);
   for (const [t, want] of [["acme/api", "acme/api"], [" https://github.com/acme/.github/pull/3?x=1 ", "acme/.github"], ["github.com/a/b.git", "a/b"], ["control-plane", null], ["a/..", null], ["a/b c", null], ["https://evil.example/a/b", null]] as const) ok(vs.ownerName(t) === want, `ownerName(${t}) = ${vs.ownerName(t)}`);
 });
-const start = (firstRepo: string | null): string => html(createElement(gs.GetStartedView, { d: { facts: { doctor: null, reporters: null, runs: null, finished: null }, doctorErr: null, failing: [] }, onNew: noop, firstRepo }));
-await leg("U5 Get started offers the check under its four steps, links the Checks tab of the first repository, and asks for one when the Hub knows none on GitHub; the four steps stay", () => {
-  const h = start("acme/api"), none = start(null), folder = start("control-plane");
-  has(h, "A check on your pull requests One file of about ten lines. It uses no AI model, so there is no model bill.", "uses your Actions minutes, which GitHub may charge for on private repositories.", "Set it up on acme/api", "Say what to build or fix", "Check this machine", "Read the result and decide");
-  hasNot(h, "no cost", "your own GitHub runners"); ok(words(h).indexOf("Say what to build or fix") < words(h).indexOf("A check on your pull requests"), "the start box comes first (13.6.0)"); ok(hrefs(h).includes("#repo/acme%2Fapi/checks"), "no link to the tab that holds the card");
-  for (const x of [none, folder]) { has(x, "Repository on GitHub, as owner/name"); hasNot(x, "Set it up on"); }
+(globalThis as Record<string, unknown>).location ??= { hash: "", origin: "http://127.0.0.1", hostname: "127.0.0.1", reload: () => undefined }; // Home reads its address
+const homeView = (o: Record<string, unknown>): string => html(createElement(HomeView, { needs: { a: { items: [], total: 0, next_cursor: null, can: { answer: true }, others: 0 }, error: null, loading: false, onRetry: noop, onDone: noop }, running: { rows: [], asOf: null, error: null, onRetry: noop }, done: { rows: [], asOf: null, error: null, onRetry: noop }, total: 0, canStart: true, repos: ["acme/api"], onStarted: noop, onMore: noop, ...o }));
+await leg("U5c what is missing is one sentence, and a proposal is text that fills the box, or a link for a known hole", async () => {
+  const { mapDoctor, missingOf } = await import(join(CP, "src/server/routes/doctor.ts"));
+  const { missingFrom } = await import(join(ui, "lib/pages.ts"));
+  const c = (name: string, status: string): Record<string, string> => ({ name, status, detail: "x" });
+  const three = missingOf([c("Bun", "fail"), c("git", "fail"), c("Disk space", "fail")]);
+  ok(three.say.startsWith("git is not installed") && three.more === 2, "git is not first");
+  ok(missingOf([c("git", "pass"), c("gh", "warn")]) === null, "a warning gh or a pass counted");
+  ok(missingOf([c("AI provider", "warn")]).do === "loki doctor --fix", "no model program is not counted");
+  const mapped = mapDoctor(JSON.stringify({ checks: [{ name: "git", status: "fail", found: false }, { name: "curl", status: "pass", found: true }] }));
+  ok(mapped[0].do !== null && mapped[1].do === null, "mapDoctor do");
+  ok(missingFrom({ checks: [c("git", "fail")] })?.say === "git: x.", "old server fallback");
+  ok(missingFrom({ checks: [c("git", "fail")], missing: null }) === null, "a null missing was replaced");
+  const w = { kind: "issue", ref: "acme/api#4", title: "<img src=x onerror=1>", why: "It is small.", time: "about 12 minutes", cost: "not measured", from_runs: 0, start: { repo: "acme/api", issue: "4", words: null } };
+  const no = homeView({ missing: { say: "Only this is missing.", do: null, command: false, more: 0 }, first: w }), yes = homeView({ first: w });
+  ok((words(no).match(/Only this is missing\./g) ?? []).length === 1, "what is missing is not said once");
+  has(no, "Loki cannot run yet:", "Fix it"); hasNot(yes, "Loki cannot run yet:");
+  ok(yes.includes("&lt;img") && !yes.includes("<img src=x") && !hrefs(yes).some((h: string) => h.includes("onerror")), "outside text was not kept as text");
+  // Plant: Home.tsx without the link of a hole: a known hole is proposed with nothing to press.
+  const hole = { ...w, kind: "hole", ref: "left-pad 1.0.0 to 1.0.1", title: "Update left-pad 1.0.0 to 1.0.1", start: { repo: "acme/api", issue: null, words: null } };
+  const h = homeView({ first: hole });
+  ok(hrefs(h).includes("#repo/acme%2Fapi/holes") && !/<button[^>]*>Update left-pad/.test(h), "a known hole fills the start box, or has no way to its page");
 });
-await leg("U7 a repository's page draws the setup card on its Checks tab, above the checks, and only there", () => {
-  const draw = (tab: string): string => html(createElement(rp.RepoView, { name: "acme/api", tab, checks: createElement("div", {}, "CHECKS LIST"), d: { work: [], workErr: null, know: null, knowErr: "none" }, onShowWork: noop, issues: createElement("div", {}, "ISSUES CARD") }));
-  const h = draw("checks"); has(h, "Loki verify on pull requests", "Reading GitHub", "CHECKS LIST"); ok(words(h).indexOf("Loki verify on pull requests") < words(h).indexOf("CHECKS LIST"), "the setup card is under the checks");
-  has(draw("issues"), "ISSUES CARD"); for (const t of ["work", "issues"]) hasNot(draw(t), "Loki verify on pull requests");
+await leg("U7 a repository's page draws the setup card once, under About, Safety checks, and only there", () => {
+  const draw = (tab: string, part: string | null = null): string => html(createElement(rp.RepoView, { name: "acme/api", tab, part, d: { work: [], workErr: null, know: null, knowErr: "none" }, onShowWork: noop, issues: createElement("div", {}, "ISSUES CARD") }));
+  const h = draw("about", "checks"); has(h, "Loki verify on pull requests", "Reading GitHub"); ok((h.match(/data-testid="verify-setup"/g) ?? []).length === 1, "the setup card is drawn twice");
+  has(draw("issues"), "ISSUES CARD"); for (const t of ["work", "issues", "about"]) hasNot(draw(t), "Loki verify on pull requests");
 });
 await leg("N1 Connections ends with Details, which opens with what the check sends: every line, each with a file that exists; no Trackers or Chat box", () => {
   const h = html(createElement(cn.ConnectDetails, { startOpen: true }));
@@ -143,7 +160,7 @@ await leg("N1 Connections ends with Details, which opens with what the check sen
 const ctl = await import(join(ROOT, "loki-ts/src/commands/control.ts"));
 const cred = await import(join(ROOT, "loki-ts/src/util/credential_env.ts"));
 const reg = await import(join(ROOT, "loki-ts/src/cli/registry.ts"));
-const { mkdtempSync, rmSync, statSync, writeFileSync } = await import("node:fs");
+const { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } = await import("node:fs");
 const { tmpdir } = await import("node:os");
 const home = (): string => mkdtempSync(join(tmpdir(), "loki-setup-"));
 const quiet = () => { const o: string[] = [], e: string[] = []; return { o, e, out: (t: string) => void o.push(t), err: (t: string) => void e.push(t) }; };
@@ -178,7 +195,7 @@ await leg("S1 share, service, link and connect parse their flags and refuse the 
     ["share --cert alone", () => ctl.shareCmd(["--cert", "/tmp/none.pem"], e, { ...quiet() })], ["share --name bad name", () => ctl.shareCmd(["--name", "a b"], e, { ...quiet() })],
     ["share off --port", () => ctl.shareCmd(["off", "--port", "1"], e, { ...quiet() })], ["share --nope", () => ctl.shareCmd(["--nope"], e, { ...quiet() })],
     ["service nope", () => ctl.serviceCmd(["nope"], e, { ...quiet() })], ["service install --nope", () => ctl.serviceCmd(["install", "--nope"], e, { ...quiet() })],
-    ["link --nope", () => ctl.linkCmd(["--nope"], e, { ...quiet() })], ["connect (no address, none kept)", () => ctl.connectCmd([], e, { ...quiet() })], ["connect two addresses", () => ctl.connectCmd(["a", "b"], e, { ...quiet() })],
+    ["link --nope", () => ctl.linkCmd(["--nope"], e, { ...quiet() })], ["link --phone --setup", () => ctl.linkCmd(["--phone", "--setup"], e, { ...quiet() })], ["share off --phone", () => ctl.shareCmd(["off", "--phone"], e, { ...quiet() })], ["connect (no address, none kept)", () => ctl.connectCmd([], e, { ...quiet() })], ["connect two addresses", () => ctl.connectCmd(["a", "b"], e, { ...quiet() })],
   ];
   for (const [what, f] of bad) ok((await f()) === 2, `${what} did not exit 2`);
   for (const [what, f] of [["share", () => ctl.shareCmd(["--help"], e, quiet())], ["service", () => ctl.serviceCmd(["--help"], e, quiet())], ["link", () => ctl.linkCmd(["--help"], e, quiet())], ["connect", () => ctl.connectCmd(["--help"], e, quiet())]] as [string, () => Promise<number>][]) ok((await f()) === 0, `${what} --help did not exit 0`);
@@ -210,6 +227,20 @@ await leg("S3 service install writes the unit with PATH and HOME only and no tok
     ok(/<key>KeepAlive<\/key>\s*<true\/>/.test(plist) && /<key>RunAtLoad<\/key>\s*<true\/>/.test(plist) && !plist.includes("StartInterval") && plist.includes("<string>serve</string>") && plist.includes("dev.autonomi.loki.hub"), "plist shape");
     ok(unit.service.includes("Restart=always") && unit.service.includes("control serve") && unit.service.includes("WantedBy=default.target") && unit.timer === "", "systemd unit shape");
     ok(!ctl.launchdPlist(entry, e).includes("KeepAlive"), "the helper's plist changed");
+    // Plant: drop isAbsolute from stableLokiArgv. A login service has another working folder, so a relative PATH entry must not reach its unit.
+    const links = join(h, "links");
+    mkdirSync(links);
+    symlinkSync(join(ROOT, "bin/loki"), join(links, "loki"));
+    ok(ctl.stableLokiArgv({ ...e, PATH: links })?.join() === join(links, "loki"), "the launcher on PATH is not what the unit names");
+    ok(ctl.stableLokiArgv({ ...e, PATH: relative(process.cwd(), links) })?.length !== 1, "a relative PATH entry is written into the unit");
+    const old = ctl.systemdUnits(["/opt/old/loki.js"], e), at = ctl.unattendedFiles(e, "linux") as string[], q0 = quiet();
+    mkdirSync(dirname(at[0]!), { recursive: true });
+    writeFileSync(at[0]!, old.service);
+    writeFileSync(at[1]!, old.timer);
+    ok(!ctl.helperStartsHub(e, "linux"), "a unit whose program is gone still counts");
+    ctl.unattended(["status"], e, { platform: "linux", ...q0 });
+    ok(q0.o.join("").includes("/opt/old/loki.js, which no longer exists"), `status of a unit whose program is gone: ${q0.o.join("")}`);
+    for (const f of at) rmSync(f);
     for (const platform of ["darwin", "linux"] as const) {
       const calls: string[][] = [], q = quiet(), st = standIn(h);
       try {
@@ -258,11 +289,11 @@ let b: any = null;
 await leg("a browser opens for the legs below", async () => { b = await browser(); });
 if (b) try {
   const ENTRY = join(ui, "control-setup-entry.tsx"); // in memory only, placed beside App.tsx so its imports resolve as App's do
-  const entry = `import { createRoot } from "react-dom/client"; import { createElement as h } from "react"; import { Sprite } from "${ui}/components/Icon"; import { Repo } from "${ui}/components/Repo"; import { GetStarted } from "${ui}/components/GetStarted"; import { ConnectDetails } from "${ui}/components/Connect"; import { ToastHost } from "${ui}/components/Controls"; import { App } from "${ui}/App"; import "${ui}/styles/tokens.css"; import "${ui}/styles/parts.css";
+  const entry = `import { createRoot } from "react-dom/client"; import { createElement as h } from "react"; import { Sprite } from "${ui}/components/Icon"; import { Repo } from "${ui}/components/Repo"; import { Home } from "${ui}/components/Home"; import { ConnectDetails } from "${ui}/components/Connect"; import { ToastHost } from "${ui}/components/Controls"; import { App } from "${ui}/App"; import "${ui}/styles/tokens.css"; import "${ui}/styles/parts.css";
     const name = new URLSearchParams(location.search).get("p"), at = new URLSearchParams(location.search).get("repo"), no = () => {};
-    const page = name === "repo" ? h(Repo, { name: at, tab: "checks", onShowWork: no, onHandIn: no }) : name === "start" ? h(GetStarted, { onNew: no, onSearch: no, firstRepo: at }) : h("div", { className: "lk-scroll" }, h("div", { className: "lk-pad" }, h(ConnectDetails)));
+    const page = name === "repo" ? h(Repo, { name: at, tab: "about", part: "checks", onShowWork: no, onHandIn: no }) : name === "start" ? h(Home, { tick: "0", repos: at ? [at] : [], folders: {}, canStart: true, me: null, onStarted: no, onMore: no }) : h("div", { className: "lk-scroll" }, h("div", { className: "lk-pad" }, h(ConnectDetails)));
     createRoot(document.getElementById("root")).render(name === "app" ? h(App) : h("div", { className: "lk-base" }, h(Sprite), h("div", { className: "lk-body" }, h("main", { className: "lk-page", id: "view" }, h("div", { className: "lk-view" }, page), h("div", { className: "lk-aside" }))), h(ToastHost)));`;
-  const made = await Bun.build({ entrypoints: [ENTRY], files: { [ENTRY]: entry }, target: "browser", define: { "process.env.NODE_ENV": '"production"' } } as never).catch((e: unknown) => ({ success: false, logs: (e as AggregateError).errors ?? [e], outputs: [] as any[] }));
+  const made = await Bun.build({ entrypoints: [ENTRY], files: { [ENTRY]: entry }, target: "browser", external: ["/fonts/*"], define: { "process.env.NODE_ENV": '"production"' } } as never).catch((e: unknown) => ({ success: false, logs: (e as AggregateError).errors ?? [e], outputs: [] as any[] }));
   ok(made.success, `bundle failed: ${made.logs.map(String).join("; ").slice(0, 400)}`);
   const js = await made.outputs.find((o: any) => o.path.endsWith(".js"))!.text(), css = ["tokens", "parts"].map((f) => readFileSync(join(ui, `styles/${f}.css`), "utf8")).join("\n"), axe = readFileSync(join(CP, "node_modules/axe-core/axe.min.js"), "utf8");
   const ORIGIN = "http://localhost:9";
@@ -278,7 +309,7 @@ if (b) try {
       if (u.pathname === "/app.js") return r.fulfill({ contentType: "text/javascript", body: js });
       asked.push(u.pathname + u.search);
       if (u.pathname === "/v1/verify-pr/setup") return json(...(o.answer ?? (() => [200, setup()] as [number, unknown]))());
-      if (u.pathname === "/v1/work") return json(200, { work: [], counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 0, next_cursor: null, hidden: { count: 0, examples: [] } });
+      if (u.pathname === "/v1/work") return json(200, { work: [], states: { all: 0 }, counts: { needs: 0, running: 0, delivered: 0, history: 0, all: 0 }, total: 0, next_cursor: null, hidden: { count: 0, examples: [] } });
       if (u.pathname === "/v1/runners") return json(200, { runners: [] });
       if (u.pathname === "/v1/doctor") return json(200, { checks: [{ name: "git", status: "pass", detail: "2.50" }] });
       if (u.pathname === "/v1/repos/issues") return json(200, { repo: "acme/api", key: "github.com/acme/api", issues: [], prs_checked: true, truncated: false, can_start: true, cannot_start_why: null, checkouts: [] });
@@ -296,7 +327,7 @@ if (b) try {
     ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file, "the short file is not shown first");
     await page.getByRole("button", { name: "Copy the file" }).focus(); await page.keyboard.press("Enter");
     await page.locator('[role="status"]', { hasText: "Copied" }).waitFor({ timeout: 3000 }); ok((await clip()) === file, "the short file was not copied");
-    await page.getByRole("checkbox", { name: "My organization allows only its own actions" }).focus(); await page.keyboard.press("Space");
+    await page.getByRole("checkbox", { name: "My organisation allows only its own actions" }).focus(); await page.keyboard.press("Space");
     ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file_no_action, "the switch did not change the file");
         await page.getByRole("button", { name: "Copy the file" }).press("Enter"); await page.getByText("Copied.", { exact: true }).nth(1).waitFor({ timeout: 3000 }); ok((await clip()) === file_no_action, "the longer file was not copied");
     ok(asked.filter((a) => a.startsWith("/v1/verify-pr/setup")).length === 1 && !asked.some((a) => a.startsWith("OUTSIDE")), `asked: ${asked.join(" ")}`);
@@ -327,14 +358,15 @@ if (b) try {
     await back(); ok(reads() === 1, `read again with no link opened: ${reads()}`);
     await page.context().route("https://github.com/**", (r: any) => r.fulfill({ contentType: "text/html", body: "GitHub" }));
     const tab = page.context().waitForEvent("page"); await page.getByRole("button", { name: "Turn on" }).click(); await page.getByRole("link", { name: "Open GitHub with the file filled in" }).click(); await (await tab).close();
+    await page.waitForTimeout(5_200); // what was read under 5 seconds ago is not read again (lib/touch.ts STALE_MS)
     await back(); ok(reads() >= 2 && (await text(page)).includes("does not run the check yet"), `no read on coming back: ${reads()}`);
-    there = true; await back(); await page.getByText("The file is on main. It uses loki-mode 11.250.0.").waitFor({ timeout: 3000 });
+    there = true; await page.waitForTimeout(5_200); await back(); await page.getByText("The file is on main. It uses loki-mode 11.250.0.").waitFor({ timeout: 3000 });
     const n = reads(); await back(); ok(reads() === n, "still reads on every focus after the file is there");
     await page.context().close();
   });
   await leg("U3d in the browser: a repository with the longer file is offered the longer file, until the person clears the box", async () => {
     const { page } = await open("?p=repo&repo=acme%2Fapi", { answer: () => [200, setup({ installed: { version: "11.249.0", no_action: true, runs_on: "ubuntu-latest", require_verified: false } })] });
-    await page.getByRole("button", { name: "Update the file" }).click(); const box = page.getByRole("checkbox", { name: "My organization allows only its own actions" });
+    await page.getByRole("button", { name: "Update the file" }).click(); const box = page.getByRole("checkbox", { name: "My organisation allows only its own actions" });
     ok(await box.isChecked() && (await page.locator(".lk-panel pre.lk-code").textContent()) === file_no_action, "the update offers the short file");
     await box.uncheck(); ok((await page.locator(".lk-panel pre.lk-code").textContent()) === file, "the box does not change the file");
     await page.context().close();
@@ -350,12 +382,6 @@ if (b) try {
     ok(asked.filter((a) => a === "HELD").length === 1, "the second press asked GitHub again");
     await page.context().close();
   });
-  await leg("U5b in the browser: with no repository known, a pasted GitHub address opens that repository's page; anything else says what to type", async () => {
-    const { page } = await open("?p=start"), box = page.getByLabel("Repository on GitHub, as owner/name");
-    await box.fill("my repo"); await box.press("Enter"); await page.getByText("Give it as owner/name, or paste its GitHub address.").waitFor({ timeout: 3000 }); ok(!(await page.evaluate(() => location.hash)), "went somewhere");
-    await box.fill("https://github.com/acme/api/pulls"); await box.press("Enter"); ok((await page.evaluate(() => location.hash)) === "#repo/acme%2Fapi/checks", "did not open the tab with the card");
-    await page.context().close();
-  });
   const LONG = `${"o".repeat(39)}/${"n".repeat(79)}`; // as long as GitHub allows an owner, and a long name
   const PAGES: [string, string, (() => [number, unknown])?][] = [["setup", "?p=repo&repo=acme%2Fapi"], ["on", "?p=repo&repo=acme%2Fapi", () => [200, setup({ installed: { version: "11.249.0" }, fit: null })]], ["error", "?p=repo&repo=acme%2Fapi", () => [502, { error: "The GitHub CLI (gh) is not signed in, or its sign-in has expired. Run gh auth login, then refresh." }]], ["start", "?p=start&repo=acme%2Fapi"], ["connect", "?p=connect"],
     ["long", "?p=repo&repo=acme%2Fapi", () => [200, setup({ default_branch: "b".repeat(120) })]], ["long-on", "?p=repo&repo=acme%2Fapi", () => [200, setup({ default_branch: "b".repeat(120), installed: { version: "11.249.0" } })]], ["none", "?p=repo&repo=acme%2Fapi", () => [200, setup({ fit: fitLines(ROOT, ["README.md"]) })]], ["start-long", `?p=start&repo=${encodeURIComponent(LONG)}`]];
@@ -366,12 +392,12 @@ if (b) try {
       const more = page.getByRole("button", { name: /^(Turn on|Update the file|Replace the file|What leaves this Hub, and how to run it)$/ }); if (await more.count()) await more.first().click(); // the panel with the file
       await page.evaluate(() => { for (const d of document.querySelectorAll("details")) d.open = true; });
       if (SHOTS) { await page.addStyleTag({ content: "html,body,#root,.main{height:auto!important;overflow:visible!important}#view,.page{overflow:visible!important}" }); await page.screenshot({ path: join(SHOTS, `${name}-${w}-${dark ? "dark" : "light"}.png`), fullPage: true }); }
-      const wide = await page.evaluate(() => [document.documentElement, document.querySelector("#view")!, document.querySelector(".lk-view")!].some((e) => e.scrollWidth > e.clientWidth + 1));
+      const wide = await page.evaluate(() => [document.documentElement, ...document.querySelectorAll("#root,.lk-page,.lk-view,.lk-scroll")].some((e) => e.scrollWidth > e.clientWidth + 1));
       if (wide) wrong.push(`${name} ${dark ? "dark" : "light"} scrolls sideways`);
       const spills = await page.evaluate(() => [...document.querySelectorAll(".lk-btn")].filter((e) => e.scrollHeight > e.clientHeight + 1 || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent!.slice(0, 40)));
       for (const s of spills) wrong.push(`${name}: the button "${s}" does not hold its text`);
       await page.evaluate(axe);
-      const found = await page.evaluate(async () => { const at = document.querySelector('[data-testid="verify-setup"],#net-details,[aria-labelledby="gs-h"]'); const r = await (window as any).axe.run(at, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] }); return r.violations.map((v: any) => `${v.id} ${v.nodes.slice(0, 3).map((x: any) => x.target.join(" ")).join(", ")}`); });
+      const found = await page.evaluate(async () => { const at = document.querySelector('[data-testid="verify-setup"],#net-details,.lk-home'); const r = await (window as any).axe.run(at, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"] }); return r.violations.map((v: any) => `${v.id} ${v.nodes.slice(0, 3).map((x: any) => x.target.join(" ")).join(", ")}`); });
       for (const f of found) wrong.push(`${name} ${dark ? "dark" : "light"}: ${f}`);
       await page.context().close();
     }

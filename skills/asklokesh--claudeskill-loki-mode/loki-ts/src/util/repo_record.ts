@@ -6,7 +6,7 @@
 //   issues/<n>.json | issues/<n>.lease | mirror.lock | batches/<id>.json | card/ and improve/ (one-time copies of the legacy stores) | import.done
 // Rules: every directory 0700 and every file 0600; every write is a temp file in the same directory then rename (runs.jsonl is the one exception:
 // one O_APPEND write per line); a corrupt or unreadable file reads as absent and never throws; nothing here deletes a directory; the only network
-// call is one optional `gh api` lookup when a record is first created (bounded, LOKI_RECORD_LOOKUP=0 turns it off), never on later calls.
+// call the record itself makes is one optional `gh api` lookup when a record is first created (bounded, LOKI_RECORD_LOOKUP=0 turns it off), never on later calls.
 // HOME comes from the env (process.env unless passed) so a test with a throwaway HOME never touches the real ~/.loki.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,6 +18,7 @@ import { homedir, hostname } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { RUN_SOURCE_FILE, runSource, sourceId as shipSourceId } from "../../../packages/control-plane/src/shipper/ship.ts";
 import { repoName } from "../e10ext/repomemory.ts";
+import { configDecides, configStamp } from "./engine_origin.ts";
 import { rawHostId } from "./outbox.ts";
 import { processStartTime } from "./run_pid.ts";
 import { safeGit } from "./safe_git.ts";
@@ -64,7 +65,7 @@ export function parseRemote(url: string): RepoId | null {
 }
 
 /** The remote with any userinfo (a user name, a password, a token) removed, so record.json never holds a credential. */
-function stripUserinfo(url: string): string {
+export function stripUserinfo(url: string): string {
   const u = url.trim();
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(u) ? u.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/]*@/i, "$1") : u.replace(/^[^/:]*@/, "");
 }
@@ -74,21 +75,105 @@ const git = (repoDir: string, args: string[]): string | null => { try { return s
 const sha256 = (s: string): string => createHash("sha256").update(s).digest("hex");
 const realOr = (p: string): string => { try { return realpathSync(p); } catch { return resolve(p); } };
 
-/** The remote that names the repository: origin, else the first other remote by name that is not "upstream". */
-function remoteUrl(repoDir: string): string | null {
-  const names = (git(repoDir, ["remote"]) ?? "").split("\n").map((s) => s.trim()).filter(Boolean);
+/** The remote that names the repository: origin, else the first other remote by name that is not "upstream". null: there is none. undefined: git did not answer. */
+function remoteUrl(repoDir: string): string | null | undefined {
+  const list = git(repoDir, ["remote"]);
+  if (list === null) return undefined;
+  const names = list.split("\n").map((s) => s.trim()).filter(Boolean);
   const pick = names.includes("origin") ? "origin" : names.filter((n) => n !== "upstream").sort()[0];
-  return pick ? git(repoDir, ["config", "--get", `remote.${pick}.url`]) || null : null;
+  return pick ? git(repoDir, ["config", "--get", `remote.${pick}.url`]) || undefined : null;
 }
 const pathHash = (repoDir: string): string => sha256(`${hostname()}:${realOr(repoDir)}`).slice(0, 24);
 
-/** Remote first; else local/<smallest root commit> so every clone of one history unifies; else local/path-<hash of host and path> (no commit yet). */
+const keptIds = new Map<string, { stamp: string; id: RepoId }>();
+const copyId = (id: RepoId): RepoId => ({ ...id, segments: [...id.segments] });
+
+/** True when git would find no repository from this folder up (a person's home, say), so no git process is asked. A bare repository has HEAD and objects itself. */
+function noRepository(at: string): boolean {
+  if (process.env["GIT_DIR"] || !existsSync(at)) return false;
+  for (let d = at; ; d = resolve(d, "..")) {
+    if (existsSync(join(d, ".git")) || (existsSync(join(d, "HEAD")) && existsSync(join(d, "objects")))) return false;
+    if (resolve(d, "..") === d) return true;
+  }
+}
+
+/** The git folders of a checkout, found without a git process (a worktree has its own HEAD and index and shares the rest). null when the files there
+ *  are not the whole truth: git pointed elsewhere by the environment, no readable .git here, or refs kept as reftable. */
+export function gitDirs(at: string): { own: string; common: string } | null {
+  if (["GIT_DIR", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_CONFIG"].some((k) => process.env[k])) return null;
+  try {
+    let own = join(at, ".git");
+    if (statSync(own).isFile()) {
+      const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(own, "utf8"));
+      if (!m) return null;
+      own = resolve(at, m[1]!.trim());
+    } else statSync(join(own, "HEAD"));
+    const link = join(own, "commondir"), common = existsSync(link) ? resolve(own, readFileSync(link, "utf8").trim()) : own;
+    return existsSync(join(common, "reftable")) ? null : { own, common };
+  } catch { return null; }
+}
+
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+/** A file's identity as it is now; "none" when it is not there. Throws on any other failure. */
+function fileStamp(p: string): string {
+  const st = statSync(p, { throwIfNoEntry: false });
+  return st ? `${st.ino}:${st.mtimeMs}:${st.size}` : "none";
+}
+/** What HEAD names, read from its files. sha null: an unborn branch. null: a shape not read here, so git is asked. */
+export function headFacts(d: { own: string; common: string }): { stamp: string; sha: string | null } | null {
+  try {
+    const head = readFileSync(join(d.own, "HEAD"), "utf8").trim();
+    if (SHA.test(head)) return { stamp: head, sha: head };
+    const ref = /^ref: (refs\/heads\/[^\0\s]+)$/.exec(head)?.[1];
+    if (!ref || ref.includes("..") || !resolve(d.common, ref).startsWith(resolve(d.common) + sep)) return null;
+    const loose = join(d.common, ref);
+    if (existsSync(loose)) {
+      const text = readFileSync(loose, "utf8").trim();
+      return SHA.test(text) ? { stamp: `${head}|${text}`, sha: text } : null;
+    }
+    const packed = join(d.common, "packed-refs"), stamp = fileStamp(packed);
+    const line = stamp === "none" ? undefined : readFileSync(packed, "utf8").split("\n").find((l) => l.endsWith(` ${ref}`) && l.indexOf(" ") === l.length - ref.length - 1);
+    if (line === undefined) return { stamp: `${head}|none`, sha: null };
+    const sha = line.slice(0, line.indexOf(" "));
+    return SHA.test(sha) ? { stamp: `${head}|packed:${stamp}`, sha } : null;
+  } catch { return null; }
+}
+
+/** The stamp a local/ id is kept under: the checkout's config, HEAD and its ref, and the user's own git config (a remote added there counts).
+ *  null when those files do not decide it: an include, a worktree config, a shallow clone, replace refs, or a shape headFacts does not read. */
+function localStamp(at: string, now: { file: string; stamp: string } | null): string | null {
+  const d = now ? gitDirs(at) : null, head = d ? headFacts(d) : null;
+  if (!now || !d || !head) return null;
+  try {
+    if (existsSync(join(d.common, "shallow")) || existsSync(join(d.common, "refs", "replace"))) return null;
+    const home = process.env["HOME"] || homedir(), own = process.env["GIT_CONFIG_GLOBAL"];
+    const users = own ? [own] : [join(home, ".gitconfig"), join(process.env["XDG_CONFIG_HOME"] || join(home, ".config"), "git", "config")];
+    for (const f of [now.file, ...users]) if (existsSync(f) && /\[\s*include|worktreeconfig/i.test(readFileSync(f, "utf8"))) return null;
+    return [now.stamp, head.stamp, ...users.map(fileStamp)].join("|");
+  } catch { return null; }
+}
+
+/** Remote first; else local/<smallest root commit> so every clone of one history unifies; else local/path-<hash of host and path> (no commit yet).
+ *  An id is kept in memory for the checkout and answered with no git process until a file that decides it changes: the git config file for an id that
+ *  came from a remote, and for a local/ root commit id also HEAD, its ref or packed-refs, and the user's git config. A local/path- id, and one that no
+ *  such file decides, is read every time. */
 export function repoId(repoDir: string): RepoId {
+  const at = realOr(repoDir), now = configStamp(at), kept = keptIds.get(at);
+  if (now && kept && !kept.id.local && kept.stamp === now.stamp) return copyId(kept.id);
+  const whole = localStamp(at, now); // taken before git is asked, so a change made meanwhile is seen on the next call
+  if (whole && kept?.id.local && kept.stamp === whole) return copyId(kept.id);
+  keptIds.delete(at);
+  if (!now && noRepository(at)) return { key: `local/path-${pathHash(repoDir)}`, host: "local", segments: [`path-${pathHash(repoDir)}`], local: true };
   const url = remoteUrl(repoDir), p = url ? parseRemote(url) : null;
-  if (p) return p;
+  if (p) {
+    if (now && url && configDecides(now.file, url)) keptIds.set(at, { stamp: now.stamp, id: copyId(p) });
+    return p;
+  }
   const roots = (git(repoDir, ["rev-list", "--max-parents=0", "HEAD"]) ?? "").split("\n").map((s) => s.trim()).filter((s) => LOCAL_SEG.test(s) && !s.startsWith("path-")).sort();
   const seg = roots[0] ?? `path-${pathHash(repoDir)}`;
-  return { key: `local/${seg}`, host: "local", segments: [seg], local: true };
+  const id: RepoId = { key: `local/${seg}`, host: "local", segments: [seg], local: true };
+  if (whole && url !== undefined && roots[0]) keptIds.set(at, { stamp: whole, id: copyId(id) });
+  return id;
 }
 
 function keyOk(key: string): boolean {
@@ -188,13 +273,18 @@ function addAlias(dir: string, alias: string): void {
   writeAtomic(join(dir, "record.json"), recordText(r));
 }
 
+/** gh with a fixed argv and no shell, for modules that would otherwise start it themselves. No time limit unless one is given; stderr is the caller's to show. */
+export const ghSync = (args: readonly string[], o: { cwd?: string; env: NodeJS.ProcessEnv; timeout?: number }): { status: number | null; stdout: string; stderr: string } => {
+  const r = spawnSync("gh", [...args], { ...(o.cwd ? { cwd: o.cwd } : {}), env: o.env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 64 * 1024 * 1024, ...(o.timeout ? { timeout: o.timeout, killSignal: "SIGKILL" as const } : {}) });
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
 /** One optional `gh api repos/<o>/<n>` call, only when a github.com record is first created: node_id and the fork parent. Bounded; any failure is null. */
 function ghLookup(id: RepoId, env: NodeJS.ProcessEnv): { node_id: string | null; parent: string | null } {
   const none = { node_id: null, parent: null };
   if (id.local || id.host !== "github.com" || id.segments.length !== 2 || /^(0|off|false|no)$/i.test((env["LOKI_RECORD_LOOKUP"] ?? "").trim())) return none;
   try {
-    const r = spawnSync("gh", ["api", `repos/${id.segments.join("/")}`, "--jq", "[.node_id // \"\", .parent.full_name // \"\"] | @tsv"], { env, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] });
-    if (r.status !== 0 || typeof r.stdout !== "string") return none;
+    const r = ghSync(["api", `repos/${id.segments.join("/")}`, "--jq", "[.node_id // \"\", .parent.full_name // \"\"] | @tsv"], { env, timeout: 3000 });
+    if (r.status !== 0) return none;
     const [node, parent] = r.stdout.trim().split("\t");
     const pk = parent ? parseRemote(`https://github.com/${parent}`) : null;
     return { node_id: node && /^[A-Za-z0-9_=-]{1,100}$/.test(node) ? node : null, parent: pk ? pk.key : null };
@@ -242,7 +332,8 @@ export function registeredCheckouts(env: NodeJS.ProcessEnv = process.env): strin
 
 export function registerCheckout(dir: string, repoDir: string, kind: "user" | "managed"): void {
   const path = realOr(repoDir), sid = shipSourceId(repoDir);
-  const body = { path, source_id: sid, kind, head: git(repoDir, ["rev-parse", "HEAD"]), last_seen: new Date().toISOString() };
+  const dirs = gitDirs(path), head = (dirs ? headFacts(dirs)?.sha : null) ?? git(repoDir, ["rev-parse", "HEAD"]);
+  const body = { path, source_id: sid, kind, head, last_seen: new Date().toISOString() };
   writeAtomic(join(ensureSub(dir, "checkouts"), `${sid}.json`), JSON.stringify(body) + "\n");
 }
 
@@ -445,7 +536,9 @@ export function runHome(repoDir: string, wanted?: string): { dir: string | null;
  *  only, never file contents. edit "as-delivered": the pull request's head is the commit Loki delivered; "edited": commits came after it (base_merges
  *  counts the merge commits among them, which bring base changes into the counts); "unknown": the delivered commit is not known or the comparison
  *  failed. reverted: false (no revert on the base branch since the merge), the reverting commit, or null (not merged, or not readable). checks: the
- *  check runs on the delivered commit (on the final head when the delivered one is not known), or null when they could not be read. */
+ *  check runs on the delivered commit (on the final head when the delivered one is not known), or null when they could not be read. review: counts of
+ *  the pull request's reviews, no names. later_fix: a later commit on the base changed lines this change added. closed_by: only for "closed". */
+export interface ReviewFacts { others: number; approvals: number; asked: number; rounds: number; own: number; open_minutes: number | null }
 export interface RunOutcome {
   v: 1; run_id: string; pr_url: string; read_at: string; verdict: string | null;
   state: "open" | "draft" | "merged" | "closed"; merged_at: string | null;
@@ -458,16 +551,23 @@ export interface RunOutcome {
   merge_sha?: string | null;
   merge_checks?: RunOutcome["checks"];
   after_deploy?: AfterDeployEvent[];
+  review?: ReviewFacts | null; // absent: an older line. null: the reviews could not be read
+  later_fix?: { sha: string } | false | null; // null: not read
+  closed_by?: "author" | "other" | "bot" | null;
 }
 export interface AfterDeployEvent { kind: "rollback" | "incident"; at: string; id: string; environment: string | null; commit: string; link: string | null }
 const STATES = ["open", "draft", "merged", "closed"], EDITS = ["as-delivered", "edited", "unknown"];
 const numOrNull = (v: unknown): boolean => v === null || (typeof v === "number" && Number.isFinite(v) && v >= 0);
+const isReview = (v: unknown): boolean => v === undefined || v === null || (isObj(v) && ["others", "approvals", "asked", "rounds", "own"].every((k) => numOrNull(v[k]) && v[k] !== null) && numOrNull(v["open_minutes"]));
+const isLaterFix = (v: unknown): boolean => v === undefined || v === null || v === false || (isObj(v) && typeof v["sha"] === "string");
+const isClosedBy = (v: unknown): boolean => v === undefined || v === null || v === "author" || v === "other" || v === "bot";
 export const isOutcome = (j: unknown): j is RunOutcome => isObj(j) && j["v"] === 1 && typeof j["run_id"] === "string" && typeof j["pr_url"] === "string" && typeof j["read_at"] === "string"
   && strOrNull(j["verdict"]) && STATES.includes(j["state"] as string) && strOrNull(j["merged_at"]) && strOrNull(j["delivered_head"]) && strOrNull(j["final_head"])
   && isObj(j["edit"]) && EDITS.includes((j["edit"] as Record<string, unknown>)["kind"] as string) && ["commits", "base_merges", "files", "added", "deleted"].every((k) => numOrNull((j["edit"] as Record<string, unknown>)[k]))
   && Array.isArray((j["edit"] as Record<string, unknown>)["names"]) && ((j["edit"] as { names: unknown[] }).names).every((n) => typeof n === "string")
   && (j["reverted"] === null || j["reverted"] === false || (isObj(j["reverted"]) && typeof j["reverted"]["sha"] === "string"))
-  && (j["checks"] === null || (isObj(j["checks"]) && typeof j["checks"]["sha"] === "string" && ["passed", "failed", "pending", "other"].every((k) => numOrNull((j["checks"] as Record<string, unknown>)[k]) && (j["checks"] as Record<string, unknown>)[k] !== null)));
+  && (j["checks"] === null || (isObj(j["checks"]) && typeof j["checks"]["sha"] === "string" && ["passed", "failed", "pending", "other"].every((k) => numOrNull((j["checks"] as Record<string, unknown>)[k]) && (j["checks"] as Record<string, unknown>)[k] !== null)))
+  && isReview(j["review"]) && isLaterFix(j["later_fix"]) && isClosedBy(j["closed_by"]);
 /** One outcome line, one O_APPEND write, like runs.jsonl. Throws on a malformed outcome. */
 export function appendOutcome(dir: string, o: RunOutcome): void {
   if (!isOutcome(o)) throw new Error("repo_record: appendOutcome: malformed outcome");
@@ -493,6 +593,20 @@ export function findRun(sourceId: string, runId: string): { dir: string; start: 
       const registered = isObj(reg) && reg["source_id"] === sourceId && typeof reg["path"] === "string" && realOr(reg["path"]) === real;
       if ((real.startsWith(wt) || registered) && shipSourceId(start.path) === sourceId) return { dir, start };
     }
+  }
+  return null;
+}
+/** The record's own copy of a run's folder, by the Hub's (source, run) key: what is left of a run once the worktree or the folder it ran in is gone. Taken only
+ *  when the run's start line, or the source file handed over with it, names that source; a link is refused. Read only, never throws. */
+export function keptRun(sourceId: string, runId: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(runId) || runId.includes("..")) return null;
+  for (const dir of listRecords(env)) {
+    try {
+      const copy = join(dir, "runs", runId);
+      if (!existsSync(copy) || realpathSync(copy) !== join(realpathSync(dir), "runs", runId)) continue;
+      const handed = existsSync(join(copy, RUN_SOURCE_FILE)) && runSource(copy, join(dir, "worktrees", runId)) === sourceId;
+      if (handed || listRuns(dir).some((r) => r.start.run_id === runId && r.start.source_id === sourceId)) return copy;
+    } catch { /* this record cannot be read: the next one */ }
   }
   return null;
 }
@@ -655,12 +769,12 @@ export function limits(dir: string): { global: number; repo: number } {
 const heldMirror = new Set<string>();
 /** Runs f while holding <record>/mirror.lock (fetch, worktree add and worktree remove happen only under it). Re-entrant within one process. A lock
  *  is taken over only when its holder is dead by the lease rule (holderLive: same host, gone or a differing start time; else older than 6 hours). Waits up to LOKI_MIRROR_LOCK_WAIT_MS
- *  (default 15 minutes), then throws naming the holder. */
-export function withMirrorLock<T>(dir: string, f: () => T): T {
+ *  (default 15 minutes), then throws naming the holder. The wait holds the whole process, so a server passes wait 0: it takes the lock now or throws. */
+export function withMirrorLock<T>(dir: string, f: () => T, wait?: number): T {
   const path = join(dir, "mirror.lock");
   if (heldMirror.has(path)) return f();
   const me = { pid: process.pid, start: startOf(process.pid), host: rawHostId(), at: new Date().toISOString(), nonce: Math.random().toString(16).slice(2) };
-  const body = JSON.stringify(me) + "\n", waitMs = Number(process.env["LOKI_MIRROR_LOCK_WAIT_MS"] ?? "") || 15 * 60_000, t0 = Date.now();
+  const body = JSON.stringify(me) + "\n", waitMs = wait ?? (Number(process.env["LOKI_MIRROR_LOCK_WAIT_MS"] ?? "") || 15 * 60_000), t0 = Date.now();
   const dead = (j: unknown): boolean => {
     if (!isObj(j)) { try { return Date.now() - statSync(path).mtimeMs > 30_000; } catch { return true; } }
     const at = Date.parse(String(j["at"])), old = !(at > Date.now() - 6 * 3600_000);

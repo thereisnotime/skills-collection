@@ -15,10 +15,9 @@ gates. It runs on Claude Code (CLI or Anthropic Agent SDK) and opencode (any mod
 | `autonomy/` | Bash + Python | CLI and orchestration engine (RARV loop) |
 | `loki-ts/` | TypeScript (Bun) | Modern runner: CLI, runner, council, providers, metrics |
 | `providers/` | Bash + Python | Multi-provider config and model registry |
-| `dashboard/` | Python (FastAPI) | Web dashboard API and control plane |
 | `packages/control-plane/` | TypeScript | Control Plane (browser UI and service) |
 | `loki-ts/src/mcp/` | TypeScript | MCP server (`loki mcp`: tools, resources, prompts) and the language-server proxy (`loki mcp lsp`) |
-| `events/` | Python + TS + Bash | Unified event bus |
+| `events/` | Bash | Event files |
 | `agents/` | Python + JSON | Agent type registry and hub install |
 | `skills/` | Markdown | On-demand skill modules (progressive disclosure) |
 | `references/` | Markdown | Detailed documentation |
@@ -43,11 +42,11 @@ management.
 - `crash.sh`, `grill.sh`, `docker-run.sh` - Crash capture, spec interrogation
   and containerized runs.
 - `hooks/` - Lifecycle hooks: `migration-hooks.sh` (healing safety gates),
-  `quality-gate.sh`, `track-metrics.sh`, `validate-bash.sh`.
+  `validate-bash.sh`.
 - `lib/` - Helper library: proof text (`proof-pr.sh`,
   `proof_redact.py`), crash redaction (`crash_capture.py`, `crash_redact.py`),
   claude flags, MCP config and launch kit.
-- `issue-parser.sh`, `issue-providers.sh` - GitHub issue import.
+- `issue-providers.sh` - GitHub issue import.
 - `CONSTITUTION.md` - Behavioral constitution for the autonomous agent.
 
 **Public interface:**
@@ -61,8 +60,8 @@ management.
 **Dependencies:**
 - `providers/` for provider-aware invocation and model selection.
 - `events/` for event emission.
-- `loki-ts/` as the default modern runner (bash route is the fallback via
-  `LOKI_LEGACY_BASH=1`).
+- `loki-ts/` as the default modern runner (`LOKI_LEGACY_BASH=1`
+  sends the commands bash still answers to bash).
 
 ---
 
@@ -136,7 +135,6 @@ runs, plus auth, tenancy, telemetry, and migration tooling.
   multi-tenancy, secret storage.
 - `database.py`, `models.py`, `registry.py` - Persistence and models.
 - `activity_logger.py`, `audit.py`, `telemetry.py` - Logging and telemetry.
-- `migration_engine.py`, `rigour_integration.py` - Healing and migration.
 - `static/` - Built frontend (`index.html`, served by the API).
 - `frontend/` - Frontend source assets.
 - `run.py`, `Dockerfile`, `docker-compose.yml`, `requirements.txt` - Runtime.
@@ -167,10 +165,9 @@ clients. The full tool list is `docs/dev/mcp-capabilities.md`.
 **Purpose:** Make Loki's memory, tools, and search available over MCP.
 
 **Key files:**
-- `server.ts` - the server (43 tools, 3 resources, 2 prompts), stdio and loopback HTTP.
+- `server.ts` - the server (40 tools, 2 resources, 2 prompts), stdio and loopback HTTP.
 - `contract.ts` - the result contract and path containment every tool runs under.
 - `registry.ts` - the one tool list; `server.json` carries the same names.
-- `tools_memory.ts`, `memory_store.ts` - memory tools and the files under `.loki/memory`.
 - `tools_project.ts`, `tools_run.ts`, `tools_code.ts`, `tools_magic.ts` - project state, runs
   and receipts, code search and graph query, Magic Modules.
 - `tools_cp.ts` - Read-only Control Plane data tools (`cp_*`, GET only; the Hub URL
@@ -183,28 +180,19 @@ clients. The full tool list is `docs/dev/mcp-capabilities.md`.
 
 **Dependencies:**
 - `bun` (the server is part of the `loki` bundle; nothing else to install).
-- ChromaDB and the `chromadb` Python client for code search.
 - On-PATH language servers for the LSP proxy.
 
 ---
 
 ## events/
 
-The unified event bus. Multi-language so any component can emit and consume
-events.
-
 **Purpose:** Decouple components via a shared event stream.
 
 **Key files:**
-- `bus.py` - Python event bus.
-- `bus.ts` - TypeScript event bus.
 - `emit.sh` - Bash helper for emitting events.
 
-**Public interface:**
-- `emit`/subscribe APIs in each language binding.
-
 **Dependencies:**
-- Consumed by `autonomy/`, `api/`, and `dashboard/`.
+- Consumed by `autonomy/`.
 
 ---
 
@@ -242,7 +230,7 @@ skill file.
   `production.md`, `troubleshooting.md`, `agents.md`, `artifacts.md`,
   `patterns-advanced.md`, `parallel-workflows.md`, `github-integration.md`,
   `memory.md`, `documentation.md`, `compound-learning.md`,
-  `magic-modules.md`, `mirofish-integration.md`, `openspec-integration.md`.
+  `magic-modules.md`, `mirofish-integration.md`.
 
 **Dependencies:**
 - Referenced by `SKILL.md` and read at runtime by the orchestrator.

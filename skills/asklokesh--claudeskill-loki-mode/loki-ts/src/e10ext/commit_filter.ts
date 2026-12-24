@@ -10,6 +10,7 @@ import { recoverRunWork } from "../util/base_guard.ts";
 /** WORK-RECOVERY: before a run-end commit (backstop or WIP), the run's own set-aside work returns to the tree and the checkout to the run branch (util/base_guard.ts). */
 const rescueRunWork = (repoDir: string, runId: string): void => { if (/^e10-[A-Za-z0-9-]+$/.test(runId)) recoverRunWork({ repoDir, runDir: join(repoDir, ".loki", "runs", runId), branch: `loki/${runId}`, where: "run-end", moveBranch: true }); };
 import { escapeRegex } from "../util/regex_escape.ts";
+import type { TaskReading } from "../util/intent_card.ts";
 
 export const WALL_FILE = /(^|\/)loki_wall_[^/]*$/; // a Wall test file: the commit stage never publishes it
 export type Staged = { st: string; f: string };
@@ -24,12 +25,12 @@ export const manifestChanged = (staged: Staged[], lock: string): boolean => { co
 /** True when the task itself is a dependency change: it names the lockfile, asks to update, upgrade or bump a dependency or package, or names a CVE. Its lockfile edit is the deliverable. */
 export const taskWantsLockChange = (task: string | undefined, lock: string): boolean => !!task && (task.includes(lock) || task.includes(basename(lock)) || /\bCVE-\d{4}-\d+/i.test(task) || /\b(?:update|upgrade|bump)\b[^.\n]{0,60}\b(?:dependenc\w*|packages?|lockfile|lock file|version)\b/i.test(task) || /\b(?:refresh|regenerate|re-generate|sync|rebuild)\b[^.\n]{0,40}\b(?:lockfile|lock file|lock-file)\b/i.test(task) || /\b(?:bump|upgrade)\s+[@\w./-]+\s+(?:to|from)\s+v?\d/i.test(task) || /\bpin\s+[@\w./-]+\s+(?:to|at)\s+v?\d/i.test(task) || /\b(?:lock-?file|lock file)\s+(?:merge\s+)?conflicts?\b/i.test(task) || /\bconflicts?\b[^.\n]{0,20}\b(?:in|on|of)\s+(?:the\s+)?(?:lock-?file|lock file)(?![\w-])/i.test(task) || /\bre-?install\b[^.\n]{0,30}\b(?:fix|repair)\b[^.\n]{0,30}\b(?:lock-?file|lock file)(?![\w-])/i.test(task) || /\b(?:fix|repair)\s+(?:the\s+|our\s+)?(?:lock-?file|lock file)(?![\w-])/i.test(task));
 
-/** .loki/, intake-time dirt the run left untouched ("L"), Wall files, and a NEW or MODIFIED lockfile with no manifest change at or under its directory (install churn), unless the task is a dependency change */
+/** .loki/, .loki-knowledge/ (the folder reaches the default branch only through its own pull request), intake-time dirt the run left untouched ("L"), Wall files, and a NEW or MODIFIED lockfile with no manifest change at or under its directory (install churn), unless the task is a dependency change */
 export function dropSet(repoDir: string, staged: Staged[], preexistingDirty: unknown, env: NodeJS.ProcessEnv = process.env, installCreated?: unknown, untrackedBlobs?: unknown, baseSha?: string, task?: string): Staged[] {
   const owned = installOwned(repoDir, installCreated, env), made: object = (installCreated as { files?: object } | null | undefined)?.files ?? {}, tc = toolchainOutputs(repoDir, staged.filter(({ st }) => st === "A").map(({ f }) => f), baseSha); // FC-DEPS-NOT-INSTALLED: what the install made and the run left alone is dropped; an edited one is the run's change, lockfile rule included
   const art = buildArtifactDropEnabled(env) ? buildArtifacts(repoDir, staged.filter(({ st }) => st === "A").map(({ f }) => f), baseSha, task) : new Set<string>(); // GB
   if (runOutputDropEnabled(env)) for (const f of runOutputs(repoDir, staged.filter(({ st }) => st === "A").map(({ f }) => f), baseSha, task)) art.add(f); // RO
-  return staged.concat(untouchedSinceIntake(repoDir, preexistingDirty, env).map((f) => ({ st: "L", f })), untouchedUntracked(repoDir, untrackedBlobs, env).map((f) => ({ st: "L", f })), staged.filter(({ f }) => owned(f)).map(({ f }) => ({ st: "L", f }))).filter(({ st, f }) => f.startsWith(".loki/") || st === "L" || WALL_FILE.test(f) || (st === "A" && (tc.has(f) || art.has(f))) || ((st === "A" || st === "M") && !Object.hasOwn(made, f) && LOCKFILE.test(f) && !manifestChanged(staged, f) && !taskWantsLockChange(task, f)));
+  return staged.concat(untouchedSinceIntake(repoDir, preexistingDirty, env).map((f) => ({ st: "L", f })), untouchedUntracked(repoDir, untrackedBlobs, env).map((f) => ({ st: "L", f })), staged.filter(({ f }) => owned(f)).map(({ f }) => ({ st: "L", f }))).filter(({ st, f }) => f.startsWith(".loki/") || f.startsWith(".loki-knowledge/") || st === "L" || WALL_FILE.test(f) || (st === "A" && (tc.has(f) || art.has(f))) || ((st === "A" || st === "M") && !Object.hasOwn(made, f) && LOCKFILE.test(f) && !manifestChanged(staged, f) && !taskWantsLockChange(task, f)));
 }
 
 /** GB LOKI_E10_BUILD_ARTIFACT_DROP (default on, =0 opts out): a file the run ADDED is never delivered when it is a generated or build artifact: a path the repo's ignore
@@ -156,9 +157,10 @@ export function formattingOnly(f: string, base: string, head: string): boolean {
 }
 const SUPPRESS = /\s*(?:#\s*(?:noqa\b[^\n]*|type:\s*ignore\b[^\n]*|pylint:\s*disable[^\n]*|rubocop:disable[^\n]*)|\/\/\s*(?:eslint-disable[^\n]*|@ts-(?:ignore|expect-error|nocheck)[^\n]*|nolint\b[^\n]*|NOLINT[^\n]*)|\/\*\s*eslint-disable[^*]*\*\/|#\[allow\([^)]*\)\]|@SuppressWarnings\([^)]*\))/g;
 export const suppressionOnly = (base: string, head: string): boolean => base !== head && base.replace(SUPPRESS, "").replace(/[ \t]+$/gm, "").replace(/\n{2,}/g, "\n") === head.replace(SUPPRESS, "").replace(/[ \t]+$/gm, "").replace(/\n{2,}/g, "\n");
-export function needDrops(staged: Staged[], task: string, read: (f: string) => { base: string | null; head: string | null }, scopeOutside: string[] | null, env: NodeJS.ProcessEnv = process.env): { st: string; f: string; why: string }[] {
+export function needDrops(staged: Staged[], task: string, read: (f: string) => { base: string | null; head: string | null }, scopeOutside: string[] | null, env: NodeJS.ProcessEnv = process.env, reading?: TaskReading): { st: string; f: string; why: string }[] {
   if (!diffNeedOn(env)) return [];
-  const asksFormat = /\b(?:format(?:ting|ter)?|re-?format|prettier|black|ruff format|gofmt|rustfmt|whitespace|indent(?:ation)?)\b/i.test(task), asksLint = /\b(?:lint(?:er|ing)?|noqa|eslint|suppress(?:ion)?|warnings?|type:\s*ignore|ts-ignore)\b/i.test(task);
+  const asksFormat = reading?.formatting?.value === true;
+  const asksLint = reading?.lint?.value === true;
   const out: { st: string; f: string; why: string }[] = [];
   for (const { st, f } of staged) {
     if (st !== "M" || f.startsWith(".loki/") || f.startsWith(".loki-knowledge/") || task.includes(f) || task.includes(basename(f))) continue; // KNOWLEDGE: a fact file is data, never a formatting or suppression change

@@ -1,10 +1,17 @@
-// loki-ts/src/engine10/pr_body.ts -- AI marking and DRAFT helpers (ENGINE.md section 4 "Hard cap"). Pure, no I/O. prBody renders the pull request: the result block, then everything else folded, each fact once.
+// loki-ts/src/engine10/pr_body.ts -- AI marking and DRAFT helpers (ENGINE.md section 4 "Hard cap"). Pure but for readingInputs, which reads git. prBody renders the pull request: the result block, then everything else folded, each fact once.
+import { escapeRegex } from "../util/regex_escape.ts";
 import type { Verdict } from "./types.ts";
+import { safeGit } from "../util/safe_git.ts";
+import { criticalRules, globToRegExp, isGeneratedSource } from "../util/check_result.ts";
+import { LOCKFILE_RE } from "../util/lock_ecosystems.ts";
+import { isTestFile } from "../util/test_file_text.ts";
 import { plainHold, namesAndMore, quoteSafe, resultBlock, type RunResult } from "./hold_labels.ts";
 import { applyPrTemplate, type ReceiptProof } from "../util/reviewer_brief.ts";
 import { proofCardOf } from "../util/receipt_surface.ts";
 import { clipWords } from "../util/term_width.ts";
-import { openFindings } from "../util/label_gate.ts";
+import { closedFindings, openFindings } from "../util/label_gate.ts";
+import { maskOutbound } from "../util/redact.ts";
+import type { ClosedRow, FindingRow } from "../integrations/adapter.ts";
 import { faultDetails, faultDid, faultOf } from "./receipt_story.ts";
 // MARK-1 AI marking helpers (clean, cleanMarked, aiTrailers, aiMarkerLine) live in util/reviewer_brief.ts, outside the engine10 line budget (D29, D33).
 export { clean, cleanMarked, aiTrailers, aiMarkerLine, type AiMarkInput, applyPrTemplate, readPrTemplate, receiptProof, type ReceiptProof } from "../util/reviewer_brief.ts";
@@ -17,6 +24,90 @@ export function draftReason(verdict: Verdict, capHit: boolean): string | null {
 }
 // The PR body carries no model-tier line: the product reports Loki's own cost only, never a comparison with another model (the receipt keeps the model).
 export interface PrBodySection { name: string; text: string }
+export type FileKind = "not_proven" | "protected" | "code" | "test" | "generated" | "moved";
+export interface ReadRow { path: string; added: number; deleted: number; why: string; kind: FileKind; from: string | null }
+type ReadFiles = readonly { path: string; added: number; deleted: number }[];
+export interface ReadFacts { not_proven: readonly string[]; protected: readonly string[]; tests: readonly string[]; generated: readonly string[]; moved?: readonly { path: string; from: string }[] }
+/** Whether a line names this path as a whole word. */
+export function namesPath(line: string, path: string): boolean {
+  return new RegExp(`(^|[^\\w./-])${escapeRegex(path)}(?![\\w/-]|\\.\\w)`).test(line);
+}
+/** The reading order of a change of `min` files or more: what is not proven, what the repository protects, the other files largest first, then tests, then
+ *  files only moved, then generated and lock files. Every file with its reason; empty under `min` files. */
+export function readingRows(files: ReadFiles, facts: ReadFacts, min = 4): ReadRow[] {
+  if (files.length < min) return [];
+  const kinds: FileKind[] = ["not_proven", "protected", "code", "test", "moved", "generated"];
+  const why = ["named as not proven", "the repository protects it", "changed code", "a test", "only moved from", "generated or lock file"];
+  const moved = new Map((facts.moved ?? []).map((m) => [m.path, m.from]));
+  const rank = (f: ReadFiles[number]): number => {
+    // a file moved into or out of a protected place is never folded away as only moved
+    const names = [f.path, ...(moved.has(f.path) ? [moved.get(f.path)!] : [])];
+    if (facts.not_proven.some((l) => names.some((n) => namesPath(l, n)))) return 0;
+    if (facts.protected.some((p) => names.some((n) => n === p || n.startsWith(`${p.replace(/\/$/, "")}/`)))) return 1;
+    if (moved.has(f.path) && f.added + f.deleted === 0) return 4;
+    if (facts.generated.includes(f.path)) return 5;
+    return facts.tests.includes(f.path) ? 3 : 2;
+  };
+  const all = files.map((f) => ({ ...f, rank: rank(f) }));
+  all.sort((a, b) => a.rank - b.rank || b.added + b.deleted - (a.added + a.deleted) || a.path.localeCompare(b.path));
+  return all.map((f) => {
+    const from = moved.get(f.path) ?? null;
+    const said = f.rank === 4 ? `${why[4]} ${from}` : from === null ? why[f.rank]! : `${why[f.rank]}, moved from ${from}`;
+    return { path: f.path, added: f.added, deleted: f.deleted, why: said, kind: kinds[f.rank]!, from };
+  });
+}
+/** What the reading order is made from, for the pull request text, the run's event and the Hub alike: the diff against the run's base (a rename is one row) and
+ *  the rules the repository protects paths by; null when git cannot say. */
+export function readingInputs(repoDir: string, base: string, head: string, notProven: readonly string[]): [{ path: string; added: number; deleted: number }[], ReadFacts] | null {
+  try {
+    const out = safeGit(repoDir, ["-c", "core.quotePath=false", "diff", "-M", "--numstat", "-z", base, head, "--", ".", ":(exclude).loki"]);
+    const tokens = out.split("\0"), files: { path: string; added: number; deleted: number }[] = [], moved: { path: string; from: string }[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      if (!tokens[i]) continue;
+      const [added, deleted, ...rest] = tokens[i]!.split("\t");
+      let path = rest.join("\t");
+      if (!path) { // a rename: the old path and the new one follow
+        const from = tokens[++i]!;
+        path = tokens[++i]!;
+        if (added !== "-") moved.push({ path, from }); // a binary rename may differ in its bytes, so it is never called moved
+      }
+      files.push({ path, added: Number(added) || 0, deleted: Number(deleted) || 0 });
+    }
+    const rules = criticalRules(repoDir, base).map((r) => globToRegExp(r.glob)), paths = files.map((f) => f.path);
+    return [files, {
+      not_proven: notProven,
+      protected: [...paths, ...moved.map((m) => m.from)].filter((p) => rules.some((r) => r.test(p))),
+      tests: paths.filter((p) => isTestFile(p)),
+      generated: paths.filter((p) => LOCKFILE_RE.test(p) || isGeneratedSource(p)),
+      moved,
+    }];
+  } catch {
+    return null;
+  }
+}
+/** "Read in this order": grouped by part when the run built the change in parts and every code file is in exactly one; else the first 12 rows. Text in the
+ *  pull request; the receipt never holds it. */
+export function readingOrder(files: ReadFiles, facts: ReadFacts, concerns: readonly { name: string; files: readonly string[] }[] = []): PrBodySection | null {
+  const rows = readingRows(files, facts);
+  if (!rows.length) return null;
+  const line = (f: ReadRow, n: number): string => `${n + 1}. ${quoteSafe(f.path)} (+${f.added} -${f.deleted}): ${f.why}`;
+  const partsOf = (path: string): number => concerns.filter((c) => c.files.includes(path)).length;
+  const parts = concerns.map((c) => ({ name: c.name, rows: rows.filter((r) => c.files.includes(r.path) && partsOf(r.path) === 1) })).filter((c) => c.rows.length);
+  const code = rows.filter((r) => r.kind !== "moved" && !facts.tests.includes(r.path) && !facts.generated.includes(r.path));
+  if (parts.length >= 2 && code.every((r) => partsOf(r.path) === 1)) {
+    let n = 0;
+    const lines = [`This change has ${parts.length} parts. Read them in this order.`];
+    parts.forEach((c, k) => lines.push(`Part ${k + 1}: ${quoteSafe(c.name)}`, ...c.rows.map((r) => line(r, n++))));
+    const shared = rows.filter((r) => partsOf(r.path) !== 1);
+    if (shared.length) lines.push("Shared by the parts", ...shared.map((r) => line(r, n++)));
+    return { name: "Read in this order", text: lines.join("\n") };
+  }
+  const lines = rows.slice(0, 12).map(line);
+  if (rows.length > 12) lines.push(`and ${rows.length - 12} more`);
+  return { name: "Read in this order", text: lines.join("\n") };
+}
+/** Said first in the pull request when the repository asks for a sign-off. Loki never signs for a person, whatever their git settings say. */
+export const signOffSay = (base: string): string => `This repository asks for a sign-off line on every commit. Loki does not sign for you. Add it with: git rebase --signoff origin/${base} && git push --force-with-lease. The signed record names the commit before the sign-off.`;
 /** What holds nothing, for a person: a reviewer's note in its own words, the files outside the request as one line, a known kind in its plain sentence. A
  *  line of the record that has no plain meaning is counted, never printed. */
 export function noteLines(rest: readonly string[], more: readonly string[] = []): string[] {
@@ -33,6 +124,27 @@ export function noteLines(rest: readonly string[], more: readonly string[] = [])
 /** The part of the reviewer section for a receipt that a reviewer's finding holds: what Loki did with each open finding, and the whole finding with its id in a details block. "" when no finding is open. */
 export function faultSection(receipt: Record<string, unknown> | null): string {
   return !receipt ? "" : openFindings(receipt).map((d) => ({ ...d, text: quoteSafe(d.text), by: quoteSafe(d.by) })).map((d) => [`A reviewer found a fault and it is still open: ${(() => { const f = faultOf(d.text); return `${f.place ? `${f.place}: ` : ""}${f.first}`; })()}`, faultDid(d), faultDetails(d)].filter(Boolean).join("\n\n")).join("\n\n");
+}
+/** The open findings of a receipt that name a file and a line, as rows the code host puts at that line. One with no line stays in the pull request text only.
+ *  A finding carries no replacement text, so no row offers a fix to apply. Pure; reads the ledger and writes nothing. */
+export function findingRows(receipt: Record<string, unknown> | null): FindingRow[] {
+  return !receipt ? [] : openFindings(receipt).flatMap((d) => (d.place?.line ? [{ id: d.id, path: d.place.path, line: d.place.line, text: `A reviewer found a fault. It was open when this commit was checked.\n\n${quoteSafe(maskOutbound(d.text))}` }] : []));
+}
+/** The findings a receipt names as closed, as the reply each one's thread gets. The commit is the one that was checked. */
+export function closedFindingRows(receipt: Record<string, unknown> | null): ClosedRow[] {
+  const sha = typeof receipt?.["head_sha"] === "string" && /^[0-9a-f]{7,}$/.test(receipt["head_sha"]) ? ` in ${receipt["head_sha"].slice(0, 7)}` : "";
+  return !receipt ? [] : closedFindings(receipt).map((d) => ({ id: d.id, text: d.closed?.how === "disproved" ? `Closed${sha}: a later check of this change does not show it.` : `Closed${sha}: a later check of this change no longer finds it.` }));
+}
+/** "Since the last review": how much of the change was read (the newest review.moved event), what nobody touched, and what the newest review.since event
+ *  says; null when the run recorded no earlier review or nothing in it. */
+export function sinceSection(events: readonly { type: string; data: Record<string, unknown> }[]): PrBodySection | null {
+  const d = events.findLast((e) => e.type === "review.since")?.data, moved = events.findLast((e) => e.type === "review.moved")?.data;
+  const texts = (v: unknown): string[] => (Array.isArray(v) ? (v as unknown[]) : []).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => quoteSafe(clipWords(maskOutbound(x), 200)));
+  const say = typeof moved?.["say"] === "string" && moved["say"] ? [quoteSafe(maskOutbound(moved["say"]))] : [];
+  const untouched = texts(moved?.["untouched"]).map((x) => `- Still open, nobody touched its lines since the last review: ${x}`);
+  const rows = ([["closed", "Closed"], ["open", "Still open"], ["new", "New"]] as const).flatMap(([key, word]) => texts(d?.[key]).map((x) => `- ${word}: ${x}`));
+  const lines = [...say, ...untouched, ...rows];
+  return lines.length ? { name: "Since the last review", text: lines.join("\n") } : null;
 }
 /** "signed" means one thing on every surface: the run's record carries a signature that `loki verify` checks. */
 export const signedLine = (runId: string, sha: string | null, signed: boolean | null): string => sha === null ? "This run left no signed record." : `The record of this run is ${signed === false ? "not signed (no signing key was found where it ran)" : "signed"}: sha256:${sha.slice(0, 16)}. Check it with \`loki verify ${runId}\`.`;

@@ -1,69 +1,32 @@
-// Pure helpers for the Hub pages (Repo, Runners, Spend, Get started, What is real today): label colours, totals from GET /v1/work, the first-run
-// step states and the release's live, preview and not built list (read from the CLI's evidence registry, the one import from loki-ts). New file: model.ts owns one run's words; these read the Hub contract's shapes.
+// Pure helpers for the Hub pages (Repo, Runners, Spend, Get started): label colours, totals from GET /v1/work and the first-run
+// step states. New file: model.ts owns one run's words; these read the Hub contract's shapes.
 // Only hubGet fetches; everything else is pure, so each page's numbers can be checked from fixed inputs.
-import { authToken, failIfNotOk, refuseOwnerOnly, type WorkItem, type WorkResponse, type WorkResults } from "../api";
-import { labelWord } from "./model";
-import { EVIDENCE_WORD, EXPERIMENTAL_HEADING, FEATURES, type EvidenceClass, type FeatureSpec, type FeatureState } from "../../../../../loki-ts/src/cli/registry";
+import { authToken, base, failIfNotOk, refuseOwnerOnly } from "../api";
+import { labelWord, moneyText } from "./model";
 
 /** GET a route api.ts has no function for (doctor, fleet summary), with the same token header and the same error sentences api.ts uses. */
 export async function hubGet<T>(path: string): Promise<T> {
   await refuseOwnerOnly(path);
   const t = authToken();
-  const res = await fetch(`${(globalThis as { LOKI_CONTROL_BASE?: string }).LOKI_CONTROL_BASE ?? ""}${path}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
+  const res = await fetch(`${base()}${path}`, { headers: t ? { authorization: `Bearer ${t}` } : {} });
   await failIfNotOk(res);
   return (await res.json()) as T;
 }
-export interface DoctorCheck { name: string; status: "pass" | "warn" | "fail"; detail: string }
+export interface DoctorCheck { name: string; status: "pass" | "warn" | "fail"; detail: string; do?: string | null; command?: boolean }
+/** The answers of GET /v1/doctor (missing) and GET /v1/backlog (first), with the server's field names. */
+export interface Missing { say: string; do: string | null; command: boolean; more: number }
+export interface FirstWork { kind: "issue" | "hole"; ref: string; title: string; why: string; time: string; cost: string; from_runs: number; start: { repo: string; issue: string | null; words: string | null } }
+export interface FirstAnswer { first: FirstWork | null; none: string | null }
+
+/** An older server sends no `missing`: the first failing check stands for it. */
+export function missingFrom(r: { checks: DoctorCheck[]; missing?: Missing | null }): Missing | null {
+  if (r.missing !== undefined) return r.missing;
+  const bad = r.checks.filter((c) => c.status === "fail");
+  const f = bad[0];
+  return f ? { say: `${f.name}: ${f.detail}.`, do: "loki doctor --fix", command: true, more: bad.length - 1 } : null;
+}
 
 /** The words on a chip: one of the four labels through the one display mapper (lib/model.ts labelWord), RUNNING, or "no label". */
-export const labelText = (label: string | null | undefined): string => labelWord(label) || "NO LABEL";
+export const labelText = (label: string | null | undefined): string => (/^VERIFIED \(SIGNATURE NOT CHECKED\)$/i.test(label ?? "") ? "VERIFIED, SIGNATURE NOT CHECKED HERE" : labelWord(label) || "NO LABEL");
 
-export const usd = (n: number): string => `$${n.toFixed(2)}`;
-/** The caption under Pieces of work: only the counts that are not zero, as the server counted them. */
-export function piecesCaption(w: Pick<WorkResponse, "counts" | "results">): string {
-  const v = w.results?.verified ?? 0, c = w.counts;
-  return [`${v} verified`, c.needs ? `${c.needs} ${c.needs === 1 ? "needs" : "need"} you` : "", c.running ? `${c.running} running` : ""].filter(Boolean).join(", ");
-}
-/** Spent, and its caption: work with no full price is counted apart, never as $0. */
-export const spentText = (r: WorkResults | undefined): string => (!r ? "..." : r.pieces > r.unpriced ? usd(r.spend_usd) : "not measured");
-export const spentCaption = (r: WorkResults | undefined): string => (!r || r.pieces === 0 ? "" : r.unpriced ? `${r.pieces - r.unpriced} of ${r.pieces} pieces of work priced, the rest left out` : "every attempt priced");
-/** Everything spent on finished work divided by the pieces that were verified, so failed work counts against it; "not measured" when none is both verified and priced. */
-export const perVerifiedText = (r: WorkResults | undefined): string => (!r ? "..." : r.cost_per_verified_usd === null ? "not measured" : usd(r.cost_per_verified_usd));
-export const perVerifiedCaption = (r: WorkResults | undefined): string => (!r ? "" : r.verified === 0 ? "nothing verified yet" : r.cost_per_verified_n === 0 ? "no verified work is fully priced" : `all finished work, over the ${r.cost_per_verified_n} verified`);
-/** A piece of work's money: its priced total, or "unpriced". */
-export const workMoney = (w: Pick<WorkItem, "cost_usd_total">): string => (typeof w.cost_usd_total === "number" ? usd(w.cost_usd_total) : "unpriced");
-/** The latest attempt's money. */
-export const latestMoney = (w: Pick<WorkItem, "latest">): string => (typeof w.latest?.cost_usd === "number" ? usd(w.latest.cost_usd) : "unpriced");
-
-/** The first-run steps' state from what the server knows. null: the server could not say (the step shows no tick and no claim). */
-export interface StepFacts { doctor: { fail: number; warn: number; pass: number } | null; reporters: number | null; runs: number | null; finished: number | null }
-export interface StepState { machine: boolean | null; connected: boolean | null; handedIn: boolean | null; decided: boolean | null }
-export function stepStates(f: StepFacts): StepState {
-  return {
-    machine: f.doctor ? f.doctor.fail === 0 : null,
-    connected: f.reporters !== null ? f.reporters > 0 : f.runs !== null ? f.runs > 0 : null,
-    handedIn: f.runs !== null ? f.runs > 0 : null,
-    decided: f.finished !== null ? f.finished > 0 : null,
-  };
-}
-
-
-export type RealState = FeatureState;
-export interface RealRow { part: string; state: RealState; behind: string; evidence: EvidenceClass; basis: string }
-const realRow = (f: FeatureSpec): RealRow => ({ part: f.part, state: f.state, behind: f.behind, evidence: f.evidence.cls, basis: f.evidence.basis });
-/** The release as it is, read from the one evidence registry (loki-ts/src/cli/registry.ts FEATURES, #777): the Hub parts, then the
- *  documented features. Nothing here is hand-kept, so this page and `loki --help` cannot disagree about what is proven. */
-export const REAL: RealRow[] = FEATURES.filter((f) => f.surface === "hub").map(realRow);
-export const REAL_FEATURES: RealRow[] = FEATURES.filter((f) => f.surface === "feature").map(realRow);
-export interface RealGroups { proven: RealRow[]; experimental: RealRow[]; notBuilt: RealRow[] }
-/** Released rows with evidence beyond code, released rows with code only (shown under the Experimental heading), and not built. */
-export function realGroups(rows: readonly RealRow[]): RealGroups {
-  const released = rows.filter((r) => r.state !== "none");
-  return {
-    proven: released.filter((r) => r.evidence !== "code-only"),
-    experimental: released.filter((r) => r.evidence === "code-only"),
-    notBuilt: rows.filter((r) => r.state === "none"),
-  };
-}
-export { EVIDENCE_WORD, EXPERIMENTAL_HEADING };
-export const REAL_WORD: Record<RealState, string> = { live: "live", prev: "preview", none: "not built" };
+export const usd = (n: number): string => moneyText(n);

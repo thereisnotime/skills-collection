@@ -11,15 +11,28 @@
 //   RW5. commands/queue.ts: heartbeat every third of the lease again (drop STOP_HEAR_S): the stop legs (not within the bound).
 //   RW6. engine10/supervisor.ts: drop stopped_by and stopped_from: the stop legs.
 //   RW8. commands/queue.ts: do not keep the end (drop `end:` from the writeHeld before the end is sent): away (the finished work is started again).
+//   RT1. (written, not run; expected) server/changes.ts hubKeys: pass every state: trust (a claimed key is used).
+//   RT2. (written, not run; expected) server/integrity.ts: do not recompute an extra key's kid: trust (a wrong kid is accepted).
 //   RW9. util/runner_work.ts hasAnswer: return false: answered (the same answer joins the task twice).
 //   RW10. (written at review, not run yet; expected) features/runner_entry.ts heard: drop the command-word branch before start: chat ("approve all" is queued as a goal).
 //   RW7. util/runner_work.ts runEnvOf: return env: restart (a deploy credential reaches a session and a check).
 //   RW11. bin/loki: exec without unsetting the names, commands/queue.ts makeDefaultRunner: pass env as it is, or engine10/supervisor.ts: keep
 //      LOKI_CONTROL_TOKEN in workerEnv: restart (a process of the runner shows the Hub's token or the run's).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, createHmac } from "node:crypto";
+import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { noteToShip, shipPending } from "../../../loki-ts/src/util/runner_work.ts";
+import { openDb } from "../../../packages/control-plane/src/db/migrate.ts";
+import { enqueue, lease, proofItem } from "../../../packages/control-plane/src/server/routes/queue.ts";
+import { stopNow } from "../../../packages/control-plane/src/server/stopper.ts";
+
+//   RW12. (not run yet) util/runner_work.ts shipAll: send no line pictures: proof (the order of what is sent).
+//   RW13. (not run yet) routes/artifacts.ts seenOf: drop the sent branch: proof (no lines, from is not "runner"; other bytes give a picture).
+//   RW14. (not run yet) routes/queue.ts sweepExpired: let a proof item requeue: proof (it is not failed).
+//   RW15. (not run yet) commands/queue.ts ladder: never drop "proof": proof (no lease with "look").
+//   RW17. (not run yet) stopper.ts itemsIn: leave out kind proof for a run: proof (the item stays queued).
+//   RW16. (not run yet) routes/queue.ts enqueue: take kind proof without internal or with max_attempts 2: proof.
 
 const [ROOT, T] = process.argv.slice(2) as [string, string];
 const TOKEN = "runner-suite-owner", FIX = join(ROOT, "tests/min/fixtures/e2e"), GOAL = "Add mult.ts exporting multiply(a, b)";
@@ -173,6 +186,137 @@ async function entry(w: { env: Record<string, string>; dir: string }): Promise<D
 }
 
 const legs: Record<string, () => Promise<void>> = {
+  // A runner key the owner trusted checks a receipt on the Hub; a claimed or revoked one never does. In process, on a store of its own.
+  async trust() {
+    const CP = join(ROOT, "packages/control-plane/src");
+    const { createPublicKey, generateKeyPairSync, sign } = await import("node:crypto");
+    const { pubkeysFromEnv, verifyRunIntegrity } = await import(join(CP, "server/integrity.ts"));
+    const { hubKeys } = await import(join(CP, "server/changes.ts"));
+    const { rebuildRun, runDetail, signerSay } = await import(join(CP, "server/runs.ts"));
+    const { events } = await import(join(CP, "db/schema.ts"));
+    const { openDb } = await import(join(CP, "db/migrate.ts"));
+    const { kidOf } = await import(join(ROOT, "loki-ts/src/util/receipt_signer.ts"));
+    const signer = generateKeyPairSync("ed25519").privateKey, pub = createPublicKey(signer);
+    const kid = kidOf(pub) as string, jwk = pub.export({ format: "jwk" }) as { kty: string; crv: string; x: string };
+    const extra = { kid, jwk, name: "box" };
+    const base = pubkeysFromEnv(), withKey = pubkeysFromEnv([extra]);
+    eq(pubkeysFromEnv([]).fingerprint, base.fingerprint, "no extra key, the same fingerprint");
+    eq([!!withKey(kid), withKey.fingerprint !== base.fingerprint, withKey.strict === base.strict], [true, true, true], "an extra key");
+    for (const bad of [{ ...extra, kid: "0".repeat(kid.length) }, { ...extra, jwk: { ...jwk, x: jwk.x.slice(1) } }, { ...extra, jwk: { ...jwk, d: jwk.x } }]) eq(pubkeysFromEnv([bad]).fingerprint, base.fingerprint, "a malformed extra key is skipped");
+
+    mkdirSync(join(T, "trust"), { recursive: true });
+    const { db } = openDb(join(T, "trust", "hub.db"));
+    db.$client.query("insert into runners (org_id, id, name, kind, key_kid, key_jwk, key_state, first_seen, last_heard_at) values ('', 'r1', 'box', 'runner', ?, ?, 'claimed', ?, ?)").run(kid, JSON.stringify(jwk), "2026-12-23T00:00:00.000Z", "2026-12-23T00:00:00.000Z");
+    const state = (s: string): void => { db.$client.query("update runners set key_state = ? where id = 'r1'").run(s); };
+    for (const s of ["claimed", "revoked"]) {
+      state(s);
+      eq([!!hubKeys(db)(kid), hubKeys(db).fingerprint], [false, base.fingerprint], `a ${s} key is not used`);
+    }
+    state("trusted");
+    eq(!!hubKeys(db)(kid), true, "a trusted key is used");
+
+    type Line = { v: 1; seq: number; ts: string; run: string; type: string; stage: null; data: Record<string, unknown> };
+    const sha = (x: string): string => createHash("sha256").update(x).digest("hex");
+    const steps: [string, Record<string, unknown>][] = [["run.started", { origin_repo: "acme/api" }], ["receipt.sealed", { verdict: "VERIFIED", signed: true, kid, receipt_sha256: "a".repeat(64) }], ["log.sealed", {}], ["run.completed", { verdict: "VERIFIED" }], ["log.sealed", {}]];
+    const log = steps.reduce<Line[]>((all, [type, data]) => {
+      const sum = sha(all.map((e) => `${JSON.stringify(e)}\n`).join(""));
+      const d = type === "log.sealed" ? { kid, events_sha256: sum, tampered: false, sig: sign(null, Buffer.from(`${sum}:false`), signer).toString("base64url") } : data;
+      return [...all, { v: 1, seq: all.length, ts: "2026-12-23T00:00:00.000Z", run: "rt1", type, stage: null, data: d }];
+    }, []);
+    const judge = (evs: Line[], k: unknown): string => {
+      const r = verifyRunIntegrity(evs, { pubkeyFor: k });
+      return r.tampered ? "tampered" : `${r.attested ? "attested" : "unattested"}${r.sig_checked ? ", signature checked" : ""}`;
+    };
+    eq([judge(log, base), judge(log, hubKeys(db))], ["attested", "attested, signature checked"], "without and with the trusted key");
+    const edited = log.map((e, i) => (i === 0 ? { ...e, data: { origin_repo: "acme/other" } } : e));
+    eq(judge(edited, hubKeys(db)), "tampered", "an edited line");
+    // plant: signerOf without its look at the checked signature
+    const said = (source: string, evs: Line[]): string | undefined => {
+      for (const e of evs) db.insert(events).values({ sourceId: source, runId: e.run, seq: e.seq, ts: e.ts, type: e.type, stage: e.stage, data: e.data, lineSha256: sha(JSON.stringify(e)), receivedAt: e.ts }).run();
+      rebuildRun(db, source, "rt1");
+      return runDetail(db, source, "rt1").receipt.signer_say;
+    };
+    eq([said("good", log), said("forged", edited)], ["Sealed on the runner box, whose key this Hub trusts.", undefined], "a log that only claims the trusted key names no runner");
+    state("revoked");
+    eq(judge(log, hubKeys(db)), "attested", "revoked reads as without the key");
+
+    const row = (s: "claimed" | "trusted" | "revoked") => [{ id: "r1", name: "box", kid, jwk, state: s, state_at: null }];
+    eq([signerSay(kid, row("trusted")), signerSay(kid, row("revoked")), signerSay(kid, row("claimed"))], ["Sealed on the runner box, whose key this Hub trusts.", "Sealed on the runner box, whose key was revoked.", "Sealed with a key this Hub does not know, so the Hub could not check it."], "a runner's key");
+    const { loadSigningKey } = await import(join(ROOT, "loki-ts/src/util/receipt_signer.ts"));
+    loadSigningKey(true);
+    eq(signerSay(kidOf(createPublicKey(loadSigningKey(false)!)), []), "Sealed with this Hub's own key.", "the Hub's own key");
+    db.$client.close();
+  },
+  // A marked run's pictures and record go to the Hub after its events, pictures first, then its log, app proof and receipt. A changed picture is not
+  // sent, a refused log keeps the receipt back, and a Hub without the route (404) leaves no mark.
+  async proof() {
+    const w = await world("proof"), source = "0123456789abcdef", held = heldRun("acme/calc"), run = held.run;
+    const item = { kind: "proof", ref: `proof:${source}/${run}`, repo: "acme/calc", max_attempts: 1, request: { source, run, head: "" } };
+    eq((await w.h.api("POST", "/v1/queue/items", item)).status, 400, "a proof item from outside");
+    const { sqlite } = openDb(join(w.dir, "queue.db")), internal = { changeId: "c" };
+    eq(enqueue(sqlite, { ...item, max_attempts: 2 }, { internal }).status, 400, "a proof item that could be retried");
+    eq(enqueue(sqlite, item, { internal }).status, 201, "a proof item");
+    lease(sqlite, { owner: "a", kinds: ["proof"], lease_seconds: 1 });
+    lease(sqlite, { owner: "b", kinds: ["proof"] }, { now: new Date(Date.now() + 60_000) });
+    eq(proofItem(sqlite, source, run)?.state, "failed", "a lost proof item is not taken again");
+    eq(enqueue(sqlite, item, { internal }).status, 201, "asked again");
+    await stopNow(sqlite, { kind: "run", target: run, org: null, reason: null, by: "suite", driver: null });
+    eq(proofItem(sqlite, source, run)?.state, "cancelled", "a stop of the run ends its check");
+
+    // what a runner sends: pictures, the record, the line pictures, then the kept files; See it reads the lines from them
+    const runDir = join(w.dir, ".loki/runs", run), png = Buffer.from("89504e470d0a1a0a00", "hex"), line = "app-proof/line-1.local.png";
+    mkdirSync(join(runDir, "app-proof"), { recursive: true }); mkdirSync(join(runDir, "before_after"), { recursive: true });
+    writeFileSync(join(runDir, line), png);
+    writeFileSync(join(runDir, "before_after/seen.json"), JSON.stringify({ schema: "loki.seen/1", run_id: run, pictures: [], answers: [], why: null }));
+    writeFileSync(join(runDir, "app-proof.json"), JSON.stringify({ schema: "loki.app_proof/1", run_id: run, receipt_sha256: null, made_at: "2026-12-24T00:00:00.000Z", lines: [{ n: 1, line: "a line", state: "shown", steps: [], local: { picture: line } }] }));
+    eq((await w.h.api("POST", "/v1/ingest", held.body)).status, 200, "the run");
+    const sent: string[] = [], base = `${w.h.url}/v1/runs/${source}/${run}/seen`;
+    writeFileSync(join(runDir, "events.jsonl"), "x\n");
+    noteToShip(join(w.dir, ".loki"), run, runDir, w.dir);
+    await shipPending(join(w.dir, ".loki"), w.h.url, TOKEN, (async (u: any, init: any) => { sent.push(String(u)); return String(u).includes("/seen") ? fetch(String(u).replace(/runs\/[0-9a-f]{16}\//, `runs/${source}/`), init) : new Response(JSON.stringify({ ok: true, accepted: 0 }), { status: 200 }); }) as typeof fetch);
+    const order = sent.filter((u) => u.includes("/seen")).map((u) => u.slice(u.indexOf("/seen")));
+    eq(order.slice(0, 2), ["/seen", `/seen/${line}`], "the order of what is sent");
+    const seen = (await w.h.api("GET", `/v1/runs/${source}/${run}/seen`)).body;
+    eq([seen.from, seen.lines?.[0]?.after], ["runner", line], `lines of a runner's record (${base})`);
+
+    // a Hub that does not know kind proof still gets a lease with look
+    const asked: string[][] = [];
+    const old = Bun.serve({ port: 0, fetch: async (r) => { const b = await r.json().catch(() => ({})) as { kinds?: string[] }; if (!r.url.endsWith("/v1/queue/lease")) return Response.json({ items: [{ kind: "look", state: "queued", held_reason: null, lease_expires_at: null }] }); /* a runner asks for a lease only when something waits */ asked.push(b.kinds ?? []); return b.kinds?.includes("proof") ? Response.json({ error: "kinds" }, { status: 400 }) : Response.json({ item: null, reason: "empty" }); } });
+    loki(["runner", "start", "--no-pr"], join(w.dir, "work"), { ...w.env, LOKI_CONTROL_URL: `http://127.0.0.1:${old.port}` }, w.log);
+    await until("a lease the old Hub takes", () => asked.some((k) => !k.includes("proof") && k.includes("look")));
+    old.stop(true);
+  },
+  async seen() {
+    const loki = join(T, "seen", ".loki"), id = "e10-20261223T000000Z-seen", runDir = join(loki, "runs", id), shots = join(runDir, "evidence/0123456789ab");
+    mkdirSync(shots, { recursive: true });
+    mkdirSync(join(runDir, "before_after"), { recursive: true });
+    writeFileSync(join(runDir, "events.jsonl"), "x\n"); // not an event, so no events call: the bytes still go as the kept log
+    writeFileSync(join(runDir, "receipt.json"), "{}");
+    writeFileSync(join(runDir, "app-proof.json"), "{}");
+    const shot = (name: string, sha?: string): { path: string; sha256: string } => {
+      writeFileSync(join(shots, name), name);
+      return { path: `evidence/0123456789ab/${name}`, sha256: sha ?? createHash("sha256").update(name).digest("hex") };
+    };
+    const record = { schema: "loki.seen/1", run_id: id, pictures: [{ route: "/", before: shot("a.png"), after: shot("b.png") }, { route: "/x", before: null, after: shot("c.png", "0".repeat(64)) }], answers: [], why: null };
+    writeFileSync(join(runDir, "before_after/seen.json"), JSON.stringify(record));
+    const pass = async (status: number, logStatus = status): Promise<{ sent: string[]; left: string[] }> => {
+      const sent: string[] = [];
+      noteToShip(loki, id, runDir, T);
+      const fake = (async (url: string) => {
+        sent.push(url.split("/seen")[1] ?? url);
+        return new Response(null, { status: url.endsWith("/kept/events.jsonl") ? logStatus : status });
+      }) as unknown as typeof fetch;
+      return { sent, left: await shipPending(loki, "http://hub.test", "t", fake) };
+    };
+    const pictures = ["/evidence/0123456789ab/a.png", "/evidence/0123456789ab/b.png", ""], kept = ["/kept/events.jsonl", "/kept/app-proof.json", "/kept/receipt.json"];
+    eq(await pass(200), { sent: [...pictures, ...kept], left: [] }, "two pictures, the record, then the log, app proof and receipt");
+    eq(await pass(200, 413), { sent: [...pictures, "/kept/events.jsonl", "/kept/app-proof.json"], left: [] }, "no receipt without its log");
+    eq((await pass(503)).left, [id], "a Hub that could not take it keeps the mark");
+    eq(await pass(404), { sent: ["/evidence/0123456789ab/a.png"], left: [] }, "an older Hub");
+    eq(existsSync(join(loki, "runner", `${id}.ship.json`)), false, "no mark left");
+    rmSync(join(runDir, "before_after/seen.json"));
+    eq(await pass(200), { sent: kept, left: [] }, "a run with no pictures still sends its kept files");
+  },
   // A goal queued on the Hub is taken by a registered runner. Every process of the runner is killed while the build session works, as when its machine loses
   // power; started again it goes on with the same item and run, the file the session had written is the change, and the Hub ends with every event.
   async restart() {

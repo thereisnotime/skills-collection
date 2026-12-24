@@ -3,7 +3,7 @@
 ## Project Structure
 
 ```
-SKILL.md                    # Slim core skill (~410 lines) - progressive disclosure
+SKILL.md                    # Skill stub: asks `loki help skill` (loki-ts/data/skill-guide.md)
 providers/                  # Providers (claude, opencode)
   claude.sh                 # Claude Code - full features (Tier 1)
   opencode.sh               # opencode - model-agnostic mode
@@ -28,7 +28,7 @@ references/                 # Detailed documentation (21 files)
   lab-research-patterns.md  # DeepMind + Anthropic: Constitutional AI, debate
   advanced-patterns.md      # 2025 research patterns (MAR, Iter-VF, GoalAct)
   tool-orchestration.md     # ToolOrchestra-inspired efficiency & rewards
-  memory-system.md          # Episodic/semantic memory architecture
+  memory-system.md          # What Loki keeps between tasks
   quality-control.md        # Code review, anti-sycophancy, guardrails
   agent-types.md            # Specialized agent role definitions by domain
   sdlc-phases.md            # Full SDLC workflow
@@ -41,9 +41,7 @@ references/                 # Detailed documentation (21 files)
   cursor-learnings.md       # Cursor scaling patterns
   prompt-repetition.md      # Haiku prompt optimization
   agents.md                 # Agent dispatch patterns
-events/                     # Unified Event Bus (v5.17.0)
-  bus.py                    # Python event bus
-  bus.ts                    # TypeScript event bus
+events/                     # Event files
   emit.sh                   # Bash helper for emitting events
 docs/                       # Architecture documentation
   CLI-INVENTORY.md          # Generated command inventory (from loki-ts/src/cli/registry.ts)
@@ -63,8 +61,8 @@ Line counts approximate; re-run `wc -l` for exact.
 | File | Lines | Role |
 |---|---|---|
 | `autonomy/loki` | `wc -l` | The commands that still run in bash (dispatch at `loki:main`) |
-| `dashboard/` | library | CLI-side Python helpers (registry, migration, phases, releases); the FastAPI server was removed (#677) |
-| `loki-ts/src/mcp/server.ts` | `wc -l` | MCP server (43 tools: see docs/dev/mcp-capabilities.md; +3 resources, 2 prompts) |
+| `autonomy/lib/project_registry.py` | `wc -l` | The project list the bash CLI writes (`~/.loki/dashboard/projects.json`) |
+| `loki-ts/src/mcp/server.ts` | `wc -l` | MCP server (40 tools: see docs/dev/mcp-capabilities.md; +2 resources, 2 prompts) |
 | `providers/loader.sh` | ~185 | Provider loader |
 
 ### Key Function Lookup
@@ -106,7 +104,7 @@ Read and advise only; see `docs/dev/architecture-reference.md` "Why runs fail" f
 | `loki-ts/src/metrics/improve_loop.ts` | The counted loop: candidates, tallies, states, `loop.json` and `history.jsonl`, `loki improve loop` |
 | `loki-ts/src/metrics/improve_data.ts` | Marks, agreement, export allow and the opt-in redacted training export |
 | `loki-ts/src/util/pr_lessons.ts` | Puts a trial or kept loop lesson in the brief; learnFromRun steps the loop at run end |
-| `packages/control-plane/src/server/routes/improve.ts` | `GET /v1/improve/causes` for the dashboard |
+| `packages/control-plane/src/server/routes/improve.ts` | `GET /v1/learning` and its acts (try or take back a note, allow or take back a kind of change, approve or drop a review note) |
 | `packages/control-plane/ui/src/components/Montrics.tsx` | The dashboard page Montrics (`#montrics`; the old `#causes`, `#spend` and `#results` open it at their figure) |
 | `tests/min/fixtures/improve/` | Drivers: `core.ts` (engine10-e2e-stub), `causes.ts` (outcome-metrics), `loop.ts` (learn-from-runs), `data.ts` (redaction), shared `runs.ts` |
 

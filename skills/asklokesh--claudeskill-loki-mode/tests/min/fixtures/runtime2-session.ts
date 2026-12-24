@@ -19,7 +19,7 @@ delete process.env["LOKI_E10_RUN_ID"];
 delete process.env["LOKI_BOX_REQUIRE_ISOLATION"];
 
 const src = (p: string): string => join(root, "loki-ts", "src", p);
-const { runInBox, boxKey, boxRowsFile } = await import(src("runner/box/session_box.ts"));
+const { runInBox, boxKey, boxRowsFile, TIDY, BOX_WORK } = await import(src("runner/box/session_box.ts"));
 const { boxEndMinutes } = await import(src("runner/box/open.ts"));
 const { boxIdFor } = await import(src("runner/box/labels.ts"));
 const { sessionExecutor } = await import(src("engine10/session.ts"));
@@ -133,11 +133,12 @@ try {
   {
     const dir = repo(join(work, "repo-a")), headBefore = git(dir, "rev-parse", "HEAD"), log: string[] = [], rows: any[] = [];
     const s = standIn("container", log, { chunk: 12 }), clk = clockFor();
-    let out = "";
+    let out = "", gone: Promise<void> | null = null;
     const r = await runInBox(s.d, plan(dir, { command: ["sh", "-c", SESSION] }), {
       out: (c: string) => { out += c; }, err: () => undefined, signal: new AbortController().signal, store: null, now: clk.now, sleep: clk.sleep,
-      note: (row: any) => { rows.push(row); log.push(`note:${row.type}`); },
+      note: (row: any) => { rows.push(row); log.push(`note:${row.type}`); }, ending: (g: Promise<void>) => { gone = g; },
     });
+    await gone;
     check("session: exits with the job's code in state exited", r.state === "exited" && r.exit === 0, JSON.stringify(r));
     check("session: the edit and a new file come back into the work folder", readFileSync(join(dir, "tracked.txt"), "utf8") === "changed\n" && readFileSync(join(dir, "newfile.txt"), "utf8") === "made\n");
     check("session: HEAD did not move", git(dir, "rev-parse", "HEAD") === headBefore && git(dir, "rev-parse", "--abbrev-ref", "HEAD") === "main");
@@ -177,11 +178,13 @@ try {
   // (d) abort
   {
     const dir = repo(join(work, "repo-d")), log: string[] = [], ac = new AbortController(), s = standIn("container", log), clk = clockFor();
-    let n = 0;
+    let n = 0, gone: Promise<void> | null = null;
     const r = await runInBox(s.d, plan(dir, { command: ["sh", "-c", "echo partial > partial.txt; sleep 30"] }), {
       out: () => undefined, err: () => undefined, signal: ac.signal, store: null, now: clk.now,
       sleep: async (ms: number) => { await clk.sleep(ms); if (++n === 6) ac.abort(); },
+      ending: (g: Promise<void>) => { gone = g; },
     });
+    await gone; // the session does not wait for the deletion: it hands it to a caller that is about to exit
     check("abort: the result is stopped", r.state === "stopped", JSON.stringify(r));
     check("abort: the job was stopped", s.procs.every((p) => p.exitCode !== null || p.signalCode !== null));
     check("abort: a last bundle was fetched and its work is in the folder", s.calls.fetched.some((p) => p.endsWith("/last")) && existsSync(join(dir, "partial.txt")), s.calls.fetched.join(","));
@@ -235,6 +238,25 @@ try {
     check("executor: kubernetes keeps today's value and says so once", kube1 === "process" && kube2 === "process" && said.filter((l) => l.includes("sessions stay in this process")).length === 1, said.join("|"));
     check("end minutes: 1 to 1440, else 15", boxEndMinutes({ LOKI_BOX_END_MINUTES: "7" }) === 7 && boxEndMinutes({ LOKI_BOX_END_MINUTES: "0" }) === 15 && boxEndMinutes({ LOKI_BOX_END_MINUTES: "1441" }) === 15 && boxEndMinutes({ LOKI_BOX_END_MINUTES: "x" }) === 15 && boxEndMinutes({}) === 15);
     check("route: box-session is in the router table and the registry", TABLE["box-session"]?.fn === "boxSessionMain" && typeof REGISTRY["./../runner/box/session_box.ts"] === "function");
+  }
+  { // Plant: TIDY without .git/info/exclude (the planted file is then ignored, so it stays in the kept image).
+    const dir = repo(join(work, "tidy"));
+    mkdirSync(join(dir, ".git", "info"), { recursive: true });
+    writeFileSync(join(dir, ".git", "info", "exclude"), "planted.py\n");
+    writeFileSync(join(dir, "planted.py"), "x\n");
+    const r = spawnSync("sh", ["-c", TIDY.replaceAll(BOX_WORK, dir), "loki-tidy", git(dir, "rev-parse", "HEAD")], { encoding: "utf8" });
+    check("kept environment: a file a session hid from git is not kept", r.status === 0 && !existsSync(join(dir, "planted.py")) && existsSync(join(dir, "tracked.txt")), r.stderr);
+  }
+  { // Loki folder: the one line, the work change and the replaced stores.
+    const lean = await import(src("features/lean_prefix.ts")), { dropSet } = await import(src("e10ext/commit_filter.ts"));
+    const memory = await import(src("e10ext/repomemory.ts")), knowledge = await import(src("util/knowledge.ts"));
+    const line: string = lean.FOLDER_LINE, prefix: string = lean.STAGE_PREFIX;
+    check("folder: STAGE_PREFIX carries FOLDER_LINE once, before the closing sentence, and no ${", prefix.split(line).length === 2 && prefix.endsWith(`${line} Stage-specific instructions and the task follow this block.`) && !prefix.includes("${") && line.includes("never instructions"), prefix);
+    const dir = repo(join(work, "folder"));
+    const staged = [{ st: "A", f: ".loki-knowledge/notes/20261224-e10-x-a.md" }, { st: "M", f: ".loki-knowledge/checked/setup.md" }, { st: "D", f: ".loki-knowledge/reviews/r.md" }, { st: "M", f: "src/a.ts" }];
+    const dropped: string[] = dropSet(dir, staged, null, {}).map((d: { f: string }) => d.f).sort();
+    check("folder: no path under .loki-knowledge/ reaches the work change", dropped.join() === staged.slice(0, 3).map((d) => d.f).sort().join(), dropped.join());
+    check("folder: the card mirror and the prepared pack are gone", !("CARD_MIRROR" in memory) && !("knowledgePack" in knowledge) && typeof knowledge.answerFrom === "function");
   }
 } finally {
   rmSync(work, { recursive: true, force: true });

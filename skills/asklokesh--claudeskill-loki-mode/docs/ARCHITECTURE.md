@@ -96,9 +96,9 @@ The previous Bash loop (`run.sh`) was removed.
                                 v                       v
                    +---------------------------+   +-------------------+
                    |     Orchestration Engine  |   |    Dashboard      |
-                   |                           |   | (dashboard/       |
-                   |  loki-ts/src/engine10     |   |  server.py +      |
-                   |                           |   |  API only)         |
+                   |                           |   | (the Hub:         |
+                   |  loki-ts/src/engine10     |   |  packages/        |
+                   |                           |   |  control-plane)   |
                    |                           |   +---------+---------+
                    |  stages:                  |             |
                    |   intake -> plan -> impl. |             |
@@ -184,13 +184,12 @@ providers/                 Provider configs (shell-sourceable)
 
 loki-ts/src/mcp/           Model Context Protocol server (TypeScript; `loki mcp`)
   server.ts                MCP server (tools + resources + prompts)
-  memory_store.ts          The .loki/memory store: episodes, patterns, retrieval, consolidation
   tools_*.ts               Tool groups (memory, project, runs, code, magic, control plane)
   lsp.ts                   LSP proxy (references, definitions, symbols; `loki mcp lsp`)
 
-dashboard/                 Python library modules the CLI imports (registry, releases,
-                           migrate, rigour scan); audit.py only verifies audit logs
-                           older installs wrote (the FastAPI server was removed)
+autonomy/lib/              project_registry.py (the project list the CLI writes) and
+                           audit_verify.py (only verifies audit logs older installs
+                           wrote); the dashboard folder is gone
 packages/control-plane/    Control Plane: browser UI and service (Bun)
 
 events/                    Unified event bus (py + ts + sh emitter)

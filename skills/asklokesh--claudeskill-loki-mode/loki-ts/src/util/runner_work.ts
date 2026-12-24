@@ -5,14 +5,15 @@
 //   <lokiDir>/runner/<item>.stop.json   the stop request of that run, read by the run itself (util/run_control.ts RUN_CONTROL_ENV)
 //   <lokiDir>/runner/<run>.ship.json    a run whose last events the Hub has not taken yet
 //   <lokiDir>/runner/given/<run>/       the clone a run handed over by another machine goes on in
-import { createPublicKey } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, createPublicKey } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { runSource, shipRun } from "../../../packages/control-plane/src/shipper/ship.ts";
 import { EventLog, readEvents } from "../engine10/events.ts";
 import { MODEL_PROVIDER_KEY_VARS, providerAuthName, registryCredentialName, secretShapedName, userKeepsName } from "./credential_env.ts";
 import { rawHostId } from "./outbox.ts";
 import { kidOf } from "./receipt_signer.ts";
+import { redactSecrets } from "./redact.ts";
 import { stopWords, type StopOrder } from "./run_control.ts";
 import { processStartTime, runOwnerAlive } from "./run_pid.ts";
 import { withheldKey } from "./withheld.ts";
@@ -174,8 +175,91 @@ export function noteToShip(lokiDir: string, runId: string, runDir: string, repoD
     writeFileSync(shipFile(lokiDir, runId), `${JSON.stringify({ run_dir: runDir, repo_dir: repoDir })}\n`, { mode: 0o600 });
   } catch { /* loki control backfill still sends them */ }
 }
+const LINE_SHOT = /^app-proof\/line-[0-9]{1,6}\.(?:local|base)\.png$/;
+const PICTURE_NAME = /^(?:before_after\/(?:before|after)\/)?evidence\/[0-9a-f]{12}\/[A-Za-z0-9._-]{1,100}\.png$/;
+/** Answers that the same bytes would get again: what the Hub refused is left out, and never holds the queue. */
+const REFUSED = [400, 409, 413, 415, 422];
+/** The bytes of a picture the record names, or null unless it is a plain file inside the run folder with the recorded hash. */
+function pictureBytes(runDir: string, name: string, sha256: string): Uint8Array<ArrayBuffer> | null {
+  if (!PICTURE_NAME.test(name)) return null;
+  try {
+    const path = join(runDir, name);
+    if (!lstatSync(path).isFile() || !realpathSync(path).startsWith(realpathSync(runDir) + sep)) return null;
+    const bytes = new Uint8Array(readFileSync(path));
+    return createHash("sha256").update(bytes).digest("hex") === sha256 ? bytes : null;
+  } catch { return null; }
+}
+/** A plain file inside the run folder, read once, with the hash of the bytes read; null when there is none. */
+function keptBytes(runDir: string, name: string): { bytes: Uint8Array<ArrayBuffer>; sha: string } | null {
+  try {
+    const path = join(runDir, name);
+    if (!lstatSync(path).isFile() || !realpathSync(path).startsWith(realpathSync(runDir) + sep)) return null;
+    const bytes = new Uint8Array(readFileSync(path));
+    return { bytes, sha: createHash("sha256").update(bytes).digest("hex") };
+  } catch { return null; }
+}
+/** The log goes before the receipt it seals, and as it lies on disk: the signature check reads the signed bytes. */
+const KEPT_FILES = ["events.jsonl", "app-proof.json", "receipt.json"];
+/** What there is to see of a run (before_after/seen.json: its pictures, then the record), then its log, app proof and receipt. True only when the Hub has
+ *  all it could send or never will: a refusal, or a Hub too old to have the route (404 to its owner, 403 to a scoped token). False leaves the run marked. */
+async function shipAll(runDir: string, base: string, token: string | undefined, f: typeof fetch): Promise<boolean> {
+  type Shot = { path?: unknown; sha256?: unknown } | null;
+  type Answer = { before?: { body?: unknown } | null; after?: { body?: unknown } | null };
+  type Record_ = { pictures?: { before?: Shot; after?: Shot }[]; answers?: Answer[] };
+  let seen: Record_ | null = null;
+  try {
+    const read = JSON.parse(readFileSync(join(runDir, "before_after", "seen.json"), "utf8")) as unknown;
+    if (read && typeof read === "object") seen = read as Record_;
+  } catch { /* no pictures were made */ }
+  const auth: Record<string, string> = token ? { authorization: `Bearer ${token}` } : {};
+  if (seen) {
+    const shots = (Array.isArray(seen.pictures) ? seen.pictures : []).flatMap((p) => [p?.before, p?.after]);
+    for (const shot of shots) {
+      if (typeof shot?.path !== "string" || typeof shot.sha256 !== "string") continue;
+      const bytes = pictureBytes(runDir, shot.path, shot.sha256);
+      if (!bytes) continue;
+      const r = await f(`${base}/${shot.path}`, { method: "PUT", headers: { "content-type": "image/png", "x-loki-sha256": shot.sha256, ...auth }, body: bytes });
+      if (r.status === 404 || r.status === 403) return true;
+      if (!r.ok && !REFUSED.includes(r.status)) return false;
+    }
+    for (const a of Array.isArray(seen.answers) ? seen.answers : []) {
+      for (const side of [a?.before, a?.after]) if (typeof side?.body === "string") side.body = redactSecrets(side.body);
+    }
+    const r = await f(base, { method: "PUT", headers: { "content-type": "application/json", ...auth }, body: JSON.stringify(seen) });
+    if (r.status === 404 || r.status === 403) return true;
+    if (!r.ok && !REFUSED.includes(r.status)) return false;
+  }
+  // the pictures the app proof names for its lines, before the record that names them
+  const named = new Set<string>();
+  try {
+    type Side = { picture?: unknown } | null;
+    const proof = JSON.parse(readFileSync(join(runDir, "app-proof.json"), "utf8")) as { lines?: ({ local?: Side; base?: Side } | null)[] };
+    for (const l of Array.isArray(proof?.lines) ? proof.lines : []) {
+      for (const side of [l?.local, l?.base]) if (typeof side?.picture === "string" && LINE_SHOT.test(side.picture)) named.add(side.picture);
+    }
+  } catch { /* no app proof was made */ }
+  for (const name of named) {
+    const file = keptBytes(runDir, name);
+    if (!file) continue;
+    const r = await f(`${base}/${name}`, { method: "PUT", headers: { "content-type": "image/png", "x-loki-sha256": file.sha, ...auth }, body: file.bytes });
+    if (r.status === 404 || r.status === 403) return true;
+    if (!r.ok && !REFUSED.includes(r.status)) return false;
+  }
+  let logRefused = false;
+  for (const name of KEPT_FILES) {
+    if (name === "receipt.json" && logRefused) continue;
+    const file = keptBytes(runDir, name);
+    if (!file) continue;
+    const type = name === "events.jsonl" ? "application/x-ndjson" : "application/json";
+    const r = await f(`${base}/kept/${name}`, { method: "PUT", headers: { "content-type": type, "x-loki-sha256": file.sha, ...auth }, body: file.bytes });
+    if (r.status === 404 || r.status === 403) return true;
+    if (!r.ok && !REFUSED.includes(r.status)) return false;
+    if (!r.ok && name === "events.jsonl") logRefused = true;
+  }
+  return true;
+}
 /** Sends what the Hub has not taken yet of every marked run. The run's own live shipping stops with its process, so its last events, and all of them while
- *  the Hub was away, go from here. Returns the runs still waiting. */
+ *  the Hub was away, go from here, and after them the run's pictures and kept files. Returns the runs still waiting. */
 export async function shipPending(lokiDir: string, url: string, token: string | undefined, fetchImpl?: typeof fetch): Promise<string[]> {
   let names: string[] = [];
   try { names = readdirSync(runnerDir(lokiDir)).filter((n) => n.endsWith(".ship.json")); } catch { return []; }
@@ -185,8 +269,10 @@ export async function shipPending(lokiDir: string, url: string, token: string | 
     try {
       const rec = JSON.parse(readFileSync(path, "utf8")) as { run_dir?: string; repo_dir?: string };
       if (!rec.run_dir || !rec.repo_dir || !existsSync(join(rec.run_dir, "events.jsonl"))) { rmSync(path, { force: true }); continue; }
-      const r = await shipRun({ runDir: rec.run_dir, url, source: runSource(rec.run_dir, rec.repo_dir), token, fetchImpl });
-      if (r.ok) rmSync(path, { force: true }); else left.push(run);
+      const source = runSource(rec.run_dir, rec.repo_dir);
+      const r = await shipRun({ runDir: rec.run_dir, url, source, token, fetchImpl });
+      const base = `${url.replace(/\/+$/, "")}/v1/runs/${source}/${run}/seen`;
+      if (r.ok && (await shipAll(rec.run_dir, base, token, fetchImpl ?? fetch))) rmSync(path, { force: true }); else left.push(run);
     } catch { left.push(run); }
   }
   return left;
@@ -226,7 +312,7 @@ export async function takeOver(lokiDir: string, r: Resume, env: NodeJS.ProcessEn
     if (out.code !== 0) return { fail: `could not check out ${r.branch} (git said: ${out.err})` };
     for (const f of ["ship.json", "run.pid", "alive", "given.json", "control-request.json"]) rmSync(join(runDir, f), { force: true }); // the first machine's own state, never the run's record
     writeFileSync(join(runDir, "source"), `${r.source}\n`);
-    writeFileSync(join(cwd, ".git", "info", "exclude"), ".loki/\n");
+    writeFileSync(join(cwd, ".git", "info", "exclude"), ".loki/\n.loki-knowledge/\n");
   }
   const id = git(["config", "user.email"]).code === 0 ? {} : { GIT_AUTHOR_NAME: "Loki", GIT_AUTHOR_EMAIL: "loki@localhost", GIT_COMMITTER_NAME: "Loki", GIT_COMMITTER_EMAIL: "loki@localhost" };
   const pem = keyFile(keys, r.signer);

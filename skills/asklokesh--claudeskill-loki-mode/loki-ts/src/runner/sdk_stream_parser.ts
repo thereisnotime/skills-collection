@@ -111,10 +111,16 @@ export interface StreamMsg {
 // state travels through one small file beside the session id file.
 export const RUNNING_STALE_S = 75; // tool_progress frames arrive every 30 s (measured on SDK 0.3.330); two missed frames and the tool is no longer called running
 export const runningFilePath = (repoDir: string, iterationId: string): string => join(dirname(sessionFilePath(repoDir, iterationId)), `e10-running-${iterationId}.json`);
-export interface RunningCommand { tool: string; seconds: number; what?: string }
+export interface RunningCommand { tool: string; seconds: number; what?: string; /** no frame said how long: seconds is 0 and means not timed */ timed?: false }
 /** NESTED (ultracode): the session's nested agents and workflows (any task that is not a shell and not ambient): how many started, how many completed,
  *  and the time of the last task frame of any of them. Absent until the first such frame, so a session without one writes the same file as before. */
 export interface NestedTasks { started: number; done: number; at: number }
+/** COLD-TURNS: what a session's cost record says about answers that paid for the whole context again, for its `cost` event. Absent when the record has none. */
+export function coldFields(path: string): Record<string, number> {
+  const out: Record<string, number> = {};
+  try { const rec = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>; for (const k of ["cold_turns", "cold_tokens", "longest_wait_s"]) if (typeof rec[k] === "number") out[k] = rec[k] as number; } catch { /* no record or unreadable: no extra fields */ }
+  return out;
+}
 export interface RunningState { running?: { tool: string; elapsed_s: number; what?: string; at: number }; commands: RunningCommand[]; nested?: NestedTasks }
 export function readRunning(repoDir: string, iterationId: string): RunningState | null {
   try {
@@ -144,26 +150,6 @@ export interface ParserContext {
   stop?: StopRules;
   /** BARE-SESSION meter: after every assistant message's usage is stored, the turn count of this session so far and that message's context size. */
   onTurn?: (turn: number, contextTokens: number) => void;
-}
-/** BARE-SESSION meter (D4): on unless LOKI_SESSION_METER=0. */
-export const meterOn = (env: NodeJS.ProcessEnv = process.env): boolean => env["LOKI_SESSION_METER"] !== "0";
-/** The one meter line: turn, elapsed time and context size. The turn count restarts with each resumed session child, so the line says "of this session". */
-export const meterLine = (turn: number, elapsedMs: number, contextTokens: number): string => {
-  const s = Math.max(0, Math.floor(elapsedMs / 1000));
-  return `[loki] turn ${turn} of this session, ${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s elapsed, context ${Math.round(contextTokens / 1000)}k tokens`;
-};
-/** BARE-SESSION meter: onTurn feeds consumeSdkStream's counters in; hook is an in-process PostToolUse callback that adds the meter line to the model's context
- *  (PostToolUseHookSpecificOutput.additionalContext) at most once per turn, and returns {} otherwise. It carries no cost: the loop has none before the result. */
-export function createTurnMeter(startMs: number, now: () => number = Date.now): { onTurn: (turn: number, contextTokens: number) => void; hook: (input?: unknown) => Promise<Record<string, unknown>> } {
-  let turn = 0, context = 0, said = 0;
-  return {
-    onTurn: (t, c) => { turn = t; context = c; },
-    hook: async () => {
-      if (turn === 0 || turn === said) return {};
-      said = turn;
-      return { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: meterLine(turn, now() - startMs, context) } };
-    },
-  };
 }
 /** turns: assistant turns; newTokens: input + output + cache-write tokens summed over turns (cache reads are not counted); noEditByTurn: stop when no edit was made by that turn. */
 export interface StopRules { turns?: number; newTokens?: number; noEditByTurn?: number }
@@ -296,6 +282,7 @@ export async function consumeSdkStream(
   // immediately) still leaves its last successful write on disk.
   const usageById = new Map<string, Record<string, number>>();
   let anonUsageId = 0;
+  const ownIds = new Set<string>(); // COLD-TURNS: answers of the session's own loop (a nested agent's first answer writes its own new context)
   // S41-04: the first assistant message's own input+cache_read+cache_creation
   // sum (the "first-turn prefix" -- everything the SDK sent before any tool
   // output came back). firstTurnId pins WHICH message counts: growing
@@ -340,11 +327,21 @@ export async function consumeSdkStream(
   const taskKind = new Map<string, "shell" | "ambient" | "nested">(); // NESTED: task_id -> what its task_started said it is
   const saveRunning = (): void => {
     try {
-      const commands = [...cmds.values()].sort((a, b) => b.seconds - a.seconds).slice(0, 5), tmp = `${runFile}.tmp`;
+      const commands = [...cmds.values()].sort((a, b) => b.seconds - a.seconds), tmp = `${runFile}.tmp`;
       mkdirSync(dirname(runFile), { recursive: true });
       writeFileSync(tmp, JSON.stringify({ ...(runNow ? { running: { tool: runNow.tool, elapsed_s: runNow.elapsed_s, at: runNow.at, ...(runNow.what ? { what: runNow.what } : {}) } } : {}), commands, ...(nested ? { nested } : {}) }));
       renameSync(tmp, runFile);
     } catch { /* best-effort: a status file never breaks the loop */ }
+  };
+  // COLD-TURNS: a cold turn is an answer after the first that wrote more context to the cache than it read from it. A session with no usage records nothing.
+  const coldTelemetry = (): Record<string, number> => {
+    if (ownIds.size === 0) return {};
+    const cold = [...ownIds].slice(1).map((id) => usageById.get(id)!).filter((u) => u["cache_creation_input_tokens"]! > u["cache_read_input_tokens"]!);
+    return {
+      cold_turns: cold.length,
+      cold_tokens: cold.reduce((a, u) => a + u["cache_creation_input_tokens"]!, 0),
+      ...([...cmds.values()].some((c) => c.timed !== false) ? { longest_wait_s: Math.round(Math.max(...[...cmds.values()].map((c) => c.seconds))) } : {}),
+    };
   };
   const endRunning = (id: string): void => { if (runNow?.id === id) { runNow = undefined; saveRunning(); } };
   const guard = { truncated: false };
@@ -427,6 +424,7 @@ export async function consumeSdkStream(
           cache_read_input_tokens: Math.max(prev["cache_read_input_tokens"] ?? 0, num(u["cache_read_input_tokens"])),
           cache_creation_input_tokens: Math.max(prev["cache_creation_input_tokens"] ?? 0, num(u["cache_creation_input_tokens"])),
         });
+        if (!data.parent_tool_use_id) ownIds.add(id);
         recordRouterUsage(reqById, advisorById, id, u);
         recordAdvisorFaults(advisorFaults, id, data.message?.content, u, process.env["LOKI_DIR"] ?? lokiRoot);
         writePartialUsage(lokiRoot, ctx.iteration, usageById, data.model ?? sessionModel ?? null);
@@ -462,6 +460,10 @@ export async function consumeSdkStream(
           if (mod && !skillReads.includes(mod)) skillReads.push(mod);
           if (!productEditSeen) { if (/^(Edit|MultiEdit|Write|NotebookEdit)$/.test(tool) || (tool === "Bash" && typeof input["command"] === "string" && BASH_WRITES.test(input["command"]))) productEditSeen = true; }
           if (tool === "Bash" && typeof input["command"] === "string" && isSuiteRun(input["command"], suiteCmds)) suiteRuns++;
+          if (tool === "Bash" && toolId && typeof input["command"] === "string" && !cmds.has(toolId)) { // on the record from the call itself; a progress or duration frame replaces this row with a timed one
+            cmds.set(toolId, { tool, seconds: 0, timed: false, what: cleanWhat(typeof input["description"] === "string" && input["description"] ? input["description"] : input["command"]) });
+            saveRunning();
+          }
           bumpOrchestratorTool(agents, tool, toolDesc(tool, input));
 
           if (tool === "Task") {
@@ -642,7 +644,7 @@ export async function consumeSdkStream(
       totalCostUsd = data.total_cost_usd ?? null;
       sessionId = data.session_id;
       if (advisorById.size === 0) recordRouterUsage(new Map(), advisorById, "#result", data.usage ?? {}); // advisor seen only on the result
-      writeResultCost(lokiRoot, ctx.iteration, data, data.model ?? sessionModel, firstTurnPromptTokens, { ...(answered.size > 0 ? { answered_by: [...answered] } : {}), ...routerTelemetry(reqById, advisorById, advisorFaults), ...toolTelemetry(), ...(compactions > 0 ? { compactions } : {}) }, ctx.requestedModel);
+      writeResultCost(lokiRoot, ctx.iteration, data, data.model ?? sessionModel, firstTurnPromptTokens, { ...(answered.size > 0 ? { answered_by: [...answered] } : {}), ...routerTelemetry(reqById, advisorById, advisorFaults), ...toolTelemetry(), ...coldTelemetry(), ...(compactions > 0 ? { compactions } : {}) }, ctx.requestedModel);
 
       maxTurns = data.subtype === "error_max_turns";
       exitCode = data.is_error || maxTurns ? 1 : 0;

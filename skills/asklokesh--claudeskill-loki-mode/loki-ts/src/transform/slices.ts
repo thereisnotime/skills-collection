@@ -91,7 +91,7 @@ export function cutSlices(root: string, inv: Inventory): Plan {
     if (main) {
       const runner = runners[i]!;
       if (runner === null) {
-        left.push({ files: u.files, why: `Loki has no way yet to switch a ${languageOfFile(main)} program between its old and new code` });
+        left.push({ files: u.files, why: `Loki has no way yet to switch a ${languageOfFile(main)} program between its old and new code. A service of it with an HTTP edge can be recorded and replayed: ${EDGE_HOW}` });
         return;
       }
       const helpers = inv.units.filter((_, x) => reachedBy[x]!.size === 1 && reachedBy[x]!.has(i)).flatMap((x) => x.files);
@@ -109,14 +109,20 @@ export function cutSlices(root: string, inv: Inventory): Plan {
   return { slices, left };
 }
 
+const EDGE_HOW = "loki modernize edge record --old <address> --port N, then loki modernize edge replay --new <address>";
+
 export function planText(plan: Plan): string {
   const lines = [`Slices: ${plan.slices.length}`];
   for (const s of plan.slices) {
     const how = s.kind === "call" ? `${s.entries.length} function(s)${s.program ? `, ${s.program} is also run as a program` : ""}` : `run with ${s.runner}`;
     lines.push(`  ${s.id}: ${s.files.join(", ")} (${s.lines} lines, ${how}${s.uses.length ? `, uses ${s.uses.join(", ")}` : ""})`);
   }
-  if (plan.left.length > 0) lines.push(`Left as it is: ${plan.left.length} unit(s)`);
-  for (const l of plan.left.slice(0, 20)) lines.push(`  ${l.files.join(", ")}: ${l.why}`);
-  if (plan.left.length > 20) lines.push(`  and ${plan.left.length - 20} more (plan.json)`);
+  // units in a language Loki reads and does not move are told by the assessment (assess.ts), not listed one by one here
+  const rest = plan.left.filter((l) => !l.why.startsWith("Loki has no way yet to switch"));
+  const unmoved = plan.left.length - rest.length;
+  if (unmoved > 0) lines.push(`${unmoved} unit(s) are in a language Loki cannot move unit by unit. A service of them with an HTTP edge can be recorded and replayed: ${EDGE_HOW}`);
+  if (rest.length > 0) lines.push(`Left as it is: ${rest.length} unit(s)`);
+  for (const l of rest.slice(0, 20)) lines.push(`  ${l.files.join(", ")}: ${l.why}`);
+  if (rest.length > 20) lines.push(`  and ${rest.length - 20} more (plan.json)`);
   return lines.join("\n");
 }

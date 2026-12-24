@@ -7,9 +7,10 @@ import { HttpError, notServed } from "../api";
 import { plainScope, releaseLine } from "../lib/model";
 import { hubGet } from "../lib/pages";
 import { href, withQuery } from "../lib/router";
-import { Button, Checkbox, SidePanel, TextField, toast } from "./Controls";
-import { Icon } from "./Icon";
-import { Note, Tag } from "./Status";
+import { Button, Checkbox, SidePanel, TextField, CopyButton } from "./Controls";
+import { useLive } from "../lib/touch";
+import { Note } from "./Status";
+import { StateWord } from "./LabelWord";
 
 /** The workflow file on the default branch. version is null when it names no loki-mode version. no_action: it is the longer file. runs_on and require_verified
  *  are its own settings, which the server has then already written into file and file_no_action. All three are absent from a server that does not read them. */
@@ -38,7 +39,7 @@ export function setupError(e: unknown, host: string): ReactNode {
   // 502 is what gh said. Signing in again is the advice only when the sign-in is the problem: not for a missing permission, a network that is down or a slow GitHub.
   if (/gh auth/.test(text)) return `${text} Do that on the machine that serves this page.`;
   if (/not signed in|sign-in has expired/i.test(text)) return <>{text} Sign in with <code className="lk-mono">gh auth login</code> on the machine that serves this page.</>;
-  if (/may not read this/.test(text)) return `${text} Ask an admin of the organization to allow it.`;
+  if (/may not read this/.test(text)) return `${text} Ask an admin of the organisation to allow it.`;
   return /^GitHub could not/.test(text) ? `${text.replace(/[.\s]+$/, "")}. Try Refresh in a moment.` : text;
 }
 
@@ -70,26 +71,22 @@ export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onO
   const none = d?.fit?.slice(1).find((l) => /^\s*No \S.* test was found/.test(l)), fit = d?.fit?.filter((l) => l !== none) ?? null;
   const keeps = on ? [...(on.require_verified ? ["require-verified"] : []), ...(noAction && on.runs_on ? [`the runner label ${on.runs_on}`] : [])] : [];
   const newer = !!on?.version && !!pinned && releaseLine({ version: on.version, latest_version: pinned }) !== null;
-  const copy = (): void => {
-    const bad = (): void => toast({ text: "Your browser did not allow copying. Select the text and copy it.", error: true });
-    try { void navigator.clipboard.writeText(file).then(() => toast({ text: "Copied." }), bad); } catch { bad(); }
-  };
   const checks = withQuery(href.hub("checks"), { repo: d?.repo ?? slug });
   // GitHub's own pages. The longer file does not fit in a link, so that one opens the empty new-file page with only the path filled in.
   const newPage = d ? (noAction ? d.link.split("&value=")[0]! : d.link) : "";
   const editPage = d ? `${d.link.split("/new/")[0]}/edit/${d.default_branch.split("/").map(encodeURIComponent).join("/")}/${WORKFLOW_PATH}` : "";
   const theFile = (open: string, label: string, copyFirst: boolean): ReactNode => {
     const go = <Button key="open" kind={copyFirst ? "quiet" : "main"} icon="ext" href={open} target="_blank" rel="noreferrer" onClick={onOpen}>{label}</Button>;
-    const cp = <Button key="copy" kind={copyFirst ? "main" : "quiet"} icon="copy" onClick={copy}>Copy the file</Button>;
+    const cp = <CopyButton key="copy" text={file} label="Copy the file" />;
     return (
       <>
-        <Checkbox label="My organization allows only its own actions" checked={noAction} onChange={onNoAction} />
-        <p className="lk-f3 lk-xs">Not sure? On GitHub, open your organization's Settings, then Actions, then General. Tick this unless all actions are allowed there.</p>
+        <Checkbox label="My organisation allows only its own actions" checked={noAction} onChange={onNoAction} />
+        <p className="lk-f3 lk-xs">Not sure? On GitHub, open your organisation's Settings, then Actions, then General. Tick this unless all actions are allowed there.</p>
         {noAction ? <p className="lk-text">This longer file uses no one else's actions. {runsOn === "ubuntu-latest"
           ? <>It runs on GitHub's own machines. If you use your own runners, replace <code className="lk-mono">ubuntu-latest</code> with their label everywhere in the file. They need Docker and Node 20 or later.</>
           : <>It runs on your own runners with the label <code className="lk-mono">{runsOn}</code>, which need Docker and Node 20 or later. To use GitHub's own machines, replace that label with <code className="lk-mono">ubuntu-latest</code> everywhere in the file.</>}</p> : null}
         <div className="lk-line">{copyFirst ? [cp, go] : [go, cp]}</div>
-        <pre className="lk-code" tabIndex={0} role="region" aria-label={`The file ${WORKFLOW_PATH}`}>{file}</pre>
+        <pre className="lk-code lk-long" tabIndex={0} role="region" aria-label={`The file ${WORKFLOW_PATH}`}>{file}</pre>
       </>
     );
   };
@@ -101,16 +98,16 @@ export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onO
   return (
     <section className="lk-sect" aria-label="Loki verify on pull requests" data-testid="verify-setup">
       <p className="lk-line">
-        <Icon id={on ? "check" : "dash"} tone={on ? "ok" : "f3"} /><b>Loki verify on pull requests</b><Tag>{state}</Tag><span className="lk-grow" />
-        {slug ? <Button small busy={st.loading} onClick={() => { if (!st.loading) onRefresh(); }}>{st.loading ? "Reading" : "Refresh"}</Button> : null}
-        {d && !on ? <Button small onClick={() => setPanel(true)}>Turn on</Button> : null}
-        {d && on ? <Button small onClick={() => setPanel(true)}>{newer ? "Update the file" : "Replace the file"}</Button> : null}
+        <b>Loki verify on pull requests</b><StateWord word={state} weight={state === "On" ? undefined : "quiet"} /><span className="lk-grow" />
+        {slug ? <Button small className="lk-tap" busy={st.loading} onClick={() => { if (!st.loading) onRefresh(); }}>{st.loading ? "Reading" : "Refresh"}</Button> : null}
+        {d && !on ? <Button small className="lk-tap" onClick={() => setPanel(true)}>Turn on</Button> : null}
+        {d && on ? <Button small className="lk-tap" onClick={() => setPanel(true)}>{newer ? "Update the file" : "Replace the file"}</Button> : null}
       </p>
-      <p className="lk-text lk-f2" role="status">{sentence}</p>
+      <p className="lk-text lk-f2 lk-long" role="status">{sentence}</p>
       {!slug ? <PickRepo /> : null}
       {d && st.err ? <p className="lk-text lk-f2">This is from the last time GitHub answered. {st.err}</p> : null}
       {none ? <Note tone="warn">{none.trim()}</Note> : null}
-      {d && on ? <div><Button small href={checks}>See its results on Pull request checks</Button></div> : null}
+      {d && on ? <div><Button small className="lk-tap" href={checks}>See its results on Pull request checks</Button></div> : null}
       {panel && d ? (
         <SidePanel label="Loki verify on pull requests" title="Loki verify on pull requests" onClose={() => setPanel(false)} foot={on ? <Button href={checks}>See its results</Button> : undefined}>
           {!on ? (
@@ -134,7 +131,7 @@ export function VerifySetupView({ repo, st, noAction, onNoAction, onRefresh, onO
             </>
           )}
           {fit?.length !== 1 ? (
-            <details open={!on}><summary>What the check can run here</summary>
+            <details open={!on}><summary className="lk-tap">What the check can run here</summary>
               {fit ? <Fit lines={fit} />
                 : <p className="lk-text">Loki has no copy of this repository on this machine, so it cannot read its files here. To see this, run <code className="lk-mono">loki verify-pr init</code> inside a copy of the repository. It also writes the file there if it is missing.</p>}
             </details>
@@ -161,11 +158,8 @@ export function VerifySetup({ repo }: { repo: string }) {
       .catch((e: unknown) => { if (my === seq.current) { busy.current = false; setSt((o) => ({ ...o, err: setupError(e, location.hostname), loading: false })); } });
   }, [slug]);
   useEffect(() => { setSt({ data: null, err: null, loading: true }); setPick(null); away.current = false; load(); return () => { seq.current++; }; }, [load]);
-  useEffect(() => {
-    const back = (): void => { if (away.current && !busy.current && document.visibilityState === "visible") load(true); };
-    window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
-    return () => { window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
-  }, [load]);
+  // Only after one of the card's links was opened; the interval is the longest a timer takes, because a read asks GitHub and is never on a timer.
+  useLive(() => { if (away.current && !busy.current) load(true); }, 2_147_483_647);
   return <VerifySetupView repo={repo} st={st} noAction={pick ?? st.data?.installed?.no_action ?? false} onNoAction={setPick} onRefresh={() => load(true)} onOpen={() => { away.current = true; }} />;
 }
 
@@ -175,7 +169,7 @@ export function PickRepo() {
   const go = (e: FormEvent): void => { e.preventDefault(); const slug = ownerName(text); if (slug) location.hash = href.repo(slug, "checks"); else setBad(true); };
   return (
     <form onSubmit={go}>
-      <TextField label="Repository on GitHub, as owner/name" autoCapitalize="none" autoComplete="off" spellCheck={false} value={text} aria-invalid={bad} error={bad ? "Give it as owner/name, or paste its GitHub address." : undefined} onChange={(e) => { setText(e.target.value); setBad(false); }} />
+      <TextField label="Repository on GitHub, as owner/name" kind="code" autoComplete="off" value={text} aria-invalid={bad} error={bad ? "Give it as owner/name, or paste its GitHub address." : undefined} onChange={(e) => { setText(e.target.value); setBad(false); }} />
       <div><Button type="submit" kind="main">Set it up</Button></div>
     </form>
   );

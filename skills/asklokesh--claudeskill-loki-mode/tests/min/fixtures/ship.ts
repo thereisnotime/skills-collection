@@ -3,7 +3,7 @@
 // Usage: HOME=<tmp>/home bun ship.ts <repo root> <tmp dir>
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, sign } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [ROOT, T] = process.argv.slice(2) as [string, string];
@@ -45,6 +45,9 @@ printf '%s | token=%s config=%s other=%s\\n' "$*" "\${GH_TOKEN:-none}" "$(ls -A 
 case "$1 $2" in
   "workflow run") printf '%s\\n' "$*" | sed 's/.*loki_id=//' > "$HOME/gh.id"; exit "$(cat "$HOME/gh.start" 2>/dev/null || echo 0)" ;;
   "run list") printf '[{"databaseId":7,"status":"completed","conclusion":"%s","displayTitle":"deploy %s","url":"https://example.com/run/7"}]' "$(cat "$HOME/gh.end" 2>/dev/null || echo success)" "$(cat "$HOME/gh.title" 2>/dev/null || cat "$HOME/gh.id")" ;;
+  "pr view") cat "$HOME/gh.pr" 2>/dev/null || true ;;
+  "pr checks") cat "$HOME/gh.checks" 2>/dev/null || echo "[]" ;;
+  "pr merge") exit "$(cat "$HOME/gh.merge" 2>/dev/null || echo 0)" ;;
 esac
 `);
 chmodSync(join(STUB, "gh"), 0o755);
@@ -154,14 +157,14 @@ const seal = (dir: string, o: { verdict?: string; asked?: string; badsig?: boole
 };
 const { APP_PROOF_SCHEMA, writeRecord } = await import(src("features/app_proof.ts"));
 /** The app proof of a sealed run: each line held before the deploy and failed with its routes stubbed out. */
-const prove = (dir: string, id: string, made: { line: string; routes: string[]; script: string; stub?: string }[]): void => {
+const prove = (dir: string, id: string, made: { line: string; routes: string[]; script: string; stub?: string; kind?: string }[]): void => {
   const d = join(dir, ".loki", "runs", id);
   mkdirSync(join(d, "app-proof"), { recursive: true });
   const receipt = JSON.parse(readFileSync(join(d, "receipt.json"), "utf8"));
   const held = (reason: string) => ({ state: "shown", reason, recording: null });
   const rows = made.map((m, i) => {
     writeFileSync(join(d, "app-proof", `line-${i + 1}.mjs`), m.script);
-    return { n: i + 1, line: m.line, kind: "http", routes: m.routes, script_file: `app-proof/line-${i + 1}.mjs`, script_sha256: createHash("sha256").update(m.script).digest("hex"), local: held("held here"), stub_out: { result: m.stub ?? "fails", reason: "404" }, live: null, state: "shown", reason: "held here" };
+    return { n: i + 1, line: m.line, kind: m.kind ?? "http", routes: m.routes, script_file: `app-proof/line-${i + 1}.mjs`, script_sha256: createHash("sha256").update(m.script).digest("hex"), local: held("held here"), stub_out: { result: m.stub ?? "fails", reason: "404" }, live: null, state: "shown", reason: "held here" };
   });
   writeRecord(d, { schema: APP_PROOF_SCHEMA, run_id: id, receipt_sha256: receipt.receipt_sha256, head_sha: receipt.head_sha, proof_kind: "used the running app", start: { command: "npm start", result: "started", database: "fresh" }, url_local: "http://127.0.0.1:1", url_live: null, lines_from: "the run's receipt", lines: rows, safety: null, label: "VERIFIED", label_reason: "all", made_at: "2026-12-21T09:00:00Z" });
 };
@@ -919,6 +922,14 @@ await leg("D9 a line that cannot be started after the deploy is recorded as that
   eq([r.lines.map((l: { state: string }) => l.state), after.failedLines(r).length], [["not_runnable"], 1], JSON.stringify(r));
 });
 
+await leg("D10 a computer with no browser that starts says nothing about the live app, so a looked line there is not run and holds no deploy", async () => {
+  const dir = mkRepo();
+  const id = seal(dir);
+  prove(dir, id, [{ line: "The page greets a visitor", routes: ["GET /hello"], kind: "browser", script: 'console.log("the browser did not start: x"); process.exit(3);' }]);
+  const r = await after.runLines({ runDir: join(dir, ".loki", "runs", id), head: JSON.parse(readFileSync(join(dir, ".loki", "runs", id, "receipt.json"), "utf8")).head_sha }, "http://127.0.0.1:9", join(dir, "logs"));
+  eq([r.lines.map((l: { state: string }) => l.state), after.failedLines(r).length], [["not_run"], 0], JSON.stringify(r));
+});
+
 // ---------- P: the company's pipeline (#1013) ----------
 const piped = target({ provider: "pipeline", pipeline: { workflow: "deploy.yml", repo: "acme/shop", watch_s: 1, poll_s: 1 } });
 await leg("P1 production starts and watches the company's workflow with a short-lived token given to that step only", async () => {
@@ -1068,7 +1079,7 @@ const earned = (dir: string, path: (i: number) => string): void => {
     writeFileSync(join(dir, ".loki", "runs", id, "receipt.json"), JSON.stringify({ base_sha: before, head_sha: made }));
     record.appendRun(rec, { ev: "start", run_id: id, host_id: "h", source_id: "0123456789abcdef", path: dir, kind: "user", issue: null, branch: id, started_at: day });
     record.appendRun(rec, { ev: "end", run_id: id, host_id: "h", ended_at: day, verdict: "VERIFIED", pr_url: `https://${slug}/pull/${prs}`, pushed: true, worktree: "none", kept_reason: null, copy: null });
-    record.appendOutcome(rec, { v: 1, run_id: id, pr_url: `https://${slug}/pull/${prs}`, read_at: "2026-11-30T00:00:00Z", verdict: "VERIFIED", state: "merged", merged_at: day, delivered_head: made, final_head: made, edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 1, added: 1, deleted: 0, names: [] }, reverted: false, checks: null });
+    record.appendOutcome(rec, { v: 1, run_id: id, pr_url: `https://${slug}/pull/${prs}`, read_at: "2026-11-30T00:00:00Z", verdict: "VERIFIED", state: "merged", merged_at: day, delivered_head: made, final_head: made, edit: { kind: "as-delivered", commits: 0, base_merges: 0, files: 1, added: 1, deleted: 0, names: [] }, reverted: false, checks: null, review: { others: 1, approvals: 1, asked: 0, rounds: 0, own: 0, open_minutes: 60 }, later_fix: false });
   }
 };
 const allow = async (dir: string, kind: string): Promise<void> => {
@@ -1242,6 +1253,44 @@ await leg("O2 a rehearsed rollback is nobody's outcome, and an incident of a bui
   const elsewhere = put(dir, { "app.js": "// deployed by hand\n" });
   eq((await said(() => runDeployCli(["incident", "--commit", elsewhere, "--link", "https://status.example.com/43", "--by", "Dana", "--dir", dir]))).code, 0, "incident");
   eq([of(first), of(second), of(elsewhere)], [[], [], ["incident"]], "an incident of an unknown build");
+});
+
+await leg("O3 a signal names the build that was live and one change only when that build carried no other", async () => { // plant: take the first change of several
+  const { newRecord } = await import(src("ship/deliver.ts"));
+  const dir = mkRepo({ targets: [piped] });
+  for (const e of ledger.ENVIRONMENTS) secrets.putSecret(box(dir, e), { name: "PIPELINE_TOKEN", value: CANARY, steps: ["deploy"], by: "Dana", lifetime_s: 3600 }, process.env, new Date());
+  seal(dir);
+  await toProduction(dir);
+  const first = head(dir);
+  const second = put(dir, { "app.js": "// second\n" });
+  const third = put(dir, { "app.js": "// third\n" });
+  seal(dir);
+  await toProduction(dir);
+  const record = place(dir).recordDir;
+  const liveAt = (sha: string): number => Date.parse(ledger.readShip(record).find((l: { kind: string; environment: string; commit: string; data: { end: string } }) => l.kind === "deploy" && l.environment === "production" && l.commit === sha && l.data.end === "accepted")!.at);
+  const later = new Date(liveAt(third) + 14 * 60_000).toISOString();
+  const rec = (change: string, merge_commit: string, extra: Record<string, unknown> = {}) => ({ ...newRecord({ repo: "o/n", change, pr_url: `https://example.test/pull/${change}`, branch: "loki/x", base: "main", title: "A change", head: null, run_id: null, ids: { goal: null, work: null, run: null, session: null }, trace_id: null, targets: ["web"], now: new Date() }), merge_commit, ...extra });
+  const one = ship.causeOf(dir, record, [rec("1", second)], later);
+  eq([one.say, one.named_by, one.build], ['Most likely cause: "A change".', "time", third], "one change");
+  eq(one.evidence, ["It went live 14 minutes before the first signal.", "Nothing else was new in that build."], "evidence");
+  const two = ship.causeOf(dir, record, [rec("1", second), rec("2", third)], later);
+  eq([two.say, two.say.includes("Most likely")], ["One of these 2 changes; Loki cannot tell which.", false], "several");
+  const early = ship.causeOf(dir, record, [rec("1", second)], new Date(liveAt(first) - 60_000).toISOString());
+  eq([early.build, early.changes, early.say], [null, [], "Loki cannot tell which change this belongs to: no deploy to production is in the record before the signal."], "before any deploy");
+  const named = ship.causeOf(dir, record, [], later, first);
+  eq([named.build, named.named_by, named.evidence[0]], [first, "release", "The sender names this build."], "release");
+  eq(ship.causeOf(dir, record, [], later, "--not-a-commit").named_by, "time", "a release the record does not hold");
+  const step = { n: 3, at: later, state: "live", act: "deploy_production", by: null, say: "live", ok: true, undo: "take_back_production", undone: false, ids: { goal: null, work: null, run: null, session: null }, trace_id: null };
+  const undo = (state: string) => ship.causeOf(dir, record, [rec("1", second, { state, steps: [step] })], later).changes[0]!.undo_step;
+  eq([undo("live"), undo("taken_back")], [3, null], "take back");
+  const none = ship.causeOf(dir, join(T, "no-record"), [], later);
+  eq([none.build, none.say], [null, early.say], "no record");
+  const elsewhere = put(dir, { "app.js": "// deployed by hand\n" });
+  eq([ship.firstCarried(dir, [elsewhere], elsewhere, undefined), ship.firstCarried(dir, [second], elsewhere, undefined)], [true, false], "a build Loki did not put there");
+  const rehearsed = mkRepo();
+  seal(rehearsed);
+  await toProduction(rehearsed);
+  eq(ship.causeOf(rehearsed, place(rehearsed).recordDir, [], new Date(Date.now() + 86_400_000).toISOString()).build, null, "a rehearsal is never the cause");
 });
 
 // ---------- W: the Hub (#1006, #1014, #1015) ----------
@@ -1645,6 +1694,76 @@ await leg("J9 taking a kind back reaches a merge that is armed already: the comm
   eq([after.state, after.armed_head, after.steps.map((s: any) => [s.act, s.by]), after.done], ["waiting_for_merge", null, [["disarm", "Lee"]], []], "the disarm and the no are kept");
 });
 
+await leg("J91 a yes covers the commit of the run's own sealed tests on top of the commit it checked, and no other commit", async () => { // plant: armByPerson compares the head with the sealed commit alone
+  const { armByPerson } = await import(src("ship/deliver_local.ts"));
+  const { mergeHeadOf } = await import(src("util/sealed_head.ts"));
+  const R = await import(src("util/repo_record.ts"));
+  const dir = mkRepo({}), id = "e10-20261220T000000Z-wall", at = new Date().toISOString(), pr = join(HOME, "gh.pr"), merge = join(HOME, "gh.merge"), test = "loki_wall.test.js", bytes = "// sealed\n";
+  git(dir, "remote", "add", "origin", "https://github.com/acme/wall.git");
+  const sealed = head(dir), run = join(dir, ".loki", "runs", id);
+  const receipt: Record<string, unknown> = { run_id: id, head_sha: sealed, wall: { files: [{ path: join(dir, test), sha256: createHash("sha256").update(bytes).digest("hex") }] } };
+  receipt["receipt_sha256"] = computeReceiptHash(receipt);
+  mkdirSync(run, { recursive: true });
+  writeFileSync(join(run, "receipt.json"), JSON.stringify(receipt));
+  const record = R.repoRecord(dir).dir;
+  R.appendRun(record, { ev: "start", run_id: id, host_id: "h", source_id: "s", path: dir, kind: "user", issue: null, branch: `loki/${id}`, started_at: at });
+  R.appendRun(record, { ev: "end", run_id: id, host_id: "h", ended_at: at, verdict: "VERIFIED", pr_url: "https://github.com/acme/wall/pull/9", pushed: true, worktree: "none", kept_reason: null, copy: null });
+  const commit = (file: string, text: string, ...message: string[]): string => {
+    writeFileSync(join(dir, file), text);
+    git(dir, "add", "--", file);
+    git(dir, "commit", "-q", ...message.flatMap((m) => ["-m", m]), "--", file);
+    return head(dir);
+  };
+  const press = async (sha: string): Promise<boolean> => {
+    writeFileSync(pr, JSON.stringify({ state: "OPEN", headRefOid: sha, baseRefName: "main", mergeCommit: null, mergedBy: null, autoMergeRequest: null }));
+    return (await armByPerson(dir, "9", sha, "Dana")).ok;
+  };
+  try {
+    writeFileSync(merge, "0");
+    const child = commit(test, bytes, "test: loki acceptance checks (Wall)", `Loki-Wall-Publish: ${id}`);
+    eq([await mergeHeadOf(dir, id, "HEAD"), await press(child)], [child, true], "the run's own tests");
+    const later = commit("later.txt", "x\n", "later");
+    eq([await mergeHeadOf(dir, id, "HEAD"), await press(later)], [sealed, false], "a later commit");
+  } finally {
+    for (const f of [pr, merge]) rmSync(f, { force: true });
+  }
+});
+
+await leg("J90 a person's yes to one merge is written before the host is asked, is for one commit, and turning delivery off takes it back", async () => { // plant: write the line after the host answered; leave disarmAllByPerson out of off
+  const { armByPerson, disarmByPerson, personArms } = await import(src("ship/deliver_local.ts"));
+  const { runDeliverCli } = await import(src("ship/cli.ts"));
+  const dir = mkRepo({});
+  git(dir, "remote", "add", "origin", "https://github.com/acme/shop.git");
+  const record = place(dir).recordDir, sha = head(dir), log = join(HOME, "gh.log"), pr = join(HOME, "gh.pr"), merge = join(HOME, "gh.merge"), checks = join(HOME, "gh.checks");
+  const shows = (state: string, at = sha): void => writeFileSync(pr, JSON.stringify({ state, headRefOid: at, baseRefName: "main", mergeCommit: null, mergedBy: null, autoMergeRequest: null }));
+  const armed = (): [string, string][] => [...personArms(record)] as [string, string][];
+  try {
+    writeFileSync(log, "");
+    shows("OPEN", "b".repeat(40));
+    eq([(await armByPerson(dir, "7", sha, "Dana")).ok, armed(), readFileSync(log, "utf8").includes("pr merge")], [false, [], false], "another commit");
+    shows("OPEN");
+    writeFileSync(merge, "1");
+    eq([(await armByPerson(dir, "7", sha, "Dana")).ok, armed()], [false, []], "the host refused");
+    writeFileSync(merge, "0");
+    writeFileSync(log, "");
+    writeFileSync(checks, JSON.stringify([{ name: "build", bucket: "fail" }])); // plant: armByPerson without headChecks
+    eq([(await armByPerson(dir, "7", sha, "Dana")).say, armed(), readFileSync(log, "utf8").includes("pr merge")], ["A check is red: build. Do not merge yet.", [], false], "a red check");
+    rmSync(checks);
+    eq([(await armByPerson(dir, "7", sha, "Dana")).ok, armed()], [true, [["7", sha]]], "armed");
+    eq([(await disarmByPerson(dir, "7", "Dana")).ok, armed()], [true, []], "taken back");
+    await armByPerson(dir, "7", sha, "Dana");
+    writeFileSync(log, "");
+    eq([(await said(() => runDeliverCli(["off", "--by", "Lee", "--json", "--dir", dir]))).code, armed(), readFileSync(log, "utf8").includes("--disable-auto")], [0, [], true], "off reaches it");
+    await armByPerson(dir, "7", sha, "Dana");
+    shows("MERGED");
+    writeFileSync(merge, "1");
+    const late = await disarmByPerson(dir, "7", "Dana");
+    eq([late.ok, late.say.includes("merged already"), armed()], [false, true, []], "too late");
+  } finally {
+    for (const f of [pr, merge, checks]) rmSync(f, { force: true });
+  }
+});
+
 await leg("J13 a change is blamed for a failing live journey only on two separate looks at its own build, after a pass on the build before; every other case says why not", async () => { // plant: sure on the first look; sure for any live build
   const { localDeps, liveNowAndThen } = await import(src("ship/deliver_local.ts"));
   const { step, newRecord, writeRecord: keepRecord } = await import(src("ship/deliver.ts"));
@@ -1841,6 +1960,61 @@ await leg("J12 a revert branch left empty by a process that died is made again w
   await delivery(dir, { state: "watching", head: null, merge_commit: sha, merged_at: "2026-12-21T09:00:00Z" });
   const got = await revertPull(dir, readRecords(place(dir).recordDir)[0], process.env);
   eq(git(dir, "diff", "--name-status", `${sha}..loki/undo-deliver-7`), "D\tmore.txt", JSON.stringify(got));
+});
+
+const appDir = (policy?: string, file = "policies.json"): string => {
+  const dir = join(T, `ship-${++n}`);
+  mkdirSync(join(dir, ".loki"), { recursive: true });
+  git(dir, "init", "-q");
+  writeFileSync(join(dir, "package.json"), '{"scripts":{"start":"node server.js"}}\n');
+  git(dir, "add", "package.json");
+  git(dir, "commit", "-qm", "first");
+  if (policy !== undefined) writeFileSync(join(dir, ".loki", file), policy);
+  return dir;
+};
+await leg("P1 the first place is written once as one local target with one environment; other keys stay; a YAML policy and two environments are refused", async () => {
+  const targets = await import(src("ship/targets.ts"));
+  const dir = appDir(), spec = targets.firstPlace(dir, { start: "node server.js", port: 4300 }).spec, path = join(dir, ".loki", "policies.json");
+  eq(targets.addTarget(dir, spec), { ok: true }, "written");
+  eq(targets.productionPolicy(dir).targets.map((t: any) => [t.name, t.provider, t.environments]), [["this-computer", "local", ["preview"]]], "read back");
+  const before = readFileSync(path, "utf8");
+  eq(targets.addTarget(dir, spec).code, "has_target", "second");
+  eq(readFileSync(path, "utf8"), before, "unchanged");
+  const kept = appDir('{"approval_ttl_hours":5}');
+  targets.addTarget(kept, spec);
+  eq(JSON.parse(readFileSync(join(kept, ".loki", "policies.json"), "utf8")).approval_ttl_hours, 5, "kept");
+  const yaml = appDir("approval_ttl_hours: 5\n", "policies.yaml");
+  eq(targets.addTarget(yaml, spec).code, "policy_not_json", "yaml");
+  yes(!existsSync(join(yaml, ".loki", "policies.json")), "nothing beside the yaml");
+  eq([targets.firstPlace(dir).port, targets.firstPlace(dir, undefined, [4300, 4301]).port], [4300, 4302], "a port no other place here has");
+  const two = appDir();
+  eq(targets.addTarget(two, { ...spec, environments: ["preview", "staging"] }).code, "bad_target", "two environments");
+  yes(!existsSync(join(two, ".loki", "policies.json")), "nothing written");
+});
+await leg("P2 the Hub sets up a place only for the owner and a yes to the lines read, and lists the apps with none", async () => {
+  const { createApp } = await import(join(ROOT, "packages/control-plane/src/server/app.ts"));
+  const { repositories, doorsOf } = await import(join(ROOT, "packages/control-plane/src/server/routes/ship.ts"));
+  const dir = appDir(), path = join(dir, ".loki", "policies.json"), key = repositories(dir, null).find((r: { dir: string }) => r.dir === dir)!.key; // the list also holds the repositories of the legs before this one
+  const hub = createApp({ dbPath: join(T, "place.db"), loopbackOnly: true, repoDir: dir });
+  // These routes answer this machine only, by the address of the socket: a request with none is refused (403).
+  const ask = (path: string, init: RequestInit = {}) => hub.app.request(`http://127.0.0.1${path}`, { ...init, headers: { host: "127.0.0.1", "content-type": "application/json" } }, { requestIP: () => ({ address: "127.0.0.1" }) });
+  const listed = async (): Promise<boolean> => ((await (await ask("/v1/ship/history")).json()) as any).no_place.some((x: any) => x.repo === key);
+  const post = async (body: Record<string, unknown>): Promise<[number, unknown]> => { const r = await ask("/v1/ship/place", { method: "POST", body: JSON.stringify(body) }); return [r.status, ((await r.json()) as any).code]; };
+  eq(await listed(), true, "listed with no place");
+  const got = (await (await ask(`/v1/ship/place?repo=${encodeURIComponent(key)}`)).json()) as any;
+  eq([got.has, got.proposal.start_from, got.proposal.port], [false, "not found", 4300], "proposal");
+  eq(await post({ repo: key, start: "node server.js", port: 4300, shown: got.proposal.sha256 }), [409, "changed"], "the yes is to the lines");
+  const hidden = "node server.js\u202e", hiddenSha = (await import(src("ship/targets.ts"))).firstPlace(dir, { start: hidden, port: 4300 }).sha256;
+  eq(await post({ repo: key, start: hidden, port: 4300, shown: hiddenSha }), [400, "bad_start"], "a command with a hidden character is not what a person read");
+  yes(!existsSync(path), "nothing written");
+  const targets = await import(src("ship/targets.ts"));
+  eq((await post({ repo: key, start: "node server.js", port: 4300, shown: targets.firstPlace(dir, { start: "node server.js", port: 4300 }).sha256 }))[0], 200, "set up");
+  eq(await listed(), false, "not listed with a place");
+  const row = ((await (await ask("/v1/ship/history")).json()) as any).repos.find((x: any) => x.repo === key);
+  eq(row?.door.map((d: any) => [d.target, d.actions.map((a: any) => `${a.id}@${a.body.environment}`)]), [["this-computer", ["put_staging@preview"]]], "a place with no build yet has the press that starts the app");
+  const stand = [{ target: "this-computer", environment: "preview", commit: "a".repeat(40), state: "live", url: "http://127.0.0.1:4300" }] as any;
+  const door = (may: boolean) => doorsOf("r", stand, may, () => null)[0]!.open?.url ?? null;
+  eq([door(true), door(false)], ["http://127.0.0.1:4300", null], "this computer");
 });
 
 server.stop(true);

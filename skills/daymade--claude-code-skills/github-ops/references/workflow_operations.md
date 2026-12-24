@@ -167,6 +167,7 @@ When a job fails on a **shared self-hosted runner** (for example, a host that sh
 2. **Contention-induced timeouts in untouched files** — uniform test timeouts cluster in test files untouched by the PR diff while step/job durations spiked on a shared runner (corroborate against runner pool telemetry and recent `main` runs). Check that the PR diff did not change shared helpers, fixtures, dependencies, or workflow config imported by those files, then run the exact failing untouched test file(s) locally in isolation as a baseline check. Compare that isolated solo runtime against the test runner's configured timeout budget: when suite growth has eroded headroom (for example, a healthy solo test takes >25–30% of the timeout budget even uncontended, and multiple recent CI failures hit that same timeout across unrelated PRs), recalibrate the timeout budget (restoring comfortable headroom such as ~8–10× solo runtime while still catching infinite-wait hangs) rather than training a "just rerun" reflex.
 3. **Deterministic PR regression** — assertions, type/build errors, or timeouts inside code, shared fixtures/config, or callers affected by the PR diff.
 4. **Clock-sensitive assertion in an unchanged test** — read the actual assertion and values even if the enclosing step is called Build. Compare the implementation, fixtures, dependencies, and CI inputs on the base and candidate. For a remaining-lifetime value rounded down to whole seconds, advance a controlled clock across the rounding boundary to reproduce the failure. If the implementation matches the intended elapsed-time behavior, use a fixed clock for the exact-value assertion and retain the tests that advance time through expiry. Run the affected test file locally and verify the required hosted checks for the repaired candidate.
+5. **Multi-host fleet straggler configuration drift** — a job fails on a self-hosted runner with a hook, allowlist, or runner-environment error that the infrastructure repository's `main` branch already fixed. Before suspecting PR code or GitHub platform jitter, query the exact failed job's `runner_name` (`gh api -X GET 'repos/OWNER/REPO/actions/runs/RUN_ID/jobs?per_page=100' --paginate --jq '.jobs[] | {id,name,conclusion,runner_name,labels}'`) and follow [Multi-host self-hosted runner fleet straggler drift](#multi-host-self-hosted-runner-fleet-straggler-drift).
 
 When tuning intra-step test parallelism on shared Linux self-hosted runners (Vitest, Playwright, or Python worker pools), derive the worker cap from **both** the runner's Linux cgroup v2 `cpu.max` quota and `memory.max` limit (`min(cpu_quota, floor(memory_max_mb / peak_mb_per_worker))`, capped to a safe shared-host ceiling — for example ~1,500–1,600 MiB/worker for jsdom or media-processing suites) instead of `os.availableParallelism()`, which reports full physical cores and can OOM-kill or GC-thrash workers inside low-memory containers. Account for the **parent cgroup slice quota** shared across concurrent matrix shards (`concurrent_shards × workers_per_job ≤ parent_slice_cpus`), not only the individual runner's `cpu.max`. In custom parallel test runners, poll and reap sibling process groups immediately via `os.killpg` on first failure or `SIGTERM` from a single main-thread event loop so failed shards do not leave orphan workers consuming shared host cores. Measure speedup separately on isolated single-domain PR runs versus full-matrix runs where multiple jobs contend for the same host cores.
 
@@ -636,6 +637,52 @@ fixtures and workflow inputs. Check which groups the successor selected and
 which actually ran or reused verified results. Report a passing successor
 against its own SHA and preserve the earlier failure in the record.
 
+#### Multi-host self-hosted runner fleet straggler drift
+
+When a PR job on a self-hosted runner fails with a hook, allowlist, or runner-config
+error that the infrastructure repository's `main` branch already fixed (while other
+hosts in the same pool pass), check for a **single straggler node** that never
+synced the latest configuration before suspecting PR code or blaming GitHub platform
+jitter.
+
+Start with a read-only lookup of the failed job's exact `runner_name`:
+
+```bash
+gh api -X GET 'repos/OWNER/REPO/actions/runs/RUN_ID/jobs?per_page=100' --paginate \
+  --jq '.jobs[] | {id,name,conclusion,runner_id,runner_name,labels}'
+```
+
+Execute remediation only within task authorization, in this order:
+
+1. **Diff the straggler's live config/hooks against infrastructure `main`:** compare
+   the target host's active hook scripts, allowlists, and runner configuration against
+   the committed `main` revision in the infrastructure repository to confirm concrete
+   drift instead of guessing.
+2. **Confirm the runner is idle via GitHub API:** check the runner's live state
+   (`repos/OWNER/REPO/actions/runners` for repo-scoped runners, or
+   `orgs/ORG/actions/runners` for organization-scoped pools) and verify `busy: false`
+   with no in-flight job before touching the host:
+
+   ```bash
+   gh api -X GET 'repos/OWNER/REPO/actions/runners?per_page=100' --paginate \
+     --jq '.runners[] | select(.name == "RUNNER_NAME") | {id,name,status,busy,labels:[.labels[].name]}'
+   ```
+3. **Sync minimal scope on that single host:** apply only the drifted configuration or
+   hook update to that straggler node via the deployment owner's standard sync path,
+   leaving healthy sibling nodes in the same pool untouched.
+4. **Independently read back on-host hashes/config:** verify the target node's file
+   digests (such as SHA-256) and effective configuration match infrastructure `main`
+   after the sync.
+5. **Rerun only the failed job and verify green:** confirm the PR `head_sha` has not
+   moved, invoke a failed-only rerun through the checked `gh` wrapper
+   (`uv run python <github-ops-dir>/scripts/checked_gh.py --expected-login EXPECTED_LOGIN --host HOST -- run rerun RUN_ID -R OWNER/REPO --failed`),
+   confirm `run_attempt` increments, and watch the job to a verified green conclusion
+   bound to that exact `head_sha`.
+
+GitHub API readbacks verify `runner_name`, `busy: false`, and the rerun outcome; host
+config diffing, single-node sync, and on-host hash verification are operator actions
+executed through the infrastructure owner's host tooling outside `github-ops`.
+
 ### Preserve failure evidence across workspace cleanup
 
 Before a runner's post-job cleanup can remove command captures, export the failed
@@ -676,19 +723,23 @@ gh workflow view workflow-name --yaml
 
 ### Workflow Performance Monitoring
 
-Before adding runners or blaming queue congestion when CI feels slow, break
-observed runs into three durations and bind each job to its actual execution
-pool:
+For PR throughput, measure from the run-triggering push or PR event to the
+last required check passing for that revision. Bind each job to its actual
+runner and separate the intervals that explain that elapsed time.
 
-1. **Queue wait** (`job.started_at - job.created_at`) — separates runner
-   saturation from slow execution (a negative value indicates a carried-over
-   job from a partial rerun; exclude it from queue-wait averages).
-2. **Setup, checkout, and post-job cleanup** (`Set up job`, `actions/checkout`,
+1. **GitHub queue wait** (`job.started_at - job.created_at`, when available).
+   A negative value indicates a carried-over job from a partial rerun. Exclude
+   it from queue-wait averages.
+2. **Host slot wait after assignment**. Use the runner's slot-acquisition logs
+   or timed job-hook events. A long `Set up runner` step locates the delay but
+   can include other work. Record the slot interval as unknown if the hook
+   evidence cannot isolate it.
+3. **Setup, checkout, and post-job cleanup** (`Set up job`, `actions/checkout`,
    package/system installs, and `Complete job` workspace wipes).
-3. **Workload execution** (serial test loops, single-threaded suites, builds).
+4. **Workload execution** (serial test loops, single-threaded suites, builds).
 
 ```bash
-# Get average run duration
+# Get elapsed times for runs of one workflow
 gh run list --workflow=ci --limit 50 --json createdAt,updatedAt | \
   jq '[.[] | ((.updatedAt | fromdate) - (.createdAt | fromdate))] | add / length'
 
@@ -878,6 +929,23 @@ operator procedure; no bundled tool enforces its deployment or process boundarie
    test runner `--maxWorkers`) to container limits from both cgroup `cpu.max`
    and `memory.max` (plus `pids_limit`), never raw `$(nproc)`.
 
+   **Cap native threads inside test workers:** on Linux self-hosted containers
+   running multiprocess tests, set `OPENBLAS_NUM_THREADS=1` and `OMP_NUM_THREADS=1`
+   in the test job environment before processes start. Apply the equivalent
+   single-thread settings for other BLAS libraries in use, such as
+   `MKL_NUM_THREADS=1`. Otherwise each process can start its own library thread
+   pool and oversubscribe the container's CPUs. Check the effective thread
+   limits in the workers and compare tail runtimes under the same container
+   limits and job mix. [OpenBLAS runtime variables](https://www.openmathlib.org/OpenBLAS/docs/runtime_variables/)
+
+   **Admit only approved jobs to a low-memory fast lane:** route to the light
+   queue only when the exact `(workflow, job)` pair is allowlisted. Use the
+   workflow file identity and declared job ID. Send missing or unlisted pairs
+   to the ordinary routing policy. A workflow-wide match or a job-name-only
+   match can send heavy jobs to containers where they OOM. In the selector's
+   unit tests, admit a known lightweight pair and reject a heavy job from the
+   same workflow and the same job ID from an unlisted workflow.
+
    **Avoid straggler poisoning in heterogeneous pools:** GitHub does not strictly
    prefer lower runner IDs when dispatching concurrent jobs across idle runners
    sharing the same `runs-on` label. Mixing slower, memory-constrained, or
@@ -942,12 +1010,25 @@ operator procedure; no bundled tool enforces its deployment or process boundarie
    exact `RUNNER_NAME`). Land the selector/reuse code and test update first — or
    keep the new listener stopped until merged — so it does not reject live PR runs
    on admission.
+
+   **Repository-to-organization pool blue-green cutover checklist:**
+   - **Audit hardcoded runner-label selectors and SLO monitors before switching scope:** grep CI proof-reuse scripts (for example, `TRUSTED_RUNNER_LABEL`), dispatch allowlists, and monitoring scripts for repository-scoped runner endpoints (`repos/OWNER/REPO/actions/runners`) or legacy pool label names. Derive the API scope (`orgs/<org>/actions/runners` vs. `repos/OWNER/REPO/actions/runners`) from the configured pool scope so organization-scoped pools neither trigger false offline alerts nor miss proof reuse.
+   - **Migrate warm heavy caches before retiring the legacy pool:** before stopping legacy repository-scoped runners, pre-warm or copy persistent read-only tool and dependency caches (such as Python virtual environments, bare Git object mirrors, and Playwright browser binaries) into the new organization-scoped runner cache volumes so the first wave of PRs does not hit cold-cache timeouts. Never copy `.runner`/`.credentials` registration state or job `_work` workspaces.
+   - **Audit OS package installs under hardened systemd units (`NoNewPrivileges=yes`):** workflows moving from permissive containers or host users onto systemd-hardened runners cannot run `sudo apt-get` at job time because `NoNewPrivileges=yes` blocks setuid escalation. Pre-install required OS packages (such as document converters or system libraries) in the host baseline before routing workflows to those runners.
+   - **Defer deleting GitHub registrations for offline hosts until they return online:** when retiring legacy registrations across a multi-host fleet, keep an offline host's GitHub registration intact until the host reconnects, then retire its container or systemd unit, unused state volume, and GitHub registration together in one window. Removing the remote registration while an offline host's service remains configured triggers zombie reconnect loops and CPU spin as soon as that host comes back online.
 5. **Accept the actual job on the intended runner.** Read the run's exact SHA and
    specific job's runner ID/name, labels, steps and terminal conclusion. Registration,
    `online`, a network probe or another runner's successful job cannot establish
-   the new runner's capability. Reuse an existing matching run when available;
-   dispatch/rerun only within the task's authorization. For a parallel-capacity
-   claim, also verify overlapping actual job execution and host resource budgets.
+   the target runner's capability. First look for an in-flight or completed
+   ordinary job on that exact runner that covers the requested workload. For
+   recovery, require it to have started after the runner reconnected. Let a
+   matching in-flight job finish. If a suitable ordinary job is unavailable,
+   use an existing targeted workflow or canary that covers the same requirement,
+   within the task's dispatch authorization. A shared-label
+   run may land on any matching runner. Check the actual assignment before
+   accepting its result. Report the runner as connected and job acceptance as
+   pending if no matching job has finished. For a parallel-capacity claim, also
+   verify overlapping actual job execution and host resource budgets.
    On failure, read the failed job/step and that runner's current Worker diagnostics
    before changing configuration. Report pending, offline, busy and failed states
    separately; stop once the requested workload and capacity claim are evidenced.

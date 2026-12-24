@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { atomicWriteJson, withFileLockSync } from "../util/atomic.ts";
 import { repoRuns } from "../util/repo_record.ts";
 import { LokiToolError, projectRoot, safePathJoin, validatePath, type ResourceDef, type ToolDef } from "./contract.ts";
-import { getStats, memoryRoot, readJson } from "./memory_store.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Rec = Record<string, any>;
@@ -130,7 +129,7 @@ const taskQueueUpdate: ToolDef = {
 // ---- State ----
 const stateGet: ToolDef = {
   name: "loki_state_get",
-  description: "Get the current Loki Mode state: how many runs this repository has, the newest one, and memory presence.\nUse it for a quick read of the newest run (run_id, the stage it reached, its verdict, start and end times), wherever it worked, and memory stats from the .loki directory. Do not use it for task counts and agent activity (use loki_project_status) or for token and cost numbers (use loki_metrics_efficiency).",
+  description: "Get the current Loki Mode state: how many runs this repository has, and the newest one.\nUse it for a quick read of the newest run (run_id, the stage it reached, its verdict, start and end times), wherever it worked, from the .loki directory. Do not use it for task counts and agent activity (use loki_project_status) or for token and cost numbers (use loki_metrics_efficiency).",
   params: [],
   untrusted: ["*"],
   readOnly: true,
@@ -163,12 +162,6 @@ const stateGet: ToolDef = {
         }
       }
       state["latest_run"] = run;
-    }
-    try {
-      state["memory_stats"] = getStats(memoryRoot());
-    }
-    catch {
-      state["memory_stats"] = null;
     }
     return state;
   },
@@ -350,7 +343,7 @@ const startProject: ToolDef = {
 
 const projectStatus: ToolDef = {
   name: "loki_project_status",
-  description: "Get the current project status including RARV cycle state, agent activity, and task progress.\nUse it for the broad picture: RARV cycle state, agent activity and task counts. Do not use it for the raw phase and memory presence (use loki_state_get), quality gates (use loki_quality_report) or token metrics (use loki_agent_metrics).",
+  description: "Get the current project status including RARV cycle state, agent activity, and task progress.\nUse it for the broad picture: RARV cycle state, agent activity and task counts. Do not use it for the raw phase (use loki_state_get), quality gates (use loki_quality_report) or token metrics (use loki_agent_metrics).",
   params: [],
   untrusted: ["orchestrator", "project"],
   readOnly: true,
@@ -426,24 +419,7 @@ const qualityReport: ToolDef = {
   },
 };
 
-const docCoverage: ToolDef = {
-  name: "loki_get_doc_coverage",
-  description: "Get documentation coverage status for the project.\nUse it to decide where documentation work is needed, based on the docs manifest. Do not use it to search code (use loki_code_search). It reads .loki/docs/docs-manifest.json and reports which files are documented, which have stale documentation and which are missing docs.",
-  params: [],
-  untrusted: ["stale_docs", "missing_docs"],
-  readOnly: true,
-  run: () => {
-    const file = safePathJoin(".loki", "docs", "docs-manifest.json");
-    if (!existsSync(file))
-      throw new LokiToolError("not_found", "Documentation manifest not found", "Create .loki/docs/docs-manifest.json with file documentation status");
-    const m = loadJson(file) as Rec;
-    const total = Number(m["total_files"] ?? 0);
-    const documented = Number(m["documented_files"] ?? 0);
-    return { coverage_pct: Math.round((total > 0 ? (documented / total) * 100 : 0) * 10) / 10, total_files: total, documented_files: documented, stale_docs: (m["stale_docs"] ?? []).slice(0, 20), missing_docs: (m["missing_docs"] ?? []).slice(0, 20) };
-  },
-};
-
-export const PROJECT_TOOLS: readonly ToolDef[] = [taskQueueList, taskQueueAdd, taskQueueUpdate, stateGet, metricsEfficiency, completeTask, startProject, projectStatus, agentMetrics, checkpointRestore, qualityReport, docCoverage];
+export const PROJECT_TOOLS: readonly ToolDef[] = [taskQueueList, taskQueueAdd, taskQueueUpdate, stateGet, metricsEfficiency, completeTask, startProject, projectStatus, agentMetrics, checkpointRestore, qualityReport];
 
 // ---- Resources ----
 export const PROJECT_RESOURCES: readonly ResourceDef[] = [
@@ -455,21 +431,6 @@ export const PROJECT_RESOURCES: readonly ResourceDef[] = [
     },
   },
   {
-    uri: "loki://memory/index", name: "get_memory_index", description: "Get the memory index (Layer 1)", untrusted: ["*"],
-    read: () => {
-      const p = safePathJoin(".loki", "memory", "index.json");
-      if (!existsSync(p))
-        return JSON.stringify({ topics: [], message: "Index not initialized" });
-      const raw = readFileSync(p, "utf8");
-      try {
-        return JSON.stringify(JSON.parse(raw));
-      }
-      catch (e) {
-        throw new LokiToolError("corrupt_state", `corrupt index.json: ${(e as Error).message}`, "Rebuild the memory index with loki_consolidate_memory.");
-      }
-    },
-  },
-  {
     uri: "loki://queue/pending", name: "get_pending_tasks", description: "Get all pending tasks from the queue", untrusted: ["pending_tasks"],
     read: () => {
       const q = readQueue();
@@ -478,5 +439,3 @@ export const PROJECT_RESOURCES: readonly ResourceDef[] = [
     },
   },
 ];
-// readJson is re-exported so the memory tools and the resources share one tolerant reader.
-export { readJson };

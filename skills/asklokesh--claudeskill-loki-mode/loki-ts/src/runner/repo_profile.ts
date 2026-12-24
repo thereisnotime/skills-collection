@@ -4,24 +4,12 @@
 // (build command, test command, language, package manager) derived ONLY from
 // files that exist in the repo, each carrying the path that proves it.
 //
-// Three properties do the real work here:
-//
-//   CONTENT HASH  -- the profile records a hash over the evidence inputs. If a
-//                    manifest file changes, the hash no longer matches and the
-//                    profile is stale. This is what stops a profile from
-//                    asserting "the test command is X" after someone changed it.
-//   FRESHNESS     -- a TTL, independently of the hash, so a profile cannot
-//                    silently outlive the repo state it was derived from.
-//   BOUNDED       -- the prompt fragment is hard-capped in characters. An
-//                    unbounded profile is a prompt-cache buster and a token leak.
+// CONTENT HASH -- the record carries a hash over the evidence inputs (manifestHash).
 //
 // PRIVACY / NAMESPACE. The profile is namespaced per repository and records only
 // facts derived from tracked repo files. It never records absolute host paths,
 // environment values, or file CONTENTS -- only which file proved which fact.
 // See redactEvidence() below, which is the single enforcement point.
-//
-// DEFAULT OFF (LOKI_REPO_PROFILE). With the flag unset, profileFragment()
-// returns "" and nothing is read or written, so build_prompt parity is exact.
 
 import { checkCommand, sandboxRefused } from "./container_check.ts";
 import { armTimer, cmdSilenceS, defaultBudgetsOn } from "../engine10/types.ts"; import { hangGuard, watchEnv, type HungInfo } from "./worker_proc.ts"; import { MAX_STDOUT_BYTES, readStreamCapped } from "../util/shell.ts";
@@ -42,10 +30,6 @@ import { bannedBy, guidesFor, GUIDE_HASH_FILES } from "../project_model/guides.t
 // degrade to default-off behavior rather than crash.
 export const PROFILE_SCHEMA_VERSION = 1;
 
-const DEFAULT_TTL_SECONDS = 86_400; // 24h
-const DEFAULT_MAX_CHARS = 2_000;
-const TRUNCATION_MARKER = "\n- (truncated)";
-
 export interface ProfileFact {
   readonly key: string;
   readonly value: string;
@@ -61,20 +45,7 @@ export interface RepoProfile {
   readonly content_hash: string;
   /** UTC ISO-8601. */
   readonly generated_at: string;
-  /** HEAD sha + tracked-dirty flag the profile was derived at. Absent outside git. */
-  readonly cache_key?: string;
   readonly facts: readonly ProfileFact[];
-}
-
-function num(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
-  const raw = env[name];
-  if (raw === undefined || raw === "") return fallback;
-  const n = Number.parseInt(raw, 10);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
-}
-
-export function profileEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env["LOKI_REPO_PROFILE"] === "1";
 }
 
 // redactEvidence -- the single privacy enforcement point.
@@ -138,7 +109,7 @@ export interface BuildProfileOpts {
 
 // buildProfile -- derive and persist the profile. Caller decides when; this
 // never self-triggers, so it cannot surprise a default-path run.
-export function buildProfile(opts: BuildProfileOpts, cacheKey: string | null = null): RepoProfile {
+export function buildProfile(opts: BuildProfileOpts): RepoProfile {
   const root = resolve(opts.repoRoot);
   const facts = extractFacts(root).map((f) => ({
     ...f,
@@ -150,113 +121,12 @@ export function buildProfile(opts: BuildProfileOpts, cacheKey: string | null = n
     namespace: basename(root),
     content_hash: manifestHash(root),
     generated_at: (opts.now ?? new Date()).toISOString().replace(/\.\d{3}Z$/, "Z"),
-    ...(cacheKey !== null ? { cache_key: cacheKey } : {}),
     facts,
   };
   const target = profilePath(opts.lokiDirOverride);
   mkdirSync(resolve(target, ".."), { recursive: true });
   atomicWriteFileSync(target, JSON.stringify(profile, null, 2) + "\n");
   return profile;
-}
-
-// repoCacheKey -- HEAD sha plus a tracked-files dirty flag. Null outside git or
-// on any git failure, which disables the cache (always rescan).
-function repoCacheKey(root: string): string | null {
-  try {
-    const head = safeGit(root, ["rev-parse", "HEAD"]).trim();
-    if (!head) return null;
-    const dirty = safeGit(root, ["status", "--porcelain", "--untracked-files=no"]).trim() !== "";
-    return `${head}:${dirty ? "dirty" : "clean"}`;
-  } catch {
-    return null;
-  }
-}
-
-// buildProfileCached -- reuse the persisted profile when it is still fresh and
-// was derived at the same HEAD and dirty flag, so a resumed run skips the scan.
-// A new commit, a dirty-state flip, a manifest edit or TTL expiry rebuilds.
-export function buildProfileCached(opts: BuildProfileOpts & { env?: NodeJS.ProcessEnv }): RepoProfile {
-  const key = repoCacheKey(resolve(opts.repoRoot));
-  if (key !== null) {
-    const r = readProfile(opts);
-    if (r.status === "fresh" && r.profile && r.profile.cache_key === key) return r.profile;
-  }
-  return buildProfile(opts, key);
-}
-
-export type ProfileStatus = "fresh" | "absent" | "stale_hash" | "stale_ttl" | "unreadable";
-
-export interface ReadProfileResult {
-  readonly status: ProfileStatus;
-  readonly profile: RepoProfile | null;
-}
-
-// readProfile -- load and VALIDATE. A profile is usable only when it parses,
-// its schema version is recognized, its content hash still matches the repo,
-// and it is within TTL. Every other outcome is a status, never an exception.
-export function readProfile(opts: BuildProfileOpts & { env?: NodeJS.ProcessEnv }): ReadProfileResult {
-  const env = opts.env ?? process.env;
-  const root = resolve(opts.repoRoot);
-  const target = profilePath(opts.lokiDirOverride);
-  if (!existsSync(target)) return { status: "absent", profile: null };
-
-  let parsed: RepoProfile;
-  try {
-    parsed = JSON.parse(readFileSync(target, "utf8")) as RepoProfile;
-  } catch {
-    return { status: "unreadable", profile: null };
-  }
-  // Forward compatibility: an unknown schema version is ABSENT, not an error.
-  if (!parsed || parsed.schema_version !== PROFILE_SCHEMA_VERSION) {
-    return { status: "absent", profile: null };
-  }
-
-  if (parsed.content_hash !== manifestHash(root)) {
-    return { status: "stale_hash", profile: parsed };
-  }
-
-  const ttl = num(env, "LOKI_REPO_PROFILE_TTL_SECONDS", DEFAULT_TTL_SECONDS);
-  const generated = Date.parse(parsed.generated_at);
-  const now = (opts.now ?? new Date()).getTime();
-  if (!Number.isFinite(generated) || now - generated > ttl * 1000) {
-    return { status: "stale_ttl", profile: parsed };
-  }
-
-  return { status: "fresh", profile: parsed };
-}
-
-// profileFragment -- the ONLY function that produces prompt text.
-//
-// Returns "" when the feature is off, or when the profile is anything other
-// than fresh. A stale profile injecting stale facts is worse than no profile:
-// it is confidently wrong. Output is hard-capped; over-cap is truncated at a
-// line boundary with an explicit marker, never silently.
-export function profileFragment(
-  opts: BuildProfileOpts & { env?: NodeJS.ProcessEnv },
-): string {
-  const env = opts.env ?? process.env;
-  if (!profileEnabled(env)) return "";
-
-  const { status, profile } = readProfile({ ...opts, env });
-  if (status !== "fresh" || profile === null || profile.facts.length === 0) return "";
-
-  const cap = num(env, "LOKI_REPO_PROFILE_MAX_CHARS", DEFAULT_MAX_CHARS);
-  const header = "Repository profile (evidence-backed, local):";
-  const lines = profile.facts.map((f) => `- ${f.key}=${f.value} (from ${f.evidence})`);
-
-  let out = header;
-  let truncated = false;
-  for (const line of lines) {
-    // +1 for the newline. Reserve room for the truncation marker so the marker
-    // itself can never push the result over the cap.
-    if (out.length + line.length + 1 > cap - TRUNCATION_MARKER.length) {
-      truncated = true;
-      break;
-    }
-    out += "\n" + line;
-  }
-  if (truncated) out += TRUNCATION_MARKER;
-  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -285,7 +155,7 @@ export interface CommandProfile {
   manifest_hash: string;
   created_at: string;
   commands: ProfileCommand[];
-  baseline: { ran: boolean; command: string | null; exit_code: number | null; duration_s: number | null; timed_out: boolean; failing_ids: string[]; attributable: boolean; reason?: string; zero_tests?: boolean; failing_unhandled?: string[]; failing_errors?: Record<string, string[]> /* FireLater#21: errorsById of the run, so a full suite is excused only for the same errors */; failing_shape?: string /* BASE-RED-SHAPE: failureShape of a red run whose ids were not parseable */; flaky_ids?: string[] /* ids that failed on exactly one of two base passes */; out_file?: string /* SILENT-IDS: the red run's whole output (secrets redacted), a file name under .loki/state/base-out */; out_sha256?: string /* of that file, checked on read: a later record of the same command writes the same name */; failed?: number /* SILENT-IDS: the failed count that run printed */; flaky_probe?: string /* "done", or why the second pass was skipped; absent on an entry written before the probe */; executed?: number /* EXOGENOUS-RED: tests the base run executed */; load_errors?: string[] /* EXOGENOUS-RED: its module-resolution lines, one per module */;
+  baseline: { ran: boolean; command: string | null; exit_code: number | null; duration_s: number | null; timed_out: boolean; failing_ids: string[]; attributable: boolean; reason?: string; zero_tests?: boolean; given?: string /* the names of the test values the run had, never a value; absent for none */; failing_unhandled?: string[]; failing_errors?: Record<string, string[]> /* FireLater#21: errorsById of the run, so a full suite is excused only for the same errors */; failing_shape?: string /* BASE-RED-SHAPE: failureShape of a red run whose ids were not parseable */; flaky_ids?: string[] /* ids that failed on exactly one of two base passes */; out_file?: string /* SILENT-IDS: the red run's whole output (secrets redacted), a file name under .loki/state/base-out */; out_sha256?: string /* of that file, checked on read: a later record of the same command writes the same name */; failed?: number /* SILENT-IDS: the failed count that run printed */; flaky_probe?: string /* "done", or why the second pass was skipped; absent on an entry written before the probe */; executed?: number /* EXOGENOUS-RED: tests the base run executed */; load_errors?: string[] /* EXOGENOUS-RED: its module-resolution lines, one per module */;
     start?: StartFacts /* UNRUNNABLE-CHECK: the error lines of a red, finished run and whether any is a start failure; absent on an entry written before the field */
     tried_run?: string /* #823: the run that measured this entry; a timed-out entry is not rerun by the same run */ };
   suites?: (CommandProfile["baseline"] & { name: string })[]; // FC-BASELINE-PER-PACKAGE: one per full-suite command verify runs; `command` is the check's cmd
@@ -742,11 +612,13 @@ export const suiteBaselineBudgetS = (env: NodeJS.ProcessEnv = process.env): numb
  *  that are red on head (baselineSuiteOnDemand), into the same `suites` record. A repository whose only suite is the root's behaves as before. */
 export const baseOnDemandOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_BASE_ON_DEMAND"] ?? "").trim());
 export const BASE_DEFERRED = "deferred: measured on base on demand, after implement";
+/** The run's test values as the package suites get them (package_suite.ts suiteGiven): the names a base record keeps, and the mask of everything they print. */
+export interface Given { names: string; values: Record<string, string>; mask: (s: string) => string }
 export type AsyncBaselineRunner = (cmd: string, cwd: string, timeoutMs: number) => Promise<ReturnType<BaselineRunner>>;
 /** shellRunner without blocking the event loop (a stage limit or the run cap must be able to stop it): the same `sh -c`, the same scoped env, its own
  *  process group killed whole at the timeout or when `signal` aborts. A stopped run reads as timed out. */
-export const asyncShellRunner = (signal?: AbortSignal): AsyncBaselineRunner => async (cmd, cwd, timeoutMs) => {
-  const at = checkCommand("sh", ["-c", cmd], { cwd, env: { ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs });
+export const asyncShellRunner = (signal?: AbortSignal, given?: Given): AsyncBaselineRunner => async (cmd, cwd, timeoutMs) => {
+  const at = checkCommand("sh", ["-c", cmd], { cwd, env: { ...(given?.values ?? {}), ...plainTestEnv(), PYTHONDONTWRITEBYTECODE: "1", CI: "1" }, timeoutMs });
   const proc = Bun.spawn([at.cmd, ...at.args], { cwd, env: at.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   let stopped = false; const kill = (): void => { try { process.kill(-proc.pid, "SIGKILL"); } catch { /* gone */ } }, stop = (): void => { stopped = true; kill(); };
   // NO-DEFAULT-BUDGET: a base run with no limit (Infinity) arms no timer (Bun fires one at once); a hung one is stopped (hangGuard), one Loki cannot judge only after cmdSilenceS() with no output, one that works never.
@@ -755,7 +627,7 @@ export const asyncShellRunner = (signal?: AbortSignal): AsyncBaselineRunner => a
   if (signal?.aborted) stop(); else signal?.addEventListener("abort", stop, { once: true });
   try {
     const [o, e, code] = await Promise.all([open ? readStreamCapped(proc.stdout as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, touch) : new Response(proc.stdout).text(), open ? readStreamCapped(proc.stderr as ReadableStream<Uint8Array>, MAX_STDOUT_BYTES, undefined, touch) : new Response(proc.stderr).text(), proc.exited]);
-    const out = stripAnsi(`${o}\n${e}`).slice(-8 * 1024 * 1024);
+    const whole = stripAnsi(`${o}\n${e}`), out = (given ? given.mask(whole) : whole).slice(-8 * 1024 * 1024); // masked before the cut, so no value is left in part
     return { code: stopped ? null : code, timedOut: stopped, out, missing: code === 127 || sandboxRefused(out, code), ...(hung ? { hung } : {}) };
   } finally { timer.clear(); quiet?.(); signal?.removeEventListener("abort", stop); kill(); }
 };
@@ -793,15 +665,15 @@ export function baselineSuites(repoDir: string, specs: { name: string; cmd: stri
  *  `runner` (asyncShellRunner with the stage's signal). The record goes into the profile only when the profile is for `baseSha` and the run was not
  *  stopped by `stopped()` (a stage stop: a half-run base must not be read by a later run). A suite the root baseline speaks for is written as the root
  *  baseline when that was deferred. True when a usable record exists afterwards (measured now, or already measured on this commit). Never throws. */
-export async function baselineSuiteOnDemand(repoDir: string, baseSha: string, spec: { name: string; cmd: string; cwd: string; run: string }, baseDir: string, runner: AsyncBaselineRunner, timeoutS: number, stopped: () => boolean = () => false): Promise<boolean> {
+export async function baselineSuiteOnDemand(repoDir: string, baseSha: string, spec: { name: string; cmd: string; cwd: string; run: string }, baseDir: string, runner: AsyncBaselineRunner, timeoutS: number, stopped: () => boolean = () => false, given = "" /* Given.names: a record measured with other values says nothing here, so base is measured again */): Promise<boolean> {
   try {
     const p = loadProfile(repoDir);
     if (!p || !baseSha || p.revision !== baseSha || timeoutS < 1) return false;
-    const usable = (b: CommandProfile["baseline"] | undefined): boolean => !!b?.ran && !cutShort(b, timeoutS) && (b.failing_ids.length === 0 || (!!b.failing_errors && b.flaky_probe !== undefined));
+    const usable = (b: CommandProfile["baseline"] | undefined): boolean => !!b?.ran && (b.given ?? "") === given && !cutShort(b, timeoutS) && (b.failing_ids.length === 0 || (!!b.failing_errors && b.flaky_probe !== undefined));
     const root = spec.cwd === "." && (repoRelCmd(repoDir, spec.run) === repoRelCmd(repoDir, p.baseline.command ?? "") || repoRelCmd(baseDir, spec.run) === repoRelCmd(repoDir, p.baseline.command ?? ""));
     const rec = root ? p.baseline : p.suites?.find((o) => o.command === spec.cmd), run = process.env["LOKI_E10_RUN_ID"] ?? "";
-    if (usable(rec) || (rec?.timed_out && run !== "" && rec.tried_run === run)) return true; // #823: a base run this run already cut short at its time limit is not run again
-    if (root && p.baseline.ran && p.baseline.reason !== BASE_DEFERRED) return true; // intake measured the root command itself: that record stands, usable or not
+    if (usable(rec) || (rec?.timed_out && (rec.given ?? "") === given && run !== "" && rec.tried_run === run)) return true; // #823: a base run this run already cut short at its time limit is not run again
+    if (root && p.baseline.ran && (p.baseline.given ?? "") === given && p.baseline.reason !== BASE_DEFERRED) return true; // intake measured the root command itself: that record stands, usable or not
     // the base worktree's own path is rewritten to the checkout's, so an error line or an output shape that carries an absolute path reads as it would have from a run in the checkout
     const dirs = [baseDir]; try { dirs.push(realpathSync(baseDir)); } catch { /* the spelled path only */ }
     const home = (out: string): string => { let o = out; for (const d of [...new Set(dirs.flatMap((x) => [x, x.startsWith("/private/") ? x.slice("/private".length) : `/private${x}`]))].sort((a, b) => b.length - a.length)) o = o.split(d).join(repoDir.replace(/\/+$/, "")); return o; };
@@ -814,6 +686,7 @@ export async function baselineSuiteOnDemand(repoDir: string, baseSha: string, sp
     const cur = loadProfile(repoDir);
     if (!cur || cur.revision !== baseSha) return false;
     if (run) b = { ...b, tried_run: run };
+    if (given) b = { ...b, given };
     if (root) cur.baseline = { ...b, command: cur.baseline.command };
     else cur.suites = [...(cur.suites ?? []).filter((o) => o.command !== spec.cmd), { name: spec.name, ...b, command: spec.cmd }];
     save(repoDir, cur);
@@ -1315,12 +1188,33 @@ export async function staticPreExisting(tool: StaticTool, prefix: string[], file
   return attributeStatic(tool, head.out, baseOut, 1).preExisting;
 }
 
+/** The seconds `cmd` took on commit `rev` in Loki's own run; null when it was not measured there, did not run to its end or was cut. */
+export function tookS(repoDir: string, rev: string, cmd: string): number | null {
+  const p = loadProfile(repoDir);
+  if (!p || p.revision !== rev) return null;
+  const same = (other: string | null): boolean => !!other && repoRelCmd(repoDir, other) === repoRelCmd(repoDir, cmd);
+  const run = [p.baseline, ...(p.suites ?? [])].find((b) => b.ran && !b.timed_out && b.exit_code !== null && b.exit_code !== 127 && b.duration_s !== null && same(b.command));
+  if (run) return run.duration_s;
+  return p.commands.find((c) => c.validated === true && c.exit_code !== 127 && c.duration_s !== null && same(c.cmd))?.duration_s ?? null;
+}
+/** The one wording of a measured time, "" when there is none. */
+export function tookText(s: number | null | undefined): string {
+  if (s === null || s === undefined || !Number.isFinite(s) || s < 0) return "";
+  const sec = Math.max(1, Math.round(s));
+  return ` (took about ${sec < 60 ? `${sec} s` : `${Math.round(sec / 60)} min`} in Loki's own run)`;
+}
+export function tookField(repoDir: string, rev: string, cmd: string): { took_s?: number } {
+  const s = tookS(repoDir, rev, cmd);
+  return s === null ? {} : { took_s: s };
+}
+
 /** Stable text for the implementer brief: fixed order, no timestamps, so the bytes change only when the profile's content does. */
 export function profileBrief(repoDir: string): string {
   const p = loadProfile(repoDir);
   if (!p || p.commands.length === 0) return "";
-  const lines = (["test", "lint", "typecheck", "build"] as const).flatMap((k) => p.commands.filter((c) => c.kind === k).map((c) => `${k}: ${c.cmd}${c.validated === true ? " (validated on the untouched tree)" : c.validated === false ? " (could not run)" : ""}`));
-  const base = p.baseline.attributable && p.baseline.failing_ids.length ? `Tests already failing before your change (not yours, do not fix): ${p.baseline.failing_ids.slice(0, 20).join("; ")}.` : "";
+  const took = (cmd: string): string => tookText(tookS(repoDir, p.revision, cmd));
+  const lines = (["test", "lint", "typecheck", "build"] as const).flatMap((k) => p.commands.filter((c) => c.kind === k).map((c) => `${k}: ${c.cmd}${c.validated === true ? " (validated on the untouched tree)" : c.validated === false ? " (could not run)" : ""}${took(c.cmd)}`));
+  const base = p.baseline.attributable && p.baseline.failing_ids.length ? `Tests already failing before your change${took(p.baseline.command ?? "")} (not yours, do not fix): ${p.baseline.failing_ids.slice(0, 20).join("; ")}.` : "";
   return ["Repo commands (from the repo's manifests, do not rediscover):", ...lines, ...(base ? [base] : [])].join("\n");
 }
 

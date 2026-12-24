@@ -1,5 +1,15 @@
 // Pure view logic for the work views: which bucket a run is in, its chip, its stage bar and its words. No fetches, no React.
-import { effectiveVerdict, type ChangeDetail, type ChangeFact, type RunRow, type RunStatement, type WhoAmI, type WorkCaps, type WorkItem, type WorkPr } from "../api";
+import type { ChangeDetail, ChangeFact, RunRow, RunStatement, WhoAmI, WorkCaps, WorkItem, WorkPr, WorkProof } from "../api";
+
+/** Which files to read first and why, from the run's reading.order event (GET /v1/runs/:source/:run); null when the run recorded none. */
+export interface ReadingOrder { rows: { path: string; added: number; deleted: number; why: string }[]; more: number }
+/** True where a page must say beside Verified that the signature was not checked here. */
+export const sigUnchecked = (p: WorkProof | null | undefined): boolean => p?.label === "verified" && p.sig === "not_checked";
+/** What moved since the last review, from the run's review.since and review.moved events; null when no follow-up review ran. read: how much of the change the newest review read; untouched: open findings nobody touched. settled: the threads closed on the pull request; unsettled: how many could not be closed, and the first reason. */
+export interface ReviewSince { closed: string[]; open: string[]; new: string[]; settled?: number; unsettled?: { n: number; why: string }; read?: string | null; untouched?: string[] }
+declare module "../api" {
+  interface RunDetail { reading_order?: ReadingOrder | null; review_since?: ReviewSince | null }
+}
 
 export type ListView = "needs" | "running" | "delivered" | "history" | "all";
 export type View = ListView | "setup" | "org";
@@ -39,7 +49,8 @@ export type Tone = "ok" | "warn" | "bad" | "run" | "idle";
 export const isRunning = (r: Pick<RunRow, "status" | "verdict">): boolean => r.status === "running" || r.verdict === null;
 /** #687: a finished issue run whose pull request is still a draft can be continued: `loki start <issue>` picks up the draft's open holds on its branch. */
 export const canContinue = (r: Pick<RunRow, "status" | "verdict" | "pr_url" | "pr_draft" | "issue_ref">): boolean => !isRunning(r) && !!r.pr_url && r.pr_draft === true && !!(r.issue_ref ?? "").trim();
-export const verdictOf = (r: RunRow): string | null => r.effective_verdict ?? effectiveVerdict(r);
+/** The label the server decided (server integrity.ts readResult); this page never works one out. */
+export const verdictOf = (r: RunRow): string | null => r.effective_verdict ?? null;
 const up = (r: RunRow): string => String(verdictOf(r) ?? "").toUpperCase();
 
 /** The one display mapper (label definition version 1): the four labels, and the words for a run that ended without one (hold_labels.ts LABELS has the same). */
@@ -82,8 +93,18 @@ export const chipText = (r: RunRow): string => (isRunning(r) ? (r.current_stage 
 
 export const runKey = (r: Pick<RunRow, "source_id" | "run_id">): string => `${r.source_id}/${r.run_id}`;
 
-export const money = (r: Pick<RunRow, "cost_usd" | "partial_usd">): string =>
-  typeof r.cost_usd === "number" ? `$${r.cost_usd.toFixed(2)}` : typeof r.partial_usd === "number" && r.partial_usd > 0 ? `$${r.partial_usd.toFixed(2)}+` : "unpriced";
+/** The one way a cost is written. A price nobody measured is said so, never $0.00 and never a guess: 0 counts only when the row recorded tokens. */
+export function moneyText(usd: number | null | undefined, o: { partial?: number | null; tokens?: number | null } = {}): string {
+  if (typeof usd === "number" && Number.isFinite(usd)) {
+    if (usd > 0) return `$${usd.toFixed(2)}`;
+    return usd === 0 && (o.tokens ?? 0) > 0 ? "$0.00" : "not measured";
+  }
+  return typeof o.partial === "number" && o.partial > 0 ? `$${o.partial.toFixed(2)} so far, not all measured` : "not measured";
+}
+const tokensOf = (r: Partial<Pick<RunRow, "input_tokens" | "output_tokens">>): number | null =>
+  typeof r.input_tokens === "number" && typeof r.output_tokens === "number" ? r.input_tokens + r.output_tokens : null;
+export const money = (r: Pick<RunRow, "cost_usd" | "partial_usd"> & Partial<Pick<RunRow, "input_tokens" | "output_tokens">>): string =>
+  moneyText(r.cost_usd, { partial: r.partial_usd, tokens: tokensOf(r) });
 
 const semver = (v: string): number[] | null => { const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v.trim()); return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null; };
 /** E3: "11.220.0 is available; this Hub runs 11.212.1" when the server reports a newer published release than the one it runs, else null
@@ -108,12 +129,13 @@ export function unpricedWhy(r: CostFacts): string | null {
   const use = usageWords(r), used = use ? ` It used ${use}.` : "";
   if (r.total_sessions === 0) return r.status === "running" ? "No model session has finished yet, so nothing is measured so far." : `No model session recorded a cost for this run.${used}`;
   const why = "a run on a subscription has no dollar price, and some providers report none";
-  if (r.measured_sessions > 0) return `${r.measured_sessions} of ${r.total_sessions} sessions reported a dollar price, so ${money(r)} is the least this run cost. The others reported none: ${why}.${used}`;
+  if (r.measured_sessions > 0) return `${r.measured_sessions} of ${r.total_sessions} sessions reported a dollar price, so ${moneyText(r.partial_usd)} is the least this run cost. The others reported none: ${why}.${used}`;
   return `No session reported a dollar price: ${why}. Loki shows no figure rather than a guess.${used}`;
 }
-/** E2: a run's spend as a short phrase for a header ("$1.20 spent", "12 thousand tokens in and 40 thousand out, no dollar price"), never "unpriced spent". */
+/** E2: a run's spend as a short phrase for a header ("$1.20 spent", "12 thousand tokens in and 40 thousand out, no dollar price"), never "not measured spent". */
 export function spentPhrase(r: CostFacts): string {
-  if (typeof r.cost_usd === "number" || (typeof r.partial_usd === "number" && r.partial_usd > 0)) return `${money(r)} spent`;
+  const said = money(r);
+  if (said !== "not measured") return typeof r.cost_usd === "number" ? `${said} spent` : said;
   const use = usageWords(r);
   return use ? `${use}, no dollar price` : r.status === "running" && r.total_sessions === 0 ? "nothing measured yet" : "no dollar price";
 }
@@ -129,7 +151,7 @@ export const duration = (s: number | null | undefined): string => {
   if (m >= 60) return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
   return m ? `${m}m ${String(sec).padStart(2, "0")}s` : `${sec}s`;
 };
-export const runTitle = (r: Pick<RunRow, "title" | "issue_ref" | "run_id">): string => r.title || r.issue_ref || r.run_id;
+export const runTitle = (r: Pick<RunRow, "title" | "issue_ref" | "run_id"> & { ended_at?: string | null }): string => (r.title !== r.run_id && r.title) || r.issue_ref || (r.ended_at ? "Ended before its task was read" : "Reading its task");
 /** The repository a run or a piece of work names, else the folder it was made in (folder, from lib/data.ts), else "unknown". */
 export const repoName = (r: Pick<RunRow, "origin_repo" | "issue_ref" | "folder"> & { app?: { name: string } | null }): string =>
   r.origin_repo ?? (r.issue_ref && /^[^/\s]+\/[^#\s]+#\d+$/.test(r.issue_ref) ? r.issue_ref.split("#")[0]! : r.app?.name ?? r.folder ?? "unknown");
@@ -166,20 +188,9 @@ export function restartsLine(rs: { at: string; exit: number | null; signal: stri
 
 // ---- Run page sections and grouping (the run page shows the big picture first; each section has its own address) ----
 export type RunSection = "overview" | "promised" | "open" | "change" | "activity" | "proof" | "rounds" | "cost" | "history" | "record";
-/** The four tabs a work page draws (Promises, Change, Activity, Record); the top of the page (result, what to do now) is always there. */
-export type RunTab = "open" | "change" | "activity" | "proof";
-export const SECTIONS: [RunTab, string][] = [["open", "Promises"], ["change", "Change"], ["activity", "Activity"], ["proof", "Record"]];
 const OLD_SECTIONS: readonly string[] = ["overview", "promised", "open", "change", "activity", "proof", "rounds", "cost", "history", "record"];
-/** Every address ever drawn still opens: the old names are accepted, and tabOf folds them onto the four tabs. */
+/** Every address ever drawn still opens: the old names are accepted, and pieceTab (lib/detail.ts) puts each on its tab. */
 export const isSection = (s: string | undefined): s is RunSection => !!s && OLD_SECTIONS.includes(s);
-/** The tab an address opens, and whether it also unfolds the record's folds (rounds, cost and attempts live there now). overview, promised and open open Promises; proof and record open Record. */
-export function tabOf(s: RunSection): { tab: RunTab; details: boolean } {
-  if (s === "overview" || s === "promised" || s === "open") return { tab: "open", details: false };
-  if (s === "record" || s === "proof") return { tab: "proof", details: false };
-  if (s === "rounds" || s === "cost" || s === "history") return { tab: "proof", details: true };
-  return { tab: s, details: false };
-}
-
 export interface HoldItem { kind: string; plain: string; holds: "yes" | "no" | "unknown"; raw: string }
 export interface HoldGroup { key: string; title: string; note: string; holds: "yes" | "no" | "unknown"; items: { text: string; h: HoldItem }[] }
 /** Kinds the product words itself: a line that starts with one of these prefixes belongs to that group and is shown without the prefix. */
@@ -289,6 +300,18 @@ export function notOpenedPlain(line: string | null | undefined): string {
   if (w.includes("gh ") || w.includes("auth")) return "Loki could not reach GitHub with this machine's login.";
   return "Loki could not open it.";
 }
+/** What to press when a run ended with a change and no pull request: one sentence, from the same receipt line notOpenedPlain reads. Empty: nothing can be pressed. */
+export function notOpenedDo(line: string | null | undefined, o: { canPublish: boolean; gone: boolean }): string {
+  const w = (line ?? "").toLowerCase();
+  if (o.gone) return "The branch is not on this computer, so start the work again from New work.";
+  if (w.includes("secret")) return o.canPublish ? "Take the secret out of the branch, then press Open the pull request." : "Take the secret out of the branch in a terminal on the machine that ran it.";
+  if (!o.canPublish) return "";
+  const pushed = w.includes("push refused or failed") || w.includes("push failed") || w.includes("rejected");
+  if (!pushed && (w.includes("gh ") || w.includes("auth"))) return "Sign in to GitHub on this machine with gh auth login, then press Open the pull request.";
+  return "Press Open the pull request.";
+}
+/** Whether a run's next step is the Hub's own sentence for a run it cannot start again (server work.ts goneNext). */
+export const isGoneNext = (next: string): boolean => next.startsWith("This Hub no longer knows the repository") || next.startsWith("This task ran in Loki's own copy");
 /** The single most useful next action for a finished run, in this order: open the pull request when none exists, have Loki fix the open reviewer
  *  findings, check the items, mark the pull request ready. Null when none applies. */
 export type NextAction = "publish" | "fix" | "check" | "ready" | null;
@@ -303,6 +326,9 @@ export function nextAction(o: { canPublish: boolean; canFix: boolean; findings: 
  *  files: the changed files counted, or 1 when the change was not measured (an unmeasured change is not called empty). */
 export const publishable = (label: string | null | undefined, files: number): boolean => files > 0 && ["VERIFIED", "TESTED", "NOT PROVEN"].includes(String(label ?? "").toUpperCase().replace(/_/g, " "));
 
+/** Whether a finished run found any of its lines met or unmet; with none, "0 of 5 proven" would read as five that failed. */
+export const measuredAny = (lines: readonly { status: string }[]): boolean => lines.some((l) => l.status === "met" || l.status === "unmet");
+export const NOT_BY_LINE = "Not checked line by line";
 /** "17 of 17 promises proven": promises are the acceptance lines only, never the information lines. */
 export const promisedText = (proven: number, total: number): string => (total === 0 ? "No promise list" : `${proven} of ${total} promise${total === 1 ? "" : "s"} proven`);
 
@@ -365,10 +391,6 @@ export const isOrgTab = (s: string | undefined): s is OrgTab => ORG_TABS.some(([
 /** Whether these pages are for the person signed in: the Hub's owner, or somebody whose role holds org:admin. The server refuses the rest as well; this keeps a
  *  person who may not use them from being shown a way in. */
 export const mayAdminister = (who: WhoAmI | null): boolean => who?.kind === "owner" || (who?.scopes ?? []).includes("org:admin");
-/** Whether the company's figures are for them: the Hub's owner, or a person with a role in the company, who may be no admin of their own organisation. */
-export const mayReadCompany = (who: WhoAmI | null): boolean => who?.kind === "owner" || !!who?.company;
-/** The pages of the organisation this person has a way into. */
-export const orgTabsOf = (who: WhoAmI | null): [OrgTab, string][] => ORG_TABS.filter(([k]) => (k === "company" ? mayReadCompany(who) : mayAdminister(who)));
 /** The terminal command that does what a page does not. */
 export const ORG_CLI: Record<"members" | "tokens", string> = {
   members: "loki control tenancy member add <org> <user> --role <owner|admin|operator|member|viewer>",
@@ -403,10 +425,6 @@ export function workTone(label: string | null | undefined): WorkTone {
 export function workLabelText(label: string | null | undefined): string { return labelWord(label); }
 /** The chip class for a work label: ok, warn, bad, run and idle are the run chip's classes; TESTED uses the accent (c-rev). */
 
-/** The label pills over a list, as GET /v1/work takes them (label=). */
-export type WorkFilter = "all" | "review" | "work" | "verified";
-export const WORK_FILTERS: [WorkFilter, string][] = [["all", "Any label"], ["review", "Tested"], ["work", "Needs work"], ["verified", "Verified"]];
-
 /** What built a run, in one short line from its statement fields ("opencode 1.4 on gpt-5, isolation container"); a field the run did not record says "not recorded". */
 export function builtBy(s: Pick<RunStatement, "adapter" | "adapter_version" | "model" | "isolation_tier">): string {
   const adapter = s.adapter ? `${s.adapter}${s.adapter_version ? ` ${s.adapter_version}` : ""}` : "adapter not recorded";
@@ -414,24 +432,18 @@ export function builtBy(s: Pick<RunStatement, "adapter" | "adapter_version" | "m
 }
 /** The models line the run's pull request carries (who took over when a model stopped, a checker that is not Loki's own), or null when the run recorded none. */
 export const modelsLine = (events: readonly { type: string; data: Record<string, unknown> }[] | null): string | null => { const l = [...(events ?? [])].reverse().find((e) => e.type === "receipt.sealed")?.data?.["route_line"]; return typeof l === "string" && l !== "" ? l : null; };
-/** Total spend of a piece of work: the server's sum, or "unpriced" when it sent none (never $0 for an unpriced attempt). */
-export const workMoney = (usd: number | null | undefined): string => (typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(2)} in all` : "unpriced");
 /** A piece of work's title. Work whose run has read no task yet has none (the server sends the run's id then): that is said in words, the id stands in the line below. */
 export const untitled = (i: Pick<WorkItem, "title" | "issue_ref" | "latest">): boolean => !i.issue_ref && (!i.title || i.title === i.latest.run_id);
 export const workTitle = (i: Pick<WorkItem, "title" | "issue_ref" | "latest">): string => (untitled(i) ? (i.latest.ended_at ? "Ended before its task was read" : "Reading its task") : i.title || i.issue_ref!);
-export const attemptsText = (n: number): string => `${n} attempt${n === 1 ? "" : "s"}`;
 /** The line under a list's heading, from the server's totals: "3 pieces of work, 11 attempts." */
 export function workSub(items: number, runs: number, fallback: string, goals = 0): string {
   const g = goals > 0 ? `${goals} long goal${goals === 1 ? "" : "s"}` : "";
   if (items === 0) return g ? `${g}.` : fallback;
   return `${g ? `${g} and ` : ""}${items} piece${items === 1 ? "" : "s"} of work${runs > items ? `, ${runs} attempts` : ""}.`;
 }
-/** The line for rows that are not work (a Loki command recorded as a run). */
-export const hiddenText = (count: number, shown: boolean): string =>
-  shown ? `Showing ${count} row${count === 1 ? "" : "s"} that ${count === 1 ? "is" : "are"} not work.` : `Hidden: ${count} row${count === 1 ? "" : "s"} that ${count === 1 ? "is" : "are"} not work.`;
 // ---- The work page (#work/<change_id>): what a control can do, the three item groups, a start's state, a continued attempt ----
 export type WorkAction = "fix" | "continue" | "again" | "stop" | "publish" | "delete" | "start";
-const NO_ACT = "this Hub is not open on the machine that serves it with actions on, so it can only show work. Open it there, or run the command in a terminal";
+const NO_ACT = "this Hub is not open on the machine that serves it with actions on, so it can only show work";
 /** Whether a control can succeed, from the server's capability flags (GET /v1/work and /v1/work/:id caps). No caps (an older server): every control
  *  is drawn as before. A retry of an issue run is never disabled for a missing folder: the server starts it in Loki's own copy instead. */
 export function canDo(action: WorkAction, caps: WorkCaps | null | undefined, o: { running?: boolean; issue?: boolean } = {}): { ok: boolean; why: string | null } {
@@ -443,8 +455,8 @@ export function canDo(action: WorkAction, caps: WorkCaps | null | undefined, o: 
   if (action === "start" && caps.start === false) return { ok: false, why: caps.start_who ?? "You cannot start from this page." };
   if (action === "start") return caps.act || caps.queue ? { ok: true, why: null } : no(NO_ACT);
   if (!caps.act) return no(NO_ACT);
-  if (retry && caps.repo_local === false && !o.issue) return no("this task ran from a folder that is not on this machine, so it can only be started again where it ran");
-  if ((action === "stop" || action === "publish") && caps.repo_local === false) return no("this run's repository folder is not on this machine");
+  if (retry && caps.repo_local === false && !o.issue) return no("this run's work is gone from this Hub's computer and from its runner");
+  if ((action === "stop" || action === "publish") && caps.repo_local === false) return no("this run's work is gone from this Hub's computer and from its runner");
   return { ok: true, why: null };
 }
 
@@ -512,14 +524,16 @@ export function fixNote(o: { can: boolean; whyNot: string | null; prUrl: string 
 /** "queued": the work queue took the start (the server answers state "queued"); a runner picks it up, so nothing on this screen waits for it. */
 export type StartPhase = "starting" | "running" | "refused" | "exited" | "queued";
 export const QUEUED_TEXT = "Queued. A runner will pick this up.";
-export function startView(a: { state?: string; run_id?: string | null; source_id?: string | null; reason?: string | null; tail?: string[]; queued?: boolean } | null, error: string | null = null): { phase: StartPhase; text: string; run: { source_id: string; run_id: string } | null } {
+export function startView(a: { state?: string; run_id?: string | null; source_id?: string | null; reason?: string | null; tail?: string[]; queued?: boolean; tries_note?: string; here?: boolean; say?: string } | null, error: string | null = null): { phase: StartPhase; text: string; run: { source_id: string; run_id: string } | null } {
   const last = (a?.tail ?? []).filter((l) => l.trim()).slice(-1)[0] ?? null;
+  const note = a?.tries_note ? ` ${a.tries_note}` : "";
   if (error) return { phase: "refused", text: error, run: null };
-  if ((a?.state === "queued" || (a?.queued === true && a?.state !== "refused")) && !a?.run_id) return { phase: "queued", text: QUEUED_TEXT, run: null };
+  if ((a?.state === "queued" || (a?.queued === true && a?.state !== "refused")) && !a?.run_id) return { phase: "queued", text: `${QUEUED_TEXT}${note}`, run: null };
   if (a?.state === "refused") return { phase: "refused", text: a.reason ?? last ?? "Loki refused to start this.", run: null };
   if (a?.state === "exited" && !a.run_id) { const why = a.reason ?? last; return { phase: "exited", text: `The start ended before a run began${why ? `: ${why}` : "."}`, run: null }; }
   if ((a?.state === "running" || a?.state === "exited") && a.run_id && a.source_id) return { phase: "running", text: "The new attempt is running.", run: { source_id: a.source_id, run_id: a.run_id } };
-  return { phase: "starting", text: "Starting. Waiting for Loki to begin the run.", run: null };
+  if (a?.here === true && a.say) return { phase: "running", text: a.say, run: null };
+  return { phase: "starting", text: `Starting. Waiting for Loki to begin the run.${note}`, run: null };
 }
 
 /** What a continued attempt carries over (the intake event's continued_from.continues), when the run recorded it. */
@@ -542,7 +556,7 @@ export const continuesLine = (c: Continues): string =>
 
 /** A finished run's Result: what is done, then what is left only when something is. */
 export function resultSay(l: { done: string; left: string }): string {
-  const up = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1), done = up(l.done.trim()), left = l.left.trim();
+  const up = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1), when = (t: string): string => t.replace(/\b\d{4}-\d\d-\d\dT[\d:.]+Z/g, (s) => ago(s)), done = when(up(l.done.trim())), left = when(l.left.trim());
   if (!left || left.toLowerCase() === "nothing") return done;
   return done ? `${done.replace(/\.$/, "")}. Left: ${left}` : `Left: ${left}`;
 }
