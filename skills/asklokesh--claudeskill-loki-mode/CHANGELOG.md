@@ -5,6 +5,38 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.85.6 - Bringing a pull request up to date gets through, and a conflict gets resolved
+
+### Fixed
+- A pull request whose branch conflicts with its target was only offered a plain merge, which stopped at the conflict every time. Delivery now sends it to the step that resolves conflicts.
+- A plain merge of the target into the branch was thrown away when a test failed that had already failed before the merge, when a suite printed a summary Loki could not read, or when the merge brought in protected files. When the new head is exactly the merge git makes of the two, Loki now pushes it, and names each check that failed before too or whose result it could not read. The receipt still reads NOT PROVEN, and what may merge or be deployed on its own is as strict as before.
+- Loki no longer takes its own `loki/receipt` status for a failed check of the pull request and starts no run to answer it.
+- The cost of an answer now counts the judge calls too, so a money limit is held against what was really spent.
+- When Loki cannot read the summary of a full test suite, the last lines of its output are kept in the run's log, with secrets removed.
+
+### Removed or replaced
+- The update of a branch no longer asks every check to pass; git says whether the head is the plain merge, and only a check that did not fail before counts against it.
+- The cost of an answer is no longer added up from the agent sessions alone; the run's own total is read.
+
+## v13.85.5 - After a restart of a Mac, delivery goes on at once
+
+### Fixed
+- When a Mac was restarted while Loki answered a pull request, delivery of that repository stood still for up to six hours and the folders of that answer stayed for up to a day. Loki now sees that what held them ended with the restart, goes on at the next look, and deletes the folders once their work is kept.
+
+### Removed or replaced
+- On a Mac, a lock from before a restart is no longer judged by its age; whether its process still lives decides.
+
+## v13.85.4 - Answers that do not finish stop after three tries, and their folders go
+
+### Fixed
+- When Loki answers a red check or a review comment on a pull request it delivers and the run does not finish, it tries three times while the pull request stays as it is, then says so and leaves it to a person. Before, it started again every minute without end.
+- What those runs cost is counted, so the money limit of delivery holds for them too.
+- The folders of such a run are deleted when it ends, also when it failed or its process died. Its log goes to the repository's record, and what it changed and did not push is kept as `changes.patch` next to it. A folder stays only while a check still runs in it, or when its work could not be saved yet; the next look tries again.
+
+### Removed or replaced
+- The message "clone kept at ..." and the whole clone it left behind are replaced by the saved patch.
+- The delete of an older clone without its worktrees, which left them behind for good, is gone.
+
 ## v13.85.3 - A failed test is told once, and never as no test at all
 
 ### Fixed

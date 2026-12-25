@@ -1488,7 +1488,7 @@ sources:
   # Not mirrored: the standalone repo's own tests/, tools/ and CI.
   # ============================================================
   - name: coreweave-pack
-    description: Unofficial community CoreWeave GPU operations pack (26 skills) — Xid triage, NCCL fabric checks, cost review; not affiliated with or endorsed by CoreWeave, Inc.
+    description: Unofficial community CoreWeave GPU operations pack (12 skills) — Xid triage, NCCL fabric checks, cost review; not affiliated with or endorsed by CoreWeave, Inc.
     repo: jeremylongshore/unofficial-coreweave-operator-pack
     source_path: .
     target_path: plugins/saas-packs/coreweave-pack
@@ -1512,6 +1512,11 @@ sources:
       - '/offline-results.json'
       - '/package.json'
       - '/LICENSE'
+      - '/CHANGELOG.md'
+      - '/CONTRIBUTING.md'
+      - '/CODE_OF_CONDUCT.md'
+      - '/SECURITY.md'
+      - '/SUPPORT.md'
     exclude:
       - 'node_modules/**'
       - '.git/**'
@@ -1571,6 +1576,34 @@ sources:
       - '/LICENSE'
     exclude:
       - '.git/**'
+
+  # ============================================================
+  # PatchLabs (Manraj Singh Dhillon)
+  # https://github.com/manra399/patchlabs-claude-plugin
+  # ============================================================
+
+  - name: patchlabs
+    description: Check a Supabase, Lovable, Bolt, Replit or Cursor app for personal-data leaks (RLS mistakes, exposed keys, open views and buckets), explain each finding in plain English and draft a fix migration the user approves.
+    repo: manra399/patchlabs-claude-plugin
+    source_path: plugins/patchlabs
+    target_path: plugins/security/patchlabs
+    author:
+      name: PatchLabs
+      github: manra399
+      email: manraj@patchlabs.dev
+    license: Apache-2.0
+    category: security
+    verified: false
+    include:
+      - '/.claude-plugin/plugin.json'
+      - '/skills/patchlabs-leak-check/SKILL.md'
+      - '/skills/patchlabs-leak-check/references/fixes.md'
+      - '/README.md'
+      - '/LICENSE'
+    exclude:
+      - 'node_modules/**'
+      - '.git/**'
+      - '*.log'
 
 # Sync configuration
 config:

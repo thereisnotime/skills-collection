@@ -5,7 +5,7 @@ Shared domain vocabulary for this project — entities, named processes, and sta
 ## The plugin and its parts
 
 ### Plugin
-A distributable bundle of Skills, Agents, Commands, and Hooks (optionally MCP servers) described by a single manifest and installed into a coding-agent platform as one unit — the artifact the Converter translates for non-Claude Targets and the Marketplace distributes.
+A distributable bundle of Skills, Agents, Commands, and Hooks (optionally MCP servers) described by a single manifest and installed into a coding-agent platform as one unit — the artifact the Marketplace distributes.
 
 ### Skill
 A user-invoked capability defined in its own directory, and the primary entry point a user reaches for. A Skill orchestrates: it can progressively pull in its own reference files as needed and dispatch generic subagents seeded with Specialist prompt assets. Distinct from an Agent in that a Skill is user-invoked and coordinates, whereas an Agent or subagent is dispatched to perform scoped work.
@@ -16,29 +16,18 @@ A specialized, single-purpose worker running in its own isolated context and ret
 ### Specialist prompt asset
 An internal prompt file owned by one Skill that defines a specialist persona or research/review role for a generic subagent. It is not an externally exposed plugin component: the owning Skill controls when it is loaded, which model or tool policy applies, and how its output is merged.
 
-## Conversion
+## Distribution
 
 ### Target
-A destination coding-agent platform other than Claude Code (OpenCode, Codex, Pi, Antigravity, Kimi Code, and others) that the repo supports through native plugin metadata or a Converter/Writer pair. Also called a target provider when it uses the conversion path.
+A destination coding-agent platform other than Claude Code (OpenCode, Codex, Pi, Antigravity, Kimi Code, and others) that the repo supports through that platform's Native plugin surface.
 
 A Plugin is installed to a Target at one of two scopes: global (user-wide) or per-workspace.
 
 ### Native plugin surface
-A platform-provided install contract that can consume this repo's committed plugin manifest or marketplace metadata directly, without generating a converted Bundle. When a Target has a native plugin surface, user-facing support usually belongs in platform metadata, release validation, and docs instead of a new Converter and Writer.
-
-### Converter
-The step that transforms a parsed Plugin into one Target's in-memory form, mapping tools, permissions, hooks, and model names explicitly rather than by convention.
-
-### Writer
-The step that emits a Target's converted Bundle onto disk, in that Target's expected paths and merge semantics. Paired with a Converter, one per Target.
-
-### Bundle
-The in-memory converted form of a Plugin for a single Target — the handoff a Converter produces and a Writer consumes.
+A platform-provided install contract that can consume this repo's committed plugin manifest or marketplace metadata directly, with no generated copy of the Plugin. Support for a Target lives in platform metadata, release validation, and docs.
 
 ### Install manifest
-A per-plugin ledger, written by a Writer at install time, of exactly which skill, agent, prompt, and extension paths that install created on a Target — the record later installs consult to tell tool-owned content apart from user-managed content.
-
-The load-bearing invariant is that a Writer never claims a path it did not write: a path the user has replaced (a symlink into a personal fork, a hand-authored directory) is excluded from the manifest and preserved on reinstall rather than overwritten, and the ledger is self-healing — removing the override lets the next install resume tracking that path. A path with no manifest entry — including one from an install predating the mechanism — reads as unowned and is therefore preserved.
+A per-plugin ledger that the retired Bun installer wrote at install time, listing exactly which skill, agent, prompt, and extension paths that install created on a Target. The installer is gone; the `cleanup` command still reads a ledger an old Codex install left behind and backs up the paths it records, alongside the names in its own historical lists. A recorded path the user has since replaced with a symlink into their own files is preserved.
 
 ### Marketplace
 The catalog metadata listing installable plugins and their versions for distribution, kept consistent with each Plugin's manifest by release validation.
@@ -103,6 +92,12 @@ Each dispatch boundary owns its failure direction. Work whose value is paralleli
 A semantic cost class for a dispatched sub-agent — extraction (cheapest capable, for retrieval and quoting), generation (mid-tier, for evidence-driven work and mechanical verification), or ceiling (the orchestrator's own model, inherited by omitting any model selection) — declared once per Skill and referenced by tier name so model names never hardcode into skill content.
 
 When a platform cannot select models per agent, every role runs on the inherited model and cost control falls back to structure: read budgets and output caps.
+
+### Supported models
+The models a **Skill** is written and tested for, kept as one small table with an entry per model family; each family names a *frontier*, the model Skills are tuned on, and a *floor*, the weakest model a Skill must still work on. It differs from a **Model tier**, which is a cost class a Skill assigns to a sub-agent it dispatches: supported models describe who reads the Skill, not whom it hires.
+*Avoid:* vendor priority, vendor-first
+
+An instruction earns its place by changing behavior on at least one supported model, and a conflict between vendors' guidance is settled by running both wordings on the supported models rather than by preferring a vendor. A model release matters to skill prose only when it changes an entry: a new frontier prompts a check for prose that now works against it, and a new floor is when lines kept as insurance for the old floor can be retired. A **Skill-eval cell** is evidence about a supported model only when the run pinned that model.
 
 ### Evidence dossier
 A bulk evidence artifact — verbatim quotes with source pointers, gathered by a cheap retrieval agent such as a grounding scout or research distiller — written to scratch storage instead of returned inline, so the orchestrator carries only a short gist and downstream agents read the full dossier themselves.
@@ -180,6 +175,8 @@ A structured implementation binding — mode, target, model, source — that an 
 
 ### Owning layer
 The single Skill, reference, script, or host surface that is responsible for a mechanism — its commands, exit semantics, or byte-level validation — and the only place that mechanism may be spelled out. A Skill that delegates the work states the condition and the safe failure direction and leaves the mechanism to its owner; a mechanism prescribed outside its owning layer drifts from the owner's copy and, for data the model itself transcribes, cannot be enforced by prose at all because the model is the transport.
+
+The same holds for a decision inside one Skill: the block that owns a verdict is the only one that states it, and a block that owns something else says the case is outside it, because a second verdict for the same case competes with the owner wherever it sits.
 
 ### Subordinated shape
 A concrete failing instance kept in a skill's prose underneath the condition that decides it, phrased so it illustrates that condition rather than ruling on its own. It is what separates a permitted example from a case list: a case list carries its own decision and can therefore contradict the condition beside it, while a subordinated shape carries none and cannot.

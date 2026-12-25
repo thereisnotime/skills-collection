@@ -1545,6 +1545,33 @@ await leg("J5 a take-back never moves another build and never goes back to one t
   const held = (text: string): boolean => (writeFileSync(lock, text), passRuns(record));
   const mine = { host: rawHostId(), pid: process.pid, start: processStartTime(process.pid) ?? "", at: Date.now() };
   eq([held(""), held(JSON.stringify({ ...mine, start: "another start" })), held(JSON.stringify(mine))], [false, false, true], "empty, reused, held");
+  const { holderLive } = await import(src("util/repo_record.ts"));
+  if (/\/bt\d+$/.test(mine.host)) eq([holderLive(mine.host.replace(/\d+$/, "1"), mine.pid, "before the restart", false), holderLive(mine.host.replace(/\d+$/, "1"), mine.pid, mine.start, false), holderLive("another.local/bt1", mine.pid, "x", false)], [false, true, true], "a restart ends a holder, a corrected clock does not, another machine is judged by age");
+});
+await leg("J5b the folders of an answer whose process died go once their work is kept; one still worked in stays", async () => { // plant: delete the clone without its worktrees; delete before the patch is written
+  const { endLeftClones } = await import(src("commands/issues_watch.ts"));
+  const { processStartTime } = await import(src("util/run_pid.ts"));
+  const { rawHostId } = await import(src("util/outbox.ts"));
+  const dir = mkRepo(), oid = head(dir), record = place(dir).recordDir, root = join(record, "deliver", "address");
+  const g = (cwd: string, ...a: string[]): void => { const r = spawnSync("git", a, { cwd, encoding: "utf8" }); if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`); };
+  const answer = (name: string, id: string, pid: number, start: string): { clone: string; wt: string } => {
+    const clone = join(root, name), wt = join(record, "worktrees", id);
+    for (const d of [root, join(record, "worktrees"), join(record, "checkouts")]) mkdirSync(d, { recursive: true });
+    g(dir, "clone", "-q", dir, clone);
+    writeFileSync(join(record, "checkouts", `${name}.json`), JSON.stringify({ path: clone, kind: "user" }));
+    g(clone, "worktree", "add", "-q", "-b", `loki/${id}`, wt);
+    writeFileSync(join(wt, "half-done.txt"), "half done");
+    mkdirSync(join(wt, ".loki", "runs", id), { recursive: true });
+    writeFileSync(join(wt, ".loki", "runs", id, "events.jsonl"), "{}\n");
+    writeFileSync(`${clone}.json`, JSON.stringify({ host: rawHostId(), pid, start, at: Date.now(), oid }));
+    return { clone, wt };
+  };
+  const id = "e10-20260101T000000Z-aaaa";
+  const dead = answer("pr-7-0123abcd", id, process.pid, "another start"), live = answer("pr-8-0123abcd", "e10-20260101T000000Z-bbbb", process.pid, processStartTime(process.pid) ?? "");
+  eq(await endLeftClones(root), 1, "one is still worked in");
+  eq([dead.clone, `${dead.clone}.json`, dead.wt, live.clone, live.wt].map((p) => existsSync(p)), [false, false, false, true, true], "folders");
+  has([readFileSync(join(root, "kept", "pr-7-0123abcd", "runs", id, "changes.patch"), "utf8")], "half-done.txt", "its work is kept");
+  eq(existsSync(join(record, "runs", id, "events.jsonl")), true, "its log is kept");
 });
 await leg("J6 the first build of a target is not held by journeys on a production that is still empty; once a build is there the journeys count, and a change is asked about until a person answers", async () => { // plant: check the journeys whatever is there; keep the card after a wrong call
   const { deliveryAsks, localDeps } = await import(src("ship/deliver_local.ts"));
@@ -1617,6 +1644,30 @@ await leg("J8 one look at the live app holds for its minutes, not past a new bui
   const seen = new Set<string>();
   for (let m = 0; m < 3; m++) { const got = inTurn(all, m * 60_000); eq([got.length, got.some((r: { change: string }) => r.change === "0")], [11, true], `pass ${m}`); for (const r of got) seen.add(r.change); }
   eq(seen.size, 23, "each had its turn");
+});
+
+await leg("J5c a branch that conflicts with its target is not sent to the plain update, and an answer costs what its whole run cost", async () => { // plant: onlyBehind returns seen.behind; wholeCost drops the model.call rows or reads runCost of a run that ended
+  const { addressCost, onlyBehind } = await import(src("ship/deliver_local.ts"));
+  const dir = mkRepo(), from = head(dir);
+  const mine = put(dir, { "docs/a.md": "mine\n" });
+  git(dir, "checkout", "-q", "--detach", from);
+  const other = put(dir, { "docs/b.md": "theirs\n" }), same = put(dir, { "docs/a.md": "theirs\n" });
+  const ask = (target: string, behind = true): boolean => { git(dir, "update-ref", "refs/remotes/origin/main", target); return onlyBehind(dir, { behind, head: mine }, "main"); };
+  eq([ask(other), ask(same), ask(other, false)], [true, false, false], "behind, in conflict, up to date");
+  const record = join(dir, "record"), root = join(record, "deliver", "address");
+  const run = (clone: string, rows: { type: string; data: Record<string, unknown> }[]): void => {
+    const id = `e10-20260101T000000Z-${clone}`, at = join(root, "kept", clone, "runs", id);
+    mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "events.jsonl"), rows.map((e, i) => `${JSON.stringify({ v: 1, seq: i + 1, ts: "2026-01-01T00:00:00.000Z", run: id, stage: null, ...e })}\n`).join(""));
+  };
+  const spent = [{ type: "cost", data: { usd: 0.25 } }, { type: "model.call", data: { usd: 0.5 } }];
+  run("ended", [...spent, { type: "run.completed", data: { cost_usd: 0.75 } }]);
+  eq(addressCost(record, root, new Set()), 0.75, "a run that ended");
+  run("cut", spent);
+  eq(addressCost(record, root, new Set(["ended"])), 0.75, "a run that was cut off");
+  eq(addressCost(record, root, new Set()), 1.5, "both");
+  run("blind", [{ type: "run.completed", data: { cost_usd: null } }]);
+  eq(addressCost(record, root, new Set()), null, "a run whose cost nobody knows");
 });
 
 await leg("J10 an app that does not answer is never read as a journey that fails, and leaves no mark on the journey; a wrong answer still is", async () => { // plant: read exit 1 as a failure
