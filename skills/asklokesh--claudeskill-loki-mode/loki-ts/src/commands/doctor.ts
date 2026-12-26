@@ -1055,8 +1055,10 @@ export function parseModelCapabilities(body: unknown): ModelCapabilities | null 
   return { effort: supportedKeys(effort), thinking: supportedKeys(thinking?.types) };
 }
 
-async function fetchModelCapabilities(id: string, apiKey: string): Promise<ModelCapabilities | null> {
-  const res = await fetch(`https://api.anthropic.com/v1/models/${encodeURIComponent(id)}`, {
+export async function fetchModelCapabilities(id: string, apiKey: string): Promise<ModelCapabilities | null> {
+  const own = (process.env["ANTHROPIC_BASE_URL"] ?? "").trim().replace(/\/+$/, "");
+  if (!own && process.env["LOKI_AIRGAP"] === "true") return null; // the key goes to the address the sessions use, and nowhere outside without a network
+  const res = await fetch(`${own || "https://api.anthropic.com"}/v1/models/${encodeURIComponent(id)}`, {
     headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
     signal: AbortSignal.timeout(8000),
   });
@@ -1622,7 +1624,7 @@ function printHelp(): void {
   process.stdout.write(`  --parts   List every replaceable part with what it may do, what it cannot, where its key lives and its mark.\n`);
   process.stdout.write(`            With an id: --test runs its checks, --off removes it, --on puts it back (add --json for JSON)\n`);
   process.stdout.write(`  --model <name or address>  Say what a model endpoint can do: what it serves, whether it makes a tool call, whether it reports use numbers\n`);
-  process.stdout.write(`  --yes-stand-in             With --model: say yes, on this machine, to a stand-in model on that endpoint's host taking over when the model before it stops\n`);
+  process.stdout.write(`  --yes-stand-in             With --model: say yes (in the running Hub, else on this machine) to a stand-in model on that endpoint's host taking over when the model before it stops\n`);
   process.stdout.write(`  --airgap  Audit network egress: model inference, telemetry and the\n`);
   process.stdout.write(`            update check, REQUIRED or optional, and how to disable\n`);
   process.stdout.write(`            each. Exits non-zero while a required egress remains.\n\n`);
@@ -2311,13 +2313,24 @@ async function runPartsOrModel(argv: readonly string[]): Promise<number | null> 
     const to = modelTarget(spec);
     if (argv.includes("--yes-stand-in")) {
       // A person's yes for a machine with no Hub: a stand-in model on this host may be sent the code when the model before it stops.
-      const { standInHost } = await import("../runner/providers.ts");
-      const host = to.base ? to.host : standInHost((process.env["LOKI_PROVIDER"] ?? "").trim() || "claude", spec);
-      if (!host || host === "unknown") { process.stderr.write(`loki doctor: ${spec.trim().slice(0, 100)} names no host to say yes to; give a route name such as ollama/<model> or an address such as http://localhost:11434.\n`); return 1; }
+      const { standInHost } = await import("../runner/providers.ts"), { providerHost } = await import("../runner/provider_failover.ts"), { PROVIDERS } = await import("../runner/types.ts");
+      const agent = PROVIDERS.find((p) => p === spec.trim().toLowerCase()); // an agent that would take over with its own model
+      const host = agent ? providerHost(agent, process.env) : to.base ? to.host : standInHost((process.env["LOKI_PROVIDER"] ?? "").trim() || "claude", spec);
+      if (!host || host === "unknown") { process.stderr.write(`loki doctor: ${spec.trim().slice(0, 100)} names no host to say yes to; give a route name such as ollama/<model>, an agent such as opencode or an address such as http://localhost:11434.\n`); return 1; }
       const ce = await import("../util/company_endpoints.ts"), why = ce.noYesTo(host);
       if (why !== null) { process.stderr.write(`loki doctor: ${why}.\n`); return 1; }
+      // A running Hub keeps the yes of its organisation, the one record its runs are held to and Needs you shows; this machine's own file is for a machine without one.
+      const { discoverControlUrl } = await import("../../../packages/control-plane/src/shipper/discover.ts"), { hubHeaders } = await import("../util/credential_env.ts");
+      const hub = await discoverControlUrl(process.env).catch(() => null);
+      const r = hub ? await fetch(`${hub.replace(/\/+$/, "")}/v1/providers/stand-ins/yes`, { method: "POST", headers: { ...hubHeaders(process.env, hub), "content-type": "application/json" }, body: JSON.stringify({ host }), signal: AbortSignal.timeout(5000) }).catch(() => null) : null;
+      if (r?.ok) { out({ host, yes: true, hub }, `Yes recorded in the Hub: a stand-in on ${host} may take over when the model before it stops. Taken back in the Hub, under Settings.`); return 0; }
+      if (hub && r?.status !== 404) {
+        const why = r ? ((await r.json().catch(() => null)) as { error?: unknown } | null)?.error : null;
+        process.stderr.write(`loki doctor: the Hub did not take the yes (${typeof why === "string" ? why : r ? `HTTP ${r.status}` : "it did not answer"}), so nothing was recorded.\n`);
+        return 1;
+      }
       ce.sayYes(host);
-      out({ host, yes: true }, `Yes recorded on this machine: a stand-in model on ${host} may take over when the model before it stops. Taken back by removing the host from stand-in-yes.json under the Loki home.`);
+      out({ host, yes: true }, `Yes recorded on this machine: a stand-in on ${host} may take over when the model before it stops. Taken back by removing the host from stand-in-yes.json under the Loki home.`);
       return 0;
     }
     if (!json && to.base) process.stderr.write(`Asking ${to.host} what it serves, then for one tool call${to.key ? `, with the key in ${to.keyFrom}` : ""}. A model that is not loaded yet can take a minute.\n`);

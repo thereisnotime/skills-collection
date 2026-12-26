@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# New file: no existing tests/min suite owns the reviewer's opening prompt and the adjudicator's cited-line check (scope-and-fix.sh covers the schema only).
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+R="$T/repo"; mkdir -p "$R/src"; printf 'one\ntwo\nthree\n' > "$R/src/queue.ts"
+git -C "$R" init -q -b main; git -C "$R" config user.name t; git -C "$R" config user.email t@example.invalid; mkdir -p "$R/a" "$R/b"; printf 'one\n' > "$R/a/index.ts"; printf 'one\ntwo\nthree\n' > "$R/b/index.ts"; git -C "$R" add src/queue.ts a/index.ts b/index.ts; git -C "$R" commit -q -m base
+
+OUT="$(ROOT="$ROOT" R="$R" bun --no-env-file --config=/dev/null -e '
+const x = await import(process.env.ROOT + "/loki-ts/src/engine10/stages/xreview.ts"), R = process.env.R;
+const lead = (env, a) => x.reviewLead(a, env).join("\n"), on = lead({}), off = lead({ LOKI_E10_REVIEW_CALLERS: "0" }), bare = lead({ LOKI_E10_REVIEW_KINDS: "0" }), persona = lead({}, "PERSONA");
+const say = (k, c) => console.log(`${c ? "ok" : "bad"} ${k}`);
+say("the lead asks for the callers of what changed, a broken one a DEFECT at its file:line", on.includes("search the repository for its callers") && on.includes("is a `DEFECT:`: name the changed file and function first") && !on.includes("Review ONLY"));
+say("a configured persona gets the same caller line", persona.startsWith("PERSONA\nJudge the diff below.") && persona.includes("callers"));
+say("LOKI_E10_REVIEW_CALLERS=0 reviews only the diff", off.includes("Review ONLY the diff below") && !off.includes("search the repository"));
+say("no wrong change is told to be INFO: a test that cannot fail and unasked behaviour stay the reviewer'"'"'s to judge", [on, off, persona].every((t) => !/cannot fail|nobody asked for|duplicate of/.test(t)) && !bare.includes("INFO") && bare.includes("callers"));
+const j = (evidence, reason = "r") => x.adjudicationOf({ verdicts: [{ n: 1, kind: "decision", confidence: 0.9, evidence, reason, question: "q?" }] }, 1, R)[0].confidence;
+say("a cited file that is not in the tree is below the minimum, the verdict stays", j(["nope.ts:9"]) < x.ADJUDICATE_MIN_CONFIDENCE);
+say("a cited line past the end of a file is below the minimum", j(["src/queue.ts:40"]) < x.ADJUDICATE_MIN_CONFIDENCE);
+say("a missing line cited in the reason counts too", j([], "see gone/a.ts:2") < x.ADJUDICATE_MIN_CONFIDENCE);
+say("a real file:line, by path or by name, and a quoted issue line keep the confidence", j(["src/queue.ts:2"]) === 0.9 && j(["queue.ts:3"]) === 0.9 && j(["the issue says: stop after five tries"]) === 0.9);
+say("a bare name stands for any file called that, and a host with a port is no file", j(["index.ts:3"]) === 0.9 && j(["index.ts:30"]) < x.ADJUDICATE_MIN_CONFIDENCE && j(["api.example.com:443 answers"]) === 0.9);
+' 2>&1)"
+while IFS= read -r l; do case "$l" in "ok "*) ok "${l#ok }" ;; *) bad "${l#bad }" ;; esac; done <<< "$OUT"
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = 9 ] || bad "expected 9 rows, got: $OUT"
+
+# IMPLIED LINES: what Loki assumed the request implies reaches the reviewer apart from the acceptance lines, and one left out is an observation unless the reviewer says the request asks for it.
+printf '#!/bin/bash\nwhile [ $# -gt 0 ]; do [ "$1" = -p ] && { printf "%%s" "$2" > "$RL_OUT"; break; }; shift; done\ncat "$RL_REPLY"\n' > "$T/claude"; chmod +x "$T/claude"
+git -C "$R" config commit.gpgsign false; printf 'one\n2\nthree\n' > "$R/src/queue.ts"; git -C "$R" add src/queue.ts; git -C "$R" commit -q -m change
+OUT="$(ROOT="$ROOT" R="$R" T="$T" bun --no-env-file --config=/dev/null -e '
+const { readFileSync, writeFileSync } = await import("node:fs"), { execFileSync } = await import("node:child_process"), { R, T, ROOT } = process.env;
+const x = await import(ROOT + "/loki-ts/src/engine10/stages/xreview.ts"), rev = (r) => execFileSync("git", ["-C", R, "rev-parse", r], { encoding: "utf8" }).trim();
+const say = (k, c, got = "") => console.log(`${c ? "ok" : "bad"} ${k}${c ? "" : ` (${JSON.stringify(got)})`}`);
+const line = "parseQueue refuses a negative size the way parseList does", intake = { task: "t", issue_acceptance: ["the queue holds two"], assumptions: ["the size is a count (evidence: none)", `Implied, not said in the request: ${line} (evidence: src/list.ts)`] };
+async function go(reply, env = {}, given = intake) {
+  writeFileSync(T + "/reply", JSON.stringify({ result: reply })); delete process.env.LOKI_E10_REVIEW_KINDS;
+  Object.assign(process.env, { LOKI_CLAUDE_CLI: T + "/claude", LOKI_REVIEW_PROVIDER: "claude", RL_OUT: T + "/prompt", RL_REPLY: T + "/reply" }, env);
+  const ctx = { runId: "rl", repoDir: R, runDir: T, baseSha: rev("HEAD~1"), branch: "main", provider: "claude", model: "", deep: false, capS: 3600, startedAtMs: Date.now(), emit() {}, clock: { now: () => Date.now() }, outputs: () => ({ intake: given }) };
+  const xr = await x.crossReview(ctx, "VERIFIED", rev("HEAD"), undefined, true);
+  return { xr, prompt: readFileSync(T + "/prompt", "utf8"), held: x.splitFlags(xr, { touched: [], preRedFiles: [] }).held };
+}
+const a = await go(`VERDICT: BLOCK\n- UNMET: ${line}`), p = a.prompt, at = p.indexOf("Nobody asked for them"), asked = p.slice(0, at);
+say("the reviewer reads an implied line as assumed, after the lines that were asked for and never among them", at > 0 && asked.includes("the queue holds two") && !asked.includes(line) && p.indexOf(`- ${line} (src/list.ts)`) > at && p.indexOf(line) < p.indexOf("```diff"), p.slice(-900));
+say("a plain assumption is not given as an implied line", at > 0 && !p.includes("the size is a count"));
+const n = await go(`VERDICT: FLAG\n- INFO: ${line}`);
+say("an implied line filed as INFO holds nothing; one the reviewer still files as UNMET holds, since Loki may have read an asked line as implied", n.held.length === 0 && a.xr.kinds?.[0] === "UNMET" && a.held.length === 1, [n.xr, a.xr]);
+const b = await go(`VERDICT: FLAG\n- UNMET: the queue holds two\n- DEFECT: ${line}: src/queue.ts:2 throws\n- UNMET: ${line}`);
+say("an asked line stays UNMET and a DEFECT stays a DEFECT beside it", b.xr.level === "flag" && b.held.length === 3 && b.xr.kinds.join() === "UNMET,UNMET,DEFECT" && b.xr.defects.length === 1, b.xr);
+const c = await go(`VERDICT: FLAG\n- UNMET: ${line}`, {}, { ...intake, issue_acceptance: [line] });
+say("the same words as an acceptance line stay UNMET", c.xr.kinds?.[0] === "UNMET" && c.held.length === 1, c.xr);
+const d = await go("VERDICT: PASS", { LOKI_E10_REVIEW_KINDS: "0" }), e = await go("VERDICT: PASS", {}, { ...intake, assumptions: ["the size is a count (evidence: none)"] });
+say("with the kinds off, or no implied line, the prompt has no such block", at > 0 && ![d, e].some((r) => r.prompt.includes("Nobody asked for them")));
+' 2>&1)"
+while IFS= read -r l; do case "$l" in "ok "*) ok "${l#ok }" ;; *) bad "${l#bad }" ;; esac; done <<< "$OUT"
+[ "$(printf '%s\n' "$OUT" | grep -c .)" = 6 ] || bad "expected 6 implied rows, got: $OUT"
+finish

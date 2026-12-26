@@ -96,11 +96,23 @@ show the others beside it.
 
 A VERIFIED Loki 10 PR carries a portable proof passport in its receipt comment (the comment marked `<!-- loki-receipt -->`). It is the run receipt as a signed DSSE envelope (in-toto Statement v1, Ed25519 over the DSSE pre-authentication encoding, the same envelope `loki verify --export-dsse` writes) plus the public JWK of the signing key. The comment also prints the key id and the commit the receipt covers.
 
-To check a PR offline, with no account and no network:
+To check a supplier's pull request against the key they gave you (the output of `loki receipt key` on their machine, sent to you by a route other than the pull request):
 
-1. Copy the two blocks under "Proof passport" in the comment into `receipt.dsse.json` and `pubkey.jwk`.
-2. Run `loki verify --pubkey pubkey.jwk receipt.dsse.json`. Expected: `verdict: VERIFIED`, exit 0. A changed byte reads TAMPERED (exit 1).
-3. Check that the commit printed in the comment is the PR's head commit.
+```bash
+loki receipt verify --pr https://github.com/owner/repo/pull/123 --pubkey supplier.jwk
+```
+
+It reads the pull request and its comments with your own `gh` login, writes nothing to GitHub and calls no model. `--json` prints the same facts.
+
+| Result | Meaning | Exit |
+|---|---|---|
+| SIGNED BY YOUR KEY, FOR THE CURRENT HEAD | That key signed the receipt, and it names this repository (or the fork the branch is in) and the current head commit. The label in the receipt is shown. | 0, or 4 when the label is not a verified one |
+| DOES NOT CHECK | The record was changed, was signed by another key, or names another repository. | 1 |
+| CANNOT BE DECIDED | No signed record, receipts that disagree, a pull request that cannot be read, or a receipt for another commit than the head (both are named). | 2 |
+
+Without `--pubkey` it refuses (exit 64). Who posted the comment proves nothing; only the key does, so comments signed by other keys cannot make a receipt pass. The result shows who signed, not that Loki ran anything again; for that use `loki verify-pr`. The receipt names a repository and a commit, not a pull request number, and the event log is not in the comment.
+
+To check offline, with no account and no network, save the two blocks under "A copy to check on another machine" in the comment as `receipt.dsse.json` and `pubkey.jwk`, run `loki verify --pubkey supplier.jwk receipt.dsse.json`, and compare the commit with the head of the pull request yourself.
 
 Key trust: the key inside the comment proves integrity only. Anyone can sign a receipt with their own key and post it with their own matching key. Compare the key id with one you obtained out of band (`loki keys export` prints it), or run `loki verify` with a key file you already trust. `loki review queue` never trusts the embedded key: it checks passports only against `--pubkey FILE` or the local receipt key, and a passport from any other key reads `unchecked`.
 
@@ -120,3 +132,20 @@ A pull request takes no file from the token Loki uses, so the receipt comment sa
 
 `LOKI_PR_PASSPORT=0` turns the passport off; the comment then says `Passport: passport disabled`. See `docs/merge-queue.md` for `loki review queue`, which ranks open Loki PRs and marks the ones whose passport verifies.
 
+
+## The record as one file
+
+Loki keeps a record of each repository on the machine that did the work. To keep it when that machine, a vendor or a person leaves, write it out as one file and load it on another machine, inside a checkout of the same repository:
+
+```
+loki runs --export record.jsonl
+loki receipt key > source.jwk
+loki runs --import record.jsonl --pubkey source.jwk
+loki runs --imported --pubkey source.jwk
+```
+
+The file holds each run's request, result, reasons, model, cost (`not measured` when nothing measured it) and signed receipt. A receipt leaves byte for byte or not at all: one that holds a home folder path or a secret-shaped value is left out and named, because masking it would break its signature. The event log, the run's own files and the signing key are not in the file.
+
+An import is checked whole. A changed, cut or malformed file is refused, the part is named and nothing is written. Imported entries are kept apart from this machine's runs: they read as imported, are never counted as this machine's checks, and a second import adds nothing.
+
+A signature reads as checked only against a key this machine already trusts: `--pubkey <file>`, `receipts.trusted_keys` in `loki.yaml`, or this machine's own key. The file carries no key, so take the public key by another route. The other fields are only as good as whoever handed you the file: its hashes catch damage and casual edits, not someone who rewrites them.

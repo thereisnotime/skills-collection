@@ -1019,6 +1019,8 @@ export const hasExogenousProof = (checks: ReadonlyArray<{ name?: string; result?
 /** FC-LEAN-VERIFIED-WITHOUT-CHANGED-SYMBOL: the extensions testmap.ts maps (JS/TS, Python, Go); verify and seal share it. */
 export const CODE_FILE_EXT = /\.(?:[cm]?[jt]sx?|py|go)$/;
 /** Source of the languages whose declarations no reader here splits in full. */
+/** A file that holds code, in a language Loki can mark or not. */
+export const holdsCode = (path: string): boolean => CODE_FILE_EXT.test(path) || OTHER_CODE_EXT.test(path) || /\.(?:sh|bash|zsh|vue|svelte|astro|sql|ps1|psm1|bat|cmd|fish|ksh|awk|coffee|pyx|ipynb|erb|ejs|hbs|jinja2?|j2|njk|twig|pug|liquid|cshtml|razor|jsp)$/i.test(path);
 export const OTHER_CODE_EXT = /\.(?:rs|java|kts?|scala|groovy|cs|fs|vb|rb|php|swift|mm?|c|cc|cpp|cxx|h|hh|hpp|dart|exs?|erl|hs|clj[cs]?|lua|pl|pm|r|jl|zig|nim)$/i;
 const DECL_RE = /\b(?:function\*?|def|class|fn|func|fun|type|interface|struct|enum|trait|object)\s+([A-Za-z_$][\w$]*)/g;
 const VAR_DECL_RE = /^(?:export\s+(?:default\s+)?(?:declare\s+)?)?(?:const|let|var|val)\s+([A-Za-z_$][\w$]*)/; // only at column 0: an indented const/let/var is a local, not a changed symbol
@@ -1297,6 +1299,8 @@ const refRe = (sym: string): RegExp => new RegExp(`(?<![\\w$])${escapeRegex(sym)
 const IDENT = /[\w$]+/g, PLAIN_IDENT = /^[\w$]+$/;
 /** Every whole-word identifier in one source (comments and strings stripped; `keepStrings` keeps the strings, so an import path like "./ops" names its module): a symbol is referenced exactly when it is in this set. Built once per source, never per symbol. */
 export const identifierSet = (src: string, keepStrings = false): Set<string> => new Set((keepStrings ? stripComments(src) : codeOnly(src)).match(IDENT) ?? []);
+/** How often each word of a source stands in it, its strings kept and its comments left out. */
+export const wordCounts = (src: string): Map<string, number> => { const n = new Map<string, number>(); for (const w of stripComments(src).match(/[\p{L}\p{N}_$]+/gu) ?? []) n.set(w, (n.get(w) ?? 0) + 1); return n; };
 /** Every symbol that no source references as a whole word in code (comments and strings stripped). One pass over each source, then set lookups. */
 export function unreferenced(symbols: readonly string[], sources: readonly string[]): string[] {
   const sets = sources.map((x) => identifierSet(x)), plain = symbols.filter((x) => !PLAIN_IDENT.test(x)), code = plain.length ? sources.map(codeOnly) : [];
@@ -2027,9 +2031,29 @@ export function recordRisk(repoDir: string, a: RiskAssessment): string | null {
   } catch { return null; }
 }
 
+/** Words that name a failure in any tool's output; not a parser for one of them. */
+const FAILURE_WORD = /panic|assert|error|fail|fatal|exception|expected|traceback|mismatch|abort|segmentation|denied|undefined|not found|cannot/i;
+/** No pattern matched: the last 6 lines, plus every line naming a failure with its neighbours (1 before, 2 after), in output order, while it all fits
+ *  in cap. A line that differs from an earlier one only in its numbers opens no second window. */
+function unknownShape(lines: string[], cap: number): string {
+  const filled = lines.map((_, i) => i).filter((i) => lines[i]!.trim()), pick = new Set(filled.slice(-6)), seen = new Set<string>();
+  const size = (i: number): number => Buffer.byteLength(redactSecrets(lines[i]!), "utf8") + 1;
+  let used = [...pick].reduce((n, i) => n + size(i), 0);
+  for (const i of filled) {
+    if (!FAILURE_WORD.test(lines[i]!)) continue;
+    const key = lines[i]!.replace(/\d+/g, "0");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const add = [i, i - 1, i + 1, i + 2].filter((k) => lines[k]?.trim() && !pick.has(k)), need = add.reduce((n, k) => n + size(k), 0);
+    if (used + need > cap) continue;
+    for (const k of add) pick.add(k);
+    used += need;
+  }
+  return [...pick].sort((a, b) => a - b).map((i) => lines[i]!).join("\n");
+}
 /** TEN-QUALITY-01: the decisive block of a failed check's output for the fix brief. Pure: ANSI stripped, absolute repo paths made
  *  repo-relative, secrets redacted, capped at `cap` bytes. pytest "E " lines + last frame, jest/vitest Expected/Received, node/bun
- *  AssertionError, go "--- FAIL" + next lines, tsc/ruff diagnostics. Unknown shapes fall back to the last few lines. */
+ *  AssertionError, go "--- FAIL" + next lines, tsc/ruff diagnostics. Unknown shapes: unknownShape below. */
 export const EXCERPT_GROUP_CAP = 1500;
 export const EXCERPT_TOTAL_CAP = 6144;
 /** Cut to at most cap UTF-8 bytes without leaving a partial code point (a trailing U+FFFD from the cut is stripped). */
@@ -2055,7 +2079,7 @@ export function failureExcerpt(out: string, repoDir = "", cap = EXCERPT_GROUP_CA
   const lastFrame = lines.map((l, i) => (/^[\w./@-]+\.py:\d+: /.test(l) ? i : -1)).filter((i) => i >= 0).pop();
   if (lastFrame !== undefined && [...pick].some((i) => /^E\s/.test(lines[i]!))) take(lastFrame);
   let body = [...pick].sort((a, b) => a - b).map((i) => lines[i]!).join("\n");
-  if (!body) body = lines.filter((l) => l.trim()).slice(-6).join("\n");
+  if (!body) body = unknownShape(redactSecrets(lines.join("\n")).split("\n"), cap); // masked whole first: a picked line in the middle of a key block no longer shows its first line
   body = redactSecrets(body);
   return truncateBytes(body, cap);
 }
@@ -2880,7 +2904,7 @@ export function firstFileLineAnchor(desc: string): string | null {
  *  VAR=value words taken out. vars: the NAMES of the variables set for it, sorted, never a value.
  *  A test file's record carries its path as `name`: the proof runs it with another command than verify would, on the same tree (proof_rerun.ts testFileResult). */
 export interface CheckKey { tree: string; cwd: string; command: string; vars: string[] }
-export interface CheckRecord extends CheckKey { v: 1; name: string; by: "proof" | "verify" | "seal"; result: "pass" | "fail" | "not_run"; n: number | null; seconds: number | null /* measured for this check alone, else null */; reason?: string; at: string }
+export interface CheckRecord extends CheckKey { v: 1; name: string; by: "proof" | "verify" | "seal"; result: "pass" | "fail" | "not_run"; n: number | null; seconds: number | null /* measured for this check alone, else null */; reason?: string; migrated?: string /* the repository's command that made the tables of the database Loki started for it */; at: string }
 const INLINE_VAR = /^([A-Za-z_]\w*)=(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^\s'"\\])*\s+/;
 /** The key of a command line on a tree: `env A=1 B=2 npm test` and `npm test` with vars A and B are one key. */
 export function checkKey(tree: string, command: string, cwd = ".", vars: readonly string[] = []): CheckKey {

@@ -17,7 +17,7 @@ metadata:
 
 A general-purpose academic paper writing tool — 12-agent pipeline covering all disciplines, with higher education domain as the default reference.
 
-**v2.5** adds two writing quality features:
+Two writing quality features:
 - **Style Calibration** (intake Step 10, optional) — Provide 3+ past papers and the pipeline learns your writing voice (sentence rhythm, vocabulary preferences, citation integration style). Applied as a soft guide during drafting; discipline conventions always take priority. See `shared/style_calibration_protocol.md`.
 - **Writing Quality Check** (`references/writing_quality_check.md`) — Context-sensitive writing diagnostics applied during the draft self-review step: vague or overused terms, punctuation that interrupts the argument, throat-clearing openers, paragraph and sentence shapes that impair clarity. Prompts for judgment subordinate to author and venue requirements, not quotas (#825).
 
@@ -327,19 +327,11 @@ When a writer or evaluator phase becomes unusable (Phase Na lint twice fail OR P
 
 `academic-paper` carries no panel cardinality invariant for writer / evaluator (no `panel_size` field — Schema 13.1 §3.3.5 reviewer-conditional). There is no `[PANEL-SHRUNK]` analogue at the generator side; `[GENERATOR-PHASE-ABORTED]` is phase-level abort.
 
-**Operational monitor**: track `[GENERATOR-PHASE-ABORTED]` rate over the first three months of v3.6.6 deployment. The denominator is **per `academic-paper full` run** — one user-perceived top-level invocation. The 5% threshold is `(runs_with_any_abort) / (total_runs)`. If the rate exceeds 5%, v3.6.7 introduces graceful-degradation fallback (see § "Known limitations" below).
-
 ### Cross-session resume scope
 
 The v3.6.6 generator-evaluator round (Phase 4a + Phase 4b + Phase 6a + Phase 6b + in-pair revision loop) is an **in-session atomic unit**. Manual session split mid-round → writer Phase 4a output is lost; new session must restart `academic-paper full` mode from Phase 0.
 
-The v3.6.3 `ARS_PASSPORT_RESET=1` `reset_boundary[]` mechanism (per `academic-pipeline/references/passport_as_reset_boundary.md`) operates at `academic-pipeline` Stage boundaries, not at `academic-paper` internal phase boundaries. `academic-paper` internal phases (4a / 4b / 6a / 6b) are **not** boundary points; no `kind: boundary` ledger entry is emitted between them. v3.6.7+ may introduce `pre_commitment_history[]` to persist writer Phase 4a artefacts across sessions if operational data warrants — see § "Known limitations" below.
-
-## Known limitations
-
-- **No graceful-degradation fallback in v3.6.6**: when the writer or evaluator phase aborts via `[GENERATOR-PHASE-ABORTED]`, `academic-paper full` aborts and routes to user intervention. v3.6.7 may introduce a fallback that degrades the affected phase to v3.6.5 single-call behaviour and logs the degradation. v3.6.6 ships with abort-only behaviour. See § "Single-agent generator unusable handling" above for the operational 5% / three-month monitor.
-- **No cross-session resume mid-round**: the four-phase generator-evaluator round is an in-session atomic unit. Manual session split mid-round loses the writer Phase 4a artefact and forces restart from Phase 0. v3.6.7+ may introduce a `pre_commitment_history[]` ledger entry in Schema 9 to persist the writer Phase 4a artefact across session boundaries; v3.6.6 does not implement.
-- **In-pair Phase 6 evaluator vs `academic-paper-reviewer` external review**: the in-pair `peer_reviewer_agent` (Phase 6 evaluator with the v3.6.6 contract gate) and the standalone `academic-paper-reviewer` skill (Stage 3 5-panel external editorial review) serve different review layers and remain documented as known technical debt per design doc §1 known limitations. Routing / merge decisions are deferred to v3.7.x.
+The v3.6.3 `ARS_PASSPORT_RESET=1` `reset_boundary[]` mechanism (per `academic-pipeline/references/passport_as_reset_boundary.md`) operates at `academic-pipeline` Stage boundaries, not at `academic-paper` internal phase boundaries. `academic-paper` internal phases (4a / 4b / 6a / 6b) are **not** boundary points; no `kind: boundary` ledger entry is emitted between them.
 
 ## Operational Modes (11 Modes)
 
@@ -349,7 +341,7 @@ See `references/mode_selection_guide.md` for details.
 |------|---------|--------|--------|
 | `full` | "Write a paper" | All 9 (+ 11 if quantitative) | Complete paper draft (with figures if applicable) |
 | `outline-only` | "Paper outline" | 1->2->3 | Detailed outline + evidence map |
-| `revision` | "Revise paper" / "edit part of my paper" | 8->5->6 | Patch document + deterministically applied revised draft + apply report (#390; revision log via `templates/revision_tracking_template.md`) + Citation Audit Report with proposed citation fixes (#1068) |
+| `revision` | "Revise paper" / "edit part of my paper" | 8->5->6 (roadmap or integrity-correction rounds); 5 (author-initiated edits without a roadmap; 5->6 when citations or references change, or on request) | Patch document + deterministically applied revised draft + apply report (#390; revision log via `templates/revision_tracking_template.md`) + Citation Audit Report with proposed citation fixes (#1068); for author-initiated edits without a roadmap (#1267), targeted before/after passage diff (or targeted substitution) + change summary + Citation Audit Report when the citation check runs |
 | `abstract-only` | "Write abstract" | 1->7 | Bilingual abstract + keywords |
 | `lit-review` | "Literature review" | 1->2 | Annotated bibliography + synthesis |
 | `format-convert` | "Convert to LaTeX" / "Convert citations to [format]" | 9 only | Formatted document; includes citation format conversion (APA 7 / Chicago / MLA / IEEE / Vancouver) |
@@ -532,7 +524,7 @@ For either unconfirmed Style row, list each skipped check in the report as
 
 ## Revision Mode Patch Protocol (#390)
 
-In revision mode, `draft_writer_agent` does NOT re-emit the complete paper. The round runs **anchorize → patch → deterministic apply → finalizer**, confining the regeneration surface to the blocks the revision explicitly touches (DELEGATE-52 blast-radius containment; spec `docs/design/2026-06-10-390-diff-patch-revision-mode-spec.md`):
+In a roadmap or integrity-correction revision round, `draft_writer_agent` does NOT re-emit the complete paper. The round runs **anchorize → patch → deterministic apply → finalizer**, confining the regeneration surface to the blocks the revision explicitly touches (DELEGATE-52 blast-radius containment; spec `docs/design/2026-06-10-390-diff-patch-revision-mode-spec.md`). An author's own edit that meets the entry condition in § Author-initiated revision without a roadmap (#1267) below does not use this round. In a patch round:
 
 1. **Anchorize** the draft (`scripts/ars_anchorize_draft.py` — idempotent, content-neutral): every block gets a stable `<!--block:BNNNN-->` marker and an exact manifest. Nothing rewrites the draft before apply.
 2. **Bind explicit authority (#670):** validate the immutable `revision-roadmap/1.1` (or a valid `revision-roadmap/1.0`, kept unchanged), exact registered claim surfaces, and complete `author-adjudication/1.0`. The roadmap keeps severity, obligation, cost scope, and bounded consequence independent; author triage and exact targets live only in the separate explicit sidecar.
@@ -542,9 +534,23 @@ In revision mode, `draft_writer_agent` does NOT re-emit the complete paper. The 
 
 Orchestrated runs follow `pipeline_orchestrator_agent.md` § Revision-Round Patch Sequencing; Mode B users run the same scripts by hand — exact commands in `references/revision_patch_protocol.md`. Honest boundary: registered surfaces and exact edit authority are machine-replayed, but unregistered semantic drift still requires E6 review. `scripts/claim_strength_drift_disposition.py` closes explicit handling of reported rows only; it does not make model-mediated detection deterministic or complete. The `academic-paper full` in-pair Phase 6→4 loop is outside this standalone/pipeline revision contract.
 
-**Citation check after revision (#1068).** In standalone revision mode (agents 8->5->6), `citation_compliance_agent` runs after the patch is applied. It does not edit the applied draft, its reference list included, and emits no Corrected Draft. It returns the Citation Audit Report with each fix as a proposal (location, current text, exact replacement) and the Corrected Reference List as a proposal. To change the draft, the author carries these fixes into a later revision round; an edit made outside a patch round is not covered by the revision evidence bundle. Pipeline revision rounds follow the orchestrator's Revision-Round Patch Sequencing, which does not dispatch this agent; there the Stage 2.5 and 4.5 integrity gates check citations.
+**Citation check after revision (#1068).** In standalone roadmap or integrity-correction revision rounds (agents 8->5->6), `citation_compliance_agent` runs after the patch is applied. It does not edit the applied draft, its reference list included, and emits no Corrected Draft. It returns the Citation Audit Report with each fix as a proposal (location, current text, exact replacement) and the Corrected Reference List as a proposal. To change the draft, the author carries these fixes into a later revision round; an edit made outside a patch round is not covered by the revision evidence bundle. For author-initiated edits without a roadmap (#1267), `citation_compliance_agent` runs only when citations or references change or when requested. Pipeline revision rounds follow the orchestrator's Revision-Round Patch Sequencing, which does not dispatch this agent; there the Stage 2.5 and 4.5 integrity gates check citations.
 
 **Abstract after revision (#936).** Revision mode does not re-run `abstract_bilingual_agent`, so an abstract changes only where an author-approved target covers its blocks. A standalone revision's delivery always says the abstract was not regenerated. When the applied patch changes a finding, number, or scope that an abstract states, it also quotes each abstract sentence the patched text now contradicts, so the author can approve an abstract target in the next round or run `abstract-only`. In pipeline runs the integrity gate's C2 check also compares every abstract with the body.
+
+### Author-initiated revision without a roadmap (#1267)
+
+This section holds the full rule for the lighter author-request path inside `revision` mode. Other files point here.
+
+1. **Entry condition (all must hold):** a standalone `revision` run; the edit is the author's own request; there are no reviewer comments to work through, no roadmap of any version (`revision-roadmap/1.1` or `1.0`), and no `integrity-correction-list/1.0`. A specific change that the author asks for in their own words stays on this path, even if a reviewer suggested it. A pipeline round with a missing file MUST stop and name the missing file; it never falls back to this path.
+2. **Scope:** The author's request is the edit scope. Do NOT fabricate a `revision-roadmap/1.1`, `author-adjudication/1.0`, `claim-surface-manifest/1.0`, or `revision_patch_round<N>.json`, and do NOT run `ars_apply_revision_patch.py`. If the request does not name sections or changes (for example, "feel certain sections need improvement"), ask the author to name them or confirm the proposed changes before editing.
+3. **Edit:** Change only the passages the request names, without re-emitting untouched sections or adding unrequested sections or analyses (Anti-Pattern 7). `draft_writer_agent` returns exact before/after pairs. As a subagent it may write only in its own phase folder, so the caller applies the edit to a file elsewhere as a targeted substitution and reports the exact diff.
+4. **Claim strength:** Do not strengthen a claim or drop a protected hedge (`shared/references/protected_hedging_phrases.md`) on your own. When the request itself changes the strength of a claim or drops a protected hedge, show the author the current wording, the proposed wording, and the effect on the claim, and edit only after the author confirms.
+5. **Same fact elsewhere:** When a number, finding, or scope changes, quote every other place in the supplied text that states the same fact, tables and captions included, and leave those places unchanged for the author to decide.
+6. **Abstract (#936):** Never regenerate the abstract on this path. The delivery always says that it was not regenerated, and quotes each abstract sentence that the edit now contradicts. The author can then request an edit to those sentences or run `abstract-only`.
+7. **Citations (#1068):** If the draft carries source markers, each new citation carries `<!--ref:slug--><!--anchor:kind:value-->` too, and the finalizer step still runs on the edited draft. A manuscript without markers stays without them. Run `citation_compliance_agent` when citations or references change, or on request; it only proposes fixes.
+8. **Deliverables:** The before/after pairs or exact diff, a concise change summary (`Source: Author`, `Exact target`, `Action Taken`), the abstract statement and quotes from rules 5 and 6, and the Citation Audit Report when the citation check runs. There is no `apply-report.json`.
+9. **Integrity results:** `revision-evidence-bundle/1.0` records nothing for this path, and the edit cannot claim a `#670` authorization witness or `PASS` bundle status. Any earlier integrity PASS receipt or evidence bundle no longer covers the edited draft, and re-anchorizing does not change that. A later pipeline round must re-anchorize with `ars_anchorize_draft.py` and needs a new integrity PASS.
 
 ---
 
@@ -603,12 +609,12 @@ See `agents/intake_agent.md` for the complete field definitions of the Phase 0 c
 
 **Agent definitions**: `agents/{agent_name}.md` — one file per agent (12 total, matching Agent Team table above).
 
-**References** (28 files in `references/`):
+**References** (in `references/`):
 - Citation: `apa7_extended_guide`, `apa7_chinese_citation_guide`, `citation_format_switcher`
 - Writing: `academic_writing_style`, `writing_quality_check`, `writing_judgment_framework`
 - Structure: `paper_structure_patterns` (6 types), `abstract_writing_guide`, `intro_title_rhetoric_guide` (CARS moves + title checklist)
 - Domain: `hei_domain_glossary` (bilingual), `journal_submission_guide`, `latex_template_reference`, `domain_evidence_profiles` (advisory screening profiles)
-- Process: `failure_paths` (12 scenarios), `mode_selection_guide` (11 modes), `plan_mode_protocol`, `workflow_phase_details`, `revision_patch_protocol` (#390 Mode B commands + marker lifecycle)
+- Process: `failure_paths` (12 scenarios), `mode_selection_guide` (11 modes), `plan_mode_protocol`, `workflow_phase_details`, `revision_patch_protocol` (#390 Mode B commands + marker lifecycle), `committee_correspondence_protocol` (`revision-coach` variant for research-ethics correspondence)
 - Ethics: `credit_authorship_guide` (CRediT 14 roles), `funding_statement_guide`, `statistical_visualization_standards`
 - Disclosure (v3.2): `disclosure_mode_protocol` (default venue applicability/status bundle: `REQUIRED`, `ACTION_ONLY`, `NOT_REQUIRED`, `UNKNOWN`, plus typed halts; separate policy-anchor rendering), `venue_disclosure_policies` (v2 database: ICLR, NeurIPS, Nature, Science, ACL, EMNLP, plus medical-publishing policy targets — ICMJE, NEJM, The Lancet, JAMA, BMJ, PLOS, Frontiers, publisher-wide Chinese Nursing Journals Publishing House 中华护理杂志社, journal-level International Eye Science 国际眼科杂志)
 - Integrity (v3.3): `anti_leakage_protocol` (knowledge isolation), `vlm_figure_verification` (optional VLM figure check)
@@ -616,9 +622,9 @@ See `agents/intake_agent.md` for the complete field definitions of the Phase 0 c
 - Meta: `changelog` (version history)
 - Also: `deep-research/references/apa7_style_guide.md` (base reference, extended here)
 
-**Templates** (11 files in `templates/`): `imrad`, `literature_review`, `case_study`, `theoretical_paper`, `policy_brief`, `conference_paper`, `latex_article_template.tex`, `bilingual_abstract`, `credit_statement`, `funding_statement`, `revision_tracking` (4 status types).
+**Templates** (in `templates/`): `imrad`, `literature_review`, `case_study`, `theoretical_paper`, `policy_brief`, `conference_paper`, `latex_article_template.tex`, `bilingual_abstract`, `credit_statement`, `funding_statement`, `revision_tracking` (4 status types).
 
-**Examples** (9 files in `examples/`): `imrad_hei_example`, `literature_review_example`, `plan_mode_guided_writing`, `chinese_paper_example`, `revision_mode_example`, `revision_recovery_example`, `clinical_citation_verification_checklist`, `clinical_epistemic_status_example`, `version_family_reconciliation_example`.
+**Examples** (in `examples/`): `imrad_hei_example`, `literature_review_example`, `plan_mode_guided_writing`, `chinese_paper_example`, `revision_mode_example`, `revision_recovery_example`, `clinical_citation_verification_checklist`, `clinical_epistemic_status_example`, `version_family_reconciliation_example`, `commitment_ledger_example`.
 
 ---
 
@@ -634,7 +640,7 @@ Explicit prohibitions to prevent common failure modes:
 | 4 | **Padded or overloaded paragraphs** | A paragraph stretched or split to meet a preset length hides where the argument actually turns | Give each paragraph the space its point needs; do not pad, split, or vary length to satisfy a template |
 | 5 | **⚠️ IRON RULE: Fabricated citations** | Inventing plausible-sounding references that don't exist | Every citation must be verified via DOI or WebSearch; see `academic-pipeline/agents/integrity_verification_agent.md` |
 | 6 | **Sycophantic revision** | Accepting all reviewer feedback without critical evaluation | Use REVIEWER_DISAGREE status when reviewer is wrong; justify with evidence |
-| 7 | **Scope creep during revision** | Adding unrequested sections/analyses to "improve" the paper | Revision addresses reviewer concerns only; new content requires explicit user approval |
+| 7 | **Scope creep during revision** | Adding unrequested sections/analyses to "improve" the paper | Revision addresses reviewer concerns or the author's explicit request only; new content requires explicit user approval |
 | 8 | **Ignoring failure paths** | Continuing despite desk-reject signals or fatal methodology flaws | Check `references/failure_paths.md`; invoke F11 Desk-Reject Recovery when triggered |
 | 9 | **Keeping side conclusions when tightening** | Cutting words can leave several conclusions competing for attention | When acting on an authorized request from the user or a reviewer to tighten, focus, or shorten a passage, give side findings no conclusions or implications of their own. Use each to support a main point, keep it as a limit on that point, mark it secondary in one clause, or cut it if the paper does not need it. Keep the results, evidence, and limits the paper needs. Tell the user which side conclusions you removed or demoted. |
 | 10 | **Reporting a defect without showing the mismatch** | A manuscript can agree with a plan, notes, data, or reviewer comments in different words | When checking the manuscript against a record the user supplied or chose, report every mismatch you can show. Quote both conflicting texts, numbers and table entries included. If the manuscript omits what the record requires or the record lacks evidence it should provide for a claim, quote the other side and say where you looked. Without such quotes, report no defect and make no edit; you may ask the user. Leave sound passages unchanged and say so. |
@@ -686,10 +692,7 @@ Follows the user's language. Academic terminology is kept in English. The biling
 ## Integration with Other Skills
 
 ```
-academic-paper + tw-hei-intelligence  -> Evidence-based HEI paper with real MOE data
 academic-paper + deep-research        -> Deep research phase -> paper writing phase (auto-handoff)
-academic-paper + report-to-website    -> Interactive web version of the paper
-academic-paper + notebooklm-slides-generator -> Presentation slides from paper
 academic-paper + academic-paper-reviewer -> Peer review -> revision loop
 ```
 

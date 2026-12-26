@@ -4,10 +4,10 @@
   "semantics": "Family-name matches are review candidates, not automatic quality or retirement verdicts.",
   "sources": {
     "catalog": ".claude-plugin/marketplace.extended.json",
-    "catalog_sha256": "c072abff6740cbebcea51f90fc67c2e2e4675bbd9f38b840351d090b56fd2f8c",
+    "catalog_sha256": "c83e9bdc97b3d4001ae4ebb316eca650c932fb133a2bef9f5afefa1cf92b68c7",
     "curated_manifest": "skills/.curated/MANIFEST.json",
-    "curated_manifest_sha256": "43ef8051fa15194b196d2968dfbddbd9cc371c348f71f05c3a4cee4e9dc93434",
-    "tracked_inventory_sha256": "46e5b84167107449c2042c3c8349e0f948cf694ba7b4b95127cd1421e13ec206"
+    "curated_manifest_sha256": "e3e0d9b2b0e85183bfc27129f40b0d7d768fc91855875f6a17b6220534d3894d",
+    "tracked_inventory_sha256": "30261e3642541e39977dfa934c4946d44e0be9b50f9b3921b35a482b08e5a069"
   },
   "family_definition": [
     "advanced-troubleshooting",
@@ -66,46 +66,46 @@
   ],
   "summary": {
     "active_saas_packs": 97,
-    "active_skills": 2053,
-    "tutorial_lattice_skills": 1886,
-    "affected_packs": 88,
-    "fully_lattice_packs": 73,
-    "at_least_80_percent_lattice_packs": 81,
-    "unaffected_packs": 9,
+    "active_skills": 2001,
+    "tutorial_lattice_skills": 1826,
+    "affected_packs": 86,
+    "fully_lattice_packs": 71,
+    "at_least_80_percent_lattice_packs": 79,
+    "unaffected_packs": 11,
     "prefix_mismatch_skills": 1,
     "prefix_override_candidate_skills": 48
   },
   "suffix_frequency": {
-    "advanced-troubleshooting": 15,
-    "architecture-variants": 14,
-    "ci-integration": 82,
-    "common-errors": 86,
-    "core-workflow-a": 80,
-    "core-workflow-b": 80,
-    "cost-tuning": 80,
-    "data-handling": 50,
-    "debug-bundle": 84,
-    "deploy-integration": 80,
-    "enterprise-rbac": 51,
-    "hello-world": 85,
-    "incident-runbook": 51,
-    "install-auth": 86,
-    "known-pitfalls": 18,
-    "local-dev-loop": 84,
-    "load-scale": 15,
-    "migration-deep-dive": 49,
-    "multi-env-setup": 51,
-    "observability": 52,
-    "performance-tuning": 82,
-    "policy-guardrails": 14,
-    "prod-checklist": 83,
-    "rate-limits": 85,
-    "reference-architecture": 83,
-    "reliability-patterns": 15,
-    "sdk-patterns": 85,
-    "security-basics": 82,
-    "upgrade-migration": 84,
-    "webhooks-events": 80
+    "advanced-troubleshooting": 13,
+    "architecture-variants": 12,
+    "ci-integration": 80,
+    "common-errors": 84,
+    "core-workflow-a": 78,
+    "core-workflow-b": 78,
+    "cost-tuning": 78,
+    "data-handling": 48,
+    "debug-bundle": 82,
+    "deploy-integration": 78,
+    "enterprise-rbac": 49,
+    "hello-world": 83,
+    "incident-runbook": 49,
+    "install-auth": 84,
+    "known-pitfalls": 16,
+    "local-dev-loop": 82,
+    "load-scale": 13,
+    "migration-deep-dive": 47,
+    "multi-env-setup": 49,
+    "observability": 50,
+    "performance-tuning": 80,
+    "policy-guardrails": 12,
+    "prod-checklist": 81,
+    "rate-limits": 83,
+    "reference-architecture": 81,
+    "reliability-patterns": 13,
+    "sdk-patterns": 83,
+    "security-basics": 80,
+    "upgrade-migration": 82,
+    "webhooks-events": 78
   },
   "queue_policy": {
     "completion_authority": "Beads under claude-juoz.3.11",
@@ -138,8 +138,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 90,
-      "pack_inventory_sha256": "81ca399f668a21414017323fcda12d6bb1a9773ae68e9b49eef686767fd6a3a0",
-      "candidate_set_sha256": "84d686058adc0d0bdb58c4d840d2309caae133206ee70a577db116abdcf9dcb2",
+      "pack_inventory_sha256": "0e0d5ef516f92e2b01399b9071a55225644b6cfcea1d8d80b23bd2a1edf901c9",
+      "candidate_set_sha256": "80dcfde3b02c403b290ff07618e53d2e1dc792a889d0c9678a8bd528d0a771f0",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -150,8 +150,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 90,
-      "pack_inventory_sha256": "f693b386f9c9f2efd7f5a011c82e59bf88362cad97f0037ad59c8a7ffae8e4c8",
-      "candidate_set_sha256": "da7927dff341c83f319db5d9086742b1052ca9997ab53297371098bff248eea2",
+      "pack_inventory_sha256": "5494434ef425cbae82ceebb0464273055ab5438a1a6a0209806dadfbf15c05f9",
+      "candidate_set_sha256": "b6ba34c4136f514d9de3f9f48cb85e5aa4580f22786ff048e13f36ab56e01e72",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -162,8 +162,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 91,
-      "pack_inventory_sha256": "82ff675b913cc0e4efb2913f160e60ae70be49572763460109003b3bd16c220e",
-      "candidate_set_sha256": "1f610dd21f8d10824d9b23219ea527b3388f0f88e680409e556b52380f83a368",
+      "pack_inventory_sha256": "e61876c3781b7c0a7d3a09e67ebc3382a9465a3831088e30c48ba373ce99741d",
+      "candidate_set_sha256": "3ae61d057bf5da8edbdab010e330727049c6789cc9666166a537c4598959d0be",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -174,164 +174,164 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 91,
-      "pack_inventory_sha256": "b0cd1397b1e9f83edb60a33b64cb182d726f5311d7330f0f381be8b356163be1",
-      "candidate_set_sha256": "05cd032fc29ab3123c3976a0f73fd4bfeaff2033d8954b0e567e5c9c2a5bcc9b",
+      "pack_inventory_sha256": "572ffad3ca202c33137ddf456fc288380bb943b95a783c9f65dbea951197f95a",
+      "candidate_set_sha256": "223c67515e16e68f6a929f4f4af71ac1f7454bcc8a5e794f1135cf0cbdadf784",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
       "rank": 5,
-      "pack": "obsidian-pack",
-      "candidate_skills": 24,
-      "skill_count": 24,
-      "candidate_basis_points": 10000,
-      "verification_grade": "A",
-      "verification_score": 91,
-      "pack_inventory_sha256": "b21665e4cab81ea0fbee4fb796e693c1870d29116167468295c02effdcf0d91a",
-      "candidate_set_sha256": "9a4fca791b2b05430288c6d045b981f8bfa4d5d6a4aefaf2ef0553c341c413b3",
-      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
-    },
-    {
-      "rank": 6,
-      "pack": "twinmind-pack",
-      "candidate_skills": 24,
-      "skill_count": 24,
-      "candidate_basis_points": 10000,
-      "verification_grade": "A",
-      "verification_score": 91,
-      "pack_inventory_sha256": "5e3c6a7960c4d87a53927b4798212773ce6e506b39890da86aba95609f2e6c11",
-      "candidate_set_sha256": "cfff93a7975d984e3b13eb1f955dfd311723debfa0e7dd7205f2bb72fc2c5f99",
-      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
-    },
-    {
-      "rank": 7,
       "pack": "fathom-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 91,
-      "pack_inventory_sha256": "13b739208e305b1f8fc6f93d0a38e69e5319c56781f76fe4504c2aeb31716d27",
-      "candidate_set_sha256": "d888e346dd734c538356d66ed52331a3f9a1029e3eb85089c8d968a83c34367a",
+      "pack_inventory_sha256": "ee28bc380613b814c33c6d51609f7763cba2b0df87724a013ff344a9884a742f",
+      "candidate_set_sha256": "dbda0da6d1a61bf91cf7c91071d4d03d585d4c856c47363eb9ec4df5abbd2213",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 8,
+      "rank": 6,
       "pack": "hex-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 91,
-      "pack_inventory_sha256": "f5cef524131a4134a35163439ebce6e67db8ea0b4870f13f8b29c607d68fa58c",
-      "candidate_set_sha256": "800fab2584aff5dae9d71d19a747efc6321e079e2f4b292122ed0f08499a0a10",
+      "pack_inventory_sha256": "35f02473e4e549ac95beb8a3788e2f29bc69ac589405a7f4600f2962f5e76f0b",
+      "candidate_set_sha256": "c07edd2aa0b3e47363d139643a898f62a93d7666d39f435432bcf67e938a704f",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 9,
+      "rank": 7,
       "pack": "figma-pack",
       "candidate_skills": 30,
       "skill_count": 30,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "fb687f5555650f0d41a125c36684f911e0ea9ce9c3e6026c01fd5290b6a1b92a",
-      "candidate_set_sha256": "972e57f84200c2410071012985dd663c1bad4c540a679b2ad82cc94ae28535f2",
+      "pack_inventory_sha256": "a4aa5babc9e0cca478ef75ae0c64ad6379ff6f4627b62b055810bc9756f207c9",
+      "candidate_set_sha256": "8d6e5d916267684efdcec0088de7d38371ab2a728f42524ae1b99638d19f666a",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 10,
+      "rank": 8,
       "pack": "retellai-pack",
       "candidate_skills": 30,
       "skill_count": 30,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "153bc06118c59351d060950360b4d41cd34e2377cfc32848400951f282f2687f",
-      "candidate_set_sha256": "81965f446e758b83b2f99fbad34015d6a4fe06bffa7ad194196a2ad089cb31ba",
+      "pack_inventory_sha256": "7cb5c407bf77d89b2546eda2d46106603a5f400cbe03c509a429ceefd7ac896f",
+      "candidate_set_sha256": "11fb889a6bac124ec65f0bfc918fc8b4a5d4d8cdd91a4f6c71f90d4e22574320",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 11,
+      "rank": 9,
       "pack": "apollo-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "a43e9296b5cb9d01402bee59f8df19d335114d3e775731e92b82dff65c39cfd2",
-      "candidate_set_sha256": "b95eaf685ff4d9a5209b47e9cd6dceebd5d3e05dc7379f25d0d153a8c7ff1747",
+      "pack_inventory_sha256": "e0a62de25f0f112e3b42d0793e22009ff003b9e67a801256241cd99bea3d52d5",
+      "candidate_set_sha256": "a32630fa8a5c3d89e4e125469f98016c99c4cdeb8d0da477787015013f965a2f",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 12,
+      "rank": 10,
+      "pack": "twinmind-pack",
+      "candidate_skills": 24,
+      "skill_count": 24,
+      "candidate_basis_points": 10000,
+      "verification_grade": "A",
+      "verification_score": 92,
+      "pack_inventory_sha256": "779979f627ad64eb234dc5968a0741599c328f2de97934f6ca07865b125f2e78",
+      "candidate_set_sha256": "655067e6771559d12e76a81c7041ca0413cf06bc4d96511090633e968066a6a9",
+      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
+    },
+    {
+      "rank": 11,
       "pack": "castai-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "2b515efc3df26c5ea636bb1eb974c62c89268195d9aa672e6a2c4bdd36a17a7b",
-      "candidate_set_sha256": "c6b1d5088105e35555944968f677bc7a07b74a3b1fe0ce3ae2c9470566d712e0",
+      "pack_inventory_sha256": "c677f1bcb5e23158cc764690bbc28f41bf6b94f69446e84616726955605bbad0",
+      "candidate_set_sha256": "9226c14d1cf33dd8122854f36002d8ffae8c15fa021aceb71d59f47fb9f15202",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 13,
+      "rank": 12,
       "pack": "finta-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "7b05db3f531bdd56f5c6f687980aa0621e45af65f3be658d157589d4af62eda3",
-      "candidate_set_sha256": "4ad96e8cc25cd4da97ff8bf0b10caba05f283f527fe18620f62df1559f625a61",
+      "pack_inventory_sha256": "7fc988b5443c886404f868581abbe66b06fbdcf0e627fa2601470b63ced9ebcf",
+      "candidate_set_sha256": "078d8232496b55451fd2daf3863cd171fc83cb25200bce2a5d284cb7528643ee",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 14,
+      "rank": 13,
       "pack": "fondo-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "dd1ad6ba23ed31fb94bb99b6f7bd39ecafdd1d5ee70ef0eddcc29cc00bc70670",
-      "candidate_set_sha256": "aeeb1e1b439cc647f82b164ca2b32557e8efc703b8e03922df3f0f8ac1219395",
+      "pack_inventory_sha256": "cbc12e96d04aecd450088a5be051ada0aeed090c46a2bec842041e7957777847",
+      "candidate_set_sha256": "075703d935279dd7a33ef59cacdf21741efbd8aa0b25c312bf026e5ec20d20fa",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 15,
+      "rank": 14,
       "pack": "quicknode-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "26d7601127d7a995386b346543b124fd8d5f84515da32a52938238cd3c549851",
-      "candidate_set_sha256": "0b7b47e8f10bce1923910f49e47014c408a4a8792f78a8cd414240921c3d2c74",
+      "pack_inventory_sha256": "5e6f5cf7f07a388d0862bfda7b5b29c001d2fb44beef120645e002ad994cbbf8",
+      "candidate_set_sha256": "b33db402efb31eecba21831145a865ff565dde27b9b60dd1053e084242a8ea12",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 16,
+      "rank": 15,
       "pack": "clerk-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "ef3c1db6dfeeea65c2ea61a1f8eb6b0642fe1b4f476f6b6594c1faeb070ed0bd",
-      "candidate_set_sha256": "a1848e6645642ebd79d6cc7783397727cc4779eaaa7b7428c77a40a0623ab1d4",
+      "pack_inventory_sha256": "27ae517b6bb77f6617e63dac789d43c8f19a6ed6ecdffeba858eb46a8befe68d",
+      "candidate_set_sha256": "4f6e3d903b168dbd3743b10bd42e39d59ad4c9eece04b2a9fdde5607b40443f7",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 17,
+      "rank": 16,
       "pack": "juicebox-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "352d422a008be5809e8a9cf9dffd12b0e8bce163edc4551f70b3fcbbbeb3cc72",
-      "candidate_set_sha256": "f489c25fdd54194425e5770753aa74cee57fb3426cb2372006f48d7129fb129a",
+      "pack_inventory_sha256": "531c2f218f5c2856bfeb9a2402cc38388861337b9bedf047f001343a32f40fe2",
+      "candidate_set_sha256": "cdfbd188c6bf70c7755ff71ab6d6110c92eaf5ac10c54e9d190416fc7003500b",
+      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
+    },
+    {
+      "rank": 17,
+      "pack": "obsidian-pack",
+      "candidate_skills": 24,
+      "skill_count": 24,
+      "candidate_basis_points": 10000,
+      "verification_grade": "A",
+      "verification_score": 93,
+      "pack_inventory_sha256": "bf97ba35f108a697150693f2d20cdc60bafccbb714dd8c94166b98bf2ce9a84b",
+      "candidate_set_sha256": "425c97debae6026b6a707c247b55b752c39096af04fd96d5c2aca6f8b0321333",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -342,8 +342,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "cc32e5c14496ea750c0471b1cad3687fdb64b6e2632d52d8f67d49b3efbbed64",
-      "candidate_set_sha256": "27fc5dc6e002b8d397eb4e7f9cecf7066ecd91e9c5db20998bd514be8feea76f",
+      "pack_inventory_sha256": "db9f184a06b07520e44b7108743f0cbc28b669e552221f39529b01d1e50ce214",
+      "candidate_set_sha256": "842f95899792b50826a3144bdcdef39e93f6086bcdb6be5da2e60389108b9c9e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -354,8 +354,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "ca7af94b6123791ede4f6fd368091a62d72e119f22b515cb893dc754ffebd5c1",
-      "candidate_set_sha256": "7a4795bd3a883ec46e838965352b57c5feed34bc4530b05e408bbce117cfffaf",
+      "pack_inventory_sha256": "b4efd0c5eb77fc29b4191be91155af7d4051c991efd9b1777f32c5e7e5c538bf",
+      "candidate_set_sha256": "559af4ce3f6cbbc6d13d8ea265c204fec9d725391d9c863d1356dab69916df9b",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -366,8 +366,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "2311c1fe36aadb4efbb81bd69bbb96870c137e322f79974c720a64fc1f0af746",
-      "candidate_set_sha256": "c37169b963152d074e99878c8c9cac50de3e64b05752d9a67de96bb094915c8e",
+      "pack_inventory_sha256": "613ec445cd4c5bc0c719931398f1b5741fec082b56b0e824f0c45c5da60c2789",
+      "candidate_set_sha256": "91ef6d3b102284395b58e51dd39fad0d619b74b5f12a1f2d5ab78643a241860e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -378,8 +378,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "289b361e9d3027c8a510b11c063fe49097881bf5b101dd83c9f1336cdfb95b8c",
-      "candidate_set_sha256": "f55673557ceca39d5b6e438428f58aaccf1560cf5d73e585892e1ea00ba68070",
+      "pack_inventory_sha256": "4435970e11ad75178a6f1ae3770cc2c5b7047d9b7ea9602dd417c5f09f7f0c5f",
+      "candidate_set_sha256": "756a04aff4c45731239ae262348510b4fcd5fc15acc3519446d5a3bdd70f2e1d",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -390,8 +390,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "da8786d471815a5b3a6ca51d6e5aeac3ab1593a5cae8e297d5bb342eb67cfaed",
-      "candidate_set_sha256": "459af400a1b73c7eeaea65d0c012babc184517d760a04bcdd46ad16c34ea1d56",
+      "pack_inventory_sha256": "d92c82c09c8a5891c0dcb663a12b57722ed4624325a74a858db2271080c5974f",
+      "candidate_set_sha256": "c025b56965c73acc44d3ad4556cf1088eb35325a5d08e64f2e7e070c65669ccc",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -402,8 +402,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "15798dfc35c65c74ebe3bc4a62a2e11ac42072a04bf3941b5d703a03090404e3",
-      "candidate_set_sha256": "36c8f70c7c9b0bacc9282923863c218e70409ae55a4d233f8742bb44b67a9340",
+      "pack_inventory_sha256": "ade9c5ecbbe1583c9fb8cd3a6bc1ca28284bf2be089834b10001c091ee2ac744",
+      "candidate_set_sha256": "dd47442f6c42b9f38c16df2ec945590d7a488a03f6d4c4e08bf7f8919b662275",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -414,8 +414,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "cbb15348fc0eb1e5e306f3b865799c1d9022c89843f729cf405a0df0fb7d0961",
-      "candidate_set_sha256": "16d662871de7d8fe5a0a4b38e4c6495e3692c72021ce2c8bde8add9707afad14",
+      "pack_inventory_sha256": "50d9401d90c47d76f61f77186cfc0f05a95ae0e52c9f15880f4f1385a1c2dcc0",
+      "candidate_set_sha256": "37afbd9f9f286f4ecdc325786743db12763f659ca917fc8bc0647f6c0af95e32",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -426,8 +426,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "9d4c1895622933943f2e2c9ec26e1c7ee684ad4761ae613a43b9955e5f3dcbbd",
-      "candidate_set_sha256": "a4ac55e50e7eaf2c2beacb378312a609c7994716e88ebf3b25486a3be0f631cb",
+      "pack_inventory_sha256": "8114ef6be92624c42d0f7bdc701cd1ce225ec47fcdbe9d0a394aa371a5dd84e4",
+      "candidate_set_sha256": "3bccce04c770a3c9c802c9e46c2eb8cc78792313f5e248235bff80f085b25af5",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -438,8 +438,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "adfb12e62053443bd6f66c2869bd8a4ab5cdc6845f47d13a919d9ad628df8332",
-      "candidate_set_sha256": "f3afd037ea719f6af055c3e8a083dc79d24b64476d6f91346bd4df4a0ed5cd55",
+      "pack_inventory_sha256": "44735b1f81ab6e9f91cfd4c16432b19b84f43de76f043ddff586277dbc3bda48",
+      "candidate_set_sha256": "7862fe1d94f9027aaeba66747c649061b70838c0020a7c46b60e4f8380e3c1ec",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -450,8 +450,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "12d0dec412767ba6e7f91974eba3ba50b6bb089581f4d8c497e7e3a0b98fd7be",
-      "candidate_set_sha256": "4aa2e90944d30b6e95ad6f06fa2653e29939c216f4c190a84d8648993d22ed7a",
+      "pack_inventory_sha256": "5201e009edb34d2edb1f7ba546fb7fa20cc23cb37b6d0b0eb38751b882ecb150",
+      "candidate_set_sha256": "c42eb5ae604e49c4ef70068f02d2c9c1a80b5e3ea6ac1b67307c9e06a6769d84",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -462,8 +462,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "0adb0d7089f57f300d6e880407957e7db72ee4dc769e72561add30acc3ecad8c",
-      "candidate_set_sha256": "8f9be52964b411cf319a7f7f6f385cb53251a11fdf97cb74cf71cfa280562de8",
+      "pack_inventory_sha256": "667f31ea77da597df2070c80c79d4fec3beb1e7ef7bf8d9ccb36384dbf10c33e",
+      "candidate_set_sha256": "4bae1978aa896a304a7a2b7263e06e4ca5ace58a5cf37c586228b78910d7130e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -474,8 +474,8 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "a148b8810ac65bc45ee8eafcd96bf301e5a843e637e7fa526066f4b7cf5ca11f",
-      "candidate_set_sha256": "db2b940dbfffc9d07f432357d578085984a700f6d677e6386cda3480d97a00fc",
+      "pack_inventory_sha256": "b266efa8a1004ecb477926a938122bcf5779315054964898546ccaf958bd73b8",
+      "candidate_set_sha256": "acfa1e742fd121e699ebdbe7507627313363289d221fea8bc69cd91d31c39962",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
@@ -486,660 +486,636 @@
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "c537477ace59a531fa93295de69f40fae2901b1b19d5628017b9be3c8760f3e8",
-      "candidate_set_sha256": "11fbb9f82d79bfa3dbb1968f5c41cdea2f24b0db5fe22064586be2253c69921c",
+      "pack_inventory_sha256": "ef546ad672645504dad8b27e6edd822b604a1459faffe2b5fdb846aa2968f798",
+      "candidate_set_sha256": "ae01eb3723c773675289f96a78418b928c3c030b78c96f55621fe5cad81055e2",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
       "rank": 31,
-      "pack": "exa-pack",
-      "candidate_skills": 30,
-      "skill_count": 30,
-      "candidate_basis_points": 10000,
-      "verification_grade": "A",
-      "verification_score": 95,
-      "pack_inventory_sha256": "6ff12ea6588f79965bf3beb0bc2b7c34e3769823b7fe97682d1e2e90f3a24274",
-      "candidate_set_sha256": "4369d9858f2d3aff3934e1dd5b53bd714e640e77200a758df378e963770aff58",
-      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
-    },
-    {
-      "rank": 32,
       "pack": "clickhouse-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "c77a236a6ae501ba364326dfa0fd6a5f90caeb2a27a5bdc54da89508eec6d941",
-      "candidate_set_sha256": "67a50d3858721113d77792abc074343b39cd71dc4e275ee832457dead1053548",
+      "pack_inventory_sha256": "365289fcd00393fc17e3ea3c710b5fcec954da272c30d3962794571dc8283352",
+      "candidate_set_sha256": "dddf489d2df924f2ab87d58cf83e19d1cdd02c50a799322a7171e83ab7b122e4",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 33,
+      "rank": 32,
       "pack": "evernote-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "e388779545a35649818f6a2ef30f0d7af3d384949fb9dd2eb498392c5a4a8344",
-      "candidate_set_sha256": "bb3a8a4bb2a2ea946328b1f9dc6fa185eefcc1a1cb79aab039b58f4505a9efdd",
+      "pack_inventory_sha256": "b01669006c31b79436d9557441029eeff9ffb68551c50b62e80689306f90352c",
+      "candidate_set_sha256": "ef96db6f0bc655f76ae78ee7039d6792239e7973b5d3b15b388dbbe8a16ad03a",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 34,
+      "rank": 33,
       "pack": "anima-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "90d3b40a67593b04a715ba5fc8f242f3663ce53c4f64b7557eda7799e2525781",
-      "candidate_set_sha256": "e8959427ca0d136436aa8bf00775337fd0ea233b590df8406b949a9a1720c26a",
+      "pack_inventory_sha256": "608b01911919b0bdb78b717b1e9841acae053ed2cc94fbb3abd5baa33e5ed409",
+      "candidate_set_sha256": "5bb530ff9295b37381d6395ab3b9e61cd465d874f2b210c3d4a0aa0af7787039",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 35,
+      "rank": 34,
       "pack": "apify-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "a14ba3829f70c5e606185d30f7ae0b37ca331f9c4211f9761d57fbf036da99d0",
-      "candidate_set_sha256": "40eb6d1cb2e4c391d5e1713dde561058eb9cc7e3392f5cb1e8d88768e978a897",
+      "pack_inventory_sha256": "8d6e549dad336e72d9f9d6949ea8aaf64d22a6d42e18965a70dc3d7749c52027",
+      "candidate_set_sha256": "8b800aa3de300ca2878002050612a15d1fecae6592d9709f32e00462a4804dfb",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 36,
+      "rank": 35,
       "pack": "clari-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "c953738b43d58f05441eeb821c6a55bb9406a60f3f81ff8eaa44f996754431e4",
-      "candidate_set_sha256": "fc702ab0e6a82ea9b429dce19accbf13e7182ccfcdf495ab299d97236532805e",
+      "pack_inventory_sha256": "da76fb842452d7388caab70f7e87d496ffc37fa9815ec274d4ca91cdc07fa8fb",
+      "candidate_set_sha256": "667ac54edd7c8f066f294bde1f1c0ba79643f3148e3d2096a2f92f8c26cad811",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 37,
+      "rank": 36,
       "pack": "lucidchart-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "cd02d081f6e099eb390fd6f399a7910e670149f2066288b15611633aea903bac",
-      "candidate_set_sha256": "d145243003a621b6f6b601d57449d75fb18ae1dedc050a579302a8dad37606d5",
+      "pack_inventory_sha256": "92cfb463989c3c75e44fc819440fdcbe9f1b0e811b998253b9feb530dad9fcd0",
+      "candidate_set_sha256": "63d6d3cae49ec3bdea08fed0bd6f4cc4258becbe0bdd3b1161d90d2c52d7568f",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 38,
+      "rank": 37,
       "pack": "persona-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "bb6e0d4b035f9448b2f15e040d2b1c4ef72f92abedeb614bdf2f3fd6f401049c",
-      "candidate_set_sha256": "ac064987854aca6f3103fad075d8a99b4b69264299aada22e890edfaa149dd4d",
+      "pack_inventory_sha256": "6dd920b7ac41d631193d24446968ff282d979e60c77a4332590192e144137572",
+      "candidate_set_sha256": "a8071b6e2feb53fac9e007d2463d192a7ba77b1425f5a689bdb52f1262271970",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 39,
+      "rank": 38,
       "pack": "runway-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 95,
-      "pack_inventory_sha256": "087947168b4c928b184ec1f3a1a51ccdf76ff7165e22420e4180ac88951d8109",
-      "candidate_set_sha256": "cb4a6de9e83dc30bedca0bdf241754806d4a4514c2f44b6a655b6e9b809b454b",
+      "pack_inventory_sha256": "99c94f764017485dba1c564b5df450f5eb06c357050513d9ee376704385af48c",
+      "candidate_set_sha256": "0c2be42ec00b0b0734e59cc8f8bcfb0651897678c3e343beb617d5966cf15392",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 40,
+      "rank": 39,
       "pack": "fireflies-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "7d96b36206cf51f947a69848e34017c8c02213a5147c8c4f3d40eb3112447afc",
-      "candidate_set_sha256": "99d401ad1e407e52035c60abecf5cac7bd5686b5e6e0b88ba6c29a641687c4a2",
+      "pack_inventory_sha256": "31a062449e4b324e642982c667f3932ccd42c025c9aea7904a0bb2afa552a4be",
+      "candidate_set_sha256": "25d9f8d743a8ccf7ab8ea2618dd4925dae9b81a2cdc9532f08c5438895eabf1c",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 41,
+      "rank": 40,
       "pack": "intercom-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "2992f4b41c372738802687a2bf639f5e695fbfe5cda7cd6eb2ede47a0ad4e335",
-      "candidate_set_sha256": "82d4a9ea0bc4db83b56f1f73a9e2e6ffb9c6e33ce01f3d6beb834da63d7ba9dd",
+      "pack_inventory_sha256": "f856228a08ac1a3a086f70f9d1907940cd84506ec77e0237a2c49aad875d2ada",
+      "candidate_set_sha256": "840c8f2f6592b32f6d737be893bf6d8d1be874d3a4e135fc9a19e3548210dd58",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 42,
+      "rank": 41,
       "pack": "klaviyo-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "d1a353a3177857bd32f0c89868daa3e4492db0c9ed4c25e0ffc1c7402b7e7572",
-      "candidate_set_sha256": "15d4f6a6979b1afa5aa952c312c3095ecda315e32238af58e51a9071f4a70c17",
+      "pack_inventory_sha256": "737248e3e440555f989789cc67d4e6af3a26893c81642236fb464c0f43fae1a0",
+      "candidate_set_sha256": "0688c98472384822745f5856c8b98cd6a91072e8f933032859947d7ebe3b7b1b",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 43,
+      "rank": 42,
       "pack": "lindy-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "3f1defe84a38ec489b92a02cb30424a6f1b5c5d463728d616cc32f2fff3fbee2",
-      "candidate_set_sha256": "d72145279125db8aa3c477d77d9f5a3e2ce5511ff4a8e312c75269ea9efbf0c0",
+      "pack_inventory_sha256": "4054e5e3b3553223939e00024ce4163b6878d08c829898b8cd2f6e2b212dff63",
+      "candidate_set_sha256": "49cb43778971b61b6bdb31d519a5ebb8be1b2ec8806437f4b0304e598e81cdeb",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 44,
+      "rank": 43,
       "pack": "elevenlabs-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "bbdf8811c0a542aca965a5e856b3193fa74c37af5008ee12ab538d7c6e22a20f",
-      "candidate_set_sha256": "8d232aea0bd8b447e4113a2b44ed8751ee66444e5002bcec2a3d78bcfe771cbc",
+      "pack_inventory_sha256": "8a50deed4f3d2ea9e9bd32c6959ac9d7f9cc84bd6deac1ffc8087a8f3bfc5a63",
+      "candidate_set_sha256": "b7d9a86569bf94d1d6a9de5a11259ff330e8036553c8e43268f779552cca3068",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 45,
+      "rank": 44,
       "pack": "flyio-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "1eb8922dab8f62626df88676eb31b76b5c328742511f55182cb54b4dc07900b5",
-      "candidate_set_sha256": "127d3f9357e2d4a7ec50c8ae5b9199fb68d77f8e2a98fbd89a55056df9b1c191",
+      "pack_inventory_sha256": "f52ffee023d332f5db6c5acf10d8642834d34150d50ef122c287ffcc93af8a49",
+      "candidate_set_sha256": "c9435d784053716d6f03d798dc96b0fea68e6b244e48fde5803fc0735a7cd4be",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 46,
+      "rank": 45,
       "pack": "windsurf-pack",
       "candidate_skills": 30,
       "skill_count": 30,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "77c555c793d6ea554e693ae6cf633d1173a3978836ba3df46c90fe6046be8605",
-      "candidate_set_sha256": "8210f192752bf4e36d03fceb425bedcabdaef4bc42f17ef201bf3794bd736012",
+      "pack_inventory_sha256": "caa1d5b4d5bf7a4ecb703db68b9f83a43618831813e55fe660c8732afd9d01fc",
+      "candidate_set_sha256": "754ce862a8100e0237d0749e2493d3fe9f6fb7675c5b395b0f7e33c7c4e99ebe",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 47,
+      "rank": 46,
       "pack": "groq-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "8da6e2f3c04c595e8d047fe4189fe7e90512acf5aefa2d3e8caa394ac8bfd15d",
-      "candidate_set_sha256": "a541183abfd8ac5e0adb698592bc41239d386c2e586d24ba7b2e6395fad4d392",
+      "pack_inventory_sha256": "bf523ed275f6f309d0956e2a54b86b4c886daa55335ddd8af5a5c39982fa3244",
+      "candidate_set_sha256": "4bda34f5d69daa6fc964df567454a70657f6492a8fc9b5d43b7e393e9a0798a2",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 48,
+      "rank": 47,
       "pack": "bamboohr-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "a3f3084e3a4e338c38da79fcafd0611fee089e2a92ccd7952c403bc7b2e5799d",
-      "candidate_set_sha256": "9fd92a7c60a1018c22a4383e48bfae6088199490e89dc7cf3adcb1904054d5eb",
+      "pack_inventory_sha256": "e4406dcd9ab54e1ac64905ec147e9a4531894afde3ff50d35992d5cec6ae2928",
+      "candidate_set_sha256": "1a1da20cfa8bf030075666ac23d344d8647b4dbc424edf87d38ee3043de75b29",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 49,
+      "rank": 48,
       "pack": "linktree-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "9a81c31e92abd085ae16affe6317a7901472382053772460afaa63c0fd18e4aa",
-      "candidate_set_sha256": "bc790a608486fd115e09ef3e22810cd80f6341b6e49384e27630b6086cd8a09f",
+      "pack_inventory_sha256": "e0df2fa64935c2649231a9da1feb0fb26c8cd1c42b4f0b6a6fe8605f17643623",
+      "candidate_set_sha256": "d08c654b2cda83b7b9a9d052dd3b93e0ad6362cebe103041e8bedb3a358ebcfe",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 50,
+      "rank": 49,
       "pack": "techsmith-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "2203d4faaddb989ab696b4f8682d69303eac7d6736827a1ad822ffdf83d40f32",
-      "candidate_set_sha256": "02104c75c2fead1fdef7a06015185f19d414096926fda449de067675246f1a1e",
+      "pack_inventory_sha256": "4e5f8c1239e778693ad045361a0d7573bf5cd7a939031ff6554f854823d8159c",
+      "candidate_set_sha256": "5a2b1fd966a78c21d2bc0388b184ea178cf36a86e1e9dfa66f6be9305152efb8",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 51,
+      "rank": 50,
       "pack": "together-pack",
       "candidate_skills": 16,
       "skill_count": 16,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "ae07ba9432db68f9b96a98ddaed2fbbd020dbeb8b132ed06185b177717ed3ac8",
-      "candidate_set_sha256": "8f4e8683525c543a2b19c21dd83b4e848c7ed73bb6da86b3a1fb839ef115f070",
+      "pack_inventory_sha256": "53ce95a98343cc665ffcdfebea5542012126a72e9ac5108067831d7a9a08c381",
+      "candidate_set_sha256": "4b44eafc73f29077c36bf5d6caa64d4bd48a8d92bf4dc05d13bfb7b0afab58ca",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 52,
+      "rank": 51,
       "pack": "remofirst-pack",
       "candidate_skills": 12,
       "skill_count": 12,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "93f23429d44fb68e96d6507e8f5f317b1d01d0611bf92a7b24d5a691112b124e",
-      "candidate_set_sha256": "9c1ea43b32f974e550c27f1ddb7ff9b5a25f805e8ef5ccfcc7c797c73fb4fcae",
+      "pack_inventory_sha256": "e7f179976eecbd4c3daf3c3b72f85caa5b8f1afb10b5ace77fd7a65d43b008c5",
+      "candidate_set_sha256": "359141b1258916011e47e9b665ea3dae8a1ddaf708702025ee341eb3efb437b4",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 53,
+      "rank": 52,
       "pack": "adobe-pack",
       "candidate_skills": 30,
       "skill_count": 30,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "bb20d28f8865517cc2c7a3e83725591ff70625f92a020ea9bd86c3f8369011fe",
-      "candidate_set_sha256": "c22c0a9f8c71460fd26f5c1d0378235c7ce94c0249c280dec20bcbb8ad286e61",
+      "pack_inventory_sha256": "7ee48c35285d1c488d621492a39df65d45c0367fc87bfde92627f42b559fedc5",
+      "candidate_set_sha256": "ae3b44be51933dceb097d62d79c9e0065c2fc03d036ea00240bb44a147a454dc",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 54,
-      "pack": "firecrawl-pack",
-      "candidate_skills": 30,
-      "skill_count": 30,
-      "candidate_basis_points": 10000,
-      "verification_grade": "A",
-      "verification_score": 98,
-      "pack_inventory_sha256": "efb38da4e9249305f3024aaf6e6fdb4bcb98032e7dfe487c47e36b6128ca3e8d",
-      "candidate_set_sha256": "3ef651b03b2f7e74d4f8b8c51463d2f050f27c801f448ab500701483b8827f06",
-      "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
-    },
-    {
-      "rank": 55,
+      "rank": 53,
       "pack": "coderabbit-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "524d4047537bba37931091df066f95cc8ba69dad8da8cf4f9bcb220200f92336",
-      "candidate_set_sha256": "4ecf6f0159ddc1f962a0b8430e68fd40c80a71bd02ab664c303bf64430525fcf",
+      "pack_inventory_sha256": "4c286ca7a845d1e9d39c866d2e17101be29fb16000db6c8079dc6c461177f06a",
+      "candidate_set_sha256": "bf582325c84e8a803a35b3a1167a1f4446fd0fde8a7802979a6961aa7da63343",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 56,
+      "rank": 54,
       "pack": "ideogram-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "d20bab538bb1a59fa4adbe8173f6d5ff376e390ba82182cbb91ed6315c8d4606",
-      "candidate_set_sha256": "65cf53df21541ec6096a4634ef8dd6c4ca678731458d9c1ecdf00edcc8de9106",
+      "pack_inventory_sha256": "981571bf1d33d1b7e527376cbef5fa803c58917e79aebf0d1890acca8869fc0a",
+      "candidate_set_sha256": "99c85080caf68839c3fe60025df9645b8c138a2029ff5e80c0a2ae123df44be0",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 57,
+      "rank": 55,
       "pack": "instantly-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "8e1d99ccb04e13bd57f612379bf639e3ac50e2765e736673ad409c3e7af20aa8",
-      "candidate_set_sha256": "0c1bf36f525947a7820728a64fd23243297207c7ca5dde9944ece8e569fc4d65",
+      "pack_inventory_sha256": "170431f6dd5a40013cd42e3b72dee394faa531f55e6a46dd89b02f00be1e455f",
+      "candidate_set_sha256": "0e02c7c79b04f26a3cb11601d74f9b61eeb9b81f7aab5b80b152c735c19ed8f2",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 58,
+      "rank": 56,
       "pack": "palantir-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "45c22ed7116b9d3935cd627e36939c148f341b52b65cffb4f4fd76bdc7c3b843",
-      "candidate_set_sha256": "9648fdcdd87bc1ad91a472d0a3413331f4c437fa9fff5ee70454495520c9e563",
+      "pack_inventory_sha256": "d232c154777aa054a1d6f188083bae39f0ba888dd5ff13f83a7a28f5054f4350",
+      "candidate_set_sha256": "5a224aba89551c2262ac93e57e0717bb7fe93a1ada2fbf264b883ccb12c8bbe2",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 59,
+      "rank": 57,
       "pack": "ramp-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "e43d9bdd89255772d3b7f268601e3e99bb17397cc708eeb0075a4ba67835487d",
-      "candidate_set_sha256": "5dcfafd9ca6f98edb624c0ef57b6c942a025c669ee83aaa40101096b72cb7286",
+      "pack_inventory_sha256": "16bb7a1862bdc5a21263d0e1d7587cf0cbe66bf376cc9f9adc7184e284805a99",
+      "candidate_set_sha256": "a48525d322722c8de280e55bdd6d1bf52d01363e56c42eb18769e012c52123d8",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 60,
+      "rank": 58,
       "pack": "abridge-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "f5d0b27ca3395e70a0a4e769ecb0096c4e69c07be3c3784153e8494bae869fc2",
-      "candidate_set_sha256": "9b3546f03c91eb03329b6edeadc50d54c51f9edd6fda4dfbc081e2f17255e8c7",
+      "pack_inventory_sha256": "86465eddd34b6e8f708fa84b84bfa496e066ebe132acf39e5dcb27dfecb63eeb",
+      "candidate_set_sha256": "97b7ecc19dfcdf8f3993dc2de949c2a8cb39fe0a65294c3a65bc4f06a286ad8e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 61,
+      "rank": 59,
       "pack": "attio-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "42e0d258a210f6fde584313926e8f415d29f377efbb8a93f3f26263f925cbf62",
-      "candidate_set_sha256": "129910fdb57152bbf026784489a54f903155ac0d55874566e2abe802fbfcc078",
+      "pack_inventory_sha256": "f45eeb4ba014ec707b0622504b256a5224a09be1f048ab52dafb912eb6f3c26b",
+      "candidate_set_sha256": "a225732ea3846bd0bf3cc50ee60c3b6db9e541fc1ab7508cb5115f852c2e5fbc",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 62,
+      "rank": 60,
       "pack": "onenote-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "cc9b19d076196aaf690d4ae8f14098e9c1334cbe03a66cfa4342d887cfbb219a",
-      "candidate_set_sha256": "e60f22fc93b87d49d8b122003361d14a1f40b60d26e31a47a853b689af933f9d",
+      "pack_inventory_sha256": "69d443b02a4780b473d73517578d22b0ce5e06344376e0388639c4b179b2963f",
+      "candidate_set_sha256": "801ef6f377cdcc081d7a5e2886da2123fb4375c1f689924449bb02b83096f0db",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 63,
+      "rank": 61,
       "pack": "salesloft-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "09e2e20d5c525f0f536a550665801d4a69af5f89bbbb50b2793356025d23e245",
-      "candidate_set_sha256": "e670b8c54d29717de6413c33d4844f9e8df157a8f839dce8eb1756303cb485fc",
+      "pack_inventory_sha256": "5149fbb6785d668d4ee8eedb6ddcf9879188db9f5a5cd5fd97494effa25468c7",
+      "candidate_set_sha256": "063074596b1921c944a20e909f12f933aa0de38db9bcf5cc62fe6251ada7f2bd",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 64,
+      "rank": 62,
       "pack": "stackblitz-pack",
       "candidate_skills": 10,
       "skill_count": 10,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "f69ebffa886d97945fcddbac11adf62c9aa0aecfcb506e273acd7c2a883bb696",
-      "candidate_set_sha256": "e49777b09c80d32937872422735d71f3746f2920b567c52543597d85ec98c183",
+      "pack_inventory_sha256": "24504aa9297d5407d70a39f4a80f7662dc381a6e65b2451c463989ac97d9e7ad",
+      "candidate_set_sha256": "2133f3be06a8f920122101008d28d61afff927f938e3adac3e19d507a3f2be55",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 65,
+      "rank": 63,
       "pack": "algolia-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "635a15a18922fa9f321e9c387599266e6a067f1644361fe60e7b788cc819c6eb",
-      "candidate_set_sha256": "9123636316bd41a69e5c7c74efcb7ecfc9e376aede1f72c4e29123eb3c6769f8",
+      "pack_inventory_sha256": "21a4404b34334fc9535b8076d7f4c50425532675fa47160a5326fb6d850a7a2d",
+      "candidate_set_sha256": "8918399d7ba54040665afa4820adc88bbc7da0ac5617ebdfc6331373c9e8478f",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 66,
+      "rank": 64,
       "pack": "clickup-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "1a4550850c3b68854beca09fc49341c37082101621e819d0c94e9c5b927816e5",
-      "candidate_set_sha256": "c3eeba10f88426f526e4cc11f0de02091399968ab1d4d3d61160a4cba2893c9d",
+      "pack_inventory_sha256": "c1f8edf6a28969c5ead1dde462c87368791f9073ad1dd7639b57a5f98f3ca8e8",
+      "candidate_set_sha256": "62c8150906c980846244812dca62f30d966de35c9a6ae1e45e62f7bb1e9dea51",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 67,
+      "rank": 65,
       "pack": "cohere-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "ffdd8a1c39d83134f4159d292f4cea212aa4bccc3df68589d2c89b70ab45838e",
-      "candidate_set_sha256": "5eee25df552faf7c20d4ab177104480d79f7ce20b3e7d82e417e0a6059e1a07d",
+      "pack_inventory_sha256": "05481b14e88cb737c349b5b52b94e68e390e77c42fe2352a6c3090700f4ad3dd",
+      "candidate_set_sha256": "6694ba2d3ff1baf0e6c6907afe0f82a3a297ded8a93965d16e4ef2bbfce91355",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 68,
+      "rank": 66,
       "pack": "miro-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "a07aa704174828fe0a08c2f25aa8125463b1ad993eaa33db9fe5cd727c49748f",
-      "candidate_set_sha256": "27fca406e8ef4a626131bf6bb1f93ee35588038b05968870507f274451b40348",
+      "pack_inventory_sha256": "0640ad789c4e47da99b4ce0e4e889b649e174f96cee3ded0afce9b4078e7ba7c",
+      "candidate_set_sha256": "39d2bad186b9247695cab9f842f6e9a788bce1673b0196e3659198c6e6d4f59a",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 69,
+      "rank": 67,
       "pack": "openevidence-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "802aa810bed5469f39f9bec1a4cbf05fc1faab8f6e2c19fcf1f4b63e5c3412e2",
-      "candidate_set_sha256": "7bafddfb0c9750bff2edeb76fd323bc1086eb66916f3377ed9d1d742c95a9c9e",
+      "pack_inventory_sha256": "567587da5cc7251be09ca6f4a996207596a0d4773441750c42ad3d569b9d8f77",
+      "candidate_set_sha256": "63190ab4c4b235fd55f258c93de54f199f2473c6410d3fdb2b58af6e0c8bff69",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 70,
+      "rank": 68,
       "pack": "webflow-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "e4fc973d418169d3a1871e1c5f44a31ada15ffe6fca00f6837b3fe973eb06cca",
-      "candidate_set_sha256": "0f31ea6c0210e91a6d5203543ecffcca22202a0822263b4fe4ddc01d0d139495",
+      "pack_inventory_sha256": "4c93c14da325ee446a4e6a8ab07eb4823a84cf65d3cb7fd944606a17c8e06994",
+      "candidate_set_sha256": "f13f6d782ff6f07ed35a8e2dff90c951eb44172f8eb93a1cd1c70958db092216",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 71,
+      "rank": 69,
       "pack": "alchemy-pack",
       "candidate_skills": 18,
       "skill_count": 18,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "a6b755664888c71793669a737a6f860b54bab82c50d4015f94a216da70f2fe3d",
-      "candidate_set_sha256": "9f2f21841b22d497c931c024fd1dc0ed7fb0cb926fd66cb137dedde5b4f1ba2e",
+      "pack_inventory_sha256": "72046a2751a584064959a3ba2bc9f5ac87cd6f0fc44447a5a375ab3bd985b53f",
+      "candidate_set_sha256": "bc81ac0c0206d512649936eb057711529f1b6f9bd8be93b58ed703afe8d503a8",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 72,
+      "rank": 70,
       "pack": "taskade-pack",
       "candidate_skills": 8,
       "skill_count": 8,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 99,
-      "pack_inventory_sha256": "04c9d1b22ff6597e8cb3f402741e4530a5380612f8f440a546620689956896f9",
-      "candidate_set_sha256": "36b621cee0e9b11352e44b2d04dd4434197b6c858c3114a1bef188f535e014b6",
+      "pack_inventory_sha256": "eab4434ed64e85e1252c6fbccf38ec62cc3037d95c2a02a4e03551dff63d4916",
+      "candidate_set_sha256": "9ad03ea0d331a891a462e769cd55e6cb0048e6fdc54f14d50c192fca67ab5a7d",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 73,
+      "rank": 71,
       "pack": "linear-pack",
       "candidate_skills": 24,
       "skill_count": 24,
       "candidate_basis_points": 10000,
       "verification_grade": "A",
       "verification_score": 100,
-      "pack_inventory_sha256": "2aa3e2fd8a877af8b04ca445d9aa83176651d88f6550d8534b41e59868a4e0d3",
-      "candidate_set_sha256": "50cba3f7e8f6a3dbec08c35c3d87f9913f7c266e17eef053bfd3ad9922eb222d",
+      "pack_inventory_sha256": "3aafa4fb6526c2aaa77bcadf38812a293dd8d838e7ddc4eb2f9b6c96acfeaee5",
+      "candidate_set_sha256": "f4808ce981e44181d44504792ab94f96b6e9c0c9dd7a863c73192e27058aba2b",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 74,
+      "rank": 72,
       "pack": "claude-pack",
       "candidate_skills": 30,
       "skill_count": 32,
       "candidate_basis_points": 9375,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "b2c919bfa074f4775a914b3e815a08f1de9b73170c3529f0be2951ef7e4d19f0",
-      "candidate_set_sha256": "b5df85f38d3865802548aa6d120b14dec40ed05ec5f438353c3e1379c67f8b49",
+      "pack_inventory_sha256": "6fe5d5f0b0f7ccdf330679ab2239a503a63cd901409697ec133c317386adb7f3",
+      "candidate_set_sha256": "b6edbf6037e0c399998fac7748e43140b16046a9708074e76bdfef383364b709",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 75,
+      "rank": 73,
       "pack": "notion-pack",
       "candidate_skills": 30,
       "skill_count": 32,
       "candidate_basis_points": 9375,
       "verification_grade": "A",
       "verification_score": 98,
-      "pack_inventory_sha256": "a600b89be7d774ac3057024735f4d0dfd26e14847662d53cee7641894cd044d2",
-      "candidate_set_sha256": "6e5cbcb37f28781f28ae68c4c52e96947ffe879dab418f7a747e406e610857df",
+      "pack_inventory_sha256": "43e0b96d7ea86181bee12e9b25e0fc34a5752e32a5009028150bb4e5259f90ae",
+      "candidate_set_sha256": "72a771ab12e99356762e0061fd9ba92da7d73caf1f5a1fd0c71d7fe89c662e51",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 76,
+      "rank": 74,
       "pack": "vercel-pack",
       "candidate_skills": 28,
       "skill_count": 30,
       "candidate_basis_points": 9333,
       "verification_grade": "A",
-      "verification_score": 92,
-      "pack_inventory_sha256": "2edbab2bd3bf645ac0fc34bdf082448a0e1e40e9e85fa634e870b383e9f429c8",
-      "candidate_set_sha256": "5ff75f255254da6efbaa9f58372bc74a8166a8ad8e5af837cdf43bd58b45e359",
+      "verification_score": 93,
+      "pack_inventory_sha256": "f84ba97e6c3a367d0df64f4c05d78936308e927aa70197761e57db0e0551b5fe",
+      "candidate_set_sha256": "dc6987a735dd75dde14ae94c15b235c02f4855e8dab2f7ce256aedecf920ee6e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 77,
+      "rank": 75,
       "pack": "supabase-pack",
       "candidate_skills": 28,
       "skill_count": 30,
       "candidate_basis_points": 9333,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "a9baf3172e046177fd482283d689c557ba0e2d68e74243e328afe954953dfa7b",
-      "candidate_set_sha256": "3c3412db515b009c1d2d3a5b14f1b8059ae68a2523d112d0924bfab06c2e7c70",
+      "pack_inventory_sha256": "4415908371850d50b0e74c96e20bea58f5880ec7319d48831e8ec3a82e601968",
+      "candidate_set_sha256": "cd9e1c1c1ccdaa40c498b691e72410bf57647501ef7ad31167eba1a9c4c23333",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 78,
+      "rank": 76,
       "pack": "oraclecloud-pack",
       "candidate_skills": 24,
       "skill_count": 26,
       "candidate_basis_points": 9231,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "19ffc62be07bd4e3cde2c72cd8224888fa727173de0842b80c533f9a1f974127",
-      "candidate_set_sha256": "220d578bb73e002a75fb1f90955757a4685092f605af11836b06b6b0ab060be7",
+      "pack_inventory_sha256": "bd516ce6015b8d05a4af7c0ae13d983cb2b1f2f171444b7f5bc60478227d7dce",
+      "candidate_set_sha256": "f28d0b2078bff5c2eadcea9c56434e11a1ef9c2947da0545d0defce64688cdfb",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 79,
+      "rank": 77,
       "pack": "navan-pack",
       "candidate_skills": 24,
       "skill_count": 26,
       "candidate_basis_points": 9231,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "05e1a03d14bdaeb011aeed8b9c173916e87bd95e164a7daa074a598d08894796",
-      "candidate_set_sha256": "daf097a4d6f435be9201a47f2dd92e2f4ac3ad66c859f3b854ac88209f6497f6",
+      "pack_inventory_sha256": "03d1a4d504b00a0eec992fec57a18ab1a16edbf04610cf70d04c2afd9dd348fe",
+      "candidate_set_sha256": "1b264608e40f0f992636101510f9e508bc4c8f5b9396608c4d5008fef275e2e8",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 80,
+      "rank": 78,
       "pack": "sentry-pack",
       "candidate_skills": 27,
       "skill_count": 30,
       "candidate_basis_points": 9000,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "bd9dd8c0da0a0226d6bee8eec518d78d5c7f5c331e4348b051748b3ffcea220c",
-      "candidate_set_sha256": "229785ad58012961710171e4e2dfd46f6ca74ea768a190b36f85ebc23699f4ac",
+      "pack_inventory_sha256": "d93f317ed946a9d3789b1cc51c39e4ab7b90351a8bf24cfddc1fb66debfa39df",
+      "candidate_set_sha256": "a6c03470b568af4e0ad91a5d800e7ffe6b839367a1081487416c3351e335aec6",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 81,
+      "rank": 79,
       "pack": "customerio-pack",
       "candidate_skills": 21,
       "skill_count": 24,
       "candidate_basis_points": 8750,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "252d24c71e1655c03b37d8a5509424c4ad6ba9d2d12808a9e2e6cada4c846c16",
-      "candidate_set_sha256": "4f20fe4b74e41b2f27a9870c14a6506a94fc25abdab6b88240d0d908f4476222",
+      "pack_inventory_sha256": "c98ee5ccd36146e7800092dacafdf9920e2d80b26d90816c170186aa0c6f4c7a",
+      "candidate_set_sha256": "ea27ccb8803f3f6794c8313b712e3bb5ebc36e56acfb88f0bb19b7f91352a276",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 82,
+      "rank": 80,
       "pack": "shopify-pack",
       "candidate_skills": 30,
       "skill_count": 38,
       "candidate_basis_points": 7895,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "fca6a2bfa1ad9732bfe1b53ab6ad2c103ee49a25c768185a7e969d8c83ca3d84",
-      "candidate_set_sha256": "a12054f6f6ab230db93a682d876a919a455da185ba044a32713d107f84a5f018",
+      "pack_inventory_sha256": "2ffa47238f1ae8759feead5a2c9d3d33c74e034cd8012d74676da0c5f9d5056a",
+      "candidate_set_sha256": "ea7748ae63e491bd274bb18bea41ab1bf5a83486ed8604f5684576fdf5873180",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 83,
+      "rank": 81,
       "pack": "langchain-py-pack",
       "candidate_skills": 18,
       "skill_count": 33,
       "candidate_basis_points": 5455,
       "verification_grade": "A",
       "verification_score": 92,
-      "pack_inventory_sha256": "49c53602087a2836dd53e52323c25be59c2acd53ef9d4392e15ad6e2c6ab10bf",
-      "candidate_set_sha256": "608a0273aa77a1d55569e068c7805b981981ffb08d2ee175799f207b6ee50d9e",
+      "pack_inventory_sha256": "bd81ba35336ad667b6433a6b675a5186527b1d286ee44ec2154cb619ce7ee4d0",
+      "candidate_set_sha256": "6693fe33ed1c6187d32b9e83738d4be816d0962d563ace7e0752767f2de2f93d",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 84,
+      "rank": 82,
       "pack": "guidewire-pack",
       "candidate_skills": 5,
       "skill_count": 10,
       "candidate_basis_points": 5000,
       "verification_grade": "A",
       "verification_score": 96,
-      "pack_inventory_sha256": "5875fedc6e9e4edefb3b5af23651dbe0f13cd813d73f96db8e1bcb773de803e6",
-      "candidate_set_sha256": "17230f3e3e8528e7a5ffad54666d403bd05fede3f84798d32e12a17dcb87053d",
+      "pack_inventory_sha256": "7e9fec5bbd7d7f84116a0c4ebb0d8ce2c3ff1fe413248996aea5981bd69b0552",
+      "candidate_set_sha256": "82699a9c8a513e46b51852c524061d4e1c05b65e2c37615a229485fa8e97fb2e",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 85,
+      "rank": 83,
       "pack": "coreweave-pack",
       "candidate_skills": 6,
       "skill_count": 12,
@@ -1151,39 +1127,39 @@
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 86,
+      "rank": 84,
       "pack": "klingai-pack",
       "candidate_skills": 12,
       "skill_count": 30,
       "candidate_basis_points": 4000,
       "verification_grade": "A",
       "verification_score": 97,
-      "pack_inventory_sha256": "739f0c5bc7eecb2e5a7e78e62cb4901019b93be11449eb0f5e87dd9eee76a83d",
-      "candidate_set_sha256": "746227e27f9d2161e8581899fa0b5218134fb967e9f4182830d598a0760f0715",
+      "pack_inventory_sha256": "be178f1267a65742bd94893d5878d3e94f1317024bbb7285ebbc5af699b0d32a",
+      "candidate_set_sha256": "54b5c6087744d3d165208a86b720233029f8efc2e4d21ef511de3770ba83c145",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 87,
+      "rank": 85,
       "pack": "openrouter-pack",
       "candidate_skills": 11,
       "skill_count": 30,
       "candidate_basis_points": 3667,
       "verification_grade": "A",
       "verification_score": 94,
-      "pack_inventory_sha256": "a5df85fca778422c78a1211e9da3ed6c7bd1b5b345a90f178aee16b855154656",
-      "candidate_set_sha256": "9197985460f46e9f8ad3520ab7ff5feb2c86b378e41c215783b4a189397b95b7",
+      "pack_inventory_sha256": "6a1d0363a4911552af314a1943bf21500979d2b1a534926daf6839f6ff09e0f9",
+      "candidate_set_sha256": "4ac7b54f8800122937bda44370cf1d01e811d89e7518a71a685818f4bfeab0cd",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     },
     {
-      "rank": 88,
+      "rank": 86,
       "pack": "cursor-pack",
       "candidate_skills": 10,
       "skill_count": 30,
       "candidate_basis_points": 3333,
       "verification_grade": "A",
       "verification_score": 93,
-      "pack_inventory_sha256": "aa236b69b516c00435359f1408fc56459dbfd38423781028b88683bd14b920dc",
-      "candidate_set_sha256": "764c0682ee816a986802d12cf0a4f9308555e6fc2afa0ffbee6b815f555cdf97",
+      "pack_inventory_sha256": "543bacbf575725f45ac9aa528922132b0dd024cd89d20c3d6d55b789449ec0a5",
+      "candidate_set_sha256": "8bcae4e7a5a73be3a0d20d842fac15192652f1273fa314886418021e5125945c",
       "next_action": "ENSURE_EXACTLY_ONE_PACK_DISPOSITION_CHILD"
     }
   ],
@@ -1207,8 +1183,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "f5d0b27ca3395e70a0a4e769ecb0096c4e69c07be3c3784153e8494bae869fc2",
-      "candidate_set_sha256": "9b3546f03c91eb03329b6edeadc50d54c51f9edd6fda4dfbc081e2f17255e8c7",
+      "pack_inventory_sha256": "86465eddd34b6e8f708fa84b84bfa496e066ebe132acf39e5dcb27dfecb63eeb",
+      "candidate_set_sha256": "97b7ecc19dfcdf8f3993dc2de949c2a8cb39fe0a65294c3a65bc4f06a286ad8e",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -1517,8 +1493,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "bb20d28f8865517cc2c7a3e83725591ff70625f92a020ea9bd86c3f8369011fe",
-      "candidate_set_sha256": "c22c0a9f8c71460fd26f5c1d0378235c7ce94c0249c280dec20bcbb8ad286e61",
+      "pack_inventory_sha256": "7ee48c35285d1c488d621492a39df65d45c0367fc87bfde92627f42b559fedc5",
+      "candidate_set_sha256": "ae3b44be51933dceb097d62d79c9e0065c2fc03d036ea00240bb44a147a454dc",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -2007,8 +1983,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a6b755664888c71793669a737a6f860b54bab82c50d4015f94a216da70f2fe3d",
-      "candidate_set_sha256": "9f2f21841b22d497c931c024fd1dc0ed7fb0cb926fd66cb137dedde5b4f1ba2e",
+      "pack_inventory_sha256": "72046a2751a584064959a3ba2bc9f5ac87cd6f0fc44447a5a375ab3bd985b53f",
+      "candidate_set_sha256": "bc81ac0c0206d512649936eb057711529f1b6f9bd8be93b58ed703afe8d503a8",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -2317,8 +2293,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "635a15a18922fa9f321e9c387599266e6a067f1644361fe60e7b788cc819c6eb",
-      "candidate_set_sha256": "9123636316bd41a69e5c7c74efcb7ecfc9e376aede1f72c4e29123eb3c6769f8",
+      "pack_inventory_sha256": "21a4404b34334fc9535b8076d7f4c50425532675fa47160a5326fb6d850a7a2d",
+      "candidate_set_sha256": "8918399d7ba54040665afa4820adc88bbc7da0ac5617ebdfc6331373c9e8478f",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -2717,8 +2693,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "90d3b40a67593b04a715ba5fc8f242f3663ce53c4f64b7557eda7799e2525781",
-      "candidate_set_sha256": "e8959427ca0d136436aa8bf00775337fd0ea233b590df8406b949a9a1720c26a",
+      "pack_inventory_sha256": "608b01911919b0bdb78b717b1e9841acae053ed2cc94fbb3abd5baa33e5ed409",
+      "candidate_set_sha256": "5bb530ff9295b37381d6395ab3b9e61cd465d874f2b210c3d4a0aa0af7787039",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -3027,8 +3003,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a14ba3829f70c5e606185d30f7ae0b37ca331f9c4211f9761d57fbf036da99d0",
-      "candidate_set_sha256": "40eb6d1cb2e4c391d5e1713dde561058eb9cc7e3392f5cb1e8d88768e978a897",
+      "pack_inventory_sha256": "8d6e549dad336e72d9f9d6949ea8aaf64d22a6d42e18965a70dc3d7749c52027",
+      "candidate_set_sha256": "8b800aa3de300ca2878002050612a15d1fecae6592d9709f32e00462a4804dfb",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -3337,8 +3313,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a43e9296b5cb9d01402bee59f8df19d335114d3e775731e92b82dff65c39cfd2",
-      "candidate_set_sha256": "b95eaf685ff4d9a5209b47e9cd6dceebd5d3e05dc7379f25d0d153a8c7ff1747",
+      "pack_inventory_sha256": "e0a62de25f0f112e3b42d0793e22009ff003b9e67a801256241cd99bea3d52d5",
+      "candidate_set_sha256": "a32630fa8a5c3d89e4e125469f98016c99c4cdeb8d0da477787015013f965a2f",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -3737,8 +3713,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "0adb0d7089f57f300d6e880407957e7db72ee4dc769e72561add30acc3ecad8c",
-      "candidate_set_sha256": "8f9be52964b411cf319a7f7f6f385cb53251a11fdf97cb74cf71cfa280562de8",
+      "pack_inventory_sha256": "667f31ea77da597df2070c80c79d4fec3beb1e7ef7bf8d9ccb36384dbf10c33e",
+      "candidate_set_sha256": "4bae1978aa896a304a7a2b7263e06e4ca5ace58a5cf37c586228b78910d7130e",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -4047,8 +4023,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "42e0d258a210f6fde584313926e8f415d29f377efbb8a93f3f26263f925cbf62",
-      "candidate_set_sha256": "129910fdb57152bbf026784489a54f903155ac0d55874566e2abe802fbfcc078",
+      "pack_inventory_sha256": "f45eeb4ba014ec707b0622504b256a5224a09be1f048ab52dafb912eb6f3c26b",
+      "candidate_set_sha256": "a225732ea3846bd0bf3cc50ee60c3b6db9e541fc1ab7508cb5115f852c2e5fbc",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -4357,8 +4333,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a3f3084e3a4e338c38da79fcafd0611fee089e2a92ccd7952c403bc7b2e5799d",
-      "candidate_set_sha256": "9fd92a7c60a1018c22a4383e48bfae6088199490e89dc7cf3adcb1904054d5eb",
+      "pack_inventory_sha256": "e4406dcd9ab54e1ac64905ec147e9a4531894afde3ff50d35992d5cec6ae2928",
+      "candidate_set_sha256": "1a1da20cfa8bf030075666ac23d344d8647b4dbc424edf87d38ee3043de75b29",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -4667,8 +4643,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2311c1fe36aadb4efbb81bd69bbb96870c137e322f79974c720a64fc1f0af746",
-      "candidate_set_sha256": "c37169b963152d074e99878c8c9cac50de3e64b05752d9a67de96bb094915c8e",
+      "pack_inventory_sha256": "613ec445cd4c5bc0c719931398f1b5741fec082b56b0e824f0c45c5da60c2789",
+      "candidate_set_sha256": "91ef6d3b102284395b58e51dd39fad0d619b74b5f12a1f2d5ab78643a241860e",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -4977,8 +4953,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "da8786d471815a5b3a6ca51d6e5aeac3ab1593a5cae8e297d5bb342eb67cfaed",
-      "candidate_set_sha256": "459af400a1b73c7eeaea65d0c012babc184517d760a04bcdd46ad16c34ea1d56",
+      "pack_inventory_sha256": "d92c82c09c8a5891c0dcb663a12b57722ed4624325a74a858db2271080c5974f",
+      "candidate_set_sha256": "c025b56965c73acc44d3ad4556cf1088eb35325a5d08e64f2e7e070c65669ccc",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -5467,8 +5443,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2b515efc3df26c5ea636bb1eb974c62c89268195d9aa672e6a2c4bdd36a17a7b",
-      "candidate_set_sha256": "c6b1d5088105e35555944968f677bc7a07b74a3b1fe0ce3ae2c9470566d712e0",
+      "pack_inventory_sha256": "c677f1bcb5e23158cc764690bbc28f41bf6b94f69446e84616726955605bbad0",
+      "candidate_set_sha256": "9226c14d1cf33dd8122854f36002d8ffae8c15fa021aceb71d59f47fb9f15202",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -5777,8 +5753,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c953738b43d58f05441eeb821c6a55bb9406a60f3f81ff8eaa44f996754431e4",
-      "candidate_set_sha256": "fc702ab0e6a82ea9b429dce19accbf13e7182ccfcdf495ab299d97236532805e",
+      "pack_inventory_sha256": "da76fb842452d7388caab70f7e87d496ffc37fa9815ec274d4ca91cdc07fa8fb",
+      "candidate_set_sha256": "667ac54edd7c8f066f294bde1f1c0ba79643f3148e3d2096a2f92f8c26cad811",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -6087,8 +6063,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "b2c919bfa074f4775a914b3e815a08f1de9b73170c3529f0be2951ef7e4d19f0",
-      "candidate_set_sha256": "b5df85f38d3865802548aa6d120b14dec40ed05ec5f438353c3e1379c67f8b49",
+      "pack_inventory_sha256": "6fe5d5f0b0f7ccdf330679ab2239a503a63cd901409697ec133c317386adb7f3",
+      "candidate_set_sha256": "b6edbf6037e0c399998fac7748e43140b16046a9708074e76bdfef383364b709",
       "skill_count": 32,
       "catalog_declared_skill_count": 32,
       "tutorial_lattice_count": 30,
@@ -6580,8 +6556,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "ef3c1db6dfeeea65c2ea61a1f8eb6b0642fe1b4f476f6b6594c1faeb070ed0bd",
-      "candidate_set_sha256": "a1848e6645642ebd79d6cc7783397727cc4779eaaa7b7428c77a40a0623ab1d4",
+      "pack_inventory_sha256": "27ae517b6bb77f6617e63dac789d43c8f19a6ed6ecdffeba858eb46a8befe68d",
+      "candidate_set_sha256": "4f6e3d903b168dbd3743b10bd42e39d59ad4c9eece04b2a9fdde5607b40443f7",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -6980,8 +6956,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c77a236a6ae501ba364326dfa0fd6a5f90caeb2a27a5bdc54da89508eec6d941",
-      "candidate_set_sha256": "67a50d3858721113d77792abc074343b39cd71dc4e275ee832457dead1053548",
+      "pack_inventory_sha256": "365289fcd00393fc17e3ea3c710b5fcec954da272c30d3962794571dc8283352",
+      "candidate_set_sha256": "dddf489d2df924f2ab87d58cf83e19d1cdd02c50a799322a7171e83ab7b122e4",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -7380,8 +7356,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "1a4550850c3b68854beca09fc49341c37082101621e819d0c94e9c5b927816e5",
-      "candidate_set_sha256": "c3eeba10f88426f526e4cc11f0de02091399968ab1d4d3d61160a4cba2893c9d",
+      "pack_inventory_sha256": "c1f8edf6a28969c5ead1dde462c87368791f9073ad1dd7639b57a5f98f3ca8e8",
+      "candidate_set_sha256": "62c8150906c980846244812dca62f30d966de35c9a6ae1e45e62f7bb1e9dea51",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -7780,8 +7756,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "524d4047537bba37931091df066f95cc8ba69dad8da8cf4f9bcb220200f92336",
-      "candidate_set_sha256": "4ecf6f0159ddc1f962a0b8430e68fd40c80a71bd02ab664c303bf64430525fcf",
+      "pack_inventory_sha256": "4c286ca7a845d1e9d39c866d2e17101be29fb16000db6c8079dc6c461177f06a",
+      "candidate_set_sha256": "bf582325c84e8a803a35b3a1167a1f4446fd0fde8a7802979a6961aa7da63343",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -8180,8 +8156,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "ffdd8a1c39d83134f4159d292f4cea212aa4bccc3df68589d2c89b70ab45838e",
-      "candidate_set_sha256": "5eee25df552faf7c20d4ab177104480d79f7ce20b3e7d82e417e0a6059e1a07d",
+      "pack_inventory_sha256": "05481b14e88cb737c349b5b52b94e68e390e77c42fe2352a6c3090700f4ad3dd",
+      "candidate_set_sha256": "6694ba2d3ff1baf0e6c6907afe0f82a3a297ded8a93965d16e4ef2bbfce91355",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -8759,8 +8735,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "aa236b69b516c00435359f1408fc56459dbfd38423781028b88683bd14b920dc",
-      "candidate_set_sha256": "764c0682ee816a986802d12cf0a4f9308555e6fc2afa0ffbee6b815f555cdf97",
+      "pack_inventory_sha256": "543bacbf575725f45ac9aa528922132b0dd024cd89d20c3d6d55b789449ec0a5",
+      "candidate_set_sha256": "8bcae4e7a5a73be3a0d20d842fac15192652f1273fa314886418021e5125945c",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 10,
@@ -8970,8 +8946,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "252d24c71e1655c03b37d8a5509424c4ad6ba9d2d12808a9e2e6cada4c846c16",
-      "candidate_set_sha256": "4f20fe4b74e41b2f27a9870c14a6506a94fc25abdab6b88240d0d908f4476222",
+      "pack_inventory_sha256": "c98ee5ccd36146e7800092dacafdf9920e2d80b26d90816c170186aa0c6f4c7a",
+      "candidate_set_sha256": "ea27ccb8803f3f6794c8313b712e3bb5ebc36e56acfb88f0bb19b7f91352a276",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 21,
@@ -9329,7 +9305,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "1b2d7fb2ab9c11bfef563834f54309b242f1314ba1b85ad3c06b95b41b6ae03c",
+      "pack_inventory_sha256": "b762f561494f222080d2fd769b48adf7bc63ad8af9a3b7901816e3bbd151230b",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 5,
       "catalog_declared_skill_count": 5,
@@ -9374,8 +9350,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "82ff675b913cc0e4efb2913f160e60ae70be49572763460109003b3bd16c220e",
-      "candidate_set_sha256": "1f610dd21f8d10824d9b23219ea527b3388f0f88e680409e556b52380f83a368",
+      "pack_inventory_sha256": "e61876c3781b7c0a7d3a09e67ebc3382a9465a3831088e30c48ba373ce99741d",
+      "candidate_set_sha256": "3ae61d057bf5da8edbdab010e330727049c6789cc9666166a537c4598959d0be",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -9774,8 +9750,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "cbb15348fc0eb1e5e306f3b865799c1d9022c89843f729cf405a0df0fb7d0961",
-      "candidate_set_sha256": "16d662871de7d8fe5a0a4b38e4c6495e3692c72021ce2c8bde8add9707afad14",
+      "pack_inventory_sha256": "50d9401d90c47d76f61f77186cfc0f05a95ae0e52c9f15880f4f1385a1c2dcc0",
+      "candidate_set_sha256": "37afbd9f9f286f4ecdc325786743db12763f659ca917fc8bc0647f6c0af95e32",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -10174,8 +10150,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "bbdf8811c0a542aca965a5e856b3193fa74c37af5008ee12ab538d7c6e22a20f",
-      "candidate_set_sha256": "8d232aea0bd8b447e4113a2b44ed8751ee66444e5002bcec2a3d78bcfe771cbc",
+      "pack_inventory_sha256": "8a50deed4f3d2ea9e9bd32c6959ac9d7f9cc84bd6deac1ffc8087a8f3bfc5a63",
+      "candidate_set_sha256": "b7d9a86569bf94d1d6a9de5a11259ff330e8036553c8e43268f779552cca3068",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -10484,8 +10460,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "e388779545a35649818f6a2ef30f0d7af3d384949fb9dd2eb498392c5a4a8344",
-      "candidate_set_sha256": "bb3a8a4bb2a2ea946328b1f9dc6fa185eefcc1a1cb79aab039b58f4505a9efdd",
+      "pack_inventory_sha256": "b01669006c31b79436d9557441029eeff9ffb68551c50b62e80689306f90352c",
+      "candidate_set_sha256": "ef96db6f0bc655f76ae78ee7039d6792239e7973b5d3b15b388dbbe8a16ad03a",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -10868,14 +10844,14 @@
     {
       "name": "exa-pack",
       "source": "plugins/saas-packs/exa-pack",
-      "version": "1.12.0",
+      "version": "2.0.0",
       "verification": {
         "grade": "A",
-        "score": 95
+        "score": 97
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/exa-pack",
-        "version": "1.12.0",
+        "version": "2.0.0",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -10884,468 +10860,22 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "6ff12ea6588f79965bf3beb0bc2b7c34e3769823b7fe97682d1e2e90f3a24274",
-      "candidate_set_sha256": "4369d9858f2d3aff3934e1dd5b53bd714e640e77200a758df378e963770aff58",
-      "skill_count": 30,
-      "catalog_declared_skill_count": 30,
-      "tutorial_lattice_count": 30,
-      "tutorial_lattice_basis_points": 10000,
-      "curated_skill_count": 30,
-      "candidate_curated_count": 30,
-      "candidate_skills": [
-        {
-          "directory_name": "exa-advanced-troubleshooting",
-          "public_name": "exa-advanced-troubleshooting",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-advanced-troubleshooting/SKILL.md",
-          "family": "advanced-troubleshooting",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-advanced-troubleshooting"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-architecture-variants",
-          "public_name": "exa-architecture-variants",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-architecture-variants/SKILL.md",
-          "family": "architecture-variants",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-architecture-variants"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-ci-integration",
-          "public_name": "exa-ci-integration",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-ci-integration/SKILL.md",
-          "family": "ci-integration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-ci-integration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-common-errors",
-          "public_name": "exa-common-errors",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-common-errors/SKILL.md",
-          "family": "common-errors",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-common-errors"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-core-workflow-a",
-          "public_name": "exa-core-workflow-a",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-core-workflow-a/SKILL.md",
-          "family": "core-workflow-a",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-core-workflow-a"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-core-workflow-b",
-          "public_name": "exa-core-workflow-b",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-core-workflow-b/SKILL.md",
-          "family": "core-workflow-b",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-core-workflow-b"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-cost-tuning",
-          "public_name": "exa-cost-tuning",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-cost-tuning/SKILL.md",
-          "family": "cost-tuning",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-cost-tuning"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-data-handling",
-          "public_name": "exa-data-handling",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-data-handling/SKILL.md",
-          "family": "data-handling",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-data-handling"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-debug-bundle",
-          "public_name": "exa-debug-bundle",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-debug-bundle/SKILL.md",
-          "family": "debug-bundle",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-debug-bundle"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-deploy-integration",
-          "public_name": "exa-deploy-integration",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-deploy-integration/SKILL.md",
-          "family": "deploy-integration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-deploy-integration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-enterprise-rbac",
-          "public_name": "exa-enterprise-rbac",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-enterprise-rbac/SKILL.md",
-          "family": "enterprise-rbac",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-enterprise-rbac"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-hello-world",
-          "public_name": "exa-hello-world",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-hello-world/SKILL.md",
-          "family": "hello-world",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-hello-world"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-incident-runbook",
-          "public_name": "exa-incident-runbook",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-incident-runbook/SKILL.md",
-          "family": "incident-runbook",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-incident-runbook"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-install-auth",
-          "public_name": "exa-install-auth",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-install-auth/SKILL.md",
-          "family": "install-auth",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-install-auth"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-known-pitfalls",
-          "public_name": "exa-known-pitfalls",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-known-pitfalls/SKILL.md",
-          "family": "known-pitfalls",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-known-pitfalls"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-load-scale",
-          "public_name": "exa-load-scale",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-load-scale/SKILL.md",
-          "family": "load-scale",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-load-scale"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-local-dev-loop",
-          "public_name": "exa-local-dev-loop",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-local-dev-loop/SKILL.md",
-          "family": "local-dev-loop",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-local-dev-loop"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-migration-deep-dive",
-          "public_name": "exa-migration-deep-dive",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-migration-deep-dive/SKILL.md",
-          "family": "migration-deep-dive",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-migration-deep-dive"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-multi-env-setup",
-          "public_name": "exa-multi-env-setup",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-multi-env-setup/SKILL.md",
-          "family": "multi-env-setup",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-multi-env-setup"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-observability",
-          "public_name": "exa-observability",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-observability/SKILL.md",
-          "family": "observability",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-observability"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-performance-tuning",
-          "public_name": "exa-performance-tuning",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-performance-tuning/SKILL.md",
-          "family": "performance-tuning",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-performance-tuning"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-policy-guardrails",
-          "public_name": "exa-policy-guardrails",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-policy-guardrails/SKILL.md",
-          "family": "policy-guardrails",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-policy-guardrails"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-prod-checklist",
-          "public_name": "exa-prod-checklist",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-prod-checklist/SKILL.md",
-          "family": "prod-checklist",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-prod-checklist"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-rate-limits",
-          "public_name": "exa-rate-limits",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-rate-limits/SKILL.md",
-          "family": "rate-limits",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-rate-limits"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-reference-architecture",
-          "public_name": "exa-reference-architecture",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-reference-architecture/SKILL.md",
-          "family": "reference-architecture",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-reference-architecture"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-reliability-patterns",
-          "public_name": "exa-reliability-patterns",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-reliability-patterns/SKILL.md",
-          "family": "reliability-patterns",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-reliability-patterns"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-sdk-patterns",
-          "public_name": "exa-sdk-patterns",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-sdk-patterns/SKILL.md",
-          "family": "sdk-patterns",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-sdk-patterns"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-security-basics",
-          "public_name": "exa-security-basics",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-security-basics/SKILL.md",
-          "family": "security-basics",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-security-basics"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-upgrade-migration",
-          "public_name": "exa-upgrade-migration",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-upgrade-migration/SKILL.md",
-          "family": "upgrade-migration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-upgrade-migration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "exa-webhooks-events",
-          "public_name": "exa-webhooks-events",
-          "path": "plugins/saas-packs/exa-pack/skills/exa-webhooks-events/SKILL.md",
-          "family": "webhooks-events",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "exa-webhooks-events"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        }
-      ],
+      "pack_inventory_sha256": "9f8daaa4a4ac7e7123303ae2582fa4ad4e18ab53e15964e10544c0c1bc52a553",
+      "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "skill_count": 4,
+      "catalog_declared_skill_count": 4,
+      "tutorial_lattice_count": 0,
+      "tutorial_lattice_basis_points": 0,
+      "curated_skill_count": 4,
+      "candidate_curated_count": 0,
+      "candidate_skills": [],
       "prefix_mismatch_skills": [],
-      "non_lattice_skills": [],
+      "non_lattice_skills": [
+        "exa-agent-run-verifier",
+        "exa-contract-auditor",
+        "exa-response-auditor",
+        "exa-spend-reconciler"
+      ],
       "required_blast_radius_checks": [
         "catalog",
         "curated_projection",
@@ -11374,8 +10904,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "13b739208e305b1f8fc6f93d0a38e69e5319c56781f76fe4504c2aeb31716d27",
-      "candidate_set_sha256": "d888e346dd734c538356d66ed52331a3f9a1029e3eb85089c8d968a83c34367a",
+      "pack_inventory_sha256": "ee28bc380613b814c33c6d51609f7763cba2b0df87724a013ff344a9884a742f",
+      "candidate_set_sha256": "dbda0da6d1a61bf91cf7c91071d4d03d585d4c856c47363eb9ec4df5abbd2213",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -11684,8 +11214,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "fb687f5555650f0d41a125c36684f911e0ea9ce9c3e6026c01fd5290b6a1b92a",
-      "candidate_set_sha256": "972e57f84200c2410071012985dd663c1bad4c540a679b2ad82cc94ae28535f2",
+      "pack_inventory_sha256": "a4aa5babc9e0cca478ef75ae0c64ad6379ff6f4627b62b055810bc9756f207c9",
+      "candidate_set_sha256": "8d6e5d916267684efdcec0088de7d38371ab2a728f42524ae1b99638d19f666a",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -12174,8 +11704,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "7b05db3f531bdd56f5c6f687980aa0621e45af65f3be658d157589d4af62eda3",
-      "candidate_set_sha256": "4ad96e8cc25cd4da97ff8bf0b10caba05f283f527fe18620f62df1559f625a61",
+      "pack_inventory_sha256": "7fc988b5443c886404f868581abbe66b06fbdcf0e627fa2601470b63ced9ebcf",
+      "candidate_set_sha256": "078d8232496b55451fd2daf3863cd171fc83cb25200bce2a5d284cb7528643ee",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -12468,14 +11998,14 @@
     {
       "name": "firecrawl-pack",
       "source": "plugins/saas-packs/firecrawl-pack",
-      "version": "1.12.0",
+      "version": "2.0.0",
       "verification": {
         "grade": "A",
         "score": 98
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/firecrawl-pack",
-        "version": "1.12.0",
+        "version": "2.0.0",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -12484,468 +12014,22 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "efb38da4e9249305f3024aaf6e6fdb4bcb98032e7dfe487c47e36b6128ca3e8d",
-      "candidate_set_sha256": "3ef651b03b2f7e74d4f8b8c51463d2f050f27c801f448ab500701483b8827f06",
-      "skill_count": 30,
-      "catalog_declared_skill_count": 30,
-      "tutorial_lattice_count": 30,
-      "tutorial_lattice_basis_points": 10000,
-      "curated_skill_count": 30,
-      "candidate_curated_count": 30,
-      "candidate_skills": [
-        {
-          "directory_name": "firecrawl-advanced-troubleshooting",
-          "public_name": "firecrawl-advanced-troubleshooting",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-advanced-troubleshooting/SKILL.md",
-          "family": "advanced-troubleshooting",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-advanced-troubleshooting"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-architecture-variants",
-          "public_name": "firecrawl-architecture-variants",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-architecture-variants/SKILL.md",
-          "family": "architecture-variants",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-architecture-variants"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-ci-integration",
-          "public_name": "firecrawl-ci-integration",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-ci-integration/SKILL.md",
-          "family": "ci-integration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-ci-integration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-common-errors",
-          "public_name": "firecrawl-common-errors",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-common-errors/SKILL.md",
-          "family": "common-errors",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-common-errors"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-core-workflow-a",
-          "public_name": "firecrawl-core-workflow-a",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-a/SKILL.md",
-          "family": "core-workflow-a",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-core-workflow-a"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-core-workflow-b",
-          "public_name": "firecrawl-core-workflow-b",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-b/SKILL.md",
-          "family": "core-workflow-b",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-core-workflow-b"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-cost-tuning",
-          "public_name": "firecrawl-cost-tuning",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-cost-tuning/SKILL.md",
-          "family": "cost-tuning",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-cost-tuning"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-data-handling",
-          "public_name": "firecrawl-data-handling",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-data-handling/SKILL.md",
-          "family": "data-handling",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-data-handling"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-debug-bundle",
-          "public_name": "firecrawl-debug-bundle",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-debug-bundle/SKILL.md",
-          "family": "debug-bundle",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-debug-bundle"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-deploy-integration",
-          "public_name": "firecrawl-deploy-integration",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-deploy-integration/SKILL.md",
-          "family": "deploy-integration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-deploy-integration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-enterprise-rbac",
-          "public_name": "firecrawl-enterprise-rbac",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-enterprise-rbac/SKILL.md",
-          "family": "enterprise-rbac",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-enterprise-rbac"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-hello-world",
-          "public_name": "firecrawl-hello-world",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-hello-world/SKILL.md",
-          "family": "hello-world",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-hello-world"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-incident-runbook",
-          "public_name": "firecrawl-incident-runbook",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-incident-runbook/SKILL.md",
-          "family": "incident-runbook",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-incident-runbook"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-install-auth",
-          "public_name": "firecrawl-install-auth",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-install-auth/SKILL.md",
-          "family": "install-auth",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-install-auth"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-known-pitfalls",
-          "public_name": "firecrawl-known-pitfalls",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-known-pitfalls/SKILL.md",
-          "family": "known-pitfalls",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-known-pitfalls"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-load-scale",
-          "public_name": "firecrawl-load-scale",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-load-scale/SKILL.md",
-          "family": "load-scale",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-load-scale"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-local-dev-loop",
-          "public_name": "firecrawl-local-dev-loop",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-local-dev-loop/SKILL.md",
-          "family": "local-dev-loop",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-local-dev-loop"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-migration-deep-dive",
-          "public_name": "firecrawl-migration-deep-dive",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-migration-deep-dive/SKILL.md",
-          "family": "migration-deep-dive",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-migration-deep-dive"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-multi-env-setup",
-          "public_name": "firecrawl-multi-env-setup",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-multi-env-setup/SKILL.md",
-          "family": "multi-env-setup",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-multi-env-setup"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-observability",
-          "public_name": "firecrawl-observability",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-observability/SKILL.md",
-          "family": "observability",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-observability"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-performance-tuning",
-          "public_name": "firecrawl-performance-tuning",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-performance-tuning/SKILL.md",
-          "family": "performance-tuning",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-performance-tuning"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-policy-guardrails",
-          "public_name": "firecrawl-policy-guardrails",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-policy-guardrails/SKILL.md",
-          "family": "policy-guardrails",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-policy-guardrails"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-prod-checklist",
-          "public_name": "firecrawl-prod-checklist",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-prod-checklist/SKILL.md",
-          "family": "prod-checklist",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-prod-checklist"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-rate-limits",
-          "public_name": "firecrawl-rate-limits",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-rate-limits/SKILL.md",
-          "family": "rate-limits",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-rate-limits"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-reference-architecture",
-          "public_name": "firecrawl-reference-architecture",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-reference-architecture/SKILL.md",
-          "family": "reference-architecture",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-reference-architecture"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-reliability-patterns",
-          "public_name": "firecrawl-reliability-patterns",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-reliability-patterns/SKILL.md",
-          "family": "reliability-patterns",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-reliability-patterns"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-sdk-patterns",
-          "public_name": "firecrawl-sdk-patterns",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-sdk-patterns/SKILL.md",
-          "family": "sdk-patterns",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-sdk-patterns"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-security-basics",
-          "public_name": "firecrawl-security-basics",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-security-basics/SKILL.md",
-          "family": "security-basics",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-security-basics"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-upgrade-migration",
-          "public_name": "firecrawl-upgrade-migration",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-upgrade-migration/SKILL.md",
-          "family": "upgrade-migration",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-upgrade-migration"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        },
-        {
-          "directory_name": "firecrawl-webhooks-events",
-          "public_name": "firecrawl-webhooks-events",
-          "path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-webhooks-events/SKILL.md",
-          "family": "webhooks-events",
-          "match_rule": "canonical-pack-prefix",
-          "curated": {
-            "present": true,
-            "curated_name": "firecrawl-webhooks-events"
-          },
-          "ownership": {
-            "status": "first-party"
-          },
-          "disposition": "REVIEW_REQUIRED"
-        }
-      ],
+      "pack_inventory_sha256": "0d73c25ce95fd965c1643b72d558cdfa4dad687c2c3d9422e73fab563ce009e9",
+      "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "skill_count": 4,
+      "catalog_declared_skill_count": 4,
+      "tutorial_lattice_count": 0,
+      "tutorial_lattice_basis_points": 0,
+      "curated_skill_count": 4,
+      "candidate_curated_count": 0,
+      "candidate_skills": [],
       "prefix_mismatch_skills": [],
-      "non_lattice_skills": [],
+      "non_lattice_skills": [
+        "firecrawl-cost-estimator",
+        "firecrawl-crawl-auditor",
+        "firecrawl-migration-auditor",
+        "firecrawl-webhook-verifier"
+      ],
       "required_blast_radius_checks": [
         "catalog",
         "curated_projection",
@@ -12974,8 +12058,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "7d96b36206cf51f947a69848e34017c8c02213a5147c8c4f3d40eb3112447afc",
-      "candidate_set_sha256": "99d401ad1e407e52035c60abecf5cac7bd5686b5e6e0b88ba6c29a641687c4a2",
+      "pack_inventory_sha256": "31a062449e4b324e642982c667f3932ccd42c025c9aea7904a0bb2afa552a4be",
+      "candidate_set_sha256": "25d9f8d743a8ccf7ab8ea2618dd4925dae9b81a2cdc9532f08c5438895eabf1c",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -13374,8 +12458,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "9d4c1895622933943f2e2c9ec26e1c7ee684ad4761ae613a43b9955e5f3dcbbd",
-      "candidate_set_sha256": "a4ac55e50e7eaf2c2beacb378312a609c7994716e88ebf3b25486a3be0f631cb",
+      "pack_inventory_sha256": "8114ef6be92624c42d0f7bdc701cd1ce225ec47fcdbe9d0a394aa371a5dd84e4",
+      "candidate_set_sha256": "3bccce04c770a3c9c802c9e46c2eb8cc78792313f5e248235bff80f085b25af5",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -13774,8 +12858,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "1eb8922dab8f62626df88676eb31b76b5c328742511f55182cb54b4dc07900b5",
-      "candidate_set_sha256": "127d3f9357e2d4a7ec50c8ae5b9199fb68d77f8e2a98fbd89a55056df9b1c191",
+      "pack_inventory_sha256": "f52ffee023d332f5db6c5acf10d8642834d34150d50ef122c287ffcc93af8a49",
+      "candidate_set_sha256": "c9435d784053716d6f03d798dc96b0fea68e6b244e48fde5803fc0735a7cd4be",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -14084,8 +13168,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "dd1ad6ba23ed31fb94bb99b6f7bd39ecafdd1d5ee70ef0eddcc29cc00bc70670",
-      "candidate_set_sha256": "aeeb1e1b439cc647f82b164ca2b32557e8efc703b8e03922df3f0f8ac1219395",
+      "pack_inventory_sha256": "cbc12e96d04aecd450088a5be051ada0aeed090c46a2bec842041e7957777847",
+      "candidate_set_sha256": "075703d935279dd7a33ef59cacdf21741efbd8aa0b25c312bf026e5ec20d20fa",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -14394,7 +13478,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "7095588d5da6254f31796f2cb58d1eb13aeff714345b7eff54fa0d96b44b7143",
+      "pack_inventory_sha256": "0ff285c958b2d8ba48f6e5139569a2f6d85243d0ebce6a45de77e22ff14f18ba",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 3,
       "catalog_declared_skill_count": 3,
@@ -14437,7 +13521,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "69c019c635b4938f8b28b1712c6df4dc8412d1adf6cc724fac683a35849acb0e",
+      "pack_inventory_sha256": "c724fa4d9753a4fa70d42c790552f42429efd5841b1473d96a9ecbfbeb132e17",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 5,
       "catalog_declared_skill_count": 5,
@@ -14482,7 +13566,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c6de29ccf58ab5fd2b1a31f16a1250e87d8b44f555be848fd331f86e47462ecf",
+      "pack_inventory_sha256": "38b415c401de50a75498554b3320dcd72b8251474871098560b97e917b9b3933",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 5,
       "catalog_declared_skill_count": 5,
@@ -14527,8 +13611,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "8da6e2f3c04c595e8d047fe4189fe7e90512acf5aefa2d3e8caa394ac8bfd15d",
-      "candidate_set_sha256": "a541183abfd8ac5e0adb698592bc41239d386c2e586d24ba7b2e6395fad4d392",
+      "pack_inventory_sha256": "bf523ed275f6f309d0956e2a54b86b4c886daa55335ddd8af5a5c39982fa3244",
+      "candidate_set_sha256": "4bda34f5d69daa6fc964df567454a70657f6492a8fc9b5d43b7e393e9a0798a2",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -14927,8 +14011,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "5875fedc6e9e4edefb3b5af23651dbe0f13cd813d73f96db8e1bcb773de803e6",
-      "candidate_set_sha256": "17230f3e3e8528e7a5ffad54666d403bd05fede3f84798d32e12a17dcb87053d",
+      "pack_inventory_sha256": "7e9fec5bbd7d7f84116a0c4ebb0d8ce2c3ff1fe413248996aea5981bd69b0552",
+      "candidate_set_sha256": "82699a9c8a513e46b51852c524061d4e1c05b65e2c37615a229485fa8e97fb2e",
       "skill_count": 10,
       "catalog_declared_skill_count": 10,
       "tutorial_lattice_count": 5,
@@ -15048,8 +14132,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "f5cef524131a4134a35163439ebce6e67db8ea0b4870f13f8b29c607d68fa58c",
-      "candidate_set_sha256": "800fab2584aff5dae9d71d19a747efc6321e079e2f4b292122ed0f08499a0a10",
+      "pack_inventory_sha256": "35f02473e4e549ac95beb8a3788e2f29bc69ac589405a7f4600f2962f5e76f0b",
+      "candidate_set_sha256": "c07edd2aa0b3e47363d139643a898f62a93d7666d39f435432bcf67e938a704f",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -15358,8 +14442,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "f693b386f9c9f2efd7f5a011c82e59bf88362cad97f0037ad59c8a7ffae8e4c8",
-      "candidate_set_sha256": "da7927dff341c83f319db5d9086742b1052ca9997ab53297371098bff248eea2",
+      "pack_inventory_sha256": "5494434ef425cbae82ceebb0464273055ab5438a1a6a0209806dadfbf15c05f9",
+      "candidate_set_sha256": "b6ba34c4136f514d9de3f9f48cb85e5aa4580f22786ff048e13f36ab56e01e72",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -15668,7 +14752,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "448cf37229a2796de281c35734f4e15fca542d9198c5ad684cd4d92dc7497a9b",
+      "pack_inventory_sha256": "91f9633727e57f8cfebf14c21bed060f3e8cd121401b60d9bd258db57c04fc16",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 10,
       "catalog_declared_skill_count": 10,
@@ -15718,8 +14802,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "d20bab538bb1a59fa4adbe8173f6d5ff376e390ba82182cbb91ed6315c8d4606",
-      "candidate_set_sha256": "65cf53df21541ec6096a4634ef8dd6c4ca678731458d9c1ecdf00edcc8de9106",
+      "pack_inventory_sha256": "981571bf1d33d1b7e527376cbef5fa803c58917e79aebf0d1890acca8869fc0a",
+      "candidate_set_sha256": "99c85080caf68839c3fe60025df9645b8c138a2029ff5e80c0a2ae123df44be0",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -16118,8 +15202,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "8e1d99ccb04e13bd57f612379bf639e3ac50e2765e736673ad409c3e7af20aa8",
-      "candidate_set_sha256": "0c1bf36f525947a7820728a64fd23243297207c7ca5dde9944ece8e569fc4d65",
+      "pack_inventory_sha256": "170431f6dd5a40013cd42e3b72dee394faa531f55e6a46dd89b02f00be1e455f",
+      "candidate_set_sha256": "0e02c7c79b04f26a3cb11601d74f9b61eeb9b81f7aab5b80b152c735c19ed8f2",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -16518,8 +15602,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2992f4b41c372738802687a2bf639f5e695fbfe5cda7cd6eb2ede47a0ad4e335",
-      "candidate_set_sha256": "82d4a9ea0bc4db83b56f1f73a9e2e6ffb9c6e33ce01f3d6beb834da63d7ba9dd",
+      "pack_inventory_sha256": "f856228a08ac1a3a086f70f9d1907940cd84506ec77e0237a2c49aad875d2ada",
+      "candidate_set_sha256": "840c8f2f6592b32f6d737be893bf6d8d1be874d3a4e135fc9a19e3548210dd58",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -16918,8 +16002,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "352d422a008be5809e8a9cf9dffd12b0e8bce163edc4551f70b3fcbbbeb3cc72",
-      "candidate_set_sha256": "f489c25fdd54194425e5770753aa74cee57fb3426cb2372006f48d7129fb129a",
+      "pack_inventory_sha256": "531c2f218f5c2856bfeb9a2402cc38388861337b9bedf047f001343a32f40fe2",
+      "candidate_set_sha256": "cdfbd188c6bf70c7755ff71ab6d6110c92eaf5ac10c54e9d190416fc7003500b",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -17318,8 +16402,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "d1a353a3177857bd32f0c89868daa3e4492db0c9ed4c25e0ffc1c7402b7e7572",
-      "candidate_set_sha256": "15d4f6a6979b1afa5aa952c312c3095ecda315e32238af58e51a9071f4a70c17",
+      "pack_inventory_sha256": "737248e3e440555f989789cc67d4e6af3a26893c81642236fb464c0f43fae1a0",
+      "candidate_set_sha256": "0688c98472384822745f5856c8b98cd6a91072e8f933032859947d7ebe3b7b1b",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -17718,8 +16802,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "739f0c5bc7eecb2e5a7e78e62cb4901019b93be11449eb0f5e87dd9eee76a83d",
-      "candidate_set_sha256": "746227e27f9d2161e8581899fa0b5218134fb967e9f4182830d598a0760f0715",
+      "pack_inventory_sha256": "be178f1267a65742bd94893d5878d3e94f1317024bbb7285ebbc5af699b0d32a",
+      "candidate_set_sha256": "54b5c6087744d3d165208a86b720233029f8efc2e4d21ef511de3770ba83c145",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 12,
@@ -17957,8 +17041,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "49c53602087a2836dd53e52323c25be59c2acd53ef9d4392e15ad6e2c6ab10bf",
-      "candidate_set_sha256": "608a0273aa77a1d55569e068c7805b981981ffb08d2ee175799f207b6ee50d9e",
+      "pack_inventory_sha256": "bd81ba35336ad667b6433a6b675a5186527b1d286ee44ec2154cb619ce7ee4d0",
+      "candidate_set_sha256": "6693fe33ed1c6187d32b9e83738d4be816d0962d563ace7e0752767f2de2f93d",
       "skill_count": 33,
       "catalog_declared_skill_count": 33,
       "tutorial_lattice_count": 18,
@@ -18290,7 +17374,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c5187d928ea7ee6d7a8e774ff9afbf6cd54017f5057b315744e66e6570cec56f",
+      "pack_inventory_sha256": "9eeaf0bfefce382bbf1b3f5562427ccd08d27c0a28009d728c8276b273decf74",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 5,
       "catalog_declared_skill_count": 5,
@@ -18335,8 +17419,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "3f1defe84a38ec489b92a02cb30424a6f1b5c5d463728d616cc32f2fff3fbee2",
-      "candidate_set_sha256": "d72145279125db8aa3c477d77d9f5a3e2ce5511ff4a8e312c75269ea9efbf0c0",
+      "pack_inventory_sha256": "4054e5e3b3553223939e00024ce4163b6878d08c829898b8cd2f6e2b212dff63",
+      "candidate_set_sha256": "49cb43778971b61b6bdb31d519a5ebb8be1b2ec8806437f4b0304e598e81cdeb",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -18735,8 +17819,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2aa3e2fd8a877af8b04ca445d9aa83176651d88f6550d8534b41e59868a4e0d3",
-      "candidate_set_sha256": "50cba3f7e8f6a3dbec08c35c3d87f9913f7c266e17eef053bfd3ad9922eb222d",
+      "pack_inventory_sha256": "3aafa4fb6526c2aaa77bcadf38812a293dd8d838e7ddc4eb2f9b6c96acfeaee5",
+      "candidate_set_sha256": "f4808ce981e44181d44504792ab94f96b6e9c0c9dd7a863c73192e27058aba2b",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -19135,8 +18219,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "9a81c31e92abd085ae16affe6317a7901472382053772460afaa63c0fd18e4aa",
-      "candidate_set_sha256": "bc790a608486fd115e09ef3e22810cd80f6341b6e49384e27630b6086cd8a09f",
+      "pack_inventory_sha256": "e0df2fa64935c2649231a9da1feb0fb26c8cd1c42b4f0b6a6fe8605f17643623",
+      "candidate_set_sha256": "d08c654b2cda83b7b9a9d052dd3b93e0ad6362cebe103041e8bedb3a358ebcfe",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -19429,14 +18513,14 @@
     {
       "name": "lokalise-pack",
       "source": "plugins/saas-packs/lokalise-pack",
-      "version": "1.15.0",
+      "version": "1.16.0",
       "verification": {
         "grade": "A",
         "score": 90
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/lokalise-pack",
-        "version": "1.0.4",
+        "version": "1.0.5",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -19445,14 +18529,14 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "81ca399f668a21414017323fcda12d6bb1a9773ae68e9b49eef686767fd6a3a0",
-      "candidate_set_sha256": "84d686058adc0d0bdb58c4d840d2309caae133206ee70a577db116abdcf9dcb2",
+      "pack_inventory_sha256": "0e0d5ef516f92e2b01399b9071a55225644b6cfcea1d8d80b23bd2a1edf901c9",
+      "candidate_set_sha256": "80dcfde3b02c403b290ff07618e53d2e1dc792a889d0c9678a8bd528d0a771f0",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
       "tutorial_lattice_basis_points": 10000,
-      "curated_skill_count": 23,
-      "candidate_curated_count": 23,
+      "curated_skill_count": 24,
+      "candidate_curated_count": 24,
       "candidate_skills": [
         {
           "directory_name": "lokalise-ci-integration",
@@ -19686,8 +18770,8 @@
           "family": "observability",
           "match_rule": "canonical-pack-prefix",
           "curated": {
-            "present": false,
-            "curated_name": null
+            "present": true,
+            "curated_name": "lokalise-observability"
           },
           "ownership": {
             "status": "first-party"
@@ -19845,8 +18929,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "cd02d081f6e099eb390fd6f399a7910e670149f2066288b15611633aea903bac",
-      "candidate_set_sha256": "d145243003a621b6f6b601d57449d75fb18ae1dedc050a579302a8dad37606d5",
+      "pack_inventory_sha256": "92cfb463989c3c75e44fc819440fdcbe9f1b0e811b998253b9feb530dad9fcd0",
+      "candidate_set_sha256": "63d6d3cae49ec3bdea08fed0bd6f4cc4258becbe0bdd3b1161d90d2c52d7568f",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -20155,8 +19239,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "b0cd1397b1e9f83edb60a33b64cb182d726f5311d7330f0f381be8b356163be1",
-      "candidate_set_sha256": "05cd032fc29ab3123c3976a0f73fd4bfeaff2033d8954b0e567e5c9c2a5bcc9b",
+      "pack_inventory_sha256": "572ffad3ca202c33137ddf456fc288380bb943b95a783c9f65dbea951197f95a",
+      "candidate_set_sha256": "223c67515e16e68f6a929f4f4af71ac1f7454bcc8a5e794f1135cf0cbdadf784",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -20555,8 +19639,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a148b8810ac65bc45ee8eafcd96bf301e5a843e637e7fa526066f4b7cf5ca11f",
-      "candidate_set_sha256": "db2b940dbfffc9d07f432357d578085984a700f6d677e6386cda3480d97a00fc",
+      "pack_inventory_sha256": "b266efa8a1004ecb477926a938122bcf5779315054964898546ccaf958bd73b8",
+      "candidate_set_sha256": "acfa1e742fd121e699ebdbe7507627313363289d221fea8bc69cd91d31c39962",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -20865,8 +19949,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a07aa704174828fe0a08c2f25aa8125463b1ad993eaa33db9fe5cd727c49748f",
-      "candidate_set_sha256": "27fca406e8ef4a626131bf6bb1f93ee35588038b05968870507f274451b40348",
+      "pack_inventory_sha256": "0640ad789c4e47da99b4ce0e4e889b649e174f96cee3ded0afce9b4078e7ba7c",
+      "candidate_set_sha256": "39d2bad186b9247695cab9f842f6e9a788bce1673b0196e3659198c6e6d4f59a",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -21265,7 +20349,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c0976feda4fd3567bfd39be6e9d233a0a461c5ff08527fa9a2cb66e512605d27",
+      "pack_inventory_sha256": "48b2b21be19f971aad6b1581ecde45e4ec511aad56e341ffdc97cd0733068bdf",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 5,
       "catalog_declared_skill_count": 5,
@@ -21310,8 +20394,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "05e1a03d14bdaeb011aeed8b9c173916e87bd95e164a7daa074a598d08894796",
-      "candidate_set_sha256": "daf097a4d6f435be9201a47f2dd92e2f4ac3ad66c859f3b854ac88209f6497f6",
+      "pack_inventory_sha256": "03d1a4d504b00a0eec992fec57a18ab1a16edbf04610cf70d04c2afd9dd348fe",
+      "candidate_set_sha256": "1b264608e40f0f992636101510f9e508bc4c8f5b9396608c4d5008fef275e2e8",
       "skill_count": 26,
       "catalog_declared_skill_count": 26,
       "tutorial_lattice_count": 24,
@@ -21713,8 +20797,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a600b89be7d774ac3057024735f4d0dfd26e14847662d53cee7641894cd044d2",
-      "candidate_set_sha256": "6e5cbcb37f28781f28ae68c4c52e96947ffe879dab418f7a747e406e610857df",
+      "pack_inventory_sha256": "43e0b96d7ea86181bee12e9b25e0fc34a5752e32a5009028150bb4e5259f90ae",
+      "candidate_set_sha256": "72a771ab12e99356762e0061fd9ba92da7d73caf1f5a1fd0c71d7fe89c662e51",
       "skill_count": 32,
       "catalog_declared_skill_count": 32,
       "tutorial_lattice_count": 30,
@@ -22190,14 +21274,14 @@
     {
       "name": "obsidian-pack",
       "source": "plugins/saas-packs/obsidian-pack",
-      "version": "1.15.0",
+      "version": "1.17.0",
       "verification": {
         "grade": "A",
-        "score": 91
+        "score": 93
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/obsidian-pack",
-        "version": "1.0.5",
+        "version": "1.0.7",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -22206,14 +21290,14 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "b21665e4cab81ea0fbee4fb796e693c1870d29116167468295c02effdcf0d91a",
-      "candidate_set_sha256": "9a4fca791b2b05430288c6d045b981f8bfa4d5d6a4aefaf2ef0553c341c413b3",
+      "pack_inventory_sha256": "bf97ba35f108a697150693f2d20cdc60bafccbb714dd8c94166b98bf2ce9a84b",
+      "candidate_set_sha256": "425c97debae6026b6a707c247b55b752c39096af04fd96d5c2aca6f8b0321333",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
       "tutorial_lattice_basis_points": 10000,
-      "curated_skill_count": 22,
-      "candidate_curated_count": 22,
+      "curated_skill_count": 24,
+      "candidate_curated_count": 24,
       "candidate_skills": [
         {
           "directory_name": "obsidian-ci-integration",
@@ -22282,8 +21366,8 @@
           "family": "cost-tuning",
           "match_rule": "canonical-pack-prefix",
           "curated": {
-            "present": false,
-            "curated_name": null
+            "present": true,
+            "curated_name": "obsidian-cost-tuning"
           },
           "ownership": {
             "status": "first-party"
@@ -22537,8 +21621,8 @@
           "family": "security-basics",
           "match_rule": "canonical-pack-prefix",
           "curated": {
-            "present": false,
-            "curated_name": null
+            "present": true,
+            "curated_name": "obsidian-security-basics"
           },
           "ownership": {
             "status": "first-party"
@@ -22606,8 +21690,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "cc9b19d076196aaf690d4ae8f14098e9c1334cbe03a66cfa4342d887cfbb219a",
-      "candidate_set_sha256": "e60f22fc93b87d49d8b122003361d14a1f40b60d26e31a47a853b689af933f9d",
+      "pack_inventory_sha256": "69d443b02a4780b473d73517578d22b0ce5e06344376e0388639c4b179b2963f",
+      "candidate_set_sha256": "801ef6f377cdcc081d7a5e2886da2123fb4375c1f689924449bb02b83096f0db",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -22916,8 +22000,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "802aa810bed5469f39f9bec1a4cbf05fc1faab8f6e2c19fcf1f4b63e5c3412e2",
-      "candidate_set_sha256": "7bafddfb0c9750bff2edeb76fd323bc1086eb66916f3377ed9d1d742c95a9c9e",
+      "pack_inventory_sha256": "567587da5cc7251be09ca6f4a996207596a0d4773441750c42ad3d569b9d8f77",
+      "candidate_set_sha256": "63190ab4c4b235fd55f258c93de54f199f2473c6410d3fdb2b58af6e0c8bff69",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -23316,8 +22400,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a5df85fca778422c78a1211e9da3ed6c7bd1b5b345a90f178aee16b855154656",
-      "candidate_set_sha256": "9197985460f46e9f8ad3520ab7ff5feb2c86b378e41c215783b4a189397b95b7",
+      "pack_inventory_sha256": "6a1d0363a4911552af314a1943bf21500979d2b1a534926daf6839f6ff09e0f9",
+      "candidate_set_sha256": "4ac7b54f8800122937bda44370cf1d01e811d89e7518a71a685818f4bfeab0cd",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 11,
@@ -23541,8 +22625,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "19ffc62be07bd4e3cde2c72cd8224888fa727173de0842b80c533f9a1f974127",
-      "candidate_set_sha256": "220d578bb73e002a75fb1f90955757a4685092f605af11836b06b6b0ab060be7",
+      "pack_inventory_sha256": "bd516ce6015b8d05a4af7c0ae13d983cb2b1f2f171444b7f5bc60478227d7dce",
+      "candidate_set_sha256": "f28d0b2078bff5c2eadcea9c56434e11a1ef9c2947da0545d0defce64688cdfb",
       "skill_count": 26,
       "catalog_declared_skill_count": 26,
       "tutorial_lattice_count": 24,
@@ -23944,8 +23028,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "45c22ed7116b9d3935cd627e36939c148f341b52b65cffb4f4fd76bdc7c3b843",
-      "candidate_set_sha256": "9648fdcdd87bc1ad91a472d0a3413331f4c437fa9fff5ee70454495520c9e563",
+      "pack_inventory_sha256": "d232c154777aa054a1d6f188083bae39f0ba888dd5ff13f83a7a28f5054f4350",
+      "candidate_set_sha256": "5a224aba89551c2262ac93e57e0717bb7fe93a1ada2fbf264b883ccb12c8bbe2",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -24344,8 +23428,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "bb6e0d4b035f9448b2f15e040d2b1c4ef72f92abedeb614bdf2f3fd6f401049c",
-      "candidate_set_sha256": "ac064987854aca6f3103fad075d8a99b4b69264299aada22e890edfaa149dd4d",
+      "pack_inventory_sha256": "6dd920b7ac41d631193d24446968ff282d979e60c77a4332590192e144137572",
+      "candidate_set_sha256": "a8071b6e2feb53fac9e007d2463d192a7ba77b1425f5a689bdb52f1262271970",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -24654,7 +23738,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "86f442d20c30ad45de40843d77a7600c14434dce0e2a808ab958b92811503574",
+      "pack_inventory_sha256": "9cfd3caadc7517105619beadec0a594d01a79d43474ecf182f09856257f644a8",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 10,
       "catalog_declared_skill_count": 10,
@@ -24704,8 +23788,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "cc32e5c14496ea750c0471b1cad3687fdb64b6e2632d52d8f67d49b3efbbed64",
-      "candidate_set_sha256": "27fc5dc6e002b8d397eb4e7f9cecf7066ecd91e9c5db20998bd514be8feea76f",
+      "pack_inventory_sha256": "db9f184a06b07520e44b7108743f0cbc28b669e552221f39529b01d1e50ce214",
+      "candidate_set_sha256": "842f95899792b50826a3144bdcdef39e93f6086bcdb6be5da2e60389108b9c9e",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -25104,8 +24188,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "adfb12e62053443bd6f66c2869bd8a4ab5cdc6845f47d13a919d9ad628df8332",
-      "candidate_set_sha256": "f3afd037ea719f6af055c3e8a083dc79d24b64476d6f91346bd4df4a0ed5cd55",
+      "pack_inventory_sha256": "44735b1f81ab6e9f91cfd4c16432b19b84f43de76f043ddff586277dbc3bda48",
+      "candidate_set_sha256": "7862fe1d94f9027aaeba66747c649061b70838c0020a7c46b60e4f8380e3c1ec",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -25504,8 +24588,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "26d7601127d7a995386b346543b124fd8d5f84515da32a52938238cd3c549851",
-      "candidate_set_sha256": "0b7b47e8f10bce1923910f49e47014c408a4a8792f78a8cd414240921c3d2c74",
+      "pack_inventory_sha256": "5e6f5cf7f07a388d0862bfda7b5b29c001d2fb44beef120645e002ad994cbbf8",
+      "candidate_set_sha256": "b33db402efb31eecba21831145a865ff565dde27b9b60dd1053e084242a8ea12",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -25814,8 +24898,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "e43d9bdd89255772d3b7f268601e3e99bb17397cc708eeb0075a4ba67835487d",
-      "candidate_set_sha256": "5dcfafd9ca6f98edb624c0ef57b6c942a025c669ee83aaa40101096b72cb7286",
+      "pack_inventory_sha256": "16bb7a1862bdc5a21263d0e1d7587cf0cbe66bf376cc9f9adc7184e284805a99",
+      "candidate_set_sha256": "a48525d322722c8de280e55bdd6d1bf52d01363e56c42eb18769e012c52123d8",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -26214,8 +25298,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "93f23429d44fb68e96d6507e8f5f317b1d01d0611bf92a7b24d5a691112b124e",
-      "candidate_set_sha256": "9c1ea43b32f974e550c27f1ddb7ff9b5a25f805e8ef5ccfcc7c797c73fb4fcae",
+      "pack_inventory_sha256": "e7f179976eecbd4c3daf3c3b72f85caa5b8f1afb10b5ace77fd7a65d43b008c5",
+      "candidate_set_sha256": "359141b1258916011e47e9b665ea3dae8a1ddaf708702025ee341eb3efb437b4",
       "skill_count": 12,
       "catalog_declared_skill_count": 12,
       "tutorial_lattice_count": 12,
@@ -26434,8 +25518,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "153bc06118c59351d060950360b4d41cd34e2377cfc32848400951f282f2687f",
-      "candidate_set_sha256": "81965f446e758b83b2f99fbad34015d6a4fe06bffa7ad194196a2ad089cb31ba",
+      "pack_inventory_sha256": "7cb5c407bf77d89b2546eda2d46106603a5f400cbe03c509a429ceefd7ac896f",
+      "candidate_set_sha256": "11fb889a6bac124ec65f0bfc918fc8b4a5d4d8cdd91a4f6c71f90d4e22574320",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -26924,8 +26008,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "087947168b4c928b184ec1f3a1a51ccdf76ff7165e22420e4180ac88951d8109",
-      "candidate_set_sha256": "cb4a6de9e83dc30bedca0bdf241754806d4a4514c2f44b6a655b6e9b809b454b",
+      "pack_inventory_sha256": "99c94f764017485dba1c564b5df450f5eb06c357050513d9ee376704385af48c",
+      "candidate_set_sha256": "0c2be42ec00b0b0734e59cc8f8bcfb0651897678c3e343beb617d5966cf15392",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -27234,8 +26318,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "15798dfc35c65c74ebe3bc4a62a2e11ac42072a04bf3941b5d703a03090404e3",
-      "candidate_set_sha256": "36c8f70c7c9b0bacc9282923863c218e70409ae55a4d233f8742bb44b67a9340",
+      "pack_inventory_sha256": "ade9c5ecbbe1583c9fb8cd3a6bc1ca28284bf2be089834b10001c091ee2ac744",
+      "candidate_set_sha256": "dd47442f6c42b9f38c16df2ec945590d7a488a03f6d4c4e08bf7f8919b662275",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -27724,8 +26808,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "09e2e20d5c525f0f536a550665801d4a69af5f89bbbb50b2793356025d23e245",
-      "candidate_set_sha256": "e670b8c54d29717de6413c33d4844f9e8df157a8f839dce8eb1756303cb485fc",
+      "pack_inventory_sha256": "5149fbb6785d668d4ee8eedb6ddcf9879188db9f5a5cd5fd97494effa25468c7",
+      "candidate_set_sha256": "063074596b1921c944a20e909f12f933aa0de38db9bcf5cc62fe6251ada7f2bd",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -28034,8 +27118,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "bd9dd8c0da0a0226d6bee8eec518d78d5c7f5c331e4348b051748b3ffcea220c",
-      "candidate_set_sha256": "229785ad58012961710171e4e2dfd46f6ca74ea768a190b36f85ebc23699f4ac",
+      "pack_inventory_sha256": "d93f317ed946a9d3789b1cc51c39e4ab7b90351a8bf24cfddc1fb66debfa39df",
+      "candidate_set_sha256": "a6c03470b568af4e0ad91a5d800e7ffe6b839367a1081487416c3351e335aec6",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 27,
@@ -28483,8 +27567,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "c537477ace59a531fa93295de69f40fae2901b1b19d5628017b9be3c8760f3e8",
-      "candidate_set_sha256": "11fbb9f82d79bfa3dbb1968f5c41cdea2f24b0db5fe22064586be2253c69921c",
+      "pack_inventory_sha256": "ef546ad672645504dad8b27e6edd822b604a1459faffe2b5fdb846aa2968f798",
+      "candidate_set_sha256": "ae01eb3723c773675289f96a78418b928c3c030b78c96f55621fe5cad81055e2",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -28793,8 +27877,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "fca6a2bfa1ad9732bfe1b53ab6ad2c103ee49a25c768185a7e969d8c83ca3d84",
-      "candidate_set_sha256": "a12054f6f6ab230db93a682d876a919a455da185ba044a32713d107f84a5f018",
+      "pack_inventory_sha256": "2ffa47238f1ae8759feead5a2c9d3d33c74e034cd8012d74676da0c5f9d5056a",
+      "candidate_set_sha256": "ea7748ae63e491bd274bb18bea41ab1bf5a83486ed8604f5684576fdf5873180",
       "skill_count": 38,
       "catalog_declared_skill_count": 38,
       "tutorial_lattice_count": 30,
@@ -29292,7 +28376,7 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "decfa28368c60ff2ec0b2974a938c44be8f94c39db2e1d818e8142affe60a287",
+      "pack_inventory_sha256": "2b8f1085bb6c04cdbd32e864d903ef3c29962b397bdf12d6a3f232218d0c51f5",
       "candidate_set_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
       "skill_count": 10,
       "catalog_declared_skill_count": 10,
@@ -29342,8 +28426,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "12d0dec412767ba6e7f91974eba3ba50b6bb089581f4d8c497e7e3a0b98fd7be",
-      "candidate_set_sha256": "4aa2e90944d30b6e95ad6f06fa2653e29939c216f4c190a84d8648993d22ed7a",
+      "pack_inventory_sha256": "5201e009edb34d2edb1f7ba546fb7fa20cc23cb37b6d0b0eb38751b882ecb150",
+      "candidate_set_sha256": "c42eb5ae604e49c4ef70068f02d2c9c1a80b5e3ea6ac1b67307c9e06a6769d84",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -29742,8 +28826,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "f69ebffa886d97945fcddbac11adf62c9aa0aecfcb506e273acd7c2a883bb696",
-      "candidate_set_sha256": "e49777b09c80d32937872422735d71f3746f2920b567c52543597d85ec98c183",
+      "pack_inventory_sha256": "24504aa9297d5407d70a39f4a80f7662dc381a6e65b2451c463989ac97d9e7ad",
+      "candidate_set_sha256": "2133f3be06a8f920122101008d28d61afff927f938e3adac3e19d507a3f2be55",
       "skill_count": 10,
       "catalog_declared_skill_count": 10,
       "tutorial_lattice_count": 10,
@@ -29932,8 +29016,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "a9baf3172e046177fd482283d689c557ba0e2d68e74243e328afe954953dfa7b",
-      "candidate_set_sha256": "3c3412db515b009c1d2d3a5b14f1b8059ae68a2523d112d0924bfab06c2e7c70",
+      "pack_inventory_sha256": "4415908371850d50b0e74c96e20bea58f5880ec7319d48831e8ec3a82e601968",
+      "candidate_set_sha256": "cd9e1c1c1ccdaa40c498b691e72410bf57647501ef7ad31167eba1a9c4c23333",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 28,
@@ -30395,8 +29479,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "04c9d1b22ff6597e8cb3f402741e4530a5380612f8f440a546620689956896f9",
-      "candidate_set_sha256": "36b621cee0e9b11352e44b2d04dd4434197b6c858c3114a1bef188f535e014b6",
+      "pack_inventory_sha256": "eab4434ed64e85e1252c6fbccf38ec62cc3037d95c2a02a4e03551dff63d4916",
+      "candidate_set_sha256": "9ad03ea0d331a891a462e769cd55e6cb0048e6fdc54f14d50c192fca67ab5a7d",
       "skill_count": 8,
       "catalog_declared_skill_count": 8,
       "tutorial_lattice_count": 8,
@@ -30555,8 +29639,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2203d4faaddb989ab696b4f8682d69303eac7d6736827a1ad822ffdf83d40f32",
-      "candidate_set_sha256": "02104c75c2fead1fdef7a06015185f19d414096926fda449de067675246f1a1e",
+      "pack_inventory_sha256": "4e5f8c1239e778693ad045361a0d7573bf5cd7a939031ff6554f854823d8159c",
+      "candidate_set_sha256": "5a2b1fd966a78c21d2bc0388b184ea178cf36a86e1e9dfa66f6be9305152efb8",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,
@@ -30865,8 +29949,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "ae07ba9432db68f9b96a98ddaed2fbbd020dbeb8b132ed06185b177717ed3ac8",
-      "candidate_set_sha256": "8f4e8683525c543a2b19c21dd83b4e848c7ed73bb6da86b3a1fb839ef115f070",
+      "pack_inventory_sha256": "53ce95a98343cc665ffcdfebea5542012126a72e9ac5108067831d7a9a08c381",
+      "candidate_set_sha256": "4b44eafc73f29077c36bf5d6caa64d4bd48a8d92bf4dc05d13bfb7b0afab58ca",
       "skill_count": 16,
       "catalog_declared_skill_count": 16,
       "tutorial_lattice_count": 16,
@@ -31129,14 +30213,14 @@
     {
       "name": "twinmind-pack",
       "source": "plugins/saas-packs/twinmind-pack",
-      "version": "1.14.0",
+      "version": "1.15.0",
       "verification": {
         "grade": "A",
-        "score": 91
+        "score": 92
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/twinmind-pack",
-        "version": "1.0.5",
+        "version": "1.0.6",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -31145,14 +30229,14 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "5e3c6a7960c4d87a53927b4798212773ce6e506b39890da86aba95609f2e6c11",
-      "candidate_set_sha256": "cfff93a7975d984e3b13eb1f955dfd311723debfa0e7dd7205f2bb72fc2c5f99",
+      "pack_inventory_sha256": "779979f627ad64eb234dc5968a0741599c328f2de97934f6ca07865b125f2e78",
+      "candidate_set_sha256": "655067e6771559d12e76a81c7041ca0413cf06bc4d96511090633e968066a6a9",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
       "tutorial_lattice_basis_points": 10000,
-      "curated_skill_count": 23,
-      "candidate_curated_count": 23,
+      "curated_skill_count": 24,
+      "candidate_curated_count": 24,
       "candidate_skills": [
         {
           "directory_name": "twinmind-ci-integration",
@@ -31341,8 +30425,8 @@
           "family": "local-dev-loop",
           "match_rule": "canonical-pack-prefix",
           "curated": {
-            "present": false,
-            "curated_name": null
+            "present": true,
+            "curated_name": "twinmind-local-dev-loop"
           },
           "ownership": {
             "status": "first-party"
@@ -31545,8 +30629,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "ca7af94b6123791ede4f6fd368091a62d72e119f22b515cb893dc754ffebd5c1",
-      "candidate_set_sha256": "7a4795bd3a883ec46e838965352b57c5feed34bc4530b05e408bbce117cfffaf",
+      "pack_inventory_sha256": "b4efd0c5eb77fc29b4191be91155af7d4051c991efd9b1777f32c5e7e5c538bf",
+      "candidate_set_sha256": "559af4ce3f6cbbc6d13d8ea265c204fec9d725391d9c863d1356dab69916df9b",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -31929,14 +31013,14 @@
     {
       "name": "vercel-pack",
       "source": "plugins/saas-packs/vercel-pack",
-      "version": "1.21.0",
+      "version": "1.22.0",
       "verification": {
         "grade": "A",
-        "score": 92
+        "score": 93
       },
       "npm_candidate": {
         "name": "@intentsolutionsio/vercel-pack",
-        "version": "1.0.6",
+        "version": "1.0.7",
         "private": false,
         "files_include_skills": true,
         "live_registry_check": "REQUIRED_BEFORE_MUTATION"
@@ -31945,13 +31029,13 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "2edbab2bd3bf645ac0fc34bdf082448a0e1e40e9e85fa634e870b383e9f429c8",
-      "candidate_set_sha256": "5ff75f255254da6efbaa9f58372bc74a8166a8ad8e5af837cdf43bd58b45e359",
+      "pack_inventory_sha256": "f84ba97e6c3a367d0df64f4c05d78936308e927aa70197761e57db0e0551b5fe",
+      "candidate_set_sha256": "dc6987a735dd75dde14ae94c15b235c02f4855e8dab2f7ce256aedecf920ee6e",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 28,
       "tutorial_lattice_basis_points": 9333,
-      "curated_skill_count": 29,
+      "curated_skill_count": 30,
       "candidate_curated_count": 28,
       "candidate_skills": [
         {
@@ -32408,8 +31492,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "e4fc973d418169d3a1871e1c5f44a31ada15ffe6fca00f6837b3fe973eb06cca",
-      "candidate_set_sha256": "0f31ea6c0210e91a6d5203543ecffcca22202a0822263b4fe4ddc01d0d139495",
+      "pack_inventory_sha256": "4c93c14da325ee446a4e6a8ab07eb4823a84cf65d3cb7fd944606a17c8e06994",
+      "candidate_set_sha256": "f13f6d782ff6f07ed35a8e2dff90c951eb44172f8eb93a1cd1c70958db092216",
       "skill_count": 24,
       "catalog_declared_skill_count": 24,
       "tutorial_lattice_count": 24,
@@ -32808,8 +31892,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "77c555c793d6ea554e693ae6cf633d1173a3978836ba3df46c90fe6046be8605",
-      "candidate_set_sha256": "8210f192752bf4e36d03fceb425bedcabdaef4bc42f17ef201bf3794bd736012",
+      "pack_inventory_sha256": "caa1d5b4d5bf7a4ecb703db68b9f83a43618831813e55fe660c8732afd9d01fc",
+      "candidate_set_sha256": "754ce862a8100e0237d0749e2493d3fe9f6fb7675c5b395b0f7e33c7c4e99ebe",
       "skill_count": 30,
       "catalog_declared_skill_count": 30,
       "tutorial_lattice_count": 30,
@@ -33298,8 +32382,8 @@
       "ownership": {
         "status": "first-party"
       },
-      "pack_inventory_sha256": "289b361e9d3027c8a510b11c063fe49097881bf5b101dd83c9f1336cdfb95b8c",
-      "candidate_set_sha256": "f55673557ceca39d5b6e438428f58aaccf1560cf5d73e585892e1ea00ba68070",
+      "pack_inventory_sha256": "4435970e11ad75178a6f1ae3770cc2c5b7047d9b7ea9602dd417c5f09f7f0c5f",
+      "candidate_set_sha256": "756a04aff4c45731239ae262348510b4fcd5fc15acc3519446d5a3bdd70f2e1d",
       "skill_count": 18,
       "catalog_declared_skill_count": 18,
       "tutorial_lattice_count": 18,

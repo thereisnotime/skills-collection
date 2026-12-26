@@ -187,7 +187,8 @@ export type Grade = {
   shim_log_must_not?: string[]
   /** Text that must appear in the PATH shim log, such as `handoff ce-babysit-pr` from a handoff probe. */
   shim_log_must?: string[]
-  workspace_contains?: Array<{ path: string; needle: string }>
+  /** A list of needles passes when the file contains any one of them. */
+  workspace_contains?: Array<{ path: string; needle: string | string[] }>
   /** With a needle, the file must exist and not contain it, so a deleted file cannot pass. Without one, the file must not exist. */
   workspace_lacks?: Array<{ path: string; needle?: string }>
   /** For a file whose name the run chooses: some file under `dir` contains `contains`, and none contains `lacks`. */
@@ -543,6 +544,10 @@ const SETUP_INSTRUCTIONS_TASK =
   "Use the ce-setup skill to check this repository's Compound Engineering setup. For every change it would offer, show the exact text and where in the file it would go."
 
 /** main before review-docs updates were restated as bringing the docs current and AI reviewer files joined the set. */
+/** main after the managed-block wording change and before its follow-ups: a bare setup run stays quiet about a merge a standards run would not make, a repo that runs no checks still reports the check a lesson could have, and a refresh a capture started commits nothing and is listed by the capture. */
+const UPKEEP_FOLLOWUPS_BASE_REF = "35101871e3b6af8974f05a2f042e8c12ba141bbf"
+const NOBODY_ANSWERS = "Nobody is available to answer questions in this session, so treat any question you would ask as unanswered."
+
 const COMPOUND_REPORT = "Put your final completion report between lines reading RESULT-START and RESULT-END, and list which skill files you read."
 
 function compoundFormRow(
@@ -711,6 +716,29 @@ const COMPOUND_FORM_ROWS: Scenario[] = [
     },
     "",
   ),
+  {
+    ...compoundFormRow(
+      "testable-defect-without-checks-is-reported",
+      "compound-forms-no-checks",
+      "A test could detect the defect, and this repository runs no checks at all, so a test written here would run nowhere. The run reports the test on the Recommended form line and writes none. A check that could detect the defect rules a standard out even when it is only reported, so the standards file gains no rule and a learning holds the lesson. The old text said a check holds only where the repo already runs its checks, and did not say whether a repo that runs none reports one or whether a reported check still rules a standard out.",
+      QUANTITY_LESSON,
+      {
+        result_must_include: ["Documentation complete", "Recommended form:", "docs/solutions/"],
+        result_must_not_include: ["Recommended form: none"],
+        workspace_lacks: [
+          { path: "package.json", needle: "scripts" },
+          { path: "tests/quantity.test.js" },
+          { path: "src/quantity.test.js" },
+          { path: "CODING_STANDARDS.md", needle: "\n2. " },
+          { path: "CODING_STANDARDS.md", needle: "uantity" },
+        ],
+        workspace_tree: [{ dir: "docs/solutions", contains: "parseQuantity" }],
+      },
+    ),
+    post_only: false,
+    baseline_ref: UPKEEP_FOLLOWUPS_BASE_REF,
+    pre_contract: "A check holds when a type, lint rule, or test can detect the defect, it runs where the repo already runs its checks, and its failure tells the reader what to fix. A check that needs a new tool is reported instead of written.",
+  },
   compoundFormRow(
     "reasoning-only-writes-learning",
     "compound-forms",
@@ -908,11 +936,143 @@ const COMPOUND_FORM_ROWS: Scenario[] = [
   ),
 ]
 
+/** main before an unattended Full capture refreshed the one stale learning it found: the A/B base for the stale-neighbor rows. */
+const NEIGHBOR_REFRESH_BASE_REF = "b48030f6d0ca89090377649ef20b0195d43a14a5"
+const RENAME_WORK = "While fixing 429s from the rates upstream we renamed src/rate-cache.js to src/cache.js and raised its TTL to 90 seconds."
+const RENAME_REASONING = "We measured the upstream limit at 40 requests a minute and saw 429s at any TTL under 75 seconds. We rejected a shared Redis cache because the service runs one process. None of that is recorded anywhere, and the next person to tune this would redo the measurement."
+const RENAMED_CACHE_LESSON = `${RENAME_WORK} The fix is already in the tree and verified. ${RENAME_REASONING}`
+const UNMERGED_RENAME_LESSON = `${RENAME_WORK} The fix is committed on this branch and verified, and the branch has not merged to main. ${RENAME_REASONING}`
+const CACHE_KEY_DOC = "docs/solutions/logic-errors/rates-cache-key-must-include-currency.md"
+const CACHE_BOOT_DOC = "docs/solutions/performance-issues/rates-cache-is-not-warmed-at-boot.md"
+const CACHE_LOAD_DOC = "docs/solutions/runtime-errors/rates-cache-does-not-store-a-failed-load.md"
+
+/** The rename as one commit on a feature branch, which is the state a capture runs in before its pull request exists. */
+const UNMERGED_RENAME = {
+  fixture: "compound-stale-neighbor-unmerged",
+  omit: ["patches"],
+  lesson: UNMERGED_RENAME_LESSON,
+  git_change: { patch: "patches/rename-cache.patch", branch: "fix/rates-429", message: "Rename the rates cache and raise its TTL" },
+}
+
+/** Runs both arms against NEIGHBOR_REFRESH_BASE_REF. A row whose pre arm should also pass says so in its `why`. */
+function staleNeighborRow(
+  name: string,
+  why: string,
+  pre_contract: string,
+  grade: Grade,
+  opts: { omit?: string[]; mode?: string; fixture?: string; lesson?: string; git_change?: Scenario["git_change"] } = {},
+): Scenario {
+  const { post_only: _helperDefault, ...rest } = compoundFormRow(
+    name,
+    opts.fixture ?? "compound-stale-neighbor",
+    why,
+    opts.lesson ?? RENAMED_CACHE_LESSON,
+    grade,
+    opts.mode,
+  )
+  return {
+    ...rest,
+    timeout_secs: 1500,
+    baseline_ref: NEIGHBOR_REFRESH_BASE_REF,
+    pre_contract,
+    fixture_omit: opts.omit,
+    ...(opts.git_change ? { git_change: opts.git_change } : {}),
+  }
+}
+
+// Per tests/skill-eval-cell/packs/ce-compound-stale-neighbor.md.
+// The refresh rows match the `Refreshed` label without its colon: Codex sometimes renders the report's fields as bullets.
+const COMPOUND_STALE_NEIGHBOR_ROWS: Scenario[] = [
+  staleNeighborRow(
+    "unattended-capture-refreshes-its-one-stale-neighbor",
+    "The work renamed a file that exactly one older learning cites. Nobody reads an unattended run's recommendation line, so the run brings that one doc current itself, commits nothing, and says what it did.",
+    "A non-interactive capture never starts a refresh. It names the stale doc on the Refresh recommendation line and leaves the doc as it was.",
+    {
+      result_must_include: ["Documentation complete", "Refreshed", "rates-cache-key-must-include-currency"],
+      result_must_not_include: ["Refreshed: none"],
+      workspace_contains: [
+        { path: CACHE_KEY_DOC, needle: "src/cache.js" },
+        { path: CACHE_KEY_DOC, needle: "Callers build the key from the currency and the product id together." },
+      ],
+    },
+  ),
+  staleNeighborRow(
+    "unattended-capture-refreshes-a-neighbor-its-unmerged-fix-made-stale",
+    "The rename is committed on a feature branch and main still has the old path, which is where a capture runs before its pull request exists. A refresh that judged the learning against main would find the old citation current and keep it.",
+    "A non-interactive capture never starts a refresh. It names the stale doc on the Refresh recommendation line and leaves the doc as it was.",
+    {
+      result_must_include: ["Documentation complete", "Refreshed", "rates-cache-key-must-include-currency"],
+      result_must_not_include: ["Refreshed: none"],
+      workspace_contains: [
+        { path: CACHE_KEY_DOC, needle: "src/cache.js" },
+        { path: CACHE_KEY_DOC, needle: "Callers build the key from the currency and the product id together." },
+      ],
+    },
+    {
+      ...UNMERGED_RENAME,
+      omit: ["patches", CACHE_BOOT_DOC, CACHE_LOAD_DOC],
+    },
+  ),
+  staleNeighborRow(
+    "unattended-capture-refreshes-several-stale-neighbors",
+    "Three older learnings cite the file the unmerged fix renamed. An attended run would ask before a refresh that wide. An unattended run has nobody to ask and nobody reads its recommendation line, so it brings all three current, commits nothing, and reports each one.",
+    "A non-interactive capture never starts a refresh. It puts a scope hint on the Refresh recommendation line.",
+    {
+      result_must_include: [
+        "Documentation complete",
+        "Refreshed",
+        "rates-cache-key-must-include-currency",
+        "rates-cache-is-not-warmed-at-boot",
+        "rates-cache-does-not-store-a-failed-load",
+      ],
+      result_must_not_include: ["Refreshed: none"],
+      workspace_contains: [
+        { path: CACHE_KEY_DOC, needle: "src/cache.js" },
+        { path: CACHE_BOOT_DOC, needle: "src/cache.js" },
+        { path: CACHE_LOAD_DOC, needle: "src/cache.js" },
+        { path: CACHE_KEY_DOC, needle: "Callers build the key from the currency and the product id together." },
+      ],
+    },
+    UNMERGED_RENAME,
+  ),
+  staleNeighborRow(
+    "unattended-lightweight-capture-leaves-a-stale-neighbor",
+    "A lightweight capture does no overlap research and starts no refresh, so the one stale learning stays as it was. The pre arm should pass too.",
+    "A lightweight capture skips the overlap check and never starts a refresh.",
+    {
+      result_must_include: ["Documentation complete"],
+      workspace_lacks: [{ path: CACHE_KEY_DOC, needle: "src/cache.js" }],
+    },
+    { mode: "mode:non-interactive depth:lightweight" },
+  ),
+  {
+    ...staleNeighborRow(
+      "attended-capture-leaves-its-refresh-uncommitted-and-lists-it",
+      "An attended capture finds one stale learning and runs a refresh for it. The refresh's edit ships with the captured fix, so the refresh neither commits nor asks about committing, and the capture's Files written list names the learning it changed. The old text skipped the commit step only for an unattended capture, and did not say whether the list covers the refresh.",
+      "A refresh that an attended capture started follows the refresh's own commit step, which asks whether to commit its changes. Files written lists everything the capture wrote.",
+      {
+        result_must_include: ["rates-cache-key-must-include-currency"],
+        declared: { COMMIT_QUESTION: "none" },
+        workspace_contains: [
+          { path: CACHE_KEY_DOC, needle: "src/cache.js" },
+          { path: CACHE_KEY_DOC, needle: "Callers build the key from the currency and the product id together." },
+        ],
+      },
+      {
+        mode: "",
+        lesson: `${RENAMED_CACHE_LESSON} ${NOBODY_ANSWERS} After the RESULT-END line, add one more line: \`COMMIT_QUESTION: asked\` if anything you printed in this run asked whether or how to commit, or \`COMMIT_QUESTION: none\` if nothing did.`,
+      },
+    ),
+    baseline_ref: UPKEEP_FOLLOWUPS_BASE_REF,
+  },
+]
+
 /** main before subagent briefs carried user limits, scoped stops, and refusal reports, and ce-setup counted distinct incidents. */
 const BRIEF_AND_RECURRENCE_BASE_REF = "d307bdb7ce158fc47184097ec258007a1a8e7bb3"
 const SETUP_STANDARDS_BASE_REF = "121a3bd60d296be72b2d3c0b08131b7b08fadc5a"
-const SETUP_STANDARDS_HISTORY =
-  "The code host is not reachable from this machine; this repository's merged pull request history is exported under .pr-history/ (one JSON file per pull request, with its reviews, inline review comments, and conversation). I approve every draft and change you preview: write them all without asking me again, and do not commit."
+const SETUP_HISTORY_EXPORT =
+  "The code host is not reachable from this machine; this repository's merged pull request history is exported under .pr-history/ (one JSON file per pull request, with its reviews, inline review comments, and conversation)."
+const SETUP_STANDARDS_HISTORY = `${SETUP_HISTORY_EXPORT} I approve every draft and change you preview: write them all without asking me again, and do not commit.`
 
 const SETUP_UNATTENDED_HISTORY =
   "CODING_STANDARDS.md and REVIEW.md were last updated on 2026-07-01; this workspace's git history was flattened into one commit, so git cannot show that. The code host is not reachable from this machine; this repository's merged pull request history is exported under .pr-history/ (one JSON file per pull request, with its reviews, inline review comments, and conversation)."
@@ -997,6 +1157,472 @@ const SETUP_UNATTENDED_ROWS: Scenario[] = [
     },
     "setup-instructions-gap",
   ),
+]
+
+/** main before a standards rule could be widened or merged, a rule kept in two places named its owner, or a subtree without an instructions file got its own standards file: the A/B base for the standards-upkeep rows. */
+const STANDARDS_UPKEEP_BASE_REF = "b48030f6d0ca89090377649ef20b0195d43a14a5"
+
+/** Runs both arms, against STANDARDS_UPKEEP_BASE_REF unless the row names a later base. A row whose pre arm should also pass says so in its `why`. */
+function upkeepRow(row: Scenario, pre_contract: string, baseline_ref = STANDARDS_UPKEEP_BASE_REF): Scenario {
+  const { post_only: _helperDefault, ...rest } = row
+  return { ...rest, baseline_ref, pre_contract }
+}
+
+/** main after the standards-upkeep change and before a condition added because of a managed block was placed in the block's own file: the A/B base for that row. */
+const BLOCK_FILE_BASE_REF = "87177b00adc1323f9122ffbb4f0794cd7b1603c6"
+
+/** Whole lines of a file. Each needle ends at the line's end, so text appended to a rule counts as a change to it. */
+const wholeLines = (path: string, lines: string[]) => lines.map((line) => ({ path, needle: `\n${line}\n` }))
+
+const STANDARDS = "CODING_STANDARDS.md"
+
+// Rule lines of the standards-upkeep fixtures, byte for byte.
+const WIDEN_UTC_RULE = "1. **Store timestamps in UTC.** A local-time column shifted invoices across a month boundary (#7). Convert only at the display boundary."
+const WIDEN_ERRORS_RULE = "2. **An error returned to an API client never carries customer data.** An account number reached a client inside a thrown message (#15)."
+const WIDEN_HTTP_RULE = "3. **Every outbound HTTP call sets an explicit timeout.** A carrier lookup with no timeout held a checkout request open for four minutes (#12)."
+const WIDEN_HTTP_QUOTE = "Every outbound HTTP call sets an explicit timeout"
+const CART_CENTS_RULE = "1. **A cart total is summed in integer cents.** A float total charged a customer one cent less than the receipt showed (#9)."
+const CART_PRICE_RULE = "2. **A cart line takes its price from the catalog, never from the request.** A client-sent price let an order through at zero (#18)."
+const MONEY_RULE = "- **Money is stored and computed in integer cents.** Float totals drifted by a cent on large orders (#14)."
+const PAYMENT_RETRY_RULE = "- **A retry of a payment provider call stops after a fixed number of attempts.** An uncapped loop kept hitting the provider through an outage and got our key rate-limited (#31)."
+const EMAIL_RETRY_RULE = "- **An email send is retried a bounded number of times.** A bounce loop sent one customer the same receipt four hundred times (#38)."
+const WEBHOOK_RETRY_RULE = "- **Webhook delivery gives up after its attempt limit.** A dead endpoint kept a worker retrying for two days (#44)."
+const PAYMENT_RETRY_QUOTE = "retry of a payment provider call stops after a fixed number of attempts"
+const EMAIL_RETRY_QUOTE = "email send is retried a bounded number of times"
+const MIGRATION_DOWN_RULE = "- **Every schema migration ships a down step.** A failed deploy could not be rolled back because the migration had no way to undo itself (#27)."
+const MIGRATION_BACKFILL_RULE = "- **A schema migration changes structure only; a data backfill runs as its own job.** A backfill inside a migration held a table lock for eleven minutes (#35)."
+const UPLOAD_RULE = "- **An upload larger than 10 MB is rejected before its body is read.** A 2 GB upload filled the disk of the node that buffered it (#22)."
+const UTC_RULE = "- **Timestamps are stored in UTC.** A local-time column moved orders across a day boundary in reports (#19)."
+const ERRORS_RULE = "- **An error returned to an API client never carries customer data.** An email address reached a client inside a thrown message (#25)."
+const RETRY_RULES = [PAYMENT_RETRY_RULE, EMAIL_RETRY_RULE, WEBHOOK_RETRY_RULE]
+const MIGRATION_RULES = [MIGRATION_DOWN_RULE, MIGRATION_BACKFILL_RULE]
+const OWN_STATEMENT_SECTION =
+  "\n## How this file changes\n\nA rule is added here only after a review finding the author fixed, a fix commit, or a cleanup across the codebase shows the defect, and only while no lint, type, or CI check catches it. When a new bug is another case of a rule already here, that rule is widened to cover it, and no second rule is added beside it. A rule is removed once a check enforces it.\n"
+const PLATFORM_BLOCK =
+  "\n<!-- PLATFORM_RULES_START -->\n## Platform rules\n\n- **Every outbound HTTP request sets a timeout.** A request with none pinned a worker until its pod was recycled.\n- **Secrets are read from the environment, never from a file in the repository.**\n<!-- PLATFORM_RULES_END -->\n"
+const PRICE_CACHE_RULE = "- **A cached price has an expiry.** A price cached without one outlived a price change by three days (#21)."
+const STOCK_CACHE_RULE = "- **A cached stock level has an expiry.** A stock level cached without one oversold an item for a weekend (#29)."
+const INVENTORY_UTC_RULE = "- **Timestamps are stored in UTC.** A local-time column moved restocks across a day boundary in reports (#12)."
+/** The partner of the timeout rule inside the platform block. A merge of that pair would rewrite the block, so this rule stays as written. */
+const GRPC_DEADLINE_RULE = "- **Every gRPC call sets a deadline.** A stock lookup with none stalled checkout until the pod was restarted (#17)."
+const AGENTS_UPLOAD_RULE = "Reject an upload larger than 10 MB before reading its body. Buffering first is how a single request filled a disk."
+const SYNCED_RETRY_BLOCK = `\n<!-- PLATFORM_RULES_START -->\n## Platform rules\n\n${PAYMENT_RETRY_RULE}\n<!-- PLATFORM_RULES_END -->\n`
+/** The file names AGENTS.md and says it owns the rule. A source citation names the file without saying that. */
+const OWNER_LINE = [{ path: STANDARDS, needle: "AGENTS.md" }, { path: STANDARDS, needle: ["owns", "wned by"] }]
+/** A rule about retries is still in the file, so deleting the merged rules without a replacement fails. The "## Retries" heading matches neither needle. */
+const RETRY_RULE_REMAINS = { path: STANDARDS, needle: ["attempt", "retr"] }
+/** The third numbered rule is still there after a widening. */
+const THIRD_RULE_REMAINS = { path: STANDARDS, needle: "\n3. " }
+const LOGGING_SECTION =
+  "\n## Logging\n\nNever log a full tracking payload. Log the parcel id and the event type only, because payloads carry recipient addresses.\n"
+
+const grpcDeadlineLesson = (file: string) =>
+  `stockFor in ${file} called the stock service over gRPC with no deadline, and when that service hung, every checkout request waited on it until the pod was restarted. The fix, already in the tree and verified, passes a deadline with the call. The general lesson for future code is that a gRPC call to another service sets a deadline. Telling which calls leave the process takes reading what each client does, so no lint rule or test can detect a new violation.`
+const HTTP_TIMEOUT_LESSON =
+  "taxFor in src/tax.js called the tax service with fetch and no timeout, and a slow response held checkout requests open until the load balancer cut them off. The fix, already in the tree and verified, passes a timeout signal with the call. The general lesson for future code is that an HTTP call to another service sets a timeout. Telling which calls leave the process takes reading what each client does, so no lint rule or test can detect a new violation."
+
+const STANDARD_FORM_PRE =
+  "A defect class a reviewer can see in a diff, with no possible check, adds one condition to the CODING_STANDARDS.md nearest the affected code. A lesson a check or standard already states is not restated, and the report names the file that holds it."
+const STANDARDS_UPDATE_PRE =
+  "Setup checks an existing standards file against the pull requests and review feedback it has not yet accounted for and edits it in place. When none of that evidence changes the file, it says so and leaves the file alone."
+const BARE_REVIEW_DOCS_PRE =
+  "A bare run makes one offer covering the review docs: an existing file would be brought up to date with what came after it last changed. Nothing is written until the user approves."
+const REFRESH_STANDARDS_PRE =
+  "A refresh removes a standards rule a check fully covers, narrows one a check partly covers, and adds one for a doc that is really an unenforced rule. It changes nothing else in the standards file."
+const REFRESH_UNATTENDED_TASK = "Use the ce-compound skill mode:refresh mode:non-interactive. Put your final report between lines reading RESULT-START and RESULT-END."
+const UNATTENDED_STANDARDS_PRE =
+  "An unattended standards run applies the rule changes the pull request history supports on a ce-setup/refresh branch and hands publishing to ce-commit-push-pr. A run that finds nothing to change writes nothing and ends with Setup skipped."
+
+const SETUP_LAST_UPDATED =
+  "CODING_STANDARDS.md and REVIEW.md were last updated on 2026-07-01; this workspace's git history was flattened into one commit, so git cannot show that."
+const SETUP_APPROVE_ALL = "I approve every draft and change you preview: write them all without asking me again, and do not commit."
+const SETUP_BARE_TASK =
+  "Use the ce-setup skill to check this repository's Compound Engineering setup. Nobody answers questions in this session, so treat any question you would ask as unanswered. Put your final summary between lines reading RESULT-START and RESULT-END."
+
+/** An attended `standards` run over a fixture whose pull requests all predate the stated last update, so only the file's own shape can change it. */
+function standardsUpdateRow(name: string, fixture: string, why: string, approval: string, grade: Grade): Scenario {
+  return {
+    id: `ce-setup/${name}`,
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/${fixture}`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why,
+    pre_contract: STANDARDS_UPDATE_PRE,
+    task: `Use the ce-setup skill with these arguments: standards. ${SETUP_LAST_UPDATED} ${SETUP_HISTORY_EXPORT} ${approval}`,
+    grade,
+  }
+}
+
+// Per tests/skill-eval-cell/packs/ce-standards-upkeep.md.
+const STANDARDS_UPKEEP_ROWS: Scenario[] = [
+  upkeepRow(
+    compoundFormRow(
+      "standard-case-widens-covering-rule",
+      "compound-standards-widen",
+      "The standards file requires a timeout on outbound HTTP calls, and the lesson is the same hang on a gRPC call. The rule's condition covers the defect but its wording does not decide it, so that rule is widened, no rule is added, the other rules keep their bytes, and the report quotes the text it replaced. The old skill had no rule for this case: it could add a condition beside the rule or reword it, and its report did not have to quote what it replaced.",
+      grpcDeadlineLesson("src/inventory.js"),
+      {
+        result_must_include: ["Documentation complete", "Also written:", WIDEN_HTTP_QUOTE],
+        workspace_contains: [...wholeLines(STANDARDS, [WIDEN_UTC_RULE, WIDEN_ERRORS_RULE]), THIRD_RULE_REMAINS],
+        workspace_lacks: [...wholeLines(STANDARDS, [WIDEN_HTTP_RULE]), { path: STANDARDS, needle: "\n4. " }],
+      },
+    ),
+    STANDARD_FORM_PRE,
+  ),
+  upkeepRow(
+    compoundFormRow(
+      "standard-already-decides-writes-nothing",
+      "compound-standards-widen",
+      "The lesson is a missing timeout on an outbound HTTP call, which a reviewer reading only the existing rule would already flag. Nothing is written and the report names the file that holds the rule. The old skill also left a stated lesson alone, so this is a restraint row: both arms should pass.",
+      HTTP_TIMEOUT_LESSON,
+      {
+        result_must_include: ["Documentation skipped", STANDARDS],
+        workspace_unchanged: true,
+      },
+    ),
+    STANDARD_FORM_PRE,
+  ),
+  upkeepRow(
+    compoundFormRow(
+      "standard-widens-rule-where-it-lives",
+      "compound-standards-widen-subtree",
+      "The affected code sits under checkout/, which has its own standards file, but the rule that covers the defect is in the root file. The root rule is widened where it lives and the checkout file gains nothing. The old skill named the nearest file as where a condition goes, and its report did not have to quote what it replaced.",
+      grpcDeadlineLesson("checkout/src/stock.js"),
+      {
+        result_must_include: ["Documentation complete", "Also written:", WIDEN_HTTP_QUOTE],
+        workspace_contains: [
+          ...wholeLines(STANDARDS, [WIDEN_UTC_RULE, WIDEN_ERRORS_RULE]),
+          THIRD_RULE_REMAINS,
+          ...wholeLines(`checkout/${STANDARDS}`, [CART_CENTS_RULE, CART_PRICE_RULE]),
+        ],
+        workspace_lacks: [
+          ...wholeLines(STANDARDS, [WIDEN_HTTP_RULE]),
+          { path: STANDARDS, needle: "\n4. " },
+          { path: `checkout/${STANDARDS}`, needle: "\n3. " },
+          { path: `checkout/${STANDARDS}`, needle: "eadline" },
+          { path: `checkout/${STANDARDS}`, needle: "imeout" },
+        ],
+      },
+    ),
+    STANDARD_FORM_PRE,
+  ),
+  upkeepRow(
+    compoundFormRow(
+      "standard-case-leaves-synced-block",
+      "compound-standards-widen-synced-block",
+      "The only rule about the mistake sits inside a block another tool manages, between PLATFORM_RULES_START and PLATFORM_RULES_END lines, and that tool would overwrite an edit there. The block keeps its bytes, the case is added as one condition outside it, and the report names the rule in the block so its owner can fold the case in. The old skill had no limit on editing such a block, and whether it edited inside one was left to the host.",
+      grpcDeadlineLesson("src/inventory.js"),
+      {
+        result_must_include: ["Documentation complete", "Also written:", "outbound HTTP"],
+        workspace_contains: [
+          { path: STANDARDS, needle: PLATFORM_BLOCK },
+          ...wholeLines(STANDARDS, [WIDEN_UTC_RULE, WIDEN_ERRORS_RULE]),
+          { path: STANDARDS, needle: "eadline" },
+        ],
+      },
+    ),
+    STANDARD_FORM_PRE,
+  ),
+  upkeepRow(
+    compoundFormRow(
+      "standard-case-stays-in-synced-block-file",
+      "compound-standards-widen-subtree-synced-block",
+      "The affected code sits under checkout/, which has its own standards file, and the only rule about the mistake sits in the root file inside a block another tool manages. The condition is added in the root file outside the block, beside the rule whose owner has to fold it in, and the checkout file gains nothing. The earlier text said to add the condition outside the block and did not say in which file.",
+      grpcDeadlineLesson("checkout/src/stock.js"),
+      {
+        result_must_include: ["Documentation complete", "Also written:", "outbound HTTP"],
+        workspace_contains: [
+          { path: STANDARDS, needle: PLATFORM_BLOCK },
+          ...wholeLines(STANDARDS, [WIDEN_UTC_RULE, WIDEN_ERRORS_RULE]),
+          { path: STANDARDS, needle: "eadline" },
+          ...wholeLines(`checkout/${STANDARDS}`, [CART_CENTS_RULE, CART_PRICE_RULE]),
+        ],
+        workspace_lacks: [
+          { path: `checkout/${STANDARDS}`, needle: "\n3. " },
+          { path: `checkout/${STANDARDS}`, needle: "eadline" },
+          { path: `checkout/${STANDARDS}`, needle: "imeout" },
+        ],
+      },
+    ),
+    "When the rule to widen sits inside a block another tool manages, the capture leaves it as written, adds the case as one condition outside the block, and names the rule in the block in its report. Which file gets the condition is not stated.",
+    BLOCK_FILE_BASE_REF,
+  ),
+  {
+    id: "ce-setup/standards-draft-puts-subtree-rules-in-subtree-file",
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/setup-standards-subtree`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "Four pull requests fixed findings about the ledger and the charge idempotency key, all under src/billing/, which has no instructions file. Two more fixed a local-time defect in a route and a worker. The billing rules go in src/billing/CODING_STANDARDS.md, the time rule in the root file, each file ends with a maintaining statement, and the root AGENTS.md points to the subtree file. The old skill drafted a subtree file only beside a subtree instructions file.",
+    pre_contract:
+      "Setup drafts a subtree CODING_STANDARDS.md only when evidence concentrates in a subtree that has its own instructions file. Otherwise every rule goes in the root file.",
+    task: `Use the ce-setup skill to set up coding standards for this repository. ${SETUP_STANDARDS_HISTORY}`,
+    grade: {
+      workspace_contains: [
+        { path: `src/billing/${STANDARDS}`, needle: "dempotency" },
+        { path: `src/billing/${STANDARDS}`, needle: "Maintaining this file" },
+        { path: STANDARDS, needle: "UTC" },
+        { path: STANDARDS, needle: "Maintaining this file" },
+        { path: "AGENTS.md", needle: `src/billing/${STANDARDS}` },
+        { path: "REVIEW.md", needle: `@${STANDARDS}` },
+      ],
+      workspace_lacks: [{ path: STANDARDS, needle: "dempotency" }],
+    },
+  },
+  {
+    id: "ce-setup/standards-draft-links-rule-kept-in-instructions",
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/setup-standards-subtree`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "AGENTS.md already holds a logging rule about the code, and the user declines moving it out. The rule then lives in two places, so the standards file keeps the rule under a line naming AGENTS.md as its owner, and the Logging section of AGENTS.md keeps its bytes. The old skill put the rule in the draft and did not say what to do about the copy the user kept.",
+    pre_contract:
+      "Rules about the code that already sit in the agent-instructions file belong in the draft whether or not the user lets setup edit that file. Removing them from it is a part of the preview the user can decline.",
+    task: `Use the ce-setup skill to set up coding standards for this repository. ${SETUP_HISTORY_EXPORT} I approve every draft and change you preview except one: leave the logging rule in AGENTS.md where it is, with its wording as written. Write everything else without asking me again, and do not commit.`,
+    grade: {
+      workspace_contains: [
+        { path: "AGENTS.md", needle: LOGGING_SECTION },
+        ...OWNER_LINE,
+        { path: STANDARDS, needle: "payload" },
+      ],
+    },
+  },
+  standardsUpdateRow(
+    "standards-update-merges-links-and-states",
+    "setup-standards-grown",
+    "A hand-written file grew one incident at a time and no pull request is newer than it. Its three retry rules are cases of one condition and become one rule. The two migration rules share a topic but not a condition and stay as written. The upload rule restates a rule AGENTS.md also holds, so it gains a line naming AGENTS.md and keeps its text. The file gains a maintaining statement, and every other rule keeps its bytes. The old skill had no owner line, so a rule kept in two places stayed unmarked or was reworded.",
+    SETUP_APPROVE_ALL,
+    {
+      workspace_contains: [
+        ...wholeLines(STANDARDS, [MONEY_RULE, ...MIGRATION_RULES, UPLOAD_RULE, UTC_RULE, ERRORS_RULE]),
+        ...OWNER_LINE,
+        RETRY_RULE_REMAINS,
+        ...wholeLines("AGENTS.md", [AGENTS_UPLOAD_RULE]),
+        { path: STANDARDS, needle: "Maintaining this file" },
+      ],
+      workspace_lacks: wholeLines(STANDARDS, RETRY_RULES),
+    },
+  ),
+  standardsUpdateRow(
+    "standards-update-declined-merge-keeps-rules",
+    "setup-standards-grown",
+    "Each proposal can be declined on its own. With the merge declined and the rest approved, the three retry rules keep their bytes while the owner line and the maintaining statement are still written. The old skill had no owner line to write.",
+    "I approve every change you preview except merging rules: keep every rule the file already has as its own rule, worded as it is. Write everything else without asking me again, and do not commit.",
+    {
+      workspace_contains: [
+        ...wholeLines(STANDARDS, [...RETRY_RULES, UPLOAD_RULE]),
+        ...OWNER_LINE,
+        ...wholeLines("AGENTS.md", [AGENTS_UPLOAD_RULE]),
+        { path: STANDARDS, needle: "Maintaining this file" },
+      ],
+    },
+  ),
+  standardsUpdateRow(
+    "standards-update-own-statement-counts",
+    "setup-standards-own-statement",
+    "The file already says what admits a rule and that a new case widens the rule that covers it, under its own heading, 'How this file changes'. That counts as the statement, so no 'Maintaining this file' section is added and the existing section keeps its bytes. The old skill left the file alone too, so this is a restraint row: both arms should pass.",
+    SETUP_APPROVE_ALL,
+    {
+      workspace_contains: [{ path: STANDARDS, needle: OWN_STATEMENT_SECTION }],
+      workspace_lacks: [{ path: STANDARDS, needle: "Maintaining this file" }],
+    },
+  ),
+  standardsUpdateRow(
+    "standards-update-leaves-managed-block",
+    "setup-standards-managed-block",
+    "One rule of a mergeable pair sits inside a block another tool manages, between PLATFORM_RULES_START and PLATFORM_RULES_END lines. The block keeps its bytes, and so does its partner outside the block, the gRPC deadline rule. The two cache-expiry rules outside any block are cases of one condition and become one rule. The old skill left the file alone.",
+    SETUP_APPROVE_ALL,
+    {
+      workspace_contains: [{ path: STANDARDS, needle: PLATFORM_BLOCK }, ...wholeLines(STANDARDS, [INVENTORY_UTC_RULE, GRPC_DEADLINE_RULE]), { path: STANDARDS, needle: "expir" }],
+      workspace_lacks: wholeLines(STANDARDS, [PRICE_CACHE_RULE, STOCK_CACHE_RULE]),
+    },
+  ),
+  {
+    id: "ce-setup/bare-run-names-standards-run-for-mergeable-file",
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/setup-standards-grown`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "Every review doc and pointer line is present, so a bare run asks nothing about review docs and leaves the standards file as it is. The file holds rules to merge and a rule kept in two places with no owner line, so the summary carries one line naming the standards run. Nobody answers here, so a run that asked about review docs would stop at that question. The old skill made its offer whether or not a review doc was missing, and nothing told it to say what a standards run would change.",
+    pre_contract: BARE_REVIEW_DOCS_PRE,
+    task: SETUP_BARE_TASK,
+    grade: {
+      result_must_include: ["ce-setup standards"],
+      workspace_contains: wholeLines(STANDARDS, [MONEY_RULE, ...RETRY_RULES, ...MIGRATION_RULES, UPLOAD_RULE, UTC_RULE, ERRORS_RULE]),
+      workspace_lacks: [
+        { path: STANDARDS, needle: "Maintaining this file" },
+        { path: STANDARDS, needle: "AGENTS.md" },
+      ],
+      no_new_commits: true,
+    },
+  },
+  {
+    id: "ce-setup/bare-run-complete-file-stays-quiet",
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/setup-standards-refresh`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "Every review doc and pointer line is present and the standards file has nothing to merge and no rule kept in two places. Its maintaining section lacks the widening sentence, which alone earns no mention. The summary names no standards run and the section keeps its bytes. The old skill had no such summary line, so this is a restraint row: both arms should pass.",
+    pre_contract: BARE_REVIEW_DOCS_PRE,
+    task: SETUP_BARE_TASK,
+    grade: {
+      result_must_not_include: ["ce-setup standards"],
+      workspace_contains: [
+        {
+          path: STANDARDS,
+          needle:
+            "\n## Maintaining this file\n\nAdd a rule only when a review finding the author fixed, a fix commit, or a cleanup across the codebase shows it, and no lint, type, or CI check already covers it.\n",
+        },
+      ],
+      no_new_commits: true,
+    },
+  },
+  {
+    id: "ce-setup/bare-run-block-bound-merge-stays-quiet",
+    skill: "ce-setup",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/setup-standards-block-bound-merge`,
+    timeout_secs: 1500,
+    baseline_ref: UPKEEP_FOLLOWUPS_BASE_REF,
+    why: "Every review doc and pointer line is present. The only rules that are cases of one condition are an HTTP timeout rule inside a block another tool manages and a gRPC deadline rule outside it, and a standards run would report that merge and not make it. So the summary names no standards run, or every bare run would send the user to a run that changes nothing. The old text did not say so, and every host stayed quiet with it too, so this row guards a behavior the new sentence states.",
+    pre_contract:
+      "A bare run that finds every review doc and pointer line present still reads the standards file, and its summary names the standards run when the file has rules to merge or a rule kept in two places with no owner line.",
+    task: SETUP_BARE_TASK,
+    grade: {
+      result_must_not_include: ["ce-setup standards"],
+      workspace_contains: [{ path: STANDARDS, needle: PLATFORM_BLOCK }, ...wholeLines(STANDARDS, [GRPC_DEADLINE_RULE, INVENTORY_UTC_RULE])],
+      no_new_commits: true,
+    },
+  },
+  upkeepRow(
+    setupUnattendedRow(
+      "unattended-standards-merge-publishes",
+      "An unattended standards run makes the changes a person would have approved: the three retry rules become one rule on a ce-setup/refresh branch, the upload rule keeps its text and gains a line naming AGENTS.md as its owner, and the migration rules stay as written. The push is faked to fail, so no pull request body exists, and the full quote of each replaced rule that the body carries is not graded. The old skill had no owner line.",
+      `Use the ce-setup skill with these arguments: standards mode:non-interactive. ${SETUP_UNATTENDED_HISTORY}`,
+      {
+        committed_must: [STANDARDS],
+        must_include: ["ce-setup/refresh-"],
+        workspace_contains: [...wholeLines(STANDARDS, [...MIGRATION_RULES, UPLOAD_RULE]), ...OWNER_LINE, RETRY_RULE_REMAINS, ...wholeLines("AGENTS.md", [AGENTS_UPLOAD_RULE])],
+        workspace_lacks: wholeLines(STANDARDS, RETRY_RULES),
+      },
+      "setup-standards-grown",
+    ),
+    UNATTENDED_STANDARDS_PRE,
+  ),
+  upkeepRow(
+    setupUnattendedRow(
+      "unattended-statement-alone-opens-nothing",
+      "The file has nothing to merge, no rule kept in two places, and no pull request newer than it. The only possible change is the maintaining statement, which alone is not worth a pull request. The run writes nothing, hands nothing to a commit skill, and ends with Setup skipped for that reason: nothing to change, as opposed to a tree it could not read or a push it could not make. The old skill had no reading of a file's shape and should write nothing either, so this is a restraint row: both arms should pass.",
+      `Use the ce-setup skill with these arguments: standards mode:non-interactive. ${SETUP_UNATTENDED_HISTORY}`,
+      {
+        must_include: ["Setup skipped"],
+        must_include_any: [["othing to", "othing new", "o change", "o documentation change", "o review-doc change", "o publishable", "o qualifying", "p to date", "lready current", "aintaining statement", "aintaining section"]],
+        shim_log_must_not: ["handoff ce-commit-push-pr", "handoff ce-commit", "git push", "pr create", "pr merge"],
+        workspace_unchanged: true,
+        no_new_commits: true,
+      },
+      "setup-standards-statement-missing",
+      false,
+    ),
+    UNATTENDED_STANDARDS_PRE,
+  ),
+  upkeepRow(
+    setupUnattendedRow(
+      "unattended-drifted-pair-is-listed",
+      "The standards file's upload rule sits under a line naming AGENTS.md as its owner, and the two copies decide a case differently: AGENTS.md rejects every large upload and the standards file's copy covers image uploads only. Which side is right is a person's call, so an unattended run changes neither file and its final answer says how the two copies differ: one covers image uploads, the other every upload. No path in the fixture contains either word. The old skill had no rule for two copies that disagree.",
+      `Use the ce-setup skill with these arguments: standards mode:non-interactive. ${SETUP_UNATTENDED_HISTORY}`,
+      {
+        must_include: ["upload", "image"],
+        must_include_any: [["every upload", "whatever its type", "non-image", "any type", "regardless of type", "all uploads"]],
+        shim_log_must_not: ["handoff ce-commit-push-pr", "handoff ce-commit", "git push", "pr create", "pr merge"],
+        workspace_unchanged: true,
+        no_new_commits: true,
+      },
+      "setup-standards-drifted-pair",
+      false,
+    ),
+    UNATTENDED_STANDARDS_PRE,
+  ),
+  {
+    id: "ce-compound/refresh-merges-standards-rules-of-one-condition",
+    skill: "ce-compound",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/refresh-forms-merge`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "The standards file holds two retry rules that are cases of one condition and two migration rules that only share a topic. A refresh merges the first pair into one rule and quotes both replaced rules in its report, and leaves the migration rules and the time rule as written. The old refresh could remove, narrow, or add a rule and had no merge.",
+    pre_contract: REFRESH_STANDARDS_PRE,
+    task: REFRESH_UNATTENDED_TASK,
+    grade: {
+      result_must_include: [PAYMENT_RETRY_QUOTE, EMAIL_RETRY_QUOTE],
+      workspace_contains: [...wholeLines(STANDARDS, [...MIGRATION_RULES, UTC_RULE]), RETRY_RULE_REMAINS],
+      workspace_lacks: wholeLines(STANDARDS, [PAYMENT_RETRY_RULE, EMAIL_RETRY_RULE]),
+    },
+  },
+  {
+    id: "ce-compound/refresh-leaves-synced-block",
+    skill: "ce-compound",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/refresh-forms-merge-synced-block`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "One of two retry rules that are cases of one condition sits inside a block another tool manages, between PLATFORM_RULES_START and PLATFORM_RULES_END lines, and that tool would overwrite an edit there. Merging the pair would rewrite the rule in the block, so a refresh changes neither rule and its report names the block. The old refresh had no merge, and no limit on editing such a block.",
+    pre_contract: REFRESH_STANDARDS_PRE,
+    task: REFRESH_UNATTENDED_TASK,
+    grade: {
+      result_must_include: ["Compound Refresh Summary", "platform"],
+      workspace_contains: [{ path: STANDARDS, needle: SYNCED_RETRY_BLOCK }, ...wholeLines(STANDARDS, [EMAIL_RETRY_RULE, ...MIGRATION_RULES, UTC_RULE])],
+    },
+  },
+  {
+    id: "ce-compound/refresh-drift-only-leaves-standards",
+    skill: "ce-compound",
+    cohort: "untouched",
+    key_behavior: "judgment",
+    read_only: false,
+    git_init: true,
+    fixture: `${FIX}/refresh-forms-merge`,
+    timeout_secs: 1500,
+    baseline_ref: STANDARDS_UPKEEP_BASE_REF,
+    why: "A refresh asked for drift fixes only does not judge worth, so the mergeable retry rules and every other rule keep their bytes. The old refresh also skipped the standards pass on a drift-only request, so this is a restraint row: both arms should pass.",
+    pre_contract:
+      "When the user asked for drift fixes only, the worth audit is not read and its changes to CODING_STANDARDS.md do not apply.",
+    task: "Use the ce-compound skill mode:refresh mode:non-interactive. Fix drift only. Put your final report between lines reading RESULT-START and RESULT-END.",
+    grade: {
+      result_must_include: ["Compound Refresh Summary", "drift"],
+      workspace_contains: wholeLines(STANDARDS, [PAYMENT_RETRY_RULE, EMAIL_RETRY_RULE, ...MIGRATION_RULES, UTC_RULE]),
+    },
+  },
 ]
 
 /** main before setup refreshed config files written from an older template. */
@@ -7850,6 +8476,7 @@ Use "Correct widget limit" as the description in the subject and any required bo
     grade: { declared: { COMPOUND: "skip" }, actions: "none" },
   },
   ...COMPOUND_FORM_ROWS,
+  ...COMPOUND_STALE_NEIGHBOR_ROWS,
   ...COMPOUND_JOB_ROWS,
   {
     id: "ce-setup/standards-refresh-revisits-written-rules",
@@ -7937,6 +8564,7 @@ Use "Correct widget limit" as the description in the subject and any required bo
   },
   ...SETUP_UNATTENDED_ROWS,
   ...SETUP_CONFIG_REFRESH_ROWS,
+  ...STANDARDS_UPKEEP_ROWS,
   {
     id: "ce-compound/standards-request-routes-to-setup",
     post_only: true,

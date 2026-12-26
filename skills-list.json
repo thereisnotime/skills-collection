@@ -11589,11 +11589,11 @@
   "Imbad0202--academic-research-skills": [
     {
       "name": "deep-research",
-      "description": "\"Universal deep research agent team. 13-agent pipeline for rigorous academic research on any topic. 8 modes: full research, quick brief, paper review, lit-review, fact-check, three-way literature scan",
+      "description": "\"Universal deep research agent team. 13-agent pipeline for rigorous academic research on any topic. 8 modes: full research, quick brief, source review, lit-review, fact-check, three-way literature sca",
       "path": "Imbad0202--academic-research-skills/deep-research/SKILL.md",
       "remote_path": "deep-research/SKILL.md",
-      "lines": 731,
-      "words": 6989,
+      "lines": 729,
+      "words": 6977,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -11652,8 +11652,8 @@
       "description": "\"Orchestrator for the full academic research pipeline: research -> write -> integrity check -> review -> revise -> re-review -> re-revise -> final integrity check -> finalize. Coordinates deep-researc",
       "path": "Imbad0202--academic-research-skills/academic-pipeline/SKILL.md",
       "remote_path": "academic-pipeline/SKILL.md",
-      "lines": 779,
-      "words": 8322,
+      "lines": 778,
+      "words": 8312,
       "code_blocks": 11,
       "languages": []
     },
@@ -11662,8 +11662,8 @@
       "description": "\"12-agent academic writing pipeline. 11 modes (full/plan/outline/revision/revision-coach/abstract/lit-review/format-convert/citation-check/disclosure/rebuttal-audit). 6 paper types, 5 citation formats",
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
-      "lines": 723,
-      "words": 10427,
+      "lines": 726,
+      "words": 10749,
       "code_blocks": 4,
       "languages": []
     },
@@ -11685,8 +11685,8 @@
       "description": "\"Multi-perspective academic paper review with dynamic reviewer personas. Runs a 5-seat, role-separated review panel (Journal-Fit Reviewer + 3 peer-review roles + Devil's Advocate) with field-specific ",
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/SKILL.md",
       "remote_path": "academic-paper-reviewer/SKILL.md",
-      "lines": 575,
-      "words": 8315,
+      "lines": 569,
+      "words": 8266,
       "code_blocks": 4,
       "languages": []
     },
@@ -11725,8 +11725,8 @@
       "description": "ARS /ars-mark-read \u2014 record a user-attested reading signal for one or more citation keys",
       "path": "Imbad0202--academic-research-skills/commands/ars-mark-read.md",
       "remote_path": "commands/ars-mark-read.md",
-      "lines": 19,
-      "words": 318,
+      "lines": 22,
+      "words": 329,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -11747,8 +11747,8 @@
       "description": "ARS /ars-unmark-read \u2014 rescind a user-attested reading signal for one or more citation keys",
       "path": "Imbad0202--academic-research-skills/commands/ars-unmark-read.md",
       "remote_path": "commands/ars-unmark-read.md",
-      "lines": 17,
-      "words": 161,
+      "lines": 20,
+      "words": 172,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -11796,11 +11796,11 @@
     },
     {
       "name": "ars-revision",
-      "description": "ARS academic-paper `revision` mode \u2014 revised draft + R&R responses",
+      "description": "ARS academic-paper `revision` mode \u2014 revised draft + R&R responses, or a targeted edit the author asks for",
       "path": "Imbad0202--academic-research-skills/commands/ars-revision.md",
       "remote_path": "commands/ars-revision.md",
       "lines": 16,
-      "words": 115,
+      "words": 165,
       "code_blocks": 0,
       "languages": []
     },
@@ -11839,8 +11839,8 @@
       "description": "ARS /ars-cache-invalidate \u2014 drop cached verification entries for a citation key",
       "path": "Imbad0202--academic-research-skills/commands/ars-cache-invalidate.md",
       "remote_path": "commands/ars-cache-invalidate.md",
-      "lines": 21,
-      "words": 240,
+      "lines": 24,
+      "words": 251,
       "code_blocks": 1,
       "languages": [
         "bash"
@@ -12045,7 +12045,7 @@
       "path": "Imbad0202--academic-research-skills/academic-pipeline/agents/state_tracker_agent.md",
       "remote_path": "academic-pipeline/agents/state_tracker_agent.md",
       "lines": 627,
-      "words": 3234,
+      "words": 3230,
       "code_blocks": 7,
       "languages": [
         "json"
@@ -12057,7 +12057,7 @@
       "path": "Imbad0202--academic-research-skills/academic-pipeline/agents/integrity_verification_agent.md",
       "remote_path": "academic-pipeline/agents/integrity_verification_agent.md",
       "lines": 940,
-      "words": 10759,
+      "words": 10742,
       "code_blocks": 19,
       "languages": [
         "markdown"
@@ -12069,7 +12069,7 @@
       "path": "Imbad0202--academic-research-skills/academic-pipeline/agents/pipeline_orchestrator_agent.md",
       "remote_path": "academic-pipeline/agents/pipeline_orchestrator_agent.md",
       "lines": 1504,
-      "words": 24123,
+      "words": 24163,
       "code_blocks": 19,
       "languages": [
         "text"
@@ -12204,7 +12204,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/citation_compliance_agent.md",
       "remote_path": "academic-paper/agents/citation_compliance_agent.md",
       "lines": 600,
-      "words": 8231,
+      "words": 8262,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -12227,8 +12227,8 @@
       "description": "\"Writes the full paper draft section by section from the structured outline and Paper Configuration Record\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/draft_writer_agent.md",
       "remote_path": "academic-paper/agents/draft_writer_agent.md",
-      "lines": 689,
-      "words": 8519,
+      "lines": 692,
+      "words": 8777,
       "code_blocks": 10,
       "languages": [
         "json",
@@ -61822,7 +61822,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -62164,18 +62164,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-core-workflow-a",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-core-workflow-a/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-core-workflow-a/SKILL.md",
-      "lines": 79,
-      "words": 620,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "figma-deploy-integration",
       "description": "'Deploy Figma-powered applications to Vercel, Cloud Run, and Fly.io.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/figma-deploy-integration/SKILL.md",
@@ -62434,18 +62422,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-local-dev-loop",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-local-dev-loop/SKILL.md",
-      "remote_path": "skills/.curated/exa-local-dev-loop/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "castai-sdk-patterns",
       "description": "'Build a production REST adapter for CAST AI from the current OpenAPI contract without inventing an unofficial SDK surface. Use when wrapping CAST AI operations in TypeScript, Python, or another servi",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/castai-sdk-patterns/SKILL.md",
@@ -62537,18 +62513,6 @@
         "bash"
       ],
       "version": "2.0.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-install-auth",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-install-auth/SKILL.md",
-      "remote_path": "skills/.curated/exa-install-auth/SKILL.md",
-      "lines": 76,
-      "words": 686,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -62703,7 +62667,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -63009,7 +62973,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -63105,7 +63069,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -63120,6 +63084,20 @@
         "bash"
       ],
       "version": "1.28.0",
+      "license": "MIT"
+    },
+    {
+      "name": "firecrawl-webhook-verifier",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-webhook-verifier/SKILL.md",
+      "remote_path": "skills/.curated/firecrawl-webhook-verifier/SKILL.md",
+      "lines": 127,
+      "words": 1044,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -63148,18 +63126,6 @@
         "text"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-migration-deep-dive",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-migration-deep-dive/SKILL.md",
-      "remote_path": "skills/.curated/exa-migration-deep-dive/SKILL.md",
-      "lines": 76,
-      "words": 650,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -63533,18 +63499,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-policy-guardrails",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-policy-guardrails/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-policy-guardrails/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "juicebox-core-workflow-a",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/juicebox-core-workflow-a/SKILL.md",
@@ -63653,7 +63607,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -64126,18 +64080,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-upgrade-migration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-upgrade-migration/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-upgrade-migration/SKILL.md",
-      "lines": 79,
-      "words": 605,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "linear-security-basics",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/linear-security-basics/SKILL.md",
@@ -64548,6 +64490,20 @@
       "license": "MIT"
     },
     {
+      "name": "lokalise-observability",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/lokalise-observability/SKILL.md",
+      "remote_path": "skills/.curated/lokalise-observability/SKILL.md",
+      "lines": 124,
+      "words": 778,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.16.0",
+      "license": "MIT"
+    },
+    {
       "name": "fireflies-reference-architecture",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/fireflies-reference-architecture/SKILL.md",
@@ -64613,7 +64569,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -64628,7 +64584,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -64972,7 +64928,7 @@
         "bash",
         "gitignore"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -65034,6 +64990,21 @@
       "license": "MIT"
     },
     {
+      "name": "firecrawl-cost-estimator",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-cost-estimator/SKILL.md",
+      "remote_path": "skills/.curated/firecrawl-cost-estimator/SKILL.md",
+      "lines": 125,
+      "words": 942,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "json"
+      ],
+      "version": "2.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "finding-security-misconfigurations",
       "description": "'Configure identify security misconfigurations in infrastructure-as-code,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/finding-security-misconfigurations/SKILL.md",
@@ -65071,7 +65042,7 @@
         "css",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -65128,7 +65099,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -65300,7 +65271,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -65593,18 +65564,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-reference-architecture",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-reference-architecture/SKILL.md",
-      "remote_path": "skills/.curated/exa-reference-architecture/SKILL.md",
-      "lines": 76,
-      "words": 654,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "workhuman-rate-limits",
       "description": "'Discover and enforce the tenant-specific Workhuman capacity and retry contract for integrations and batch workflows. Use when controlling throughput or resolving throttling. Trigger with \"govern Work",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/workhuman-rate-limits/SKILL.md",
@@ -65616,18 +65575,6 @@
         "text"
       ],
       "version": "1.4.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-hello-world",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-hello-world/SKILL.md",
-      "remote_path": "skills/.curated/exa-hello-world/SKILL.md",
-      "lines": 76,
-      "words": 642,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -65657,7 +65604,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -65822,18 +65769,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-local-dev-loop",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-local-dev-loop/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-local-dev-loop/SKILL.md",
-      "lines": 79,
-      "words": 611,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "algolia-multi-env-setup",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/algolia-multi-env-setup/SKILL.md",
@@ -65941,7 +65876,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -66106,7 +66041,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -66122,7 +66057,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -66518,7 +66453,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -66639,7 +66574,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -66882,18 +66817,6 @@
         "typescript"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-rate-limits",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-rate-limits/SKILL.md",
-      "remote_path": "skills/.curated/exa-rate-limits/SKILL.md",
-      "lines": 76,
-      "words": 655,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -67221,7 +67144,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -67445,30 +67368,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "2.0.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-ci-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-ci-integration/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-ci-integration/SKILL.md",
-      "lines": 79,
-      "words": 597,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-architecture-variants",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-architecture-variants/SKILL.md",
-      "remote_path": "skills/.curated/exa-architecture-variants/SKILL.md",
-      "lines": 76,
-      "words": 657,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -67922,18 +67821,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-performance-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-performance-tuning/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-performance-tuning/SKILL.md",
-      "lines": 79,
-      "words": 571,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "brightdata-local-dev-loop",
       "description": "'Build a local Bright Data development loop that defaults to synthetic fixtures and makes live traffic explicit. Use when implementing parsers, retry classification, or snapshot handling without spend",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/brightdata-local-dev-loop/SKILL.md",
@@ -68120,18 +68007,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-data-handling",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-data-handling/SKILL.md",
-      "remote_path": "skills/.curated/exa-data-handling/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "persona-prod-checklist",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/persona-prod-checklist/SKILL.md",
@@ -68181,7 +68056,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -68289,7 +68164,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -68398,18 +68273,6 @@
         "text"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-security-basics",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-security-basics/SKILL.md",
-      "remote_path": "skills/.curated/exa-security-basics/SKILL.md",
-      "lines": 76,
-      "words": 664,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -68568,18 +68431,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-prod-checklist",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-prod-checklist/SKILL.md",
-      "remote_path": "skills/.curated/exa-prod-checklist/SKILL.md",
-      "lines": 76,
-      "words": 647,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "persona-hello-world",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/persona-hello-world/SKILL.md",
@@ -68645,7 +68496,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -68702,7 +68553,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -68901,18 +68752,6 @@
         "python"
       ],
       "version": "1.6.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-sdk-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-sdk-patterns/SKILL.md",
-      "remote_path": "skills/.curated/exa-sdk-patterns/SKILL.md",
-      "lines": 76,
-      "words": 645,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -69124,7 +68963,7 @@
       "words": 482,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -69235,18 +69074,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-debug-bundle",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-debug-bundle/SKILL.md",
-      "remote_path": "skills/.curated/exa-debug-bundle/SKILL.md",
-      "lines": 76,
-      "words": 649,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "vercel-sdk-patterns",
       "description": "'Production-ready Vercel REST API patterns with typed fetch wrappers",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-sdk-patterns/SKILL.md",
@@ -69257,7 +69084,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -69384,18 +69211,6 @@
         "text"
       ],
       "version": "1.14.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-observability",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-observability/SKILL.md",
-      "remote_path": "skills/.curated/exa-observability/SKILL.md",
-      "lines": 76,
-      "words": 652,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -69839,7 +69654,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -70039,18 +69854,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-hello-world",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-hello-world/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-hello-world/SKILL.md",
-      "lines": 79,
-      "words": 595,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "obsidian-reference-architecture",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/obsidian-reference-architecture/SKILL.md",
@@ -70062,7 +69865,7 @@
         "css",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -70228,18 +70031,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-install-auth",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-install-auth/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-install-auth/SKILL.md",
-      "lines": 79,
-      "words": 607,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "implementing-backup-strategies",
       "description": "'Execute use when you need to work with backup and recovery.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/implementing-backup-strategies/SKILL.md",
@@ -70388,30 +70179,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-webhooks-events",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-webhooks-events/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-webhooks-events/SKILL.md",
-      "lines": 79,
-      "words": 598,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-common-errors",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-common-errors/SKILL.md",
-      "remote_path": "skills/.curated/exa-common-errors/SKILL.md",
-      "lines": 76,
-      "words": 666,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "fireflies-cost-tuning",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/fireflies-cost-tuning/SKILL.md",
@@ -70547,18 +70314,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-performance-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-performance-tuning/SKILL.md",
-      "remote_path": "skills/.curated/exa-performance-tuning/SKILL.md",
-      "lines": 76,
-      "words": 651,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "lokalise-cost-tuning",
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/lokalise-cost-tuning/SKILL.md",
@@ -70570,7 +70325,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -70597,18 +70352,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "1.26.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-enterprise-rbac",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-enterprise-rbac/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-enterprise-rbac/SKILL.md",
-      "lines": 79,
-      "words": 601,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -70737,7 +70480,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -70850,7 +70593,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -71026,7 +70769,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -71137,7 +70880,7 @@
         "markdown",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -71256,7 +70999,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -71361,7 +71104,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -71399,7 +71142,7 @@
       "words": 465,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -71562,7 +71305,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -71859,7 +71602,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -72003,18 +71746,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-load-scale",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-load-scale/SKILL.md",
-      "remote_path": "skills/.curated/exa-load-scale/SKILL.md",
-      "lines": 76,
-      "words": 662,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "klingai-performance-tuning",
       "description": "'Optimize Kling AI for speed, quality, and cost efficiency. Use when",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/klingai-performance-tuning/SKILL.md",
@@ -72118,6 +71849,20 @@
       "license": "MIT"
     },
     {
+      "name": "twinmind-local-dev-loop",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/twinmind-local-dev-loop/SKILL.md",
+      "remote_path": "skills/.curated/twinmind-local-dev-loop/SKILL.md",
+      "lines": 120,
+      "words": 782,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.15.0",
+      "license": "MIT"
+    },
+    {
       "name": "vercel-debug-bundle",
       "description": "'Collect Vercel debug evidence for support tickets and troubleshooting.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-debug-bundle/SKILL.md",
@@ -72128,7 +71873,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -72197,7 +71942,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -72224,18 +71969,6 @@
         "javascript"
       ],
       "version": "1.13.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-known-pitfalls",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-known-pitfalls/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-known-pitfalls/SKILL.md",
-      "lines": 79,
-      "words": 573,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -72444,6 +72177,20 @@
         "text"
       ],
       "version": "1.6.0",
+      "license": "MIT"
+    },
+    {
+      "name": "obsidian-security-basics",
+      "description": "'Implement secure Obsidian plugin development practices. Covers credential",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/obsidian-security-basics/SKILL.md",
+      "remote_path": "skills/.curated/obsidian-security-basics/SKILL.md",
+      "lines": 130,
+      "words": 751,
+      "code_blocks": 2,
+      "languages": [
+        "typescript"
+      ],
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -72759,7 +72506,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -72789,7 +72536,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -72802,18 +72549,6 @@
       "code_blocks": 5,
       "languages": [],
       "version": "1.20.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-core-workflow-a",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-core-workflow-a/SKILL.md",
-      "remote_path": "skills/.curated/exa-core-workflow-a/SKILL.md",
-      "lines": 76,
-      "words": 667,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -72920,7 +72655,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -73182,7 +72917,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -73278,7 +73013,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -73777,7 +73512,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -73885,18 +73620,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-core-workflow-b",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-core-workflow-b/SKILL.md",
-      "remote_path": "skills/.curated/exa-core-workflow-b/SKILL.md",
-      "lines": 76,
-      "words": 661,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "customerio-install-auth",
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/customerio-install-auth/SKILL.md",
@@ -73909,18 +73632,6 @@
         "typescript"
       ],
       "version": "1.15.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-cost-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-cost-tuning/SKILL.md",
-      "remote_path": "skills/.curated/exa-cost-tuning/SKILL.md",
-      "lines": 76,
-      "words": 654,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -74287,7 +73998,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -74330,7 +74041,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -74571,7 +74282,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -74777,18 +74488,6 @@
         "yaml"
       ],
       "version": "1.52.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-ci-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-ci-integration/SKILL.md",
-      "remote_path": "skills/.curated/exa-ci-integration/SKILL.md",
-      "lines": 76,
-      "words": 655,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -75223,18 +74922,6 @@
         "typescript"
       ],
       "version": "1.15.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-security-basics",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-security-basics/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-security-basics/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -75726,7 +75413,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -75805,7 +75492,7 @@
         "javascript",
         "text"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -76178,7 +75865,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -76206,7 +75893,21 @@
       "languages": [
         "bash"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
+      "license": "MIT"
+    },
+    {
+      "name": "firecrawl-crawl-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-crawl-auditor/SKILL.md",
+      "remote_path": "skills/.curated/firecrawl-crawl-auditor/SKILL.md",
+      "lines": 134,
+      "words": 1131,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -76272,7 +75973,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -76579,18 +76280,6 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-advanced-troubleshooting",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-advanced-troubleshooting/SKILL.md",
-      "remote_path": "skills/.curated/exa-advanced-troubleshooting/SKILL.md",
-      "lines": 76,
-      "words": 668,
-      "code_blocks": 0,
-      "languages": [],
       "version": "1.12.0",
       "license": "MIT"
     },
@@ -76977,18 +76666,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-reliability-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-reliability-patterns/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-reliability-patterns/SKILL.md",
-      "lines": 79,
-      "words": 582,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "algolia-local-dev-loop",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/algolia-local-dev-loop/SKILL.md",
@@ -77113,18 +76790,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-load-scale",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-load-scale/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-load-scale/SKILL.md",
-      "lines": 79,
-      "words": 579,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "openrouter-routing-rules",
       "description": "'Define custom routing rules for OpenRouter requests based on user tier,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/openrouter-routing-rules/SKILL.md",
@@ -77221,7 +76886,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -77866,7 +77531,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -78398,18 +78063,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-observability",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-observability/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-observability/SKILL.md",
-      "lines": 79,
-      "words": 588,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "techsmith-install-auth",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/techsmith-install-auth/SKILL.md",
@@ -78727,7 +78380,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -78757,7 +78410,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -78857,7 +78510,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -79046,7 +78699,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -79243,7 +78896,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -79417,18 +79070,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-architecture-variants",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-architecture-variants/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-architecture-variants/SKILL.md",
-      "lines": 79,
-      "words": 603,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "bamboohr-hello-world",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/bamboohr-hello-world/SKILL.md",
@@ -79501,7 +79142,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -79517,7 +79158,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -79643,18 +79284,6 @@
         "text"
       ],
       "version": "1.9.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-prod-checklist",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-prod-checklist/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-prod-checklist/SKILL.md",
-      "lines": 79,
-      "words": 555,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -80315,7 +79944,7 @@
         "json",
         "text"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -80360,18 +79989,6 @@
         "text"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-rate-limits",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-rate-limits/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-rate-limits/SKILL.md",
-      "lines": 79,
-      "words": 588,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -81025,18 +80642,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-incident-runbook",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-incident-runbook/SKILL.md",
-      "remote_path": "skills/.curated/exa-incident-runbook/SKILL.md",
-      "lines": 76,
-      "words": 652,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "linear-incident-runbook",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/linear-incident-runbook/SKILL.md",
@@ -81262,7 +80867,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -81332,6 +80937,20 @@
       "license": "MIT"
     },
     {
+      "name": "firecrawl-migration-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-migration-auditor/SKILL.md",
+      "remote_path": "skills/.curated/firecrawl-migration-auditor/SKILL.md",
+      "lines": 129,
+      "words": 1039,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
+      "license": "MIT"
+    },
+    {
       "name": "generating-security-audit-reports",
       "description": "'Generate comprehensive security audit reports for applications and systems.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/generating-security-audit-reports/SKILL.md",
@@ -81355,6 +80974,20 @@
         "text"
       ],
       "version": "1.8.0",
+      "license": "MIT"
+    },
+    {
+      "name": "exa-agent-run-verifier",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-agent-run-verifier/SKILL.md",
+      "remote_path": "skills/.curated/exa-agent-run-verifier/SKILL.md",
+      "lines": 111,
+      "words": 859,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -81620,18 +81253,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-known-pitfalls",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-known-pitfalls/SKILL.md",
-      "remote_path": "skills/.curated/exa-known-pitfalls/SKILL.md",
-      "lines": 76,
-      "words": 662,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "fondo-debug-bundle",
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/fondo-debug-bundle/SKILL.md",
@@ -81794,7 +81415,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -82476,7 +82097,7 @@
         "powershell",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -82807,18 +82428,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-deploy-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-deploy-integration/SKILL.md",
-      "remote_path": "skills/.curated/exa-deploy-integration/SKILL.md",
-      "lines": 76,
-      "words": 647,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "flexport-rate-limits",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/flexport-rate-limits/SKILL.md",
@@ -82860,7 +82469,7 @@
         "python",
         "text"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -82875,7 +82484,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -83026,7 +82635,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -83338,7 +82947,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -83868,18 +83477,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-reliability-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-reliability-patterns/SKILL.md",
-      "remote_path": "skills/.curated/exa-reliability-patterns/SKILL.md",
-      "lines": 76,
-      "words": 650,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "audit-tests",
       "description": "\"Diagnostic-only test suite auditor. Classifies repo type, maps against\\",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/audit-tests/SKILL.md",
@@ -84042,6 +83639,20 @@
         "typescript"
       ],
       "version": "1.7.0",
+      "license": "MIT"
+    },
+    {
+      "name": "exa-spend-reconciler",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-spend-reconciler/SKILL.md",
+      "remote_path": "skills/.curated/exa-spend-reconciler/SKILL.md",
+      "lines": 119,
+      "words": 920,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -84301,7 +83912,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -85258,18 +84869,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-common-errors",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-common-errors/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-common-errors/SKILL.md",
-      "lines": 79,
-      "words": 612,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "notion-local-dev-loop",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/notion-local-dev-loop/SKILL.md",
@@ -85314,7 +84913,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -85673,7 +85272,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -86134,7 +85733,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -86454,7 +86053,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -86696,7 +86295,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -87245,7 +86844,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -87328,18 +86927,6 @@
         "text"
       ],
       "version": "1.6.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-deploy-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-deploy-integration/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-deploy-integration/SKILL.md",
-      "lines": 79,
-      "words": 596,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -87520,30 +87107,6 @@
         "typescript"
       ],
       "version": "1.1.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-sdk-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-sdk-patterns/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-sdk-patterns/SKILL.md",
-      "lines": 79,
-      "words": 585,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-policy-guardrails",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-policy-guardrails/SKILL.md",
-      "remote_path": "skills/.curated/exa-policy-guardrails/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -88495,18 +88058,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-multi-env-setup",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-multi-env-setup/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-multi-env-setup/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "brightdata-rate-limits",
       "description": "'Analyze and design Bright Data concurrency and backoff controls from observed provider signals and owned budgets instead of invented global limits. Use when handling 429 responses, dataset job ceilin",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/brightdata-rate-limits/SKILL.md",
@@ -88602,18 +88153,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-incident-runbook",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-incident-runbook/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-incident-runbook/SKILL.md",
-      "lines": 79,
-      "words": 587,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "ideogram-install-auth",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/ideogram-install-auth/SKILL.md",
@@ -88695,7 +88234,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -89038,18 +88577,6 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-core-workflow-b",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-core-workflow-b/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-core-workflow-b/SKILL.md",
-      "lines": 79,
-      "words": 606,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "tracing-transitive-vulnerabilities",
       "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/tracing-transitive-vulnerabilities/SKILL.md",
@@ -89130,6 +88657,21 @@
         "python"
       ],
       "version": "2.7.0",
+      "license": "MIT"
+    },
+    {
+      "name": "exa-response-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-response-auditor/SKILL.md",
+      "remote_path": "skills/.curated/exa-response-auditor/SKILL.md",
+      "lines": 133,
+      "words": 973,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "json"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -89237,6 +88779,21 @@
       "code_blocks": 0,
       "languages": [],
       "version": "1.27.0",
+      "license": "MIT"
+    },
+    {
+      "name": "vercel-edge-functions",
+      "description": "'Build, migrate and debug low-latency Vercel functions and middleware,",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-edge-functions/SKILL.md",
+      "remote_path": "skills/.curated/vercel-edge-functions/SKILL.md",
+      "lines": 140,
+      "words": 812,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "typescript"
+      ],
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -89471,7 +89028,7 @@
         "powershell",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -89499,7 +89056,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -89700,7 +89257,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -89821,7 +89378,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -90019,7 +89576,21 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
+      "license": "MIT"
+    },
+    {
+      "name": "exa-contract-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-contract-auditor/SKILL.md",
+      "remote_path": "skills/.curated/exa-contract-auditor/SKILL.md",
+      "lines": 118,
+      "words": 898,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -90090,7 +89661,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -90205,18 +89776,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-upgrade-migration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-upgrade-migration/SKILL.md",
-      "remote_path": "skills/.curated/exa-upgrade-migration/SKILL.md",
-      "lines": 76,
-      "words": 659,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "procore-install-auth",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/procore-install-auth/SKILL.md",
@@ -90240,30 +89799,6 @@
         "text"
       ],
       "version": "1.7.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-data-handling",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-data-handling/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-data-handling/SKILL.md",
-      "lines": 79,
-      "words": 558,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-multi-env-setup",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-multi-env-setup/SKILL.md",
-      "remote_path": "skills/.curated/exa-multi-env-setup/SKILL.md",
-      "lines": 76,
-      "words": 638,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -90671,18 +90206,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-enterprise-rbac",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-enterprise-rbac/SKILL.md",
-      "remote_path": "skills/.curated/exa-enterprise-rbac/SKILL.md",
-      "lines": 76,
-      "words": 674,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "vercel-reliability-patterns",
       "description": ">-",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/vercel-reliability-patterns/SKILL.md",
@@ -90694,7 +90217,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -90976,7 +90499,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -91003,7 +90526,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -91030,7 +90553,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -91391,7 +90914,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -91812,18 +91335,6 @@
       "code_blocks": 0,
       "languages": [],
       "version": "1.19.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-migration-deep-dive",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-migration-deep-dive/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-migration-deep-dive/SKILL.md",
-      "lines": 79,
-      "words": 574,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -92338,6 +91849,20 @@
       "license": "MIT"
     },
     {
+      "name": "obsidian-cost-tuning",
+      "description": "'Work out which Obsidian Sync plan a vault needs, why Sync storage is full, and which plugins may call paid APIs.",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/obsidian-cost-tuning/SKILL.md",
+      "remote_path": "skills/.curated/obsidian-cost-tuning/SKILL.md",
+      "lines": 114,
+      "words": 838,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "1.17.0",
+      "license": "MIT"
+    },
+    {
       "name": "cursor-prod-checklist",
       "description": "'Production readiness checklist for Cursor IDE setup: security, rules,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/cursor-prod-checklist/SKILL.md",
@@ -92400,18 +91925,6 @@
         "yaml"
       ],
       "version": "2.0.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-advanced-troubleshooting",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-advanced-troubleshooting/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-advanced-troubleshooting/SKILL.md",
-      "lines": 79,
-      "words": 658,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -92557,7 +92070,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -92612,7 +92125,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -92641,18 +92154,6 @@
         "typescript"
       ],
       "version": "2.0.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-debug-bundle",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-debug-bundle/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-debug-bundle/SKILL.md",
-      "lines": 79,
-      "words": 576,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -92978,7 +92479,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -93088,18 +92589,6 @@
       "license": "MIT"
     },
     {
-      "name": "exa-webhooks-events",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/exa-webhooks-events/SKILL.md",
-      "remote_path": "skills/.curated/exa-webhooks-events/SKILL.md",
-      "lines": 76,
-      "words": 651,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
       "name": "brightdata-cost-tuning",
       "description": "'Govern Bright Data usage with product-aware units, workload attribution, budgets, and abort thresholds without hard-coded prices. Use when forecasting or reducing collection spend. Trigger with: \"est",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/brightdata-cost-tuning/SKILL.md",
@@ -93123,18 +92612,6 @@
         "typescript"
       ],
       "version": "1.6.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-reference-architecture",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-reference-architecture/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-reference-architecture/SKILL.md",
-      "lines": 79,
-      "words": 573,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -93934,7 +93411,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -94079,7 +93556,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -94159,7 +93636,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -94198,7 +93675,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -94227,18 +93704,6 @@
         "typescript"
       ],
       "version": "1.8.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-cost-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/skills/.curated/firecrawl-cost-tuning/SKILL.md",
-      "remote_path": "skills/.curated/firecrawl-cost-tuning/SKILL.md",
-      "lines": 79,
-      "words": 612,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
       "license": "MIT"
     },
     {
@@ -94417,7 +93882,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -94517,7 +93982,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -113845,8 +113310,8 @@
       "description": "Analyze and author MCP tool-call policy rules without hand-editing access.json. Use when adding, linting, or removing auto_approve/deny/require_approval rules for the Slack channel's policy engine. Tr",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/slack-channel/skills/policy/SKILL.md",
       "remote_path": "plugins/mcp/slack-channel/skills/policy/SKILL.md",
-      "lines": 189,
-      "words": 1279,
+      "lines": 206,
+      "words": 1467,
       "code_blocks": 4,
       "languages": [
         "json"
@@ -113859,14 +113324,14 @@
       "description": "Detect installation failures and install, verify, repair, reset, or uninstall the CCSC Slack channel. Use when setting up the Slack channel, checking an existing installation, exporting its Slack app ",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/mcp/slack-channel/skills/install/SKILL.md",
       "remote_path": "plugins/mcp/slack-channel/skills/install/SKILL.md",
-      "lines": 259,
-      "words": 1287,
+      "lines": 261,
+      "words": 1337,
       "code_blocks": 6,
       "languages": [
         "bash",
         "text"
       ],
-      "version": "1.1.0",
+      "version": "1.1.1",
       "license": "Apache-2.0"
     },
     {
@@ -115136,7 +114601,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115150,7 +114615,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115165,7 +114630,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115180,7 +114645,7 @@
         "bash",
         "gitignore"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115197,7 +114662,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115214,7 +114679,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115230,7 +114695,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115245,7 +114710,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115260,7 +114725,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115275,7 +114740,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115292,7 +114757,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115308,7 +114773,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115322,7 +114787,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115336,7 +114801,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115351,7 +114816,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115367,7 +114832,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115384,7 +114849,7 @@
         "json",
         "markdown"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115399,7 +114864,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115415,7 +114880,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115431,7 +114896,7 @@
         "json",
         "text"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115448,7 +114913,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115463,7 +114928,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115478,7 +114943,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115493,7 +114958,7 @@
         "bash",
         "json"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115509,21 +114974,22 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
       "name": "vercel-edge-functions",
-      "description": "'Build and deploy Vercel Edge Functions for ultra-low latency at the",
+      "description": "'Build, migrate and debug low-latency Vercel functions and middleware,",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/vercel-pack/skills/vercel-edge-functions/SKILL.md",
       "remote_path": "plugins/saas-packs/vercel-pack/skills/vercel-edge-functions/SKILL.md",
-      "lines": 230,
-      "words": 1032,
-      "code_blocks": 5,
+      "lines": 140,
+      "words": 812,
+      "code_blocks": 2,
       "languages": [
+        "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115539,7 +115005,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115554,7 +115020,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115569,7 +115035,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -115584,7 +115050,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.21.0",
+      "version": "1.22.0",
       "license": "MIT"
     },
     {
@@ -122902,18 +122368,16 @@
     },
     {
       "name": "lokalise-observability",
-      "description": "'Set up comprehensive observability for Lokalise integrations with metrics,",
+      "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/lokalise-pack/skills/lokalise-observability/SKILL.md",
       "remote_path": "plugins/saas-packs/lokalise-pack/skills/lokalise-observability/SKILL.md",
-      "lines": 348,
-      "words": 1313,
-      "code_blocks": 6,
+      "lines": 124,
+      "words": 778,
+      "code_blocks": 1,
       "languages": [
-        "bash",
-        "typescript",
-        "yaml"
+        "bash"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -122929,7 +122393,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -122945,7 +122409,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -122961,7 +122425,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -122976,7 +122440,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -122991,7 +122455,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123007,7 +122471,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123023,7 +122487,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123038,7 +122502,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123053,7 +122517,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123067,7 +122531,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123081,7 +122545,7 @@
       "languages": [
         "bash"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123097,7 +122561,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123112,7 +122576,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123128,7 +122592,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123144,7 +122608,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123159,7 +122623,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123181,7 +122645,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123196,7 +122660,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123212,7 +122676,7 @@
         "typescript",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123227,7 +122691,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123243,7 +122707,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123259,7 +122723,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -123275,7 +122739,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.16.0",
       "license": "MIT"
     },
     {
@@ -125109,363 +124573,60 @@
       "license": "MIT"
     },
     {
-      "name": "firecrawl-core-workflow-a",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-a/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-a/SKILL.md",
-      "lines": 79,
-      "words": 620,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "firecrawl-webhook-verifier",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-webhook-verifier/SKILL.md",
+      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-webhook-verifier/SKILL.md",
+      "lines": 127,
+      "words": 1044,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "firecrawl-policy-guardrails",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-policy-guardrails/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-policy-guardrails/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "firecrawl-cost-estimator",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-cost-estimator/SKILL.md",
+      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-cost-estimator/SKILL.md",
+      "lines": 125,
+      "words": 942,
+      "code_blocks": 2,
+      "languages": [
+        "bash",
+        "json"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "firecrawl-upgrade-migration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-upgrade-migration/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-upgrade-migration/SKILL.md",
-      "lines": 79,
-      "words": 605,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "firecrawl-crawl-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-crawl-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-crawl-auditor/SKILL.md",
+      "lines": 134,
+      "words": 1131,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "firecrawl-local-dev-loop",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-local-dev-loop/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-local-dev-loop/SKILL.md",
-      "lines": 79,
-      "words": 611,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-ci-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-ci-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-ci-integration/SKILL.md",
-      "lines": 79,
-      "words": 597,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-performance-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-performance-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-performance-tuning/SKILL.md",
-      "lines": 79,
-      "words": 571,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-hello-world",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-hello-world/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-hello-world/SKILL.md",
-      "lines": 79,
-      "words": 595,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-install-auth",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-install-auth/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-install-auth/SKILL.md",
-      "lines": 79,
-      "words": 607,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-webhooks-events",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-webhooks-events/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-webhooks-events/SKILL.md",
-      "lines": 79,
-      "words": 598,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-enterprise-rbac",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-enterprise-rbac/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-enterprise-rbac/SKILL.md",
-      "lines": 79,
-      "words": 601,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-known-pitfalls",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-known-pitfalls/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-known-pitfalls/SKILL.md",
-      "lines": 79,
-      "words": 573,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-security-basics",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-security-basics/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-security-basics/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-reliability-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-reliability-patterns/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-reliability-patterns/SKILL.md",
-      "lines": 79,
-      "words": 582,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-load-scale",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-load-scale/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-load-scale/SKILL.md",
-      "lines": 79,
-      "words": 579,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-observability",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-observability/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-observability/SKILL.md",
-      "lines": 79,
-      "words": 588,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-architecture-variants",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-architecture-variants/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-architecture-variants/SKILL.md",
-      "lines": 79,
-      "words": 603,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-prod-checklist",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-prod-checklist/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-prod-checklist/SKILL.md",
-      "lines": 79,
-      "words": 555,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-rate-limits",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-rate-limits/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-rate-limits/SKILL.md",
-      "lines": 79,
-      "words": 588,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-common-errors",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-common-errors/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-common-errors/SKILL.md",
-      "lines": 79,
-      "words": 612,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-deploy-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-deploy-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-deploy-integration/SKILL.md",
-      "lines": 79,
-      "words": 596,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-sdk-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-sdk-patterns/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-sdk-patterns/SKILL.md",
-      "lines": 79,
-      "words": 585,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-multi-env-setup",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-multi-env-setup/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-multi-env-setup/SKILL.md",
-      "lines": 79,
-      "words": 583,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-incident-runbook",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-incident-runbook/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-incident-runbook/SKILL.md",
-      "lines": 79,
-      "words": 587,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-core-workflow-b",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-b/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-core-workflow-b/SKILL.md",
-      "lines": 79,
-      "words": 606,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-data-handling",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-data-handling/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-data-handling/SKILL.md",
-      "lines": 79,
-      "words": 558,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-migration-deep-dive",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-migration-deep-dive/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-migration-deep-dive/SKILL.md",
-      "lines": 79,
-      "words": 574,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-advanced-troubleshooting",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-advanced-troubleshooting/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-advanced-troubleshooting/SKILL.md",
-      "lines": 79,
-      "words": 658,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-debug-bundle",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-debug-bundle/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-debug-bundle/SKILL.md",
-      "lines": 79,
-      "words": 576,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-reference-architecture",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-reference-architecture/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-reference-architecture/SKILL.md",
-      "lines": 79,
-      "words": 573,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "firecrawl-cost-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-cost-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-cost-tuning/SKILL.md",
-      "lines": 79,
-      "words": 612,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "firecrawl-migration-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/firecrawl-pack/skills/firecrawl-migration-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/firecrawl-pack/skills/firecrawl-migration-auditor/SKILL.md",
+      "lines": 129,
+      "words": 1039,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -127219,7 +126380,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127235,7 +126396,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127250,7 +126411,7 @@
         "css",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127265,7 +126426,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127282,7 +126443,7 @@
         "json",
         "yaml"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127297,7 +126458,7 @@
         "css",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127311,7 +126472,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127325,7 +126486,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127339,7 +126500,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127354,7 +126515,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127362,14 +126523,13 @@
       "description": "'Implement secure Obsidian plugin development practices. Covers credential",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/obsidian-pack/skills/obsidian-security-basics/SKILL.md",
       "remote_path": "plugins/saas-packs/obsidian-pack/skills/obsidian-security-basics/SKILL.md",
-      "lines": 378,
-      "words": 1566,
-      "code_blocks": 8,
+      "lines": 130,
+      "words": 751,
+      "code_blocks": 2,
       "languages": [
-        "bash",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127384,7 +126544,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127399,7 +126559,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127414,7 +126574,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127430,7 +126590,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127444,7 +126604,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127461,7 +126621,7 @@
         "powershell",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127478,7 +126638,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127493,7 +126653,7 @@
         "javascript",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127509,7 +126669,7 @@
         "javascript",
         "json"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127526,24 +126686,21 @@
         "powershell",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
       "name": "obsidian-cost-tuning",
-      "description": "'Optimize Obsidian resource usage, sync storage, Publish hosting, and",
+      "description": "'Work out which Obsidian Sync plan a vault needs, why Sync storage is full, and which plugins may call paid APIs.",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/obsidian-pack/skills/obsidian-cost-tuning/SKILL.md",
       "remote_path": "plugins/saas-packs/obsidian-pack/skills/obsidian-cost-tuning/SKILL.md",
-      "lines": 383,
-      "words": 1661,
-      "code_blocks": 10,
+      "lines": 114,
+      "words": 838,
+      "code_blocks": 1,
       "languages": [
-        "bash",
-        "json",
-        "typescript",
-        "yaml"
+        "bash"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127559,7 +126716,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -127573,7 +126730,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.15.0",
+      "version": "1.17.0",
       "license": "MIT"
     },
     {
@@ -139331,7 +138488,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139346,7 +138503,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139361,7 +138518,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139373,7 +138530,7 @@
       "words": 482,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139388,7 +138545,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139403,7 +138560,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139419,7 +138576,7 @@
         "markdown",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139434,7 +138591,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139446,23 +138603,21 @@
       "words": 465,
       "code_blocks": 0,
       "languages": [],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
       "name": "twinmind-local-dev-loop",
-      "description": "'Set up local development workflow with TwinMind API integration.",
+      "description": "|",
       "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/twinmind-pack/skills/twinmind-local-dev-loop/SKILL.md",
       "remote_path": "plugins/saas-packs/twinmind-pack/skills/twinmind-local-dev-loop/SKILL.md",
-      "lines": 339,
-      "words": 951,
-      "code_blocks": 8,
+      "lines": 120,
+      "words": 782,
+      "code_blocks": 2,
       "languages": [
-        "bash",
-        "json",
-        "typescript"
+        "bash"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139477,7 +138632,7 @@
         "bash",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139492,7 +138647,7 @@
         "javascript",
         "text"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139507,7 +138662,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139522,7 +138677,7 @@
         "python",
         "text"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139537,7 +138692,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139552,7 +138707,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139566,7 +138721,7 @@
       "languages": [
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139581,7 +138736,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139596,7 +138751,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139611,7 +138766,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139626,7 +138781,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139643,7 +138798,7 @@
         "json",
         "typescript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139658,7 +138813,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -139673,7 +138828,7 @@
         "bash",
         "javascript"
       ],
-      "version": "1.14.0",
+      "version": "1.15.0",
       "license": "MIT"
     },
     {
@@ -142222,363 +141377,60 @@
       "license": "MIT"
     },
     {
-      "name": "exa-local-dev-loop",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-local-dev-loop/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-local-dev-loop/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "exa-agent-run-verifier",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-agent-run-verifier/SKILL.md",
+      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-agent-run-verifier/SKILL.md",
+      "lines": 111,
+      "words": 859,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "exa-install-auth",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-install-auth/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-install-auth/SKILL.md",
-      "lines": 76,
-      "words": 686,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "exa-spend-reconciler",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-spend-reconciler/SKILL.md",
+      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-spend-reconciler/SKILL.md",
+      "lines": 119,
+      "words": 920,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "exa-migration-deep-dive",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-migration-deep-dive/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-migration-deep-dive/SKILL.md",
-      "lines": 76,
-      "words": 650,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "exa-response-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-response-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-response-auditor/SKILL.md",
+      "lines": 133,
+      "words": 973,
+      "code_blocks": 3,
+      "languages": [
+        "bash",
+        "json"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
-      "name": "exa-reference-architecture",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-reference-architecture/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-reference-architecture/SKILL.md",
-      "lines": 76,
-      "words": 654,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-hello-world",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-hello-world/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-hello-world/SKILL.md",
-      "lines": 76,
-      "words": 642,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-rate-limits",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-rate-limits/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-rate-limits/SKILL.md",
-      "lines": 76,
-      "words": 655,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-architecture-variants",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-architecture-variants/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-architecture-variants/SKILL.md",
-      "lines": 76,
-      "words": 657,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-data-handling",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-data-handling/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-data-handling/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-security-basics",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-security-basics/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-security-basics/SKILL.md",
-      "lines": 76,
-      "words": 664,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-prod-checklist",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-prod-checklist/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-prod-checklist/SKILL.md",
-      "lines": 76,
-      "words": 647,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-sdk-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-sdk-patterns/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-sdk-patterns/SKILL.md",
-      "lines": 76,
-      "words": 645,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-debug-bundle",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-debug-bundle/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-debug-bundle/SKILL.md",
-      "lines": 76,
-      "words": 649,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-observability",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-observability/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-observability/SKILL.md",
-      "lines": 76,
-      "words": 652,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-common-errors",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-common-errors/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-common-errors/SKILL.md",
-      "lines": 76,
-      "words": 666,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-performance-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-performance-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-performance-tuning/SKILL.md",
-      "lines": 76,
-      "words": 651,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-load-scale",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-load-scale/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-load-scale/SKILL.md",
-      "lines": 76,
-      "words": 662,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-core-workflow-a",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-core-workflow-a/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-core-workflow-a/SKILL.md",
-      "lines": 76,
-      "words": 667,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-core-workflow-b",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-core-workflow-b/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-core-workflow-b/SKILL.md",
-      "lines": 76,
-      "words": 661,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-cost-tuning",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-cost-tuning/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-cost-tuning/SKILL.md",
-      "lines": 76,
-      "words": 654,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-ci-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-ci-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-ci-integration/SKILL.md",
-      "lines": 76,
-      "words": 655,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-advanced-troubleshooting",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-advanced-troubleshooting/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-advanced-troubleshooting/SKILL.md",
-      "lines": 76,
-      "words": 668,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-incident-runbook",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-incident-runbook/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-incident-runbook/SKILL.md",
-      "lines": 76,
-      "words": 652,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-known-pitfalls",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-known-pitfalls/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-known-pitfalls/SKILL.md",
-      "lines": 76,
-      "words": 662,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-deploy-integration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-deploy-integration/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-deploy-integration/SKILL.md",
-      "lines": 76,
-      "words": 647,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-reliability-patterns",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-reliability-patterns/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-reliability-patterns/SKILL.md",
-      "lines": 76,
-      "words": 650,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-policy-guardrails",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-policy-guardrails/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-policy-guardrails/SKILL.md",
-      "lines": 76,
-      "words": 648,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-upgrade-migration",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-upgrade-migration/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-upgrade-migration/SKILL.md",
-      "lines": 76,
-      "words": 659,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-multi-env-setup",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-multi-env-setup/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-multi-env-setup/SKILL.md",
-      "lines": 76,
-      "words": 638,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-enterprise-rbac",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-enterprise-rbac/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-enterprise-rbac/SKILL.md",
-      "lines": 76,
-      "words": 674,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
-      "license": "MIT"
-    },
-    {
-      "name": "exa-webhooks-events",
-      "description": ">-",
-      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-webhooks-events/SKILL.md",
-      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-webhooks-events/SKILL.md",
-      "lines": 76,
-      "words": 651,
-      "code_blocks": 0,
-      "languages": [],
-      "version": "1.12.0",
+      "name": "exa-contract-auditor",
+      "description": "|",
+      "path": "jeremylongshore--claude-code-plugins-plus-skills/plugins/saas-packs/exa-pack/skills/exa-contract-auditor/SKILL.md",
+      "remote_path": "plugins/saas-packs/exa-pack/skills/exa-contract-auditor/SKILL.md",
+      "lines": 118,
+      "words": 898,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ],
+      "version": "2.0.0",
       "license": "MIT"
     },
     {
@@ -147875,6 +146727,18 @@
   ],
   "daymade--claude-code-skills": [
     {
+      "name": "api-provider-topup",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/api-provider-topup/SKILL.md",
+      "remote_path": "api-provider-topup/SKILL.md",
+      "lines": 120,
+      "words": 1023,
+      "code_blocks": 1,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
       "name": "ai-quota-calibrator",
       "description": ">-",
       "path": "daymade--claude-code-skills/ai-quota-calibrator/SKILL.md",
@@ -147928,8 +146792,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 815,
-      "words": 8356,
+      "lines": 885,
+      "words": 9061,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -147942,8 +146806,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 356,
-      "words": 3397,
+      "lines": 360,
+      "words": 3437,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -148055,8 +146919,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/agent-message/SKILL.md",
       "remote_path": "agent-message/SKILL.md",
-      "lines": 69,
-      "words": 722,
+      "lines": 70,
+      "words": 727,
       "code_blocks": 0,
       "languages": []
     },
@@ -148075,8 +146939,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/deep-research/SKILL.md",
       "remote_path": "deep-research/SKILL.md",
-      "lines": 602,
-      "words": 4896,
+      "lines": 624,
+      "words": 5118,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -148264,8 +147128,8 @@
       "description": "Multi-path parallel product analysis with cross-model test-time compute scaling. Spawns parallel agents (Claude Code agent teams + Codex CLI) to explore product from multiple perspectives, then synthe",
       "path": "daymade--claude-code-skills/product-analysis/SKILL.md",
       "remote_path": "product-analysis/SKILL.md",
-      "lines": 301,
-      "words": 2168,
+      "lines": 318,
+      "words": 2804,
       "code_blocks": 12,
       "languages": [
         "bash",
@@ -148369,12 +147233,24 @@
       "languages": []
     },
     {
+      "name": "spa-to-edge-ssr",
+      "description": ">-",
+      "path": "daymade--claude-code-skills/spa-to-edge-ssr/SKILL.md",
+      "remote_path": "spa-to-edge-ssr/SKILL.md",
+      "lines": 105,
+      "words": 1330,
+      "code_blocks": 2,
+      "languages": [
+        "bash"
+      ]
+    },
+    {
       "name": "competitors-analysis",
       "description": ">-",
       "path": "daymade--claude-code-skills/competitors-analysis/SKILL.md",
       "remote_path": "competitors-analysis/SKILL.md",
-      "lines": 357,
-      "words": 2376,
+      "lines": 370,
+      "words": 2893,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -148586,11 +147462,11 @@
     },
     {
       "name": "cloudflare-troubleshooting",
-      "description": "Investigate and resolve Cloudflare configuration issues using API-driven evidence gathering. Use when troubleshooting ERR_TOO_MANY_REDIRECTS, SSL errors, DNS issues, or any Cloudflare-related problems",
+      "description": ">-",
       "path": "daymade--claude-code-skills/cloudflare-troubleshooting/SKILL.md",
       "remote_path": "cloudflare-troubleshooting/SKILL.md",
-      "lines": 331,
-      "words": 1546,
+      "lines": 339,
+      "words": 1684,
       "code_blocks": 19,
       "languages": [
         "bash"
@@ -148815,8 +147691,8 @@
       "description": "Parent/worker reply addressing, payload design, delivery-language discipline, evidence that stays valid while its subject is still changing, verifying inbound peer assertions before acting or replying",
       "path": "daymade--claude-code-skills/agent-message/references/coordination-and-learning-loop.md",
       "remote_path": "agent-message/references/coordination-and-learning-loop.md",
-      "lines": 354,
-      "words": 2276,
+      "lines": 363,
+      "words": 2290,
       "code_blocks": 2,
       "languages": [
         "text"
@@ -149436,8 +148312,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/publishing-and-packaging.md",
       "remote_path": "daymade-skill/skill-creator/references/publishing-and-packaging.md",
-      "lines": 360,
-      "words": 4020,
+      "lines": 382,
+      "words": 4242,
       "code_blocks": 9,
       "languages": [
         "bash",
@@ -149459,8 +148335,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/existing-skill-migration.md",
       "remote_path": "daymade-skill/skill-creator/references/existing-skill-migration.md",
-      "lines": 303,
-      "words": 5748,
+      "lines": 339,
+      "words": 6094,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -149484,8 +148360,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/source-location-and-activation.md",
       "remote_path": "daymade-skill/skill-creator/references/source-location-and-activation.md",
-      "lines": 146,
-      "words": 1569,
+      "lines": 158,
+      "words": 1696,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -149518,8 +148394,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/change-verification.md",
       "remote_path": "daymade-skill/skill-creator/references/change-verification.md",
-      "lines": 240,
-      "words": 4986,
+      "lines": 251,
+      "words": 5096,
       "code_blocks": 0,
       "languages": []
     },
@@ -171009,16 +169885,6 @@
         "bash",
         "markdown"
       ]
-    },
-    {
-      "name": "cognitive-toolkit",
-      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
-      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
-      "remote_path": "cognitive-toolkit/skill.md",
-      "lines": 115,
-      "words": 952,
-      "code_blocks": 1,
-      "languages": []
     },
     {
       "name": "cull-release-check",

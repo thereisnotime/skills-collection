@@ -8,7 +8,7 @@ import { homedir, userInfo } from "node:os";
 import { openItems, withoutOwnLead } from "./closure.ts";
 import { READER_LINE_LEAD, READER_SAYS } from "./quoted.ts";
 import { conflictReasonOf, onlyUnmetered, questionOf } from "./events.ts";
-import { currentAttempt, outcomeOf, notOpenedWhy, prFailureOf, pushByHand, reasonOf, usageLimitOfRun, type Outcome, type PrFailure } from "./output.ts";
+import { currentAttempt, outcomeOf, noModelOf, noModelSay, notOpenedWhy, prFailureOf, pushByHand, reasonOf, usageLimitOfRun, type NoModel, type Outcome, type PrFailure } from "./output.ts";
 import { currentLabel, type EventEnvelope, type Verdict } from "./types.ts";
 import type { BlameLayer } from "../metrics/blame.ts";
 import { atomicWriteJson } from "../util/atomic.ts";
@@ -54,6 +54,9 @@ export const HOLD_LABELS: readonly { kinds: readonly string[]; plain: string }[]
   { kinds: ["unrelated edit"], plain: "The change also edits a file or a function that has nothing to do with the task, and no passing check asks for it." },
   { kinds: ["protected file changed"], plain: "The change edits a file that decides how the tests run. Read it and accept it if it is what you want." },
   { kinds: ["intended change to a test"], plain: "A test as it was before the change fails on the change. Accept it if that behavior is what you asked for." },
+  { kinds: ["target merged in"], plain: "This only merges the target branch in. Every check that ran passes on the merge, and nothing in it is this run's work to prove." },
+  { kinds: ["merge not read"], plain: "The run merged another branch in, and Loki could not tell its own edits from what the merge brought." },
+  { kinds: ["conflict resolution leaves something out"], plain: "The way a merge conflict was resolved leaves out something one of the two sides did." },
   { kinds: ["merge result fails"], plain: "The change passes by itself and fails once it is merged with the branch it goes into." },
   { kinds: ["merge result not checked"], plain: "Loki did not check the change merged with the branch it goes into." },
   { kinds: ["test runner settings not read"], plain: "Loki could not read the settings the tests run with, so it cannot say what the tests load." },
@@ -102,7 +105,7 @@ export const LAYER_BY_KIND: Readonly<Record<string, BlameLayer>> = {
   // model: a conflict with the target is solved in the change, by the next start's first task (util/base_guard.ts continueBaseSync)
   "branch does not merge": "model",
   "no fail-then-pass test": "model", "only agent-authored tests": "model", "no agent-independent proof": "model", "no tests executed": "model", "runner config": "model", "shared test setup changed": "model", "shared test stand-in changed": "model", "test runner settings changed": "model", "test settings changed": "model",
-  "unrelated edit": "model", "protected file changed": "model", "intended change to a test": "model", "merge result fails": "model", "merge result not checked": "harness",
+  "unrelated edit": "model", "protected file changed": "model", "intended change to a test": "model", "merge result fails": "model", "merge result not checked": "harness", "merge not read": "harness", "conflict resolution leaves something out": "model",
   "link added": "model", "named file elsewhere": "model", "ignore rules changed": "model", "commit hook refused": "model",
   "no check references a changed symbol": "model", "changed symbol not referenced": "model", "added public function not exercised": "model", "public function not exercised": "model",
   "named spec site uncovered": "model", "spec site uncovered": "model", "acceptance line not addressed": "model", "proof re-run did not pass": "model",
@@ -113,7 +116,7 @@ export const LAYER_BY_KIND: Readonly<Record<string, BlameLayer>> = {
   "container sandbox": "environment", "fails the same way on base (environment)": "environment", "no runner or no test command": "environment", "test command does not run": "environment", "system interpreter": "environment",
   "verify stopped at the run cap": "environment", "time ran out": "environment",
   // task (3): REVIEW-CONVERGE "review question" is a reviewer and builder disagreement on what the issue means
-  "open choice the issue does not decide": "task", "spec conflict": "task", "review question": "task", "no stronger model allowed": "task",
+  "open choice the issue does not decide": "task", "spec conflict": "task", "target merged in": "task", "review question": "task", "no stronger model allowed": "task",
   // unknown (3): each is a mixed bag in seal.ts; the detail is resolved first, and what is left names no owner
   "open note": "unknown", "verify not proven": "unknown", "secret match": "unknown",
 };
@@ -219,7 +222,7 @@ export const HOLD_CLASS: Readonly<Record<string, HoldClass>> = {
   "harness-owned failure": "proof", "system interpreter": "proof", "Wall test not executed or discarded": "proof", "Wall test fails at its committed path": "proof", "sentence without a test": "proof", "review did not run": "proof", "check not run": "proof",
   "app boot": "proof",
   "shared test setup changed": "decision", "shared test stand-in changed": "decision", "test runner settings changed": "decision", "test settings changed": "decision", "link added": "decision", "named file elsewhere": "decision",
-  "unrelated edit": "decision", "protected file changed": "decision", "intended change to a test": "decision", "merge result fails": "work", "merge result not checked": "proof",
+  "unrelated edit": "decision", "protected file changed": "decision", "intended change to a test": "decision", "merge result fails": "work", "merge result not checked": "proof", "target merged in": "proof", "merge not read": "work", "conflict resolution leaves something out": "work",
   "weakened or changed tests": "decision", "weakened test": "decision", "open choice the issue does not decide": "decision", "open note": "decision", "branch does not merge": "work", "config in commit": "decision",
   "review defect": "work", "review note": "disclosure", "one reviewer": "disclosure", "reviewer": "disclosure", "full suite": "disclosure", "full test command": "disclosure", "security scan": "disclosure",
   "conflict claimed, not measured": "disclosure", "disclosure": "disclosure", "review question": "decision", "no stronger model allowed": "decision",
@@ -329,6 +332,7 @@ export function applyAdvice(dl: DisplayLabel, advice: Readonly<Record<string, It
   return { ...dl, items };
 }
 const DO_DECIDE: Readonly<Record<string, [string, string]>> = {
+  "target merged in": ["it only merges the target branch in", "It is what git writes for the two, with nothing added, so there is no work of this run to look at"],
   "weakened or changed tests": ["an existing test was changed", "Check the edit in the pull request; if it is right, this is ready"],
   "shared test setup changed": ["the change edits a file every test loads", "Check that edit in the pull request; if it is right, this is ready"],
   "shared test stand-in changed": ["the change edits a stand-in (mock) that other tests use", "Check that edit in the pull request; if it is right, this is ready"],
@@ -424,6 +428,7 @@ export const HOLD_CHECK: Readonly<Record<string, string>> = {
 };
 /** The question of the kinds only a person can settle, where the class alone would ask it badly. */
 const HOLD_QUESTION: Readonly<Record<string, string>> = {
+  "target merged in": "Does this branch need anything beyond the merge",
   "acceptance line not addressed": "Is this done", "named site unchanged without a reason": "Should this place have changed", "no check references a changed symbol": "Does a test reach this code",
   "changed symbol not referenced": "Does a test reach this code", "added public function not exercised": "Does a test reach this function", "public function not exercised": "Does a test reach this function",
   "named spec site uncovered": "Does a test reach this place", "spec site uncovered": "Does a test reach this place", "review block or UNMET": "Is the reviewer right", "review block": "Is the reviewer right",
@@ -483,9 +488,9 @@ export function displayLabel(f: DisplayFacts): DisplayLabel {
   const work = items.filter((i) => i.class === "work").length;
   const why = f.reread ? f.reread : given ? (f.prScopeOk === false || !(f.prExists && f.branchMerges === false) ? (work ? `${work} left to finish${items.length > work ? `, ${items.length - work} to check` : ""}` : null) : `does not merge into ${targetName(f.target)}`)
     : (f.outcome ?? "NOT_PROVEN") !== "NOT_PROVEN" || f.receiptRead === false ? "the run did not finish normally"
-    : acc.length === 0 ? "no acceptance line was checked"
+    : acc.length === 0 && !(items.length > 0 && items.every((i) => i.kind === "target merged in")) ? "no acceptance line was checked" // a merge of the target alone asks for nothing but the checks on it; any other hold, "no tests executed" too, keeps NOT PROVEN
     : met < acc.length ? `${acc.length - met} of ${acc.length} acceptance lines not met`
-    : failing.length ? `${failing.length} check${failing.length === 1 ? " fails" : "s fail"} on the change`
+    : failing.length ? `${failing.length} check${failing.length === 1 ? " fails" : "s fail"} on the ${acc.length ? "change" : "merge"}`
     : f.prExists && f.branchMerges === false ? `does not merge into ${targetName(f.target)}`
     : typeof f.proofExit === "number" && f.proofExit !== 0 ? "Loki's own proof did not pass"
     : work ? `${work} left to finish${items.length > work ? `, ${items.length - work} to check` : ""}` // DELIVER-ENG C: both classes named, so the counts total the item lines printed under it (the work count still decides the label)
@@ -538,8 +543,10 @@ export function displayFactsOf(events: readonly Ev[], receipt: Record<string, un
   const v = done("verify"), seal = done("seal"), pr = done("pr"), sealed = events.findLast((e) => e.type === "receipt.sealed")?.data;
   const arr = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
   const preRed = new Set(arr(v?.["pre_red_checks"]).map(String));
+  const np = receipt && Array.isArray(receipt["not_proven"]) ? receipt["not_proven"] : Array.isArray(seal?.["not_proven"]) ? seal!["not_proven"] : arr(sealed?.["not_proven"]);
+  const mergeAlone = (np as unknown[]).some((l) => typeof l === "string" && itemOf("verify not proven", l).kind === "target merged in"); // then "every check passes" is all the label says, so an older failure counts too
   const checks = (receipt ? arr(receipt["checks"]) : arr(v?.["checks"])) as { name?: unknown; result?: unknown; pre_red?: unknown }[];
-  const failing = checks.filter((c) => c?.result === "fail" && c.pre_red !== true && !preRed.has(String(c.name ?? ""))).map((c) => String(c.name ?? ""));
+  const failing = checks.filter((c) => c?.result === "fail" && (mergeAlone || (c.pre_red !== true && !preRed.has(String(c.name ?? ""))))).map((c) => String(c.name ?? ""));
   const checkReasons: Record<string, string> = {}; for (const c of checks as { name?: unknown; result?: unknown; reason?: unknown }[]) if (c?.result === "not_run" && typeof c.name === "string" && typeof c.reason === "string" && c.reason.trim()) checkReasons[c.name] = c.reason.trim();
   const acc = receipt && Array.isArray(receipt["issue_acceptance"]) ? receipt["issue_acceptance"] : Array.isArray(seal?.["issue_acceptance"]) ? seal!["issue_acceptance"] : null;
   const pExit = receipt ? (receipt["proof_rerun"] as { exit?: unknown } | null | undefined)?.exit : events.findLast((e) => e.type === "proof.rerun")?.data["exit"];
@@ -549,7 +556,6 @@ export function displayFactsOf(events: readonly Ev[], receipt: Record<string, un
   const reread = receipt && stored === "VERIFIED" ? readVerdict(receipt) : null, lowered = reread !== null && reread.verdict !== "VERIFIED", byDefect = lowered && reread!.why !== null && reread!.why.startsWith(DEFECT_OPEN_LEAD);
   const verdict = lowered ? currentLabel(reread!.verdict) : stored, defects = receipt ? defectsIn(receipt) : [];
   const sealedBy = typeof receipt?.["loki_version"] === "string" && receipt["loki_version"] ? ` by Loki ${receipt["loki_version"]}` : "";
-  const np = receipt && Array.isArray(receipt["not_proven"]) ? receipt["not_proven"] : Array.isArray(seal?.["not_proven"]) ? seal!["not_proven"] : arr(sealed?.["not_proven"]);
   const prUrl = typeof pr?.["pr_url"] === "string" ? pr["pr_url"] : events.findLast((e) => e.type === "pr.opened")?.data["url"];
   const bm = branchMergesOf(mergeState, receipt), target = bm.target ?? (receipt?.["pr_base"] as { target?: unknown } | undefined)?.target;
   return {
@@ -636,6 +642,7 @@ export interface RunResult {
   done: string | null; left: LeftItem[]; who: "you" | "loki" | "nobody"; next: { say: string; command: string | null };
   pr_url: string | null; tree: string | null; cost_usd: number | null;
   unrun?: { check: string; command: string | null }[]; // the work was there already: checks an earlier pull request left unrun, beside the result
+  asks_host?: { name: string; host: string }; // the run stopped because this model or agent needs a person's yes for its host
   not_opened?: string; // why there is no pull request, when nothing was wrong: the run changed nothing
 }
 /** Whether the record says a person stopped the run: a name, a stop that was asked for, or Ctrl-C. Another signal alone can be the machine's. */
@@ -649,27 +656,37 @@ function endItem(o: { events: readonly EventEnvelope[]; ended: RunEnded; started
   const item = (kind: string, what: string, cause: Cause | null, file: string | null = null): DisplayItem & { cause: Cause | null } => ({ kind, class: "work", what, file, todo: "", raw: `${kind}: ${what}`, cause });
   if (o.tampered) return item("log changed", "something other than Loki changed this run's log, so nothing in it can be trusted", "environment");
   if (o.ended === "unfinished") return item("no end recorded", "the run ended without saying why", "loki");
-  if (o.ended === "stopped") { const u = usageLimitOfRun(o.events); return u ? item("usage limit", `your AI provider's usage limit stopped it${u.resets ? `; it resets ${u.resets}` : ""}`, "environment") : item("stopped", `${personStopped(o.events) ? "you stopped it" : "the run was stopped"} before it finished`, "person"); }
+  const none = o.outcome === "VERIFIED" ? null : noModelItem(o.events);
+  if (o.ended === "stopped") { const u = usageLimitOfRun(o.events); return u && none?.kind === NEEDS_YES ? none : u ? item("usage limit", `your AI provider's usage limit stopped it${u.resets ? `; it resets ${u.resets}` : ""}`, "environment") : item("stopped", `${personStopped(o.events) ? "you stopped it" : "the run was stopped"} before it finished`, "person"); }
   if (o.outcome === "BLOCKED") return item("spec conflict", "one question for you", "person", firstSentence(questionOf(o.events)?.summary ?? conflictReasonOf(o.events) ?? "see the pull request", 400));
   const cap = o.events.findLast((e) => e.type === "cap.hit")?.data; // the event names no limit: it was the money one unless the time one was near
   if (cap && o.outcome !== "VERIFIED") { const usd = Number(o.started["max_cost_usd"]), time = Number(o.started["cap_s"]), money = usd > 0 && !(time > 0 && Number(cap["elapsed_s"]) >= time * 0.8); return item(money ? "cost limit" : "time limit", `it reached the ${money ? `cost limit you set ($${usd.toFixed(2)})` : "time limit set for it"}`, "person"); }
   if (o.cutOff !== null) return /\bbackstop\b/.test(o.cutOff) ? item("time limit", "it reached the time limit set for it", "person") : item("cut off", /\bhang window\b/.test(o.cutOff) ? "Loki stopped making progress after the checks, so the run was ended" : "Loki stopped with an error after the checks, before it handed the change over", "loki");
+  if (none && !o.sealed) return none;
   const why = o.ended === "not_started" || !o.sealed ? withoutOwnLead(reasonOf([...o.events], false, stopOf(o.events), o.outcome) ?? "") : "";
   if (why.startsWith("provider ")) return item("provider", why.startsWith("provider credit") ? "your AI provider account has no credit left" : "your AI provider refused the sign-in", "environment");
   return why ? item(o.ended === "not_started" ? "not started" : "stopped early", o.ended === "not_started" ? "it stopped before any work began" : "it stopped before it finished", "environment", lower1(plainRecordLine(why) ?? firstSentence(why, 200))) : null;
+}
+/** The kinds of a run that ended because every model it could use stopped answering, and of one where the next only lacks a person's yes. */
+export const NO_MODEL = "no model left", NEEDS_YES = "a host needs a yes";
+function noModelItem(events: readonly EventEnvelope[]): (DisplayItem & { cause: Cause | null }) | null {
+  const m = noModelOf(events), kind = m?.asks ? NEEDS_YES : NO_MODEL;
+  return m ? { kind, class: m.asks ? "decision" : "work", what: noModelSay(m), file: null, todo: "", raw: `${kind}: ${noModelSay(m)}`, cause: m.asks ? "person" : "environment" } : null;
 }
 /** The last build session ended with an error, or hung and was ended by Loki: that is named as what is left, so the change is not blamed for a model that did not answer. */
 function deadSessionItem(events: readonly EventEnvelope[]): (DisplayItem & { cause: Cause | null }) | null {
   const d = currentAttempt(events).findLast((e) => e.type === "session.ended" && (e.stage === "implement" || e.stage === "fix"))?.data;
   const hung = d?.["reason"] === "stalled"; // session.ts writes it for both watchdog stops; the session.looping event tells the busy one apart
   if (!d || (!hung && d["exit"] !== "error")) return null;
+  const none = noModelItem(events);
+  if (none) return none;
   const busy = hung && events.some((e) => e.type === "session.looping" && e.data["session_id"] === d["session_id"]);
   const said = d["error_line"] ?? d["provider_error"], what = hung ? `the model session ${busy ? "went on without changing any file" : "stopped responding"}, and Loki ended it` : typeof said === "string" && said ? `the model session ended with an error: ${said}` : `the model session ended with an error (${String(d["cause"] ?? "no exit code")}) and gave no readable answer`;
   return { kind: "model session failed", class: "work", what, file: null, todo: "", raw: `model session failed: ${what}`, cause: "environment" };
 }
 const stopOf = (events: readonly EventEnvelope[]): string | null => { const x = currentAttempt(events).findLast((e) => e.type === "escalated")?.data["stop"]; return typeof x === "string" ? x : null; };
 /** Whose turn it is and the one step they take. Exactly one command, or none when the step is a person's reading. */
-function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: string | null; dirty: boolean /* the start refused a folder with uncommitted edits */; items: readonly DisplayItem[]; pr: boolean; draft: boolean; unopened: PrFailure | null; branch: string | null; ref: string | null; waiting: boolean; prBranch: string | null /* the branch of the pull request this run goes on with */; signIn: boolean /* the repository is on GitHub and nobody was signed in, so no pull request could be opened */; hostOff: boolean /* it is on another code host that gave no way to open one */; ranOut: boolean /* the run tried every step it could and none moved the work */; say?: string }): Pick<RunResult, "who" | "next"> {
+function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: string | null; dirty: boolean /* the start refused a folder with uncommitted edits */; items: readonly DisplayItem[]; pr: boolean; draft: boolean; unopened: PrFailure | null; branch: string | null; ref: string | null; waiting: boolean; prBranch: string | null /* the branch of the pull request this run goes on with */; signIn: boolean /* the repository is on GitHub and nobody was signed in, so no pull request could be opened */; hostOff: boolean /* it is on another code host that gave no way to open one */; ranOut: boolean /* the run tried every step it could and none moved the work */; noModel: NoModel | null; say?: string }): Pick<RunResult, "who" | "next"> {
   const you = (say: string, command: string | null = null): Pick<RunResult, "who" | "next"> => ({ who: "you", next: { say, command } }), loki = (say: string, command: string | null = null): Pick<RunResult, "who" | "next"> => ({ who: "loki", next: { say, command } });
   const start = o.ref ? `loki start ${o.ref}` : null, onPr = o.pr && !start, same = start ? "" : ` with the same words${onPr ? " on the machine it ran on" : ""}`, goesOn = onPr ? "; it goes on with the open pull request" : "";
   if (o.say) return { who: o.say === THERE_UNTESTED || o.say === THERE_LOOK ? "you" : "nobody", next: { say: o.say, command: o.ref && /start over$/.test(o.say) ? `loki start ${o.ref} --fresh` : null } };
@@ -682,6 +699,8 @@ function nextOfRun(o: { runId: string; label: string; ended: RunEnded; stop: str
   if (o.stop === "stopped") return you("Start it again; it goes on from where it stopped", start ?? `loki start --resume ${o.runId}`);
   if (o.stop === "no end recorded") return loki("Start it again; it goes on from where it stopped", start ?? `loki start --resume ${o.runId}`);
   if (o.stop === "cut off") return loki(onPr ? WORDS_PR_NEXT : `Start it again${same}`, start);
+  if (o.stop === NEEDS_YES && o.noModel?.asks) return you(`What was done so far is kept. Say yes if your code may go to ${o.noModel.asks.host === o.noModel.asks.name ? `the service ${o.noModel.asks.name} uses` : o.noModel.asks.host}, then start it again${same}${goesOn}`, /^[\w./:@+-]+$/.test(o.noModel.asks.name) ? `loki doctor --model ${o.noModel.asks.name} --yes-stand-in` : null);
+  if (o.stop === NO_MODEL) return you(`What was done so far is kept. Start it again${same} ${o.noModel?.back ? `after ${o.noModel.back.slice(0, 16).replace("T", " ")} UTC` : "when the model answers (loki doctor)"}${goesOn}`, start);
   if (o.stop === "model session failed") return you(`Check that the model answers (loki doctor), then start it again${same}${goesOn}`, start);
   if (o.stop && o.dirty) return you(`Commit your edits, or run git stash push -m wip yourself (Loki never stashes or commits your edits), then start it again${same}`, start);
   if (o.stop) return you(`Put that right, then start it again${same}`, start);
@@ -721,7 +740,7 @@ export const NOT_PROVEN_YET = /, (?:but|so) Loki cannot call it proven yet$/;
 /** What was asked for, counted, in one phrase. proven: the label stands for it; without it the count says only that the checks passed. */
 function doneWords(ok: number, n: number, notes: readonly string[], proven: boolean): string {
   const all = ok === n, its = (k: number): string => (k === 1 ? "its" : "their");
-  if (proven) return `${[`${all ? (n === 1 ? "the one thing asked for is" : `all ${n} things asked for are`) : `${ok} of ${n} things asked for ${ok === 1 ? "is" : "are"}`} proven`, ...notes].join("; ")}`;
+  if (proven) return `${[`${all ? (n === 1 ? "the one thing asked for passed its checks" : `all ${n} things asked for passed their checks`) : `${ok} of ${n} things asked for passed ${its(ok)} checks`}`, ...notes].join("; ")}`;
   const reached = all ? (n === 1 ? "the one thing asked for passed its checks" : `all ${n} things asked for passed their checks`)
     : ok === 0 ? (n === 1 ? "the one thing asked for did not pass its checks" : `none of the ${n} things asked for passed its checks`) : `${ok} of ${n} things asked for passed ${its(ok)} checks`;
   return `${reached}${notes.length ? ` (${notes.join("; ")})` : ""}, ${all ? "but" : "so"} Loki cannot call it proven yet`;
@@ -739,7 +758,7 @@ function lastProofRows(events: readonly Ev[]): NonNullable<DisplayFacts["accepta
 const PROVEN_LABELS: readonly string[] = ["VERIFIED", DISPLAY_READY, "ALREADY_SATISFIED"];
 /** A stored Done sentence as today's rule says it: a result kept by an older version says "proven" whatever its label. */
 function doneToday(done: string | null, label: string): string | null {
-  const m = done === null || PROVEN_LABELS.includes(label) ? null : /^(?:(the one) thing|all (\d+) things|(\d+) of (\d+) things) asked for (?:is|are) proven((?:; [^;]+)*)$/.exec(done);
+  const m = done === null || PROVEN_LABELS.includes(label) ? null : /^(?:(the one) thing|all (\d+) things|(\d+) of (\d+) things) asked for (?:(?:is|are) proven|passed (?:its|their) checks)((?:; [^;]+)*)$/.exec(done);
   if (!m) return done;
   const n = m[1] ? 1 : Number(m[2] ?? m[4]);
   return doneWords(m[3] ? Number(m[3]) : n, n, m[5]!.split("; ").filter(Boolean), false);
@@ -760,20 +779,20 @@ export function runResultOf(o: { runId: string; events: readonly Ev[]; receipt: 
   const failing = facts.verdict === "FAILED" && !dl.items.some((i) => i.kind === "a check fails") ? (facts.failingChecks ?? []).map((n): DisplayItem => ({ kind: "a check fails", class: "work", what: "a check failed", file: n, todo: "", raw: n })) : [];
   const pr = s(end["pr_url"]) ?? s(o.events.findLast((e) => e.type === "pr.opened")?.data["url"]), clean = (t: string): string => noLocalPaths(t, o.repoDir).replace(UNSAFE_TERMINAL_CHARS_RE, " ").replace(/\uFFFD+/g, "?"); // a provider can end its session with any bytes: only printable characters reach a person
   const unopened = pr || facts.prExists ? null : prFailureOf(np, o.runId), notOpen: DisplayItem[] = unopened ? [{ ...UNOPENED[unopened.kind], ...(unopened.kind === "failed" && unopened.class ? { what: `${UNOPENED.failed.what} (${unopened.class})`, cause: unopened.class === "policy" ? "person" as const : unopened.class === "no-diff" ? "change" as const : "environment" as const } : {}), file: unopenedAt(unopened), todo: "", raw: unopened.why }] : [];
-  const items = [...notOpen, ...(given || tampered ? [] : askedFirst([...failing, ...dl.items]).filter((i) => unopened?.kind !== "secret" || (i.kind !== "secret match" && i.file !== "security scan")))], dead = good || say || ended === "stopped" || why?.kind === "provider" ? null : deadSessionItem(ev), all = [...(dead ? [dead] : []), ...(why ? [why] : []), ...items]; // the failed scan and the seal's hold are the same match: one item
+  const items = [...notOpen, ...(given || tampered ? [] : askedFirst([...failing, ...dl.items]).filter((i) => unopened?.kind !== "secret" || (i.kind !== "secret match" && i.file !== "security scan")))], dead = good || say || ended === "stopped" || why?.kind === "provider" || why?.kind === NO_MODEL || why?.kind === NEEDS_YES ? null : deadSessionItem(ev), all = [...(dead ? [dead] : []), ...(why ? [why] : []), ...items]; // the failed scan and the seal's hold are the same match: one item
   const left = all.map((i): LeftItem => {
     const cause = i.cause !== undefined ? i.cause : causeOfKind(i.kind), basis: HoldBasis = i === why || i === dead ? {} : cleanBasis(basisOfItem(i), clean); // `why` is how the run ended, not a hold
     if (cause === "loki") delete basis.question; // Loki's own limit is a note: there is nothing for a person to answer
     return { id: holdItemId(i.raw), kind: i.kind, what: clean(plainWords(`${i.what}${i.file ? `: ${i.file}` : ""}`)), cause, raw: clean(i.raw), ...basis };
   });
   const label = !tampered && !short && (dl.label === DISPLAY_READY || dl.label === "NOT_PROVEN" || good) && outcome !== "BUDGET_STOP" ? dl.label : outcome;
-  const step = nextOfRun({ runId: o.runId, label, ended, stop: why && why.kind !== "stopped early" && why.kind !== "not started" ? why.kind : dead ? dead.kind : why ? "other" : null, dirty: currentAttempt(ev).some((e) => e.type === "stage.failed" && e.data["blocker"] === "dirty_tracked_tree"), items: all, pr: !!pr || facts.prExists === true, draft: o.events.findLast((e) => e.type === "pr.opened")?.data["draft"] === true, unopened, branch: s(started["branch"]), ref: s(started["issue_ref"]), prBranch: s((o.events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data["continued_from"] as { branch?: unknown } | undefined)?.branch), signIn: started["no_pr"] === "gh_unauthenticated", hostOff: started["no_pr"] === "host_not_ready", waiting: last === "running" && (label === "VERIFIED" || label === DISPLAY_READY), ranOut: workRanOut(o.events), ...(say ? { say } : {}) });
+  const step = nextOfRun({ runId: o.runId, label, ended, stop: why && why.kind !== "stopped early" && why.kind !== "not started" ? why.kind : dead ? dead.kind : why ? "other" : null, dirty: currentAttempt(ev).some((e) => e.type === "stage.failed" && e.data["blocker"] === "dirty_tracked_tree"), items: all, pr: !!pr || facts.prExists === true, draft: o.events.findLast((e) => e.type === "pr.opened")?.data["draft"] === true, unopened, branch: s(started["branch"]), ref: s(started["issue_ref"]), prBranch: s((o.events.findLast((e) => e.type === "stage.completed" && e.stage === "intake")?.data["continued_from"] as { branch?: unknown } | undefined)?.branch), signIn: started["no_pr"] === "gh_unauthenticated", hostOff: started["no_pr"] === "host_not_ready", waiting: last === "running" && (label === "VERIFIED" || label === DISPLAY_READY), ranOut: workRanOut(o.events), noModel: noModelOf(ev), ...(say ? { say } : {}) });
   const beside = label === "ALREADY_SATISFIED" && Array.isArray(facts.preflightStop?.unrun) ? (facts.preflightStop!.unrun as { check?: unknown; command?: unknown }[]).flatMap((x) => (typeof x?.check === "string" ? [{ check: clean(x.check), command: typeof x.command === "string" ? clean(x.command) : null }] : [])) : [], unmade = pr ? null : notOpenedWhy(np);
   return {
     v: 1, run_id: o.runId, at: done && "ts" in done ? String(done.ts) : "", label, verdict: facts.verdict, ended, cause: ended === "stopped" && why?.kind === "stopped" ? "person" : left.find((i) => i.cause !== null)?.cause ?? null,
     done: say ? clean(dl.reason ?? "") || null : tampered ? null : doneOf(facts.acceptance ?? lastProofRows(o.events), PROVEN_LABELS.includes(label)), left, who: step.who, next: { command: step.next.command === null ? null : clean(step.next.command), say: clean(step.next.say) },
     pr_url: pr, tree: s(o.receipt?.["tree"]), cost_usd: typeof end["cost_usd"] === "number" && !(end["cost_usd"] === 0 && onlyUnmetered(ev)) ? end["cost_usd"] : null,
-    ...(beside.length ? { unrun: beside } : {}), ...(unmade ? { not_opened: unmade } : {}),
+    ...(beside.length ? { unrun: beside } : {}), ...(noModelOf(ev)?.asks && all.some((i) => i.kind === NEEDS_YES) ? { asks_host: noModelOf(ev)!.asks! } : {}), ...(unmade ? { not_opened: unmade } : {}),
   };
 }
 const cleanBasis = (b: HoldBasis, clean: (t: string) => string): HoldBasis => b.check !== undefined ? { check: clean(plainWords(b.check)) } : b;
@@ -827,7 +846,7 @@ const WHO: Readonly<Record<RunResult["who"], string>> = { you: "you", loki: "Lok
 /** THE four lines. Every surface prints these and words none of them again: what is done, what is left, whose turn it is, and the one next step. */
 export function fourLines(r: RunResult): [name: "Done" | "Left" | "Who" | "Next", text: string][] {
   const lines = leftLines(r.left), n = lines.length, only = n === 1 ? lines[0]! : null;
-  return [["Done", r.done ?? (r.label === "ALREADY_SATISFIED" ? "the repository already did this before the run" : r.label === "VERIFIED" ? "the change is made, and the checks that cover it pass" : r.ended === "finished" ? "the request was not checked line by line" : "nothing was proven before it ended")],
+  return [["Done", r.done ?? (r.label === "ALREADY_SATISFIED" ? "the repository already did this before the run" : r.label === "VERIFIED" ? "the change is made, and the checks that cover it pass" : r.label === DISPLAY_READY && r.left.some((i) => i.kind === "target merged in") ? "the target is merged in, and every check that ran passes on the merge" : r.ended === "finished" ? "the request was not checked line by line" : "nothing was proven before it ended")],
     ["Left", n === 0 ? `nothing${r.unrun?.length ? `. ${unrunSay(r.unrun)}` : ""}` : only ? (only.n > 1 ? lineAsk(only) : only.what) : `${n} things`], ["Who", WHO[r.who]], ["Next", `${r.next.say.replace(/\.$/, "")}${r.next.command ? `: ${r.next.command}` : ""}`]];
 }
 /** How a label reads for a person, and which GitHub label and status it gets. The one table. The four labels of definition version 1 are VERIFIED, TESTED,

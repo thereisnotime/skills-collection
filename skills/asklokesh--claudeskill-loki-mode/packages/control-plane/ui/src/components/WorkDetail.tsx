@@ -26,6 +26,7 @@ import { Empty, ErrorNote, FactList, Loading, Money, NotAllowed, Note, Quiet, Ba
 import { LabelWord } from "./LabelWord";
 import { Mark } from "./Mark";
 import { ListRow, ListRows, DataTable, type Column } from "./Table";
+import { NewHost } from "./StandIns";
 import { ChangeView, LogView, StageLine, TraceTimeline, type LogGroup, type Step, type StepState } from "./Run";
 import { Icon, type IconId } from "./Icon";
 import { Record, recordIds } from "./Record";
@@ -41,7 +42,7 @@ import { TaskReading } from "./TaskReading";
 import { ToolCalls } from "./ToolDoor";
 
 /** RELEASE B2: the sentence for a promise list before its lines are checked (Loki's own run proves them in the Check step and the label is computed from them) and the words for what can check each line. */
-const PROMISE_NOT_PROVED = "Loki's own run proves each line in the Check step, and the label is computed from them; a line marked not checkable holds the run.";
+const PROMISE_NOT_PROVED = "Loki's own run checks each line in the Check step, and the label is computed from them; a line marked not checkable holds the run.";
 /** RELEASE C: who started a run and which runner ran it, from the run row (run.started); null when an older Loki recorded neither. Pure. */
 export function ranOn(r: Pick<RunRow, "runner" | "actor" | "started_by">): { name: string; detail: string; by: string; href: string | null } | null {
   if (!r.runner && !r.started_by && !r.actor) return null;
@@ -57,7 +58,7 @@ const num = (n: number | null | undefined): string => (typeof n === "number" ? n
 
 /** How long a run started from this page may take to send its first events before the page says it is not there. */
 const JUST_STARTED_MS = 5 * 60_000;
-type Result = { lines: ResultLines | null; odd: Odd | null; actions: NeedAction[] };
+type Result = Awaited<ReturnType<typeof getResult>>;
 /** GET /v1/work/:id as the work page holds it; checking: the Hub is reading pull requests from GitHub, so the page reads it again. */
 interface WorkView { work: WorkItem; caps: WorkCaps | null; checking: boolean; /** a newer attempt was found when the person marked the older one as seen */ newer?: boolean; /** the work changed on the server: read it again */ onSeen?: (newer: boolean) => void }
 /** workView: the work page (#work/<change_id>) passes the piece of work it read (GET /v1/work/:id) and its caps; source and run are its latest
@@ -607,10 +608,11 @@ export function RunPage({ r, d, err, section, onGone, events = null, eventsCut =
       <Explained events={events ?? []} instead={noRemark} send={(note) => sw.run(() => remarkRun(r.source_id, r.run_id, note))} />
     </>
   );
+  const hostAsked = result?.stand_in?.actions.some((a) => a.id === "no_host") ?? false; // the question below says why it waits, and its No is the press that marks it seen
   const leftTab = (
     <>
-      {workPage && work && onSeen ? <Seen work={work} told={repeats(work.waiting?.why)} newer={arrived} onChange={onSeen} /> : null}
-      {asks && q ? <QuestionCard card={q} source={r.source_id} run={r.run_id} /> : <Buttons actions={hereActions} onChanged={onChanged} openHref={to("overview")} sw={sw} onRetry={retry} mainOk={!headMain && !nothing} />}
+      {workPage && work && onSeen && (arrived || !hostAsked) ? <Seen work={work} told={repeats(work.waiting?.why)} newer={arrived} onChange={onSeen} /> : null}
+      {asks && q ? <QuestionCard card={q} source={r.source_id} run={r.run_id} /> : <>{result?.stand_in ? <div className="lk-sect"><NewHost ask={result.stand_in} onDone={onChanged} /></div> : null}<Buttons actions={hereActions} onChanged={onChanged} openHref={to("overview")} sw={sw} onRetry={retry} mainOk={!headMain && !nothing && !hostAsked} /></>}
       {sw.view ? <Note tone={sw.view.phase === "refused" || sw.view.phase === "exited" ? "bad" : "ok"}>{sw.view.text}</Note> : null}
       {carded ? null : shipped}
       {nothing && items.length > 0 ? (

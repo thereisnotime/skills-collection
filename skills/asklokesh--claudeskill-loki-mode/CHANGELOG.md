@@ -5,6 +5,357 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.98.1 - FAILED needs something the change broke
+
+### Changed
+- When a project's tests were already failing before the change and Loki cannot compare the failures one by one, the run now reads NOT PROVEN and says what could not be compared. It read FAILED before. A new failing test, a new error, or a failure that names a changed file still reads FAILED. Nothing that was held can read VERIFIED through this.
+
+### Fixed
+- When the first check of a run was stopped by its time limit, a test that already failed before the change could make the run read FAILED. It reads NOT PROVEN now.
+
+## v13.98.0 - Loki starts your app for pictures only when you allow it
+
+### Changed
+- Loki no longer starts a project's app by itself to take before and after pictures. A start script runs with your rights and can write outside the copy it runs in, to a database or your home folder for example. To have pictures, set `verify.start_app: true` in `loki.yaml` on the default branch. Inside a container nothing changes.
+- The setting is read before the change, so a change cannot turn it on for itself. Without it, the receipt and the pull request say in one line that no page was looked at and name the setting. The label is not affected.
+- With `LOKI_VISUAL_GATE=1`, a page change now fails until the setting is there, as with any other missing picture.
+
+### Limits
+- This covers the pictures. The check after a pull request that an app still starts, and `loki verify`'s own start check, run as before; `LOKI_RUNTIME_GATE=0` turns off the one in `loki verify`.
+
+## v13.97.1 - A stacked pull request goes to the right branch once the one below it is merged
+
+### Added
+- When the pull request below a stacked one is merged, `loki issues watch` points the next one at the branch the work went into. It leaves alone one whose target or text a person changed, one from a fork, and one whose parent was closed without a merge. It changes only the target, never a branch.
+
+## v13.97.0 - A lesson can replace an older one, end on a day or at a version, and be measured
+
+### Added
+- With your yes to a lesson you can say which older lessons it replaces: `loki lessons approve <id> --replaces <id>`, or in the Hub where notes are approved. The older ones are kept and no run reads them. Loki never decides by itself that two lessons contradict.
+- A yes can carry an end: `--until 2027-03-31`, or `--until react@19` for a lesson that stops holding when the project moves to that version. Past it no run reads the lesson, and the list says why.
+- `loki lessons take-back <id>` takes a yes back, and what it replaced is read again. The Hub lists the notes you approved, so it can be done there too.
+- `loki runs --compare lessons` compares recorded runs with and without lessons.
+
+### Limits
+- Loki picks lessons by the words they share with the task. On the small set made to measure this, it picked 6 of 6 expected lessons when the task used the lesson's words and 0 of 6 when it used other words, with 3 wrong lessons over all 16 tasks.
+- An end at a version reads what the manifest at the project's root asks for, not what is installed. When it names no one version, the lesson is still read and the list says so.
+- A line that was already merged into the project's guidance or checklist still reaches runs; the list says to take it out there too.
+- When a newer lesson ends, the one it replaced stays unread until you take the newer yes back.
+
+## v13.96.2 - A Hub button that names no request type sends its request again
+
+### Fixed
+- Since 13.96.0 a button in the Hub used the request type that came with it, so one that named none sent nothing. It is sent as a normal request again; only taking back a yes to a host is sent as a removal.
+
+## v13.96.1 - Taking pictures of your app can no longer change your folder
+
+### Fixed
+- When Loki starts your app to take pictures for the receipt or the pull request, it now runs in a copy of its own. Before, a project whose start script installs or cleans packages (for example `prestart: npm ci`) could lose files from its own `node_modules`: the version before the change ran with a link to that folder, and the change was started in the folder the run works in.
+
+### Changed
+- Each version gets a checkout with its own git data and its own copy of `node_modules`. On macOS and on Linux disks that can share blocks this takes almost no space. On other disks the packages are links, and an app whose start command installs, cleans or generates files is not started; the reason is on the record.
+
+### Removed or replaced
+- The registered worktree and the link to `node_modules` that the pull request's pictures used.
+
+### Limits
+- Files git ignores, such as `.env`, are not in the copy, so an app that needs them has no picture.
+- The app still gets the environment Loki was started with, so a start script can still reach a database named there.
+- From 13.96.0: the line that says what a revert leaves behind does not see rows deleted through a database library, or a version in `setup.py` or a gemspec file.
+
+## v13.96.0 - Say yes to a new host in the Hub, and a pull request that says what a revert leaves behind
+
+### Added
+- When a run stops because the next model or agent runs on a host nobody said yes to, Needs you and the page of the work name that host, say what goes there, and offer Yes and No. The yes can be taken back in the same place and under Settings. Only the owner or an administrator can give it.
+- Every pull request says whether a plain revert takes the change back, or what it leaves behind: a migration or schema change, SQL that deletes stored data, or a package name or version that is published. It is read from the diff.
+- A note kept from a change that was taken back says what the change's label had rested on, and what was not shown then.
+- `loki modernize edge record` asks the old service each GET twice. A field the old service changes by itself, such as a time or an id, is then named and not counted as a difference. `loki modernize edge replay --header "Name: value"` sends a sign-in with each request and keeps it nowhere.
+- A modernize pull request names the files that were not moved and what the recorded tests did not compare.
+
+### Changed
+- When a stand-in stops or cannot start, the next one you listed and said yes to takes over. Each is asked once until its limit resets. When none is left, the work is kept, and the terminal, `loki status` and the Hub say so in the same words.
+- `loki doctor --model <name> --yes-stand-in` records the yes in the Hub when one is running, so there is one record.
+
+### Removed or replaced
+- The separate handling of one listed stand-in, which ended the run when that one stopped too.
+
+### Limits
+- A run that is already waiting for a limit to reset does not pick up a new yes. Start it again.
+- A read that the old service counts or acts on is counted twice while recording.
+
+## v13.95.0 - Loki says what a request implies, and a shortened result can be read whole
+
+### Added
+- Before it builds, Loki writes down what the request leads to without saying it: the error case of what it names, a caller that has to change too, the docs or type that describe it. These are shown as assumed in the brief, the receipt and the pull request. They never count as asked for.
+- The reviewer sees those lines apart from the ones you asked for. One that is left out is an observation, unless the request itself asks for it.
+- When Loki shortens a command's output for a build or fix session, the whole output is kept in the run's own folder with secrets masked, and the notice names the file.
+- A task that asks to add, set up, move to, remove or replace a lint, type-check, test or build tool can now create, edit or delete that tool's own settings file. Every other settings file stays protected, and so does one that is only mentioned.
+
+### Changed
+- One list says which settings files are protected, and every check of Loki reads it. It also covers more shapes of the TypeScript and ESLint files.
+
+### Removed or replaced
+- The second list of settings files is gone.
+
+### Limits
+- What the implied lines change in accuracy or cost has not been measured on real runs. They make one question before the build a little longer.
+- A task that asks for a tool in unusual words may still be refused its settings file.
+- Output that the agent had already shortened itself is not kept.
+
+## v13.94.1 - loki verify-pr handles larger repositories and partly installable Python requirements
+
+### Fixed
+- In a large repository the container's work folder could fill up, and the run then ended with a failure to link packages under `node_modules`. The folder and the memory now grow with the size of the repository, unless you set `LOKI_VPR_DISK` or `LOKI_VPR_MEMORY`.
+- For Python, the requirements come from the folder of the changed tests, and one package that cannot be installed no longer drops the whole requirements file. The missing one is named.
+- `loki verify-pr --history` told far too little time for many pull requests. It now uses the average, 11 minutes each, and says that single ones take from under two minutes to over an hour. With no number given it takes as many as fit in an hour, which is 5.
+
+### Limits
+- A client that a project's own script generates, such as Prisma's, is still missing in the container, and Loki then says that it cannot tell. The same holds for packages listed only in a conda file.
+
+## v13.94.0 - VERIFIED needs every function you changed to be checked from outside, on its exact value
+
+### Changed
+- Every function a change edits or adds has to be run by a check from outside that fails without the change. If one is not, the result is NOT PROVEN and names the function and its file.
+- A check from outside that would not notice a slightly wrong value, because it rounds or turns the value into a number or a text first, no longer counts. Loki tries this by running the check again with the value a little off.
+- More kinds of functions are followed: Go function values, Python lambdas, decorated TypeScript methods and Rust functions inside a module. Where one cannot be measured, the reason says so.
+
+### Fixed
+- The receipt could deny that the change's own test failed on the code before the change when a separate check had already passed. It is measured and recorded again. It still does not count toward VERIFIED.
+
+### Limits
+- These checks run your outside check more often, one run at a time, so a run on a project with a slow check takes longer. A run that does not end is cut, and Loki then says it could not tell.
+- More right changes can read NOT PROVEN, for example when the change adds a helper that nothing checks.
+- A wrong change can still read VERIFIED: when a part of the request is written only in words and no check asks for it, when a wrong value sits inside a list or an object beside one that is checked, when a limit is checked from one side only, or when a function that gives nothing back is needed by another one that a check does look at. Read the change before you merge it.
+
+## v13.93.0 - The reviewer reads the callers of a change, and nothing is cut without saying so
+
+### Added
+- The second reader looks up the callers of what a change touches, in files the change did not edit, and reports a caller the change breaks. Turn this off with `LOKI_E10_REVIEW_CALLERS=0`.
+- When Loki shortens a long file, search or command result for a session, the result says how much is shown and how to get the rest.
+- The build brief asks for only what the request needs, for helpers the repository already has, and for test values taken from the request.
+- `loki doctor --model <name> --yes-stand-in` records your yes for another agent's host.
+
+### Changed
+- A cheaper model is chosen for you only when its changes are kept at least as often as those of your usual model. With too few settled changes to compare, Loki stays on your usual model and says so.
+- A judge's answer that cites a file or line that does not exist can no longer close a finding.
+- The settings files of ruff, flake8, mypy, biome, golangci-lint and clippy, and ESLint's ignore file, are protected like the other checks. A task that asks for a lint or type-check setting can still change them.
+- When a provider is down, Loki skips it until its reset time. The models you listed are asked first, and your code goes to a new host only after your yes.
+- A failing check whose output Loki does not know shows the lines that name the failure, not only the last ones.
+- A pull request based on another open Loki branch is not listed as ready, and says what to merge first.
+- `loki verify-pr` judges a merged pull request against the commit it was merged onto.
+- Loki's own loop (early, not listed, runs in a container) goes on after a full context window, asks again when a tool call comes back as plain text, and ends a turn that goes in circles with that reason.
+
+### Removed or replaced
+- The wording that called provider failover automatic is gone: a new host waits for your yes.
+- That loop's rule for repeated failing calls is replaced by one that also sees short cycles.
+
+### Limits
+- How much the wider review and the shorter build brief change accuracy or cost has not been measured on real runs. The wider review can make a run cost more.
+- If the model that stands in stops too, the run ends there.
+
+## v13.92.2 - The README and package text from December 24 are back
+
+### Changed
+- The README, the npm description, the skill description, the plugin descriptions and the opening line of the installation guide read as they did on December 24. How the label works and the pull request heading are unchanged.
+
+## v13.92.1 - A repository's own CI setup no longer stops `loki verify-pr`
+
+### Fixed
+- When a setup step from a repository's CI file writes a file the tests load, `loki verify-pr` used to throw the runs away and stop at NOT PROVEN. It still throws them away, but now runs every check again on fresh copies without the setup steps, and the result says so.
+- A pull request still reads TESTED only when its own tests fail without the change and pass with it.
+
+### Limits
+- Tests that really need the setup steps can still read NOT PROVEN, because the second set of runs does not have them.
+
+## v13.92.0 - Take a repository's record with you
+
+### Added
+- `loki runs --export <file>` writes one file with the runs of this repository: results, reasons, model, cost and signed receipts. A cost nobody measured reads "not measured". A file that is already there is not overwritten.
+- `loki runs --import <file>` loads it in a checkout of the same repository on another machine. A changed, cut or malformed file is refused whole, the bad part is named and nothing is written. Loading it twice adds nothing.
+- `loki runs --imported`, and the repository page of the Hub, show those runs as imported and where they came from. They never count as this machine's own runs.
+- A signature reads as checked only against a key you gave: `--pubkey <file>`, the trusted keys of `loki.yaml`, or this machine's own key.
+
+### Limits
+- The event log and the run files are not in the file, so an imported receipt has its hash and signature checked, not a full `loki verify`.
+- A receipt that holds a home folder path or text that looks like a secret is left out and named, because hiding it would break its signature.
+- What is not in a signed receipt is only as trustworthy as whoever gave you the file. The check on each line finds damage and casual edits, not a deliberate rewrite.
+
+## v13.91.0 - Accept or refuse what Loki learned from its failures
+
+### Added
+- `loki improve` lists every run behind each cause, so each count can be traced. Runs older than the window are counted apart.
+- `loki improve loop refuse <id>` closes a proposal, and it is not proposed again.
+- `loki improve loop accept <id>` records that you acted on an advice and counts the later runs that hit the same cause. `loki improve loop rollback <id>` undoes it. With fewer than 5 later runs it says "Too few runs to tell".
+- The Knowledge page of the Hub has the same choices: "I did this" and "Refuse".
+
+### Limits
+- A note can be accepted only after 3 later matching runs. It can be refused at any time.
+- An accepted note goes into the brief of runs on this machine, not into the repository's own instruction file.
+- `loki improve loop enforce`, which is off unless you turn it on, still tries a ready note before you have seen it.
+
+## v13.90.0 - Sites without outside network see every address Loki would call
+
+### Added
+- `loki doctor --airgap` lists every outside host written in Loki's code, what it is for and how to switch it off, also with `--json`.
+
+### Fixed
+- The update check reads off in that list when `LOKI_AIRGAP=true` stops it.
+- Under `LOKI_AIRGAP=true` the lookups for known security holes no longer try the public addresses. They say "could not run, no outside network", which never reads as no holes found. A mirror you name is still asked.
+- `loki doctor` asks for model capabilities at `ANTHROPIC_BASE_URL` when you set one. Before, it sent the key to Anthropic's own address even then.
+- Reading a Linear project uses `LOKI_LINEAR_URL` when you set one.
+- The first help screen and the docs page say "An issue to a pull request", as the guide does.
+
+### Limits
+- Code host reads are listed, not blocked, because a site may run its own code host.
+- The check of new dependencies asks the package registries and has no switch of its own.
+- Hosts that other programs choose are not in the list. A firewall is the control that does not depend on a list.
+
+## v13.89.0 - See which model did what, with how many runs behind each number
+
+### Added
+- `loki metrics --by model` shows two more sections: reviews of past changes (`loki review eval`) and past changes built again (`loki practice`). Each model has its result, its cost and how many runs the numbers cover.
+- `loki practice` now records which model answered the build sessions.
+
+### Changed
+- A model with fewer than 10 runs reads "not enough yet" in these sections. A cost nobody measured reads "not measured", never zero.
+- When the outcome of no pull request was read, the command says so for that section, still shows the other two and ends without an error. `--json` then has `needs_hub: true`.
+
+### Limits
+- Practice results recorded before this release name no model. They are counted apart as "model not recorded".
+- `--days` and `--kind` do not narrow the two new sections.
+- The two new sections are in the command only, not in the Hub yet.
+
+## v13.88.1 - Practice says sooner what it cannot do
+
+`loki practice` was tried on real public repositories with real Docker, and three things it got wrong are fixed.
+
+### Fixed
+- A signed-out GitHub command line tool is reported before anything is spent, on public repositories too.
+- A change whose only tests Loki cannot run, such as Go tests, is passed over before the price is shown, not after.
+- When a stopped practice goes on, it says how many changes are really left.
+
+### Limits
+- JavaScript tests on a runner Loki does not know, such as mocha, are found only when the change is checked, after you agree to the price and before anything is built.
+
+## v13.88.0 - The build session runs what it changed before it says it is done
+
+### Changed
+- The session that writes a change now runs the product the way a person reaches what changed, fixes what does not work, and then says in one line what it ran and what came back, or which commands it tried and what they printed when the product would not start. It starts the product with the setup saved for your repository when there is one.
+- This reaches Claude Code and opencode builds alike.
+- The run record keeps one word for it: ran, not run, or none.
+
+### Removed or replaced
+- The older line that asked only to run the product on a new setup is replaced.
+
+### Limits
+- What the session says it ran never counts toward VERIFIED. That still needs a check from a session that did not write the change.
+- On the longer route for issues the session already had its own instruction to run the product, and it is not asked for the new line there.
+
+## v13.87.0 - VERIFIED needs a check from a session that did not write the change, on inputs you did not mention
+
+### Changed
+- A change's own tests no longer give VERIFIED, however good they are. The proof has to come from outside: a separate session that did not write the change, a test that was there before, or Loki's own test written before the code. It runs with the change's own tests taken out.
+- A check that asks only the example in your request no longer gives VERIFIED. It has to try an input the request does not mention. This also holds when the example is written in plain words, such as "for an order of 50 the price is 60".
+- The outside checks have to enter every branch the change adds or edits: conditions, one-line choices, match arms, error handlers, loop bodies, fallback values and special values beside other conditions.
+- Every run that changes code now gets an outside check where one is possible, on every way Loki builds.
+- An outside check that passes only because it treats text and numbers as the same no longer counts.
+- When the request asks something of a function by name and the change leaves that function as it was, an outside check has to call it.
+- `loki verify` follows the same rules: a change shown only by a test written with it reads CONCERNS. A test that was there before the change and fails without it still gives VERIFIED.
+- When a run merges your main branch in, only the run's own edits are judged, with how it settled each conflict.
+- `loki verify-pr` follows the same rules. A `loki-test` fence in the issue still runs, but its values stand in the issue, so by itself it no longer gives VERIFIED.
+
+### Fixed
+- A file name with a space or special letters, a git setting or a `.gitattributes` line could hide changed lines from the check. They no longer can.
+- When a run met a conflict with your main branch in work it had just committed, it could drop what main did there without Loki noticing. Every merge a run makes is now read from both of its sides.
+
+- Going on with an earlier run started a paid session for a new outside check although one was stored. The stored one is used again when it was written by a separate session and still covers the change.
+- A stored outside check that failed could be replaced by a new one, and the run could then read VERIFIED. A failing one now stands.
+- The numbers of a list in an issue were read as example values, which held back right changes.
+
+### Removed or replaced
+- The rule that let a change's own test pass the label is gone.
+
+### Limits
+- Whether a right change reads VERIFIED depends on the check the separate session writes for it. How often a real model writes a good enough one is not known yet.
+- More right changes now read NOT PROVEN, with the missing check named, where they read VERIFIED before.
+- When the request states the whole change, such as a new default value or a wording fix, there is no other input to try, so it reads NOT PROVEN.
+- Branches are measured in JavaScript, TypeScript, Python, Go and Rust. A change to code in another language, a shell script or a Vue file does not read VERIFIED yet.
+- A special case hidden in a table or list lookup is not seen as a branch.
+- A rewrite by `loki modernize` to a new shell program is held, because its branches cannot be measured.
+- A wrong change can still read VERIFIED: when the outside check turns a value into a number or text before it looks, when the request asks for something Loki does not recognise as a named function, or when a function changed wrongly is called by no outside check. Read the change before you merge it.
+
+## v13.86.0 - Loki says which checks ran, and practice on past work gives a reason for every change
+
+### Changed
+- Loki no longer claims that VERIFIED proves a change right. It means the checks Loki ran passed. The change can still be wrong, so read it before you merge. The README, the plugin pages, the install guide, the pull request text and the Hub say so.
+- The pull request heading and GitHub label "safe to merge" are now "checks passed, please review". The old label is replaced when Loki next labels that pull request or issue. A filter or rule of yours that names the old label needs the new name: `loki: checks passed, please review`.
+- `loki practice` stays in the terminal until it ends and prints the score, the cost, the time and one line for each past change with its number, result and reason. Ctrl-C leaves it running. `--detach` returns at once, as before.
+- The practice score counts only changes that were built and judged. One that could not be run or judged is counted apart.
+
+### Fixed
+- `loki practice` picked past changes that had no linked issue or no test. It now takes only merged changes with both, looks further back for others, and says how many it passed over and why before it shows the price.
+- When a past change's own tests could not run on your machine, the result blamed Loki's build. Loki now checks the merged change first, without a model, and does not build or charge for one it cannot judge.
+- Practice builds could write to your own settings of Claude Code, AWS, Google Cloud, Azure and opencode through links. They now get copies, or nothing. Your sign-in is still used in place.
+- A missing GitHub sign-in is reported before the price, and a review that cannot be read stops the start instead of changing which past changes are taken.
+
+### Added
+- `loki review eval run --arm H` shows whether the reviews on your past pull requests caught the bugs you fixed later. It calls no model.
+- `loki receipt verify --pr URL --pubkey FILE` checks the signed receipt on a supplier's pull request against the key they gave you.
+- `loki report scorecard --out FILE` writes what stayed merged and what it cost as one page.
+
+### Removed or replaced
+- The sentences that called Loki's output proven or ready to merge are gone.
+- The separate count of practice changes nobody else reviewed is part of one line that names every reason a change was passed over.
+
+### Limits
+- `loki practice` has not been run with a paid model yet. Until a run of the repository has a measured cost, it says that the price is not known.
+- A command in a practice build that writes to a folder of yours by its full path is not stopped.
+- Each practised change takes one more container check before its build starts.
+
+## v13.85.9 - The sessions Loki starts no longer load your own connectors
+
+### Fixed
+- Several of the sessions Loki starts could load your claude.ai connectors, your own MCP servers and those of your plugins. That made them slower to start and gave the model tools it has no use for. These now start without them: `loki heal`, `loki agent run`, `loki agent review`, `loki edit`, the quickstart question, the sign-in check of `loki doctor`, the usage reading of `loki queue`, and Loki's short questions to a model that need no tools.
+- When Loki could not write its own list of MCP servers, the session took in all of yours instead. It now starts with none.
+- When a build starts on Haiku from your model list and disputes a test Loki wrote before the code, the dispute is now settled on the checker's model, not on Haiku. A run you start with `--model haiku` stays on Haiku.
+
+### Changed
+- `LOKI_STRICT_MCP=0` still keeps your own servers in the sessions Loki starts through the Claude CLI. The settings page now says exactly what the setting does.
+
+### Removed or replaced
+- The rule that turned your servers off only when Loki's own list was present is gone. They are off either way.
+
+### Limits
+- `loki chat` still loads your connectors and servers, because a chat is yours.
+
+## v13.85.8 - Vitest suites are counted, database tests get their tables, and the tour shows a real receipt
+
+### Fixed
+- A Vitest suite that passes but whose printed summary Loki cannot read is no longer left as not run. Loki runs that suite once more with Vitest's own JSON report and counts from it. It counts only when that run also exits without a failure and at least one test ran.
+- A database test that failed because the database Loki started for it had no tables now gets them. Loki sets up a new database with the repository's own migrate command (a migrate script in package.json, or Prisma's migrations) and runs the test again. The code before the change is treated the same way.
+- Loki does not run a migrate command that could reach another database: when the code or the script names its own database address, reads its own environment file or empties a database, the test stays as not run.
+
+### Changed
+- `loki tour` shows a sealed sample receipt with the label VERIFIED, and the check command under it works offline. The receipt's own check passes, and a changed copy reads TAMPERED.
+
+### Removed or replaced
+- The old tour sample, with a label Loki no longer uses, and the program that drew it are gone.
+
+### Limits
+- Databases set up by other tools, such as Alembic, are not covered yet.
+
+## v13.85.7 - On Node 20 and 22, a correct change with its own test can read VERIFIED
+
+### Fixed
+- Node 20 and 22 print test results in another form (TAP) when the output does not go to a terminal. In that form Loki took most failed assertions for a crash, so a correct change could read NOT PROVEN because its test "does not fail on what it asserts". Loki now reads a failed `assert` in both forms. Node 24 and later were not affected.
+- A failure counts as an assertion only when Node itself marks it as one. The same words in an error message, a compared value or printed output do not count, and neither does a test marked TODO.
+- Text a failing test throws that looks like another failed test no longer adds a test that does not exist to the list.
+- In that form Loki also took the time a test needed for its error. So the same failure looked different on each run, and a blind test (a test written without seeing the change) was called flaky. Loki now reads the whole error text, so the same failure reads the same and another value reads as another failure.
+
+### Removed or replaced
+- In the TAP form, the search for the word AssertionError in a failure's text is replaced by reading Node's own two fields.
+- The first line of Node's TAP block, a duration, is no longer kept as the error of a failed test.
+
 ## v13.85.6 - Bringing a pull request up to date gets through, and a conflict gets resolved
 
 ### Fixed

@@ -180,6 +180,16 @@ _loki_user_source_for() {
     printf -v "$__pv" '%s%s' "$__text" "${!__pv}"
 }
 
+# For the sites that pass no MCP bundle (heal, agent run, review, edit, the quickstart classifier): _loki_no_ambient_mcp <argv-array-name> appends
+# --strict-mcp-config, which with no --mcp-config leaves the session none of the person's claude.ai connectors, user or plugin servers.
+# LOKI_STRICT_MCP=0 keeps them. loki chat does not call this: a chat keeps the person's own servers.
+_loki_no_ambient_mcp() {
+    local __arr="$1" __lib="${_LOKI_SCRIPT_DIR}/lib/claude-flags.sh"
+    [ "${LOKI_STRICT_MCP:-1}" != "0" ] && [ -f "$__lib" ] || return 0
+    ( . "$__lib" >/dev/null 2>&1 || exit 1; loki_claude_flag_supported "--strict-mcp-config" ) || return 0
+    eval "$__arr+=(--strict-mcp-config)"
+}
+
 # loki edit: one-pass small change fast path (functions-only, self-guarded).
 if [ -f "$_LOKI_SCRIPT_DIR/edit.sh" ]; then
     # shellcheck source=edit.sh
@@ -193,14 +203,6 @@ fi
 if [ -f "$_LOKI_SCRIPT_DIR/quickstart.sh" ]; then
     # shellcheck source=quickstart.sh
     source "$_LOKI_SCRIPT_DIR/quickstart.sh"
-fi
-
-# Proven PR (Loop 6): shared print-only Evidence Receipt renderer for PR bodies
-# (render_evidence_receipt_md). Sourced so cmd_github can append the receipt to
-# the PR body. Self-guarded against double-source; existence-guarded.
-if [ -f "$_LOKI_SCRIPT_DIR/lib/proof-pr.sh" ]; then
-    # shellcheck source=autonomy/lib/proof-pr.sh
-    source "$_LOKI_SCRIPT_DIR/lib/proof-pr.sh"
 fi
 
 # Unified config-file support (#691). Canonical LOKI_CONFIG_MAP + the config-file
@@ -591,10 +593,11 @@ _help_verify_pr() {
     echo ""
     echo "VERIFIED: a Check line in the linked issue (Check: \`cmd\` or a loki-check fence, written"
     echo "by an owner, member or collaborator) fails on the PR base and passes on its head, with a"
-    echo "test the PR did not write or change (on the base commit, or from a loki-test fence in the"
-    echo "issue), and the touched packages' suites pass or fail only where they fail on base."
+    echo "test the PR did not write or change that tries values the issue does not write (a loki-test"
+    echo "fence in the issue runs too, but its values stand there) and enters every branch the PR"
+    echo "adds or edits, and the touched packages' suites pass or fail only where they fail on base."
     echo "TESTED: no such proof, and the PR's own tests fail on base and pass on head (not"
-    echo "independent proof: one author wrote the change and the tests)."
+    echo "an independent check: one author wrote the change and the tests)."
     echo "Anything else is NOT PROVEN. Writes verify-pr-result.json; --json also prints it."
     echo "Needs Docker only: the image is picked from the repository and pulled once, and"
     echo "dependencies are installed per commit with install scripts off. PR code runs only in"
@@ -5066,6 +5069,86 @@ _LOKI_AIRGAP_EGRESS_NOT=(
     "LOKI_TRACE_LINK|a link pattern the Hub shows beside a run, never contacted"
 )
 
+# Outside hosts written into Loki's own code, which no variable names until a person replaces them. tests/min/docker-and-zip-sources.sh
+# (airgap fixed-host leg) reads every literal http(s) host under loki-ts/src and fails on one that is in neither list.
+# Entry: HOSTS (comma separated)|what for|off switch|off when. "off when" is a list of conditions in this environment, any one of which
+# means the public host is not called: NAME=value; NAME (set, to something other than this host); !A+B (A and B both unset).
+_AIRGAP_FIXED=(
+    "api.osv.dev|known-holes lookup: sends public package names and versions|LOKI_AIRGAP=true, LOKI_HOLE_SCANNER=none or command, or LOKI_OSV_URL for a mirror|LOKI_AIRGAP=true LOKI_HOLE_SCANNER=none LOKI_HOLE_SCANNER=command LOKI_HOLE_SCANNER=standin LOKI_OSV_URL"
+    "www.cisa.gov|list of holes in active use, fetched whole|LOKI_AIRGAP=true, LOKI_EXPLOITED_LIST=none, or LOKI_EXPLOITED_URL for a mirror|LOKI_AIRGAP=true LOKI_EXPLOITED_LIST=none LOKI_EXPLOITED_LIST=standin LOKI_EXPLOITED_URL"
+    "github.com,api.github.com|code host reads and writes through gh and git: issues, pull requests, checks, clones, gists|not blocked, a site may run its own code host (GH_HOST names it); LOKI_DELEGATE_PR=0 or --no-pr stops the pull request, not the reads|"
+    "tuf-repo-cdn.sigstore.dev|Sigstore public keys and signing addresses, to check or sign a pull request statement|LOKI_AIRGAP=true, or --trusted-root FILE when checking|LOKI_AIRGAP=true"
+    "fulcio.sigstore.dev,rekor.sigstore.dev|signing a pull request statement in a CI job (addresses come from Sigstore's signing config)|run no sign job, or LOKI_SIGSTORE_CONFIG for your own Sigstore|"
+    "api.anthropic.com|loki doctor compares model capabilities when ANTHROPIC_API_KEY is set (ANTHROPIC_BASE_URL replaces it), and the default model address|unset ANTHROPIC_API_KEY for the doctor check; model calls are the model inference row|"
+    "openrouter.ai,api.openai.com,generativelanguage.googleapis.com,api.deepseek.com,api.x.ai,api.groq.com,api.mistral.ai,opencode.ai|model calls and model probes when a model id names that provider|name a model on your own server|"
+    "registry.npmjs.org|update check, and the npm packages a container session or the dependency check asks for|LOKI_AIRGAP=true or LOKI_NO_UPDATE_CHECK=1 stops the update check only|"
+    "registry.yarnpkg.com,npm.jsr.io,jsr.io,pypi.org,files.pythonhosted.org,crates.io,index.crates.io,static.crates.io,proxy.golang.org,sum.golang.org,rubygems.org,index.rubygems.org,repo.maven.apache.org,repo1.maven.org,plugins.gradle.org,packagist.org,repo.packagist.org,api.nuget.org|package registries: a session in a container may reach them; the dependency check asks npm, pip, cargo and go, with your own settings, about a newly declared package|no Loki switch; block them at your firewall or point your package tools at a mirror|"
+    "api.linear.app|Linear issue intake, listing and write-back|unset LINEAR_API_KEY and LOKI_LINEAR_TOKEN (LOKI_LINEAR_URL replaces it)|!LINEAR_API_KEY+LOKI_LINEAR_TOKEN"
+    "slack.com,hooks.slack.com|team chat: replies, and the listening connection whose address Slack returns|unset LOKI_CHAT_SLACK_TOKEN and LOKI_CHAT_SLACK_APP_TOKEN; connect no Slack app to the trigger server|"
+    "console.neon.tech|database branches for a deploy target that names a Neon database|name no Neon database in .loki/policies.json|"
+    "sentry.io|loki start on a sentry.io issue link reads the issue|do not give Sentry links; unset SENTRY_AUTH_TOKEN|!SENTRY_AUTH_TOKEN"
+    "registry-1.docker.io|loki docker pulls the asklokesh/loki-mode image from Docker Hub|LOKI_DOCKER_IMAGE names your registry's image|"
+)
+# Literal hosts under loki-ts/src that Loki does not contact. HOST|reason.
+_AIRGAP_UNCALLED=(
+    "adoptium.net|install help"
+    "bun.sh|install help"
+    "cli.github.com|install help"
+    "developers.cloudflare.com|install help"
+    "docs.netlify.com|install help"
+    "dotnet.microsoft.com|install help"
+    "fly.io|install help"
+    "git-scm.com|install help"
+    "gradle.org|install help"
+    "maven.apache.org|install help"
+    "nodejs.org|install help"
+    "vercel.com|install help"
+    "www.python.org|install help"
+    "api.slack.com|setup link shown to a person"
+    "developer.zendesk.com|documentation link"
+    "developers.intercom.com|documentation link"
+    "docs.github.com|documentation link"
+    "opentelemetry.io|documentation link"
+    "posthog.com|documentation link"
+    "osv.dev|link written beside a finding"
+    "img.shields.io|badge address printed as text"
+    "autonomi.dev|identifier inside a signed statement or schema"
+    "www.autonomi.dev|link written into output"
+    "in-toto.io|identifier inside a signed statement"
+    "json.schemastore.org|schema identifier inside a report"
+    "www.apple.com|identifier inside a macOS plist"
+    "www.w3.org|identifier inside an SVG"
+    "token.actions.githubusercontent.com|issuer name a signature is compared with"
+    "kubernetes.default.svc|your own cluster's in-network API"
+    "app.invalid|a name that never resolves"
+    "db.example.test|example address"
+    "hub.example.com|example address"
+    "hub.example.test|example address"
+)
+
+# _loki_airgap_fixed_hosts -- one TSV line per fixed row: hosts, state (off | may call), what for, off switch. Environment only, no network.
+_loki_airgap_fixed_hosts() {
+    local row hosts what off when cond state name val names n any
+    for row in "${_AIRGAP_FIXED[@]}"; do
+        IFS='|' read -r hosts what off when <<< "$row"
+        state="may call"
+        for cond in $when; do
+            case "$cond" in
+                '!'*) any=""; names="${cond#!}"
+                      for n in ${names//+/ }; do any="$any${!n:-}"; done
+                      [ -n "$any" ] || state="off" ;;
+                *=*)  name="${cond%%=*}"; val="${!name:-}"
+                      # LOKI_AIRGAP is compared exactly, as the code does; a scanner or list name in any case.
+                      [ "$name" = "LOKI_AIRGAP" ] || val="$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+                      [ "$val" = "${cond#*=}" ] && state="off" ;;
+                *)    val="${!cond:-}"
+                      [ -n "$val" ] && case "$val" in *"${hosts%%,*}"*) ;; *) state="off" ;; esac ;;
+            esac
+        done
+        printf '%s\t%s\t%s\t%s\n' "$hosts" "$state" "$what" "$off"
+    done
+}
+
 # _loki_airgap_configured_egress -- one TSV line per configured outbound host that is
 # not part of the fixed rows: name, host (never the URL: webhook paths are secrets),
 # loopback yes|no, how to disable it. Reads configuration only, no network.
@@ -5321,17 +5404,19 @@ _loki_airgap_audit() {
     fi
     local tel_host
     tel_host="$(loki_remote_host "${LOKI_POSTHOG_HOST:-https://us.i.posthog.com}")"
+    # Off only when every route stops: these are the conditions maybe_print_update_hint and updateCheckOff (update_check.ts) share.
     local upd_state="on"
-    [ "${LOKI_NO_UPDATE_CHECK:-0}" = "1" ] && upd_state="off"
+    if [ "${LOKI_NO_UPDATE_CHECK:-}" = "1" ] || [ "${LOKI_AIRGAP:-}" = "true" ] || [ -n "${CI:-}" ]; then upd_state="off"; fi
 
-    local cfg_egress prof_checks
+    local cfg_egress prof_checks fixed_hosts
+    fixed_hosts="$(_loki_airgap_fixed_hosts)"
     cfg_egress="$(_loki_airgap_configured_egress)"
     prof_checks="$(_loki_airgap_profile_checks)"
 
     if [ "$as_json" = "true" ]; then
         _AG_PROV="$provider" _AG_PSRC="$provider_src" _AG_HOST="$model_host" _AG_REQ="$model_required" \
         _AG_NOTE="$model_note" _AG_TEL="$tel_state" _AG_TELHOST="$tel_host" _AG_UPD="$upd_state" \
-        _AG_SC="$sidecall_required" _AG_SCHOST="$sidecall_host" _AG_CFG="$cfg_egress" _AG_PROF="$prof_checks" \
+        _AG_SC="$sidecall_required" _AG_SCHOST="$sidecall_host" _AG_CFG="$cfg_egress" _AG_PROF="$prof_checks" _AG_FIXED="$fixed_hosts" \
         _loki_py -c '
 import json, os
 req = os.environ["_AG_REQ"] == "yes"
@@ -5352,7 +5437,7 @@ egress = [{
     "host": "registry.npmjs.org",
     "required": False,
     "enabled": os.environ["_AG_UPD"] == "on",
-    "disable": "export LOKI_NO_UPDATE_CHECK=1",
+    "disable": "LOKI_AIRGAP=true or export LOKI_NO_UPDATE_CHECK=1",
 }]
 for line in os.environ["_AG_CFG"].split("\n"):  # never splitlines(): it also breaks on U+0085, U+2028 and U+2029
     parts = line.split("\t")
@@ -5381,6 +5466,9 @@ print(json.dumps({
     "airgap_ready": not blockers,
     "required_egress": [e["name"] for e in blockers],
     "egress": egress,
+    "fixed_hosts": [{"host": h, "enabled": st != "off", "purpose": what, "disable": off}
+                    for hs, st, what, off in (l.split("\t") for l in os.environ["_AG_FIXED"].split("\n") if l.count("\t") == 3)
+                    for h in hs.split(",")],
     "not_audited": [{
         "name": "package_installs",
         "note": "app runner (npm, pip, docker) for the built app, dashboard venv (PyPI), quality-gate npx for tools not installed locally; pre-install or mirror them, a failed npx fetch fails that gate",
@@ -5433,7 +5521,7 @@ print(json.dumps({
     fi
     echo -e "  optional  telemetry           [$tel_state]  -> $tel_host"
     echo "            disable: loki telemetry off, DO_NOT_TRACK=1, or LOKI_AIRGAP=true (off unless you turn it on with loki telemetry on)"
-    echo -e "  optional  update check        [$upd_state]  disable: export LOKI_NO_UPDATE_CHECK=1"
+    echo -e "  optional  update check        [$upd_state]  disable: LOKI_AIRGAP=true or export LOKI_NO_UPDATE_CHECK=1"
     if [ -n "$cfg_egress" ]; then
         local c_name c_host c_loc c_dis
         while IFS=$'\t' read -r c_name c_host c_loc c_dis; do
@@ -5446,6 +5534,15 @@ print(json.dumps({
             echo "            disable: $c_dis"
         done <<< "$cfg_egress"
     fi
+    echo ""
+    echo -e "${BOLD}Hosts written into Loki's code${NC} (judged from this environment; called only when the feature is used)"
+    local x_hosts x_state x_what x_off
+    while IFS=$'\t' read -r x_hosts x_state x_what x_off; do
+        [ -n "$x_hosts" ] || continue
+        echo "  [$x_state]  ${x_hosts//,/, }"
+        echo "            $x_what"
+        echo "            off: $x_off"
+    done <<< "$fixed_hosts"
     echo ""
     echo -e "${BOLD}Not audited here${NC} (depends on the project; see docs/air-gapped.md)"
     echo "  package installs  app runner (npm, pip, docker), dashboard venv (PyPI), quality-gate"
@@ -6257,45 +6354,17 @@ cmd_demo() {
         esac
     done
 
-    # Offline taste path (feature #2): replay a bundled REAL Evidence Receipt
-    # with NO provider, NO key, NO spend, NO network. This is the zero-friction
-    # path a newcomer can run before installing or authenticating anything, so
-    # it MUST run before (and bypass) the provider_offer_gate below. It never
-    # builds, never calls cmd_start, and returns in well under 10s.
-    #
-    # Fake-green guardrail: the headline shown is the bundled receipt's REAL
-    # honest headline (rendered by the same render_evidence_receipt_md the PR
-    # path uses, which is never green unless genuinely VERIFIED). It is framed
-    # as a SAMPLE/replay -- never presented as a verdict on the user's code.
+    # Offline taste path (feature #2): the bundled sealed receipt, with NO provider,
+    # NO key, NO spend, NO network. It MUST run before (and bypass) the
+    # provider_offer_gate below. Every fact it prints about the sample is read from
+    # that receipt, and its label is printed only when the verifier gave it.
     if [ "$offline" = true ]; then
-        local sample_proof="$SKILL_DIR/skills/fixtures/demo-receipt/proof.json"
-        if [ ! -f "$sample_proof" ]; then
-            echo -e "${RED}Error: bundled sample receipt not found.${NC}" >&2
-            echo "Expected at: $sample_proof" >&2
-            return 1
-        fi
-        if ! declare -f render_evidence_receipt_md >/dev/null 2>&1; then
-            echo -e "${RED}Error: receipt renderer unavailable.${NC}" >&2
-            echo "Expected autonomy/lib/proof-pr.sh to be sourced." >&2
-            return 1
-        fi
-
-        echo -e "${BOLD}Loki Mode v$version - Sample Receipt (offline replay)${NC}"
+        echo -e "${BOLD}Loki Mode v$version - Sample Receipt (offline)${NC}"
         echo ""
-        echo -e "${YELLOW}This is a SAMPLE: a replay of a real past build, not a"
-        echo -e "verdict on your code. No provider, no API key, no spend, no"
-        echo -e "network were used to show it.${NC}"
-        echo ""
-        echo -e "${DIM}It is what Loki produces after a build: an Evidence Receipt"
-        echo -e "with an honest headline you can recompute yourself.${NC}"
-        echo ""
+        echo "This is a SAMPLE from a small practice repository, not a verdict on your code."
+        echo "Showing it uses no provider, no API key, no money and no network."
 
-        # Print-only renderer; always returns 0. The headline label inside is
-        # the receipt's genuine honesty.headline.
-        render_evidence_receipt_md "$sample_proof" "" ""
-
-        # The receipt above is the legacy proof sample. Below, the REAL verifier
-        # (the same one 'loki verify' runs) checks a bundled sealed engine10
+        # The REAL verifier (the same one 'loki verify' runs) checks the bundled
         # receipt offline against a bundled public key, then re-checks a copy
         # with one byte flipped. The verdict words come from the verifier's own
         # "verdict:" line; with no Bun the exact command is printed instead and
@@ -6303,10 +6372,15 @@ cmd_demo() {
         local rcpt_dir="$SKILL_DIR/skills/fixtures/demo-receipt"
         local rcpt="$rcpt_dir/receipt.json"
         local rcpt_key="$rcpt_dir/pubkey.jwk"
-        local rcpt_cmd="loki verify --pubkey $rcpt_key $rcpt"
+        local rcpt_cmd rcpt_by
+        rcpt_cmd="loki verify --pubkey $(printf '%q' "$rcpt_key") $(printf '%q' "$rcpt")"
+        rcpt_by=$(sed -n 's/^    "by": "\(.*\)",$/\1/p' "$rcpt" 2>/dev/null | head -n 1)
         echo ""
-        echo -e "${BOLD}Verify it yourself (offline, real verifier):${NC}"
-        echo "This sample comes from a run of the engine and its checks in which a script stood in for the model: no model was called."
+        echo "The task: add() gave a wrong sum. Fix it."
+        [ -z "$rcpt_by" ] || echo "The proof: the repository's own test ($rcpt_by) fails without the change and passes with it."
+        echo "The cost: \$0. A script stood in for the model, so no model was called. The engine, its checks and the signature are real."
+        echo ""
+        echo -e "${BOLD}Check it yourself (offline):${NC}"
         if [ ! -f "$rcpt" ] || [ ! -f "$rcpt_dir/events.jsonl" ] || [ ! -f "$rcpt_key" ]; then
             echo "UNCHECKED: the bundled sealed receipt, event log or public key is missing."
             echo "  Command: $rcpt_cmd"
@@ -7465,6 +7539,7 @@ Begin healing now. Follow the RARV cycle for each action."
             _loki_perm_argv_for "$codebase_path"
             _loki_user_source_for "$codebase_path" heal_prompt _LOKI_PERM_ARGV
             local run_args=("${_LOKI_PERM_ARGV[@]}" -p "$heal_prompt" --output-format stream-json --verbose)
+            _loki_no_ambient_mcp run_args
             (cd "$codebase_path" && env "SHELL=$_LOKI_CLAUDE_SHELL" ${_loki_heal_cm:+"CAVEMAN_DEFAULT_MODE=$_loki_heal_cm"} bash "$_LOKI_SCRIPT_DIR/lib/bun-entry.sh" internal model-call claude "${run_args[@]}" </dev/null 2>&1) | \
                 while IFS= read -r line; do
                     if echo "$line" | _loki_py -c "
@@ -12270,6 +12345,7 @@ USER TASK: ${prompt}"
                     _loki_perm_argv_for "$PWD" >/dev/null 2>&1 || true
                     local _ag_ss=()
                     _loki_user_source_for "$PWD" full_prompt _ag_ss
+                    _loki_no_ambient_mcp _ag_ss
                     SHELL="$_LOKI_CLAUDE_SHELL" bash "$_LOKI_SCRIPT_DIR/lib/bun-entry.sh" internal model-call claude -p "$full_prompt" ${_ag_ss[@]+"${_ag_ss[@]}"} 2>&1 || agent_exit=$?
                     ;;
                 opencode)
@@ -12345,7 +12421,7 @@ $diff"
             [ -f ".loki/state/provider" ] && provider=$(cat ".loki/state/provider" 2>/dev/null)
 
             case "$provider" in
-                claude)  _loki_perm_argv_for "$PWD" >/dev/null 2>&1 || true; local _rp_ss=(); _loki_user_source_for "$PWD" review_prompt _rp_ss; SHELL="$_LOKI_CLAUDE_SHELL" bash "$_LOKI_SCRIPT_DIR/lib/bun-entry.sh" internal model-call claude -p "$review_prompt" ${_rp_ss[@]+"${_rp_ss[@]}"} </dev/null 2>&1 ;;
+                claude)  _loki_perm_argv_for "$PWD" >/dev/null 2>&1 || true; local _rp_ss=(); _loki_user_source_for "$PWD" review_prompt _rp_ss; _loki_no_ambient_mcp _rp_ss; SHELL="$_LOKI_CLAUDE_SHELL" bash "$_LOKI_SCRIPT_DIR/lib/bun-entry.sh" internal model-call claude -p "$review_prompt" ${_rp_ss[@]+"${_rp_ss[@]}"} </dev/null 2>&1 ;;
                 opencode) (source "$_LOKI_SCRIPT_DIR/../providers/opencode.sh" && provider_invoke "$review_prompt" 2>&1) ;;
                 *)       echo -e "${RED}Unknown provider: $provider${NC}"; return 1 ;;
             esac

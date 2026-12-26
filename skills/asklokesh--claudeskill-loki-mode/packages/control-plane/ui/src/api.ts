@@ -329,11 +329,14 @@ export interface Workspace { repos: string[]; folders?: Record<string, string>; 
 export const getWorkspace = (): Promise<Workspace> => get<Workspace>("/v1/workspace");
 export interface RepoKnowledge { repo: string; instructions: { path: string; bytes: number; truncated: boolean; text: string }[]; notes: { path: string; bytes: number; preview: string }[]; /** the files about what the repository cares about; missing: an older Hub */ cares?: { path: string; found: boolean; bytes: number }[]; /** how many tests gave two results on one commit */ unsteady?: number }
 export const getKnowledge = (repo: string): Promise<RepoKnowledge> => get<RepoKnowledge>(`/v1/repo/knowledge?repo=${encodeURIComponent(repo)}`);
+/** A run loaded from another machine's export. result and cost_usd are what that machine's record says; signature is what this machine checked. */
+export interface ImportedRun { run_id: string; asked: string | null; result: string; cost_usd: number | null; model: string | null; reasons: string[]; from: { machine: string; file: string; exported_at: string }; signature: { state: string; say: string } }
+export const getImported = (repo: string): Promise<{ runs: ImportedRun[] }> => get<{ runs: ImportedRun[] }>(`/v1/repo/imported?repo=${encodeURIComponent(repo)}`);
 
 // ---- What Loki learned in one repository and what it may do alone there (server routes/improve.ts, 13.22.0). The page draws the answer: the sentences, the counts
 // and the buttons (`can`) are the server's; the page offers no button the server did not. ----
 export interface Tally { runs: string[]; n: number; recurred: number; verified: number; settled: number; kept: number; taken_back: number }
-export interface CandidateView { id: string; state: "observe" | "ready" | "trial" | "kept" | "rolled_back" | "retired"; state_say: string; kind: string; kind_say: string; text: string; evidence: string; observe: Tally; trial: Tally; can: ("try" | "take_back")[]; why: string | null; created_at: string }
+export interface CandidateView { id: string; state: "observe" | "ready" | "trial" | "kept" | "rolled_back" | "retired"; state_say: string; kind: string; kind_say: string; text: string; evidence: string; observe: Tally; trial: Tally; can: ("try" | "accept" | "refuse" | "take_back")[]; why: string | null; created_at: string }
 export interface LoopView { mode: string; mode_say: string; runs_read: number; candidates: CandidateView[]; waiting: number; say: string; note: string }
 export interface EarnRecord { category: string; settled: number; kept: number; taken_back: number; meets: boolean; say: string }
 export interface AloneKind { category: string; allowed: boolean; by: string | null; at: string | null; taken_back: { at: string; why: string; pr_url: string | null; by: string | null } | null; record: EarnRecord; can: ("allow" | "take_back")[]; say: string }
@@ -343,8 +346,12 @@ export interface PeopleRecord { since: string | null; merged: number; reverted: 
 export type Learning = { repo: string; local: true; /** null with its _say: that part could not be read */ loop: LoopView | null; loop_say?: string; alone: AloneState | null; alone_say?: string; people: PeopleRecord | null; people_say?: string; can_act: boolean } | { repo: string; local: false; say: string };
 export const getLearning = (repo: string): Promise<Learning> => get<Learning>(`/v1/learning?repo=${encodeURIComponent(repo)}`);
 export interface LearningDone { ok: true; say: string }
+/** What a person says with the yes: the approved notes this one replaces, and when it ends (a day, or package@version). */
+export interface NoteSaid { replaces?: string[]; until?: string }
 /** A person's yes to a note from a review; shown is the hash of the words that were on the page. */
-export const approveReviewNote = (repo: string, id: string, shown: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/reviews/${encodeURIComponent(id)}/approve`, { repo, shown });
+export const approveReviewNote = (repo: string, id: string, shown: string, said: NoteSaid = {}): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/reviews/${encodeURIComponent(id)}/approve`, { repo, shown, ...said });
+/** The yes is taken back: the note waits again, and what it replaced is read again. */
+export const takeBackReviewNote = (repo: string, id: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/reviews/${encodeURIComponent(id)}/approve`, { repo, undo: true });
 /** A person's no: the note is removed and no run reads it. */
 export const dropReviewNote = (repo: string, id: string, shown: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/reviews/${encodeURIComponent(id)}/drop`, { repo, shown });
 /** Brings a dropped note back; it waits for a yes again. */
@@ -352,6 +359,8 @@ export const bringBackReviewNote = (repo: string, id: string): Promise<LearningD
 /** A person's yes to a taken back change as a test for the reviewer; shown is the hash of the case that was on the page. */
 export const confirmReviewCase = (repo: string, id: string, shown: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/reviews/${encodeURIComponent(id)}/case`, { repo, shown });
 export const tryLesson = (repo: string, id: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/lessons/${encodeURIComponent(id)}/try`, { repo });
+export const acceptLesson = (repo: string, id: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/lessons/${encodeURIComponent(id)}/accept`, { repo });
+export const refuseLesson = (repo: string, id: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/lessons/${encodeURIComponent(id)}/refuse`, { repo });
 export const takeBackLesson = (repo: string, id: string): Promise<LearningDone> => postJson<LearningDone>(`/v1/learning/lessons/${encodeURIComponent(id)}/take-back`, { repo });
 export const allowAlone = (repo: string, kind: string): Promise<LearningDone> => postJson<LearningDone>("/v1/learning/alone/allow", { repo, kind });
 export const takeBackAlone = (repo: string, kind: string): Promise<LearningDone> => postJson<LearningDone>("/v1/learning/alone/take-back", { repo, kind });
@@ -876,16 +885,17 @@ export interface ResultLines {
 export interface DeliverySay { state: "merged" | "closed" | "open" | "none" | "unchanged" | "unknown"; url: string | null; at: string | null; say: string; can_open: boolean }
 export interface AppRef { name: string; folder: string }
 export interface Odd { kind: "edited" | "paused" | "refused"; say: string; record?: "edited" | "unsigned"; places?: string[] }
+export interface HostAsk { host: string; name: string; said: boolean; say: string; actions: NeedAction[] }
 export interface NeedAction {
-  id: "go_on" | "stop" | "start_again" | "put_back" | "accept" | "roll_back" | "not_trusted" | "open_pr" | "open" | "seen" | "continue" | "wrong_call" | "leave_out" | "put_staging" | "put_live" | "put_batch_live" | "take_back" | "open_app" | "off" | "on" | "run_once" | "pass_anyway" | "merge_one" | "unmerge_one" | "allow_alone" | "approve_note" | "drop_note" | "repair"; label: string; primary: boolean; method: "POST" | "LINK"; path: string;
+  id: "go_on" | "stop" | "start_again" | "put_back" | "accept" | "roll_back" | "not_trusted" | "open_pr" | "open" | "seen" | "continue" | "wrong_call" | "leave_out" | "put_staging" | "put_live" | "put_batch_live" | "take_back" | "open_app" | "off" | "on" | "run_once" | "pass_anyway" | "merge_one" | "unmerge_one" | "allow_alone" | "approve_note" | "drop_note" | "repair" | "yes_host" | "no_host" | "back_host"; label: string; primary: boolean; method: "POST" | "DELETE" | "LINK"; path: string;
   body: Record<string, unknown> | null; ask: { name: string; label: string; required: boolean }[]; confirm: string | null; instead: string | null;
 }
 /** The four lines, the odd thing and the actions the server sent for one run; lines is null for a run that has not ended. */
-export const getResult = (source: string, run: string): Promise<{ lines: ResultLines | null; odd: Odd | null; actions: NeedAction[] }> => get(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/result`);
+export const getResult = (source: string, run: string): Promise<{ lines: ResultLines | null; odd: Odd | null; stand_in?: HostAsk | null; actions: NeedAction[] }> => get(`/v1/runs/${encodeURIComponent(source)}/${encodeURIComponent(run)}/result`);
 /** Take one action the server offered: POST its path with its body and what the page asked for; resolves with the sentence to show. A LINK is opened by the page, never here. */
 export async function doAction(a: NeedAction, asked: Record<string, string>): Promise<string> {
   if (a.method === "LINK") return "";
-  const j = await sendJson<{ say?: string; message?: string; ok?: boolean }>("POST", a.path, { ...(a.body ?? {}), ...asked });
+  const j = await sendJson<{ say?: string; message?: string; ok?: boolean }>(a.method === "DELETE" ? "DELETE" : "POST", a.path, { ...(a.body ?? {}), ...asked }); // an action that names no method is a POST
   return j.say ?? j.message ?? "Done.";
 }
 
@@ -894,7 +904,7 @@ export type NeedKind = "question" | "approval" | "hold";
 export interface Need {
   id: string; kind: NeedKind; title: string; about?: string; repo: string | null; why: string; at: string | null; link: string; run: { source_id: string; run_id: string } | null;
   question: QuestionCard | null; items: { id: string; plain: string; file: string | null }[]; pr_url: string | null; goal: { program_id: string; repo: string; run_id: string | null; lines: string[] } | null;
-  lines?: ResultLines | null; /** the proof its row in Work shows */ proof?: WorkProof; actions?: NeedAction[]; odd?: Odd | null; steps: string[]; app: AppRef | null;
+  lines?: ResultLines | null; /** the proof its row in Work shows */ proof?: WorkProof; actions?: NeedAction[]; /** a host that needs a yes before the run can go on there */ stand_in?: HostAsk; odd?: Odd | null; steps: string[]; app: AppRef | null;
   /** recurring jobs this card is about, each with its own buttons, and old schedules that became none */ jobs?: { id: string; name: string; repo: string; when: string; what: string; note: string | null; actions: NeedAction[] }[]; left_out?: { repo: string; name: string; why: string }[];
   /** the stored reading of a finished run (routes/needs.ts riskOf); null when the run has none: no reading is never "routine" */ risk?: RiskView | null;
   /** The group it stands in, the one order of the queue (server needsQueue); repeats of one cause in one repository are one row that stands for that many, with its members. */

@@ -79,7 +79,7 @@ echo "TEST: newcomer path (loki tour)"
 
 export LOKI_TS_ENTRY="$ROOT/loki-ts/dist/loki.js"
 FX="$ROOT/skills/fixtures/demo-receipt"
-for f in receipt.json events.jsonl pubkey.jwk proof.json; do
+for f in receipt.json events.jsonl pubkey.jwk; do
     [ -s "$FX/$f" ] && ok "fixture present: $f" || bad "fixture missing or empty: $f"
 done
 before="$(cat "$FX/receipt.json" "$FX/events.jsonl" "$FX/pubkey.jwk" | shasum -a 256 | cut -d' ' -f1)"
@@ -94,6 +94,13 @@ t_line="$(printf '%s\n' "$out" | grep -n 'Result: TAMPERED' | head -1 | cut -d: 
 has "tour says it is a sample" "$out" "This is a SAMPLE"
 
 has_not() { grep -qF "$3" <<< "$2" && bad "$1" || ok "$1"; }
+# The sample speaks today's words only, and the command it hands over is run as printed. Planted defects: "WITH GAPS" back in the text; `loki proof verify` as the command.
+t_old="$(grep -E 'WITH GAPS|NOT VERIFIED|findings|proof verify|\$[1-9]' <<< "$out" | head -3)"
+[ -z "$t_old" ] && ok "tour names no label but the four, no open finding and no cost" || bad "tour still says: $t_old"
+has "tour names the test that proves the sample" "$out" "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["proof"]["by"])' "$FX/receipt.json")"
+t_cmd="$(sed -n 's/^  loki \(verify .*\)$/\1/p' <<< "$out" | head -1)"
+t_run="$(eval "bash bin/loki $t_cmd" 2>&1)"; t_rc=$?
+[ -n "$t_cmd" ] && [ "$t_rc" = 0 ] && grep -qx 'verdict: VERIFIED' <<< "$t_run" && ok "the command the tour hands over works as printed" || bad "the tour's command (loki $t_cmd) exited $t_rc: $(tail -2 <<< "$t_run")"
 has_not "the offline tour never mentions spending" "$out" "makes real model calls"
 # Live tour (loki tour --live = loki wow): a ready provider (a fake claude that logs every call) and no terminal.
 # It must say it makes model calls and what it can cost, then spend nothing: no provider call, exit 2.
@@ -254,7 +261,7 @@ grep -q 'LOKI_SDK_MODE' "$ROOT/autonomy/setup-wizard.sh" && bad "the setup wizar
 # L034 e2e + L050: `loki "<goal>"` on the bundled SDK path, no claude, python3 or jq; and a control run with them.
 run_goal() { # run_goal <repo> <PATH> -> RC, OUT
     OUT="$(cd "$1" && env -u LOKI_ALLOW_AGENT_GITHUB_TOKEN -u LOKI_MODEL_OVERRIDE -u LOKI_RECEIPT_SIGNING_KEY -u LOKI_E10_INVOKER ANTHROPIC_BASE_URL=http://127.0.0.1:9 \
-        PATH="$2" ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" E2E_STUB_MODE=done E2E_SDK_STUB_LOG="$1.sdk.log" \
+        PATH="$2" ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" E2E_STUB_MODE=done E2E_STUB_PY="$(command -v python3)" E2E_SDK_STUB_LOG="$1.sdk.log" \
         LOKI_E10_PLAN=1 LOKI_RECEIPT_SIGNING_KEY_FILE="$1.pem" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "$GOAL" --no-pr 2>&1)"
     RC=$?
 }
@@ -561,7 +568,7 @@ FS="$T/first-screen"; mkdir -p "$FS"
 out="$(cd "$FS" && bash "$ROOT/bin/loki" --help 2>&1 </dev/null)"; rc=$?
 [ "$rc" -eq 0 ] && ok "first screen: loki --help in an empty folder exits 0" || bad "first screen: loki --help exited $rc"
 fs_rows="$(printf '%s\n' "$out" | awk '/^  [a-z]/ && $1 != "loki" { print $1 }' | sort | tr '\n' ' ')"
-[ "$fs_rows" = "chat config control deploy doctor receipt start status stop undo verify " ] && ok "first screen: the 11 core commands, receipt and verify among them, no maturity commentary" || bad "first screen rows: '$fs_rows'"
+[ "$fs_rows" = "chat config control deploy doctor practice receipt start status stop undo verify " ] && ok "first screen: the 12 core commands, practice, receipt and verify among them, no maturity commentary" || bad "first screen rows: '$fs_rows'"
 has "first screen: points a new user at loki doctor --fix, then the goal" "$out" 'Start here: loki doctor --fix, then loki "<goal>"'
 case "$out" in *"Not yet proven"*|*"Evidence:"*) bad "first screen carries maturity commentary" ;; *) ok "first screen says nothing about which commands are proven" ;; esac
 old_bad=""
@@ -646,6 +653,8 @@ while IFS= read -r l; do
     plain="${l#- }"
     grep -qF -- "$l" <<< "$l920_help" || l920_bad="$l920_bad [help lacks: $l]"
     grep -qF -- "$l" "$ROOT/docs/QUICKSTART.md" || l920_bad="$l920_bad [docs/QUICKSTART.md lacks: $l]"
+    # docs/index.html keeps its December 24 words by the owner's order (2026-12-25): this one sentence says "proven" there, every other line is the same.
+    [ "$plain" != "An issue to a pull request: loki start owner/repo#123" ] || plain="An issue to a proven pull request: loki start owner/repo#123"
     grep -qF -- "$plain" <<< "$l920_html" || l920_bad="$l920_bad [docs/index.html lacks: $plain]"
 done <<< "$L920"
 [ -n "$L920" ] && [ -z "$l920_bad" ] && ok "first surfaces: loki --help, QUICKSTART and docs/index.html carry the two flows, the free doors and the Windows line word for word" || bad "first surfaces differ:$l920_bad"

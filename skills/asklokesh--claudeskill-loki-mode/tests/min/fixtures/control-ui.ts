@@ -2765,6 +2765,10 @@ await leg("learning U1 to U4 and U7: the kept number leads with its sentence and
   ok0(noted.includes(">From #405, which was merged and then taken back</a>") && !noted.includes("From the review of #405"), "a note from a change that was taken back says so"); // plant: ReviewNoteRow ignores n.from
   const back = (act: boolean): string => renderToStaticMarkup(createElement(L.LearningView, { data: { ...learnAnswer(null, act), dropped: [{ id: "d-1", text: "Use <b>tabs</b>", dropped_at: "2026-12-20T10:00:00Z" }] }, err: null, busy: false, said: null, onRetry() {}, onAct() {}, onBringBack() {} }));
   ok0(back(true).includes("Dropped (1)") && back(true).includes("Use &lt;b&gt;tabs") && back(true).includes(">Bring back<") && !back(false).includes(">Bring back<") && !h.includes("Dropped ("), "a dropped note is listed as text, with Bring back only for a person who can act"); // plant: draw the button with no look at can_act
+  const agreed = (act: boolean, waits = true): string => renderToStaticMarkup(createElement(L.LearningView, { data: { ...learnAnswer(null, act), approved: [{ id: "a-1", text: "Return <i>it</i>", read: true, say: "Later runs read it." }, { id: "a-2", text: "Long gone", read: false, say: "Replaced by: \"x\". No run reads this one." }], review_notes: waits ? [{ id: "n-1", text: "Throw it", pr_url: "https://github.com/acme/api/pull/7", number: 7, shown: "x", from: "review" }] : [] }, err: null, busy: false, said: null, onRetry() {}, onAct() {}, onApprove() {}, onTakeBackYes() {} }));
+  ok0(agreed(true).includes("Approved (2)") && agreed(true).includes("Return &lt;i&gt;it") && agreed(true).includes("No run reads this one.") && (agreed(true).match(/>Take back the yes</g) ?? []).length === 2 && !agreed(false).includes(">Take back the yes<"), "an approved note is listed as text with where it stands, with Take back the yes only for a person who can act"); // plant: draw the button with no look at can_act
+  ok0(agreed(true).includes("It replaces an older note") && (agreed(true).match(/type="checkbox"/g) ?? []).length === 1 && !agreed(false).includes('type="checkbox"') && !agreed(true, false).includes('type="checkbox"'), "a waiting note offers the approved notes a run reads as what it replaces"); // plant: offer every approved note
+  ok0(agreed(true).includes(">Ends (you can leave this empty)<") && !agreed(false).includes(">Ends (you can"), "a waiting note takes an end with the yes"); // plant: leave the field out
   ok0(view(null).includes('data-testid="loading"'), "loading");
   ok0(view(null, { status: 500, message: "The store is locked." }).includes("The store is locked.") && view(null, { status: 500, message: "x" }).includes(">Try again<"), "error with the retry button");
   ok0(view(null, { status: 403, message: "no" }).includes('data-testid="not-allowed"'), "not allowed here");
@@ -3115,6 +3119,32 @@ await leg("practice on past work stands on the About tab of a repository on a co
   if (!page.includes("Practice on past work")) throw new Error("the section is not on About");
   if (/<button[^>]*>Start/.test(page)) throw new Error("a start before the first press");
   if (about("notes", true).includes("Practice on past work")) throw new Error("a folder offers practice");
+});
+
+await leg("imported: the repository page's answer lists an imported record apart, as said there, with what was checked here; this Hub's runs hold none of it", async () => {
+  const { localRepos: lrT } = await import(join(ROOT, "packages/control-plane/src/db/schema.ts"));
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs"), { tmpdir } = await import("node:os"), { spawnSync } = await import("node:child_process");
+  const { recordDir, repoId } = await import(join(ROOT, "loki-ts/src/util/repo_record.ts"));
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js")), { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const { RepoView } = await import(join(ui, "components/Repo.tsx"));
+  const base = mkdtempSync(join(tmpdir(), "imp-")), repo = join(base, "moved");
+  let rec = "";
+  try {
+    mkdirSync(repo); spawnSync("git", ["-C", repo, "init", "-q"]); spawnSync("git", ["-C", repo, "remote", "add", "origin", "https://ghe.example.com/team/imported-hub.git"]);
+    rec = recordDir(repoId(repo)); mkdirSync(join(rec, "imported"), { recursive: true });
+    const run = { run_id: "e10-x", asked: "add a limit", result: "VERIFIED", cost_usd: null, model: null, reasons: [], receipt: null };
+    writeFileSync(join(rec, "imported", "e10-x.json"), JSON.stringify({ run, receipt: null, receipt_left_out: "it holds a home folder path", sha256: "0", from: { machine: "0123456789ab", file: "record.jsonl", exported_at: "2026-12-25T00:00:00Z", imported_at: "2026-12-25T00:00:00Z" } }));
+    const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true });
+    t.db.insert(lrT).values({ sourceId: "i", realpath: repo, name: "moved", discoveredAt: "2026-12-25T00:00:00Z" }).run();
+    const at = (path: string) => t.app.request(`http://127.0.0.1${path}`, { headers: { host: "127.0.0.1" } }, peer);
+    const got = (await (await at("/v1/repo/imported?repo=moved")).json()) as { runs: { run_id: string; signature: { state: string } }[] };
+    eq(got.runs.map((r) => [r.run_id, r.signature.state]), [["e10-x", "no receipt"]], "the imported run");
+    eq(((await (await at("/v1/runs")).json()) as { total: number }).total, 0, "not among this Hub's runs");
+    const draw = (imported: unknown): string => renderToStaticMarkup(createElement(RepoView, { name: "moved", folder: true, d: { work: [], workErr: null, know: null, knowErr: null, imported }, onShowWork: () => {}, issues: null }));
+    const h = draw(got.runs).replace(/<!-- -->/g, "");
+    ok0(h.includes("Imported from another machine (1), not counted as work done here") && h.includes("Said VERIFIED there. Cost not measured") && h.includes("Here: no receipt."), `the fold: ${h.slice(0, 600)}`);
+    ok0(!draw([]).includes("Imported from another machine"), "nothing when there is none");
+  } finally { rmSync(base, { recursive: true, force: true }); if (rec) rmSync(rec, { recursive: true, force: true }); }
 });
 
 console.log(out.join("\n"));

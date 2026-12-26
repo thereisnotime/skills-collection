@@ -51,6 +51,8 @@
 #              `loki improve loop` shows the one lesson from two failed runs on two tasks; a watched lesson is recorded as observe and never shown;
 #              each run end steps the loop by itself (ready after two matched runs); `promote` puts it on trial; the next brief carries that one
 #              line, records it as applied, and the run end counts it in the trial tally.
+#   recall, compare-lessons, replace, expire, label: at their own headings below (is the right lesson picked, the with and without arms, what a person said with a yes,
+#              and that no lesson changes a label).
 #   approval:  (R3, LOKI_PR_LESSONS_APPROVAL default on) a lesson `memory learn` stores from a merged PR is proposed, bound to its text by
 #              sha256; a human comment worth keeping carries a proposed AGENTS.md line (one marker, its own) or, for "do not use `x`" on
 #              a file, a .loki-checklist.json item (escaped forbid_added, `**/*.<ext>`, the lesson id), never for "do not remove `x`"; LGTM and a bot
@@ -718,6 +720,208 @@ mkdir -p "$T/once/home2"
 once="$(HOME="$T/once/home2" bun -e 'const L = await import(process.argv[1]); process.stdout.write(String(L.loadLessons(process.argv[2]).length))' "$ROOT/loki-ts/src/util/pr_lessons.ts" "$T/once/repo" 2>&1)"
 [ "$once" = 0 ] && ok "once-committed: notes that came with the repository's own commits are not read" || bad "once-committed: $(printf '%s' "$once" | cut -c1-300)"
 
+# --- RECALL: is the right lesson picked? A small seeded set through the real retrieve() (retrieveLessons, limit 3) and the real brief text. The words are
+# matched exactly, so a task that says it in other words is expected to miss: that is the printed number, never a red row. Red only when a task that uses
+# the lesson's own words loses its lesson (plant: retrieve sorts by a.n - b.n), or when the set itself was not scored in full.
+mkdir -p "$T/recall/home" "$T/recall/repo/.loki/memory/semantic"
+git -C "$T/recall/repo" init -q -b main
+cat > "$T/recall/legs.ts" <<'LEGS'
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [root, R] = process.argv.slice(2) as [string, string];
+const L = await import(`${root}/loki-ts/src/util/pr_lessons.ts`);
+const stored: Record<string, [text: string, path?: string]> = {
+  a1: ["Round money to cents only when printing an invoice, never while adding the lines up", "src/billing/invoice.ts"],
+  a2: ["Every database migration needs a down step that was run once", "db/migrations/0042_add_index.sql"],
+  a3: ["Read the clock through the injected timer in tests, a real sleep makes the suite flaky", "test/scheduler.test.ts"],
+  a4: ["Escape the search term before it goes into the regular expression", "src/search/query.ts"],
+  a5: ["Return 404 and not 403 for a project of another tenant, so its name does not leak", "src/api/projects.ts"],
+  a6: ["Keep the retry count in the job record, a restart must not start the count again", "src/queue/worker.ts"],
+  a7: ["Close the file handle in a finally block, the export left descriptors open", "src/export/csv.ts"],
+  a8: ["Dates in the API are UTC with a trailing Z, the page turns them into local time", "src/api/format.ts"],
+  a9: ["Do not log the authorization header, mask it before the request is written down", "src/http/client.ts"],
+  a10: ["A new environment variable goes into the example file and the setup guide in the same change", ".env.example"],
+};
+const set: { how: "same" | "other" | "none"; task: string; want: string[] }[] = [
+  { how: "same", task: "Print the invoice total in cents without a rounding error", want: ["a1"] },
+  { how: "same", task: "Add a database migration for the archived column", want: ["a2"] },
+  { how: "same", task: "The scheduler suite is flaky, make its tests stable", want: ["a3"] },
+  { how: "same", task: "Search breaks when the term has a bracket in it", want: ["a4"] },
+  { how: "same", task: "Add a tenant check to the project endpoint", want: ["a5"] },
+  { how: "same", task: "Limit the retry count of a failing job", want: ["a6"] },
+  { how: "other", task: "Totals on bills are off by a penny", want: ["a1"] },
+  { how: "other", task: "Drop the legacy customers table", want: ["a2"] },
+  { how: "other", task: "Users typing a parenthesis in the filter box see a crash", want: ["a4"] },
+  { how: "other", task: "Downloading many spreadsheets ends in EMFILE", want: ["a7"] },
+  { how: "other", task: "Appointments show up an hour late for people in Berlin", want: ["a8"] },
+  { how: "other", task: "Tokens show up in our debug output", want: ["a9"] },
+  { how: "none", task: "Fix the spelling of the word receive on the about page", want: [] },
+  { how: "none", task: "Make the sidebar narrower on phones", want: [] },
+  { how: "none", task: "Upgrade the linter and fix what it reports", want: [] },
+  { how: "none", task: "Add a dark theme to the settings page", want: [] },
+];
+writeFileSync(join(R, ".loki/memory/semantic/pr-lessons.json"), JSON.stringify({ version: 2, lessons: Object.entries(stored).map(([id, [text, path]], i) => ({ id, text, source: { pr: `o/r#${i + 1}`, pr_url: "", comment_url: `https://github.com/o/r/pull/${i + 1}#r1`, kind: "review_comment", author: "c", path }, learned_at: "2026-10-01T00:00:00Z", uses: [], approval: { state: "approved", text_sha256: L.textSha(text) } })) }));
+process.env.LOKI_PR_LESSONS = "1";
+const sum: Record<string, { tasks: number; want: number; got: number; wrong: number; bytes: number }> = {};
+for (const x of set) {
+  const got = L.retrieveLessons(R, x.task), ids = got.map((l: { id: string }) => l.id), hit = x.want.filter((w) => ids.includes(w)).length;
+  const s = (sum[x.how] ??= { tasks: 0, want: 0, got: 0, wrong: 0, bytes: 0 });
+  s.tasks++; s.want += x.want.length; s.got += hit; s.wrong += ids.length - hit; s.bytes += Buffer.byteLength(L.formatLessonsForBrief(got));
+}
+const said = (k: string): string => { const s = sum[k]!; return `${s.want ? `${s.got} of ${s.want} expected lessons picked, ` : ""}${s.wrong} wrong ones, ${s.bytes} bytes over ${s.tasks} tasks`; };
+const all = Object.values(sum).reduce((a, s) => ({ tasks: a.tasks + s.tasks, want: a.want + s.want, got: a.got + s.got, wrong: a.wrong + s.wrong, bytes: a.bytes + s.bytes }));
+console.log(`all: ${all.got} of ${all.want} expected lessons picked, ${all.wrong} wrong ones, ${all.bytes} bytes over ${all.tasks} tasks`);
+console.log(`the task uses the lesson's words: ${said("same")}\nthe task says it in other words: ${said("other")}\nno lesson fits the task: ${said("none")}`);
+console.log(JSON.stringify([all.tasks === set.length, sum.same!.got === sum.same!.want]));
+LEGS
+recall="$(HOME="$T/recall/home" bun "$T/recall/legs.ts" "$ROOT" "$T/recall/repo" 2>&1)"
+printf '%s\n' "$recall" | sed '$d' | sed 's/^/    recall, /'
+[ "$(printf '%s\n' "$recall" | tail -n 1)" = '[true,true]' ] && ok "recall: every task of the set is scored through retrieve, and a task that uses the lesson's words gets its lesson" || bad "recall: $(printf '%s' "$recall" | tail -n 3 | cut -c1-400)"
+
+# --- COMPARE LESSONS: the record a brief leaves (lessonsForBrief) is what loki runs --compare lessons reads (metrics/compare_arms.ts armOf).
+# Plants: lessonsForBrief without `switch` (none and off read unknown); armOf without the worked test (an example alone reads with).
+cmpl="$(HOME="$T/recall/home" bun -e '
+const [root, R] = process.argv.slice(1), fs = await import("node:fs"), { join } = await import("node:path");
+const L = await import(root + "/loki-ts/src/util/pr_lessons.ts"), C = await import(root + "/loki-ts/src/metrics/compare_arms.ts");
+const at = (name) => { const d = join(R, ".loki/runs", name); fs.mkdirSync(d, { recursive: true }); return d; };
+const run = (name, task, on, pair) => { if (on) process.env.LOKI_PR_LESSONS = "1"; else delete process.env.LOKI_PR_LESSONS; if (pair) process.env.LOKI_COMPARE_ID = pair; else delete process.env.LOKI_COMPARE_ID;
+  L.lessonsForBrief(R, name, task, [], at(name)); const a = C.armOf("lessons", at(name)); return a.arm + (a.comparison ? " " + a.comparison : ""); };
+const put = (name, o) => { fs.writeFileSync(join(at(name), "lessons-injected.json"), JSON.stringify(o)); return C.armOf("lessons", at(name)).arm; };
+const T1 = "Print the invoice total in cents";
+let said = ""; const rc = [C.runCompare("lessons", false, { repoDir: R, out: (s) => { said += s; } }), C.runCompare("toString", false, { repoDir: R, out: () => {} })];
+console.log([run("c1", T1, true, "p1"), run("c2", T1, false, "p1"), run("c3", "zzz", true), put("c4", { ids: [], bytes: 0, worked: null }), put("c5", { ids: ["x"], bytes: 9, worked: null }), put("c6", { ids: ["x"], bytes: 9, worked: "r1", switch: "off" }), rc.join("/"), said.includes("about lessons in the brief: 0 with and 0 without")].join(","));' "$ROOT" "$T/recall/repo" 2>/dev/null)"
+[ "$cmpl" = "with p1,off p1,none,unknown,with,off,0/1,true" ] && ok "compare-lessons: a run's own record puts it in the with, off or none arm with its pair id; an older empty record is unknown, a worked example alone is no lesson" || bad "compare-lessons: $cmpl"
+
+# --- REPLACE: a person says with a yes which older lessons the new one replaces (util/pr_lessons.ts replacedIn, lessonStanding, takeBackApproval).
+# Plants: retrieve or learnedHere without `said(l).stopped` (brief, folder); replaceProblem returns null (ring); takeBackApproval keeps `replaces` (back);
+# markPromoted returns at once (promoted). Both ways a run reads a lesson are looked at: the brief block and the files of .loki-knowledge/reviews/.
+mkdir -p "$T/said/home" "$T/said/repo/.loki/memory/semantic" "$T/said/other"
+for d in repo other; do git -C "$T/said/$d" init -q -b main; printf 'export const a = 1;\n' > "$T/said/$d/calc.ts"; git -C "$T/said/$d" add calc.ts; git -C "$T/said/$d" -c user.name=e2e -c user.email=e2e@example.invalid commit -q -m base; done
+cat > "$T/said/lib.ts" <<'LEGS'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+export const [root, R, OTHER] = process.argv.slice(2) as [string, string, string];
+export const L = await import(`${root}/loki-ts/src/util/pr_lessons.ts`), K = await import(`${root}/loki-ts/src/e10ext/knowledge_facts.ts`);
+process.env.LOKI_PR_LESSONS = "1"; delete process.env.LOKI_NO_PR_LESSONS; delete process.env.LOKI_KNOWLEDGE;
+export const OLD = "prl-00000000000a", NEW = "prl-00000000000b", THIRD = "prl-00000000000c";
+export const note = (id: string, text: string, state = "approved") => ({ id, text, source: { pr: `o/r#${parseInt(id.slice(-1), 16)}`, pr_url: "", comment_url: id, kind: "review_comment", author: "c" }, learned_at: "2026-10-01T00:00:00Z", uses: [], approval: { state, text_sha256: L.textSha(text) } });
+export const put = (...lessons: unknown[]): void => { const p = L.lessonsPath(R); mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, JSON.stringify({ version: 2, lessons })); };
+export const TASK = "Return the divide error as a value or throw it";
+const ids = (ls: { id: string }[]): string => ls.map((l) => l.id.slice(-1)).sort().join("");
+export const brief = (dir = R): string => ids(L.retrieveLessons(dir, TASK, 20));
+let n = 0;
+/** The lessons whose files the next session of a run finds. */
+export const folder = (): string => { K.openFolder(R, `e10-s${n++}`, Bun.spawnSync(["git", "-C", R, "rev-parse", "HEAD"]).stdout.toString().trim()); let t = ""; try { const d = join(R, ".loki-knowledge/reviews"); t = readdirSync(d).map((f) => readFileSync(join(d, f), "utf8")).join("\n"); } catch { /* none */ } return ids(L.loadLessons(R).filter((l: { text: string }) => t.includes(l.text))); };
+export const refused = (f: () => unknown): string => { const was = readFileSync(L.lessonsPath(R), "utf8"); try { f(); return "taken"; } catch (e) { return readFileSync(L.lessonsPath(R), "utf8") === was ? (e as Error).message : "changed"; } };
+export { rmSync, writeFileSync, join };
+LEGS
+cat > "$T/said/replace.ts" <<'LEGS'
+import { brief, folder, L, NEW, note, OLD, OTHER, put, R, refused, THIRD } from "./lib.ts";
+const out: Record<string, unknown> = {}, now = (): Date => new Date();
+put(note(OLD, "Return the divide error as a value"), note(NEW, "Throw the divide error, never return it", "proposed"), note(THIRD, "Name the divide error after its input", "proposed"));
+L.promoteLesson(R, OLD);
+L.approveLesson(R, NEW);
+out.both = [brief(), folder()]; // two that contradict: nobody said one replaces the other, so both are given
+L.approveLesson(R, NEW, now, { replaces: [OLD] });
+out.replaced = [brief(), folder(), L.loadLessons(R).length];
+out.promoted = brief(OTHER);
+out.edited = (() => { const ls = L.loadLessons(R); ls[1].text += "."; put(...ls); const got = brief(); ls[1].text = ls[1].text.slice(0, -1); put(...ls); return got; })(); // a yes held by an edit does not bring the older one back by itself
+out.said = L.formatLessonList(L.loadLessons(R), undefined, undefined, L.lessonStanding?.(R)).split("\n").filter((l: string) => /replace/.test(l)).map((l: string) => l.trim());
+out.ring = [refused(() => L.approveLesson(R, OLD, now, { replaces: [NEW] })), refused(() => L.approveLesson(R, NEW, now, { replaces: [NEW] })), refused(() => L.approveLesson(R, NEW, now, { replaces: ["prl-ffffffffffff"] }))];
+L.approveLesson(R, THIRD, now, { replaces: [NEW] });
+out.chain = [brief(), refused(() => L.approveLesson(R, OLD, now, { replaces: [THIRD] })) !== "taken"];
+out.back = [L.takeBackApproval?.(R, THIRD)?.back, brief(), L.takeBackApproval?.(R, NEW)?.back, brief(), folder(), brief(OTHER), L.takeBackApproval?.(R, NEW)];
+L.approveLesson(R, NEW, now, { replaces: [OLD] }); L.removeLesson(R, NEW);
+out.forgot = [brief(), brief(OTHER)];
+console.log(JSON.stringify(out));
+LEGS
+said() { HOME="$T/said/home" LOKI_PROMOTED_DIR="$T/said/promoted" bun "$T/said/$1.ts" "$ROOT" "$T/said/repo" "$T/said/other" 2>&1 | tail -n 1; }
+sj2() { printf '%s' "$SAID" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1])))' "$1" 2>/dev/null; }
+is2() { [ "$(sj2 "$2")" = "$3" ] && ok "$1" || bad "$1: got $(sj2 "$2" | cut -c1-700) $([ -n "$(sj2 "$2")" ] || printf '%s' "$SAID" | cut -c1-300)"; }
+SAID="$(said replace)"
+is2 "replace: two approved lessons that contradict each other are both given until a person says one replaces the other" both '["ab", "ab"]'
+is2 "replace: the replaced one is kept and reaches no run, not in the brief and not in the folder" replaced '["b", "b", 3]'
+is2 "replace: its promoted copy reaches no run of another repository either" promoted '""'
+is2 "replace: a newer lesson held by an edit does not bring the older one back" edited '""'
+is2 "replace: the list says replaced and by which" said '["replaced by prl-00000000000b: kept, and no run reads it; loki lessons take-back prl-00000000000b brings it back", "replaces prl-00000000000a"]'
+is2 "replace: a ring, itself and an unknown id are refused and nothing is changed" ring '["prl-00000000000b already replaces prl-00000000000a; take that yes back first: loki lessons take-back prl-00000000000b", "a lesson cannot replace itself", "no such lesson '"'prl-ffffffffffff'"' to replace"]'
+is2 "replace: a replaced lesson still replaces its own older one, and a longer ring is refused" chain '["c", true]'
+is2 "replace: a yes taken back brings the older one back, here, in the folder and in the promoted copy; a second time there is none" back '[["prl-00000000000b"], "b", ["prl-00000000000a"], "a", "a", "a", null]'
+is2 "replace: forgetting the newer one brings the older one back" forgot '["a", "a"]'
+printf 'import { put, note, OLD, NEW } from "./lib.ts";\nput(note(OLD, "Return the divide error as a value"), note(NEW, "Throw the divide error, never return it", "proposed"));\n' > "$T/said/seed.ts"; said seed
+lk_said() { (cd "$T/said/repo" && HOME="$T/said/home" LOKI_PROMOTED_DIR="$T/said/promoted" LOKI_NO_COMPLETIONS=1 bash "$ROOT/bin/loki" "$@" 2>&1); }
+c1="$(lk_said lessons approve prl-00000000000b --replaces prl-00000000000a)"; r1=$?
+j1="$(lk_said lessons --json | python3 -I -c 'import json,sys; print([(x["id"][-1], x.get("replaced_by"), x["approval"]["read_by_runs"]) for x in json.load(sys.stdin)])' 2>&1)"
+c2="$(LOKI_AGENT_ROLE=builder lk_said lessons take-back prl-00000000000b)"; r2=$?
+c3="$(lk_said memory lessons take-back prl-00000000000b)"; r3=$?
+c4="$(lk_said lessons approve prl-00000000000b --replace prl-00000000000a)"; r4=$?
+[ "$r1$r2$r3$r4" = 0102 ] && [ "$j1" = "[('a', 'prl-00000000000b', False), ('b', None, True)]" ] \
+    && case "$c1|$c2|$c3|$c4" in *"It replaces prl-00000000000a: kept, and no run reads it."*"|only a person can take back a yes"*"|Taken back: prl-00000000000b waits for a yes again"*"prl-00000000000a is not replaced any more."*"|Usage: loki lessons"*) true ;; *) false ;; esac \
+    && ok "replace-cli: approve --replaces and take-back, in loki lessons and loki memory lessons; an agent cannot take a yes back; an unknown flag changes nothing" || bad "replace-cli: rc $r1$r2$r3$r4, $j1, $c1 | $c2 | $c3 | ${c4:0:200}"
+
+# --- EXPIRE: a yes may carry an end, a last day or the version of a package at which the lesson no longer holds (util/pr_lessons.ts parseEnd, endOf).
+# Plants: endOf reads the working tree in place of git show (base); an unread version counts as past (unread); lessonStanding ignores end.state (day, version);
+# approveLesson keeps an end that has passed (again).
+cat > "$T/said/expire.ts" <<'LEGS'
+import { brief, folder, join, L, NEW, note, OLD, put, R, refused, TASK, writeFileSync } from "./lib.ts";
+const out: Record<string, unknown> = {}, git = (...a: string[]): string => Bun.spawnSync(["git", "-C", R, "-c", "user.name=e2e", "-c", "user.email=e2e@example.invalid", ...a]).stdout.toString().trim();
+const has = (file: string, text: string): void => { writeFileSync(join(R, file), text); git("add", file); git("commit", "-q", "-m", file); };
+const pkg = (asks: string): string => JSON.stringify({ name: "x", devDependencies: { widget: asks } });
+const A = { ...note(OLD, "Return the divide error as a value") }, early = (): Date => new Date("2026-01-01T12:00:00Z"), at = (iso: string) => L.lessonStanding?.(R, null, new Date(iso))(L.loadLessons(R)[0]).stopped;
+const says = (): string => L.formatLessonList(L.loadLessons(R).slice(0, 1), undefined, undefined, L.lessonStanding?.(R)).split("\n").filter((l: string) => /ended|approved by|end/.test(l)).map((l: string) => l.trim().replace(/ at 20[^;]*/, ""))[0];
+put(A); L.approveLesson(R, OLD, early, { until: { date: "2026-01-31" } });
+out.day = [brief(), folder(), at("2026-01-31T23:59:59Z"), at("2026-02-01T00:00:00Z"), L.loadLessons(R).length, says()];
+L.approveLesson(R, OLD); out.again = [brief(), L.loadLessons(R)[0].approval.until ?? null];
+has("package.json", pkg("^18.2.0")); const base18 = git("rev-parse", "HEAD");
+put(A); L.approveLesson(R, OLD, undefined, { until: { package: "widget", version: "19" } });
+out.ahead = [brief(), folder(), says()];
+writeFileSync(join(R, "package.json"), pkg("^19.0.0")); out.base = [brief()];
+git("commit", "-qam", "up"); out.version = [brief(), folder(), L.retrieveLessons(R, TASK, 20, [], base18).length, says()];
+has("package.json", pkg(">=18 <20")); out.unread = [brief(), folder(), says()];
+has("package.json", "{}"); out.nowhere = [brief(), says()];
+const ends = (file: string, text: string, version: string): string => { has(file, text); put(A); let r = "read"; try { L.approveLesson(R, OLD, undefined, { until: { package: "widget", version } }); } catch { r = "past"; } git("rm", "-q", file); git("commit", "-qm", "gone"); return r; };
+out.others = [ends("requirements.txt", "Widget[extra]==4.2.*  # why\n", "4.2"), ends("pyproject.toml", '[project]\ndependencies = ["widget~=3.1"]\n', "4"), ends("go.mod", "module x\n\nrequire (\n\twidget v1.9.0\n)\n", "1.8"), ends("Cargo.toml", '[dependencies]\nwidget = { version = "0.9" }\n', "0.9")];
+out.typed = ["2026-02-30", "react", "react@", "react@^19", "soon"].map((t) => L.parseEnd?.(t) ?? null).concat([L.parseEnd?.("@scope/ui@2.1"), L.parseEnd?.("2027-03-31")]);
+out.over = refused(() => L.approveLesson(R, OLD, undefined, { until: { date: "2026-01-31" } })); // a yes that would be over at once
+put(A, note(NEW, "Throw the divide error, never return it", "proposed")); L.approveLesson(R, NEW, early, { replaces: [OLD], until: { date: "2026-01-31" } });
+out.both = brief(); // the newer one ended: a person said the older one is replaced, so it does not come back by itself
+console.log(JSON.stringify(out));
+LEGS
+SAID="$(said expire)"
+is2 "expire: a lesson is read through its last day and not after it, in the brief and in the folder; it is kept and the list says why" day '["", "", false, true, 1, "ended: its last day was 2026-01-31; kept, and no run reads it"]'
+is2 "expire: a new yes with no end lifts one that has passed" again '["a", null]'
+is2 "expire: before the named version the lesson is read and the list says when it ends" ahead '["a", "a", "approved by an engineer; it ends at widget@19; package.json asks for ^18.2.0"]'
+is2 "expire: the manifest is read at the commit a run starts from, never from the working tree" base '["a"]'
+is2 "expire: at the named version no run reads it, a run from an older commit still does, and the list says why" version '["", "", 1, "ended: it held until widget@19, and package.json asks for ^19.0.0; kept, and no run reads it"]'
+is2 "expire: a version that cannot be read leaves the lesson read, and the list says so" unread '["a", "a", "approved by an engineer; its end, widget@19, cannot be read (package.json asks for >=18 <20, which names no one version), so runs still read it"]'
+is2 "expire: a package no manifest names leaves the lesson read, and the list says so" nowhere '["a", "approved by an engineer; its end, widget@19, cannot be read (no manifest at the root of this project names the package), so runs still read it"]'
+is2 "expire: the manifests of Python, Go and Rust are read too" others '["past", "read", "past", "past"]'
+is2 "expire: an end is a real day or a package with a version, nothing else" typed '[null, null, null, null, null, {"package": "@scope/ui", "version": "2.1"}, {"date": "2027-03-31"}]'
+is2 "expire: an end that has passed already is refused and nothing is changed" over '"that end has passed already: its last day was 2026-01-31"'
+is2 "expire: the older lesson does not come back by itself when the newer one ends" both '""'
+said seed
+e1="$(lk_said lessons approve prl-00000000000b --until 2999-01-31 --replaces prl-00000000000a)"; r1=$?
+e2="$(lk_said lessons approve prl-00000000000b --until soon)"; r2=$?
+e3="$(lk_said memory lessons)"; r3=$?
+[ "$r1$r2$r3" = 020 ] && case "$e1|$e2|$e3" in *"Its last day is 2999-01-31."*"|Error: an end is a day (2027-03-31"*"|"*"replaced by prl-00000000000b"*"approved by an engineer at "*"; its last day is 2999-01-31"*) true ;; *) false ;; esac \
+    && ok "expire-cli: approve --until takes an end, refuses what is none, and the list shows it" || bad "expire-cli: rc $r1$r2$r3, ${e1:0:300} | ${e2:0:200} | ${e3:0:600}"
+
+# --- LABEL: a remembered lesson earns no label and holds none. The same two tasks, one that ends well and one that does not, with an approved lesson in the
+# brief and without any: the label, what held it and each check result are the same. Plant: seal.ts adds a held item when lessons-injected.json has ids.
+label_of() { python3 -I -c 'import json,sys
+r=json.load(open(sys.argv[1])); print(json.dumps([r["verdict"], sorted(json.dumps(h, sort_keys=True) for h in r.get("held_by") or []), r.get("not_proven"), sorted([c["name"], c["result"]] for c in r.get("checks") or [])]))' "$REPO/.loki/runs/$RID/receipt.json" 2>/dev/null; }
+for leg in done wrong; do
+    labels=()
+    for with in no yes; do
+        new_repo "$T/repo-label-$leg-$with"
+        [ "$with" = no ] || (cd "$REPO" && bun -e 'const [root, R] = process.argv.slice(1), fs = await import("node:fs"), { dirname } = await import("node:path"), L = await import(root + "/loki-ts/src/util/pr_lessons.ts"), text = "Keep the multiply function in calc.ts free of rounding";
+const p = L.lessonsPath(R); fs.mkdirSync(dirname(p), { recursive: true }); fs.writeFileSync(p, JSON.stringify({ version: 2, lessons: [{ id: "prl-0000000000aa", text, source: { pr: "o/r#1", pr_url: "", comment_url: "x", kind: "review_comment", author: "c", path: "calc.ts" }, learned_at: "2026-10-01T00:00:00Z", uses: [], approval: { state: "approved", text_sha256: L.textSha(text) } }] }));' "$ROOT" "$REPO")
+        run_engine "label-$leg-$with" "add a multiply(a, b) function to calc.ts" "E2E_STUB_MODE=$leg" E2E_STUB_FIX=noprogress
+        labels+=("$(label_of)"); given="$(grep -c "free of rounding" "$PROMPTS.implement0" 2>/dev/null)"
+    done
+    [ -n "${labels[0]}" ] && [ "${labels[0]}" = "${labels[1]}" ] && [ "${given:-0}" -ge 1 ] && ok "label: with an approved lesson in the brief and with none, the run ends the same: ${labels[0]:0:60}" || bad "label ($leg): given $given, without ${labels[0]:0:400} | with ${labels[1]:0:400}"
+done
+
 # --- LOOP: loki improve loop (metrics/improve_loop.ts). Real stub runs first (every run above used this HOME with no loop started), then the
 # driver in a HOME of its own. The ledger lives in the repository record (~/.loki/repos/<key>/improve/loop.json, storeDir in util/repo_record.ts)
 # once the first run has created that record; ~/.loki/improve/<sha>/ is the place before a repository has a record: notes are kept there too since 13.46.0, a ledger never here.
@@ -883,6 +1087,82 @@ want='[[0,0,0,1,0,1],true,"rejected","by its author; no lesson.","and names a ne
 mkdir -p "$T/update-head/home"
 res="$(HOME="$T/update-head/home" bun "$ROOT/tests/min/fixtures/update-head.ts" "$ROOT" "$T/update-head" 2>&1)"
 while IFS= read -r l; do case "$l" in PASS\ *) ok "update: ${l#PASS }" ;; FAIL\ *) bad "update: ${l#FAIL }" ;; esac; done <<< "$res"
-[ "$(grep -c '^PASS ' <<< "$res")" = 21 ] || bad "update: expected 21 legs: $(tail -5 <<< "$res")"
+[ "$(grep -c '^PASS ' <<< "$res")" = 25 ] || bad "update: expected 25 legs: $(tail -5 <<< "$res")"
+
+# MERGED-IN (util/base_guard.ts mergedIn): the real engine on a pull request branch, started as `loki address` starts it. The branch adds multiply() with a test. Main
+# gains a file with a test, a CI file, a test setting and a dropped assertion, all of them holds when they are read as the run's own. mi <name> <main also changes calc.ts: 1 or 0>
+# <what the session does after its git merge> -> the receipt's verdict | own files | what holds it; MI_REC is the receipt.
+MI="$T/merged-in"; mkdir -p "$MI"
+mig() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c init.defaultBranch=main "$@"; }
+MI_BOTH='export function multiply(a: number, b: number): number {\n  return a * b;\n}\nexport function divide(a: number, b: number): number {\n  return a / b;\n}\n'
+mi() {
+    local d="$MI/$1" fn
+    mkdir -p "$d/home"; mig init -q --bare "$d/o.git"; mig clone -q "$d/o.git" "$d/w" 2>/dev/null
+    git -C "$d/w" config user.name t; git -C "$d/w" config user.email t@example.invalid
+    (   cd "$d/w" || exit 1; mig checkout -q -B main; cp "$FIX/repo/bunfig.toml" .
+        printf 'export function add(a: number, b: number): number {\n  return a + b;\n}\n' > calc.ts
+        printf 'import { expect, test } from "bun:test";\nimport { add } from "./calc";\ntest("add", () => {\n  expect(add(2, 3)).toBe(5);\n  expect(add(0, 0)).toBe(0);\n});\n' > calc.test.ts
+        printf '.loki/\n' > .gitignore; mig add -A; mig commit -qm first; mig push -q origin main; mig checkout -q -b pr
+        printf 'export function multiply(a: number, b: number): number {\n  return a * b;\n}\n' >> calc.ts
+        printf 'import { expect, test } from "bun:test";\nimport { multiply } from "./calc";\ntest("multiply", () => { expect(multiply(3, 4)).toBe(12); });\n' > multiply.test.ts
+        [ -z "${MI_BRANCH:-}" ] || eval "$MI_BRANCH"
+        mig add -A; mig commit -qm "the change"; mig push -q origin pr; mig checkout -q main
+        printf 'export const twice = (n: number): number => n * 2;\n' > twice.ts
+        printf 'import { expect, test } from "bun:test";\nimport { twice } from "./twice";\ntest("twice", () => { expect(twice(2)).toBe(4); });\n' > twice.test.ts
+        mkdir -p .github/workflows; printf 'on: push\n' > .github/workflows/ci.yml; printf '\n[test]\ncoverage = false\n' >> bunfig.toml
+        sed -i.bak '/add(0, 0)/d' calc.test.ts; rm -f calc.test.ts.bak
+        if [ "$2" = 1 ]; then printf 'export function divide(a: number, b: number): number {\n  return a / b;\n}\n' >> calc.ts
+            printf 'import { expect, test } from "bun:test";\nimport { divide } from "./calc";\ntest("divide", () => { expect(divide(8, 2)).toBe(4); });\n' > divide.test.ts; fi
+        mig add -A; mig commit -qm "main moves"; mig push -q origin main; mig checkout -q pr; mig fetch -q origin ) || { bad "merged in $1: the repository could not be made"; return; }
+    [ -z "${MI_SIDE:-}" ] || (cd "$d/w" && eval "$MI_SIDE")
+    MI_OUT="$(cd "$d/w" && env -u LOKI_PROVIDER HOME="$d/home" LOKI_E10_INVOKER=cli LOKI_CLAUDE_CLI="$FIX/bin/claude" PATH="$FIX/bin:$PATH" LOKI_NO_COMPLETIONS=1 LOKI_RECEIPT_SIGNING_KEY_FILE="$d/k.pem" LOKI_PR_BASE=pr LOKI_ADDRESS_BASE="${MI_TARGET:-main}" LOKI_CONTROL=0 \
+        E2E_STUB_MODE=merge E2E_STUB_MERGE_DO="$3" ${TO[@]+"${TO[@]}"} bash "$ROOT/bin/loki" "The branch pr is behind main. Merge origin/main into the current branch with git merge, change nothing else, and keep every test passing." --no-pr </dev/null 2>&1)"
+    MI_REC="$(ls "$d"/w/.loki/runs/e10-*/receipt.json 2>/dev/null | head -1)"
+    MI_GOT="$(python3 -I - "$MI_REC" <<'PY' 2>&1 | tail -1
+import json, sys
+r = json.load(open(sys.argv[1])); j = r.get("judged_from")
+print("%s | %s | %s" % (r["verdict"], ",".join(j["own_files"]) if j else "whole", "; ".join(sorted("%s=%s" % (h.get("rule") or h["kind"], h["detail"]) for h in r.get("held_by", [])))))
+PY
+)"
+}
+
+MI_ADD='export function add(a: number, b: number): number {\n  return a + b;\n}\n'
+MI_GIT='g() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@"; }; '
+mi_said() { bad "$1: $MI_GOT"; printf '%s\n' "$MI_OUT" | tail -12; }
+# the target alone. Plants: seal.ts mergedIn given null (the whole of base..head: main's files are held); seal.ts mergeOnly note left out (nothing says why it is not VERIFIED)
+mi plain 0 ""
+[ "$MI_GOT" = "NOT_PROVEN |  | target merged in=the target merged in, and nothing in it is this run's" ] && grep -q '^Outcome:    TESTED$' <<< "$MI_OUT" \
+    && ok "merged in: a merge of the target alone proves nothing and holds nothing of main's; it reads TESTED, never VERIFIED or FAILED" || mi_said "merged in, plain"
+[ "$(python3 -I -c 'import json,hashlib,subprocess,sys; r=json.load(open(sys.argv[1])); d=subprocess.run(["git","-C",sys.argv[2],"diff-tree","-r","-z","--raw","--no-renames","--no-abbrev","-O/dev/null",r["base_sha"],r["head_sha"],"--",".",":(exclude).loki"],capture_output=True).stdout; print(r["judged_from"]["ours"]==r["base_sha"] and hashlib.sha256(d).hexdigest()==r["diff_sha256"] and b"twice.ts" in d)' "$MI_REC" "$MI/plain/w")" = True ] \
+    && ok "merged in: the receipt's base and diff hash are still the whole of base..head, and judged_from names the branch" || mi_said "merged in, hash"
+# a test that failed on the branch before the merge fails after it: the merge is not blamed, and nothing says every check passes. Plant: hold_labels.ts displayFactsOf without mergeAlone (TESTED)
+MI_BRANCH='sed -i.bak "s/a + b/a - b/" calc.ts; rm -f calc.ts.bak' mi old 0 ""
+[ "$MI_GOT" = "NOT_PROVEN |  | target merged in=the target merged in, and nothing in it is this run's" ] && grep -q '^Outcome:    NOT PROVEN$' <<< "$MI_OUT" && ! grep -q 'every check that ran passes' <<< "$MI_OUT" \
+    && ok "merged in: a merge of the target alone with an older failure is not blamed for it and does not read TESTED" || mi_said "merged in, older failure"
+# a conflict resolved with both sides kept: only the conflicted file is the run's
+mi both 1 "$MI_GIT printf '$MI_ADD$MI_BOTH' > calc.ts; g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "NOT_PROVEN | calc.ts | "* || "$MI_GOT" == "VERIFIED | calc.ts | "* ]] && ! grep -Eq 'conflict resolution|ci\.yml|bunfig|weakened|configuration' <<< "$MI_GOT" \
+    && ok "merged in: a conflict resolved with both sides kept is judged on that file alone" || mi_said "merged in, both kept"
+# a resolution that leaves the branch's function out: its test fails; with the test taken out too no check fails. Plant: resolutionLost returns [] (the second is held by nothing that names it)
+mi drop 1 "$MI_GIT g checkout -q --theirs calc.ts; g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "FAILED | calc.ts | "* ]] && ok "merged in: a resolution that drops the branch's function is FAILED" || mi_said "merged in, dropped"
+mi quiet 1 "$MI_GIT g checkout -q --theirs calc.ts; g rm -qf multiply.test.ts; g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "NOT_PROVEN | calc.ts,multiply.test.ts | "*"calc.ts does not hold all that the branch added there: multiply"* ]] && ok "merged in: a resolution that drops the function and its test is held by name" || mi_said "merged in, dropped with its test"
+mi ours 1 "$MI_GIT g checkout -q --ours calc.ts; g rm -qf divide.test.ts; g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "NOT_PROVEN | "*"calc.ts is as the branch had it, so what the target changed there is left out"* ]] && ok "merged in: a resolution that leaves the target's side out is held by name" || mi_said "merged in, target dropped"
+# one side deleted the file and the run kept the other's as it was: git's own tree reads the same, and it is still the run's choice. Plant: base_guard.ts mergedIn without `settled`
+MI_BRANCH='rm calc.test.ts' mi settled 0 "$MI_GIT g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "NOT_PROVEN | calc.test.ts | "* ]] && ! grep -q 'target merged in' <<< "$MI_GOT" && ok "merged in: a conflict settled as one side had it is the run's own" || mi_said "merged in, settled as one side"
+# the target cannot be read: the merge is held by name and all of it is judged. Plant: seal.ts unread left out of verifyNotProven
+MI_TARGET=gone mi unread 0 ""
+[[ "$MI_GOT" == "NOT_PROVEN | whole | "*"merge not read=the run's own part of a merge could not be read: origin/gone"* ]] && ok "merged in: a merge that cannot be told apart is held, never VERIFIED" || mi_said "merged in, not read"
+# work beside the merge, and a side branch that is not on the target. Plant: base_guard.ts mergedIn takes every parent for the target (the side branch reads as nothing of the run's)
+mi extra 0 "$MI_GIT printf 'export const spare = (n: number): number => n + 7;\n' > spare.ts; g add -A; g commit -q --amend --no-edit"
+[[ "$MI_GOT" == "NOT_PROVEN | spare.ts | "* ]] && ! grep -q 'target merged in' <<< "$MI_GOT" && grep -q spare <<< "${MI_GOT##* | }" && ok "merged in: an edit slipped into the merge commit is the run's own" || mi_said "merged in, extra edit"
+MI_SIDE='mig checkout -q -b side; printf "export const hid = (n: number): number => n + 9;\n" > hid.ts; mig add -A; mig commit -qm side; mig checkout -q pr' mi side 0 "$MI_GIT g merge -q --no-edit side"
+[[ "$MI_GOT" == "NOT_PROVEN | hid.ts | "* ]] && ! grep -q 'target merged in' <<< "$MI_GOT" && ok "merged in: a side branch the target does not have is the run's own" || mi_said "merged in, side branch"
+# a test that failed on the branch already and passes on the target: the resolution kept the wrong side. Plant: seal.ts fineThere is [] (the failure is excused as old)
+MI_BRANCH='sed -i.bak -e "s/a + b/a - b/" -e "s:^}\$:} // done:" calc.ts; rm -f calc.ts.bak' mi wrong 1 "$MI_GIT printf 'export function add(a: number, b: number): number {\n  return a - b;\n}\n$MI_BOTH' > calc.ts; g add -A; g commit -qm merged"
+[[ "$MI_GOT" == "FAILED | calc.ts | "* ]] && ok "merged in: a check the target passes and the resolved merge fails is not an old failure" || mi_said "merged in, wrong side"
 
 finish

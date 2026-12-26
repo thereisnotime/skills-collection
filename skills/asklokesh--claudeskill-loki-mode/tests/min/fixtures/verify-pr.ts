@@ -38,7 +38,7 @@ const BASE = { "package.json": PKG, "package-lock.json": "{}", "src/calc.ts": "e
 /** One version of an issue's or a comment's text: by the issue's author, the day before the change's first commit, unless said otherwise. */
 const wrote = (text: string, author = "o", at = "2026-01-01T00:00:00Z", bot = false) => ({ at, author, bot, text });
 /** judgePr with a fake sandbox: `answer(dir, cmd, opts)` decides each run; image and install are stubs unless given. Records every sandbox call. */
-function run(t: ReturnType<typeof trees>, answer: (side: string, cmd: string, dir: string, deps?: string) => SR, over: Partial<Deps> & { issueRefs?: string[]; issueBody?: string; assoc?: string; files?: string[]; author?: string; sideBase?: string | null } = {}) {
+function run(t: ReturnType<typeof trees>, answer: (side: string, cmd: string, dir: string, deps?: string) => SR, over: Partial<Deps> & { issueRefs?: string[]; issueBody?: string; assoc?: string; files?: string[]; author?: string; sideBase?: string | null; entersAll?: false } = {}) {
   const calls: { side: string; cmd: string; deps?: string; network?: string }[] = [];
   const side = (dir: string): string => (dir === t.headDir ? "head" : dir === t.baseDir ? "base" : basename(dir));
   const deps: Deps = {
@@ -46,7 +46,7 @@ function run(t: ReturnType<typeof trees>, answer: (side: string, cmd: string, di
     issue: (r: string) => ({ body: over.issueBody ?? "", versions: [wrote(over.issueBody ?? "")], repo: r.split("#")[0], author: "o", authorAssociation: over.assoc ?? "OWNER" }),
     checkout: () => ({ baseDir: t.baseDir, headDir: t.headDir, changed: t.changed, merge: { state: "same" as const } }),
     current: () => ({ head: "b".repeat(40), target: "a".repeat(40) }),
-    sandbox: (dir: string, cmd: string, opts?: { deps?: string; network?: string }) => { calls.push({ side: side(dir), cmd, deps: opts?.deps, network: opts?.network }); return answer(side(dir), cmd, dir, opts?.deps); },
+    sandbox: (dir: string, cmd: string, opts?: { deps?: string; network?: string }) => { calls.push({ side: side(dir), cmd, deps: opts?.deps, network: opts?.network }); const tag = /printf '\\n([0-9a-f]{32})\\n'/.exec(cmd)?.[1], r = answer(tag && side(dir) === "marked" ? "head" : side(dir), cmd, dir, opts?.deps); return tag && over.entersAll !== false && r.report !== undefined && !r.report.includes(tag) ? { ...r, report: `${r.report}\n${tag}\n${Array.from({ length: 50 }, (_, i) => i + 1).join("\n")}\n` } : r; }, // no code runs here: the run with the marks (verify_pr.ts gapsOf) enters each one, unless a row says which
     packageSuites: vp.defaultPackageSuites,
     image: () => ({ image: "img", kind: "node" as const }),
     install: (_d: string, s: "base" | "head") => ({ deps: `/deps-${s}`, note: `installed ${s}` }),
@@ -104,10 +104,15 @@ const headChange = { "src/calc.ts": "export function double(x: number) { return 
   expect("HIST4 the summary prints both rates and no rate for a wrong VERIFIED", /Wrong holds: 1 of 3 \(33%\): #12\./.test(text) && /NOT PROVEN: 1 of 3 \(33%\), 1 of them/.test(text) && !/false.verified/i.test(text) && !/wrong change[^.]*\d/.test(text) && /no number is given/.test(text), text);
   await h.replay(dir, job, () => { calls++; return prs[11]!(); }, () => {});
   expect("HIST5 a second run keeps what is done", calls === 3 && h.secondsPerPr(dir).seconds === 30 && h.defaultN(30) === 120, `${calls} ${JSON.stringify(h.secondsPerPr(dir))}`);
+  const skew = join(TMP!, "history-skew");
+  mkdirSync(skew, { recursive: true });
+  writeFileSync(join(skew, "job.json"), JSON.stringify({ ...job, prs: [1, 2, 3, 4] }));
+  [60, 60, 120, 5400].forEach((seconds, i) => writeFileSync(join(skew, `pr-${i + 1}.json`), JSON.stringify({ number: i + 1, label: "TESTED", seconds })));
+  expect("HIST5b the time of a replayed repository is the mean, so a few long ones are in the total, and the range is named", h.secondsPerPr(skew).seconds === 1410 && /from 60 seconds to 1\.5 hours$/.test(h.secondsPerPr(skew).basis), JSON.stringify(h.secondsPerPr(skew)));
   const said: string[] = [], started: string[] = [], say = (x: string) => void said.push(x);
   const go = (args: string[]) => h.runHistory(args, join(TMP!, "hist-cwd"), "github.com", { list: () => merged, start: (d: string) => { started.push(d); return process.pid; } }, say, say);
   const r1 = go(["--history", "3", "o/r"]), text1 = said.join(""), r2 = go(["--history", "3", "o/r"]), r3 = go(["--history", "0", "o/r"]), r4 = go(["--history", "status", "x/none"]);
-  expect("HIST6 the expected time is printed before the start; a second start while one runs starts nothing; bad input exits 2, no replay 1", [r1, r2, r3, r4].join() === "0,0,2,1" && started.length === 1 && text1.indexOf("Expected time: about 9 minutes (3 minutes each") > 0 && text1.indexOf("Expected time") < text1.indexOf("It runs in the background") && h.defaultN(h.SECONDS_PER_PR.seconds) === 20, `${[r1, r2, r3, r4]} ${text1}`);
+  expect("HIST6 the expected time is printed before the start; a second start while one runs starts nothing; bad input exits 2, no replay 1", [r1, r2, r3, r4].join() === "0,0,2,1" && started.length === 1 && text1.indexOf("Expected time: about 33 minutes (11 minutes each on average: the mean of") > 0 && text1.includes("from under two minutes to over an hour") && text1.indexOf("Expected time") < text1.indexOf("It runs in the background") && h.defaultN(h.SECONDS_PER_PR.seconds) === 5, `${[r1, r2, r3, r4]} ${text1}`);
 }
 // T2: a base failure that only says a function the PR adds is missing does not count (same idea as #840).
 {
@@ -334,6 +339,21 @@ const hs = (s: string, cmd: string, dir: string) => sim(cmd, dir);
   const meta = (pull: object | null, files = "2") => vp.defaultPrMeta({ repo: "o/r", number: 1 }, { PATH: `${bin}:${process.env["PATH"]}`, M_PULL: pull ? JSON.stringify(pull) : "", M_FILES: files });
   const ok = meta({ s: H, b: "main", d: "main" }), moved = meta({ s: "c".repeat(40), b: "main", d: "main" }), capped = meta({ s: H, b: "main", d: "main" }, "3000"), side = meta({ s: H, b: "feature", d: "main" }), unknown = meta(null);
   expect("M1 the PR's file list is dropped when the head moved meanwhile or the list reached GitHub's cap; a base branch that cannot be read is unknown, not the default one", ok.files?.length === 2 && ok.sideBase === undefined && moved.files === undefined && capped.files === undefined && side.sideBase === "feature" && unknown.sideBase === null && unknown.files === undefined, JSON.stringify([ok, moved.files, side.sideBase, unknown]));
+  // M3-M6: a merged pull request is judged against the commit it was merged onto, only when its merge commit shows which one that is.
+  const O = "d".repeat(40), M = "e".repeat(40), T = "f".repeat(40);
+  writeFileSync(join(bin, "gh2"), `#!/bin/bash\ncase "$*" in\n  *"/commits/${M} "*".parents"*) printf '%s\\n' $M_PARENTS ;;\n  *"/commits/${M} "*".files"*) seq -f 'f%g.ts' 1 "\${M_SQUASHED:-2}" ;;\n  *"/commits/${O} "*) echo "$M_BEFORE" ;;\n  *"/pulls/1/commits "*) printf 'one\\ntwo\\n' ;;\n  *"/git/ref"*|*"/branches/"*) echo ${T} ;;\n  *) exec "${join(bin, "gh")}" "$@" ;;\nesac\n`);
+  mkdirSync(join(bin, "m"));
+  writeFileSync(join(bin, "m", "gh"), readFileSync(join(bin, "gh2")));
+  chmodSync(join(bin, "m", "gh"), 0o755);
+  const merged = (over: { parents?: string; commits?: number; before?: string; squashed?: string; open?: boolean }, asMerged = false) => vp.defaultPrMeta({ repo: "o/r", number: 1 }, { PATH: `${join(bin, "m")}:${process.env["PATH"]}`, M_FILES: "2", M_PARENTS: over.parents ?? O, M_BEFORE: over.before ?? "unrelated", M_SQUASHED: over.squashed ?? "2", M_PULL: JSON.stringify({ s: H, b: "main", d: "main", m: !over.open, c: M, n: over.commits ?? 2 }) }, asMerged);
+  const two = merged({ parents: `${O} ${H}` }), squash = merged({}), one = merged({ commits: 1, before: "one" });
+  expect("M3 a merge commit of the head, a squash commit and a one-commit pull request are judged against the first parent", [two, squash, one].every((m) => m.mergedOnto === O && m.targetSha === O), JSON.stringify([two, squash, one]));
+  const rebased = merged({ before: "one" }), other = merged({ parents: `${O} ${T}` }), part = merged({ squashed: "1" }), long = merged({ commits: 251 });
+  expect("M4 a rebase merge, a merge commit of another head, a commit with other files and a list GitHub cuts name no commit: judged against today's target", [rebased, other, part, long].every((m) => m.mergedOnto === null && m.targetSha !== O), JSON.stringify([rebased, other, part, long]));
+  const open = merged({ open: true, parents: `${O} ${H}` }), replay = merged({ parents: `${O} ${H}` }, true);
+  expect("M5 an open pull request is judged against today's target, and the history replay keeps the recorded base commit", open.mergedOnto === undefined && open.targetSha !== O && replay.mergedOnto === undefined && replay.targetSha === "a".repeat(40), JSON.stringify([open, replay]));
+  const said = [O, null, undefined].map((mergedOnto) => run(trees(BASE, headChange), () => done(0), { prMeta: () => ({ baseSha: "a".repeat(40), headSha: H, cloneUrl: "x", issueRefs: [], files: ["src/calc.ts", "tests/calc.test.ts"], targetSha: mergedOnto ?? "a".repeat(40), ...(mergedOnto !== undefined ? { mergedOnto } : {}) }) }).res.notes.join(" | "));
+  expect("M6 the result says which commit a merged pull request was judged against, and says nothing of it for an open one", said[0]!.includes(`judged against ${O.slice(0, 12)}, the commit it was merged onto`) && said[1]!.includes("could not be shown") && !said[2]!.includes("is merged"), JSON.stringify(said));
   const is = vp.defaultIssue("o/r#2", { PATH: `${bin}:${process.env["PATH"]}` }, "github.com", () => ({ body: "merged text", comments: [{ author: "m", association: "MEMBER", created_at: "", body: "c1" }] }));
   expect("M2 an issue is its own text plus its trusted comments with their authors, never the merged text", is.body === "the issue text" && is.authorAssociation === "OWNER" && JSON.stringify(is.comments) === '[{"author":"m","body":"c1"}]', JSON.stringify(is));
 }
@@ -353,7 +373,7 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
 {
   const t = trees(HB, { "src/calc.ts": FIX });
   const a = run(t, hs, fenced(fence("tests/issue.test.ts", "expect:x * 2\n")));
-  expect("H3a a loki-test fence in a trusted issue is written to its path in base and head before the Check runs: red on base, green on head, VERIFIED", a.res.verdict === "VERIFIED" && a.calls.filter((x) => x.cmd.includes("tests/issue.test.ts")).length === 2, JSON.stringify([a.res.verdict, a.res.reasons]));
+  expect("H3a a loki-test fence in a trusted issue is written to its path in base and head before the Check runs: red on base, green on head; it is the request's own example, so not VERIFIED", a.res.verdict !== "VERIFIED" && /asks the request's own example/.test(a.res.reasons.join(" ")) && a.calls.filter((x) => x.cmd.includes("tests/issue.test.ts") && x.side !== "marked").length === 2, JSON.stringify([a.res.verdict, a.res.reasons]));
   const b = run(trees(HB, { "tests/issue.test.ts": "expect:x\n" }), hs, fenced(fence("tests/issue.test.ts", "expect:x * 2\n")));
   expect("H3b the issue's file wins over a PR file at the same path: a PR that only adds a weaker test there is not VERIFIED", b.res.verdict !== "VERIFIED", JSON.stringify([b.res.verdict, b.res.reasons]));
   const c = run(trees(HB, { "src/calc.ts": FIX }), hs, fenced(fence("../evil.test.ts", "expect:x\n"), "../evil.test.ts"));
@@ -398,7 +418,7 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   const text = `${fence("tests/issue.test.ts", "expect:x * 2\n")}\nCheck: \`npx vitest run tests/issue.test.ts\`\n`;
   const by = (who: string, author?: string) => { const t = trees(HB, { "src/calc.ts": FIX }); return { t, ...run(t, hs, { issueRefs: ["o/r#2"], author, issue: () => ({ body: "no check here", comments: [{ author: who, body: text, versions: [wrote(text, who)] }], repo: "o/r", author: "o", authorAssociation: "OWNER" }) }) }; };
   const own = by("Dev", "dev"), other = by("maint", "dev");
-  expect("H3r a comment by the PR's author is not read for checks (nothing written, the note says so); one by another maintainer is, and is named", own.res.verdict !== "VERIFIED" && !existsSync(join(own.t.headDir, "tests/issue.test.ts")) && own.res.notes.some((x: string) => /in a comment by Dev on o\/r#2 was ignored: the same author: Dev also wrote the change/.test(x)) && other.res.verdict === "VERIFIED" && other.res.notes.some((x: string) => /in a comment by maint on o\/r#2 was written by maint before the change/.test(x)), JSON.stringify([own.res.notes, other.res.verdict, other.res.notes]));
+  expect("H3r a comment by the PR's author is not read for checks (nothing written, the note says so); one by another maintainer is, and is named", own.res.verdict !== "VERIFIED" && !existsSync(join(own.t.headDir, "tests/issue.test.ts")) && own.res.notes.some((x: string) => /in a comment by Dev on o\/r#2 was ignored: the same author: Dev also wrote the change/.test(x)) && other.res.verdict !== "VERIFIED" && /asks the request's own example/.test(other.res.reasons.join(" ")) && other.res.notes.some((x: string) => /in a comment by maint on o\/r#2 was written by maint before the change/.test(x)), JSON.stringify([own.res.notes, other.res.verdict, other.res.notes]));
 }
 // WL: who wrote the Check line (#891). Each planted line would give VERIFIED if it counted. Plant: ignoredLine returns null.
 {
@@ -594,6 +614,11 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   expect("P26 a package manager that fails ends the install as failed, also inside a list of commands", (() => { const c = (vp.installPlan(t.headDir, t.changed, "node") as { cmd: string }).cmd; return /\{ rm -rf .* && \{ npm ci .* \|\| \{ echo "loki: the install ended with exit \$\?, trying once more"; npm ci .*; \}; \} && cd \/deps\/\.src; \} \|\| exit 1\n: loki-build 'backend'\n\{ find .*; \} \|\| exit 1\n/.test(c); })(), JSON.stringify(plan));
   const mono = trees({ "requirements.txt": "attrs\n", "requirements-test.txt": "PyYAML\n-r tools/deep/requirements.txt\n", "requirements-docs.txt": "sphinx\n", "tools/deep/requirements.txt": "rich\n", "tools/ci/requirements-bump.txt": "x\n", "tools/ci/a.py": "x" }, { "tools/ci/a.py": "y" }), mp = vp.installPlan(mono.headDir, mono.changed, "python") as { cmd: string; files: string[] };
   expect("P27 python: the general and test requirements of the folders above are installed with the files they name; a folder with no manifest at all still gets pytest", mp.files.sort().join() === "requirements-test.txt,requirements.txt,tools/ci/requirements-bump.txt,tools/deep/requirements.txt" && /-r 'requirements-bump\.txt' -r '\/repo\/requirements-test\.txt' -r '\/repo\/requirements\.txt'/.test(mp.cmd) && /--target \/deps\/\.py 'pytest'/.test((vp.installPlan(trees({ "a.py": "x" }, {}).headDir, ["a.py"], "python") as { cmd: string }).cmd), JSON.stringify(mp));
+  const two = trees({ "requirements.txt": "attrs\n", "docs/requirements.txt": "sphinx\n", "docs/build.py": "x", "lib/tests/test_a.py": "x" }, { "docs/build.py": "y", "lib/tests/test_a.py": "y" }), twp = vp.installPlan(two.headDir, two.changed, "python") as { cmd: string; files: string[] };
+  expect("P27b python: the requirements come from the folder of the changed tests, not from that of a script changed beside them", two.changed[0] === "docs/build.py" && twp.files.join() === "requirements.txt" && !twp.cmd.includes("/repo/docs"), JSON.stringify([two.changed, twp]));
+  const part = (txt: Record<string, string>): string => (vp.installPlan(trees({ ...txt, "a.py": "x" }, {}).headDir, ["a.py"], "python") as { cmd: string }).cmd;
+  const each = part({ "requirements.txt": "numpy>=1\nhard # no wheel\n-r more.txt\n-c limits.txt\n", "more.txt": "tomli; python_version < '3.11'\n", "limits.txt": "numpy<3\n" });
+  expect("P27c python: when a requirements file cannot be installed whole, each of its packages is tried with its constraints and the missing one is named; a file with a hash or an option stays whole", ["'numpy>=1'", "'hard'", `'tomli; python_version < "3.11"'`].every((x) => each.includes(`--target /deps/.py ${x} -c '/repo/limits.txt' || echo 'loki: not installed: ${x.slice(1, -1)}'`)) && !part({ "requirements.txt": "a==1 --hash=sha256:aa\nb==1 --hash=sha256:bb\n" }).includes(".py 'a==1") && !part({ "requirements.txt": "--index-url https://e.example\na\nb\n" }).includes(".py 'a'"), each);
   const ven = trees({ "package.json": PKG, "pnpm-lock.yaml": "tarball: file:vendor/a-1.tgz\n", "vendor/a-1.tgz": "x", "vendor/other.tgz": "x" }, { "src/a.ts": "x" }), vf = (vp.installPlan(ven.headDir, ven.changed, "node") as { files: string[] }).files;
   expect("P28 a package archive the lockfile names is staged, another one is not", vf.includes("vendor/a-1.tgz") && !vf.includes("vendor/other.tgz"), vf.join());
   const scan = trees({ "package.json": PKG, "bun.lock": "{}", "bunfig.toml": "[install.security]\nscanner = \"x\"\n" }, { "src/a.ts": "x" });
@@ -779,6 +804,26 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   const sv3 = vp.readResultFile(JSON.stringify({ ...fakeRes, verdict: "NOT PROVEN", firstError: "boom", firstErrorTest: "a`b](http://y)\n# c" })), sv4 = vp.readResultFile(JSON.stringify({ ...fakeRes, verdict: "NOT PROVEN", firstErrorTest: "t", removedName: "x" }));
   expect("E8 a saved result's first error is cleaned again and a name that is not one is dropped; a result that is not NOT PROVEN never shows one; explain prints it", sv?.firstError === "ab # c" && sv?.notInstalled === undefined && sv2?.notInstalled === undefined && !vp.checkRunFor(sv2!).output.summary.includes("boom") && vp.explainLines(sv!).includes("from the end of the output: ab # c") && sv3?.firstErrorTest === "ab](http://y) # c" && vp.explainLines(sv3!).includes("first error, in ab](http://y) # c: boom") && sv4?.firstErrorTest === undefined && sv4?.removedName === undefined, JSON.stringify([sv, sv2]));
 }
+// BR: what the check leaves out of the change. The marked run is a run like any other; `enters` says which marks its log holds.
+{
+  const branchy = { "src/calc.ts": "export function double(x: number) {\n  if (x === 7) return 15;\n  return x + x;\n}\n" }, green = junit([{ name: "doubles" }]), red = done(1, junit([{ name: "doubles", fail: "expected 3 to be 4" }]));
+  const issue = { issueRefs: ["o/r#2"], issueBody: "Check: `npx vitest run tests/calc.test.ts`" };
+  const marked = (enters: string | null) => (s: string, cmd: string): SR => {
+    const tag = /printf '\\n([0-9a-f]{32})\\n'/.exec(cmd)?.[1];
+    return isSuite(cmd) ? done(0) : s === "base" ? red : tag ? (enters === null ? done(1, junit([{ name: "doubles", fail: "x" }])) : done(0, `${green}\n${tag}\n${enters}`)) : done(0, green);
+  };
+  const why = (r: ReturnType<typeof run>) => r.res.reasons.join(" ");
+  const missed = run(trees(BASE, branchy), marked(""), issue), entered = run(trees(BASE, branchy), marked("1\n2\n"), issue), broken = run(trees(BASE, branchy), marked(null), issue), lost = run(trees(BASE, branchy), (s, cmd) => (isSuite(cmd) ? done(0) : s === "base" ? red : done(0, green)), { ...issue, entersAll: false });
+  expect("BR1 the issue's check enters no branch the pull request adds: not VERIFIED, the branch is named", missed.res.verdict !== "VERIFIED" && /src\/calc\.ts:2 if \(x === 7\)/.test(why(missed)), JSON.stringify(missed.res));
+  expect("BR2 control: the same check enters it: VERIFIED, and the record holds both facts", entered.res.verdict === "VERIFIED" && entered.res.proof?.children?.[0]?.candidates[0]?.beyond === "no example" && JSON.stringify(entered.res.proof.children[0].candidates[0].unentered) === "[]", JSON.stringify(entered.res));
+  expect("BR3 the marked run does not pass, or its log does not come back: not VERIFIED, not measured", [broken, lost].every((r) => r.res.verdict !== "VERIFIED" && /could not measure/.test(why(r))), JSON.stringify([broken.res, lost.res]));
+  const example = run(trees({ ...BASE, "tests/calc.test.ts": "test('doubles', () => expect(double(4)).toBe(8))\n" }, srcOnly), marked(""), { ...issue, issueBody: `double(4) returns 8\n\n${issue.issueBody}` });
+  expect("BR4 the check asks only the example the issue states: not VERIFIED", example.res.verdict !== "VERIFIED" && /the request's own example/.test(why(example)), JSON.stringify(example.res));
+  const unread = run(trees({ ...BASE, "src/a.rb": "x\n" }, { ...srcOnly, "src/a.rb": "y if z\n" }), marked(""), issue);
+  expect("BR5 a changed file in a language no mark can be put in: not VERIFIED", unread.res.verdict !== "VERIFIED" && /could not measure/.test(why(unread)), JSON.stringify(unread.res));
+  const oldBase = { ...BASE, "tests/calc.test.ts": 'import { double } from "../src/calc";\n' }, v2 = (enters: string) => run(trees(oldBase, branchy), marked(enters), { labelV2: true }).res.label_v2;
+  expect("BR6 the base commit's own test that enters no added branch is not VERIFIED by version 2, and one that enters it is", v2("")?.label !== "VERIFIED" && /src\/calc\.ts:2/.test(v2("")?.reasons.join(" ") ?? "") && v2("1\n2\n")?.label === "VERIFIED", JSON.stringify([v2(""), v2("1\n2\n")]));
+}
 // LABEL VERSION 2 (#939): the base commit's own tests. A report beside the result: the verdict and the exit code are the ones the same pull request gets without it.
 // Planted fault: in verify_pr.ts later.baseTests, `const steady = turned;`: the V2c leg fails.
 {
@@ -817,6 +862,20 @@ const fenced = (fences: string, f = "tests/issue.test.ts") => ({ issueRefs: ["o/
   // plant: the RUNNER_CONFIGS test taken out of `wrote` in verify_pr.ts judgePrSteps
   const k = run(trees(BASE, headChange), (s, cmd) => ({ ...answer(s, cmd), setup: { failed: [], made: ["dist/a.js", "vitest.config.mts"] } }) as SR);
   expect("V2k a setup step that wrote a test runner's config makes the run not count", k.res.verdict === "NOT PROVEN" && k.res.reasons.join(" ").includes("so this run does not count: vitest.config.mts"), JSON.stringify(k.res));
+  // V2p: the setup writes a test-side file only when it runs. Planted faults: the second pass taken out of judgePrBody; `setup` kept in the second pass.
+  const withCi = { ...BASE, ".github/workflows/ci.yml": yml };
+  const redo = (base: number) => {
+    const t = trees(withCi, headChange), seen: boolean[] = [];
+    const r = run(t, () => done(0), { sandbox: (dir: string, cmd: string, o?: { setup?: unknown }) => {
+      seen.push(!!o?.setup);
+      const got = isSuite(cmd) ? done(0) : dir !== t.headDir ? done(base, junit([{ name: "doubles", fail: base ? "expected 3 to be 4" : undefined }])) : done(0, junit([{ name: "doubles" }]));
+      return (o?.setup ? { ...got, setup: { failed: [], made: ["tests/conftest.py"] } } : got) as SR;
+    } });
+    return { ...r, seen };
+  };
+  const good = redo(1), flat = redo(0);
+  expect("V2p a CI setup that spoils its run is left out and every check runs again: TESTED from runs that had no setup, and the result says so", good.res.verdict === "TESTED" && !good.res.blocked && good.seen.filter(Boolean).length === 1 && good.seen[0] === true && good.res.notes.some((x: string) => x.startsWith("CI setup not used: with it, a step wrote a file the tests load: tests/conftest.py")), JSON.stringify([good.res.verdict, good.seen, good.res.reasons, good.res.notes]));
+  expect("V2p2 tests that pass on the base commit without the setup are still NOT PROVEN", flat.res.verdict === "NOT PROVEN" && flat.seen.length > 1, JSON.stringify([flat.res.verdict, flat.res.reasons]));
 }
 // SERVICES (#870). V2o planted fault: in verify_pr_services.ts stopServices, remove by `--filter name=loki-vpr` in place of the recorded ids.
 {

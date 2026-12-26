@@ -73,7 +73,8 @@ loki modernize ./shop --to "Python 3.12 with type hints"
    change to anything in `loki_transform/` is refused. A difference is
    sent back to a new run until the slice is equal or an attempt gets no closer.
 5. **Publish.** One pull request holds the branch, a draft while a slice is not
-   proven. `--no-pr` leaves it on this machine.
+   proven. Its text names the files no slice holds, with the reason, and what
+   the recorded tests did not compare. `--no-pr` leaves it on this machine.
 
 All slices are recorded before the first new code is written. Your own checkout
 is never changed: the work is in `.loki/transform/<id>/tree`.
@@ -97,6 +98,10 @@ If it stops, go on with `--resume <id>`. Recorded tests are never recorded again
 - A slice whose change goes beyond its own new files leaves the recorded tests of
   every other slice as they were.
 - The run that wrote the code ended VERIFIED.
+  For that the recorded tests, and what a separate session checks, have to enter
+  every branch of the new code. Loki can see this in Python, JavaScript,
+  TypeScript, Go and Rust, so a slice whose new program is in another language (a
+  shell, Perl or Ruby script) is held, also when every recorded run is equal.
 
 The signed statement of a slice names the recorded tests as the source of the
 proof, with their number, hash, date, the old commit and who chose the inputs.
@@ -199,6 +204,19 @@ The new code of a Python function is Python.
 
 Exit codes: 0 when every slice got as far as asked, 1 when one did not, 2 when
 nothing could start.
+
+## A service in any language, at its HTTP edge
+
+`loki modernize edge record --old <address> --port N` passes your requests to the
+old service and keeps its answers. `edge replay --new <address>` sends the same
+requests to the new one and says how many answers are the same.
+
+- A GET is asked twice while it is recorded. A JSON field that differs between
+  the two old answers, a time or an id, is named under the count and not compared;
+  it must still be there with the same kind of value. Record again to get this for
+  a recording made before.
+- A text or page that changes on every request is reported as a difference.
+- `--header "Name: value"` on the replay is sent with every request and kept nowhere.
 
 ## What it did before
 

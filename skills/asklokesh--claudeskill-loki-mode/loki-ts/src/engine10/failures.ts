@@ -1,5 +1,5 @@
 // engine10/failures.ts -- failing test ids (A-112) and the FailureGroup shape fix.ts consumes (E-17). The per-runner parsers and groupFailures had no production caller (only their own tests) and were deleted by A-115.
-import { isStartFailure, javaSummary, startFacts, stripAnsi } from "../util/check_result.ts"; import { dotnetSummary } from "../util/dotnet_test.ts"; import { escapeRegex } from "../util/regex_escape.ts"; export { failureGroup, failureSignature } from "../util/check_result.ts"; // L005: one owner of failure-line normalizing
+import { isStartFailure, javaSummary, startFacts, stripAnsi } from "../util/check_result.ts"; import { dotnetSummary } from "../util/dotnet_test.ts"; import { escapeRegex } from "../util/regex_escape.ts"; import { createHash } from "node:crypto"; import { redactSecrets } from "../util/redact.ts"; export { failureGroup, failureSignature } from "../util/check_result.ts"; // L005: one owner of failure-line normalizing
 export interface FailureGroup {
   signature: string; // normalized reason: numbers and quoted values collapsed
   count: number;
@@ -87,6 +87,14 @@ export function normError(line: string): string {
   const outside = (t: string): string => t.replace(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, "<ts>").replace(/(?<![\d:])\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?![\d:])/g, "<time>").replace(absPath, "<path>").replace(/\s\d+(?:\.\d+)?\s?ms\)?$/, " <dur>");
   return line.replace(/\b0x[0-9a-f]{6,16}\b/gi, "<addr>").split(/('[^']*'|"[^"]*"|`[^`]*`)/).map((part, n) => (n % 2 === 0 ? outside(part) : part.replace(rootPath, "<path>"))).join("").replace(/\s+/g, " ").trim();
 }
+/** What node says of one failure in TAP (the block that starts at `from`): its whole error text with its code and name, never the duration that stands first.
+ *  The whole text, so two failures on other values are two errors. `end` is the line after the block: nothing inside is a result. Null when it is not node's block. */
+function tapError(raw: readonly string[], from: number): { text: string; end: number } | null {
+  const at = /^(\s*)---$/.exec(raw[from] ?? "")?.[1]; if (at === undefined) return null;
+  const stop = raw.indexOf(`${at}...`, from), block = raw.slice(from + 1, stop), first = stop < 0 ? -1 : block.findIndex((l) => l.startsWith(`${at}error: `)); if (first < 0) return null;
+  const more = block.slice(first + 1), next = more.findIndex((l) => l.trim() !== "" && !l.startsWith(`${at}  `)), text = [block[first]!.slice(at.length + 7).replace(/^\|-$/, ""), ...more.slice(0, next < 0 ? more.length : next)];
+  return { text: [...text, ...block.filter((l) => l.startsWith(`${at}code: `) || l.startsWith(`${at}name: `))].map((l) => l.trim()).filter(Boolean).join(" "), end: stop + 1 };
+}
 /** Every error line each failing id reports, sorted (a multiset: test.each and duplicate titles give one id several failures): vitest/jest print it
  *  on the first non-blank line after "FAIL  <id>" (consecutive FAIL lines vitest groups under one error share it), pytest after "FAILED <id> - ",
  *  bun above its "(fail) <name>" line (the "error:" line with its Expected/Received lines), jest/TAP/node spec on the line after the result line.
@@ -95,10 +103,11 @@ export function normError(line: string): string {
  *  worktree path never makes two equal errors differ. Every other number is kept: "expected 5 to be 6" and "expected 999 to be 6" differ. */
 export function errorsById(out: string): Map<string, string[]> {
   const norm = (l: string): string => normError(l);
-  const lines = stripAnsi(out).split("\n").map((l) => l.trim()), m = new Map<string, string[]>(), add = (id: string, e: string): void => { m.set(id, [...(m.get(id) ?? []), e]); };
+  const raw = stripAnsi(out).split("\n"), lines = raw.map((l) => l.trim()), m = new Map<string, string[]>(), add = (id: string, e: string): void => { m.set(id, [...(m.get(id) ?? []), e]); };
   // bun test prints a failure's error above its "(fail) name" line, under a "file:" header (bunIds' ids): the "error:" line plus its Expected/Received lines.
-  const bun = lines.some((l) => /^Ran \d+ tests? across \d+ files?\./.test(l)); let file = "", err: string[] = [];
+  const bun = lines.some((l) => /^Ran \d+ tests? across \d+ files?\./.test(l)); let file = "", err: string[] = [], past = 0;
   for (const [i, l] of lines.entries()) {
+    if (i < past) continue;
     if (bun) {
       const f = /^([\w./@-]+\.[cm]?[jt]sx?):$/.exec(l), m = /^(?:\(fail\)|✗)\s+(.+?)(?:\s+\[[\d.]+m?s\])?$/.exec(l);
       if (f) { file = f[1]!; err = []; } else if (/^error:/.test(l)) err = [l]; else if (err.length && /^(?:Expected|Received)\b/.test(l)) err.push(l);
@@ -106,10 +115,11 @@ export function errorsById(out: string): Map<string, string[]> {
       continue;
     }
     const py = /^FAILED (\S+::\S*) - (.+)$/.exec(l); if (py) { add(py[1]!, norm(py[2]!)); continue; }
-    // jest "bullet Suite > name", node TAP "not ok N - name", node spec "cross name" (failIds' ids): the next line that is not another result line, a TAP
-    // diagnostic's "message:" value; a TAP failure with no diagnostic at all is recorded as such, so base and head compare on the same footing.
+    // jest "bullet Suite > name", node TAP "not ok N - name", node spec "cross name" (failIds' ids): node's own TAP block by its error (tapError), else the
+    // next line that is not another result line, a TAP diagnostic's "message:" value; a TAP failure with no diagnostic at all is recorded as such, so base and head compare on the same footing.
     const g = /^(?:\u25cf\s+(?!Console|Test suite failed)(.+)|not ok \d+ - (.+?)(?:\s+#.*)?|\u2716\s+(?!failing tests:)(.+?)(?:\s+\([\d.]+ms\))?)$/.exec(l);
     if (g) {
+      const tap = g[2] ? tapError(raw, i + 1) : null; if (tap) { add(g[2]!.trim(), norm(tap.text)); past = tap.end; continue; }
       let e = "(no diagnostics)";
       for (const x of lines.slice(i + 1)) { if (x === "" || x === "---") continue; if (/^(?:not ok|ok) \d+|^\u25cf|^\u2716|^\u2714|^1\.\.\d+|^#/.test(x)) break; e = x.replace(/^message:\s*/, ""); break; }
       add((g[1] ?? g[2] ?? g[3]!).trim(), norm(e)); continue;
@@ -119,6 +129,58 @@ export function errorsById(out: string): Map<string, string[]> {
   }
   for (const [k, e] of m) m.set(k, e.sort());
   return m;
+}
+/** FAILED-NEEDS-FINDING: the failures of one run as a counted list, one entry per printed failure. `at` is what the run says it was running (the test program), so
+ *  two tests of one name are two entries; `lines` is the failure's own text, masked by normError and nothing else, secrets redacted; `sum` is the hash of all of
+ *  it before the redaction. `rest`: the lines outside the tests' own output that read as a failure. */
+export interface FailText { at: string; id: string; lines: string[]; sum: string }
+export interface FailList { texts: FailText[]; rest: string[] }
+export const FAIL_LIST_MAX = 512 * 1024;
+const FAILURE_WORD = /\b(?:fail(?:ed|s|ures?|ing)?|errors?|panicked|exceptions?|fatal|aborted)\b/i;
+/** A run that prints each failure under its own heading ("---- name stdout ----") inside a "running N tests" part that ends in "test result:". Null when any part
+ *  is not whole: another number of failures than the part counts, a failure with no text or two, a part whose program is not named. */
+function headedFailures(out: string): FailList | null {
+  type Part = { failed: string[]; blocks: Map<string, string[]>; listed: string[]; count: number };
+  const parts: Part[] = [], names: string[] = [], rest: string[] = []; let cur: Part | null = null, block: string[] | null = null, after = false;
+  for (const l of out.split("\n")) {
+    if (!cur) {
+      if (/^running \d+ tests?$/.test(l)) { parts.push(cur = { failed: [], blocks: new Map(), listed: [], count: -1 }); block = null; after = false; continue; }
+      const h = /^\s+((?:Running|Doc-tests) \S.*)$/.exec(l); if (h) names.push(h[1]!); else if (FAILURE_WORD.test(l) && !/^\s*(?:Compiling|Checking|Download(?:ing|ed)) /.test(l)) rest.push(normError(l));
+      continue;
+    }
+    const r = /^test result: .*?(\d+) failed/.exec(l), b = /^---- (.+) std(?:out|err) ----$/.exec(l), f = /^test (.+) \.\.\. FAILED$/.exec(l);
+    if (r) { cur.count = +r[1]!; cur = null; continue; }
+    if (b) { if (cur.blocks.has(b[1]!)) return null; cur.blocks.set(b[1]!, block = []); after = false; continue; }
+    if (l === "failures:") { block = null; after = true; continue; }
+    if (block) { block.push(l); continue; }
+    if (after) { if (l.trim() === "") continue; const m = /^ {4}(\S.*)$/.exec(l); if (!m) return null; cur.listed.push(m[1]!); continue; }
+    if (f) cur.failed.push(f[1]!); else if (!/^test .+ \.\.\. /.test(l) && FAILURE_WORD.test(l)) rest.push(normError(l));
+  }
+  if (cur || !parts.length || names.length !== parts.length) return null;
+  const texts: FailText[] = [], same = (a: string[], b: string[]): boolean => a.length === b.length && [...a].sort().join("\n") === [...b].sort().join("\n");
+  for (const [i, p] of parts.entries()) {
+    if (p.failed.length !== p.count || !same(p.failed, p.listed) || !same(p.failed, [...p.blocks.keys()])) return null;
+    for (const [id, ls] of p.blocks) texts.push(failText(names[i]!, id, ls));
+  }
+  return texts.length ? { texts, rest: rest.sort() } : null;
+}
+const failText = (at: string, id: string, raw: readonly string[]): FailText => { const lines = raw.map(normError).filter(Boolean); return { at, id, lines: redactSecrets(lines.join("\n")).split("\n"), sum: createHash("sha256").update([at, id, ...lines].join("\n")).digest("hex") }; };
+/** The list of a red run, read by the headings above or by errorsById. Null when the output may have been cut, a failure is without a text, or the list is too long to keep. */
+export function failList(raw: string): FailList | null {
+  if (Buffer.byteLength(raw, "utf8") >= CAPTURE_CUT_BYTES) return null;
+  const out = stripAnsi(raw), ids = comparableIds(failIds(out)); if (!ids.length) return null;
+  const errs = errorsById(out), list = headedFailures(out) ?? (ids.every((i) => errs.has(i)) ? { texts: ids.flatMap((i) => errs.get(i)!.map((e) => failText("", i, [e]))), rest: [] } : null);
+  return list && list.texts.reduce((n, t) => n + t.lines.join("\n").length, 0) <= FAIL_LIST_MAX ? list : null;
+}
+/** What `head` says of a failure that no run on base said: a line that is new, or a line both base runs printed that is gone. Null when there is none. A line that
+ *  differs between the two base runs changes by itself: a head line is that line again when every word both base runs agree on is in its place. With one base run only
+ *  numbers can be told to change. This never makes two failures the same: it only says that nothing new was shown. */
+export function newInText(head: readonly string[], one: readonly string[], two: readonly string[] | null): string | null {
+  const b2 = two ?? one, words = (l: string): string[] => l.split(/(\w+)/), known = new Set([...one, ...b2]), h = new Set(head), s1 = new Set(one), s2 = new Set(b2);
+  const v1 = two ? one.filter((l) => !s2.has(l)) : one, v2 = two ? b2.filter((l) => !s1.has(l)) : one;
+  const again = (l: string): boolean => { const w = words(l); return v1.some((x) => { const a = words(x); return a.length === w.length && v2.some((y) => { const c = words(y); return c.length === w.length && (two !== null || x === y) && w.every((t, i) => t === a[i] || (two ? a[i] !== c[i] : /\d/.test(t) && /\d/.test(a[i]!))); }); }); };
+  const hint = (l: string): boolean => /^note: run with /.test(l); // printed by whichever failure comes first
+  return head.find((l) => !known.has(l) && !hint(l) && !again(l)) ?? (two ? one.find((l) => s2.has(l) && !h.has(l) && !hint(l)) : undefined) ?? null;
 }
 /** UNSTARTED (LOKI_E10_UNSTARTED, default on, =0 opts out; realpr 07 on 11.200.0, #752): the one error every failing test of a run stopped on before it ran,
  *  or null. Non-null only when the run passed no test, parsed at least one failing id, every failing id has error lines (errorsById, plus pytest's

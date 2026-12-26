@@ -375,10 +375,41 @@ const t = list([row(1), row(2, { isCrossRepository: true }), row(3, { headRefNam
 const p1 = list([row(1)]).work[0].print, p2 = list([row(1, { statusCheckRollup: [{ name: "ci", conclusion: "FAILURE" }] })]).work[0].print, p3 = list([row(1, { mergeable: "CONFLICTING" })]).work[0].print;
 const on = parseWatchArgs(["acme/calc"]), off = parseWatchArgs(["acme/calc", "--no-follow-up"]);
 console.log([on.followUp, off.followUp, t.work.map((w) => w.number).join("+"), t.steward.join("+"), String(followUpTargets({ slug: "acme/calc" }, () => ({ code: 1, out: "" }))), p1 === p2 || p1 === p3, addressArgv({ slug: "acme/calc" }, 7, "/w/s.json").join(" "),
-  ADDRESS_AGAIN === 75 && ws.includes("if (n === 0 || n >= maxAttempts()) { lastPrint.set(p.number, p.print); tries.delete(p.number); }") && ws.includes("if (new RegExp(`^pr-${p.number}-[0-9a-f]{8}$`).test(d)) rmSync(join(root, d)")].join(","));' 2>&1)"
+  ADDRESS_AGAIN === 75 && ws.includes("if (n === 0 || n >= maxAttempts()) { lastPrint.set(p.number, p.print); tries.delete(p.number); }") && ws.includes("if (await endLeftClones(root, p.number))")].join(","));' 2>&1)"
 [ "$FU" = "true,false,1,4,null,false,address acme/calc#7 --post --seen /w/s.json,true" ] \
     && ok "follow-up: on by default and off with --no-follow-up; only a same-repository pull request on a loki/<run> head is answered; one carrying PR Steward's label is set aside; a changed check or mergeable state changes the print; the command is loki address --post with the seen file; a failing answer is tried a bounded number of times and never leaves more than one clone" \
     || bad "follow-up gave: $FU"
+
+# STACK-BASE: a stacked pull request goes into the parent's target once the parent has merged. A stand-in gh holds the pull requests and records every edit. Rows: the
+# parent merged; it is still open; it was closed; a parent that went into a parent that merged too, and into one still open; the base is no loki/* branch (GitHub did it);
+# GitHub did it between the list and the look; a person changed the base before; a person force-pushed; the body without Loki's mark; the body that names another base;
+# the only merged parent is a fork's; gh cannot read the history. Fields: the edits of each row, then every other gh command that writes or pushes (none).
+# Plants: drop the events test (rows 8 and 9 edit); drop the isCrossRepository test (row 12 edits); return into[0] at the first step (rows 4 and 5 edit to loki/a).
+SB="$(cd "$ROOT/loki-ts" && bun -e '
+import { followUpTargets, retargetStacked } from "./src/commands/issues_watch.ts";
+const O = "a".repeat(40), pr = (state, base, o = {}) => ({ state, headRefName: "", baseRefName: base, isCrossRepository: false, ...o });
+const LINE = "<!-- loki-result e10-kid -->\n\nStacked on `loki/e10-b`: review and merge that pull request first.\n", other = [];
+const go = (o) => {
+  const edits = [], base = o.base ?? "loki/e10-b", heads = { "loki/e10-b": [pr("MERGED", "main")], ...o.heads };
+  const gh = (_c, argv) => {
+    const a = argv.join(" "), json = (x) => ({ code: 0, out: JSON.stringify(x) });
+    if (a.startsWith("pr list") && a.includes("--head")) { const h = argv[argv.indexOf("--head") + 1]; return json((heads[h] ?? []).map((x) => ({ ...x, headRefName: h }))); }
+    if (a.startsWith("pr list")) return json([{ number: 7, headRefName: "loki/e10-kid", baseRefName: base, headRefOid: O, labels: [], isCrossRepository: false }]);
+    if (a.startsWith("api") && !/-X|--method|-f |-F /.test(a)) return o.noHistory ? { code: 1, out: "" } : { code: 0, out: ["committed", "labeled", ...(o.events ?? [])].join("\n") };
+    if (a.startsWith("pr view")) return json({ state: "OPEN", baseRefName: o.now ?? base, body: o.body ?? LINE });
+    if (a.startsWith("pr edit")) { edits.push(argv.slice(2).join(" ")); return { code: 0, out: "" }; }
+    other.push(a); return { code: 1, out: "" };
+  };
+  retargetStacked("acme/calc", followUpTargets({ slug: "acme/calc" }, gh).work, () => {}, gh);
+  return edits.join("+") || "-";
+};
+const A = "loki/e10-a", up = [pr("MERGED", A)];
+console.log([go({}), go({ heads: { "loki/e10-b": [pr("OPEN", "main")] } }), go({ heads: { "loki/e10-b": [pr("CLOSED", "main")] } }), go({ heads: { "loki/e10-b": up, [A]: [pr("MERGED", "dev")] } }), go({ heads: { "loki/e10-b": up, [A]: [pr("OPEN", "dev")] } }),
+  go({ base: "main" }), go({ now: "main" }), go({ events: ["base_ref_changed"] }), go({ events: ["head_ref_force_pushed"] }), go({ body: LINE.split("\n").slice(1).join("\n") }), go({ body: LINE.replace("e10-b`", "e10-x`") }),
+  go({ heads: { "loki/e10-b": [pr("MERGED", "main", { isCrossRepository: true })] } }), go({ noHistory: true }), `other:${other.length}`].join(","));' 2>&1)"
+[ "$SB" = "7 --repo acme/calc --base main,-,-,7 --repo acme/calc --base dev,-,-,-,-,-,-,-,-,-,other:0" ] && grep -qF 'retargetStacked(a.slug, t.work, say);' "$ROOT/loki-ts/src/commands/issues_watch.ts" \
+    && ok "stacked base: the watch sends a pull request Loki stacked into the target of its merged parent, once, and leaves one whose parent has not merged, whose base GitHub or a person changed, that a person force-pushed or that is not Loki's own" \
+    || bad "stacked base gave: $SB"
 
 # --- ONE-PR WATCH: `loki address owner/repo#N --watch` follows one pull request from fresh clones until it is merged or closed ------------------
 # Behaviour, through runPrWatch with the pull request read, the pass, the wait and the clock injected. Fields: 1 parse (--watch alone does not post,
@@ -893,7 +924,7 @@ dw_new wt5; : > "$OW/reject"; ow "$OWN" start acme/one#7; DW5="$(basename "$(ech
 [[ "$DW5" == e10-* ]] && [ "$DW5S" = "1 0 0" ] && [ "$DW_RC" = 0 ] && [ ! -s "$OW/stub.log" ] && [ "$(sed -n 1p "$OW/prs/8" 2>/dev/null)" = "loki/$DW5" ] && [ "$(dw_own)" = same ] \
     && ok "one way in, own worktree: the named command, typed in the checkout, opens the pull request of a finished run from its worktree and builds nothing; the result asks nothing about it" || { bad "one way in, own worktree, publish: '$DW5S', then rc $DW_RC, run '$DW5', checkout $(dw_own)"; OUT="$DW_OUT"; ow_show; }
 # update: main moves after the pull request opened, by work of its own with a test of its own; the update is a run in a worktree of its own, so its receipt is in the repository's record and
-# not in the checkout. Plants: pr_lessons.ts runFolder looks in the checkout only (its receipt reads UNREADABLE and nothing is pushed); mergeOnly returns false (the run ended NOT_PROVEN)
+# not in the checkout. Plants: pr_lessons.ts runFolder looks in the checkout only (its receipt reads UNREADABLE and nothing is pushed); targetOnly returns null (the run ended NOT_PROVEN)
 dw_new wt6; ow "$OWN" start acme/one#7; dw_settle; DW6B="$(sed -n 1p "$OW/prs/8")"; DW6A="$(git --git-dir "$OW/origin.git" rev-parse "$DW6B")"
 git clone -q "$OW/origin.git" "$OW/mover"; printf 'export const twice = (n: number): number => n * 2;\n' > "$OW/mover/twice.ts"; printf 'import { expect, test } from "bun:test";\nimport { twice } from "./twice";\ntest("twice", () => { expect(twice(2)).toBe(4); });\n' > "$OW/mover/twice.test.ts"
 git -C "$OW/mover" add twice.ts twice.test.ts; git -C "$OW/mover" -c user.name=ann -c user.email=ann@example.invalid commit -qm "main moves"; git -C "$OW/mover" push -q origin main; DW6M="$(git --git-dir "$OW/origin.git" rev-parse main)"
@@ -988,7 +1019,7 @@ ow "$OWN" start acme/one#7; JW8B="$(ow_runs "$OWN" | tail -1)"; JW8="$(python3 -
 #   JW14 Loki's label on the issue, a secret in its text and a record of an older Loki are no edit; a person's word is (plant: work_record.ts askedSha keeps the tracker's section)
 JW8H="$(git --git-dir "$OW/origin.git" rev-parse "refs/heads/$(sed -n 1p "$OW/prs/8")")"; rm -f "$OW/oldstatus"
 grep -q "^api repos/acme/one/statuses/$JW8H -f state=success -f context=loki/deep-verify -f description=replaced by loki/receipt$" "$OW/gh.log" && ok "joins JW11: an older Loki's red status on the head is replaced by the result" || { bad "joins JW11: $(grep statuses/ "$OW/gh.log" | cut -c1-200 | tr '\n' '|')"; }
-[ "$(grep -c -- '--add-label\|--remove-label' "$OW/gh.log")" = 2 ] && grep -qx 'pr edit 8 --repo acme/one --add-label loki: safe to merge --remove-label loki: ready for review' "$OW/gh.log" && grep -qx 'issue edit 7 --repo acme/one --add-label loki: safe to merge --remove-label loki: ready for review' "$OW/gh.log" \
+[ "$(grep -c -- '--add-label\|--remove-label' "$OW/gh.log")" = 2 ] && grep -qx 'pr edit 8 --repo acme/one --add-label "loki: checks passed, please review" --remove-label loki: ready for review' "$OW/gh.log" && grep -qx 'issue edit 7 --repo acme/one --add-label "loki: checks passed, please review" --remove-label loki: ready for review' "$OW/gh.log" \
     && ok "joins JW12: one edit each sets Loki's one label on the pull request and the issue" || { bad "joins JW12: $(grep -- '-label' "$OW/gh.log" | tr '\n' '|')"; }
 JW13="$(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1]+"/receipt.json")); x=json.load(open(sys.argv[1]+"/result.json")); print(r["cost"]["usd"], x["cost_usd"], any("cost not measured" in n for n in r["not_proven"]))' "$OWN/.loki/runs/$JW8B" 2>&1)"
 printf '[{"name":"loki: safe to merge"}]' > "$OW/labels.json"; rm -f "$OW/oldlabels"; JW8O="$OUT"; : > "$OW/stub.log"; ow "$OWN" start acme/one#7
@@ -1088,7 +1119,7 @@ ow_ask() { # ow_ask <comment id> <word>: ann asks for a test; the fix is a patch
 ow_new 27; ow "$OWN" start acme/one#7; ow_settle "$OWN"; JWB="$(sed -n 1p "$OW/prs/8")"; JW23A="$(ow_tip "$JWB")"; OWENV+=(LOKI_PR_RESPOND_CMD= LOKI_WATCH_DIR="$OW/watch27" E2E_STUB_PROOF=multiply)
 ow_ask 701 zero; OW_MODE=apply ow "$OWN" start acme/one#7; JW23R="$RC"; ow_settle "$OWN"; JW23T="$(ow_tip "$JWB")"; JW23S="$(ow_said "$JW23T")"; JW23N="$(ow_runs "$OWN" | tail -1)"
 [ "$JW23R" = 0 ] && [ "$JW23T" != "$JW23A" ] && [ "$(ls "$OW/prs")" = 8 ] && [ "$(head -1 <<< "$JW23S")" = "pending Loki is checking the whole pull request after the last fix" ] && grep -q '^success VERIFIED: ' <<< "$(tail -1 <<< "$JW23S")" \
-    && grep -q "<!-- loki-result $JW23N -->" "$OW/prs/8" && grep -q '^## Loki: VERIFIED$' "$OW/prs/8" && grep -q -- 'pr edit 8 .*--add-label loki: safe to merge' "$OW/gh.log" && [ "$(grep -c implement "$OW/stub.log")" = 2 ] \
+    && grep -q "<!-- loki-result $JW23N -->" "$OW/prs/8" && grep -q '^## Loki: VERIFIED$' "$OW/prs/8" && grep -q -- 'pr edit 8 .*--add-label "loki: checks passed, please review"' "$OW/gh.log" && [ "$(grep -c implement "$OW/stub.log")" = 2 ] \
     && grep -q '^loki: Added: "multiply zero" in `calc.test.ts`\. It passes\. It also passes on the code before this commit, so the code already did this\.$' <<< "$OUT" && grep -q '^loki: Now the whole pull request is checked again after that fix$' <<< "$OUT" && grep -q '^loki: No open item needs a change in the code, so Loki only runs the open checks again; no build session is started\.$' <<< "$OUT" \
     && ok "joins JW23: after a review fix the same start checks the whole pull request on the new head, and body, label and status are that one result" || { bad "joins JW23: rc $JW23R, head ${JW23A:0:12} to ${JW23T:0:12}, sessions $(tr '\n' ' ' < "$OW/stub.log"), states $(tr '\n' '|' <<< "$JW23S")"; ow_show; }
 python3 -I - "$(HOME="$OW/home27" withheld "$OWN/.loki/runs/$JW23N")" <<'PY'

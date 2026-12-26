@@ -43,8 +43,7 @@ management.
   and containerized runs.
 - `hooks/` - Lifecycle hooks: `migration-hooks.sh` (healing safety gates),
   `validate-bash.sh`.
-- `lib/` - Helper library: proof text (`proof-pr.sh`,
-  `proof_redact.py`), crash redaction (`crash_capture.py`, `crash_redact.py`),
+- `lib/` - Helper library: proof redaction (`proof_redact.py`), crash redaction (`crash_capture.py`, `crash_redact.py`),
   claude flags, MCP config and launch kit.
 - `issue-providers.sh` - GitHub issue import.
 - `CONSTITUTION.md` - Behavioral constitution for the autonomous agent.
@@ -77,7 +76,7 @@ provider abstraction, and metrics.
 - `src/cli.ts` - CLI entry.
 - `src/version.ts` - Version reporting.
 - `src/runner/` - Provider invocation, budget, state and the attempts runner used by the Loki 10 engine.
-- `src/runner/providers.ts` - Provider abstraction with automatic failover.
+- `src/runner/providers.ts` - Provider abstraction; failover is in `src/runner/provider_failover.ts`, and a new host waits for a person's yes.
 - `src/runner/retry_class.ts` - Failure classification (v8.0.0). Separates transient failures from positively-identified permanent ones; unrecognized failures stay transient.
 - `src/council/` - Reviewer council and verdict logic.
 - `src/commands/` - Command implementations.

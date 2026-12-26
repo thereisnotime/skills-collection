@@ -440,7 +440,7 @@ import json, shutil, sys
 g, h, o = sys.argv[1:4]
 def pr(n, oid=h, draft=False, head=None):
     return {"number": n, "title": f"PR {n}", "url": f"https://github.com/o/r/pull/{n}", "headRefName": head or f"loki/r{n}", "headRefOid": oid,
-            "baseRefOid": "b" * 40, "isDraft": draft, "labels": [], "additions": 3, "deletions": 0, "changedFiles": 2}
+            "baseRefName": "main", "baseRefOid": "b" * 40, "isDraft": draft, "labels": [], "additions": 3, "deletions": 0, "changedFiles": 2}
 rows = [pr(1), pr(2, oid=o), pr(3), pr(4), pr(5, draft=True), pr(6), pr(7), pr(8, head="feature/x")]
 json.dump(rows, open(g + "/list.json", "w"))
 for n in range(1, 9):
@@ -784,7 +784,7 @@ const got7b = beforeAfterSection(bb);
 const e8 = (v: boolean, sv: string[], of: string[]) => { const r = e2eRels(v, sv, of); return r.rels.join(",") + ">" + String(r.skipped); }, outs = ["e/e2e/out/t/video.webm", "e/e2e/out/t/trace.zip"];
 console.log("R2-8", [e8(true, ["e/a.webm"], outs), e8(true, [], outs), e8(false, [], outs), e8(true, [], ["x.zip"]), e8(true, [], [])].join(" | "));
 console.log("R2-7", got7a === want7a ? "with-video" : "got " + JSON.stringify(got7a), got7b === want7b ? "unchanged" : "got " + JSON.stringify(got7b));
-const whys = ["LOKI_VISUAL_EVIDENCE is 0", "no changed UI route identified", "base tree: no dev, preview or start script", "changed tree: no browser on this computer", "base tree: dev server did not answer within 30s", "base worktree failed: x", "capture failed: y"].map(plainWhy);
+const whys = ["LOKI_VISUAL_EVIDENCE is 0", "no changed UI route identified", "base tree: no dev, preview or start script", "changed tree: no browser on this computer", "base tree: dev server did not answer within 30s", "base tree: no copy of the project could be made: x", "capture failed: y"].map(plainWhy);
 console.log("SEEN-1", new Set(whys).size, whys.some((w) => w.includes("CAPTURED")) ? "captured" : "plain", whys[6]);
 const none = seenRecord({ run_id: "r", base_sha: "b", head_sha: "h", made_at: "t" }, { before: [], after: [], reason: "no changed UI route identified", routes: [] });
 console.log("SEEN-2", none.pictures.length, none.answers.length, none.why === whys[1] ? "why" : "nowhy");
@@ -816,6 +816,61 @@ has "SIGHT-3 a run's picture calls no tool of the repository and no download, an
 has "SIGHT-4 the driver counts another port and another host as foreign, writes a changing part as :id, and is written once" "$R2OUT" "SIGHT-4 true,false,false,true,true"
 has "SIGHT-5 the browser is started without Loki's keys and tokens and may save no file" "$R2OUT" "SIGHT-5 PATH+HOME,true,true"
 has "R2-7 Before / After cells carry each side video; with no video the table bytes are unchanged" "$R2OUT" "R2-7 with-video unchanged"
+
+# ---- COPY: the app runs in a copy, and nothing it does there reaches the person's folder (loki-ts/src/features/visual_evidence.ts openCopy) ----
+# Planted, each reverted: openCopy links the whole node_modules (COPY-1, COPY-3); startOf's folder is the person's in sealEvidence (COPY-2); the check of the start text is left out (COPY-3).
+CP="$T/copy"; mkdir -p "$CP/shop/node_modules/dep" "$CP/shop/node_modules/.cache" "$CP/shop/packages/lib/node_modules/inner" "$CP/run"
+cat > "$CP/shop/server.cjs" <<'JS'
+const fs = require("node:fs"), dep = require("dep"), lib = require("lib");
+fs.rmSync("node_modules", { recursive: true }); fs.writeFileSync("written.txt", "x");
+require("node:http").createServer((q, s) => s.end(`${dep} ${lib} ${fs.readFileSync("word", "utf8").trim()}`)).listen(process.env.PORT, "127.0.0.1");
+JS
+echo '{"name":"shop","workspaces":["packages/*"],"scripts":{"prestart":"npm run --silent wipe","wipe":"git config core.hooksPath .hooks; rm -rf node_modules/kept packages/lib/node_modules/kept","start":"node server.cjs"}}' > "$CP/shop/package.json"
+echo '{"openapi":"3.0.0","paths":{"/health":{}}}' > "$CP/shop/openapi.json"; printf 'node_modules\n.loki\n' > "$CP/shop/.gitignore"; echo old > "$CP/shop/word"; printf 'verify:\n  start_app: true\n' > "$CP/shop/loki.yaml"
+echo 'module.exports = "dep"' > "$CP/shop/node_modules/dep/index.js"; echo '{"name":"lib","main":"i.js"}' > "$CP/shop/packages/lib/package.json"; echo 'module.exports = "lib-" + require("inner")' > "$CP/shop/packages/lib/i.js"
+echo 'module.exports = 1' > "$CP/shop/packages/lib/node_modules/inner/index.js"; ln -s ../packages/lib "$CP/shop/node_modules/lib"; echo mine > "$CP/shop/node_modules/kept"; echo mine > "$CP/shop/packages/lib/node_modules/kept"
+git -C "$CP/shop" init -q -b main; git -C "$CP/shop" config user.name t; git -C "$CP/shop" config user.email t@example.invalid; git -C "$CP/shop" add .; git -C "$CP/shop" commit -q -m base; echo new > "$CP/shop/word"
+cat > "$CP/rows.ts" <<'TS'
+import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+const cp = process.env.CP!, src = `${process.env.ROOT}/loki-ts/src`, m = await import(`${src}/integrations/before_after.ts`), vis = await import(`${src}/features/visual_evidence.ts`);
+process.env.LOKI_VISUAL_EVIDENCE = "1"; process.env.npm_config_local_prefix = `${cp}/shop`;
+const shop = (n: string) => { cpSync(`${cp}/shop`, `${cp}/${n}`, { recursive: true, verbatimSymlinks: true }); mkdirSync(`${cp}/run/${n}`, { recursive: true }); return [`${cp}/${n}`, `${cp}/run/${n}`] as const; };
+const headOf = async (d: string) => (await Bun.$`git -C ${d} rev-parse HEAD`.text()).trim();
+const whole = (d: string) => [existsSync(`${d}/node_modules/kept`), existsSync(`${d}/packages/lib/node_modules/kept`), !existsSync(`${d}/written.txt`), !readFileSync(`${d}/.git/config`, "utf8").includes("hooksPath"), !existsSync(`${d}/.git/worktrees`)].join(" ");
+const said = (r: { answers?: { before: { body: string } | null; after: { body: string } | null }[]; reason: string | null }) => r.answers?.map((a) => `${a.before?.body} / ${a.after?.body}`).join() || r.reason;
+const [a, ra] = shop("a"); console.log("COPY-1", said(await m.captureBeforeAfter(a, ra, ["word"], await headOf(a))), "|", whole(a));
+const [b, rb] = shop("b"), notes = new Set<string>(); await vis.sealEvidence(b, rb, { verify: { changed_files: ["word"] } }, notes, undefined, undefined, await headOf(b)); console.log("COPY-2", [...notes].join() || "none", "|", whole(b));
+if (vis.openCopy) {
+  const deps = { capture: vis.captureVisualEvidence, copy: (p: string, d: string, ref: string, tree: string | null) => vis.openCopy(p, d, ref, tree, undefined, async () => false) }; // a disk that has no such copy
+  const [c, rc] = shop("c"), first = said(await m.captureBeforeAfter(c, rc, ["word"], await headOf(c), { deps })); await Bun.write(`${c}/package.json`, JSON.stringify({ name: "shop", scripts: { start: "node server.cjs" } })); await Bun.$`git -C ${c} commit -qam plain`;
+  console.log("COPY-3", first, "|", said(await m.captureBeforeAfter(c, rc, ["word"], await headOf(c), { deps })), "|", whole(c), existsSync(`${rc}/before_after/base-tree`), existsSync(`${rc}/before_after/head-tree`));
+}
+// The switch: the start script writes a file outside the copy, which only a start can do. `at` is the loki.yaml of the base commit, `change` the one the change brings.
+const start = async (n: string, at: string | null, change: string | null, env: Record<string, string> = {}) => {
+  const [d, run] = shop(n), out = `${cp}/${n}.outside`, notes = new Set<string>(), old = { ...process.env };
+  await Bun.write(`${d}/package.json`, JSON.stringify({ name: "shop", scripts: { start: `echo x >> '${out}'; node server.cjs` } }));
+  if (at === null) await Bun.$`rm ${d}/loki.yaml`; else await Bun.write(`${d}/loki.yaml`, at);
+  await Bun.$`git -C ${d} commit -qam base`; const base = await headOf(d);
+  if (change !== null) { await Bun.write(`${d}/loki.yaml`, change); await Bun.$`git -C ${d} add loki.yaml`; await Bun.$`git -C ${d} commit -qm change`; }
+  Object.assign(process.env, env);
+  try {
+    const pr = await m.captureBeforeAfter(d, run, ["word"], base); await vis.sealEvidence(d, run, { verify: { changed_files: ["word"] } }, notes, undefined, undefined, base);
+    return [existsSync(out) ? `started ${readFileSync(out, "utf8").trim().split("\n").length}` : "not started", m.plainWhy(pr.reason ?? "").includes("verify.start_app: true in loki.yaml") ? "pull request says it" : "-", [...notes].some((x) => /^visual evidence skipped: .*verify\.start_app: true in loki\.yaml/.test(x)) ? "receipt says it" : "-"].join(", ");
+  } finally { process.env = old; }
+};
+const yes = "verify:\n  start_app: true\n", no = "verify:\n  start_app: false\n";
+console.log("START-1", await start("s1", null, null)); console.log("START-2", await start("s2", yes, no)); console.log("START-3", await start("s3", null, yes), "|", await start("s4", no, yes)); console.log("START-4", await start("s5", null, null, { LOKI_IN_CONTAINER: "1" }));
+{ const [d, run] = shop("s6"), notes = new Set<string>(); await vis.sealEvidence(d, run, { verify: { changed_files: ["word"] } }, notes); console.log("START-5", said(await m.captureBeforeAfter(d, run, ["word"], "no-such-commit")), "|", [...notes].join()); }
+TS
+CP1="$(cd "$ROOT/loki-ts" && ROOT="$ROOT" CP="$CP" bun "$CP/rows.ts" 2>&1)"
+has "COPY-1 a start script that empties node_modules and sets up git hooks runs in a copy of each version: both answer, and the person's folder is as it was" "$CP1" "COPY-1 dep lib-1 old / dep lib-1 new | true true true true true"
+has "COPY-2 the receipt's own pictures are taken in a copy too" "$CP1" "COPY-2 none | true true true true true"
+has "COPY-3 a disk that cannot copy: an app whose start cleans is not started and it is said why; another one runs on links and empties only them" "$CP1" "COPY-3 the app was not started: its start command installs, cleans or generates files, and this disk cannot give it a copy of node_modules of its own | dep lib-1 new / dep lib-1 new | true true true true true false false"
+has "START-1 without verify.start_app Loki starts nothing: a start script that writes outside the copy wrote nothing, and both places name the setting" "$CP1" "START-1 not started, pull request says it, receipt says it"
+has "START-2 with verify.start_app: true at the base commit the app starts as before, once for each picture run" "$CP1" "START-2 started 3, -, -"
+has "START-3 a change that turns the setting on does not turn it on for itself" "$CP1" "START-3 not started, pull request says it, receipt says it | not started, pull request says it, receipt says it"
+has "START-4 inside a container the app starts without the setting" "$CP1" "START-4 started 3, -, -"
+has "START-5 a base commit that cannot be read allows nothing, whatever the folder says" "$CP1" "START-5 the app was not started"
 
 # ---- C1: attestation bundle (LOKI_ATTEST=1 at seal, loki proof bundle --attest after the fact) ----
 C1="$T/c1"
@@ -1632,6 +1687,62 @@ mkdir -p "$T/badkey" && printf 'junk\n' > "$T/badkey/k.pem"
 usg="$(cd "$ROOT/loki-ts" && env -u LOKI_RECEIPT_SIGNING_KEY LOKI_RECEIPT_SIGNING_KEY_FILE="$T/badkey/k.pem" bun --no-env-file -e 'const { unsignedNote } = await import("./src/util/receipt_signer.ts"); const { endOfRun } = await import("./src/engine10/output.ts"); const r = { v: 1, run_id: "r", at: "", label: "VERIFIED", verdict: "VERIFIED", ended: "finished", cause: null, done: "d", left: [], who: "you", next: { say: "s", command: null }, pr_url: null, tree: null, cost_usd: null }; const note = unsignedNote({ verification: { jwt: null } }); console.log(endOfRun(r, { unsigned: note }).slice(0, 2).join(" / ")); console.log(unsignedNote({ verification: { jwt: "a.b.c" } }) === null);' 2>&1)"
 grep -q '^Outcome: *VERIFIED / Signed: *no: this receipt is not signed, so loki verify will not accept it (signing key is not a valid PEM private key). To mend the key, set LOKI_RECEIPT_SIGNING_KEY_FILE' <<< "$usg" && [ "$(tail -1 <<< "$usg")" = true ] \
     && ok "an unsigned receipt is said beside the outcome, with how to mend the key" || bad "unsigned note: $usg"
+
+# loki receipt verify --pr: a supplier's receipt comment against the key they gave, with a stub gh.
+# Plants: drop the head comparison (moved head passes); drop the repository test (the other repository's receipt passes).
+RV="$T/rv"; mkdir -p "$RV/bin" "$RV/gh" "$RV/home" "$RV/mine" "$RV/other"
+cat > "$RV/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+    "api repos/o/r/pulls/7") cat "$GH_FIX/pr.json" ;;
+    "api repos/o/r/issues/7/comments"*) cat "$GH_FIX/comments" ;;
+    *) exit 1 ;;
+esac
+GH
+chmod +x "$RV/bin/gh"
+cat > "$RV/mk.ts" <<'TS'
+// mk.ts <out> <repo> [verdict]: a receipt for <repo> signed by LOKI_RECEIPT_SIGNING_KEY_FILE, as the comment line gh prints, and its public key.
+import { readFileSync, writeFileSync } from "node:fs";
+const root = process.env.RT_ROOT!, [out, repo, verdict = "VERIFIED"] = process.argv.slice(2) as [string, string, string?], src = `${root}/loki-ts/src`;
+const v = await import(`${src}/engine10/verify_cmd.ts`), sg = await import(`${src}/util/receipt_signer.ts`), d = await import(`${src}/features/receipt_dsse.ts`), s = await import(`${src}/util/receipt_surface.ts`);
+const r = JSON.parse(readFileSync(`${root}/skills/fixtures/demo-receipt/receipt.json`, "utf8"));
+delete r.log_seal; delete r.verification; delete r.receipt_sha256;
+r.proof = (await import(`${root}/tests/min/fixtures/proof.ts`)).PROOF;
+r.repo = repo; r.run_id = "e10-rv-1"; r.verdict = verdict; r.receipt_sha256 = v.computeReceiptHash(r);
+const k = sg.signReceipt(r.run_id, r.receipt_sha256); r.verification = { jwt: k.jwt, kid: k.kid };
+const env = JSON.stringify(d.signEnvelope(r, sg.loadSigningKey(false)!, k.kid));
+const body = s.renderReceiptComment({ verdict, draft: false, draftReason: null, notProven: [], receiptSha256: null, runId: r.run_id, passport: { envelope: env, jwk: "{}", kid: k.kid, head: r.head_sha } });
+writeFileSync(`${out}/comment.json`, `${JSON.stringify(body)}\n`);
+const e = JSON.parse(env), i = Math.floor(e.payload.length / 2);
+e.payload = e.payload.slice(0, i) + (e.payload[i] === "A" ? "B" : "A") + e.payload.slice(i + 1);
+writeFileSync(`${out}/changed.json`, `${JSON.stringify(body.replace(env, JSON.stringify(e)))}\n`);
+TS
+rvmk() { (cd "$ROOT/loki-ts" && HOME="$RV/home" RT_ROOT="$ROOT" LOKI_RECEIPT_SIGNING_KEY_FILE="$RV/$1.pem" bun --no-env-file "$RV/mk.ts" "$RV/$1" "$2" ${3:+"$3"} && HOME="$RV/home" LOKI_RECEIPT_SIGNING_KEY_FILE="$RV/$1.pem" bun --no-env-file src/cli.ts receipt key > "$RV/$1/key.jwk") 2>&1; }
+rvmk mine o/r; rvmk other o/elsewhere
+mkdir -p "$RV/low"; cp "$RV/mine.pem" "$RV/low.pem"; rvmk low o/r NOT_PROVEN
+RV_HEAD="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["head_sha"])' "$FX/receipt.json")"
+rvhead() { printf '{"head":{"sha":"%s","repo":{"full_name":"o/r"}},"base":{"repo":{"full_name":"o/r"}}}' "$1" > "$RV/gh/pr.json"; }
+rv() { rvo="$(cd "$RV" && HOME="$RV/home" GH_FIX="$RV/gh" PATH="$RV/bin:$PATH" bun --no-env-file "$ROOT/loki-ts/src/cli.ts" receipt verify --pr https://github.com/o/r/pull/7 "$@" 2>&1)"; rvc=$?; }
+rvrow() { # rvrow <name> <exit> <text the output holds> [text it must not hold]
+    if [ "$rvc" = "$2" ] && grep -qF -- "$3" <<< "$rvo" && { [ -z "${4:-}" ] || ! grep -qF -- "$4" <<< "$rvo"; }; then ok "receipt verify --pr: $1"; else bad "receipt verify --pr: $1: rc=$rvc $rvo"; fi
+}
+rvhead "$RV_HEAD"; cp "$RV/mine/comment.json" "$RV/gh/comments"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "a good receipt is signed by that key for the head, label shown" 0 "Label in the receipt: VERIFIED"
+rv --pubkey "$RV/mine/key.jwk" --json; rvrow "--json gives the same facts" 0 '"outcome": "signed"'
+rv --pubkey "$RV/other/key.jwk"; rvrow "the wrong key does not check" 1 "not signed by the key you gave" "Label in the receipt"
+rv; rvrow "without --pubkey it refuses and says why" 64 "A key on this machine says nothing"
+cp "$RV/mine/changed.json" "$RV/gh/comments"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "a changed byte does not check" 1 "DOES NOT CHECK" "Label in the receipt"
+cp "$RV/mine/comment.json" "$RV/gh/comments"; rvhead "$(printf 'c%.0s' {1..40})"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "a moved head cannot be decided and names both commits" 2 "is for commit $RV_HEAD, and the head of the pull request is now cccccccc" "VERIFIED"
+rvhead "$RV_HEAD"; cp "$RV/other/comment.json" "$RV/gh/comments"
+rv --pubkey "$RV/other/key.jwk"; rvrow "another repository's valid receipt pasted in does not check" 1 "for the repository o/elsewhere" "Label in the receipt"
+cp "$RV/low/comment.json" "$RV/gh/comments"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "a label that is not verified is shown and exits 4" 4 "Label in the receipt: NOT PROVEN"
+cat "$RV/mine/comment.json" >> "$RV/gh/comments"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "two receipts for the head that disagree cannot be decided" 2 "they disagree" "Label in the receipt"
+: > "$RV/gh/comments"
+rv --pubkey "$RV/mine/key.jwk"; rvrow "no receipt comment cannot be decided" 2 "no receipt comment"
 
 out="$(cd "$ROOT/loki-ts" && LOKI_CONTROL=0 bun --no-env-file "$ROOT/tests/min/fixtures/receipt-card.ts" "$ROOT" 2>&1)" && ok "receipt card rows" || bad "receipt card rows: $(printf '%s\n' "$out" | grep -v '^PASS' | head -3)"
 

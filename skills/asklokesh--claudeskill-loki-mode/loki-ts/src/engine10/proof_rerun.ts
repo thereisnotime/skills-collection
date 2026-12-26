@@ -7,8 +7,8 @@ import { HOSTILE_HELPER_SH, HOSTILE_ROWS } from "../features/hostile_input.ts";
 import { defaultBudgetsOn, hangWatchS } from "./types.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
-import { withheldDir, withheldFile, withheldPath } from "../util/withheld.ts";
+import { tmpdir } from "node:os"; import { loadProfile } from "../runner/repo_profile.ts"; import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { inStore, withheldDir, withheldFile, withheldPath } from "../util/withheld.ts";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { cleanupSessionScratch, createSessionScratch, hangReason, scratchSessionEnv, TASK_MEMORY_SUBDIR, withScratchMarker } from "../runner/worker_proc.ts";
 import { run } from "../util/shell.ts";
@@ -20,9 +20,9 @@ import { maskCaptured, maskForModel, maskOutbound, redactSecrets } from "../util
 import { issueRunBrief } from "./types.ts";
 import { GAUGE_MIN_RUNS, type Gauge, gaugeLine, gaugeRuns, type GaugeSide, judged, type NumberAsk, numberAsks, sideOf } from "../util/gauge.ts";
 import { declaredPackages, isDependencyManifest, LOCKFILE_RE, repositoryPackages } from "../util/lock_ecosystems.ts";
-import { changedSymbols, checkKey as checkRecordKey, type CheckRecord, classifyCheck, CODE_FILE_EXT, DOC_FILE, firstError, NO_TESTS_REASON, plainTestEnv, readChecks, saveCheck, skipped, stripAnsi } from "../util/check_result.ts";
+import { changedSymbols, codeText, sameCode, declaredNames, checkKey as checkRecordKey, type CheckRecord, classifyCheck, CODE_FILE_EXT, DOC_FILE, holdsCode, firstError, NO_TESTS_REASON, plainTestEnv, readChecks, saveCheck, skipped, stripAnsi } from "../util/check_result.ts";
 import { errorsById, failedCount } from "./failures.ts";
-import { holdItemId } from "./hold_labels.ts"; import { type Candidate, whyNot } from "../util/label_gate.ts"; import type { ServedRun } from "../util/mutation_proof.ts";
+import { holdItemId } from "./hold_labels.ts"; import { type Candidate, whyNot } from "../util/label_gate.ts"; import { symbolSpans } from "../util/context_pack.ts"; import { answersStated, type Branch, type ChangedSource, markBranches, type Near, type NearKind, type StatedCall } from "../util/base_stubs.ts";  import type { ServedRun } from "../util/mutation_proof.ts";
 import type { ItemSettledData, RunContext, StageName } from "./types.ts";
 import { isTestFile, isTestSidePath, TEST_SIDE_DIR_RE } from "../util/test_file_text.ts";
 import { escapeRegex } from "../util/regex_escape.ts";
@@ -56,6 +56,14 @@ export function labelAsks(provider: string, intake: Record<string, unknown> | un
   const listed = issueAcceptanceOf(intake), own = listed.length ? listed : issueRunBrief(provider, intake?.["source"], env) ? fallbackLines(plan, intake, env).lines : [];
   let needs: string[] = []; if (own.length) needs = neededOrUnread(repoDir);
   return { asks: own.length && needs.length ? [...own, FRESH_INSTALL_ASK] : own, source: listed.length ? "issue" : own.length ? fallbackLines(plan, intake, env).source : "plan", needs };
+}
+/** The numbered items a session that did not write the change is given: the lines the label is checked against. A request that states none is given whole as item 1,
+ *  so nothing it asks for is lost behind its first line; the numbers stay those of labelAsks. A run whose label has no list gets the plan's or the promise's lines. */
+export function proverAsks(provider: string, intake: Record<string, unknown> | undefined, plan: unknown, repoDir: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const la = labelAsks(provider, intake, plan, repoDir, env); if (la.asks.length && la.source !== "title") return la.asks;
+  const f = fallbackLines(plan, intake, env); if (!la.asks.length && f.source !== "title" && f.lines.length) return f.lines;
+  const whole = String(intake?.["task"] ?? "").replace(/^\s*#+\s*/, "").replace(/[\x00-\x1f\x7f]+/g, " ").replace(/\s+/g, " ").trim();
+  return [...(whole ? [whole] : f.lines), ...(la.asks.includes(FRESH_INSTALL_ASK) ? [FRESH_INSTALL_ASK] : [])];
 }
 /** A tree object of the working tree as it stands (tracked changes and new files, ignores respected), built in a throwaway index so the real index is
  *  never touched. Lets the acceptance check read the uncommitted change with `git diff <base> <tree>`. Null when git cannot build it. */
@@ -642,8 +650,9 @@ function maskScript(text: string): string {
  *  puts the previous attempt's kept proof script, with the setup files kept beside it, in this run's folder and the prover's scratch, but only when the
  *  script's bytes still hash to the sha256 that attempt's own proof re-run recorded (proof-rerun.json `script`). Loki then runs it against the new head
  *  exactly as it runs a script a prover wrote; seal runs it again as it always does. Returns the attempt it came from, or null (the prover writes anew): also
- *  for a script or setup file an older Loki kept with a secret in it, which is never copied on. */
-export function reusePriorProof(runDir: string, scratchDir: string): { from: string; sha256: string } | null {
+ *  for a script or setup file an older Loki kept with a secret in it, which is never copied on. outside: that attempt recorded that a session that did not
+ *  write the change wrote these bytes, and this run records it too, for the attempt after it. */
+export function reusePriorProof(runDir: string, scratchDir: string): { from: string; sha256: string; outside?: true } | null {
   try {
     const c = (JSON.parse(readFileSync(join(runDir, "continue.json"), "utf8")) as { continues?: { run_id?: unknown; fix_run?: unknown; proof?: { path?: unknown; sha256?: unknown } } }).continues;
     const from = c?.run_id, path = c?.proof?.path, sha = c?.proof?.sha256;
@@ -656,8 +665,15 @@ export function reusePriorProof(runDir: string, scratchDir: string): { from: str
     const kept = withheldDir(runDir);
     for (const d of [kept, scratchDir]) writeFileSync(join(d, PROOF_SCRIPT), bytes, { mode: 0o700 });
     for (const f of HANDED) { try { const su = join(dirname(path), f); if (existsSync(su)) for (const d of [kept, scratchDir]) copyFileSync(su, join(d, f)); } catch { /* a script that needs it says so */ } }
-    return { from, sha256: sha };
+    const outside = inStore(path) && proverShaIn(dirname(path)) === sha; if (outside) noteProverScript(runDir);
+    return { from, sha256: sha, ...(outside ? { outside: true as const } : {}) };
   } catch { return null; }
+}
+/** Beside the kept script: the sha256 of the one a separate prover session wrote. It lies in the store no session can open; a script with other bytes, or with no record, has no known author. */
+const PROVER_RECORD = "proof-author.json";
+const proverShaIn = (dir: string): string | null => { try { const r = JSON.parse(readFileSync(join(dir, PROVER_RECORD), "utf8")) as { prover?: unknown }; return typeof r.prover === "string" ? r.prover : null; } catch { return null; } };
+export function noteProverScript(runDir: string): void {
+  try { writeFileSync(withheldPath(runDir, PROVER_RECORD), `${JSON.stringify({ prover: createHash("sha256").update(readFileSync(withheldPath(runDir, PROOF_SCRIPT))).digest("hex") })}\n`, { mode: 0o600 }); } catch { /* no record: a later attempt has a prover write its own */ }
 }
 /** A reused script that could not be run at all (refused, or no check line and no exit 0): the run writes its proof anew. A failing check is a real result. */
 export const reusedProofDidNotStart = (pr: ProofRerun | null): boolean => !pr || !!pr.refused || (pr.proved + pr.failed === 0 && pr.exit !== 0);
@@ -896,26 +912,69 @@ export function settleCheck(ctx: Pick<RunContext, "emit"> & { repoDir?: string; 
   if (r.ran?.result === "pass") { c.result = "pass"; c.n = r.ran.n; delete c.reason; }
   else if (r.ran && /\bexpect\(|assert/i.test(r.why) && !onBase()) { c.result = "fail"; c.first_error = r.why; c.reason = r.why; delete c.n; }
   else if (r.why) c.reason = r.ran ? r.why : `${NO_TESTS_REASON}: ${r.why}`; else return;
-  const d: ItemSettledData = { item: holdItemId(name), what: r.ran?.result === "pass" ? `${name} ran ${r.ran.by === "proof" ? "in Loki's own run of the proof" : "with what it asks for"}: ${r.ran.n} passed` : `${name}: ${r.why}`, by: "check", settled: r.ran?.result === "pass", key: r.ran ? { tree: r.ran.tree, cwd: r.ran.cwd, command: r.ran.command, vars: r.ran.vars } : null }; ctx.emit("item.settled", stage, { ...d });
+  const d: ItemSettledData = { item: holdItemId(name), what: r.ran?.result === "pass" ? `${name} ran ${r.ran.by === "proof" ? "in Loki's own run of the proof" : `with what it asks for${r.ran.migrated ? `, on the tables \`${r.ran.migrated}\` made` : ""}`}: ${r.ran.n} passed` : `${name}: ${r.why}`, by: "check", settled: r.ran?.result === "pass", key: r.ran ? { tree: r.ran.tree, cwd: r.ran.cwd, command: r.ran.command, vars: r.ran.vars } : null }; ctx.emit("item.settled", stage, { ...d });
 }
 export interface UnrunTest { path: string; cmd: string; args: string[]; cwd: string }
 /** THE one place that starts a database or a cache for a test: new and empty for this one command, with the variables that name it and those the proof gave the test
  *  (`given`), and stopped when the command ended, also when it was cut (runProofScript). Exit 97 and 98: PostgreSQL, Redis did not start. */
-function runServed(runDir: string, need: ReturnType<typeof serviceNames>, given: Record<string, string>, t: Omit<UnrunTest, "path">, env: NodeJS.ProcessEnv, signal?: AbortSignal, o: { extra?: Record<string, string>; limitS?: number } = {}): ReturnType<typeof runProofScript> {
-  const quote = (x: string): string => `'${x.replace(/'/g, "'\\''")}'`;
+function runServed(runDir: string, need: ReturnType<typeof serviceNames>, given: Record<string, string>, t: Omit<UnrunTest, "path">, env: NodeJS.ProcessEnv, signal?: AbortSignal, o: { extra?: Record<string, string>; limitS?: number; first?: Migrate } = {}): ReturnType<typeof runProofScript> {
+  const quote = (x: string): string => `'${x.replace(/'/g, "'\\''")}'`, m = o.first;
+  const migrate = m ? [`_loki_migrate() { ( cd ${quote(m.dir)} && ${m.command} ) > "$1/migrate.log" 2>&1 </dev/null; }`, ...m.urls.map((n) => `export ${n}="$DATABASE_URL"`), // a value of the example file is given only when the first try names it, and only to the migrate command
+    `_loki_migrate "$1" || ( ${Object.entries(m.example).map(([n, v]) => `if grep -qw ${n} "$1/migrate.log"; then export ${n}=${quote(v)}; fi; `).join("")}_loki_migrate "$1" ) || { grep -v '^[[:space:]]*$' "$1/migrate.log" | tail -n 5; exit 96; }`] : [];
   const script = [`. "$LOKI_SCRATCH/${PROOF_HELPER}"`, "trap loki_services_stop EXIT", ...Object.entries(given).map(([n, v]) => `export ${n}=${quote(v)}`), ...(need.postgres.length ? ['loki_pg_start "$1" || exit 97'] : []), ...(need.redis.length ? ['loki_redis_start "$1" || exit 98'] : []),
-    ...need.postgres.filter((n) => !/^PG/.test(n)).map((n) => `export ${n}="$DATABASE_URL"`), ...need.redis.filter((n) => !/^REDIS_(HOST|PORT)$/.test(n)).map((n) => `export ${n}="$REDIS_URL"`), [t.cmd, ...t.args].map(quote).join(" ")].join("\n");
+    ...need.postgres.filter((n) => !/^PG/.test(n)).map((n) => `export ${n}="$DATABASE_URL"`), ...need.redis.filter((n) => !/^REDIS_(HOST|PORT)$/.test(n)).map((n) => `export ${n}="$REDIS_URL"`), ...migrate, [t.cmd, ...t.args].map(quote).join(" ")].join("\n");
   return runProofScript(env, signal, runDir, async (dir) => { const f = join(dir, "test-with-services.sh"); writeFileSync(f, script, { mode: 0o700 }); return { script: f, cwd: t.cwd, extra: { ...PLAIN_OUT, CI: "1", ...o.extra }, ...(o.limitS ? { limitS: o.limitS } : {}) }; });
+}
+/** A database with no tables: PostgreSQL's own words for a relation or a schema that is not there. */
+const NO_TABLES = /\brelation "[^"\n]+" does not exist|\bschema "[^"\n]+" does not exist|\bUndefinedTable\b|\b42P01\b|The table `[^`\n]+` does not exist in the current database/;
+/** The repository's own command that makes its tables (`dir`: where it runs), the address names its code reads, and the values its example settings file gives. */
+interface Migrate { dir: string; command: string; shown: string; urls: string[]; example: Record<string, string> }
+const MIGRATE_SCRIPTS = ["migrate", "db:migrate", "migrate:up", "db:migrate:up", "migrate:latest", "db:migrate:latest", "migrate:run", "migration:run", "migrations:run", "db:migration:run", "migrate:deploy", "db:migrate:deploy", "db:deploy"];
+const DB_NAME = /DB|DATABASE|POSTGRES|^PG|SQL/, OWN_HOST = /["']?host["']?\s*:\s*["'`](?!0\.0\.0\.0["'`]|::["'`])[^"'`\n]+["'`]/i;
+/** A database address written out in the code. One that stands behind an environment variable on its line is only the value for when that is not set, and Loki sets it. */
+const ownAddress = (src: string): boolean => src.split("\n").some((l) => { const i = l.search(/\b(?:postgres(?:ql)?|cockroachdb|mysql|mariadb|mongodb(?:\+srv)?):\/\/[^"'`\s]/i); return i >= 0 && !/^\s*(?:\/\/|\*|#)/.test(l) && !/\benv\b[^;]*(?:\|\||\?\?)[^;]*$/.test(l.slice(0, i)); });
+/** The migrate command for the package at `cwd`, or why Loki does not run it. It writes to a database, so it runs only when every address the package's code can take a
+ *  database from is one Loki sets to its own empty one: a separate host name, an address written into the code or a settings file read over the environment could be the
+ *  person's own database. Null: the package declares no such command. */
+export function migrateCommand(cwd: string): Migrate | string | null {
+  let scripts: Record<string, unknown> = {}; try { scripts = (JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, unknown> }).scripts ?? {}; } catch { return null; }
+  const name = MIGRATE_SCRIPTS.find((n) => typeof scripts[n] === "string"), prisma = !name && existsSync(join(cwd, "prisma", "migrations")); if (!name && !prisma) return null;
+  const shown = name ? `npm run ${name}` : "npx prisma migrate deploy", no = (why: string): string => `Loki did not run the repository's \`${shown}\` first: ${why}`;
+  if (name && /\.env\b|:\/\/|\b(?:drop|reset|fresh|refresh)\b|\bmigrate dev\b/i.test(String(scripts[name]))) return no("the script names its own settings file or address, or empties a database");
+  let files: string[]; try { files = safeGit(cwd, ["ls-files", "-co", "--exclude-standard", "--", "."]).split("\n").filter((f) => /\.(?:[cm]?[jt]sx?|json|prisma|ya?ml|toml)$/.test(f) && !/(?:^|\/)(?:package-lock|package|tsconfig[^/]*)\.json$|-lock\.yaml$/.test(f) && !isTestFile(f) && !isTestSidePath(f)); } catch { return null; }
+  const urls = new Set<string>(), text = (f: string): string => { try { return statSync(join(cwd, f)).size > 1_000_000 ? "" : readFileSync(join(cwd, f), "utf8"); } catch { return ""; } };
+  for (const f of files) {
+    const src = text(f); if (!src) continue;
+    if (ownAddress(src)) return no(`${f} names a database address of its own`);
+    if (OWN_HOST.test(src) && /postgres|\bpg\b|database|knex|sequelize|typeorm/i.test(src)) return no(`${f} names a database host of its own`);
+    if (/override\s*:\s*true/.test(src) && /dotenv/.test(src)) return no(`${f} reads a settings file over the values Loki gives`);
+    const n = serviceNames(src.replace(/\benv\(\s*["']([A-Z][A-Z0-9_]*)["']\s*\)/g, "process.env.$1")), own = n.other.find((x) => DB_NAME.test(x) && /_(?:HOST|PORT)$/.test(x)); if (own) return no(`${f} takes the database's address from ${own}`);
+    for (const x of n.postgres) if (!/^PG(?:HOST|PORT)$/.test(x)) urls.add(x); else urls.add("DATABASE_URL");
+  }
+  if (!urls.size) return no("no file of the package reads a database address Loki can set");
+  const example: Record<string, string> = {};
+  for (const f of [".env.example", ".env.sample", ".env.template"]) for (const l of text(f).split("\n")) { const m = /^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)=(.*)$/.exec(l), v = m?.[2]!.trim().replace(/^(["'])(.*)\1$/, "$2"); if (m && v && !(m[1]! in example) && !DB_NAME.test(m[1]!) && !CONNECTION_ENV.test(m[1]!) && !urls.has(m[1]!)) example[m[1]!] = v; }
+  return { dir: cwd, command: name ? `npm run --silent ${name}` : "npx --no-install prisma migrate deploy", shown, urls: [...urls].sort(), example };
+}
+/** runServed, and once more on another new database with the repository's own migrations run first when the test failed because the empty one has no tables. `made`: the
+ *  command that made them. `no`: why there are none (Loki did not run it, or it failed). A test that makes its own tables, or fails for another reason, runs once. */
+async function runWithTables(...a: Parameters<typeof runServed>): Promise<{ r: Awaited<ReturnType<typeof runServed>>; made?: string; no?: string }> {
+  const [runDir, need, given, t, env, signal, o] = a, r = await runServed(...a);
+  if (!r?.ran || r.exit === 0 || r.timedOut || r.exit === 97 || r.exit === 98 || !need.postgres.length || !NO_TABLES.test(r.text)) return { r };
+  const m = migrateCommand(t.cwd); if (m === null) return { r, no: "" }; if (typeof m === "string") return { r, no: m };
+  const again = await runServed(runDir, need, given, t, env, signal, { ...o, first: m });
+  if (again?.exit === 96) return { r: again, no: `the repository's \`${m.shown}\` failed on the empty database: ${again.text.trim().split("\n").slice(-5).join(" ").slice(0, 300)}` };
+  return { r: again, made: m.shown };
 }
 /** How a test file's check got its result on this tree, for a run of the same file in a copy of the base commit (seal.ts failThenPass): with its own new services and
  *  the same variables. Null: the check needed none, so the plain run is the same. A service that does not start gives no exit code, which is no result. */
 export function servedLikeCheck(repoDir: string, runDir: string, env: NodeJS.ProcessEnv = process.env, signal?: AbortSignal): (path: string) => ServedRun | null {
   const tree = resultTree(repoDir), ran = tree ? readChecks(runDir).filter((r) => r.tree === tree && r.result !== "not_run" && r.vars.length > 0) : [];
   return (path) => {
-    if (!ran.some((r) => r.name === path)) return null;
+    const mine = ran.filter((r) => r.name === path); if (!mine.length) return null;
     let src = ""; try { src = readFileSync(join(repoDir, path), "utf8"); } catch { return null; }
     const need = serviceNames(src), given = proofVars(runDir, tree!, path);
-    return async (c) => { const r = await runServed(runDir, need, given, c, env, signal, { extra: c.env, limitS: Math.max(1, Math.floor(c.ms / 1000)) }); return { status: !r?.ran || signal?.aborted || r.timedOut || r.exit === 97 || r.exit === 98 ? null : r.exit, output: r?.text ?? "" }; };
+    return async (c) => { const { r, no } = await runWithTables(runDir, need, given, c, env, signal, { extra: c.env, limitS: Math.max(1, Math.floor(c.ms / 1000)) }), bare = r?.exit === 96 || (no !== undefined && mine.some((x) => x.migrated)); /* tables the change's side had and this side could not get: no result, never a failure without the change */ return { status: bare || !r?.ran || signal?.aborted || r.timedOut || r.exit === 97 || r.exit === 98 ? null : r.exit, output: r?.text ?? "" }; };
   };
 }
 /** One test file that ran no test by itself: the proof's result for it on this tree, else one run by Loki of the whole file, with the services it asks for and
@@ -927,12 +986,12 @@ export async function testFileResult(repoDir: string, runDir: string, tree: stri
   const need = serviceNames(src), given = tree ? proofVars(runDir, tree, t.path) : {}, names = [...new Set([...need.postgres, ...need.redis, ...Object.keys(given)])], missing = need.other.filter((n) => !(n in given) && !(n in plainTestEnv(env)));
   const asks = missing.length ? `it needs ${missing.join(", ")}, which is not set here` : "";
   if (!names.length || !tree) return { ran: null, why: asks };
-  const r = await withTrackedRestored(repoDir, () => runServed(runDir, need, given, t, env, signal), (p) => noteHarnessRestored(runDir, p), env);
+  const { r, made, no } = await withTrackedRestored(repoDir, () => runWithTables(runDir, need, given, t, env, signal), (p) => noteHarnessRestored(runDir, p), env);
   if (!r?.ran) return { ran: null, why: "" };
   const what = [need.postgres.length ? "PostgreSQL" : "", need.redis.length ? "Redis" : ""].filter(Boolean).join(" and "), down = r.exit === 97 ? "PostgreSQL" : r.exit === 98 ? "Redis" : null;
-  const c = classifyCheck({ kind: "test", ok: r.exit === 0, cut: r.timedOut, missing: false, out: r.text, path: t.path, streams: { stdout: r.stdout, stderr: r.stderr } }), result = down || (c.result === "pass" && !c.n) ? "not_run" : c.result, error = [...errorsById(r.text).values()].flat()[0] ?? firstError(r.text);
-  const why = result === "pass" ? "" : down ? `it needs ${down}, which did not start on this machine: ${r.text.trim().split("\n").pop()!.slice(0, 160)}` : `Loki ${what ? `started an empty ${what} for it` : "ran it with what the proof gave it"} (${names.join(", ")}) and it ${result === "fail" ? `failed there: ${error.slice(0, 240) || `exit ${r.exit}`}` : r.timedOut ? "did not end" : `still ran no test${asks ? `: ${asks}` : ""}`}`;
-  const rec: CheckRecord = { v: 1, ...checkRecordKey(tree, [t.cmd, ...t.args].join(" "), relative(repoDir, t.cwd) || ".", names), name: t.path, by: "verify", result, n: result === "pass" ? c.n! : null, seconds: r.seconds, ...(why ? { reason: maskOutbound(why) } : {}), at: new Date().toISOString() };
+  const c = classifyCheck({ kind: "test", ok: r.exit === 0, cut: r.timedOut, missing: false, out: r.text, path: t.path, streams: { stdout: r.stdout, stderr: r.stderr } }), result = down || r.exit === 96 || (c.result === "pass" && !c.n) ? "not_run" : c.result, error = [...errorsById(r.text).values()].flat()[0] ?? firstError(r.text);
+  const why = result === "pass" ? "" : down ? `it needs ${down}, which did not start on this machine: ${r.text.trim().split("\n").pop()!.slice(0, 160)}` : r.exit === 96 ? `Loki started an empty ${what} for it (${names.join(", ")}), and ${no}` : `Loki ${what ? `started ${made ? `a new ${what} for it, made the tables with the repository's \`${made}\`` : `an empty ${what} for it`}` : "ran it with what the proof gave it"} (${names.join(", ")}) and it ${result === "fail" ? `failed there: ${error.slice(0, 240) || `exit ${r.exit}`}${no ? `. ${no}` : ""}` : r.timedOut ? "did not end" : `still ran no test${asks ? `: ${asks}` : ""}`}`;
+  const rec: CheckRecord = { v: 1, ...checkRecordKey(tree, [t.cmd, ...t.args].join(" "), relative(repoDir, t.cwd) || ".", names), name: t.path, by: "verify", result, n: result === "pass" ? c.n! : null, seconds: r.seconds, ...(made ? { migrated: made } : {}), ...(why ? { reason: maskOutbound(why) } : {}), at: new Date().toISOString() };
   try { saveCheck(runDir, rec); } catch { /* the result still counts for this reading */ }
   return { ran: result === "not_run" ? null : rec, why: rec.reason ?? "" };
 }
@@ -1193,7 +1252,176 @@ export const rowBasis = (s: { change: number; before: number } | undefined, coun
  *  change that adds no product file can read "before". The verdict never reads it. */
 export const issueRowBasis = (s: { change: number; before: number } | undefined, counted: number, head: readonly ProofCheck[] | undefined, item: string, added: readonly string[], isTest: (p: string) => boolean): "change" | "before" | undefined => rowBasis(s, counted, added.some((p) => !isTest(p)) || lineDependsOnAdded(head, item, added));
 export interface OwnProof { ok: boolean; steps: string[]; cmds: string[] /* the counted steps' commands: which changed test file a step ran (never written to the receipt) */; why?: string; seconds: number; built?: true; checks_without: number; checks_control: number; by_item?: Record<string, { change: number; before: number }>; before?: { step: string; lines: string[] }[]; without_checks?: WithoutCheck[]
-  candidates?: Candidate[] /* every step as the last rule read it, those that stand first */ }
+  candidates?: Candidate[] /* every step as the last rule read it, those that stand first */; gaps?: { unentered: string[] | null; onlyExample: boolean; unasked: string[]; /** the steps that pass only when they compare loosely */ loose: string[]; /** the functions no step asks exactly, each with what no step notices */ near: string[] } /* what the outside checks leave out (outsideOf) */ }
+/** What is taken from and put into the copies when a session that did not write the change wrote the script: the test-side files the change adds or edits go back to the
+ *  base commit, so no step passes or fails by the author's own test; the change's branches are marked; and the base commit answers the calls the request states. */
+export interface Outside { testSide: { path: string; added: boolean }[]; marked: { /** changed files nobody could read */ unread: string[]; files: { path: string; head: string; changed: ReadonlySet<number>; base: string | null }[] }; stated: StatedCall[]; /** The functions the request asks for by name that the change leaves as they were (askedNames, leftAsWas). */ named: string[]; /** With no stated call that counts: the numbers and quoted values the request writes, and the names the changed files declare. */ prose: { values: string[]; names: string[] }; answers: ReturnType<typeof answersStated>; /** The texts the request writes in quotes or as code. */ said: string[] }
+/** What a check from outside asks beyond the calls the request states, read from its own text: no run of it on the answered base commit was made. `around`: the file the statement stands in. */
+export function beyondByText(stated: readonly StatedCall[], text: string, around = "", prose: Outside["prose"] = { values: [], names: [] }): NonNullable<Candidate["beyond"]> {
+  if (stated.length === 0) return prose.values.length === 0 ? "no example" : newInput(prose, text) || newInput(prose, around) ? "asks no example" : "not known";
+  const holds = (t: string): boolean => stated.some((x) => holdsCall(x.name, x.args, t)), literal = stated.some((x) => new RegExp(`(?<![\\w$])${escapeRegex(x.name.split(".").pop()!)}\\s*\\(\\s*${LIT}`, "i").test(text));
+  return holds(text) || (!literal && holds(around)) ? "not known" : "asks no example";
+}
+/** Whether a check hands the product a value the request does not write: in a call of a name the changed files declare, in a list or a variable such a call reads, after a
+ *  program of the repository on a command line, or in the path or query of an address. A number that stands anywhere else (an exit code, a time limit) is no input. */
+export function newInput(prose: Outside["prose"], text: string): boolean {
+  const bare = (v: string): string => (/^["'`]/.test(v) ? v.slice(1, -1) : v), had = new Set(prose.values.map((v) => { const b = bare(v); return b !== "" && !Number.isNaN(Number(b)) ? String(Number(b)) : b; }));
+  const fresh = (t: string): boolean => (t.match(new RegExp(String.raw`(?<![\w.])${LIT}(?![\w.])`, "g")) ?? []).some((v) => { const b = bare(v); return !had.has(b !== "" && !Number.isNaN(Number(b)) ? String(Number(b)) : b); });
+  for (const name of prose.names) for (const m of text.matchAll(new RegExp(`(?<![\\w$])${escapeRegex(name)}\\s*(?:<[^<>()]*>)?\\(`, "g"))) {
+    let depth = 0, k = m.index + m[0].length - 1; const from = k + 1; for (; k < text.length; k++) { if ("([{".includes(text[k]!)) depth++; else if (")]}".includes(text[k]!) && --depth === 0) break; }
+    const args = text.slice(from, k); if (fresh(args)) return true;
+    for (const v of args.replace(/"[^"]*"|'[^']*'/g, "").match(/[A-Za-z_$][\w$]*/g) ?? []) {
+      const e = escapeRegex(v); for (const x of text.matchAll(new RegExp(`(?<![\\w$.])${e}\\s*(?::=|=(?!=))([^;\\n]*)|\\bfor\\b[^\\n]*?(?<![\\w$])${e}(?![\\w$])[^\\n]*?\\b(?:of|in|range)\\b([\\s\\S]{0,2000}?\\][^\\[]{0,3}[:){])`, "g"))) if (fresh(x[1] ?? x[2] ?? "")) return true;
+    }
+  }
+  for (const m of text.matchAll(/(?:^|[\s"'`=(])(?:(?:\.{0,2}\/)?[\w@./-]*\w\.(?:[cm]?[jt]sx?|py|go|rb|php|sh)|go\s+run\s+\.[\w./-]*|cargo\s+run(?:\s+(?:-q|--quiet|--offline|--release))*\s+--)\s+([^|;&\n)<>]+)/g)) if (m[1]!.split(/\s+/).some((w) => { const b = bare(w.replace(/^--?[\w-]+=/, "")); return /\d/.test(b) && !/[\\/]|^--?[a-z]/i.test(b) && !had.has(Number.isNaN(Number(b)) ? b : String(Number(b))); })) return true;
+  return [...text.matchAll(/https?:\/\/[^\s\/"'`]+(\/[^\s"'`]*)/g)].some((m) => (m[1]!.match(/(?<![\w.])-?\d+(?:\.\d+)?(?![\w.])/g) ?? []).some((v) => !had.has(String(Number(v)))));
+}
+/** The functions a request asks something of: each name written as code, in backticks or as `name(`, that its sentence says something about ("`x` must", "x() returns"), names as the place of the work
+ *  ("fix `x`", "in x()"), or lists beside such a name. A fenced or indented block, a quoted line and a line of a trace ask for nothing, and neither does any other mention ("beside `x`", "calc.ts has x()"),
+ *  nor one the words beside it make a comparison, a caller or a callee ("like `add`", "used by `x`", "not `y`"), or say is right as it is. */
+export function askedNames(task: string): string[] {
+  const text = task.replace(/^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[^\n]*$|(?![\s\S]))/gm, "").split("\n").filter((l) => !/^\s*>|^(?: {4,}|\t)\s*(?![-*+\s]|\d+[.)])|^\s*at\s.*:\d+\)?\s*$|^\s*File "[^"]*", line \d+/.test(l)).join("\n");
+  const sites: { name: string; from: number; to: number; aside: boolean; asked: boolean }[] = [];
+  for (const m of text.matchAll(/`([^`\n]+)`|(?<![\w$.`])([A-Za-z_$][\w$.]*)\(/g)) {
+    const name = m[2] ?? /^([A-Za-z_$][\w$]*(?:(?:\.|::|#)[A-Za-z_$][\w$]*)*)(?:\(.*)?$/.exec(m[1]!.trim())?.[1]; if (!name) continue;
+    let to = m.index + m[0].length; if (m[2]) for (let depth = 1; to < text.length && depth > 0 && text[to] !== "\n"; to++) { if (text[to] === "(") depth++; else if (text[to] === ")") depth--; }
+    const before = text.slice(Math.max(0, m.index - 80), m.index), after = text.slice(to, to + 80);
+    const aside = /(?:^|[\s(,])(?:like|unlike|than|(?<!such\s)as|see|not|calls|uses|(?:used|called|needed|shared|imported|read)\s+(?:by|from|in)|(?:consistent|compatible|in\s+line)\s+with|similar\s+to|instead\s+of|next\s+to|(?:do(?:es)?\s+not|don't|without|never)\s+(?:chang|touch|edit|break)\w*|leave|keep)\s+(?:(?:the|its|our|an?|existing|other|current|helper|function|method)\s+)*$/i.test(before)
+      || /^\s*(?:(?:function|method|helper)\s+)?(?:already\b|is\s+(?:fine|right|correct|unchanged|not\s+affected)\b|works\s*(?:fine|well|as|already|today|[.,;)]|$)|stays?\b|remains?\b|do(?:es)?(?:\s+(?:it|this|that|so))?\s*(?:[.,;)]|$|today\b|now\b|already\b)|(?:should|must|has\s+to|have\s+to)\s+(?:stay|remain|not\s+change)\b)/i.test(after);
+    const asked = /^\s*(?:(?:function|method|helper)\s+)?(?:in\s+\S+\s+)?(?:has|have|had|must|should|shall|will|needs?|ought|is|are|was|were|do|does|did|can|cannot|doesn't|don't|isn't|can't|returns?|gives?|prints?|rounds?|fails?|throws?|raises?|crash(?:es)?|ignores?|loses?|drops?|accepts?|takes?|hangs?|breaks?|both|also|all|too|still|never|always|only|now)\b/i.test(after)
+      || /(?:^|[\s(,])(?:fix|repair|correct|change|update|make|round|extend|rewrite|replace|rename|remove|implement|let|teach|only|such\s+as|in|inside|for|to)\s+(?:(?:the|its|our|an?|existing|function|method|helper)\s+)*$/i.test(before) || (/(?:^|\n)\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?$/.test(before) && /^\s*(?:[:.,;-]|\n|$)/.test(after));
+    sites.push({ name: name.split(/\.|::|#/).pop()!, from: m.index, to, aside, asked });
+  }
+  // "like `a` and `b`", "`a` and `b` already round": what is said of one name of a list is said of the next one, unless that one has a verb of its own
+  const joined = (i: number): boolean => i > 0 && /^\s*(?:,\s*)?(?:(?:and|or|nor|&|\/)\s+)?$/.test(text.slice(sites[i - 1]!.to, sites[i]!.from)) && sites[i]!.from > sites[i - 1]!.to, verb = (i: number): boolean => /^\s*(?:has|have|must|should|needs?|is|are|does|do|both|to)\b/i.test(text.slice(sites[i]!.to, sites[i]!.to + 20));
+  for (let i = 1; i < sites.length; i++) if (joined(i) && sites[i - 1]!.aside && !verb(i)) sites[i]!.aside = true;
+  for (let i = sites.length - 1; i > 0; i--) if (joined(i) && sites[i]!.aside) sites[i - 1]!.aside = true;
+  for (let i = 1; i < sites.length; i++) if (joined(i) && sites[i - 1]!.asked) sites[i]!.asked = true;
+  for (let i = sites.length - 1; i > 0; i--) if (joined(i) && sites[i]!.asked) sites[i - 1]!.asked = true;
+  return [...new Set(sites.filter((x) => x.asked && !x.aside).map((x) => x.name))].slice(0, 40);
+}
+/** Of these names, the functions the changed files declare whose text is the same before and after the change, each of them where several have the name. */
+function leftAsWas(files: readonly ChangedSource[], names: readonly string[]): string[] {
+  if (names.length === 0 || files.every((f) => f.base !== null && sameCode(f.base, f.head, f.path))) return []; // a change of comments leaves every function as it was
+  const bodies = (path: string, src: string | null): Map<string, string[]> => { const out = new Map<string, string[]>(), L = (src ?? "").split("\n"); for (const s of src === null ? [] : symbolSpans(path, src)) { const n = s.name.split(".").pop()!; if (names.includes(n) && !s.container && (s.name.includes(".") || /\b(?:function|def|fn|func|fun)\b|=\s*(?:async\s*)?(?:\(|[\w$]+\s*=>)/.test(L.slice(s.start - 1, s.start + 3).join("\n")))) out.set(n, [...(out.get(n) ?? []), L.slice(s.start - 1, s.end).join("\n")]); } return out; };
+  const read = files.map((f) => ({ was: bodies(f.path, f.base), is: bodies(f.path, f.head) }));
+  return names.filter((n) => read.some((r) => r.is.has(n)) && read.every((r) => (r.is.get(n) ?? []).join("\0") === (r.was.get(n) ?? []).join("\0")));
+}
+/** Whether a check's text calls the name, hands it on (`m.name`), or, in a `command` that is no program text itself, gives it to a program as a word. What a step is called is not what it does. */
+export function callsName(name: string, text: string, command = false): boolean {
+  const e = escapeRegex(name), code = text.replace(/\bloki_\w+\s+\S+\s+(?:"(?:\\.|[^"\\])*"|'[^']*')/g, " ");
+  return new RegExp(`(?<![\\w$])${e}\\s*(?:<[^<>()]*>)?\\(|\\.${e}(?![\\w$])|\\[\\s*["']${e}["']\\s*\\]`).test(code) || (command && !/(?<!\b(?:ba|da|z|k)?sh)\s-(?:[a-z]*[ecp]|-eval|-print)\s/.test(code) && new RegExp(`\\s["']?${e}["']?(?=\\s|$)`).test(code));
+}
+/** A proof script whose JavaScript compares strictly: `==` and `!=`, and the loose calls of node:assert, in each program handed to node, bun, deno or tsx on the command line or in a here document,
+ *  and in each JavaScript or TypeScript file a here document writes. A comparison with null or undefined stays, and so does every `==` of the shell, of Python and of a text. Pure. */
+export function strictJs(script: string): string {
+  const JS = String.raw`(?:(?<![\w-])(?:node|nodejs|bun|deno|tsx|ts-node)|\$\{?\w*(?:NODE|BUN)\w*\}?["']?)(?![\w-])`, spans: { from: number; to: number; q: string }[] = [];
+  for (const m of script.matchAll(new RegExp(String.raw`${JS}(?:\\\n|[^\n;|&'"])*?\s(?:-[a-z]*[ep]|--eval|--print|eval)(?:\s|=|\\\n)*(\\?["'])`, "g"))) {
+    const q = m[1]!, from = m.index + m[0].length; let to = from;
+    for (; to < script.length; to++) {
+      if (q === "'") { const more = /^'(?:\\'|"'")'/.exec(script.slice(to, to + 5)); if (more) { to += more[0].length - 1; continue; } }
+      if (script.startsWith(q, to)) break;
+      if (q === '"' && script[to] === "\\") to++;
+    }
+    if (to < script.length) spans.push({ from, to, q });
+  }
+  for (const m of script.matchAll(/^([^\n]*?)<<-?[ \t]*\\?["']?([A-Za-z_]\w*)["']?([^\n]*)\n/gm)) {
+    const line = m[1]! + m[3]!; if (!new RegExp(JS).test(line) && !/(?:>|\btee\b(?:\s+-a)?)\s*["']?[^\s"'<>|;&]*\.[cm]?[jt]sx?\b/.test(line)) continue;
+    const from = m.index + m[0].length, end = new RegExp(`^\\t*${m[2]}[ \\t]*$`, "m").exec(script.slice(from)); if (end) spans.push({ from, to: from + end.index, q: "" });
+  }
+  const puts: { at: number; end: number; text: string }[] = [], none = String.raw`(?:null|undefined|void\s+0)`;
+  for (const s of spans) {
+    let raw = script.slice(s.from, s.to); // the program as node reads it, every character in its place
+    if (s.q === "'") raw = raw.replace(/'(?:\\'|"'")'/g, (t) => `${" ".repeat(t.length - 1)}'`); else if (s.q) raw = raw.replace(/\\(["$`\\])/g, " $1");
+    const code = codeText(raw, "step.ts"), put = (at: number, len: number, text: string): void => { puts.push({ at: s.from + at, end: s.from + at + len, text }); };
+    for (const m of code.matchAll(/(?<![=!<>])[=!]=(?!=)/g)) if (!new RegExp(`^\\s*${none}(?![\\w$])`).test(code.slice(m.index + 2, m.index + 60)) && !new RegExp(`(?<![\\w$.])${none}\\s*$`).test(code.slice(Math.max(0, m.index - 60), m.index))) put(m.index + 2, 0, "=");
+    const names = ["assert", ...[...raw.matchAll(/(?:\bimport\s+(?:\*\s*as\s+)?|\b(?:const|let|var)\s+)([\w$]+)\s*(?:=\s*(?:await\s+import|require)\s*\(|\bfrom)\s*["'](?:node:)?assert["']/g)].map((m) => escapeRegex(m[1]!))], other = /["'](?:chai|vitest)["']/.test(raw); // their deepEqual is strict
+    for (const m of code.matchAll(new RegExp(`(?<![\\w$])(?:${names.join("|")})\\s*\\.\\s*(equal|notEqual|deepEqual|notDeepEqual)\\s*\\(`, "g"))) {
+      const word = m[1]!, open = m.index + m[0].length - 1; let depth = 0, k = open; for (; k < code.length; k++) { if ("([{".includes(code[k]!)) depth++; else if (")]}".includes(code[k]!) && --depth === 0) break; }
+      if ((other && /deep/i.test(word)) || new RegExp(`^\\s*${none}\\s*,|,\\s*${none}\\s*(?:,|$)`).test(code.slice(open + 1, k))) continue;
+      put(m.index + m[0].indexOf(word), word.length, word.replace(/Equal$|^equal$/, "StrictEqual").replace(/^S/, "s"));
+    }
+    for (const m of raw.matchAll(/\{[^{}]*\}\s*(?:=\s*(?:await\s+import|require)\s*\(|\bfrom)\s*["'](?:node:)?assert(?=["'])/g)) put(m.index + m[0].length, 0, "/strict"); // import { equal } from "node:assert"
+  }
+  let out = script; const seen = new Set<number>(); for (const p of puts.sort((a, b) => b.at - a.at)) if (!seen.has(p.at)) { seen.add(p.at); out = out.slice(0, p.at) + p.text + out.slice(p.end); }
+  return out;
+}
+/** The lines a change writes in a file as it is now, from the -U0 diff of that file alone: each added line that holds code, and where only code was taken out, the line before the place. */
+function changedLines(diffU0: string, base: string, head: string, path: string): Set<number> {
+  const out = new Set<number>(), was = codeText(base, path).split("\n"), is = codeText(head, path).split("\n"), text = head.split("\n"); let old = 0, now = 0, minus = 0, plus = 0;
+  // A line inside a text of several lines (a query, a page) is code too, when that text is no docstring: a letter changed there changes what the program holds.
+  const code = (i: number): boolean => { if (is[i]?.trim()) return true; if (!text[i]?.trim()) return false; let k = i; while (k > 0 && !is[k]!.trim()) k--; return !/^\s*[rRuUbB]*(?:"""|''')/.test(text[k]!) && !sameCode(head, [...text.slice(0, i), `${text[i]}x`, ...text.slice(i + 1)].join("\n"), path); };
+  for (const l of diffU0.split("\n")) {
+    if (minus === 0 && plus === 0) { const h = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(l); if (h) { old = Number(h[1]); minus = Number(h[2] ?? 1); now = Number(h[3]); plus = Number(h[4] ?? 1); if (plus === 0 || !is.slice(now - 1, now - 1 + plus).some((_, i) => code(now - 1 + i))) { if (was.slice(old - 1, old - 1 + minus).some((x) => x.trim())) out.add(Math.max(1, now)); } } continue; }
+    if (l.startsWith("-")) minus--; else if (l.startsWith("+")) { if (code(now - 1)) out.add(now); now++; plus--; }
+  }
+  return out;
+}
+/** Which step wrote each line of the marks' log, when the helper writes its step log into the same file (LOKI_STEP_LOG): what is entered between a step's start and its end is that step's, and what
+ *  is entered outside every step (a server that starts, a table that is filled) is what each later step stands on. A step whose window cannot be found gets the whole log. */
+export function enteredBy(log: string, checks: readonly ProofCheck[]): { whole: Set<string>; of: (c: ProofCheck) => Set<string> } {
+  let said = ""; try { said = readFileSync(log, "utf8"); } catch { /* nothing was entered */ }
+  const whole = new Set<string>(), outside = new Set<string>(), windows: { item: string; what: string; got: Set<string>; open: boolean }[] = [];
+  for (const l of said.split("\n")) {
+    const start = /^start (\S+) \d+ (.*)$/.exec(l), end = start ? null : /^end (\S+) \S+ \S+$/.exec(l);
+    if (start) windows.push({ item: start[1]!, what: checkKey(start[2]!), got: new Set(outside), open: true });
+    else if (end) { const w = windows.find((x) => x.open && x.item === end[1]); if (w) w.open = false; }
+    else if (/^\d+(?::\w-?)?$/.test(l)) { whole.add(l); const at = windows.filter((w) => w.open); if (at.length === 0) outside.add(l); for (const w of at) w.got.add(l); }
+  }
+  return { whole, of: (c) => { const same = checks.filter((x) => x.what === c.what), w = windows.filter((x) => x.what === c.what); return same.length === w.length ? w[same.indexOf(c)]?.got ?? whole : whole; } };
+}
+/** What one run with something planted says of one check: true, it noticed (what was planted took its place in that very step, and the step failed); false, it did not (it was planted there, and the step
+ *  passed); "same", what would have been planted is what was there; null, nothing (the run did not finish or has no result for the step, or the step failed before anything was planted). No result never
+ *  reads as noticed. undefined: there was no such run yet. */
+export type Saw = boolean | "same" | null | undefined;
+/** What is known of a check and one thing a function gives: `run`, the runs still needed to tell; `misses`, what the function can do unnoticed; "unknown", every run was made and none could tell; null, it asks. */
+export type NearEnd = { run: NearKind[] } | { misses: string } | "unknown" | null;
+/** Whether a check asks what a function gives, from runs in which that was changed. `cls`: what the function gives (base_stubs.ts Near). THE RULE. What a function hands to the check itself as a number: a
+ *  check that notices one more (or less) and not a small fraction more (or less) turned the value into a whole number before it looked, and one that notices none of the four looks at no value: neither
+ *  counts. One that holds a limit from one side counts. A text that reads as a number has to be told from that number; a number that is printed cannot be told from its text, so that alone holds nothing. A
+ *  text with spaces around it, or in another case than the request writes it, has to be told from the one without; any other text from one of: other case, spaces around it, its last letter gone.
+ *  Anything else (true or false, a list, an object, nothing, an error, or what the program itself took, class "x-") counts as asked when one changed result of it makes the check fail; a list also
+ *  when one element more does, and what the program itself took also when the work is left out and an empty thing of the same kind given. A function that never gives anything (or, in Go, only an error, and gave none): only when leaving its work out does. */
+export function nearMiss(cls: string, saw: (k: NearKind) => Saw): NearEnd {
+  const none = (ks: readonly NearKind[], misses: string): NearEnd => { let passed = false; for (const k of ks) { const r = saw(k); if (r === undefined) return { run: [k] }; if (r === true) return null; if (r === false) passed = true; } return passed ? { misses } : "unknown"; };
+  if (cls.endsWith("-") && cls[0] !== "g") { // The program took it. What is put in its place is of the same kind, so another function that takes it does not break on that alone; where no such thing can be made, nobody can tell
+    const by: Record<string, [NearKind[], string]> = { n: [["one more", "one less", "not done n"], "gives another number"], i: [["one more", "one less", "not done i"], "gives another number"], b: [["the opposite", "not done b"], "gives the opposite answer"], a: [["other values", "one more element", "not done a"], "gives other values"], o: [["other values"], "gives other values"], x: [["another error"], "gives another error"], u: [["not done"], "does not do its work"], r: [["not done"], "does not do its work"], z: [[], ""] }, [ks, says] = by[cls[0]!] ?? [["cut short", "other case", "not done T"], "gives another text"];
+    return none(ks, says);
+  }
+  const c = cls[0]!, whole: NearKind[] = ["one more", "one less"], done = "does not do its work";
+  if (c === "u") return none(["not done", "something"], done); if (c === "x" || c === "g" || c === "r") return none(["not done"], done); if (c === "b") return none(["the opposite"], "gives the opposite answer");
+  if (c === "a") return none(["other values", "one more element"], "gives other values"); if (c === "o") return none(["other values"], "gives other values"); if (c === "z") return "unknown";
+  if (cls === "N") return none(["as a number"], "gives the number in place of its text");
+  if (cls === "S") return none(["without its spaces"], "gives its text without the spaces around it");
+  if (cls === "C") return none(["as the request writes it"], "gives its text in the case and spacing the request writes");
+  if (cls === "T") return none(["other case", "more spaces", "cut short"], "gives another text");
+  if (cls === "i") return none(whole, "gives another number");
+  const need: NearKind[] = []; let blind = 0, unknown = false;
+  for (const [small, big] of [["fraction more", "one more"], ["fraction less", "one less"]] as const) {
+    const a = saw(small); if (a === undefined) { need.push(small); continue; } if (a === true) continue; if (a !== false) { unknown = true; continue; }
+    const b = saw(big); if (b === undefined) need.push(big); else if (b === true) return { misses: "gives a number a small fraction away from its answer" }; else if (b === false) blind++; else unknown = true;
+  }
+  return need.length > 0 ? { run: need } : blind === 2 ? { misses: "gives another number" } : unknown ? "unknown" : null;
+}
+/** The marked branches no run entered, from the log the marks wrote. */
+export function unenteredOf(branches: readonly Branch[], log: string): string[] {
+  let said = ""; try { said = readFileSync(log, "utf8"); } catch { /* no branch was entered */ }
+  const seen = new Set(said.split("\n").map(Number)); return branches.filter((b) => !seen.has(b.n)).map((b) => `${b.path}:${b.line} ${b.text}`);
+}
+/** The outside facts of the change in the checkout (committed or not) against `baseSha`; null when git does not answer. */
+/** `at`: the commit to read the change from, in place of the folder. */
+export function outsideOf(repo: string, baseSha: string, task: string, at?: string): Outside | null {
+  const raw = gitOut(repo, ["diff", "--name-status", "-z", "--no-renames", baseSha, ...(at ? [at] : []), "--", ".", ":(exclude).loki"]), more = at ? "" : gitOut(repo, ["ls-files", "-o", "-z", "--exclude-standard", "--", ".", ":(exclude).loki"]); if (raw === null || more === null) return null;
+  const cannot: string[] = [], parts = raw.split("\0"), rows = [...parts.flatMap((p, i) => (i % 2 === 1 && p ? [{ path: p, st: parts[i - 1]! }] : [])), ...more.split("\0").filter(Boolean).map((path) => ({ path, st: "A" }))], test = (p: string): boolean => isTestFile(p) || isTestSidePath(p);
+  const now = (p: string): string | null => { if (at) return gitOut(repo, ["show", `${at}:${p}`]); try { return readFileSync(join(repo, p), "utf8"); } catch { return null; } }, program = (p: string): boolean => !/\.\w+$/.test(basename(p)) && /^#!/.test(now(p) ?? "");
+  const product = rows.filter((r) => !test(r.path) && (holdsCode(r.path) || (r.st !== "D" && program(r.path)))), files = product.flatMap((r): ChangedSource[] => { if (r.st === "D") return []; const head = now(r.path); return head === null || head.includes("\0") ? (cannot.push(r.path), []) : [{ path: r.path, base: r.st === "A" ? null : gitOut(repo, ["show", `${baseSha}:${r.path}`]), head }]; });
+  // One file at a time and read as text, so no setting, attribute or file name can take a file out; what git cannot say counts as all changed.
+  const lines = (f: ChangedSource): Set<number> => { const d = f.base === null ? null : f.base === f.head ? "" : gitOut(repo, ["diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text", baseSha, ...(at ? [at] : []), "--", `:(literal)${f.path}`]); return d === null || (d === "" && f.base !== f.head) ? all(f.head) : changedLines(d, f.base!, f.head, f.path); }, all = (t: string): Set<number> => new Set(t.split("\n").map((_, i) => i + 1));
+  // a stated call counts when the repository declares that name: one of a library or of the shell is no input of the change
+  const named = files.map((f) => f.head).join("\n"), stated = statedCalls(task).filter((c) => { const n = c.name.split(".").pop()!; return new RegExp(`(?<![\\w$])${escapeRegex(n)}(?![\\w$])`, "i").test(named) || (gitOut(repo, ["grep", "-l", "-E", "-e", `(function|def|func|fn|const|let|var|class)[[:space:]]+${n}[^[:alnum:]_]`, baseSha, "--"]) ?? "") !== ""; });
+  return { testSide: rows.filter((r) => test(r.path)).map((r) => ({ path: r.path, added: r.st === "A" })), marked: { files: files.map((f) => ({ path: f.path, head: f.head, changed: lines(f), base: f.base })), unread: cannot }, stated, named: leftAsWas(files, askedNames(task)), prose: { values: stated.length > 0 ? [] : [...new Set(task.replace(/^[ \t>]*\d+[.)](?=[ \t])/gm, " ").replace(/(?:^|[\s(])(?:[\w.-]+\/[\w.-]+)?#\d+\b/g, " ").match(new RegExp(String.raw`(?<![\w.])${LIT}(?![\w]|\.\d)`, "g")) ?? [])], names: [...new Set(files.flatMap((f) => [...declaredNames(f.path, f.head)]))].slice(0, 400) }, answers: answersStated(files, stated), said: [...new Set([...task.matchAll(/"([^"\n]{1,200})"|`([^`\n]{1,200})`|(?<![\w])'([^'\n]{1,200})'(?!\w)/g)].map((m) => (m[1] ?? m[2] ?? m[3])!).filter((t) => /[A-Za-z]/.test(t)))].slice(0, 100) };
+}
 /** What happened to one passing check of the change when the script ran without it (the own proof's record, so the receipt never says less than the counts). */
 export type WithoutOutcome = "passed without the change" | "failed without the change" | "start failure" | "silent failure" | "failed in the untouched copy" | "not reached" | "reads a file only" | "not shown to be about the change";
 export interface WithoutCheck { item: string; what: string; outcome: WithoutOutcome }
@@ -1225,6 +1453,18 @@ export function ownProofOf(head: ProofCheck[], control: ProofCheck[], without: P
   const steps = [...new Set(rows.filter((r) => r.counts).map((r) => r.c.what))], candidates = rows.flatMap((r) => (r.candidate ? [r.candidate] : []));
   return { ok: steps.length > 0, steps, cmds: head.filter((c) => c.ok && c.real && steps.includes(c.what)).map((c) => c.cmd ?? ""), seconds: total, checks_without: without.length, checks_control: control.length, by_item: itemSplit(head, control, without, steps), without_checks: rows.slice(0, 80).map((r) => ({ item: r.c.item, what: r.c.what.slice(0, 120), outcome: r.outcome })), ...(candidates.length ? { candidates } : {}), ...(steps.length ? { before: steps.slice(0, 5).map((st) => ({ step: st, lines: [(without.find((c) => !c.ok && c.what === st)?.printed ?? "").slice(0, 300)].filter(Boolean) })) } : {}), ...(built ? { built: true as const } : {}), ...(steps.length ? {} : { why: without.length === 0 ? "the proof script printed no check when run without the change" : !readersCount && rows.some((r) => r.outcome === "reads a file only") && !rows.some((r) => r.outcome === "not shown to be about the change") ? "the only steps that fail without the change read a file, which does not show that a change to code works" : withoutWhy(rows) }) };
 }
+/** What the kept script leaves out of an outside proof, as text for the session that wrote it; "" when nothing is left out or it could not be told. */
+export async function outsideGaps(repoDir: string, runDir: string, baseSha: string, head: ProofRerun, task: string, signal?: AbortSignal): Promise<string> {
+  const outside = outsideOf(repoDir, baseSha, task); if (!outside || outside.marked.files.length === 0) return "";
+  const gaps = (await proofWithoutChange(repoDir, runDir, baseSha, head, outside.marked.files.map((f) => ({ path: f.path, added: gitOut(repoDir, ["cat-file", "-e", `${baseSha}:${f.path}`]) === null })), (loadProfile(repoDir)?.commands ?? []).filter((c) => c.kind === "build").slice(0, 1).map((c) => ({ cmd: c.cmd, cwd: "." })), signal, process.env, { judge: (() => { throw new Error("not read"); }) as StepJudge, outside, gapsOnly: true }))?.gaps;
+  return [
+    gaps?.onlyExample ? "Every check of yours that Loki could run asks only the example the request gives, or runs a test this change added. Add a check of your own for at least one input the request does not mention." : "",
+    gaps?.unasked.length ? `The request asks for ${gaps.unasked.map((n) => `\`${n}\``).join(", ")} by name, the change leaves ${gaps.unasked.length === 1 ? "it" : "them"} as before, and no check of yours calls ${gaps.unasked.length === 1 ? "it" : "each of them"}. Add a check that calls ${gaps.unasked.length === 1 ? "it" : "each"} and asks what the request says of it. If the request only mentions it, a check that it still gives what it gave before is enough.` : "",
+    gaps?.loose.length ? `These checks of yours pass only because they compare loosely, where a text and a number count as the same:\n${gaps.loose.slice(0, 20).join("\n")}\nCompare with === (or assert.strictEqual). Where the value has to be a text, as what a program prints is, compare with a text. If the product gives the wrong type, say so in a PRODUCT FAILS line.` : "",
+    gaps?.near.length ? `No check of yours notices when what one of these functions gives, or does, is changed:\n${gaps.near.slice(0, 20).join("\n")}\nAdd a check that calls it, or runs what needs its work, and compares what it gives as it is (=== in JavaScript, == in Python), with no Number(), String(), parseInt(), int(), str(), rounding, trimming or lower-casing before it.` : "",
+    gaps?.unentered?.length ? `No check of yours enters these branches and functions of the change:\n${gaps.unentered.slice(0, 20).join("\n")}\nAdd a check that enters each. If the request asks for nothing that needs one, say so in a PRODUCT FAILS line.` : "",
+  ].filter(Boolean).join("\n\n");
+}
 /** Runs the kept proof script in a copy of the checkout without the change (see the block comment above). `revert`: the change's non-test files, each with
  *  whether the change added it. An added file STAYS in the copy: removing it would make any step that touches it fail, which shows that the file exists
  *  and nothing about behaviour; only a change that adds files and nothing else has them taken out, and the last rule reads what is missing then. The files the
@@ -1232,20 +1472,26 @@ export function ownProofOf(head: ProofCheck[], control: ProofCheck[], without: P
  *  never touched). `stubs`: one more run on the base commit's code made to look like the change (base_stubs.ts lookAlikes): a step that passes there shows how the change looks. `madeUp`: when a step still
  *  counts, one more run on the change without what it made up beside itself (withoutMadeUp). `builds`: the build commands of the packages that own those files, tried only when
  *  no step fails without them. Null when it is off or there is nothing to run. Never throws, never touches the working tree. */
-export async function proofWithoutChange(repoDir: string, runDir: string, baseSha: string | undefined, head: ProofRerun | null, revert: readonly { path: string; added: boolean }[], builds: readonly { cmd: string; cwd: string }[], signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env, opts: { readersCount?: boolean; judge?: StepJudge; stubs?: readonly { path: string; text: string }[]; madeUp?: readonly { path: string; text: string }[] } = {}): Promise<OwnProof | null> {
+export async function proofWithoutChange(repoDir: string, runDir: string, baseSha: string | undefined, head: ProofRerun | null, revert: readonly { path: string; added: boolean }[], builds: readonly { cmd: string; cwd: string }[], signal?: AbortSignal, env: NodeJS.ProcessEnv = process.env, opts: { readersCount?: boolean; judge?: StepJudge; stubs?: readonly { path: string; text: string }[]; madeUp?: readonly { path: string; text: string }[]; outside?: Outside | null; /** only what the outside checks leave out, for the session that writes them */ gapsOnly?: boolean } = {}): Promise<OwnProof | null> {
   if (!ownProofOn(env) || !proofRerunOn(env) || !baseSha || !head || head.refused || head.exit !== 0 || head.failed > 0 || head.not_run_hung || !head.checks?.some((c) => c.ok && c.real) || revert.length === 0 || (!opts.judge && !revert.some((f) => !f.added))) return null;
   let text = ""; try { text = readFileSync(withheldFile(runDir, PROOF_SCRIPT), "utf8"); } catch { return null; }
   const no = (why: string, seconds = 0): OwnProof => ({ ok: false, steps: [], cmds: [], why, seconds, checks_without: 0, checks_control: 0 });
   let total = 0;
   const onlyAdds = !revert.some((f) => !f.added); // nothing to put back: without the change its files are not there
-  const once = async (mode: "control" | "without" | "stand-ins" | "bare", build = false): Promise<ProofCheck[] | string> => {
-    let prepWhy = "", wt = "";
+  const out = opts.outside ?? null, logDir = out ? mkdtempSync(join(tmpdir(), "loki-branches-")) : "", log = join(logDir, "entered"); let marks = { texts: [] as { path: string; text: string }[], branches: [] as Branch[], unread: [] as string[] };
+  // A changed value can make a loop of the program endless, and a process that works is never stopped as hung: a near run is cut at three times the longest of the other runs and 15 seconds, and what it did not reach says nothing.
+  const slow = { script: 0, build: 0 }; let cut = false;
+  const once = async (mode: "control" | "marked" | "near" | "without" | "stand-ins" | "stated" | "bare", build = false, script = text, texts: readonly { path: string; text: string }[] = [], own = log): Promise<ProofCheck[] | string> => {
+    let prepWhy = "", wt = "", ended = 0, look: ReturnType<typeof setTimeout> | undefined; const near = mode === "near", within = (s: number): number => (near ? Math.min(proofRerunS(env), 3 * s + 15) : proofRerunS(env));
     const r = await runProofScript(env, signal, runDir, async (scratchDir) => {
       wt = join(scratchDir, "without");
       if (process.platform !== "darwin") { try { const f = statfsSync(scratchDir); if (Number(f.bavail) * Number(f.bsize) < 5 * 2 ** 30) { prepWhy = "less than 5 GiB of disk is free, and off macOS the copy of the checkout may be a full copy"; return null; } } catch { /* unknown free space: the copy's own time limit still holds */ } }
       const cp = await run(process.platform === "darwin" ? ["cp", "-cR", repoDir, wt] : ["cp", "-R", "--reflink=auto", repoDir, wt], { timeoutMs: DEPS_COPY_MS, signal });
       if (cp.exitCode !== 0) { prepWhy = "Loki could not copy the checkout for the run without the change"; return null; }
-      if (mode === "without" || mode === "stand-ins") for (const f of revert) {
+      for (const f of out?.testSide ?? []) { // no assertion of the session that wrote the change is in any copy
+        try { if (f.added) rmSync(join(wt, f.path), { force: true }); else { const bytes = execFileSync("git", ["-C", repoDir, "show", `${baseSha}:${f.path}`], { maxBuffer: 64 << 20, timeout: 20_000, stdio: ["ignore", "pipe", "ignore"] }); mkdirSync(dirname(join(wt, f.path)), { recursive: true }); writeFileSync(join(wt, f.path), bytes); } } catch { prepWhy = `Loki could not put ${f.path} back to the base commit in the copy`; return null; }
+      }
+      if (mode === "without" || mode === "stand-ins" || mode === "stated") for (const f of revert) {
         const dst = join(wt, f.path);
         try {
           if (f.added) { if (onlyAdds) rmSync(dst, { force: true }); continue; }
@@ -1253,27 +1499,126 @@ export async function proofWithoutChange(repoDir: string, runDir: string, baseSh
           mkdirSync(dirname(dst), { recursive: true }); writeFileSync(dst, bytes);
         } catch { prepWhy = `Loki could not put ${f.path} back to the base commit in the copy`; return null; }
       }
-      if (mode === "stand-ins" || mode === "bare") for (const f of (mode === "bare" ? opts.madeUp : opts.stubs) ?? []) { try { mkdirSync(dirname(join(wt, f.path)), { recursive: true }); writeFileSync(join(wt, f.path), f.text); } catch { prepWhy = `Loki could not write a stand-in for ${f.path} in the copy`; return null; } }
-      if (build) for (const b of builds) { const br = await run(["bash", "-c", b.cmd], { check: true, cwd: join(wt, b.cwd), timeoutMs: proofRerunS(env) * 1000, group: true, signal }); if (br.exitCode !== 0) { prepWhy = `the build (${b.cmd}) did not finish in the copy without the change`; return null; } }
+      if (mode === "stand-ins" || mode === "bare" || mode === "marked" || mode === "near" || mode === "stated") for (const f of (mode === "bare" ? opts.madeUp : mode === "marked" ? marks.texts : mode === "near" ? texts : mode === "stated" ? out?.answers.texts : opts.stubs) ?? []) { try { mkdirSync(dirname(join(wt, f.path)), { recursive: true }); writeFileSync(join(wt, f.path), f.text); } catch { prepWhy = `Loki could not write a stand-in for ${f.path} in the copy`; return null; } }
+      if (build) for (const b of builds) { const b0 = Date.now(), br = await run(["bash", "-c", b.cmd], { check: true, cwd: join(wt, b.cwd), timeoutMs: within(slow.build) * 1000, group: true, signal }); if (!near) slow.build = Math.max(slow.build, (Date.now() - b0) / 1000); if (br.exitCode !== 0) { prepWhy = `the build (${b.cmd}) did not finish in the copy without the change`; return null; } }
       const real = (() => { try { return realpathSync(repoDir); } catch { return repoDir; } })(), names = [...new Set([real, repoDir, real.replace(/^\/private\//, "/")])].filter((d) => d.length > 5).sort((a, b) => b.length - a.length);
-      let t = text; for (const d of names) t = t.split(d).join(wt); // a script that names the repository's path as a literal must run the copy, not the changed tree
+      let t = script; for (const d of names) t = t.split(d).join(wt); // a script that names the repository's path as a literal must run the copy, not the changed tree
       const rel = relative(real, (() => { try { return realpathSync(runDir); } catch { return runDir; } })()), dir = rel && !rel.startsWith("..") && !rel.startsWith("/") ? join(wt, rel) : join(scratchDir, "without-proof");
       mkdirSync(dir, { recursive: true }); writeProofKit(dir, null); writeFileSync(join(dir, PROOF_SCRIPT), t, { mode: 0o700 });
       for (const f of HANDED) { try { const su = withheldFile(runDir, f); if (existsSync(su)) copyFileSync(su, join(dir, f)); } catch { /* a script that needs it says so */ } }
-      return { script: join(dir, PROOF_SCRIPT), cwd: wt, extra: { LOKI_REPO: wt }, limitS: proofRerunS(env) };
+      if (near && Number.isFinite(within(slow.script))) look = setTimeout(() => { try { ended = (readFileSync(own, "utf8").match(/^end /gm) ?? []).length; } catch { /* no step ended */ } }, within(slow.script) * 1000 - 500);
+      return { script: join(dir, PROOF_SCRIPT), cwd: wt, extra: { LOKI_REPO: wt, ...(mode === "marked" || mode === "near" ? { LOKI_STEP_LOG: own } : {}) }, limitS: within(slow.script) };
     });
+    clearTimeout(look); if (!near) slow.script = Math.max(slow.script, r?.seconds ?? 0);
     if (wt) { try { rmSync(wt, { recursive: true, force: true }); } catch { /* the scratch cleanup removes it */ } }
     if (!r) return "Loki could not create a scratch directory for the run without the change";
     total += r.seconds;
     if (!r.ran) return prepWhy || "the run without the change could not be prepared";
-    if (r.exit === null || r.timedOut) return mode === "control" ? "the proof script did not finish in a copy of the checkout" : "the run without the change did not finish";
-    return proofChecks(r.results, r.token, undefined, undefined, { more: mode !== "control" }); // the wider text of a failed step, for the statement it failed on
+    if (near) cut = r.timedOut;
+    if (near && r.timedOut && ended > 0 && notRunLines(r.results, r.token).length === 0) return proofChecks(r.results, r.token, undefined, undefined, { more: true }).slice(0, ended); // cut: the steps that had ended before it say what they saw, the rest say nothing
+    if (r.exit === null || r.timedOut) return mode === "control" || mode === "marked" || mode === "near" ? "the proof script did not finish in a copy of the checkout" : "the run without the change did not finish";
+    return proofChecks(r.results, r.token, undefined, undefined, { more: mode !== "control" && mode !== "marked" }); // the wider text of a failed step, for the statement it failed on
   };
   try {
-    const control = await once("control"); if (typeof control === "string") return no(control, total);
-    const key = (c: ProofCheck): string => `${c.item}\u0001${c.what}`, cOk = new Set(control.filter((c) => c.ok).map(key));
+    let near: Near | null = null, plainMarks = marks;
+    if (out) {
+      plainMarks = markBranches(out.marked.files, log); plainMarks.unread.push(...out.marked.unread); marks = plainMarks;
+      const fns = [...new Set(marks.branches.flatMap((b) => (b.fn ? [b.fn.replace(/^["'\[#]+|["'\]]+$/g, "")] : [])))].filter(Boolean), uses = fns.length === 0 ? "" : gitOut(repoDir, ["grep", "--untracked", "-I", "-l", "-z", "-w", "-F", ...fns.flatMap((n) => ["-e", n]), "--"]) ?? "";
+      if (marks.branches.some((b) => b.fn !== undefined)) {
+        near = { kinds: null, product: [...new Set([...out.marked.files.map((f) => f.path), ...uses.split("\0").filter((f) => f && !isTestFile(f) && !isTestSidePath(f))])], said: out.said };
+        marks = markBranches(out.marked.files, log, near); marks.unread.push(...out.marked.unread); if (marks.unread.length > plainMarks.unread.length) { marks = plainMarks; near = null; }
+      }
+    }
+    const key = (c: ProofCheck): string => `${c.item}\u0001${c.what}`;
+    // the control with the marks in it: when each step passes there it is the control and tells which branches were entered. Else the marks may be what failed, so it is run plain and the branches read "not measured".
+    // Its JavaScript compares strictly there too: a step that passes with the marks alone and not so compares loosely. Where the marks broke the program, nobody can tell, and the unmeasured branches hold the label.
+    const strict = out ? strictJs(text) : text, tight = strict !== text, marked = marks.branches.length > 0; let first = marked || tight ? await once("marked", false, strict) : null, unentered: string[] | null = null, built0 = false, told1: ReturnType<typeof enteredBy> | null = null, nearTold: ReturnType<typeof enteredBy> | null = null; const off = new Set<string>();
+    const whole = (cs: ProofCheck[] | string | null): cs is ProofCheck[] => { if (cs === null || typeof cs === "string") return false; const ok = new Set(cs.filter((c) => c.ok).map(key)); return cs.every((c) => c.ok) && head.checks!.every((c) => !c.ok || ok.has(key(c))); };
+    const site = (b: Branch): string => `${b.path}:${b.line} ${b.text}`, read = (): string[] => { told1 = enteredBy(log, head.checks!); return marks.branches.filter((b) => !told1!.whole.has(String(b.n))).map(site); };
+    let control: ProofCheck[] | string, told = tight;
+    if (whole(first)) { control = first; unentered = read(); } else {
+      // A step can fail there for want of the change's own tests, which are taken out ("calc.test.js passes"). The marks broke nothing when the same steps pass and fail without them.
+      const plain = await once("control"), ends = (cs: readonly ProofCheck[]): string => cs.map((c) => `${key(c)}\u0001${c.ok}`).sort().join("\n"), asPlain = (cs: ProofCheck[] | string | null): boolean => cs !== null && typeof cs !== "string" && typeof plain !== "string" && ends(cs) === ends(plain);
+      if (first !== null && !asPlain(first) && near !== null) { // one step compares loosely, or what reads the values changes how one ends: each other step is still measured
+        let m: ProofCheck[] | string = first; if (tight) { rmSync(log, { force: true }); m = await once("marked"); }
+        if (asPlain(m)) unentered = read(); else {
+          if (typeof m !== "string" && typeof plain !== "string" && m.length === plain.length && m.some((c, i) => c.ok && plain[i]!.ok && key(c) === key(plain[i]!))) { nearTold = enteredBy(log, head.checks!); m.forEach((c, i) => { if (key(c) !== key(plain[i]!) || c.ok !== plain[i]!.ok) off.add(key(plain[i]!)); }); } else near = null;
+          marks = plainMarks; rmSync(log, { force: true }); first = await once("marked", false, strict); // the branches are measured without it
+        }
+      }
+      if (unentered !== null) { /* measured above */ } else if (first !== null && asPlain(first)) unentered = read();
+      else if (tight && marks.branches.length > 0) { rmSync(log, { force: true }); if (asPlain(await once("marked"))) unentered = read(); else told = false; }
+      else told = tight && marks.branches.length === 0;
+      if (nearTold !== null && told1 !== null) told1 = nearTold;
+      control = plain;
+    }
+    if (out && marks.branches.length === 0) unentered = [];
+    // What the steps run may be what a build wrote (dist/), and that holds no mark until it is built again: with something not entered, once more with the build, and the better of the two counts.
+    if (unentered !== null && unentered.length > 0 && builds.length > 0 && typeof control !== "string" && !signal?.aborted) {
+      const was = { told1, unentered: unentered as string[] }, ends = (cs: readonly ProofCheck[]): string => cs.map((c) => `${key(c)}\u0001${c.ok}`).sort().join("\n"); rmSync(log, { force: true });
+      if (near) { const more = { ...near, built: true }, m = markBranches(out!.marked.files, log, more); m.unread.push(...out!.marked.unread); marks = m; near = more; }
+      const again = await once("marked", true, strict), better = whole(again) || (typeof again !== "string" && ends(again) === ends(control)) ? read() : was.unentered;
+      if (better.length < was.unentered.length) { unentered = better; built0 = true; } else { told1 = was.told1; unentered = was.unentered; if (near) near = { ...near, built: false }; }
+    }
+    if (marks.unread.length > 0) unentered = null; // a changed file no mark could be put in: not measured, and the last rule holds that
+    if (typeof control === "string") return no(control, total);
+    const cOk = new Set(control.filter((c) => c.ok).map(key));
     if (!head.checks!.some((c) => c.ok && c.real && cOk.has(key(c)))) return { ...no("no step of the proof script passes in a copy of the checkout, so a failure there would say nothing about the change", total), checks_control: control.length };
-    const result = (without: ProofCheck[], built: boolean, stood?: ProofCheck[], bare?: ProofCheck[]): OwnProof => ownProofOf(head.checks!, control, without, built, total, opts.readersCount !== false, opts.judge, stood, bare);
+    const nth = (cs: readonly ProofCheck[], c: ProofCheck): number => cs.filter((x) => key(x) === key(c)).indexOf(c), at = (cs: readonly ProofCheck[], c: ProofCheck): ProofCheck | undefined => cs.filter((x) => key(x) === key(c))[nth(head.checks!, c)]; // two steps of one line may have one name
+    const plainRun = control, loose = (c: ProofCheck): true | null | undefined => { if (!told || first === null || first === plainRun) return undefined; const x = typeof first === "string" ? undefined : at(first, c); return x?.ok ? undefined : !x || stepStartFailure(x) ? null : at(plainRun, c)?.ok ? true : undefined; };
+    const inTest = (n: string): string => { const own = new Set(out!.testSide.map((f) => f.path)); return (gitOut(repoDir, ["grep", "-l", "-z", "-w", "-F", "-e", n, "--"]) ?? "").split("\0").filter((f) => f && !own.has(f) && isTestFile(f)).slice(0, NAMED_TEST_CAP).map((f) => { try { return readFileSync(join(repoDir, f), "utf8"); } catch { return ""; } }).join("\n"); }; // never a test the change wrote
+    const ran = head.checks!.filter((c) => c.ok && c.real && cOk.has(key(c))).map((c) => noShellComments(c.cmd ?? "")), inline = /(?<!\b(?:ba|da|z|k)?sh)\s(?:-[a-z]*[ecp]|--eval|--print|eval)\s/;
+    const unasked = (out?.named ?? []).filter((n) => !ran.some((cmd) => callsName(n, cmd, true) || (TEST_RUN.test(cmd) && callsName(n, inTest(n))) || (!inline.test(cmd) && callsName(n, noShellComments(text)))));
+    // the base commit with the change's answer for the calls the request states: a step that passes there asks nothing else
+    const stated = out && out.stated.length > 0 && out.answers.texts.length > 0 ? await once("stated", built0) : null;
+    const asked = (c: ProofCheck, calls: readonly StatedCall[]): boolean => calls.some((x) => { const cmd = c.cmd ?? "", texts = checkTexts([cmd], x.name.split(".").pop()!, { repo: repoDir, base: baseSha }); return [...texts, ...(TEST_RUN.test(cmd) ? [text] : [])].some((t) => holdsCall(x.name, x.args, t)); }); // a test run may read a file the script itself wrote
+    const beyond = (c: ProofCheck): NonNullable<Candidate["beyond"]> => {
+      if (!out) return "no example"; if (out.stated.length === 0) { const cmd = c.cmd ?? ""; return out.prose.values.length === 0 ? "no example" : [cmd, ...out.prose.names.flatMap((n) => (cmd.includes(n) || TEST_RUN.test(cmd) || /\.\w+/.test(cmd) ? checkTexts([cmd], n, { repo: repoDir, base: baseSha }) : [])), ...(TEST_RUN.test(cmd) ? [text] : [])].some((t) => newInput(out.prose, t)) ? "asks no example" : "not known"; }
+      const there = typeof stated === "string" || stated === null ? [] : stated.filter((x) => key(x) === key(c));
+      if (there.length > 0 && there.every((x) => x.ok)) return "passes";
+      if (there.some((x) => !x.ok && !stepStartFailure(x)) && !asked(c, out.answers.left)) return "fails";
+      return asked(c, out.stated) ? "not known" : "asks no example";
+    };
+    // NEAR MISS: each function the change edits or adds has to be asked by a step that shows the change: what it gives is changed in a copy, until nearMiss has its answer. A function is done with the first
+    // step that asks it, and functions no step enters both of share a run. Each run is alone: beside another a step may fail for a port or a folder both want, and that would read as noticed.
+    const fns = marks.branches.filter((b) => b.fn !== undefined), called = (b: Branch): string => `${b.fn || b.text} (${b.path}:${b.line})`; let left = new Map<ProofCheck, { fn: string; why: string }[]>(); const blind = new Map<ProofCheck, string | null>(), saws = new Map<string, Saw>(), nearlyAll: string[] = [];
+    const measureNear = async (all: readonly ProofCheck[]): Promise<void> => {
+      const cs = all.filter((c) => !off.has(key(c)));
+      if (!out || told1 === null || fns.length === 0) return;
+      if (near === null) { for (const c of all) blind.set(c, null); return; }
+      const t = told1 as ReturnType<typeof enteredBy>, steps = cs.map((c, i) => { const got = t.of(c), by = new Map<number, string[]>(); for (const b of fns) if (got.has(String(b.n))) by.set(b.n, [...got].filter((x) => !x.endsWith(":P")).flatMap((x) => (x.startsWith(`${b.n}:`) ? [x.slice(String(b.n).length + 1)] : [])).map((x) => (b.still && x[0] === "u" ? "g" : x))); return { c, i, by }; });
+      const end = (s: (typeof steps)[number], n: number): NearEnd => {
+        const cls = s.by.get(n)!, saw = (k: NearKind): Saw => saws.get(`${s.i} ${n} ${k}`), firm = cls.filter((x) => /^[niNSCT]$/.test(x));
+        if (firm.length > 0) { const all = firm.map((x) => nearMiss(x, saw)), run = all.flatMap((r) => (r !== null && typeof r === "object" && "run" in r ? r.run : [])); return all.find((r) => r !== null && typeof r === "object" && "misses" in r) ?? (run.length > 0 ? { run } : all.includes("unknown") ? "unknown" : null); }
+        const any = (cls.length > 0 ? cls : fns.find((b) => b.n === n)!.fixed ? ["z"] : ["g"]).map((x) => nearMiss(x, saw)); if (any.includes(null)) return null;
+        return any.find((r) => r !== null && typeof r === "object" && "run" in r) ?? (any.includes("unknown") ? "unknown" : any[0]!);
+      };
+      const asks = (n: number): boolean => steps.some((s) => s.by.has(n) && end(s, n) === null); let again: ProofCheck[] | string | null = null, alone = false;
+      const planted = async (kinds: Map<number, NearKind> | null, own: string): Promise<ProofCheck[] | string> => once("near", built0, text, markBranches(out.marked.files, own, { ...near!, kinds }).texts, own);
+      for (let round = 0; !signal?.aborted; round++) {
+        const now = new Map<number, NearKind>(); // two functions one step runs are planted one at a time
+        for (const { n } of fns) if (!(alone && now.size > 0) && !asks(n) && !steps.some((s) => s.by.has(n) && [...now.keys()].some((o) => s.by.has(o)))) for (const s of steps) { const r = s.by.has(n) ? end(s, n) : null; if (r !== null && typeof r === "object" && "run" in r) { now.set(n, r.run[0]!); break; } }
+        if (now.size === 0) break;
+        const own = `${log}-near-${round}`, cs = await planted(now, own); if (now.size > 1 && cut) { alone = true; continue; } // one of them may have made the run endless: each by itself
+        const got = enteredBy(own, head.checks!);
+        for (const s of steps) for (const [n, k] of now) if (s.by.has(n)) {
+          const x = typeof cs === "string" ? undefined : at(cs, s.c), seen = got.of(s.c), put = seen.has(`${n}:P`); let says: Saw = !x || (!x.ok && !put) ? null : !x.ok ? true : put ? false : seen.has(String(n)) ? "same" : null;
+          if (says === true) { again ??= await planted(null, `${log}-near-again`); if (typeof again === "string" || !at(again, s.c)?.ok) says = null; } // the control: a step that fails in one more copy with nothing planted says nothing
+          saws.set(`${s.i} ${n} ${k}`, says);
+        }
+      }
+      const say = (s: (typeof steps)[number], b: Branch): string | null => { const r = end(s, b.n); return r === null ? null : r === "unknown" ? `it runs ${called(b)}, and Loki could not tell whether it looks at what that gives` : "misses" in r ? `it passes too when ${called(b)} ${r.misses}` : ""; };
+      left = new Map(); blind.clear(); for (const c of all) if (off.has(key(c))) blind.set(c, null); for (const s of steps) {
+        const own = fns.filter((b) => s.by.has(b.n)).map((b) => ({ b, why: say(s, b) })), not = own.filter((x) => x.why !== null);
+        left.set(s.c, fns.flatMap((b) => { const x = own.find((y) => y.b === b); return x ? (x.why === null ? [] : [{ fn: site(b), why: x.why }]) : t.whole.has(String(b.n)) ? [{ fn: site(b), why: "" }] : []; }));
+        if (own.length > 0 && not.length === own.length && not.every((x) => x.why !== "")) blind.set(s.c, not.map((x) => x.why).slice(0, 3).join(", and "));
+      }
+      nearlyAll.push(...fns.filter((b) => steps.some((s) => s.by.has(b.n)) && !asks(b.n)).map((b) => steps.flatMap((s) => (s.by.has(b.n) ? [say(s, b) ?? ""] : [])).find(Boolean) ?? "").filter(Boolean));
+    };
+    const judge = opts.judge && out ? (...a: Parameters<StepJudge>): Candidate => ({ ...opts.judge!(...a), beyond: beyond(a[0]), unentered, unasked, ...(blind.has(a[0]) ? { near: blind.get(a[0])! } : {}), ...(left.get(a[0])?.length ? { left: left.get(a[0])! } : {}), ...(loose(a[0]) === undefined ? {} : { loose: loose(a[0])  }) }) : opts.judge;
+    const result = (without: ProofCheck[], built: boolean, stood?: ProofCheck[], bare?: ProofCheck[]): OwnProof => ownProofOf(head.checks!, control, without, built, total, opts.readersCount !== false, judge, stood, bare);
+    const real = head.checks!.filter((c) => c.ok && c.real && cOk.has(key(c))); if (opts.gapsOnly) await measureNear(real);
+    if (opts.gapsOnly) return { ...no("", total), gaps: { unentered, unasked, near: nearlyAll, loose: head.checks!.filter((c) => c.ok && c.real && loose(c) === true).map((c) => `${c.what}: ${(c.cmd ?? "").replace(/\s+/g, " ").slice(0, 200)}`), onlyExample: !head.checks!.some((c) => c.ok && c.real && cOk.has(key(c)) && ["fails", "asks no example", "no example"].includes(beyond(c))) } };
     const w1 = await once("without"); if (typeof w1 === "string") return { ...no(w1, total), checks_control: control.length };
     let from = w1, built = false, found = result(w1, false);
     if (w1.length === 0 || signal?.aborted) return found;
@@ -1284,8 +1629,10 @@ export async function proofWithoutChange(repoDir: string, runDir: string, baseSh
     const stood = typeof w3 === "string" ? (found.ok ? [] : null) : w3; // no such run and a step that counts: it is not shown, and the step reads so
     if (stood) found = result(from, built, stood);
     const w4 = found.ok && opts.madeUp?.length ? await once("bare", builds.length > 0) : null;
-    return w4 === null ? { ...found, seconds: total } : result(from, built, stood ?? undefined, typeof w4 === "string" ? [] : w4);
-  } catch (e) { return no(`the run without the change did not complete: ${(e as Error).message}`.slice(0, 200), total); }
+    const last = w4 === null ? found : result(from, built, stood ?? undefined, typeof w4 === "string" ? [] : w4); if (!last.ok || !out || signal?.aborted) return { ...last, seconds: total };
+    await measureNear(real.filter((c) => last.steps.includes(c.what))); // only the steps that count are asked
+    return { ...(blind.size === 0 && left.size === 0 ? last : result(from, built, stood ?? undefined, w4 === null ? undefined : typeof w4 === "string" ? [] : w4)), seconds: total };
+  } catch (e) { return no(`the run without the change did not complete: ${(e as Error).message}`.slice(0, 200), total); } finally { if (logDir) rmSync(logDir, { recursive: true, force: true }); }
 }
 /** One run of a bash script that Loki owns from start to end: a new scratch directory holding Loki's own copy of the helper, an EMPTY directory inside it as
  *  the script's argument (a script that checks for emptiness refused the scratch itself), the user's own database settings blanked, a time cap, and the
@@ -1517,12 +1864,19 @@ export function exampleOf(line: string): Example | null {
   const m = EXAMPLE_LINE.exec(line.replace(/`/g, ""));
   return m ? { name: m[1]!, args: m[2]!.match(new RegExp(LIT, "g")) ?? [], answer: m[3]! } : null;
 }
+/** Every call the request writes with fixed arguments (`total(80)`), wherever it stands and whatever it says of the answer: the inputs a check must go beyond. */
+export function statedCalls(task: string): StatedCall[] {
+  const out = new Map<string, StatedCall>();
+  for (const m of task.replace(/`/g, "").matchAll(new RegExp(String.raw`(?<![\w.])([A-Za-z_][\w.]*)\(\s*(${LIT}(?:\s*,\s*${LIT})*)\s*\)`, "g"))) { const args = m[2]!.match(new RegExp(LIT, "g")) ?? []; out.set(`${m[1]}(${args.join(",")})`, { name: m[1]!, args }); }
+  return [...out.values()].slice(0, 40);
+}
 /** Whether a check's text holds the example: the name as a word, each number as a whole token with its sign (as often as the line writes it), each string by its content. */
-export function asksExample(x: Example, text: string): boolean {
+export const asksExample = (x: Example, text: string): boolean => holdsCall(x.name, [...x.args, x.answer], text);
+export function holdsCall(name: string, lits: readonly string[], text: string): boolean {
   const word = (w: string): boolean => new RegExp(`${/^\w/.test(w) ? "(?<![A-Za-z0-9_])" : ""}${escapeRegex(w)}${/\w$/.test(w) ? "(?![A-Za-z0-9_])" : ""}`).test(text);
   const have = new Map<number, number>();
   for (const m of text.replace(/(?<=\d)_(?=\d)/g, "").matchAll(/(?<![\w.])(-?\d+(?:\.\d+)?)(?:_?(?:[iuf](?:8|16|32|64|128|size)|[nLlfFdD]))?(?!\w|\.\d)/g)) have.set(Number(m[1]), (have.get(Number(m[1])) ?? 0) + 1);
-  return word(x.name.split(".").pop()!) && [...x.args, x.answer].every((lit) => {
+  return (word(name.split(".").pop()!) || word(name.split(".").pop()!.replace(/^[a-z]/, (c) => c.toUpperCase()))) && lits.every((lit) => {
     if (/^["']/.test(lit)) { const s = lit.slice(1, -1); return s ? word(s) : /""|''|``/.test(text); }
     const n = Number(lit), left = have.get(n) ?? 0; have.set(n, left - 1); return left > 0;
   });
