@@ -2,10 +2,12 @@
 // judged by the rules of its Work list (groupOf, waitingOf, hiddenRun), so a local number and the Hub's agree for the same runs. A pull request is what the repository
 // record last read of it (outcomes.jsonl; nothing is asked of the code host here, and one with no stored outcome stays state null), and what the queue holds, what a person answered, marked as seen or as not trusted, goals, organisations and teams are the Hub's. Deploys are read from the ship
 // record of the repository, as the Hub on this machine reads them.
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { personOfRun } from "../e10ext/runner_report.ts";
+import { reconciledTotalS } from "../contrib/receipt_time.ts";
 import { readEvents } from "../engine10/events.ts";
+import { receiptSha256 } from "../engine10/stages/seal.ts";
 import { deployEnds, readShip } from "../ship/ledger.ts";
 import { readOutcomes, recordDir, repoId, repoRuns, type RunOutcome } from "../util/repo_record.ts";
 import { projectRun, titleOf } from "../../../packages/control-plane/src/server/runs.ts"; import { runJsonState } from "../../../packages/control-plane/src/server/diffstat.ts";
@@ -13,9 +15,9 @@ import { readResult } from "../../../packages/control-plane/src/server/integrity
 import { appFolders, groupOf, hiddenRun, waitingOf } from "../../../packages/control-plane/src/server/routes/work.ts";
 import { currentLabel } from "../engine10/types.ts";
 import { wideOfChange } from "../wide/types.ts";
-import { causeOf, kindOfRun, rowsOf } from "./compute.ts";
+import { causeOf, kindOfRun, routingOfRun, rowsOf } from "./compute.ts";
 import { settledOf, stayedOf } from "./kept.ts";
-import { readerReads, stageRows, type PieceTimes, type RunStep, type StageCost, type StageSpan, type StagesAnswer } from "./stages.ts";
+import { runSpans, readerReads, stageRows, type PieceTimes, type RunStep, type RunTime, type StageCost, type StageSpan, type StagesAnswer } from "./stages.ts";
 import { lastDays, type Deploy, type Facts, type Piece, type Pr, type Try } from "./types.ts";
 
 /** The pull request a run opened, as the repository record last read it. */
@@ -45,6 +47,8 @@ export function localFacts(repoDir: string, now: number = Date.now()): Facts {
       model: row.model, person: personOfRun(row), usd: row.costUsd, partial_usd: row.partialUsd, agent_sessions: row.totalSessions, trace_id: row.traceId, cause: said?.cause ?? null, whose: said?.whose ?? null };
     piece.tries.push(t);
     piece.kind = kindOfRun(evs.filter((e) => e.stage === "verify").map((e) => e.data));
+    delete piece.predicted; delete piece.moved; // the newest run's own, like the kind
+    Object.assign(piece, routingOfRun(evs));
     piece.title = title ?? row.issueRef ?? row.runId;
     piece.goal_id = row.goalId ?? wideOfChange(row.changeId) ?? piece.goal_id;
     const app = appOf(here, row.originRepo);
@@ -90,6 +94,19 @@ function stepsOf(run: string, events: ReturnType<typeof readEvents>): RunStep[] 
   });
 }
 
+/** The time split of a receipt the run's own log sealed: its hash is the one of the newest receipt.sealed event and its buckets add up. Null for anything else. */
+export function receiptSplit(sealedSha: unknown, receipt: Record<string, unknown> | null): Record<string, number> | null {
+  if (!receipt || typeof sealedSha !== "string" || receiptSha256(receipt as never) !== sealedSha) return null;
+  const time = receipt["time"] as Parameters<typeof reconciledTotalS>[0];
+  return reconciledTotalS(time) === null ? null : time!.stages;
+}
+export { runSpans };
+/** A try's length in seconds, its start to its end; null while either is missing. */
+export const trySeconds = (t: { started_at: string | null; ended_at: string | null }): number | null => {
+  const s = t.started_at && t.ended_at ? (Date.parse(t.ended_at) - Date.parse(t.started_at)) / 1000 : NaN;
+  return s >= 0 ? s : null;
+};
+
 /** Where the time, dollars and tokens of the pieces delivered in the last `days` went, from this checkout's run logs. Nothing here records when work was asked for, so that
  *  moment stays null and the wait before a start is not measured. Live is the first deploy of the piece at or after the merge that the ship record calls live. */
 export function localStages(repoDir: string, days = 30, now: number = Date.now()): StagesAnswer {
@@ -99,7 +116,7 @@ export function localStages(repoDir: string, days = 30, now: number = Date.now()
   const dirs = new Map(repoRuns(repoDir).map((r) => [r.id, r.dir] as const));
   const pieces: PieceTimes[] = [], spans: StageSpan[] = [], fullSuite: { run: string; seconds: number }[] = [];
   const costs: StageCost[] = [];
-  const steps: RunStep[] = [];
+  const steps: RunStep[] = [], runTimes = new Map<string, RunTime>();
   for (const p of facts.pieces.filter((x) => delivered.has(x.id))) {
     const merged = p.pr?.merged_at ?? null;
     const live = merged === null ? [] : facts.deploys.filter((d) => d.piece_id === p.id && d.status === "live" && Date.parse(d.at) >= Date.parse(merged)).map((d) => d.at).sort();
@@ -112,10 +129,14 @@ export function localStages(repoDir: string, days = 30, now: number = Date.now()
       const events = readEvents(join(dir, "events.jsonl"));
       costs.push(...costsOf(run, events));
       steps.push(...stepsOf(run, events));
+      let receipt: Record<string, unknown> | null = null;
+      try { receipt = JSON.parse(readFileSync(join(dir, "receipt.json"), "utf8")) as Record<string, unknown>; } catch { /* none here: the stage events' own durations */ }
+      const split = receiptSplit(events.findLast((e) => e.type === "receipt.sealed")?.data["receipt_sha256"], receipt);
+      spans.push(...runSpans(run, events, split));
+      runTimes.set(run, { seconds: trySeconds(t), receipt: split !== null });
       for (const e of events) {
         if ((e.type !== "stage.completed" && e.type !== "stage.failed") || !e.stage) continue;
         const data = e.data as { duration_s?: unknown; checks?: unknown } | undefined;
-        if (typeof data?.duration_s === "number") spans.push({ run, stage: e.stage, seconds: data.duration_s });
         if (e.type !== "stage.completed" || (e.stage !== "verify" && e.stage !== "deep") || !Array.isArray(data?.checks)) continue;
         for (const c of data.checks as { name?: unknown; duration_s?: unknown; reused?: unknown }[]) {
           if (typeof c?.name === "string" && c.name.startsWith("full suite") && !c.reused && typeof c.duration_s === "number") fullSuite.push({ run, seconds: c.duration_s });
@@ -131,5 +152,5 @@ export function localStages(repoDir: string, days = 30, now: number = Date.now()
       const priced = dir ? costsOf(run, readEvents(join(dir, "events.jsonl"))).flatMap((c) => (c.usd === null ? [] : [c.usd])) : [];
       return { run, usd: priced.length ? priced.reduce((n, usd) => n + usd, 0) : null };
     });
-  return stageRows(pieces, spans, fullSuite, costs, notDelivered, steps);
+  return stageRows(pieces, spans, fullSuite, costs, notDelivered, steps, undefined, runTimes);
 }

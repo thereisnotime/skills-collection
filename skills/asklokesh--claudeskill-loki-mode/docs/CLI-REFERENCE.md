@@ -1,6 +1,6 @@
 # CLI reference
 
-Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v13.98.1. Do not edit by hand.
+Generated from `loki-ts/src/cli/registry.ts` by `scripts/generate-stale-zero.sh` for v13.102.1. Do not edit by hand.
 Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the full inventory.
 
 | Command | Description |
@@ -17,6 +17,7 @@ Hidden and legacy-only commands are omitted; see `docs/CLI-INVENTORY.md` for the
 | `loki receipt share` | Share a receipt |
 | `loki receipt card` | Write the receipt as a card to share: SVG, PDF and text |
 | `loki receipt md` | Print a Markdown summary of a receipt |
+| `loki receipt line` | Say which run, request and acceptance lines a line of code came from |
 | `loki receipt files` | Write the proof as files: the readable page, the signed statement and the pictures |
 | `loki receipt bundle` | Write a self-verifying receipt bundle |
 | `loki stop` | Stop execution immediately, or at the next stage boundary with --graceful |

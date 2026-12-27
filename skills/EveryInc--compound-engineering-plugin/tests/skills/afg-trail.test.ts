@@ -1,12 +1,14 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test"
-import { appendFileSync, readFileSync } from "node:fs"
+import { spawnSync } from "node:child_process"
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
-import { cleanup, ME, World } from "../helpers/afg-world"
+import { cleanup, ME, SCRIPT, World } from "../helpers/afg-world"
 
 setDefaultTimeout(60_000)
 afterAll(cleanup)
 
 const store = (w: World) => path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl")
+const statePath = (w: World) => path.join(w.repo, ".context/compound-engineering/afg/state.json")
 const rows = (w: World, event: string) => readFileSync(store(w), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.event === event)
 const add = (w: World, o: object) => appendFileSync(store(w), JSON.stringify(o) + "\n")
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z/, "Z")
@@ -240,6 +242,46 @@ describe("the audit", () => {
     expect(report.test).toEqual({ base: before })
   })
 
+  test("a failing review or test receipt on an adopted head is reported instead of null, omitting run_id when it holds the lease token", () => {
+    const w = new World().begin()
+    const id = job(w, "--opens-pr")
+    const head = w.pr(7, { "app.rb": "two\n" }, { login: ME })
+    const base = w.git(w.repo, "rev-parse", "origin/main")
+    t(w, "adopt", "--job", id, "--pr", "7", "--head", head)
+    const shaShapedWithToken = `${w.token.toUpperCase()}${"a".repeat(40 - w.token.length)}`
+    const bad = w.reviewJson(head, { verdict: "Not ready", run_id: shaShapedWithToken, findings: [{ severity: "P2", summary: "regression" }] })
+    expect(w.run(["review", "--token", w.token, "--pr", "7"], bad).json.reasons).toEqual(["review-not-ready"])
+    add(w, { event: "receipt", at: ago(0), kind: "test", subject: "pr:7", head, base, ok: false, exit: 1 })
+    const [failed] = t(w, "audit").json.jobs
+    expect(failed.review).toEqual({ base, ok: false })
+    expect(JSON.stringify(failed.review).toLowerCase()).not.toContain(w.token.toLowerCase())
+    expect(failed.test).toEqual({ base, ok: false })
+  })
+
+  test("a later passing review on the same head supersedes an earlier failure in the audit", () => {
+    const w = new World().begin()
+    const id = job(w, "--opens-pr")
+    const head = w.pr(8, { "f8.rb": "two\n" }, { login: ME })
+    const base = w.git(w.repo, "rev-parse", "origin/main")
+    t(w, "adopt", "--job", id, "--pr", "8", "--head", head)
+    expect(w.run(["review", "--token", w.token, "--pr", "8"], w.reviewJson(head, { verdict: "Not ready", run_id: "review-fail-02" })).json.reasons).toEqual(["review-not-ready"])
+    expect(w.run(["review", "--token", w.token, "--pr", "8"], w.reviewJson(head, { run_id: "review-pass-02" })).json.ok).toBe(true)
+    const [passed] = t(w, "audit").json.jobs
+    expect(passed.review).toEqual({ base })
+  })
+
+  test("a later failing review on the same head supersedes an earlier pass in the audit", () => {
+    const w = new World().begin()
+    const id = job(w, "--opens-pr")
+    const head = w.pr(9, { "f9.rb": "two\n" }, { login: ME })
+    const base = w.git(w.repo, "rev-parse", "origin/main")
+    t(w, "adopt", "--job", id, "--pr", "9", "--head", head)
+    expect(w.run(["review", "--token", w.token, "--pr", "9"], w.reviewJson(head, { run_id: "review-pass-03" })).json.ok).toBe(true)
+    expect(w.run(["review", "--token", w.token, "--pr", "9"], w.reviewJson(head, { verdict: "Not ready", run_id: "review-fail-03" })).json.reasons).toEqual(["review-not-ready"])
+    const [regressed] = t(w, "audit").json.jobs
+    expect(regressed.review).toEqual({ base, ok: false, run_id: "review-fail-03" })
+  })
+
   test("a job that was started and neither adopted nor ended is listed as still going", () => {
     const w = new World().begin()
     const [going, ended] = [job(w), job(w)]
@@ -305,6 +347,13 @@ describe("the reader", () => {
     return { w, audit: t(w, "audit").json.audit as string }
   }
   const flags = (w: World, input: unknown) => w.run(["flags", "--token", w.token], input)
+  const backdateLease = (w: World) => {
+    const s = JSON.parse(readFileSync(statePath(w), "utf8"))
+    s.at = ago(0.01)
+    const raw = JSON.stringify(s)
+    writeFileSync(statePath(w), raw)
+    return raw
+  }
 
   test("what it flagged is kept whole, tied to the audit it read", () => {
     const { w, audit } = audited()
@@ -333,8 +382,36 @@ describe("the reader", () => {
     ["a flag with no reason", { reviewer: "r", flags: [{ about: "a" }] }],
   ])("%s is unreadable and records nothing", (_n, input: any) => {
     const { w, audit } = audited()
-    expect(flags(w, typeof input === "string" ? input : { audit, ...input }).json.reasons).toEqual(["flags-unreadable"])
+    const stateBefore = backdateLease(w)
+    const res = flags(w, typeof input === "string" ? input : { audit, ...input })
+    expect(res.code).toBe(1)
+    expect(res.json.reasons).toEqual(["flags-unreadable"])
     expect(rows(w, "flags")).toEqual([])
+    expect(readFileSync(statePath(w), "utf8")).toBe(stateBefore)
+  })
+
+  test.each([
+    { label: "missing", args: [] },
+    { label: "empty", args: ["--token", ""] },
+  ])("flags rejects the $label token before reading stdin", ({ args }) => {
+    const { w } = audited()
+    const stateBefore = backdateLease(w)
+    const ledgerBefore = readFileSync(store(w), "utf8")
+    // World.run closes stdin. Make a read fail immediately instead of hanging on an open pipe.
+    const probe = [
+      "import sys",
+      "sys.path.insert(0, sys.argv.pop(1))",
+      "import autonomous",
+      "sys.stdin = None",
+      "sys.exit(autonomous.main())",
+    ].join("\n")
+    const r = spawnSync("python3", ["-B", "-c", probe, path.dirname(SCRIPT), "flags", ...args], {
+      cwd: w.repo, env: w.env, encoding: "utf8",
+    })
+    expect(r.status).toBe(3)
+    expect(JSON.parse(r.stdout).error).toContain("token-missing")
+    expect(readFileSync(statePath(w), "utf8")).toBe(stateBefore)
+    expect(readFileSync(store(w), "utf8")).toBe(ledgerBefore)
   })
 
   test("that no reader ran needs its reason", () => {
@@ -417,5 +494,9 @@ describe("what the run is told", () => {
     expect(section("Start a job")).toContain("references/trail.md")
     expect(section("End")).toContain("references/trail.md")
     for (const command of ["`chose --token", "`audit --token", "`flags --token"]) expect(ref("trail.md")).toContain(command)
+  })
+
+  test("a brief leaves each helper on the model its own skill chooses, within the owner's limit (#2207)", () => {
+    expect(ref("run.md")).toContain("within the owner's limit, each native helper runs on the model chosen by the skill that starts it")
   })
 })

@@ -5,6 +5,192 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.102.1 - A receipt with a second, false label is refused
+
+### Fixed
+- `loki verify` accepted a signed receipt after someone added a second copy of a name to the file, such as a false `verdict` ahead of the true one. The signature covers the values Loki read, and Loki read the last copy, so a person or another tool reading the first copy saw a label nobody signed. A receipt that holds any name twice in one object now reads TAMPERED (exit 1) and the reason gives the name. It holds at any depth and however the name is spelled.
+- The same goes for the evidence bundle, combined receipts, deploy records, the proof a deploy record cites and the signed receipt in a pull request comment. A provenance document read from a live site that holds a name twice is not checked (exit 2).
+- Loki never writes a name twice, so receipts you already have verify as before.
+
+### What to do
+- If you relied on `loki verify` for receipts that came from someone else, check them again with this version.
+
+### Replaced
+- The one-step read in `loki verify` for receipts, deploy records, evidence bundles and cited proofs, which kept the last of two values without a word.
+
+## v13.102.0 - See where a run's time went, choose a model by kind of change, and trace a line of code to its request
+
+### Added
+- `loki improve why <run>` shows where the run's time and rounds went: seconds by stage, time before the first model call, fix rounds, repeats, reviews that were thrown away, and what was judged about the holds that stayed. A value the record cannot give reads "unknown", never 0. A record that does not check out shows no figures.
+- `loki improve causes` lists, by Loki version and kind of hold, the holds on changes that were then merged, reviewed and stood, and the holds on changes that were later taken back or repaired.
+- The run page in the Hub has "Was Loki right?". A person can mark the reason a run was held, and each reviewer note, as right or wrong. It is the same mark as `loki improve mark`, and it never changes a label.
+- Montrics, under "Releases, versions, time and activity", counts holds spoken against, holds agreed with, and Verified changes that were taken back or repaired, by Loki version. Each count above zero opens its runs.
+- Montrics compares two Loki versions and lists the pieces of work both finished that read differently, with a link to each run.
+- Traces can be sent as protobuf. A receiver that refuses JSON with a 415 answer gets the same spans as protobuf. `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf` sends protobuf from the first request.
+- Model call, session and tool spans also carry the OpenTelemetry GenAI names (`gen_ai.*`) beside the `loki.*` names.
+- `OTEL_EXPORTER_OTLP_TRACES_HEADERS` is read when `LOKI_TRACE_HEADERS` is not set. It is treated as a secret and kept out of every session. Both `OTEL_EXPORTER_OTLP_TRACES_` settings are read only when `LOKI_TRACE_ENDPOINT` is set, and neither turns tracing on.
+- The GitHub issue workflow keeps the run's events and receipt as the artifact `loki-run` for 7 days, also when the run ends NOT PROVEN or fails. A separate job with no agent and no secret reads that run. The new input `summary: true` adds its cost and kinds of hold to the job summary.
+- The issue-to-pr action has a `run_id` output and keeps the same record as `loki-run-<issue number>`.
+- `loki verify-pr`, `loki review` and `loki heal` add one line per use to `uses.jsonl`, on your machine: the version, the seconds and the cost.
+- Choose for me reads this repository's record for the kind of change a task is likely to make (docs, code, schema and so on) before its record of all changes. It does so only once the kind Loki predicts has matched in at least 8 of 10 runs on record. The reason on the run and the pull request names the kind and the counts.
+- `loki practice N --models a,b` builds the same past changes once with each model, so two models can be compared on equal work. The price of all the builds is shown first and nothing starts without your yes. Choose for me uses the result when your pull requests cannot compare two models yet, from 10 changes built by both.
+- `loki metrics --by model --agents` prints a Claude Code agent for each kind of change where your record chose a model. Add `--write` to save them as `.claude/agents/loki-<kind>.md`. With no such record there is no file.
+- `loki receipt line <path>:<n>` (also `loki proof line`) says which run wrote a line of code, the request it came from, and that request's acceptance lines, each met or unmet.
+- `loki metrics --by model` says in how many runs the predicted kind of change was right.
+
+### Changed
+- The sealed line in a run's event log names the kinds of hold that kept it from VERIFIED, so the Hub can show them without the receipt.
+- When a request names a word that no reading called a product, the hold now says to add a package only if the word is a product or service, and that a person can accept the line otherwise. The hold itself is the same.
+- Side calls to a model record when they ran and in which stage, so their spans have a real length.
+- Loki reads a run's log again for the Hub only when the log changed or the last send did not finish.
+- The reason for a chosen model also says how many of its runs had to move up to a stronger model.
+- When only your usual model has enough settled pull requests, Choose for me now looks at practice on the same past changes before it stays with the usual model.
+
+### Fixed
+- With `LOKI_AIRGAP=true`, the command line, the loki-seal hook and the welcome page send no usage report, whatever is turned on. Crash reports are still written on your machine.
+- With run-outcome analytics turned on, the first verified milestone was marked by any run that ended with exit code 0. Only a VERIFIED run marks it now.
+- The run page reads the last seal of a run that was sealed more than once. Before, it could show the first.
+- `loki doctor --airgap` says usage reports are off when `LOKI_AIRGAP=true`. Before, it could say on.
+- An API token with the right to read runs can read the work counts of each repository (`GET /v1/work/counts`). That address had no scope of its own.
+- A run pinned to a model stays on it even if the Hub answers with another one.
+
+### Removed
+- The `build_verified` usage event and the code that sent it.
+- Choose for me no longer reads only the record of all changes together. `loki undo` and `loki receipt line` now share one way of reading which run made a commit.
+
+### Known limits
+- A run made before this version does not name its holds on the sealed line, so it is not in the new counts of holds.
+- A run whose log has no seal, for example from a machine with no signing key, is not in those counts either.
+- The counts of holds cover only changes whose outcome Loki has read. A mark by a person counts in the agreement figure on the run page, not in these counts.
+- Marks are kept with the run's folder. When that folder is not on the machine that serves the Hub, mark the run there with `loki improve mark`.
+- Model calls recorded by the shell part of Loki have no start and end time, so their spans have no length.
+- `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` takes `http/protobuf` only. With `grpc` the default JSON is sent.
+- `loki review` and `loki heal` add their line only where a `.loki` folder exists.
+- Anyone who can read the workflow artifacts of a repository can read the run's events and receipt kept there.
+- A start from a bare issue reference, such as `owner/repo#12`, is chosen on all changes: the issue text is not read yet at that point.
+- `loki receipt line` links a line to a run and its request. It does not say which acceptance line that code serves.
+- `loki receipt line` repeats nothing from a receipt it cannot check on this machine.
+- `--write` replaces an agent file Loki wrote, also if you edited it. Remove the marker line at its top to keep your version. A file Loki did not write is never replaced.
+- An agent file from an earlier `--write` stays when your record no longer supports a choice; delete it yourself.
+- Practice results committed to a repository are not used for choosing a model.
+
+## v13.101.0 - The Hub asks its server for less, and answers from what it already read
+
+### Fixed
+- Several open Hub tabs could use up the browser's connections, so every page waited. All tabs of one sign-in now share one live connection, and it closes when no tab is in view.
+- A page that reads again on a timer no longer starts a second read while the first is on its way. A read that gets no answer ends with a message after a time limit, and failed reads wait longer before the next try.
+- A burst of run events caused a reload for each one. The Hub now reloads at once and then at most every 2 seconds, and only reads a page again when something changed.
+- A run whose process is gone and whose folder is no longer there is ended instead of shown as running.
+- A run that a person stopped reads as stopped, never as failed.
+- Starts that answer one pull request are shown as attempts of the piece of work that owns it.
+- A run made under the owner's code host login counts for the owner in People. Runs that match nobody have their own row.
+- When no check counts toward VERIFIED, the receipt says so once, with the reason first, and lists what follows from it. Before, the same gap was spread over several lines.
+- A receipt keeps every proof step that its label rests on. Before, a long list could be cut so that reading the receipt again gave another answer.
+
+### Changed
+- The Hub looks up a run's folder in an index it keeps in memory, instead of walking every record folder for each request.
+- The finished lines of a run are kept in the Hub's database and made again only when the run, its files or the version of Loki change.
+- The list of work is smaller: it leaves out the lines and holds of each piece and shows at most 3 attempts a row. `GET /v1/work?full=1` gives the whole rows as before.
+- Answers are compressed, and a page that already holds an answer gets a short "not changed" reply.
+- The Work list reads 50 rows at a time. Repositories and a repository's page read counts from the server instead of every piece of work.
+- One piece of work shows the copy this browser kept, with its age, while the new one loads, and offers Try again when a read fails.
+- Every `/v1` answer carries a `Server-Timing` header.
+
+### Removed
+- The Hub pages' own counting over the whole list of work, and the separate live connection each tab opened.
+
+### On upgrade
+- The Hub adds one table, `run_lines`, to its database the first time it starts. The first look at the work list after that can be slow, because the lines are made once.
+- A script that reads `GET /v1/work` and needs the lines or every attempt has to add `?full=1`.
+
+## v13.100.0 - A wrong change that repeats the request's own example no longer reads VERIFIED, and Loki follows the pull request it opens
+
+### Fixed
+- A wrong change could read VERIFIED when its proof tried only the values the request gives as examples and took them through a stand-in, such as a list of waits or a number inside the stand-in's own call. A proof step now counts as asking more than the example only when that is shown. Otherwise the change reads NOT PROVEN, and the line says what is missing.
+- A changed code file that the reviewer did not see holds the label at NOT PROVEN, and the receipt names each such file and why.
+- In JavaScript and TypeScript, a wrong limit in the body of a loop written on one line, and a wrong branch behind a comparison that looks like a type, could read VERIFIED. Both hold now.
+- Loki starts no fix round for a check that was red in the same way before the change, or for a hold where no check ran and failed.
+- Python cache files that a run made are removed before Loki measures, so one check does not load what an earlier one wrote. A cache file that was there before the run and was written over holds the label.
+- `loki doctor` said traces were sent when the receiver had refused them. It now names the answer, how many spans were lost, and what to check.
+- The seconds in the stage table could add up to much less than the run took.
+- With a pull request template, a changed file whose name looks like a code fence no longer moves the parts after it.
+
+### Added
+- When you type `loki start` at a terminal and it opens a GitHub pull request, it now stays and follows that pull request until it is merged or closed, for up to 7 days. A failed check, a review comment from someone with write access, or a conflict starts another Loki run to answer it. The fix is pushed only when its own receipt is VERIFIED. Loki never merges.
+- One line says that it follows, that a fix costs money, and how to stop. `--max-cost` holds each of those runs, not their sum. Ctrl-C or closing the terminal stops following.
+- When a repository's own setup can keep a run from VERIFIED, Loki prints one ready `loki start` line that asks for the fixes. `loki doctor --repo` prints it too.
+- The pull request lists every changed file that the drawn shape does not name.
+- `loki practice` keeps the label Loki gave each of its own builds and the Loki version that built it, beside the result of the project's tests.
+- Montrics shows the VERIFIED rate and the median seconds for each Loki version, each with the number of runs behind it.
+- The stage table has a row for time that belongs to no stage.
+
+### Changed
+- The branches and near neighbours of JavaScript and TypeScript are read from a syntax tree. The grammar files come with the package and are checked by their SHA-256 when they are loaded. No network is used.
+- "How this change fits together" in the pull request is now a small call tree and file tree.
+- Stage times in Montrics and in `loki stats stages` come from the run's sealed receipt when there is one.
+- `vendor/autonomi-verify/LICENSE` names Lokesh Mure as the owner. What you may do with it stays the same.
+
+### Removed
+- The patterns that read JavaScript and TypeScript branches, roundings and limits line by line.
+- The sentences a model wrote about how a change fits together. The call tree and file tree replace them.
+- The older trace line in `loki doctor` that said "sent" whatever the receiver answered.
+
+### On upgrade
+- A `loki start` you type stays open after its run when it opened a GitHub pull request. If you want it to end as before, add `--no-follow` or set `pr.follow: false` in `loki.yaml`. Nothing changes for scripts, CI, pipes, background starts, `--json`, `--detach`, `--no-pr`, the Hub or a queue.
+- Not followed: a run you cancelled or your spend limit stopped, `loki resume` and `loki answer`, a pull request from your fork, `--attempts` 2 or more, and the combined pull request of a split goal.
+- Some right changes that read VERIFIED before now read NOT PROVEN, when their proof repeats only the values of the request. Add a check with a value the request does not give to earn the label.
+- `LOKI_E10_EXPLAIN=0` leaves out the trees. The list of changed files stays.
+
+### Known limits
+- Traces of a change across several repositories are sent, but a refusal of those is not recorded, so `loki doctor` does not show it.
+- Stage rows are medians. They add up exactly for one piece of work, not always across several.
+
+### Docs
+- The README says what a run does by default: Loki plans the change, and after the build a separate Claude Code session writes a proof of it.
+- `docs/air-gapped.md` says that Devin has an air-gapped build, offered as a beta.
+
+## v13.99.0 - Fewer ways for a wrong change to read VERIFIED, and Loki looks at the pages a change touches
+
+### Changed
+- When every check from outside also passes on a near miss of the change (cut instead of rounded, before a limit instead of at it), Loki asks the separate checking session once for one value where the two differ. Without one the change reads NOT PROVEN, and the line says which value to add. This can take one more short session in a run.
+- A test that failed before the change, and whose failure shows no value, no longer passes over in silence: when it reaches what the change touches, the change reads NOT PROVEN and the test is named.
+- A lint or type check whose tool did not start holds the label at NOT PROVEN, never FAILED, and the line names how to install the tool. The switch that let a missing style check pass (`LOKI_E10_LINT_MISSING_DISCLOSE`) is gone: a wrong change could read VERIFIED through it.
+- A test run that reports a failure and ends as if it passed is never a pass.
+- Earlier license files named "Autonomi, Inc." as the owner. That was wrong. The licensor is Lokesh Mure, who publishes Loki Mode under the name Autonomi. What you may do with Loki Mode stays the same.
+
+### Fixed
+- An edited old test, a deleted example in the documentation of a function, and a Rust test switched off from the line above are now noticed.
+- Packages that use the changed one are found and tested in every kind of repository, also in a go.work without a require line.
+- A test run that passes and prints no count Loki can read can count: Loki makes what the changed functions give a little wrong in a copy, and the run has to notice each of them. JavaScript projects with a runner of their own gain by this.
+
+
+### Added
+- For a change that touches web pages, Loki starts the version before and the change, each once and from a copy, and opens the pages in a headless browser. A new console error, a failed request to the app, an empty page or a page wider than its window is told to the builder once, and shown to you as seen, not proven. It never holds a change and never earns the label.
+- A changed component or stylesheet leads to the pages that use it. A file that every page uses opens the front page and one page of each layout; the others are named as not looked at.
+- The receipt and the pull request say in one line which pages were looked at and in which state, and why one was not.
+- The reviewer gets the before and after pictures when its model takes images.
+
+### Fixed in the look at pages
+- When the browser closes by itself while a page is read, Loki opens it once more and names the reason if that fails too.
+
+### Limits
+- Loki starts your app for this only when `verify.start_app: true` stands in loki.yaml on your main branch, or inside a container. Otherwise the line says the pages were not looked at.
+- The look has to end 150 seconds before the run's time limit, so short runs skip it and say so.
+- A picture shows what the page shows. Loki keeps no picture of a page whose text held a secret it knows, but it cannot read a secret drawn in an image or on a canvas.
+- When Loki could not follow everything the app started, the line says that something may still run. Another program that lost its parent at that moment can cause the same line.
+- An app that needs a sign-in shows its sign-in page, and the line says so. Loki does not sign in for this look.
+- `loki modernize edge record`, from 13.96.0: a time that is the same in both answers because they came within one second is not seen as changing, and plain text pages with a changing part still count as different.
+
+## v13.98.3 - A run no longer stands still while it asks git which files are ignored
+
+### Fixed
+- Now and then the answer of a short git command never arrived, and the run waited for it without end, past its time limit too. It is read in one step now, and the time limit ends it.
+
+## v13.98.2 - A pull request can never allow Loki to start your app
+
+### Fixed
+- In a clone with a cut history that stood on a pull request's branch, Loki read `verify.start_app` from that branch, so the pull request could allow the start itself. The setting now counts only when it is known to come from the target branch; when that cannot be told, nothing is started.
+
 ## v13.98.1 - FAILED needs something the change broke
 
 ### Changed

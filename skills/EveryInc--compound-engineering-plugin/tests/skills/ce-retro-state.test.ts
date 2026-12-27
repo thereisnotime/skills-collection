@@ -415,6 +415,41 @@ describe("retro-state ledger", () => {
     expect(r.json.reason).toContain("Git Bash")
   })
 
+  test.skipIf(process.platform === "win32")("Windows sessions can read Git Bash drive paths before filtering by cwd", () => {
+    const { root, env: base } = sandbox()
+    const env = { PATH: base.PATH, HOME: base.HOME, GIT_CONFIG_NOSYSTEM: "1" }
+    const main = path.join(root, "repo")
+    git(env, root, "init", "-q", "-b", "main", main)
+    // On POSIX, a directory named D: lets the real metadata reader open D:/... but not /d/...
+    const project = "D:/Users/Zoë Test/.claude/projects/repo"
+    mkdirSync(path.join(main, project), { recursive: true })
+    const session = { type: "user", gitBranch: "main", sessionId: "archived", cwd: path.join(main, ".claude/worktrees/gone") }
+    writeFileSync(path.join(main, project, "one.jsonl"), JSON.stringify(session))
+    writeFileSync(path.join(main, project, "two.jsonl"), JSON.stringify({ ...session, sessionId: "other", cwd: path.join(root, "other") }))
+    const bash = path.join(root, "bash.exe")
+    writeFileSync(bash, `#!/bin/sh\nprintf '%s\\n' '/d/Users/Zoë Test/.claude/projects/repo/one.jsonl' '${project}/two.jsonl'\n`, {
+      mode: 0o755,
+    })
+    const probe = [
+      "import importlib.util",
+      `spec = importlib.util.spec_from_file_location("rs", ${JSON.stringify(SCRIPT)})`,
+      "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+      "m.IS_WINDOWS = True",
+      "m.main()",
+    ].join("\n")
+    const r = spawnSync("python3", ["-B", "-c", probe, "sessions", "--days", "7", "--out", root], {
+      cwd: main,
+      env: { ...env, CE_PEER_BASH: bash },
+      encoding: "utf8",
+    })
+    expect(r.status).toBe(0)
+    expect(JSON.parse(r.stdout)).toMatchObject({ files_processed: 2, parse_errors: 0, filtered_by_cwd: 1 })
+    expect(JSON.parse(readFileSync(path.join(root, "sessions.jsonl"), "utf8"))).toMatchObject({
+      session: "archived",
+      file: `${project}/one.jsonl`,
+    })
+  })
+
   test("sessions and extract fold subagents under their parent and extract them together", () => {
     const { root, env } = sandbox()
     const main = repo(env, root)
@@ -797,4 +832,22 @@ describe("retro-state ledger", () => {
     expect(r.code).toBe(EXIT_INVALID)
     expect(existsSync(path.join(main, ".context"))).toBe(false)
   })
+})
+
+
+test("metadata batches stay under the Windows command-line limit", () => {
+  const probe = [
+    "import importlib.util",
+    `spec = importlib.util.spec_from_file_location("rs", ${JSON.stringify(SCRIPT)})`,
+    "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+    "paths = [f'C:\\\\Users\\\\example user\\\\AppData\\\\Roaming\\\\compound-engineering\\\\sessions\\\\2026-12-20\\\\session-{i:04d}.jsonl' for i in range(400)]",
+    "command = ['-I', 'extract-metadata.py', '--no-ancestor', '--cwd', 'C:\\\\Users\\\\example user\\\\repo']",
+    "batches = list(m.metadata_batches(paths, command))",
+    "assert [p for b in batches for p in b] == paths",
+    "assert all(len(b) <= m.METADATA_CHUNK for b in batches)",
+    "assert all(len(m.sys.executable) + 1 + sum(len(a) + 1 for a in command) + 256 + sum(len(p) + 3 for p in b) <= m.METADATA_ARG_BUDGET for b in batches)",
+    "assert len(batches) > 1",
+  ].join("\n")
+  const r = spawnSync("python3", ["-c", probe], { encoding: "utf8" })
+  expect(r.status, r.stderr).toBe(0)
 })

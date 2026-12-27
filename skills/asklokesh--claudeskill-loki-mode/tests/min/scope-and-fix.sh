@@ -305,7 +305,6 @@
 # 257. repo_profile.ts intakeCapS: default back to 180 (the R3 leg reads 180,,90,180), or baselineSuites stops calling intakeBudgetNote (it reads silent).
 # 258. check_result.ts unittestAssertionFailure: drop the ERROR: guard (the assert-unittest leg's assertion-beside-an-error case reads true).
 # 259. wall.ts RealBaseTestRunner: read the test source only when reported.observed is non-empty (the reported-kind wiring leg reads true,0,0).
-# 260. seal.ts missingLintChecks: drop the lint: prefix filter (the lint-missing-disclose leg's missing test runner reads disclosed).
 # 261. mutation_proof.ts proofBudgetS: drop the compiled-stack branch (the proof-compiled-budget leg reads 30 for go).
 # 276. sizing.ts namedFiles: restore the global spelled-path matchAll (the named-exact leg reads slow on the 99 KB task).
 # 262. sizing.ts namedFiles: drop the spelled-path filter (fl24 named-exact reads login/page.ts+issues/page.ts for the spelled task; the fl24 monorepo after reads STALLED).
@@ -1648,6 +1647,26 @@ const c = (author: string) => ({ id: "t", reading: "wall", author, before: "miss
 console.log(said.map((t) => cr.failureClassOf(t) + ":" + pf.missingNames(t)).join(" ") + " | " + [whyNot(c("separate") as never) === "", whyNot(c("change") as never) === ""]);
 ' 2>&1)"
 [ "$CNF" = "missing name:add missing name:add missing name:Add missing name:new missing name:Calc missing name:Add crash: | true,false" ] && ok "CALL-DOES-NOT-FIT unit: a call with a parameter the code does not take yet is a missing parameter of a known name, for a check the change did not write" || bad "CALL-DOES-NOT-FIT unit gave: $CNF"
+# HELD-COVER (proof_facts.ts heldFirst, read again by label_gate.ts readVerdict): the receipt keeps fewer checks than Loki ran, and judging the kept ones says what judging all says.
+# A wrong change whose only gap is a function no step enters reads the same from the receipt as at seal; what one late step alone enters, asks or tells apart is kept. Plant: keep the first 8.
+HCV="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const { heldFirst } = await import("./src/util/proof_facts.ts"), g = await import("./src/util/label_gate.ts");
+const step = (i: number, more: object = {}) => ({ id: "s" + i, reading: "separate-step", author: "separate", before: "assertion", standin: "not needed", after: "pass", statement: null, rests_on: { kept: ["f"], invented: [] }, kept_lines_ran: null, unentered: [], unasked: [], alike: [], ...more }) as never;
+const gap = "units/wrap.py:1 function wrap_text", all = Array.from({ length: 21 }, (_, i) => i), others = (i: number) => all.filter((j) => j !== i).map((j) => "b" + j);
+const cell = (cs: never[]) => { const kept = heldFirst(cs, (c) => g.whyNot(c) === ""), full = g.proofStands(cs), r = g.readVerdict({ verdict: "VERIFIED", proof: g.proofBlock(kept) });
+  return [full.ok, (r.verdict === "VERIFIED") === full.ok, full.ok || r.why === full.why, kept.length].join(","); };
+console.log([
+  all.map((i) => step(i, { unentered: [gap, ...others(i)] })),
+  all.map((i) => step(i, { unentered: others(i) })),
+  all.map((i) => step(i, i === 15 ? {} : { unentered: [gap] })),
+  all.map((i) => step(i, { left: i === 15 ? [] : [{ fn: gap, why: "it could return anything" }] })),
+  all.map((i) => step(i, { unasked: i === 15 ? [] : ["wrap_text"] })),
+  all.map((i) => step(i, { alike: i === 15 ? [] : ["puts the limit one further"] })),
+  all.map((i) => step(i, { alike: ["puts the limit one further"] })),
+  all.map((i) => step(i, { author: "change" })),
+].map((cs) => cell(cs as never[])).join(" "));' 2>&1)"
+[ "$HCV" = 'false,true,true,21 true,true,true,21 true,true,true,8 true,true,true,8 true,true,true,8 true,true,true,8 false,true,true,8 false,true,false,8' ] \
+    && ok "HELD-COVER unit: the kept checks judge like all of them, a function no step enters holds in both, and what one late step alone enters, asks or tells apart is kept" || bad "HELD-COVER unit gave: $HCV"
 # OTHER-CODE (seal.ts otherCode; check_result.ts OTHER_CODE_EXT): in a language with no declaration reader of its own the last rule knows the names of the change too, so a separate
 # session's check of a changed Rust or Java function counts and one of a function the change made up does not. No toolchain: the runner's output is stored text. Plant: otherCode
 # returns no names (the first and third cells read false); leave out the words a file did not have before (the last cell, a proof step, reads true).
@@ -2601,6 +2620,10 @@ wo_legs() {
     wo E2E_STUB_SNIPPET="$good" E2E_STUB_TEST_APPEND="$newfail"
     own_held "$tf" && ok "$label fail-then-pass: a fix with a new test that fails on the base and passes on the change is held for its author alone" || { bad "$label fail-then-pass: outcome is '$(outcome)' ($notes)"; dump; }
     case "$mp" in *"fails without the fix: yes"*"$tf"*) ok "$label fail-then-pass: the receipt carries the harness-run proof line ($mp)" ;; *) bad "$label fail-then-pass: no proof line naming $tf: '$mp'" ;; esac
+    # WHY NO CHECK COUNTS (seal.ts): the reason comes first, in the hold the judge and the fix round read too, and the own tests' result after it as a fact. Plant: the own tests' line as the hold's detail.
+    python3 -I -c 'import json,sys
+r=json.load(open(sys.argv[1])); d=[h["detail"] for h in r.get("held_by") or [] if h["kind"]=="no fail-then-pass test"]; n=[x for x in r.get("not_proven") or [] if x.startswith("no test shown to fail")]
+sys.exit(0 if len(d)==1 and len(n)==1 and d[0].startswith("no check shows the change: ") and "the session that wrote the change wrote it" in d[0].split("The change\x27s own tests: test fails without the fix: yes")[0] and n[0]=="no test shown to fail on the base commit and pass on the change, by a check that counts: "+d[0] else 1)' "$RUNDIR/receipt.json" 2>/dev/null && ok "$label fail-then-pass: the hold gives the reason first and the own tests' result after it" || bad "$label fail-then-pass: the hold does not give the reason first: $notes"
     case "$ck" in *"$tf=pass"*) ok "$label fail-then-pass: the real runner ran the edited file and passed ($ck)" ;; *) bad "$label fail-then-pass: no passing $tf check: '$ck'" ;; esac
     wo E2E_STUB_SNIPPET="$good" E2E_STUB_TEST_APPEND="$newpass"
     own_not "$tf" && ok "$label passes-on-base: a new test that also passes on the base commit is NOT PROVEN" || { bad "$label passes-on-base: outcome is '$(outcome)'"; dump; }
@@ -3348,22 +3371,6 @@ console.log(`${c.reportedNeedsSource(c.reportedErrors(task))},${run(task)},${run
 else
     if [ "${LOKI_STACKS_REQUIRE:-0}" = 1 ]; then bad "reported-kind wiring: pytest is not installed (LOKI_STACKS_REQUIRE=1: this leg must run here)"; else echo "  SKIP: reported-kind wiring: pytest is not installed"; fi
 fi
-# LINT-MISSING-DISCLOSE (acc-150; marshmallow, Python-Markdown, pyjwt: `uv run -- ruff` could not start ruff, and "not run: lint:ruff" capped VERIFIED). verify first
-# retries the ways the repo's tooling runs a linter without a global install (uvx ruff, the venv's python -m ruff); a lint check whose tool still could not be
-# started is disclosed and leaves the verdict inputs. A linter that ran and reported violations still caps (FAILED), a missing test runner is not
-# disclosed, and LOKI_E10_LINT_MISSING_DISCLOSE=0 restores the cap.
-LM="$T/lintmiss"; mkdir -p "$LM/repo/.venv/bin" "$LM/bin"; printf '#!/bin/sh\nexit 0\n' > "$LM/repo/.venv/bin/python"; printf '#!/bin/sh\nexit 0\n' > "$LM/bin/uvx"; chmod +x "$LM/repo/.venv/bin/python" "$LM/bin/uvx"
-LMO="$(cd "$ROOT/loki-ts" && LM="$LM" bun -e '
-const sl = await import("./src/engine10/stages/seal.ts"), v = await import("./src/engine10/stages/verify.ts"), d = process.env.LM;
-const miss = { name: "lint:ruff", cmd: "uv run -- ruff check", result: "not_run", skip_code: "tool_not_on_path", duration_s: 0 }, viol = { name: "lint:ruff", cmd: "uv run -- ruff check", result: "fail", duration_s: 1 }, runner = { name: "pytest:tests/test_a.py", cmd: "pytest", result: "not_run", skip_code: "tool_not_on_path", duration_s: 0 };
-const pass = { name: "pytest:tests/test_a.py", cmd: "pytest", result: "pass", duration_s: 1, n: 3, provenance: "exogenous" };
-const r = [sl.missingLintChecks([miss]).join("+") || "-", sl.missingLintChecks([viol]).join("+") || "-", sl.missingLintChecks([runner]).join("+") || "-", sl.missingLintChecks([miss], { LOKI_E10_LINT_MISSING_DISCLOSE: "0" }).join("+") || "-"];
-const o = { implement: { exit: "done" }, commit: {} }; r.push(sl.verdictOf(o, [pass, { ...viol, provenance: "exogenous" }], false, false, false, true));
-r.push(v.lintFallbacks(d + "/repo", "ruff", { PATH: d + "/bin" }).map(([c, a]) => (c.endsWith("/python") ? "venv-python" : c) + " " + a.join(" ")).join("|"));
-r.push(v.lintFallbacks(d + "/repo", "ruff", { PATH: d + "/bin", LOKI_E10_LINT_MISSING_DISCLOSE: "0" }).length);
-console.log(r.join(","));' 2>&1)"
-grep -q 'const live = checks.filter(.*c.repo_skipped !== true && !lintGone.includes(c.name))' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && grep -q 'lintGone.includes(c.name) ? `${LINT_MISSING_NOTE}: ${c.name}`' "$ROOT/loki-ts/src/engine10/stages/seal.ts" && ok "lint-missing-disclose wiring: seal drops a disclosed linter from the verdict inputs and writes the disclosure line instead of not run" || bad "lint-missing-disclose wiring: seal no longer excludes lintGone from live or no longer writes the disclosure"
-[ "$LMO" = "lint:ruff,-,-,-,FAILED,uvx ruff|venv-python -m ruff,0" ] && ok "lint-missing-disclose: a linter that could not be started is disclosed (not a cap) after trying uvx and the venv's python -m; a linter that reports violations still makes the run FAILED, a missing test runner is not disclosed, =0 restores the cap" || bad "lint-missing-disclose gave: $LMO"
 # SPAWN-NOT-RUN (verify-dev 2026-11-13, marshmallow and Python-Markdown: `uv run -- ruff check` printed "error: Failed to spawn: `ruff`" and read as a lint
 # failure that fix rounds chased): a check whose tool could not start is not_run with the tool named, through the real runOnce. A shell exit 127, uv's spawn
 # error and node's ENOENT count; a long test output that only mentions ENOENT stays a failure, and LOKI_E10_SPAWN_NOT_RUN=0 restores the failure.
@@ -3375,6 +3382,78 @@ const v = await import("./src/engine10/stages/verify.ts"), d = process.env.SN, s
 const one = async (c) => { const r = await v.runOnce(d + "/bin/" + c, [], d, sig, opts); return `${r.missing}:${r.spawnTool ?? "-"}`; };
 const r = [await one("uvx"), await one("sh127"), await one("longtest")]; process.env.LOKI_E10_SPAWN_NOT_RUN = "0"; r.push(await one("uvx")); console.log(r.join(","));' 2>&1)"
 [ "$SR" = "true:ruff,true:ruff,false:-,false:-" ] && ok "spawn-not-run: a tool that could not start (uv spawn error, shell exit 127) is a missing tool, not a failure; a long test output naming ENOENT and LOKI_E10_SPAWN_NOT_RUN=0 stay failures" || bad "spawn-not-run gave: $SR"
+# NOT-STARTED (probes p-tsc and p-lint, 2026-12-26: `npx --no-install tsc` with no compiler installed read FAILED, "caused by the change"). A static check whose tool cannot print its own
+# version and that names no file of the repository did not run: not run, the tool named, how to install it, and it holds the label beside a proof that stands. Never a failure of the change, and never let through:
+# what the tool would have found nothing else may see (false-verified.sh X_noTsc*, X_noEslint*, X_noRuff*). Through the real runLintChecks and verdictOf, with stand-ins for npx, uv and uvx.
+# Cells: tsc missing; installed, with a type error; installed, and it ends with no file named; missing, and it names a file; eslint missing; ruff missing under uv and uvx (Failed to spawn, then
+# "No solution found": read as findings before); ruff missing under uv, there under uvx, with a finding.
+# Plants, each alone: verify.ts notStarted without the version run (the third cell reads not_run); without namesRepoFile (the fourth reads not_run); the fallback without notStarted (the ruff cell reads fail).
+NS="$T/notstarted"; mkdir -p "$NS/bin"; cat > "$NS/bin/npx" <<'EOS'
+#!/bin/sh
+shift; t="$1"; shift
+[ -x "node_modules/.bin/$t" ] && exec "node_modules/.bin/$t" "$@"
+[ -z "${NS_NAMES:-}" ] || echo "text.js: cannot be read" >&2
+echo "npm error npx canceled due to missing packages and no YES option: [\"$t@2.0.4\"]" >&2; echo "npm error A complete log of this run can be found in: /x/npm/_logs/$$-debug-0.log" >&2; exit 1
+EOS
+printf '#!/bin/sh\necho "error: Failed to spawn: \\`ruff\\`" >&2\necho "  Caused by: No such file or directory (os error 2)" >&2\nexit 2\n' > "$NS/bin/uv"
+printf '#!/bin/sh\n[ -n "${NS_UVX:-}" ] || { echo "  x No solution found when resolving tool dependencies" >&2; exit 1; }\n[ "$2" = --version ] && { echo "ruff 0.1"; exit 0; }\necho "text.py:1:1: F821 Undefined name"; exit 1\n' > "$NS/bin/uvx"; chmod +x "$NS/bin/"*
+NSO="$(cd "$ROOT/loki-ts" && NS="$NS" PATH="$NS/bin:$PATH" bun --no-env-file --config=/dev/null -e '
+const v = await import("./src/engine10/stages/verify.ts"), se = await import("./src/engine10/stages/seal.ts"), fs = await import("node:fs"), { execFileSync } = await import("node:child_process"), d = process.env.NS; let k = 0;
+const tool = (r, body) => { fs.mkdirSync(r + "/node_modules/.bin", { recursive: true }); fs.writeFileSync(r + "/node_modules/.bin/tsc", "#!/bin/sh\n[ \"$1\" = --version ] && { echo 1.0; exit 0; }\n" + body, { mode: 0o755 }); };
+const cell = async (o = {}) => {
+  const r = d + "/r" + k++, g = (...a) => execFileSync("git", ["-C", r, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(), f = o.py ? "text.py" : "text.js";
+  fs.mkdirSync(r); g("init", "-q", "-b", "main"); fs.writeFileSync(r + "/.gitignore", "node_modules\n"); fs.writeFileSync(r + "/" + f, "a = 1\n");
+  if (o.py) { fs.writeFileSync(r + "/pyproject.toml", "[tool.ruff]\nline-length = 100\n"); fs.writeFileSync(r + "/uv.lock", "version = 1\n"); } else fs.writeFileSync(r + (o.eslint ? "/eslint.config.js" : "/tsconfig.json"), o.eslint ? "export default [];\n" : "{}\n");
+  o.before?.(r); g("add", "-A"); g("commit", "-qm", "base"); fs.writeFileSync(r + "/" + f, "a = 2\n");
+  for (const [n, on] of [["NS_NAMES", o.names], ["NS_UVX", o.uvx]]) if (on) process.env[n] = "1"; else delete process.env[n];
+  const checks = []; await v.runLintChecks({ repoDir: r, baseSha: g("rev-parse", "HEAD"), runDir: d + "/run", emit() {}, outputs: () => ({}) }, [f], new AbortController().signal, checks, { path: process.env.PATH });
+  const pass = { name: "node:text.test.js", cmd: "x", result: "pass", duration_s: 1, n: 3, provenance: "exogenous" }, c = checks.find((x) => x.name.startsWith("lint:"));
+  return [checks.length, c?.result, se.verdictOf({ implement: { exit: "done" }, commit: {} }, [pass, ...checks.map((x) => ({ ...x, provenance: "exogenous" }))], false, false, false, true), /install it: [^)]* install /.test(c?.reason ?? "") ? c.reason.split(" ")[0] : "-"].join(":");
+};
+console.log([await cell(), await cell({ before: (r) => tool(r, "echo \"text.js(1,1): error TS2322: no\"; exit 2\n") }), await cell({ before: (r) => tool(r, "echo \"out of memory\"; exit 134\n") }), await cell({ names: 1 }), await cell({ eslint: 1 }), await cell({ py: 1 }), await cell({ py: 1, uvx: 1 })].join(" "));' 2>&1 | tail -1)"
+XNS="1:not_run:NOT_PROVEN:tsc 1:fail:FAILED:- 1:fail:FAILED:- 1:fail:FAILED:- 1:not_run:NOT_PROVEN:eslint 1:not_run:NOT_PROVEN:ruff 1:fail:FAILED:-"
+[ "$NSO" = "$XNS" ] && ok "not-started: a static check whose tool cannot start is not run, names the tool and how to install it, and holds the label beside a passing test; a finding, a crash of an installed tool and an output that names a file stay failures; ruff is tried through uvx first" || bad "not-started gave: $NSO (want: $XNS)"
+NSP="$(cd "$ROOT/loki-ts" && bun --no-env-file --config=/dev/null -e '
+const { noteLines } = await import("./src/engine10/pr_body.ts"), { collapseNotProven } = await import("./src/util/term_width.ts");
+console.log(noteLines(collapseNotProven(["could not run here, on the original code either: full suite: web", "not run: full suite: web"])).join(" | "));' 2>&1 | tail -1)"
+case "$NSP" in "Could not run here, and not on the original code either, so nothing was learned from it: full suite: web"*) ok "unrunnable: the notes of the pull request name the check that could not run" ;; *) bad "unrunnable: the pull request notes gave: $NSP" ;; esac
+# SUITE-NOTICES (probe p-runner, 2026-12-26: a repository with a small runner of its own exits 0, prints no count Loki reads, and held a right change). Such a suite counts as passed, with no count, when it
+# fails on a copy whose changed function gives a value a little off, twice the same way. Cells: it notices, in JavaScript and in Python; it runs nothing; it never fails; it fails every other run; it fails once it
+# left a file behind; it reads the text of the code; the change edits a test too; the change edits the runner; a count that was refused for another reason is not asked. TAP: one whole document counts its points.
+# Then (reader of next110, A1 and A8, 2026-12-26; false-verified.sh X_tapzero*, X_quiet*): a script of bare asserts notices; on the altered copy it breaks off with an error, misses a module, dies silently, compares a
+# digest, hits an assertion of the product; as it is it prints not ok and exits 0; a line in words of its own differs from the code before the change; a changed function it never enters; one it enters and does
+# not look at; an answer file it writes when there is none. Each stays not run. A count with a failure beside it and exit 0 is no pass either.
+# Plants, each alone: check_result.ts endedAs returning "test" (the five altered-copy cells read pass); proof_rerun.ts suiteNotices without `said` (the not ok cell reads another why); without `before` (the words cell and the answer file read pass);
+# with `missed` undefined (the function it never enters reads another why); without `not` (the two changed-file cells read otherwise); classifyCheck without summaryFailed (the last reads pass4).
+SU="$T/suitenotices"; mkdir -p "$SU"
+SUO="$(cd "$ROOT/loki-ts" && SU="$SU" bun --no-env-file --config=/dev/null -e '
+const ps = await import("./src/project_model/package_suite.ts"), cr = await import("./src/util/check_result.ts"), fs = await import("node:fs"), { execFileSync } = await import("node:child_process"), d = process.env.SU; let k = 0;
+const JS = "export function slug(s) {\n  return s.split(\" \").join(\"-\");\n}\n", JS2 = JS.replace("s.split", "s.trim().split"), PY = "def slug(s):\n    return s.replace(\" \", \"-\")\n", PY2 = PY.replace("s.replace", "s.strip().replace");
+const RUN = "import { slug } from \"../text.mjs\"; import * as fs from \"node:fs\";\nconst bad = slug(\"a b\") !== \"a-b\"; console.log(bad ? \"wrong\" : \"fine\"); console.log(\"cases: 1\");\n";
+const cell = async (o) => {
+  const r = d + "/r" + k++, f = o.py ? "text.py" : "text.mjs", t = o.py ? "tools/run.py" : "tools/run.mjs", g = (...a) => execFileSync("git", ["-C", r, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" }).trim();
+  fs.mkdirSync(r + "/tools", { recursive: true }); g("init", "-q", "-b", "main"); fs.writeFileSync(r + "/" + f, o.py ? PY : JS); fs.writeFileSync(r + "/" + t, o.run); for (const [n, x] of Object.entries(o.more ?? {})) fs.writeFileSync(r + "/" + n, x); g("add", "-A"); g("commit", "-qm", "base"); fs.writeFileSync(r + "/" + f, o.now ?? (o.py ? PY2 : JS2)); o.also?.(r); if (o.first) execFileSync("node", ["tools/run.mjs"], { cwd: r });
+  const was = g("status", "--porcelain"), x = await ps.suiteMeasured({ result: "not_run", reason: o.reason ?? cr.UNMEASURED_REASON }, 0, { repoDir: r, baseSha: g("rev-parse", "HEAD"), line: o.line ?? (o.py ? "python3 -B tools/run.py" : "node tools/run.mjs"), cwd: ".", env: {}, timeoutMs: 60000, tookS: 1 });
+  return (x === null ? "null" : "cls" in x ? x.cls.result + ("n" in x.cls ? "+n" : "") + (/fails when what slug \(text\.\w+:\d\)/.test(x.cls.count) ? "" : "?" + x.cls.count) : x.why.replace(/^.*(does not enter|still passes|same way|does not pass|also edits|itself runs|breaks off|is missing|says that a check failed|a digest differs|says a check failed|one of the suite|before the change).*$/, "$1")) + (g("status", "--porcelain") === was ? "" : "!tree");
+};
+const end = "process.exit(bad ? 1 : 0);\n", st = "const n = fs.existsSync(\"n\") ? +fs.readFileSync(\"n\", \"utf8\") : 0; fs.writeFileSync(\"n\", String(n + 1));\n";
+const r = [await cell({ run: RUN + end }), await cell({ py: 1, run: "import sys, os\nsys.path.insert(0, os.getcwd())\nfrom text import slug\nbad = slug(\"a b\") != \"a-b\"\nprint(\"wrong\" if bad else \"fine\")\nprint(\"cases: 1\")\nsys.exit(1 if bad else 0)\n" }), await cell({ run: "console.log(\"all good\");\n" }), await cell({ run: RUN }),
+  await cell({ run: RUN + st + "process.exit(n % 2);\n" }), await cell({ run: RUN + st + "process.exit(n > 0 ? 1 : 0);\n" }), await cell({ run: "import * as fs from \"node:fs\"; process.exit(fs.readFileSync(\"text.mjs\", \"utf8\").length === " + JS2.length + " ? 0 : 1);\n" }),
+  await cell({ run: RUN + end, also: (w) => fs.writeFileSync(w + "/a.test.mjs", "1;\n") }), await cell({ run: RUN + end, also: (w) => fs.appendFileSync(w + "/tools/run.mjs", "function late() { return 1; }\n") }), await cell({ run: RUN + end, reason: "ran 0 tests" })];
+const IMP = "import { slug } from \"../text.mjs\"; import * as fs from \"node:fs\";\n", two = JS2 + "export function up(s) {\n  return s.toUpperCase();\n}\n", sum = "import { createHash } from \"node:crypto\";\nconst h = (x) => createHash(\"md5\").update(x).digest(\"hex\");\n";
+r.push(await cell({ py: 1, run: "import sys, os\nsys.path.insert(0, os.getcwd())\nfrom text import slug\nassert slug(\"a b\") == \"a-b\"\nprint(\"done\")\n" }), await cell({ run: IMP + "const at = { \"a-b\": { id: 1 } }; console.log(at[slug(\"a b\")].id); console.log(\"done\");\n" }),
+  await cell({ run: IMP + "await import(slug(\"node fs\") === \"node-fs\" ? \"node:fs\" : \"./gone.mjs\"); console.log(\"done\");\n" }), await cell({ run: IMP + "console.log(\"start\"); if (slug(\"a b\") !== \"a-b\") process.exit(3); console.log(\"done\");\n" }),
+  await cell({ run: sum + IMP + "const good = h(slug(\"a b\")) === h(\"a-b\"); console.log(good ? \"fine\" : \"checksum mismatch\"); console.log(\"done\"); process.exit(good ? 0 : 1);\n" }),
+  await cell({ also: undefined, run: IMP + "import { need } from \"./need.mjs\"; need(slug(\"a b\")); console.log(\"done\");\n", more: { "tools/need.mjs": "import assert from \"node:assert\";\nexport const need = (x) => assert.equal(x, \"a-b\");\n" } }),
+  await cell({ run: IMP + "console.log(\"ok 1 a\"); console.log((slug(\" a\") === \"-a\" ? \"ok\" : \"not ok\") + \" 2 b\"); console.log(\"1..2\"); process.exit(slug(\"a b\") === \"a-b\" ? 0 : 1);\n" }),
+  await cell({ run: IMP + "const a = slug(\"a b\") === \"a-b\"; console.log(a ? \"good: a\" : \"bad: a\"); console.log(slug(\" a\") === \"-a\" ? \"good: b\" : \"bad: b\"); console.log(\"end\"); process.exit(a ? 0 : 1);\n" }),
+  await cell({ now: two, run: RUN + end }), await cell({ now: two, run: RUN.replace("import { slug }", "import { slug, up }") + "up(\"a\");\n" + end }),
+  await cell({ first: 1, run: IMP + "const now = slug(\" a\"); if (!fs.existsSync(\"gold\")) fs.writeFileSync(\"gold\", now); const good = fs.readFileSync(\"gold\", \"utf8\") === now; console.log(good ? \"same\" : \"other\"); console.log(\"end\"); process.exit(good ? 0 : 1);\n", also: (w) => fs.appendFileSync(w + "/.git/info/exclude", "gold\n") }));
+const tap = (t, ok = true) => { const c = cr.classifyCheck({ kind: "test", ok, out: t }); return c.result + (c.n ?? ""); };
+r.push(tap("TAP version 13\n# slug\nok 1 a\nok 2 b # SKIP no\nok 3 c\n\n1..3\n# tests 3\n# pass  3\n"), tap("1..2\nok 1 a\nnot ok 2 b\n  ---\n  x: 1\n", false), tap("1..2\nok 1 a\nnot ok 2 b\n"), tap("1..3\nok 1 a\n"), tap("ok 1 a\n"), tap("hello\n1..1\nok 1 a\n"), tap("1..1\nok 1 a # SKIP all\n"), tap("1..0\n"), tap("  3 passing (2ms)\n  1 failing\n"), tap("Tests:       1 failed, 3 passed, 4 total\n"));
+console.log(r.join(" | "));' 2>&1 | tail -1)"
+XSU="pass | pass | does not enter | still passes | same way | same way | does not pass | also edits | itself runs | null | pass | breaks off | is missing | says that a check failed | a digest differs | one of the suite | says a check failed | before the change | does not enter | still passes | before the change | pass2 | fail2 | not_run | not_run | not_run | not_run | not_run0 | not_run0 | not_run | not_run"
+[ "$SUO" = "$XSU" ] && ok "suite-notices: a suite with no count Loki can read passes, with no count, only when it fails on a changed function that gives a value a little off, twice the same way; one that runs nothing, never fails, is flaky, leaves something behind, reads the text of the code, says a failure and exits 0, breaks off on the altered copy or never looks at one changed function stays not run, and so does one beside a changed test or runner; a whole TAP document counts its points" || bad "suite-notices gave: $SUO (want: $XSU)"
 # UV-ENV-OUTSIDE-CHECKOUT (closed-set-2 hm155462: verify's own `uv run -- ruff check` created the root .venv, 66 runtime packages and no pytest; the receipt then
 # carried "tests ran on python3, outside the project virtualenv", ".venv/.gitignore was added", "an ignored file that can change what verify runs", and the full
 # suite was "not measured on base"). `uv run` creates .venv in the checkout even with --no-sync, so a harness-run `uv run` in a repository with no virtualenv
@@ -6493,7 +6572,7 @@ console.log([await run(road({ NEEDED: "1" })), await run(undefined), await ask({
 ' 2>&1 | tail -1)"
 [ "$r" = 'pass|fail|fails:fail|same:fail|:not_run|:not_run' ] && ok "base with services: the base copy runs on the road the check took, a base pass fails the check, the same failure reads same, and one with no parsed test, or with the rule off, stays open" || bad "base with services gave: $r"
 [ "$(grep -c 'prepare, served });\|deps: "guarded", served }) ?? ' "$ROOT/loki-ts/src/engine10/stages/verify.ts")" = 2 ] && ok "base with services: both runs of the base commit copy take the served road" || bad "base with services: a run of the base commit copy lost the served road"
-[ "$(grep -c 'servedLikeCheck(ctx.repoDir, ctx.runDir, process.env, signal)' "$ROOT/loki-ts/src/engine10/stages/verify.ts")" = 2 ] && ok "base with services: a stop ends the base copy's run too" || bad "base with services: a run of the base copy does not hear a stop"
+[ "$(grep -o 'servedLikeCheck(ctx.repoDir, ctx.runDir, process.env, signal)' "$ROOT/loki-ts/src/engine10/stages/verify.ts" | wc -l)" -ge 2 ] && [ "$(grep -o 'servedLikeCheck(ctx' "$ROOT/loki-ts/src/engine10/stages/verify.ts" | wc -l)" -eq "$(grep -o 'servedLikeCheck(ctx.repoDir, ctx.runDir, process.env, signal)' "$ROOT/loki-ts/src/engine10/stages/verify.ts" | wc -l)" ] && ok "base with services: a stop ends the base copy's run too" || bad "base with services: a run of the base copy does not hear a stop"
 
 # MISREAD (implement.ts): a failed check whose own runner printed all passed goes to the prover, once, never to the builder.
 # Red when: `&& selfSaid(c) === null` leaves steadyChecks (the first field); `&& !handed.has(key)` leaves selfSaidText (the fifth).

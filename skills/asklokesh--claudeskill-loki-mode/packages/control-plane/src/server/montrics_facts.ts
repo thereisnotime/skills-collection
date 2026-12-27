@@ -5,7 +5,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { CardParts } from "../../../../loki-ts/src/metrics/scorecard.ts";
 import { settledOf, STAY_DAYS } from "../../../../loki-ts/src/measures/kept.ts";
 import { LOST_AFTER_MS } from "../../../../loki-ts/src/measures/defs.ts";
-import { causeOf, kindOfRun } from "../../../../loki-ts/src/measures/compute.ts";
+import { causeOf, kindOfRun, routingOfRun } from "../../../../loki-ts/src/measures/compute.ts";
 import type { Delivered, Deploy, Facts, MeasureId, Period, Piece, Pr, Scope, Try } from "../../../../loki-ts/src/measures/types.ts";
 import { currentLabel } from "../../../../loki-ts/src/engine10/types.ts";
 import { wideOfChange } from "../../../../loki-ts/src/wide/types.ts";
@@ -125,6 +125,7 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   const prs = prReads(db, prUrls);
   const outcome = outcomesOf(db, view, prUrls);
   const verified = db.$client.query("select data from events where source_id = ? and run_id = ? and stage = 'verify' order by seq"); // one statement for all: it is asked once per piece
+  const routed = db.$client.query("select type, data from events where source_id = ? and run_id = ? and type in ('run.started', 'route.escalated') order by seq");
 
   const teamsOf = new Map<string, string[]>();
   for (const t of db.select().from(teamRepos).all()) { const k = `${t.orgId}/${t.repo.toLowerCase()}`; const l = teamsOf.get(k); if (l) l.push(t.teamId); else teamsOf.set(k, [t.teamId]); }
@@ -165,8 +166,9 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
     const repo = repoOf(latest), org = latest.orgId, goal = goalBy.get(goalOfChange(latest.changeId) ?? "");
     if (goal && waiting?.on !== "paused") waiting = null; // the goal's row asks for all of its parts; a part the watch paused is asked for by itself, as in Needs you
     const kind = kindOfRun((verified.all(shown.sourceId, shown.runId) as { data: string }[]).map((x) => JSON.parse(x.data) as Record<string, unknown>));
+    const routing = routingOfRun((routed.all(shown.sourceId, shown.runId) as { type: string; data: string }[]).map((x) => ({ type: x.type, data: JSON.parse(x.data) as Record<string, unknown> })));
     pieces.push({
-      id, kind, title: titles.get(keyOf(latest)) ?? latest.issueRef ?? latest.runId, org, teams: org && repo ? teamsOf.get(`${org}/${repo}`) ?? [] : [], repo, asked_at: list[0]!.startedAt,
+      id, kind, ...routing, title: titles.get(keyOf(latest)) ?? latest.issueRef ?? latest.runId, org, teams: org && repo ? teamsOf.get(`${org}/${repo}`) ?? [] : [], repo, asked_at: list[0]!.startedAt,
       goal_id: list.findLast((r) => !!r.goalId)?.goalId ?? wideOfChange(latest.changeId) ?? null, tries, ...(shown !== latest ? { shown: { source_id: shown.sourceId, run_id: shown.runId } } : {}), pr, waiting, later, ...(goal?.open || s.answered ? { goes_on: true } : {}), ...(s.app ? { app: true } : {}), ...(s.distrusted && prRun === latest ? { distrusted: true } : {}),
     });
     if (goal) { const p = pieces[pieces.length - 1]!, have = partOf.get(goal.id); if (!have || (latest.startedAt ?? "") > (have.tries[have.tries.length - 1]!.started_at ?? "")) partOf.set(goal.id, p); }
@@ -222,12 +224,17 @@ function build(db: Db, view: View | undefined, now: number, goals: readonly Stan
   const seenOrgs = new Set(pieces.map((p) => p.org)), seenTeams = new Set(pieces.flatMap((p) => p.teams)), names = { orgs: {} as Record<string, string>, teams: {} as Record<string, string> };
   for (const o of db.select({ id: orgs.id, name: orgs.name }).from(orgs).all()) if (seenOrgs.has(o.id) && o.name) names.orgs[o.id] = o.name;
   for (const t of db.select({ org: teams.orgId, id: teams.id, name: teams.name }).from(teams).all()) if (seenOrgs.has(t.org) && seenTeams.has(t.id) && t.name) { const have = names.teams[t.id]; names.teams[t.id] = have && have !== t.name ? `${have} or ${t.name}` : t.name; }
-  const removed = db.$client.query(`select count(*) n from audit where action = 'run.remove'${view ? ` and org_id in (${view.orgs.map(() => "?").join(",") || "null"})` : ""}`).get(...(view ? view.orgs : [])) as { n: number };
   const lastRun = rows.reduce((m, r) => (r.lastEventAt && r.lastEventAt > m ? r.lastEventAt : m), "");
   return {
     now: iso(now), pieces, deploys, delivered, ship_records: ships.length, read_at: { runs: lastRun || iso(now), prs: [...prs.values()].map((s) => s.checked_at).sort().pop() ?? null },
-    late: [...lateBy].map(([what, last]) => ({ what, last })).sort((a, b) => a.what.localeCompare(b.what)), removed_runs: removed.n, names,
+    late: [...lateBy].map(([what, last]) => ({ what, last })).sort((a, b) => a.what.localeCompare(b.what)), removed_runs: removedRuns(db, view), names,
   };
+}
+
+/** How many runs of the caller's organisations were removed, within the period when one is given. */
+export function removedRuns(db: Db, view: View | undefined, period?: { from: string; to: string }): number {
+  const where = `action = 'run.remove'${view ? ` and org_id in (${view.orgs.map(() => "?").join(",") || "null"})` : ""}${period ? " and ts >= ? and ts < ?" : ""}`;
+  return (db.$client.query(`select count(*) n from audit where ${where}`).get(...(view ? view.orgs : []), ...(period ? [period.from, period.to] : [])) as { n: number }).n;
 }
 
 /** The rule line of the page: the caller's runs that ended in the period, or all of them when none is given. */

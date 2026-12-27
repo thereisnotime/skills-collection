@@ -2,7 +2,7 @@
 
 Generated from `SETTINGS` in `loki-ts/src/cli/registry.ts` by `bun loki-ts/scripts/gen-command-lists.ts settings`. Do not edit by hand: a test fails when this page differs from that list.
 
-These 103 are the settings Loki supports. The code reads 1233 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
+These 103 are the settings Loki supports. The code reads 1235 `LOKI_` names in all; a name not on this page is either described on the page of its own feature or is internal and may change in any release. A flag or a `loki.yaml` key that sets the same thing is named in the row, and a flag wins over the variable. Other pages describe the names that only matter to one feature, next to that feature.
 
 ## Running a change
 
@@ -13,7 +13,7 @@ These 103 are the settings Loki supports. The code reads 1233 `LOKI_` names in a
 | `LOKI_NO_RESUME` | `--fresh` | a stopped run goes on from where it stopped | Set to 1 to start a new run instead. |
 | `LOKI_E10_FIX_RESUME` | - | on: the plan session continues into implement | Set to 0 to start a fresh session for each step instead. |
 | `LOKI_PR_FORK` | - | on: a repo you cannot push to gets your fork | Set to 0 to stop Loki pushing to your fork when you cannot push to the repo. |
-| `LOKI_E10_EXPLAIN` | - | on: one model call writes how the change fits together into the pull request | Set to 0 to leave the explanation out. |
+| `LOKI_E10_EXPLAIN` | - | on: one model call names the shape of the change (a call tree and a file tree) for the pull request | Set to 0 to leave the shape out; the list of changed files stays. |
 | `LOKI_E10_ULTRACODE` | - | off: one session builds | Set to 1 to let the build session start many agents of its own. It costs more. |
 | `LOKI_PLAN_WAIT` | - | 0: the build starts at once; 10m for a long goal started from the Hub or by a queue worker | How long a long goal shows its plan and waits for your changes when nobody is at a terminal: a time such as 30s, 10m or 2h, or go to hold it until you say go. |
 | `LOKI_PR_AUTHOR` | - | me, or pr.author in loki.yaml | Who opens the pull request: me or bot. |
@@ -82,9 +82,9 @@ These 103 are the settings Loki supports. The code reads 1233 `LOKI_` names in a
 | `LOKI_TELEMETRY_DISABLED` | - | off; turn reports on with loki telemetry on | Set to true to make sure no usage reports are sent, even after loki telemetry on. DO_NOT_TRACK=1 does the same. |
 | `LOKI_RECEIPT_SIGNING_KEY` | - | a key made on first run | The Ed25519 private key that signs receipts, as PEM text. LOKI_RECEIPT_SIGNING_KEY_FILE names a file instead. |
 | `LOKI_SIGSTORE_CONFIG` | - | the public Sigstore for a public repository; a private one is not signed | The signing config (JSON) of your own Sigstore, as a repository variable the sign job reads (docs/verify-pr.md). |
-| `LOKI_TRACE_ENDPOINT` | - | no trace is sent | The address of a trace collector (OTLP over HTTP). Loki sends the run, its stages, sessions, model calls, tools, checks, outside acts and what became of its build (a deploy, a yes, a take-back) as spans: names, times, cost and labels only, never a task, a file path or a command's text. A span the collector could not take for now is kept and sent at the next loki start. LOKI_OTEL_ENDPOINT, its older name, still works, and one line says to set this one. No session is given this value. |
+| `LOKI_TRACE_ENDPOINT` | - | no trace is sent | The address of a trace collector (OTLP over HTTP) as JSON, or protobuf when it refuses JSON or `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL` is http/protobuf. Loki sends the run, its stages, sessions, model calls, tools, checks, outside acts and what became of its build (a deploy, a yes, a take-back) as spans: names, times, cost and labels only, never a task, a file path or a command's text. A span the collector could not take for now is kept and sent at the next loki start. LOKI_OTEL_ENDPOINT, its older name, still works, and one line says to set this one. No session is given this value. |
 | `LOKI_TRACE_FILE` | - | no copy is written to a folder | A folder. Loki writes the same spans there as OTLP JSON lines (traces.jsonl), with or without a collector. No session is given this value. |
-| `LOKI_TRACE_HEADERS` | - | none | Headers sent with each trace request, as name=value pairs separated by commas. `OTEL_EXPORTER_OTLP_HEADERS` is read when this is unset. Both are treated as secrets: kept out of every session. |
+| `LOKI_TRACE_HEADERS` | - | none | Headers sent with each trace request, as name=value pairs separated by commas. When unset, `OTEL_EXPORTER_OTLP_TRACES_HEADERS` is read (only with `LOKI_TRACE_ENDPOINT` set), else `OTEL_EXPORTER_OTLP_HEADERS`. All are treated as secrets: kept out of every session. |
 | `LOKI_WATCH` | - | on: a session's counts are read after it ends | Set to 0 to stop the watch that counts refused hosts, denied commands and credential reads for each session. |
 | `LOKI_WATCH_PAUSE_AT` | - | no hard rule | Pause a run when a count reaches a value, as name=count pairs separated by commas, for example refused_requests=3,credential_reads=1. |
 | `LOKI_WATCH_STOP_AT` | - | no stop rule | Stop a run on the Hub when a count reaches a value, as name=count pairs separated by commas, for example far_edits=5,credential_reads=1. With no Hub, or when the Hub refuses, the run pauses. |

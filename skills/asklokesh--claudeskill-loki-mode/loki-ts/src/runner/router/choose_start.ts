@@ -4,6 +4,14 @@ import { catalogModelIds, catalogTierRank, roleModel } from "../../util/claude_m
 import { hubHeaders, namedHub } from "../../util/credential_env.ts";
 import { githubRepoFromUrl, readOriginUrl } from "../../util/engine_origin.ts";
 import type { Choice } from "../../measures/choose.ts";
+import { cachedRepoMap, repoCacheDir, repoKey } from "../../engine10/cache.ts";
+import { buildRepoMap } from "../../engine10/repomap.ts";
+import { safeGit } from "../../util/safe_git.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { policyRootDir } from "../../util/run_outputs.ts";
+import { categoryOf } from "../../ship/change.ts";
+import { footprintOf } from "../../ship/footprint.ts";
 import { sameModel, startSettings, withinCeiling, type ModelPolicy } from "./policy.ts";
 
 type Env = Record<string, string | undefined>;
@@ -18,7 +26,31 @@ function pinOf(env: Env, adapter: string, policy: ModelPolicy): { model: string;
   return byPerson ? { model, by: "person" } : null;
 }
 
-export async function chooseAtStart(o: { env: Env; provider: string; repoDir: string; runId: string; runModel: string; policy: ModelPolicy }): Promise<Chosen> {
+/** The kind this task is likely to make, from the files it points at; null when that cannot be read, and for a bare reference, which names no file.
+ *  The repository map is the one intake reads next (same cache, keyed by the HEAD tree), so it is walked once for both. No model call. */
+function predictedKind(task: string, repoDir: string): string | null {
+  if (!/\s/.test(task.trim())) return null;
+  let map: (() => ReturnType<typeof buildRepoMap>) | undefined;
+  try {
+    const tree = safeGit(repoDir, ["rev-parse", "HEAD^{tree}"], { stdio: ["ignore", "pipe", "ignore"] }).trim();
+    map = () => cachedRepoMap(repoCacheDir(repoKey(null, repoDir)), tree, () => buildRepoMap(repoDir));
+  } catch { /* no commit yet: walked without the cache */ }
+  const fp = footprintOf(task, repoDir, map);
+  return fp ? categoryOf(fp.files) : null;
+}
+
+/** The practice builds of this repository, from the person's own checkout (a run in a worktree of its own holds none). Nothing on record: none is sent. */
+async function practised(repoDir: string, repo: string): Promise<unknown[]> {
+  try {
+    const root = policyRootDir(repoDir);
+    if (!repo || !existsSync(join(root, ".loki", "practice"))) return [];
+    return (await import("../../measures/evidence.ts")).practiceBuilds(root, repo);
+  } catch {
+    return [];
+  }
+}
+
+export async function chooseAtStart(o: { env: Env; provider: string; repoDir: string; runId: string; runModel: string; policy: ModelPolicy; task?: string }): Promise<Chosen> {
   const { provider, policy, runModel } = o, env = o.env as NodeJS.ProcessEnv;
   const unchanged: Chosen = { policy, env: {}, choice: null };
   if (env["LOKI_CONTROL"] === "0" && !env["LOKI_CONTROL_URL"]) return unchanged;
@@ -31,8 +63,9 @@ export async function chooseAtStart(o: { env: Env; provider: string; repoDir: st
     const choice: Choice = { model: usual, chosen: false, from: "usual", because };
     return { policy: { ...policy, chosen: choice }, env: {}, choice };
   };
+  const repo = githubRepoFromUrl(readOriginUrl(o.repoDir)) ?? "";
   const body = {
-    repo: githubRepoFromUrl(readOriginUrl(o.repoDir)) ?? "",
+    repo,
     run: o.runId,
     usual,
     pinned,
@@ -40,16 +73,27 @@ export async function chooseAtStart(o: { env: Env; provider: string; repoDir: st
   };
   let choice: Choice;
   try {
-    // the limit every start question to a Hub has (e10ext/budget_cap.ts askHub); asked once
-    const r = await fetch(`${url.replace(/\/+$/, "")}/v1/choose`, { method: "POST", headers: { ...hubHeaders(env, url), "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+    // the limit every start question to a Hub has (e10ext/budget_cap.ts askHub)
+    const ask = (more: object) => fetch(`${url!.replace(/\/+$/, "")}/v1/choose`, { method: "POST", headers: { ...hubHeaders(env, url!), "content-type": "application/json" }, body: JSON.stringify({ ...body, ...more }), signal: AbortSignal.timeout(5000) });
+    // The files and the practice record are read only where the switch is on, so a run with it off waits for neither.
+    let r = await ask(pinned ? {} : { peek: true });
     if (r.status === 404) return unchanged; // an older Hub
     if (!r.ok) return stay(`the Hub answered ${r.status}, so the usual model is used`);
-    choice = ((await r.json()) as { choice: Choice }).choice;
+    let said = (await r.json()) as { on?: boolean; choice?: Choice };
+    if (said.on === false) return unchanged;
+    if (said.on === true) {
+      const kind = o.task ? predictedKind(o.task, o.repoDir) : null, practice = await practised(o.repoDir, repo);
+      r = await ask({ ...(kind ? { kind } : {}), ...(practice.length ? { practice } : {}) });
+      if (!r.ok) return stay(`the Hub answered ${r.status}, so the usual model is used`);
+      said = (await r.json()) as { choice?: Choice };
+    } // a Hub that does not know peek has answered with its choice
+    choice = said.choice as Choice;
   } catch {
     return stay("the Hub did not answer, so the usual model is used");
   }
   if (!choice || typeof choice.model !== "string") return stay("the Hub's answer could not be read, so the usual model is used");
   if (choice.from === "off") return unchanged;
+  if (pinned && !sameModel(choice.model, usual)) return stay("this run is pinned to it, and the Hub named another");
   if (!choice.chosen || sameModel(choice.model, usual)) return { policy: { ...policy, chosen: choice }, env: {}, choice };
   // the Hub's word is checked here: only a model this run offered, and never one that checks its work
   if (!body.runnable.some((m) => sameModel(m, choice.model))) return stay("the Hub named a model this run may not use, so the usual model is used");

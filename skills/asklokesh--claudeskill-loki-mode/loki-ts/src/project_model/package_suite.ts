@@ -258,6 +258,13 @@ export const emptySubsuiteNaOn = (env: NodeJS.ProcessEnv = process.env): boolean
  *  failed check (dev2 ink s1: exit 143 after 390 s against a 300 s limit read as FAILED; pipx s2 likewise at 302 s). Its whole process group is stopped, so
  *  the limit is the limit. */
 export const suiteTimeoutOn = (env: NodeJS.ProcessEnv = process.env): boolean => !/^(0|off|false|no)$/i.test((env["LOKI_E10_SUITE_TIMEOUT_NOT_RUN"] ?? "").trim());
+/** SUITE-NOTICES (engine10/proof_rerun.ts suiteNotices): a suite that exits 0 with no count Loki can read counts as passed when it fails on a copy with a changed function a little off; else a note says
+ *  why not, and the check's reason keeps its words (pr_lessons.ts targetOnly reads them). Null for every other result: a count that was read, a refused one (cargo, go) and a failure stay as they are. */
+export async function suiteMeasured(cls: { result: string; reason?: string }, exit: number | null, o: Omit<Parameters<typeof import("../engine10/proof_rerun.ts").suiteNotices>[0], "baseSha"> & { baseSha: string | undefined }): Promise<{ cls: { result: "pass"; count: string } } | { why: string } | null> {
+  if (exit !== 0 || cls.result !== "not_run" || cls.reason !== UNMEASURED_REASON || !o.baseSha || o.signal?.aborted) return null;
+  const r = await (await import("../engine10/proof_rerun.ts")).suiteNotices({ ...o, baseSha: o.baseSha }); // lazy: that module reads this one
+  return "noticed" in r ? { cls: { result: "pass", count: r.noticed } } : r;
+}
 export async function runPackageSuites(
   repoDir: string,
   signal: AbortSignal,
@@ -268,7 +275,8 @@ export async function runPackageSuites(
   const api = loadProjectApi(repoDir), all = packageSuiteSpecs(api, repoDir);
   if (!api || !all) return false;
   const everyPackage = opts.scope === true && repoScopeAll(repoDir); // #805: the repository's own rule
-  let sc = opts.scope && opts.changed && !everyPackage ? scopedSuites(all, opts.changed, (root) => api.dependsOn(root) ?? [], api.packages().map((p) => p.root)) : null; // RW-01 SCOPE: the suites of the packages the change touched and of those that depend on them
+  const edges = (root: string): readonly string[] => api.dependsOn(root) ?? api.packages().map((p) => p.root); // unknown edges: it may depend on any package, so it is never left out
+  let sc = opts.scope && opts.changed && !everyPackage ? scopedSuites(all, opts.changed, edges, api.packages().map((p) => p.root)) : null; // RW-01 SCOPE: the suites of the packages the change touched and of those that depend on them
   // RELEASE D3: every suite is in scope only because workspace-wide files changed (a lockfile, a root manifest, a shared config): a model reads those hunks
   // once and says whether every package must be checked. "Not every package" scopes to the packages the other changes own, the packages it names, and their
   // dependents; full, no answer, or an empty scope keeps every suite (fail safe). The judgment and what was left out are recorded on the receipt.
@@ -276,7 +284,7 @@ export async function runPackageSuites(
     const roots = api.packages().map((p) => p.root), ww = workspaceWideFiles(all, opts.changed, roots);
     if (ww.judgeable && ww.files.length) {
       const j = await opts.scopeJudge(ww.files, [...new Set(all.map((x) => x.cwd.replace(/\/+$/, "") || "."))]).catch(() => null);
-      const rest = opts.changed.filter((f) => !ww.files.includes(f)), narrow = j && !j.full ? scopedSuites(all, [...rest, ...j.packages.map((d) => (d === "." ? "." : `${d}/.loki-scope`))], (root) => api.dependsOn(root) ?? [], roots) : null;
+      const rest = opts.changed.filter((f) => !ww.files.includes(f)), narrow = j && !j.full ? scopedSuites(all, [...rest, ...j.packages.map((d) => (d === "." ? "." : `${d}/.loki-scope`))], edges, roots) : null;
       if (j) notProven.add(`${NA_PREFIX}verify scope: ${j.full ? "every package checked" : narrow?.run.length ? "only the packages the change can reach checked" : "every package checked (nothing narrower was named)"}; Loki's judge on ${ww.files.slice(0, 5).join(", ")}: ${j.reason}`);
       if (narrow && narrow.run.length) sc = narrow;
     }
@@ -286,7 +294,7 @@ export async function runPackageSuites(
   // answer or cannot tell runs it in full (fail safe). Owned packages always run in full. Each skip is recorded on the receipt with its reason.
   const depSkipped: { name: string; cmd: string; why: string }[] = [];
   if (sc && opts.changed && opts.dependentPlan) {
-    const roots = api.packages().map((p) => p.root), sp = splitDependents(sc.run, opts.changed, roots, (r) => api.dependsOn(r) ?? []);
+    const roots = api.packages().map((p) => p.root), sp = splitDependents(sc.run, opts.changed, roots, edges);
     const plan = sp.dependents.length ? await opts.dependentPlan(sp.dependents, sp.owned).catch(() => null) : null;
     const ap = applyDependentPlan(sc.run, sp.dependents, plan); depSkipped.push(...ap.skipped); if (ap.skipped.length) sc = { run: ap.run, skipped: sc.skipped };
   }
@@ -313,6 +321,7 @@ export async function runPackageSuites(
     if (lr) { const note = `${m(lr)} (${name}; harness-owned)`; checks.push({ name, cmd, result: "not_run", duration_s, ...(hl!.external.length ? { load_external: hl!.external.map(m), load_note: note } : {}) }); notProven.add(note); continue; } // UNRUNNABLE-EXTERNAL: deep.ts runFullSuite's fields
     let cls = await corroboratePass(classifyCheck({ kind: "test", ok: r.exitCode === 0, out, streams: { stdout: stripAnsi(r.stdout), stderr: stripAnsi(r.stderr) }, ...(go ? { runner: "go" as const } : goRunner(line)), exitCoded: !go && isExitCodedScript(line) }), out, go ?? line, undefined, { cwd: join(repoDir, cwd), env, signal }); // FC-FULL-SUITE-EXIT-CODED-SCRIPT; streams: a summary on stdout is read although hundreds of lines of warnings follow on stderr
     if (r.exitCode === 0 && cls.reason === UNMEASURED_REASON) { const n = await vitestCount(join(repoDir, cwd), line, start); if (n !== null) cls = { result: "pass", n }; } // VITEST-JSON
+    const uncounted = await suiteMeasured(cls, r.exitCode, { repoDir, baseSha: opts.baseSha, line, cwd, env, timeoutMs, tookS: duration_s, signal, skip: opts.skip }); if (uncounted && "cls" in uncounted) cls = uncounted.cls; else if (uncounted) notProven.add(`${NA_PREFIX}${name} stays not run: ${uncounted.why}`);
     const kept = m(out); // the decision reads the raw output; every stored string reads this
     if (cls.result === "not_run" && r.exitCode === 0 && (opts.targetPassed === true || (cwd !== "." && emptySubsuiteNaOn())) && opts.ensureBase) await opts.ensureBase(spec); // RW-01: the base record suiteEmptyOnBase reads is measured now
     if (cls.result === "not_run" && r.exitCode === 0 && (opts.targetPassed === true || (cwd !== "." && emptySubsuiteNaOn())) && suiteEmptyOnBase(repoDir, opts.baseSha, line, cmd, cls, out, cwd)) { notProven.add(`${NA_PREFIX}${name} (ran 0 tests on base and head; ${opts.targetPassed === true ? "the Wall or a task-named check passed with executed tests" : "a sub-module package with no tests on either side"})`); continue; } // EMPTY-SUBSUITE-NA: a package below the root that executes exactly 0 tests on base and head is not applicable without a target check // a full suite that discovers nothing is a disclosed note, not a gate, once a target check proved the change

@@ -131,7 +131,7 @@
       "name": "kimi-use",
       "source": "./kimi-use",
       "strict": false,
-      "version": "1.8.15",
+      "version": "1.8.16",
       "category": "developer-tools",
       "keywords": [
         "kimi",
@@ -242,7 +242,7 @@
       "description": "Claude Code operations suite that bundles cross-project prior-work retrieval across code, docs, Skills, meetings, WeChat archives, and conversation history; provider-separated Claude Code and Codex history readers; identity- and lineage-gated continuation workflows; plugin/skill troubleshooting; CLAUDE.md progressive disclosure optimization; statusline configuration; exported .txt repair; full claude.ai conversation extraction with tool-call rendering and file download; plugin marketplace development and suite consolidation; writing/testing/debugging Claude Code hooks; permission-prompt triage for subagents, background workers, and Agent Team teammates; multi-provider profile isolation; personal-memory migration into tool-agnostic AGENTS.md reference docs; one-shot local timers that ping Claude right after subscription quota reset to start a fresh 5-hour usage window; working web search installed on an agent whose relayed model backend cannot execute the built-in one; and terminal-output-to-PNG rendering for visual CLI verification under one shared namespace. Install once to get the full Claude Code power-user toolkit.",
       "source": "./daymade-claude-code",
       "strict": false,
-      "version": "5.3.84",
+      "version": "5.3.86",
       "category": "suite",
       "keywords": [
         "suite",
@@ -299,7 +299,7 @@
       "description": "OpenAI Codex operations and design exploration suite bundling model-aware long-context workstation setup, local Codex delegation, generated-image review, static visual-direction selection, and runnable HTML interaction Design Boards under one shared namespace.",
       "source": "./daymade-codex",
       "strict": false,
-      "version": "2.4.36",
+      "version": "2.4.39",
       "category": "suite",
       "keywords": [
         "suite",
@@ -404,7 +404,7 @@
       "description": "Apple-platform development and operations suite for macOS window capture, TCC and Keychain dialog diagnosis, Full Disk Access repair, iOS/macOS app development, disk cleanup, launchd watchdogs, symptom-driven macOS troubleshooting, and remote-desktop IME guards.",
       "source": "./daymade-macos",
       "strict": false,
-      "version": "1.36.23",
+      "version": "1.36.24",
       "category": "suite",
       "keywords": [
         "suite",
@@ -463,7 +463,7 @@
       "description": "Daymade skills core suite. Bundles skill creation, quality review, real Claude/Codex Skill-surface governance, suite-migration reconciliation, and marketplace development tooling under one shared namespace. Skill governance separates canonical source, installed inventory, discovery policy, the fresh model-visible catalog, and router-resolved cold resources instead of optimizing cache counts; it preserves Claude's official versioned-cache lifecycle and verifies selected entries in the real host prompt. It distinguishes in-place Marketplace source replacement from destructive remove-and-restore, preserves plugin options/secrets/data, and requires install-ledger commit identity plus declaration-scope and plugin-state readback. Skill verification separates risk classification from evaluation spend: bounded fixes use targeted checks, narrow behavior changes use sampled replays, and paired baselines, graders, benchmarks, or a viewer run only after explicit user authorization or a decision-bearing evidence plan plus opt-in; that authorization does not change the risk tier. Existing-skill edits verify preservation against a frozen baseline. Changes to existing runtime contracts use a full old-vs-new audit, and packaging requires a content-bound attestation. When the official skill-creator plugin is also installed, skill-creator detects the coexistence and offers a consent-based, reversible SessionStart routing hook so the daymade edition wins deterministically; on machines without the official plugin nothing is ever installed.",
       "source": "./daymade-skill",
       "strict": false,
-      "version": "1.85.8",
+      "version": "1.85.10",
       "category": "suite",
       "keywords": [
         "suite",
@@ -589,7 +589,7 @@
       "description": "Operates GitHub via gh CLI and REST/GraphQL — PRs, issues, Actions, self-hosted Runner inventory/capacity, repos, collaborators, org permissions, 2FA — with explicit target, authorization, and independent readback. Use when a write reports success but state didn't change, or choosing gh/REST/GraphQL/UI-only. Not for local Git recovery (use git-safety-net), maintainer PR review (use github-review-pr), or upstream contribution (use github-contributor).",
       "source": "./github-ops",
       "strict": false,
-      "version": "1.20.43",
+      "version": "1.20.44",
       "category": "developer-tools",
       "keywords": [
         "github",
@@ -608,7 +608,7 @@
       "description": "Reviews PRs against the live base with immutable objects and three-way merges. Use for PR review/merge readiness, main changed, closed-PR reconsideration, open-PR sweeps, review-led repair, or explicitly requested independent review of your own contribution. Not for GitHub CRUD (use github-ops), authoring/maintaining your PR (use github-contributor), or merging without fresh review.",
       "source": "./github-review-pr",
       "strict": false,
-      "version": "1.4.15",
+      "version": "1.4.16",
       "category": "developer-tools",
       "keywords": [
         "github",
@@ -909,7 +909,7 @@
       "description": "MUST be used first for tunnel / proxy-path connectivity failures or slow throughput (网络故障 / 连不上 / 代理或隧道下超时). Diagnoses Tailscale, proxy, TUN, DNS and SSH-tunnel problems on macOS and Windows/WSL, e.g. Tailscale ping works but SSH fails, curl works but browser gets 503, Git/Docker fails behind the proxy, or downloads crawl despite a reachable proxy. Not for application-layer bugs (use debugging-network-issues).",
       "source": "./tunnel-doctor",
       "strict": false,
-      "version": "1.19.0",
+      "version": "1.19.4",
       "category": "developer-tools",
       "keywords": [
         "tailscale",
@@ -1455,7 +1455,7 @@
       "description": "Produces standalone reader-facing HTML reports/dashboards and review workbenches — evidence-backed, browser-verified. Use for a visual HTML report or requests for “可视化报告”“图表报告” or a standalone HTML dashboard; load data-visualization-discipline before charts. Not for product UI, chat or Markdown unless asked to become a report, or PowerPoint.",
       "source": "./report-with-html",
       "strict": false,
-      "version": "1.7.17",
+      "version": "1.7.18",
       "category": "documentation",
       "keywords": [
         "HTML报告",
@@ -1484,7 +1484,7 @@
       "description": "Backs up Codex/Claude/agy sessions across terminals, restores IDs in Ghostty and locates open tabs (保存会话/重启前备份/恢复窗口/会话找不到). Lists, attaches, saves and moves UU Remote sessions to ordinary Ghostty tabs (网易 UU). Audits survivors and takes automatic change-only snapshots (定期增量快照). Switches unmanaged Codex accounts (额度耗尽换号). Minions native_runtime uses Account Manager. Targets Ghostty input and background /compact (批量压缩). Use dedicated workflows for --resume help, standalone screenshots and general tmux administration.",
       "source": "./ghostty-use",
       "strict": false,
-      "version": "1.20.14",
+      "version": "1.20.16",
       "category": "developer-tools",
       "keywords": [
         "ghostty",

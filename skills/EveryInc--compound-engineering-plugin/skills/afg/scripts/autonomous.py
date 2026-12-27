@@ -11,7 +11,10 @@ Every subcommand prints one JSON object. Exit statuses:
   1  denied (the object carries "reasons")
   2  command-line misuse
   3  the repository, GitHub, or the store could not be read or written
-Anything unreadable denies. --dry-run evaluates and writes nothing.
+Anything unreadable denies.
+Where a subcommand accepts --dry-run (check <subcommand> --help), it previews without
+performing the requested action, but may still update run bookkeeping (for example,
+clean --dry-run renews the lease and records worktrees while removing nothing).
 
 Store: <main checkout>/.context/compound-engineering/afg/, shared by every
 linked worktree; a bare repository uses <git common dir>/compound-engineering/afg/.
@@ -286,6 +289,11 @@ class Repo:
             self._up = upstream.facts(sys.modules[__name__], self) if upstream.wanted(sys.modules[__name__], self) else False
         return self._up
 
+    def origin(self):
+        """Origin's URL matched as (1: host, 2: owner/name), or None when it is not a repository URL."""
+        url = git("config", "--get", "remote.origin.url", check=False).stdout.strip()
+        return re.search(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+
     @property
     def info(self):
         if self._gh is None and self.upstream:
@@ -294,8 +302,7 @@ class Repo:
             self._gh = (self.upstream["parent"], self.upstream["parent_default"])
         if self._gh is None:
             # Policy and code come from origin, so GitHub facts must be about origin too.
-            url = git("config", "--get", "remote.origin.url", check=False).stdout.strip()
-            m = re.search(r"^(?:[a-z+]+://)?(?:[^@/]+@)?([^/:]+)(?::\d+)?[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+            m = self.origin()
             if not m:
                 raise Failure("origin is not a GitHub repository URL")
             d = gh_json("repo", "view", f"{m[1]}/{m[2]}", "--json", "nameWithOwner,defaultBranchRef")
@@ -947,11 +954,15 @@ def machine_busy():
         return False
 
 
+def require_token(token):
+    if not token:
+        raise Failure("token-missing: pass --token with the token `begin` returned")
+
+
 def require_lease(repo, token):
     """Inside locked(): the caller still holds the run, and its lease is renewed."""
     state = read_state(repo)
-    if not token:
-        raise Failure("token-missing: pass --token with the token `begin` returned")
+    require_token(token)
     if state.get("token") != token:
         raise Failure("lease-lost: another run holds or took over the lease")
     if parse_iso(state["at"]) + LEASE_TTL < now():
@@ -1934,11 +1945,12 @@ def not_the_maintainer(repo, policy):
     return "fork" if facts.get("fork") and "config.local.yaml" not in policy["source"] else None
 
 
-def one_answer_blocks(repo, rows):
+def one_answer_blocks(repo, policy, rows):
     """The parked repair of the default branch that every landing waits for, once a run has come back with nothing because of it.
 
     One run a day still looks, and so does one after the tip moved, the owner answered, or anything landed.
     """
+    local = policy["autonomous_landing"] == "direct" and policy["autonomous_ci"] == "ignored"
     for item, p in parked(rows).items():
         if p.get("needs") not in ("authority", "access") or p.get("tip") != repo.tip():
             continue
@@ -1950,7 +1962,7 @@ def one_answer_blocks(repo, rows):
         since = rows[at:]
         runs = [r for r in since if r["event"] == "run"]
         if runs and parse_iso(runs[-1]["at"]) > now() - timedelta(days=1) and not any(r["event"] in ("land", "close", "answer", "rejected", "adopt") for r in since) \
-                and (checks_at(repo, repo.tip())[0] not in ("green", "not-run") or fails_here(repo, rows)):
+                and (not local and checks_at(repo, repo.tip())[0] not in ("green", "not-run") or fails_here(repo, rows)):
             return p
     return None
 
@@ -1979,7 +1991,7 @@ def cmd_begin(a, repo):
         token = secrets.token_hex(TOKEN_HEX // 2)
         settle(repo, ledger(repo))
         rows = ledger(repo)
-        held = None if a.anyway or repo.upstream else one_answer_blocks(repo, rows)
+        held = None if a.anyway or repo.upstream else one_answer_blocks(repo, policy, rows)
         if held:
             first = not any(r["event"] == "blocked" and r["item"] == held["item"] and r["parked_at"] == held["at"] for r in rows)
             if first:
@@ -2093,9 +2105,17 @@ def owner_question(rows, item):
 
 def parked(rows):
     out, taken = {}, {}
+    own_prs = {f"pr:{r['pr']}" for r in rows if r["event"] == "adopt" and r.get("pr")}
+
+    def external_question(item):
+        # Neither a deferral nor a local replacement answers the question about its source PR.
+        return (item in out and item.startswith("pr:") and item not in own_prs
+                and out[item].get("needs") != "later")
+
     for n, r in enumerate(rows):
         if r["event"] == "park":
-            out[r["item"]] = r
+            if r.get("needs") != "later" or not external_question(r["item"]):
+                out[r["item"]] = r
         elif r["event"] == "answer":
             out.pop(r["item"], None)
             taken.pop(r["item"], None)
@@ -2112,6 +2132,8 @@ def parked(rows):
         elif r["event"] == "adopt":
             # Work on it exists now; a job that only started may end with nothing.
             origin = (job_of(rows, r["job"]) or {}).get("origin")
+            if r.get("sha") and external_question(origin):
+                continue
             if not (origin or "").startswith("idea:") or not was_owners(rows, origin):
                 p = out.pop(origin, None)
                 if p and origin.startswith("idea:"):
@@ -2453,8 +2475,10 @@ def cmd_looked(a, repo):
     """This motion was looked at on this tip and held nothing to do, so the next run need not read it all again."""
     with locked(repo):
         require_lease(repo, a.token)
-        append(repo, "looked", motion=a.motion, tip=repo.tip(), what=a.what)
-    return emit({"looked": a.motion, "tip": repo.tip()})
+        if a.tip != repo.tip():
+            return deny("base-moved")
+        append(repo, "looked", motion=a.motion, tip=a.tip, what=a.what)
+    return emit({"looked": a.motion, "tip": a.tip})
 
 
 def looked_at(repo, rows):
@@ -2526,7 +2550,7 @@ def cmd_adopt(a, repo):
         if not SHA.match(a.sha):
             return deny("sha-invalid")
         if not local_commits_own(repo, a.sha, tended(repo, a.sha, job_of(ledger(repo), a.job))):
-            return deny("author-not-trusted")
+            return deny("base-moved" if not repo.upstream and on_earlier_tip(repo, a.sha) else "author-not-trusted")
         job = job_of(ledger(repo), a.job)
         if repo.upstream and job and job["motion"] == "tend":
             why = upstream.message_reasons(sys.modules[__name__], repo.tip(), a.sha, None, tended(repo, a.sha, job))
@@ -2658,6 +2682,27 @@ def kill_group(proc):
     proc.wait()
 
 
+def prepare_check_retry(tree, head, env, deadline, out):
+    """Earlier checks may install dependencies, so retry the full sequence from a clean tree."""
+    calm = min(deadline, time.monotonic() + 600)
+    while time.monotonic() < calm and not machine_calm():
+        time.sleep(min(5, max(0, calm - time.monotonic())))
+    for clean in (["reset", "--quiet", "--hard", head], ["clean", "-ffdxq"]):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        try:
+            result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *clean], cwd=tree,
+                                    env=env, capture_output=True, text=True, timeout=remaining)
+        except subprocess.TimeoutExpired:
+            out.write(b"Could not prepare check retry: deadline exceeded.\n")
+            return False
+        if result.returncode:
+            out.write(f"Could not prepare check retry: {result.stderr.strip()}\n".encode())
+            return False
+    return True
+
+
 def cmd_test(a, repo):
     policy = load_policy(repo)
     if not policy["active"]:
@@ -2703,48 +2748,44 @@ def cmd_test(a, repo):
                 raise Failure(f"worktree: {add.stderr.strip()}")
             print(f"log: {log}", file=sys.stderr, flush=True)
             with open(log, "wb") as out:
-                deadline = now() + timedelta(seconds=a.timeout)
+                deadline = time.monotonic() + a.timeout
                 first = []
                 for attempt in (1, 2):
-                    if attempt == 2:
-                        calm = min(deadline, now() + timedelta(seconds=600))
-                        while not machine_calm() and now() < calm:
-                            time.sleep(5)
-                        if now() >= deadline:
-                            break
-                        # Earlier checks may install dependencies used by later ones.
-                        # Recreate the entire ordered sequence after cleaning the tree.
-                        for clean in (["reset", "--quiet", "--hard", head], ["clean", "-ffdxq"]):
-                            result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *clean], cwd=tree,
-                                                    env=env, capture_output=True, text=True)
-                            if result.returncode:
-                                out.write(f"Could not prepare check retry: {result.stderr.strip()}\n".encode())
-                                break
-                        if result.returncode:
-                            # Keep the failed first pass as the latest receipt for this head.
-                            break
-                    ran = []
-                    code, failed_at = 0, None
-                    for command in commands:
+                    if attempt == 2 and not prepare_check_retry(tree, head, env, deadline, out):
+                        break
+                    for index, command in enumerate(commands):
                         start = out.tell()
+                        if time.monotonic() >= deadline:
+                            out.write(f"\nDeadline exceeded before running: {command}  (attempt {attempt})\n".encode())
+                            if not ran or code == 0:
+                                code, failed_at = "timeout", (start, out.tell())
+                            break
+                        # Keep the first failure until the retry actually starts.
+                        if index == 0:
+                            ran, code, failed_at = [], 0, None
                         out.write(f"\n$ {command}  (attempt {attempt})\n".encode())
                         out.flush()
                         proc = subprocess.Popen(command, shell=True, cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                                 stderr=subprocess.STDOUT, start_new_session=True)
                         try:
-                            one = proc.wait(timeout=max(1, (deadline - now()).total_seconds()))
+                            one = proc.wait(timeout=max(0, deadline - time.monotonic()))
                         except subprocess.TimeoutExpired:
                             one = "timeout"
                         kill_group(proc)
+                        proc = None
                         if one == 0 and not still_at(tree, head):
                             one = "changed-the-tree"
                         ran.append({"run": command, "exit": one, "attempts": attempt, "load": load_now()})
                         out.seek(0, os.SEEK_END)
+                        if one == "timeout":
+                            out.write(f"\nTimed out after {a.timeout}s deadline.\n".encode())
                         if one != 0 and code == 0:
                             code, failed_at = one, (start, out.tell())
+                        if one == "timeout":
+                            break
                     if attempt == 1:
                         first = ran
-                    if code == 0 or any(r["exit"] in ("timeout", "changed-the-tree") for r in ran):
+                    if code == 0 or time.monotonic() >= deadline or any(r["exit"] in ("timeout", "changed-the-tree") for r in ran):
                         break
                 flaky = [r["run"] for original, r in zip(first, ran) if original["exit"] != 0 and r["exit"] == 0]
             tail = ""
@@ -2822,7 +2863,7 @@ def cmd_check(a, repo):
             return deny("no-check-applies")
         with locked(repo):
             require_lease(repo, a.token)
-    head, tmp, proc, ran = repo.tip(), short_temp_dir("afg-check-"), None, []
+    head, tmp, proc, ran, replayed = repo.tip(), short_temp_dir("afg-check-"), None, [], False
     tree, log = os.path.join(tmp, "tree"), os.path.join(tmp, "log")
     for sig in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, interrupted)
@@ -2833,29 +2874,43 @@ def cmd_check(a, repo):
                                  cwd=repo.main or repo.common, env=env, capture_output=True, text=True)
             if add.returncode != 0:
                 raise Failure(f"worktree: {add.stderr.strip()}")
-            # A recorded failure decides something, so it is tried once more first.
-            for command, last in [(c, n == 1) for c in a.run for n in range(2 if a.saved else 1)]:
-                if ran and ran[-1]["run"] == command and last:
-                    if ran[-1]["exit"] == 0:
-                        continue
-                    ran.pop()
+            # A recorded failure decides something, so the ordered checks are tried once more on a clean tree.
+            for attempt in (1, 2) if a.saved else (1,):
+                if attempt == 2:
+                    # Earlier checks may install dependencies used by later ones.
+                    # Recreate the entire ordered sequence after cleaning the tree.
+                    prepared = True
                     for clean in (["reset", "--quiet", "--hard", head], ["clean", "-ffdxq"]):
-                        subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *clean], cwd=tree, env=env, capture_output=True)
-                if a.saved:
-                    with locked(repo):
-                        require_lease(repo, a.token)
-                with open(log, "wb") as out:
-                    proc = subprocess.Popen(command, shell=True, cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                                            stderr=subprocess.STDOUT, start_new_session=True)
-                    try:
-                        code = proc.wait(timeout=a.timeout)
-                    except subprocess.TimeoutExpired:
-                        code = "timeout"
-                    kill_group(proc)
-                if code == 0 and not still_at(tree, head):
-                    code = "changed-the-tree"
-                with open(log, encoding="utf-8", errors="replace") as f:
-                    ran.append({"run": command, "exit": code, "tail": "" if code == 0 else f.read()[-1500:]})
+                        result = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *clean], cwd=tree,
+                                                env=env, capture_output=True)
+                        if result.returncode != 0:
+                            prepared = False
+                            break
+                    if not prepared or not still_at(tree, head):
+                        # Keep the failed first pass instead of retrying in an uncleaned tree.
+                        break
+                attempt_ran = []
+                for command in a.run:
+                    if a.saved:
+                        with locked(repo):
+                            require_lease(repo, a.token)
+                    with open(log, "wb") as out:
+                        proc = subprocess.Popen(command, shell=True, cwd=tree, env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                                stderr=subprocess.STDOUT, start_new_session=True)
+                        try:
+                            code = proc.wait(timeout=a.timeout)
+                        except subprocess.TimeoutExpired:
+                            code = "timeout"
+                        kill_group(proc)
+                    if code == 0 and not still_at(tree, head):
+                        code = "changed-the-tree"
+                    with open(log, encoding="utf-8", errors="replace") as f:
+                        attempt_ran.append({"run": command, "exit": code, "tail": "" if code == 0 else f.read()[-1500:]})
+                ran = attempt_ran
+                if attempt == 2:
+                    replayed = True
+                if all(x["exit"] == 0 for x in ran) or any(x["exit"] in ("timeout", "changed-the-tree") for x in ran):
+                    break
     finally:
         if proc is not None:
             kill_group(proc)
@@ -2865,8 +2920,9 @@ def cmd_check(a, repo):
     if a.saved:
         with locked(repo):
             require_lease(repo, a.token)
-            # A check that never finished says nothing about the code.
-            if not any(x["exit"] == "timeout" for x in ran):
+            # Record only a valid completed pass or a failure confirmed by a clean replay.
+            valid = not any(x["exit"] in ("timeout", "changed-the-tree") for x in ran)
+            if valid and (ok or replayed):
                 append(repo, "main-check", tip=head, ok=ok, checks=checks_id(policy), failed=[x["run"] for x in ran if x["exit"] != 0])
     return emit({"ok": ok, "head": head, "ran": ran}, 0 if ok else 1)
 
@@ -2901,7 +2957,7 @@ def cmd_review(a, repo):
             require_lease(repo, a.token)
             append(repo, "receipt", kind="review", subject=subject, head=head, base=base, ok=not why,
                    change=change_of(base, head), **{"from": facts["merge_base"]},
-                   run_id=str(review.get("run_id")))
+                   run_id=str(review.get("run_id")), finding_count=len(severities))
     return deny(*why) if why else emit({"ok": True, "head": head, "base": base})
 
 
@@ -3290,7 +3346,7 @@ def cmd_park(a, repo):
         named = job_for_subject(argparse.Namespace(pr=None, sha=number), rows)
         if policy["active"] and named:
             promised = contract_says(policy, named, named["motion"], repo.login, True)[1]
-    if a.needs == "authority" and kind == "pr" and not a.instruction:
+    if a.needs == "authority" and kind == "pr":
         try:
             refused, facts = gate(repo, load_policy(repo), ledger(repo), int(number))
             promised = facts.get("promised")
@@ -3299,7 +3355,8 @@ def cmd_park(a, repo):
         except (Failure, OSError, KeyError, TypeError, ValueError, AttributeError):
             # A gate that cannot be read shows nothing about who must decide.
             refused = None
-        if refused is not None and all(RUN_SUPPLIES.match(r) for r in refused):
+        # An instruction can require a person independently of the gate's review promise.
+        if not a.instruction and refused is not None and all(RUN_SUPPLIES.match(r) for r in refused):
             return deny("nothing-refuses", gate=refused)
     # Read under the same settings as observe, or the two name one main differently.
     load_policy(repo)
@@ -3494,7 +3551,7 @@ def cmd_digest(a, repo):
                            "flags": [f for f in seen["flags"] if parse_iso(f["at"]) > cutoff]},
                  "prepared": upstream.waiting(sys.modules[__name__], repo, ledger(repo)) if repo.upstream and "problem" not in repo.upstream else [],
                  "parked": [brief(r, "at", "item", "needs", "why", "recommend")
-                            for r in sorted(parked(rows).values(), key=lambda r: r["at"])]})
+                            for r in sorted(current_parks().values(), key=lambda r: r["at"]) if parse_iso(r["at"]) > cutoff]})
 
 
 # --- the trail: what a run chose, what the script could check, what a reader flagged ---
@@ -3605,31 +3662,39 @@ def evidence_found(repo, ref):
     return {"found": "exists", **({"state": state} if kind != "commit" and state else {})}
 
 
-def job_report(repo, rows, job_id, head):
+def job_report(repo, rows, job_id, head, token=None):
     """What the ledger holds for an adopted head. The skills are the run's word; the receipts are the script's."""
     adopts = [r for r in rows if r["event"] == "adopt" and r["job"] == job_id]
     subject = f"pr:{adopts[-1]['pr']}" if adopts[-1].get("pr") else f"direct:{adopts[-1]['sha']}"
     job = job_of(rows, job_id) or {}
 
-    def passed(kind):
+    def receipt_of(kind):
         # On whatever base it was made: a base that has since moved does not unmake a check of this head.
         r = next((r for r in reversed(rows) if r["event"] == "receipt" and r.get("kind") == kind and r.get("subject") == subject
-                  and r.get("head") == head and r.get("ok")), None)
+                  and r.get("head") == head), None)
         if not r and kind == "review":
             try:
                 r = audit_carried_review(repo, rows, subject, head, adopts[-1])
             except UNREADABLE:
                 r = None
             return {"base": r["base"], "carried_from": r["head"]} if r else None
-        return {"base": r["base"]} if r else None
+        if not r:
+            return None
+        if r.get("ok"):
+            return {"base": r["base"]}
+        failed = {"base": r["base"], "ok": False}
+        raw_id = str(r["run_id"]) if r.get("run_id") is not None else ""
+        if raw_id and raw_id != "None" and not (token and token.lower() in raw_id.lower()):
+            failed["run_id"] = clean(raw_id)
+        return failed
 
     out = {"job": job_id, "head": head, "subject": subject, "motion": job.get("motion"), "what": job.get("what"),
            "named_by_run": sorted({v for r in adopts for v in r.get("via") or []}),
            "choices": sum(1 for r in rows if r["event"] == "chose" and r.get("job") == job_id)}
     if repo.upstream:
         verdict = next((r for r in reversed(rows) if r["event"] == "upstream-verdict" and r["job"] == job_id and r["sha"] == head), None)
-        return {**out, "reproduce": passed("reproduce"), "verdict": {"ok": verdict["ok"], "no": verdict["no"]} if verdict else None}
-    return {**out, "test": passed("test"), "review": passed("review")}
+        return {**out, "reproduce": receipt_of("reproduce"), "verdict": {"ok": verdict["ok"], "no": verdict["no"]} if verdict else None}
+    return {**out, "test": receipt_of("test"), "review": receipt_of("review")}
 
 
 def audit_carried_review(repo, rows, subject, head, adoption):
@@ -3659,7 +3724,7 @@ def cmd_audit(a, repo):
     t = trail(rows)
     # Read before the lock, and one at a time: what cannot be read is unchecked for that choice alone.
     choices = [{**r, **evidence_found(repo, r.get("evidence"))} for r in t["live"] if r["id"] in t["unchecked"]]
-    jobs = [job_report(repo, rows, j["job"], j["head"]) for j in t["unchecked_jobs"]]
+    jobs = [job_report(repo, rows, j["job"], j["head"], token=a.token) for j in t["unchecked_jobs"]]
     done = {r["job"] for r in rows if r["event"] in ("adopt", "job-end")}
     cutoff = now() - timedelta(days=TRAIL_DAYS)
     going = [{"job": r["job"], "what": r.get("what")} for r in rows
@@ -3683,6 +3748,7 @@ def cmd_flags(a, repo):
         if not (a.why or "").strip():
             return deny("why-missing")
     else:
+        require_token(a.token)
         d = upstream.stdin_json(sys.modules[__name__])
         flags = (d or {}).get("flags")
 
@@ -3714,6 +3780,12 @@ def open_repo(a):
         os.environ["GH_HOST"] = "github.com"
         repo.beginning = a.cmd == "begin"
         why = upstream.refuse(a)
+    elif m := repo.origin():
+        # A call that names only owner/name goes to gh's default host, which must be origin's: with gh signed in
+        # to two hosts, the same name on the other one is another repository. gh takes a *.github.com host in a
+        # repository argument as github.com, but not in GH_HOST.
+        host = m[1].lower()
+        os.environ["GH_HOST"] = "github.com" if host.endswith(".github.com") else host
     return repo, why
 
 
@@ -3764,6 +3836,7 @@ def main():
     p.add_argument("--wait", type=int, default=0, help="seconds to wait for a place, up to two hours; any other denial answers at once")
     p.add_argument("--gap", help="the open gap this job takes, where its kind fits a map (references/map.md)")
     p = add("looked", cmd_looked)
+    p.add_argument("--tip", required=True, help="the full tip from observe that was inspected")
     p.add_argument("--motion", required=True, choices=MOTIONS)
     p.add_argument("--what", required=True, help="what was read")
     p = add("adopt", cmd_adopt)

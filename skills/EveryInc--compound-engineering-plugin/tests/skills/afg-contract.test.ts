@@ -335,7 +335,7 @@ describe("landing", () => {
     expect(w.gate()).toMatchObject({ reasons: ["contract-human"], promised: { kind: "speed", days: 3, by: ME, late: "deputy" } })
     expect(w.land(7, head).json.reasons).toEqual(["contract-human"])
     expect(w.writes()).toEqual([])
-    const park = () => w.run(["park", "--token", w.token, "--item", "pr:7", "--updated", "2026-01-01T00:00:00Z", "--why", "a person looks", "--recommend", "merge", "--needs", "authority", "--tried", "x"])
+    const park = (...args: string[]) => w.run(["park", "--token", w.token, "--item", "pr:7", "--updated", "2026-01-01T00:00:00Z", "--why", "a person looks", "--recommend", "merge", "--needs", "authority", "--tried", "x", ...args])
     expect(park().json.parked).toBe("pr:7")
     const due = () => w.run(["page", "--pr", "7"]).json.due
     const first = due()
@@ -343,6 +343,10 @@ describe("landing", () => {
     // Parking it again does not move what was promised.
     park()
     expect(due()).toBe(first)
+    // The board reads the latest park, even when an instruction also requires a person.
+    expect(park("--instruction", "A maintainer reviews every speed change.").json.parked).toBe("pr:7")
+    const ledger = readFileSync(path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl"), "utf8")
+    expect(JSON.parse(ledger.trim().split("\n").pop()!)).toMatchObject({ due: first, promised: { late: "deputy" } })
   })
 
   test("the contract only tightens: it raises no level", () => {
@@ -423,11 +427,64 @@ describe("the page a person reads", () => {
     own(w, 7, "climb", "--kind", "speed")
     const out = w.run(["page", "--pr", "7"]).json
     expect(out.why_you).toEqual(["The contract says a person looks at this kind of work."])
-    expect(new Set(out.waiting_for)).toEqual(new Set(["rule-unjudged"]))
+    expect(out.waiting_for).toEqual(["rule-unjudged"])
     expect(readFileSync(out.page, "utf8")).toContain("Still missing before it can land")
     const text = readFileSync(out.page, "utf8")
     for (const part of ["1 file, 1 added, 1 removed", "app.rb", "Independent review", "clean", "git revert"]) expect(text).toContain(part)
     expect(w.writes()).toEqual([])
+  })
+
+  test("a passing review can still have findings for the person deciding", () => {
+    const w = world(H3).begin()
+    const head = own(w, 7, "climb", "--kind", "speed")
+    const review = w.reviewJson(head, { findings: [{ severity: "P2", title: "private detail" }, { severity: "P3" }] })
+    expect(w.run(["review", "--token", w.token, "--pr", "7"], review).json.ok).toBe(true)
+    const out = w.run(["page", "--pr", "7"]).json
+    expect(new Set(out.waiting_for)).toEqual(new Set(["rule-unjudged"]))
+    const html = readFileSync(out.page, "utf8")
+    expect(html).toContain("passed with 2 findings")
+    expect(html).not.toContain("private detail")
+    expect(readFileSync(path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl"), "utf8")).not.toContain("private detail")
+  })
+
+  test.each([undefined, false, -1, "0"])("a passing receipt without a valid count (%j) only proves a pass", (count) => {
+    const w = world(H3).begin()
+    own(w, 7, "climb", "--kind", "speed")
+    const file = path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl")
+    const rows = readFileSync(file, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+    const review = rows.findLast((row) => row.event === "receipt" && row.kind === "review")
+    review.finding_count = count
+    writeFileSync(file, rows.map((row) => JSON.stringify(row)).join("\n") + "\n")
+    expect(w.run(["page", "--pr", "7", "--inline"]).json.html).toContain("Independent review</td><td>passed<")
+  })
+
+  test("a failed review with no findings still did not pass", () => {
+    const w = world(H3).begin()
+    const head = own(w, 7, "climb", "--kind", "speed")
+    const review = w.reviewJson(head, { verdict: "Not ready" })
+    expect(w.run(["review", "--token", w.token, "--pr", "7"], review).json.reasons).toContain("review-not-ready")
+    expect(w.run(["page", "--pr", "7", "--inline"]).json.html).toContain("did not pass")
+  })
+
+  test("a direct page keeps the finding count when the same change moves to a new base", () => {
+    const w = new World(HANDS_OFF + "autonomous_landing: direct\nautonomous_ci: ignored\n").begin()
+    const id = job(w, "stack").json.job
+    const adopt = () => {
+      w.git(w.repo, "checkout", "-q", "--detach", "origin/main")
+      w.write("lib/app.rb", "new\n")
+      const sha = w.commit("work", ["lib/app.rb"])
+      expect(w.run(["adopt", "--token", w.token, "--job", id, "--sha", sha]).json.reasons).toBeUndefined()
+      return sha
+    }
+    const first = adopt()
+    const review = w.reviewJson(first, { findings: [{ severity: "P2" }] })
+    expect(w.run(["review", "--token", w.token, "--sha", first], review).json.ok).toBe(true)
+    w.git(w.repo, "checkout", "-q", "main")
+    w.write("docs/guide.md", "unrelated\n")
+    w.commit("docs", ["docs/guide.md"])
+    w.git(w.repo, "push", "-q", "origin", "main")
+    const html = w.run(["page", "--sha", adopt(), "--inline"]).json.html
+    expect(html).toContain("passed with 1 finding<")
   })
 
   test("returns decision HTML from a linked worktree without creating a shared page", () => {
@@ -440,6 +497,7 @@ describe("the page a person reads", () => {
     })
     expect(result.status).toBe(0)
     const inline = JSON.parse(result.stdout)
+    expect(inline.html).toContain("not done on this version")
     expect(existsSync(path.join(w.repo, ".context", "compound-engineering", "afg", "pages"))).toBe(false)
     const saved = w.run(["page", "--pr", "7"]).json
     expect(inline.html).toBe(readFileSync(saved.page, "utf8"))
@@ -609,6 +667,32 @@ describe("what running it taught", () => {
     expect(again(w).mode).toBe("act")
   })
 
+  test("ignored hosted CI does not block runs when a direct repair is parked", () => {
+    const w = new World(HANDS_OFF + "autonomous_landing: direct\nautonomous_ci: ignored\n").begin()
+    parkRepair(w)
+    w.run(["end", "--token", w.token])
+    expect(again(w).mode).toBe("act")
+    w.run(["end", "--token", w.token])
+    expect(again(w).mode).toBe("act")
+    expect(w.run(["check", "--saved", "--token", w.token]).json.ok).toBe(true)
+    w.run(["end", "--token", w.token])
+    expect(again(w).mode).toBe("act")
+  })
+
+  test("a fresh failing saved check still blocks a direct repository that ignores hosted CI", () => {
+    const w = new World(HANDS_OFF.replace("run: true", "run: test -f absent") + "autonomous_landing: direct\nautonomous_ci: ignored\n").begin()
+    expect(w.run(["check", "--saved", "--token", w.token]).json.ok).toBe(false)
+    const sha = parkRepair(w)
+    w.w.checks = {}
+    w.save()
+    w.run(["end", "--token", w.token])
+    expect(again(w).mode).toBe("act")
+    w.run(["end", "--token", w.token])
+    expect(again(w)).toMatchObject({ token: null, mode: "blocked", item: `commit:${sha}`, tell_owner: true })
+    expect(again(w)).toMatchObject({ mode: "blocked", tell_owner: false })
+    expect(again(w, "--anyway").mode).toBe("act")
+  })
+
   test("a repair may start when the saved checks fail here although hosted checks are green", () => {
     const w = new World(HANDS_OFF.replace("run: true", "run: test -f absent")).begin()
     const note = (motion: string, what: string) => w.run(["looked", "--token", w.token, "--motion", motion, "--what", what])
@@ -629,13 +713,183 @@ describe("what running it taught", () => {
     expect(job(ok, "main-red").json.reasons).toEqual(["main-not-red"])
   })
 
+  const shPath = (root: string, name: string) =>
+    `"${path.join(root, name).replace(/(["$`\\])/g, "\\$1")}"`
+  const savedChecks = (runs: string[]) =>
+    HANDS_OFF.replace("  - { run: true }\n", runs.map((run) => `  - run: '${run}'\n`).join(""))
+  const worldWithChecks = (build: (root: string) => string[]) => {
+    const w = new World().begin()
+    const runs = build(w.root)
+    w.write(".compound-engineering/config.yaml", savedChecks(runs))
+    w.commit("checks", [".compound-engineering/config.yaml"])
+    w.git(w.repo, "push", "-q", "origin", "main")
+    return { w, runs }
+  }
+  const mainChecks = (w: World) => {
+    const file = path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl")
+    return existsSync(file)
+      ? readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.event === "main-check")
+      : []
+  }
+
+  test("saved check clean retry rebuilds prerequisites for flaky and later checks in one retry", () => {
+    const { w } = worldWithChecks((root) => {
+      const trace = shPath(root, "trace")
+      return [
+        `touch prepared && echo setup >> ${trace}`,
+        `echo flaky >> ${trace}; test -f prepared && (test -f ../flag || { touch ../flag; echo transient; exit 2; })`,
+        `echo after >> ${trace}; test -f prepared`,
+      ]
+    })
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(0)
+    expect(res.json).toMatchObject({ ok: true, ran: [{ exit: 0, tail: "" }, { exit: 0, tail: "" }, { exit: 0, tail: "" }] })
+    expect(readFileSync(path.join(w.root, "trace"), "utf8").trim().split("\n")).toEqual([
+      "setup", "flaky", "after", "setup", "flaky", "after",
+    ])
+    expect(mainChecks(w)).toEqual([expect.objectContaining({ ok: true, failed: [] })])
+    expect(job(w, "main-red").json.reasons).toEqual(["main-not-red"])
+  })
+
+  test("saved check clean retry preserves genuine failure, keeps later setup, and stops after one retry", () => {
+    const { w, runs } = worldWithChecks((root) => {
+      const trace = shPath(root, "trace")
+      return [
+        `touch prepared && echo setup >> ${trace}`,
+        `echo failing >> ${trace}; if test -f prepared; then echo genuine-error; exit 2; else echo missing-setup; exit 9; fi`,
+        `echo after >> ${trace}; test -f prepared`,
+      ]
+    })
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({
+      ok: false,
+      ran: [{ exit: 0, tail: "" }, { exit: 2, tail: "genuine-error\n" }, { exit: 0, tail: "" }],
+    })
+    expect(readFileSync(path.join(w.root, "trace"), "utf8").trim().split("\n")).toEqual([
+      "setup", "failing", "after", "setup", "failing", "after",
+    ])
+    expect(mainChecks(w)).toEqual([expect.objectContaining({ ok: false, failed: [runs[1]] })])
+  })
+
+  test("saved check retry cannot turn a setup-dependent failure into a pass", () => {
+    const { w, runs } = worldWithChecks(() => [
+      "touch prepared",
+      "test ! -f prepared",
+    ])
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({ ok: false, ran: [{ exit: 0, tail: "" }, { exit: 1, tail: "" }] })
+    expect(mainChecks(w)).toEqual([expect.objectContaining({ ok: false, failed: [runs[1]] })])
+    expect(job(w, "main-red").json.job).toBeString()
+  })
+
+  test("saved check clean retry retains a prerequisite failure if replay fails", () => {
+    const { w, runs } = worldWithChecks((root) => {
+      const once = shPath(root, "prereq-once")
+      return [
+        `test -f ${once} && { echo prereq-failed; exit 4; }; touch ${once} prepared`,
+        "test ! -f prepared",
+      ]
+    })
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({
+      ok: false,
+      ran: [{ exit: 4, tail: "prereq-failed\n" }, { exit: 0, tail: "" }],
+    })
+    expect(mainChecks(w)).toEqual([expect.objectContaining({ ok: false, failed: [runs[0]] })])
+  })
+
+  test("saved check fails closed without a dirty retry or main-red authorization when retry preparation fails", () => {
+    const { w } = worldWithChecks((root) => {
+      const runs = shPath(root, "runs")
+      return [
+        `test -f dirty && exit 0; touch dirty; echo run >> ${runs}; touch "$(git rev-parse --git-path index.lock)"; echo boom; exit 3`,
+      ]
+    })
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({ ok: false, ran: [{ exit: 3, tail: "boom\n" }] })
+    expect(readFileSync(path.join(w.root, "runs"), "utf8").trim().split("\n")).toEqual(["run"])
+    expect(mainChecks(w)).toEqual([])
+    expect(job(w, "main-red").json.reasons).toEqual(["main-not-red"])
+  })
+
+  test("saved check tracked mutation does not retry, record a main-check, or authorize main-red", () => {
+    const { w } = worldWithChecks((root) => {
+      const runs = shPath(root, "runs")
+      return [
+        `echo run >> ${runs}; echo mutated >> app.rb`,
+      ]
+    })
+    const res = w.run(["check", "--saved", "--token", w.token])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({ ok: false, ran: [{ exit: "changed-the-tree" }] })
+    expect(readFileSync(path.join(w.root, "runs"), "utf8").trim().split("\n")).toEqual(["run"])
+    expect(mainChecks(w)).toEqual([])
+    expect(job(w, "main-red").json.reasons).toEqual(["main-not-red"])
+  })
+
+  test("unsaved check runs ordered commands in one pass without retry or ledger entry", () => {
+    const w = new World()
+    const trace = shPath(w.root, "trace")
+    const res = w.run([
+      "check",
+      "--run", `touch prepared && echo setup >> ${trace}`,
+      "--run", `echo failing >> ${trace}; test -f prepared && { echo real; exit 2; }`,
+    ])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({ ok: false, ran: [{ exit: 0, tail: "" }, { exit: 2, tail: "real\n" }] })
+    expect(readFileSync(path.join(w.root, "trace"), "utf8").trim().split("\n")).toEqual(["setup", "failing"])
+    expect(mainChecks(w)).toEqual([])
+  })
+
+  test("saved check timeout does not retry or record a main-check entry", () => {
+    const { w } = worldWithChecks((root) => [
+      `echo run >> ${shPath(root, "runs")}; sleep 5`,
+    ])
+    const res = w.run(["check", "--saved", "--token", w.token, "--timeout", "1"])
+    expect(res.code).toBe(1)
+    expect(res.json).toMatchObject({ ok: false, ran: [{ exit: "timeout" }] })
+    expect(readFileSync(path.join(w.root, "runs"), "utf8").trim().split("\n")).toEqual(["run"])
+    expect(mainChecks(w)).toEqual([])
+    expect(job(w, "main-red").json.reasons).toEqual(["main-not-red"])
+  })
+
   test("what was looked at on this tip is remembered until it moves", () => {
     const w = new World().begin()
-    w.run(["looked", "--token", w.token, "--motion", "climb", "--what", "all of app"])
+    const tip = w.run(["observe"]).json.tip
+    expect(w.run(["looked", "--token", w.token, "--tip", tip, "--motion", "climb", "--what", "all of app"]).json)
+      .toEqual({ looked: "climb", tip })
     expect(w.run(["observe"]).json.looked.climb.what).toBe("all of app")
     w.write("app.rb", "new\n")
     w.commit("moved", ["app.rb"])
     w.git(w.repo, "push", "-q", "origin", "main")
+    expect(w.run(["observe"]).json.looked).toEqual({})
+  })
+
+  test("a survey cannot mark a newer tip as looked at", () => {
+    const w = new World().begin()
+    const tip = w.run(["observe"]).json.tip
+    w.write("app.rb", "new\n")
+    w.commit("moved during the survey", ["app.rb"])
+    w.git(w.repo, "push", "-q", "origin", "main")
+    const ledger = path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl")
+    const before = readFileSync(ledger, "utf8")
+    const result = w.run(["looked", "--token", w.token, "--tip", tip, "--motion", "main-red", "--what", "checked CI"])
+    expect(result.json.reasons).toEqual(["base-moved"])
+    expect(readFileSync(ledger, "utf8")).toBe(before)
+    expect(w.run(["observe"]).json.looked).toEqual({})
+  })
+
+  test("looked cannot silently default to the current tip", () => {
+    const w = new World().begin()
+    const result = spawnSync("python3", [SCRIPT, "looked", "--token", w.token, "--motion", "stack", "--what", "lockfiles"], {
+      cwd: w.repo, env: w.env, encoding: "utf8",
+    })
+    expect(result.status).toBe(2)
+    expect(result.stderr).toContain("--tip")
     expect(w.run(["observe"]).json.looked).toEqual({})
   })
 

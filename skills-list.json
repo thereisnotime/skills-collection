@@ -146792,8 +146792,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/report-with-html/SKILL.md",
       "remote_path": "report-with-html/SKILL.md",
-      "lines": 885,
-      "words": 9061,
+      "lines": 883,
+      "words": 9019,
       "code_blocks": 7,
       "languages": [
         "bash",
@@ -146806,8 +146806,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/ghostty-use/SKILL.md",
       "remote_path": "ghostty-use/SKILL.md",
-      "lines": 360,
-      "words": 3437,
+      "lines": 363,
+      "words": 3494,
       "code_blocks": 3,
       "languages": [
         "bash",
@@ -147374,9 +147374,9 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/tunnel-doctor/SKILL.md",
       "remote_path": "tunnel-doctor/SKILL.md",
-      "lines": 1618,
-      "words": 17922,
-      "code_blocks": 79,
+      "lines": 1537,
+      "words": 17835,
+      "code_blocks": 69,
       "languages": [
         "bash",
         "json",
@@ -148580,8 +148580,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-load-doctor/SKILL.md",
       "remote_path": "daymade-macos/macos-load-doctor/SKILL.md",
-      "lines": 277,
-      "words": 2201,
+      "lines": 281,
+      "words": 2230,
       "code_blocks": 5,
       "languages": [
         "bash"
@@ -148631,8 +148631,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-macos/macos-cleaner/SKILL.md",
       "remote_path": "daymade-macos/macos-cleaner/SKILL.md",
-      "lines": 337,
-      "words": 6797,
+      "lines": 338,
+      "words": 6825,
       "code_blocks": 7,
       "languages": [
         "bash"
@@ -148737,8 +148737,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-codex/local-codex/SKILL.md",
       "remote_path": "daymade-codex/local-codex/SKILL.md",
-      "lines": 251,
-      "words": 1859,
+      "lines": 262,
+      "words": 1963,
       "code_blocks": 8,
       "languages": [
         "bash"
@@ -148905,8 +148905,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-claude-code/claude-switch-models-setup/SKILL.md",
       "remote_path": "daymade-claude-code/claude-switch-models-setup/SKILL.md",
-      "lines": 620,
-      "words": 6933,
+      "lines": 619,
+      "words": 6798,
       "code_blocks": 13,
       "languages": [
         "bash",

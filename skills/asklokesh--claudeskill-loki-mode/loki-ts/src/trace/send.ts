@@ -1,6 +1,6 @@
 // Trace out (contract section 2): the run's spans as OTLP, to the collector a person set or to a folder, without ever slowing or failing a run.
-// Two adapters sit behind one small contract (TraceSink): OTLP over HTTP JSON, the open default, and a file sink that writes the same JSON lines to a
-// folder. A span is marked sent only after the sink accepted it; what a sink could not take for now is kept, and sent at the next loki start.
+// Two adapters sit behind one small contract (TraceSink): OTLP over HTTP (JSON, the open default; protobuf when the receiver answers 415 to JSON or the
+// protocol variable asks for it), and a file sink that writes the same JSON lines to a folder. A span is marked sent only after the sink accepted it; what a sink could not take for now is kept, and sent at the next loki start.
 // Nothing here is awaited inside a run except flushTrace, which waits five seconds at the end at most.
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -8,14 +8,16 @@ import type { EventEnvelope } from "../engine10/types.ts";
 import { readEvents } from "../engine10/events.ts";
 import { readShip } from "../ship/ledger.ts";
 import { readOutside } from "../util/outside_log.ts";
-import { recordDir, repoId } from "../util/repo_record.ts";
+import { recordDir, repoId, repoRuns } from "../util/repo_record.ts";
 import { getVersion } from "../version.ts";
 import { traceIdOfLog } from "./ids.ts";
 import { callsOf, spansOf, spansOfShip, type Span, type ToolCall } from "./spans.ts";
 
 export type Verdict = "accepted" | "retry" | "drop";
-export interface TraceSink { name: string; /** Why the last send was not accepted, in plain words. */ why?: string; send(spans: readonly Span[], signal: AbortSignal): Promise<Verdict> }
-export interface SendState { v: 1; trace_id: string; sent: string[]; kept: number; dropped: number; tries: number; last_try: string | null; last_error: string | null; /** tries in a row that a sink asked to have again; 0 after one that was taken */ fails?: number; /** no try before this time */ not_before?: string | null; /** span ids every sink refused for good: never tried again */ gone?: string[]; /** by sink, while another sink still has to take them: the span ids it took and the ones it refused, so it is not sent them twice */ by?: Record<string, { took: string[]; refused: string[] }> }
+export interface TraceSink { name: string; /** Why the last send was not accepted, in plain words. */ why?: string; /** the status of the last answer; null: none came */ status?: number | null; /** spans of the last accepted send the receiver said it rejected (OTLP partial success) */ rejected?: number; send(spans: readonly Span[], signal: AbortSignal): Promise<Verdict> }
+export interface SendState { v: 1; trace_id: string; sent: string[]; kept: number; dropped: number; tries: number; last_try: string | null; last_error: string | null; /** tries in a row that a sink asked to have again; 0 after one that was taken */ fails?: number; /** no try before this time */ not_before?: string | null; /** span ids every sink refused for good: never tried again */ gone?: string[]; /** by sink, while another sink still has to take them: the span ids it took and the ones it refused, so it is not sent them twice */ by?: Record<string, { took: string[]; refused: string[] }>; /** by sink, what became of the last send to it, for loki doctor */ last?: Record<string, LastSend> }
+/** why is null when the sink took all it was handed; else spans is how many it did not take. */
+export interface LastSend { at: string; status: number | null; why: string | null; spans: number }
 
 const STATE_FILE = "trace-sent.json";
 const SHIP_STATE = "ship"; // the state beside a ship record: its acts stand in many traces, so it names none
@@ -29,10 +31,51 @@ const RETRY_STATUS = new Set([408, 429, 502, 503, 504]);
 type Attr = string | number | boolean;
 const kv = (k: string, v: Attr) => ({ key: k, value: typeof v === "string" ? { stringValue: v } : typeof v === "boolean" ? { boolValue: v } : Number.isInteger(v) ? { intValue: String(v) } : { doubleValue: v } });
 
-/** The OTLP JSON body: one resource (service.name, service.version), one scope (with its version). */
-export function bodyOf(spans: readonly Span[]): string {
+/** The OTLP request: one resource (service.name, service.version), one scope (with its version). */
+function requestOf(spans: readonly Span[]) {
   const version = getVersion();
-  return JSON.stringify({ resourceSpans: [{ resource: { attributes: [kv("service.name", "loki"), kv("service.version", version)] }, scopeSpans: [{ scope: { name: "loki", version }, spans: spans.map((s) => ({ traceId: s.traceId, spanId: s.spanId, ...(s.parentSpanId ? { parentSpanId: s.parentSpanId } : {}), name: s.name, kind: 1, startTimeUnixNano: s.startUnixNano, endTimeUnixNano: s.endUnixNano, status: { code: s.ok === null ? 0 : s.ok ? 1 : 2 }, attributes: Object.entries(s.attributes).map(([k, v]) => kv(k, v)) })) }] }] });
+  return { resourceSpans: [{ resource: { attributes: [kv("service.name", "loki"), kv("service.version", version)] }, scopeSpans: [{ scope: { name: "loki", version }, spans: spans.map((s) => ({ traceId: s.traceId, spanId: s.spanId, ...(s.parentSpanId ? { parentSpanId: s.parentSpanId } : {}), name: s.name, kind: 1, startTimeUnixNano: s.startUnixNano, endTimeUnixNano: s.endUnixNano, status: { code: s.ok === null ? 0 : s.ok ? 1 : 2 }, attributes: Object.entries(s.attributes).map(([k, v]) => kv(k, v)) })) }] }] };
+}
+export const bodyOf = (spans: readonly Span[]): string => JSON.stringify(requestOf(spans));
+
+// ---- the same request as protobuf, by the field numbers of opentelemetry-proto ----
+
+function varint(v: bigint): Buffer {
+  const out: number[] = [];
+  let n = BigInt.asUintN(64, v);
+  do { out.push(Number(n & 127n) | (n > 127n ? 128 : 0)); n >>= 7n; } while (n > 0n);
+  return Buffer.from(out);
+}
+const tag = (no: number, wire: number): Buffer => varint(BigInt((no << 3) | wire));
+const sized = (no: number, ...parts: Buffer[]): Buffer => { const b = Buffer.concat(parts); return Buffer.concat([tag(no, 2), varint(BigInt(b.length)), b]); };
+const utf = (no: number, s: string): Buffer => sized(no, Buffer.from(s, "utf8"));
+const int = (no: number, v: bigint): Buffer => Buffer.concat([tag(no, 0), varint(v)]);
+const fixed = (no: number, write: (b: Buffer) => void): Buffer => { const b = Buffer.alloc(8); write(b); return Buffer.concat([tag(no, 1), b]); };
+function pbKv(no: number, a: ReturnType<typeof kv>): Buffer {
+  const v = a.value;
+  const any = "stringValue" in v ? utf(1, v.stringValue!) : "boolValue" in v ? int(2, v.boolValue ? 1n : 0n) : "intValue" in v ? int(3, BigInt(v.intValue!)) : fixed(4, (b) => b.writeDoubleLE(v.doubleValue!));
+  return sized(no, utf(1, a.key), sized(2, any));
+}
+function protoOf(spans: readonly Span[]): Buffer {
+  return Buffer.concat(requestOf(spans).resourceSpans.map((r) => sized(1, sized(1, ...r.resource.attributes.map((a) => pbKv(1, a))), ...r.scopeSpans.map((c) => sized(2,
+    sized(1, utf(1, c.scope.name), utf(2, c.scope.version)),
+    ...c.spans.map((s) => sized(2, sized(1, Buffer.from(s.traceId, "hex")), sized(2, Buffer.from(s.spanId, "hex")), ...(s.parentSpanId ? [sized(4, Buffer.from(s.parentSpanId, "hex"))] : []), utf(5, s.name), int(6, BigInt(s.kind)),
+      fixed(7, (b) => b.writeBigUInt64LE(BigInt(s.startTimeUnixNano))), fixed(8, (b) => b.writeBigUInt64LE(BigInt(s.endTimeUnixNano))), ...s.attributes.map((a) => pbKv(9, a)), sized(15, int(3, BigInt(s.status.code))))))))));
+}
+/** The value of one field of a protobuf message: its number for a varint, its bytes for a sized one; undefined when it is not there. */
+function fieldOf(b: Buffer, no: number): bigint | Buffer | undefined {
+  let at = 0;
+  const read = (): bigint => { let v = 0n; for (let shift = 0n; at < b.length; shift += 7n) { const x = b[at++]!; v |= BigInt(x & 127) << shift; if (x < 128) return v; } throw new Error("cut short"); };
+  while (at < b.length) {
+    const t = Number(read()), wire = t & 7;
+    let v: bigint | Buffer;
+    if (wire === 0) v = read();
+    else if (wire === 2) { const len = Number(read()); v = b.subarray(at, at + len); at += len; }
+    else if (wire === 1 || wire === 5) { at += wire === 1 ? 8 : 4; continue; }
+    else throw new Error("wire");
+    if (t >> 3 === no) return v;
+  }
+  return undefined;
 }
 
 function headersOf(raw: string | undefined): Record<string, string> {
@@ -49,20 +92,59 @@ const endpointOf = (env: NodeJS.ProcessEnv): string => (env["LOKI_TRACE_ENDPOINT
 /** One line when the address comes from the older name, else null. */
 export const oldNameLine = (env: NodeJS.ProcessEnv): string | null => (!env["LOKI_TRACE_ENDPOINT"] && (env["LOKI_OTEL_ENDPOINT"] ?? "").trim() !== "" ? "LOKI_OTEL_ENDPOINT is now called LOKI_TRACE_ENDPOINT. The old name still works; please set the new one." : null);
 
-/** OTLP over HTTP JSON to that address (path /v1/traces). Null when no address is set. Headers: LOKI_TRACE_HEADERS, else OTEL_EXPORTER_OTLP_HEADERS. */
+/** The spans a 2xx answer says it rejected, in either encoding. A body that says nothing of it rejected none. */
+function rejectedOf(body: Buffer): number {
+  try {
+    let n: number;
+    if (body[0] === 0x7b) n = Number((JSON.parse(body.toString("utf8")) as { partialSuccess?: { rejectedSpans?: unknown } } | null)?.partialSuccess?.rejectedSpans ?? 0); // "{": JSON
+    else { const part = fieldOf(body, 1); n = Buffer.isBuffer(part) ? Number(fieldOf(part, 1) ?? 0) : 0; }
+    return Number.isFinite(n) && n > 0 ? Math.ceil(n) : 0;
+  } catch { return 0; }
+}
+
+/** Addresses that answered 415 to JSON: they are sent protobuf from then on, so the refusal costs one request per process and not one per send. */
+const takesProto = new Set<string>();
+
+/** OTLP over HTTP to that address (path /v1/traces). Null when no address is set. Headers: LOKI_TRACE_HEADERS, else OTEL_EXPORTER_OTLP_TRACES_HEADERS, else
+ *  OTEL_EXPORTER_OTLP_HEADERS. The two TRACES variables are read only when LOKI_TRACE_ENDPOINT is set: a standard variable alone never turns this on or changes it. */
 export function otlpHttpSink(env: NodeJS.ProcessEnv): TraceSink | null {
   const base = endpointOf(env);
   if (!/^https?:\/\/[^\s]+$/i.test(base)) return null;
   const url = `${base.replace(/\/+$/, "")}/v1/traces`;
-  const headers = headersOf(env["LOKI_TRACE_HEADERS"] || env["OTEL_EXPORTER_OTLP_HEADERS"]);
+  const own = !!env["LOKI_TRACE_ENDPOINT"];
+  const headers = headersOf(env["LOKI_TRACE_HEADERS"] || (own ? env["OTEL_EXPORTER_OTLP_TRACES_HEADERS"] : "") || env["OTEL_EXPORTER_OTLP_HEADERS"]);
+  if (own && (env["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] ?? "").trim() === "http/protobuf") takesProto.add(url);
   const sink: TraceSink = {
     name: "otlp-http",
     async send(spans, signal) {
       if (spans.length === 0) return "accepted";
+      sink.status = null; sink.rejected = 0;
       try {
-        const r = await fetch(url, { method: "POST", headers, body: bodyOf(spans), signal: AbortSignal.any([signal, AbortSignal.timeout(END_MS)]) });
+        const until = AbortSignal.any([signal, AbortSignal.timeout(END_MS)]); // one limit for both tries
+        const post = () => (takesProto.has(url)
+          ? fetch(url, { method: "POST", headers: { ...headers, "content-type": "application/x-protobuf" }, body: protoOf(spans), signal: until })
+          : fetch(url, { method: "POST", headers, body: bodyOf(spans), signal: until }));
+        const json = !takesProto.has(url);
+        let r = await post();
+        if (r.status === 415 && json) {
+          await r.body?.cancel().catch(() => undefined);
+          takesProto.add(url);
+          r = await post();
+        }
+        sink.status = r.status;
+        if (r.status >= 200 && r.status < 300) {
+          if (/^text\/html\b/i.test(r.headers.get("content-type") ?? "")) { // a sign-in page or a web site at that address: no collector took anything
+            await r.body?.cancel().catch(() => undefined);
+            sink.why = `the address answered ${r.status} with a web page, not as a collector`;
+            return "drop";
+          }
+          const rejected = Math.min(rejectedOf(Buffer.from(await r.arrayBuffer().catch(() => new ArrayBuffer(0)))), spans.length);
+          if (rejected === 0) return "accepted";
+          sink.rejected = rejected;
+          sink.why = `the collector answered ${r.status} and rejected ${rejected} of ${spans.length} spans`;
+          return rejected === spans.length ? "drop" : "accepted"; // the protocol says a partial success is never sent again
+        }
         await r.body?.cancel().catch(() => undefined);
-        if (r.status >= 200 && r.status < 300) return "accepted";
         sink.why = `the collector answered ${r.status}`;
         return RETRY_STATUS.has(r.status) ? "retry" : "drop";
       } catch {
@@ -137,16 +219,20 @@ async function sendSpans(sinks: readonly TraceSink[], spans: readonly Span[], st
   if (todo.length === 0) return 0;
   st.tries++; st.last_try = new Date().toISOString();
   let retry = false, why: string | null = null;
+  const note = (sink: TraceSink, left: number): void => { (st.last ??= {})[sink.name] = { at: new Date().toISOString(), status: sink.status ?? null, why: left > 0 ? sink.why ?? "not taken" : null, spans: left }; };
   const by = (st.by ??= {}), took = new Map<string, Set<string>>(), refused = new Map<string, Set<string>>();
   for (const sink of sinks) {
     const mine = (by[sink.name] ??= { took: [], refused: [] }), had = new Set([...mine.took, ...mine.refused]), next = todo.filter((s) => !had.has(s.spanId));
     if (next.length > 0) {
       let v: Verdict = "retry";
       try { v = await sink.send(next, signal); } catch { sink.why = "the sink failed"; }
-      if (v === "retry") { retry = true; why = sink.why ?? "kept for later"; }
+      if (v === "retry") { retry = true; why = sink.why ?? "kept for later"; note(sink, next.length); }
       else {
-        (v === "accepted" ? mine.took : mine.refused).push(...next.map((s) => s.spanId));
-        if (v === "drop") why ??= `${sink.name}: ${sink.why ?? "refused"}`;
+        // the receiver does not name the spans it rejected: the count is what is known, so that many of the batch are not counted as sent
+        const lost = v === "drop" ? next.length : Math.min(sink.rejected ?? 0, next.length), ids = next.map((s) => s.spanId);
+        mine.took.push(...ids.slice(0, ids.length - lost)); mine.refused.push(...ids.slice(ids.length - lost));
+        if (lost > 0) why ??= `${sink.name}: ${sink.why ?? "refused"}`;
+        note(sink, lost);
       }
     }
     took.set(sink.name, new Set(mine.took)); refused.set(sink.name, new Set(mine.refused));
@@ -200,6 +286,7 @@ export async function flushTrace(at: { runDir: string; runId: string }): Promise
   const rs = runs.get(at.runDir);
   if (!rs) return;
   runs.delete(at.runDir);
+  const began = new Date().toISOString();
   const timer = setTimeout(() => rs.ctl.abort(), END_MS);
   try {
     const wait = new Promise<void>((r) => { rs.ctl.signal.addEventListener("abort", () => r(), { once: true }); });
@@ -210,6 +297,9 @@ export async function flushTrace(at: { runDir: string; runId: string }): Promise
   try {
     const { traceId, spans } = spansFor(rs.events, at.runDir), st = (rs.st ??= readState(at.runDir, traceId)), done = new Set([...st.sent, ...(st.gone ?? [])]);
     st.kept = spans.filter((s) => !done.has(s.spanId)).length;
+    // a collector that had not answered when the wait ran out is on record too: the process may end before its send does
+    const silent = rs.ctl.signal.aborted && st.kept > 0 ? sinks.find((k) => !((st.last?.[k.name]?.at ?? "") >= began)) : undefined; // sinks are asked in turn: the first with no answer is the one waited for
+    if (silent) (st.last ??= {})[silent.name] = { at: new Date().toISOString(), status: null, why: "the collector could not be reached in time", spans: st.kept };
     writeState(at.runDir, st);
   } catch { /* never fails a run */ }
 }
@@ -275,12 +365,49 @@ export async function sendPending(lokiRoot: string, env: NodeJS.ProcessEnv = pro
   return out;
 }
 
-/** The loki doctor line for traces: where they go, and what is still kept. Awaits sendPending once. */
-export async function doctorTraceLine(lokiRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<{ on: boolean; text: string }> {
+/** What a person does about a send that was not taken, by the status. */
+function adviceFor(sink: string, f: LastSend): string {
+  if (sink === "file") return "Check that LOKI_TRACE_FILE names a folder Loki can write to.";
+  const s = f.status;
+  if (s === null) return "Check that the collector is running and reachable at LOKI_TRACE_ENDPOINT.";
+  if (s >= 200 && s < 300 && !/ rejected /.test(f.why ?? "")) return "Check the address in LOKI_TRACE_ENDPOINT, and that it does not lead to a sign-in page.";
+  if (s === 401 || s === 403) return "Check the key in LOKI_TRACE_HEADERS (or OTEL_EXPORTER_OTLP_HEADERS).";
+  if (s === 404) return "Check the address in LOKI_TRACE_ENDPOINT: Loki posts to <address>/v1/traces.";
+  if (s === 415) return "That receiver does not take OTLP as JSON, nor as protobuf: put an OpenTelemetry Collector in between.";
+  if (s === 400 || s === 422) return "It could not read the request: check that it takes OTLP JSON traces and that LOKI_TRACE_HEADERS has every header it asks for.";
+  if (RETRY_STATUS.has(s)) return "It is busy or restarting; kept spans are sent again at the next loki start.";
+  return "Look at the collector's own log for the reason.";
+}
+
+/** The send states of this repository's runs and of its ship record. */
+function statesOf(lokiRoot: string, env: NodeJS.ProcessEnv): SendState[] {
+  const out: SendState[] = [];
+  try {
+    const repo = dirname(lokiRoot);
+    for (const dir of [...repoRuns(repo, lokiRoot, env).map((r) => r.dir), recordDir(repoId(repo).key, env)]) {
+      try { const s = JSON.parse(readFileSync(join(dir, STATE_FILE), "utf8")) as SendState; if (s && s.v === 1 && Array.isArray(s.sent)) out.push(s); } catch { /* none, or not readable */ }
+    }
+  } catch { /* doctor says what it can */ }
+  return out;
+}
+
+/** The loki doctor line for traces: for each sink set now, whether it took the last send to it, and what is kept or lost. A sink with no send on record is said as that,
+ *  never as sent. Awaits sendPending once. */
+export async function doctorTraceLine(lokiRoot: string, env: NodeJS.ProcessEnv = process.env): Promise<{ on: boolean; warn?: boolean; text: string }> {
   const sinks = sinksFor(env);
   if (sinks.length === 0) return { on: false, text: "Traces: not sent anywhere (set LOKI_TRACE_ENDPOINT, or LOKI_TRACE_FILE for a folder)" };
-  const r = await sendPending(lokiRoot, env, END_MS, true), old = oldNameLine(env);
-  return { on: true, text: `Traces: sent to ${sinks.map((s) => s.name).join(" and ")}${r.kept > 0 ? `, ${r.kept} spans kept for later` : ""}${old ? `. ${old}` : ""}` };
+  const r = await sendPending(lokiRoot, env, END_MS, true), old = oldNameLine(env), states = statesOf(lokiRoot, env);
+  const lost = states.reduce((n, s) => n + (s.dropped || 0), 0);
+  const took: string[] = [], unasked: string[] = [], failed: string[] = [], advice: string[] = [];
+  for (const { name } of sinks) {
+    const last = states.flatMap((s) => s.last?.[name] ?? []).sort((a, b) => (a.at === b.at ? (a.why ? 1 : -1) : a.at < b.at ? -1 : 1)).at(-1); // of two at one instant, the one not taken
+    if (!last) unasked.push(name);
+    else if (last.why === null) took.push(`${name} (last taken ${last.at})`);
+    else { failed.push(`not taken by ${name}: ${last.why} (${last.at})`); advice.push(adviceFor(name, last)); }
+  }
+  const parts = [...failed, ...(took.length ? [`sent to ${took.join(" and ")}`] : []), ...(unasked.length ? [`set to go to ${unasked.join(" and ")}, no send on record yet`] : [])];
+  const text = [`Traces: ${parts.join("; ")}${r.kept > 0 ? `, ${r.kept} spans kept for later` : ""}`, ...(lost > 0 ? [`${lost} spans were refused and will not be sent again`] : []), ...advice.map((x) => x.replace(/\.$/, "")), ...(old ? [old.replace(/\.$/, "")] : [])].join(". ");
+  return { on: true, ...(failed.length > 0 || (lost > 0 && took.length === 0) ? { warn: true } : {}), text };
 }
 
 // ---- the same checks for every sink ----

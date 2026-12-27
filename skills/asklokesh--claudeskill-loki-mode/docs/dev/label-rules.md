@@ -31,6 +31,7 @@ request gives; and the checks from outside, together, enter every branch the cha
 | A test that was there before the change, and that the change did not touch, fails before it and passes with it; it is held to the two rules above | `stages/seal.ts` `oldTests` | The test asks for less than the request does. One that also passes before the change shows nothing of it (`hasExogenousProof` is only the record of who wrote a check). |
 | The change's own test, or a step of the session that wrote the change, never passes a label by itself, however good it is. Loki still reads whether it fails before the change on what it asserts, passes with it, and rests on a name the code already had or the task writes, and on none the change made up, and the receipt says so | `stages/seal.ts` `failThenPass`, `util/label_gate.ts` `showsNot`, `whyNot` | It passes nothing, so it cannot pass a wrong change; the right changes it holds are in the hold rules below. |
 | A check that cannot run on the original code either stops holding | `stages/seal.ts` `unrunnableLifted` | The check would have found a fault on a machine where it runs. |
+| A suite that exits 0 and prints no count Loki can read passes, with no count of tests, when it fails as a failing check on a copy of the checkout in which a changed function gives a value a little off. As it is it says no failure, enters every changed function, and prints what it prints for the code before the change; it notices each of those functions on its own, twice with the same exit code, and passes as it is again. A signal, a thrown error, a missing file or module, a time limit or a digest that differs is no failing check, and what Loki cannot tell stays not run, with a note that says why. So does a change that also touches a test, a setting or any other file that is not code or text, or a file its command runs. It is never the proof of the change | `proof_rerun.ts` `suiteNotices`, `util/check_result.ts` `endedAs`, `saysFailure`, `project_model/package_suite.ts` `suiteMeasured` | The suite notices that function for one value and not for the one the change gets wrong. |
 | A failure that was there before the change is excused | `runner/repo_profile.ts` | The change breaks a second thing in a test that failed already, with the same error. |
 | The work is there already: nothing was built | `engine10/already_done.ts`, `stages/seal.ts` `alreadyDoneShown` | The named code does half of what the line asks. |
 | A `Check:` line fails on the base commit and passes on the pull request | `contrib/verify_pr_f2p.ts` | The line tests less than the issue asks. |
@@ -41,14 +42,14 @@ request gives; and the checks from outside, together, enter every branch the cha
 
 | Rule | A case where it is wrong |
 | --- | --- |
-| check fails; a check fails | A test that fails now and then fails on this run only. A suite that was red before the change reads FAILED only when the comparison shows something new: a new failing id, the same id in another test program, another error, an error or id that names a changed file, or an id a targeted check failed too (`runner/repo_profile.ts` `nothingNew`). Otherwise it holds NOT PROVEN and the line names what could not be compared. |
+| check fails; a check fails | A test that fails now and then fails on this run only. A suite that was red before the change reads FAILED only when the comparison shows something new: a new failing id, the same id in another test program, another error, an error or id that names a changed file, or an id a targeted check failed too (`runner/repo_profile.ts` `nothingNew`). Otherwise it holds NOT PROVEN and the line names what could not be compared. A suite whose failures repeat their ids and their whole text from the base commit gets no fix round, unless the request speaks of a failure or names the test; the label is the same either way (`engine10/machine.ts` `sameAsBaseRed`). |
 | no fail-then-pass test | The proof needs a service that is up in one of the two runs only. |
 | no fail-then-pass test, when only the session that wrote the change wrote the check | The change and its test are both right, and nobody else asked. |
 | no fail-then-pass test, when the check from outside asks only the request's example | The change is right for every input, and the separate session wrote too narrow a check. |
 | no fail-then-pass test, when no check from outside enters a branch of the change | The branch guards against something the request never asks for, and it is right. |
 | no fail-then-pass test, when the check from outside passes only when it compares loosely | The value is a text by right (what a program prints, a query value) and the check compares it with a number. |
 | no fail-then-pass test, when no check from outside calls a function the request names | The request mentions the function in a way Loki does not read as a mention, or a check reaches it through another function or a program, and it is right as it is. |
-| no fail-then-pass test, when Loki could not measure the branches | The changed file is in a language Loki puts no mark in (Ruby, Java, a shell script, also as the new program of a `loki modernize` slice), and the change is right under a good check. |
+| no fail-then-pass test, when Loki could not measure the branches | The changed file is in a language Loki puts no mark in (Ruby, Java, a shell script, also as the new program of a `loki modernize` slice), or a JavaScript or TypeScript line in a function of the change that its grammar cannot read (a call of a function named `using`), or a place in the file the grammar takes for a type and Bun does not, or this install has lost a grammar file; the line names the file and the reason. The change is right under a good check. |
 | no tests executed | A documentation change has nothing to run. |
 | Wall green on base | The task asks for a guard on behaviour that is right today. |
 | Wall test fails at its committed path | The test reads a file next to the folder it was written in. |
@@ -89,6 +90,7 @@ request gives; and the checks from outside, together, enter every branch the cha
 | unrelated edit, when a reader holds it | At least two readings quote a removed line of the same file, one the request did not ask to change and that is not simply indented again, and that removal is what the person wanted. The reader holds only through these two existing kinds and can never give VERIFIED. |
 | protected file changed | The task asks for the edit to the protected file. |
 | intended change to a test | The change to the test is what the task asks for, and no line says so. |
+| old red test that shows no value | The red test asks something else of the function too, which was wrong before and which nobody asked to change. |
 | target merged in | The merge is all that was asked, and a person only wants to know that the checks pass on it. |
 | merge not read | The merge is a plain one, and this git is too old to write it again. |
 | conflict resolution leaves something out | Both sides changed the same number or name, and only one of the two could stay. |
@@ -102,7 +104,7 @@ request gives; and the checks from outside, together, enter every branch the cha
 | acceptance check did not answer | The answer was cut, and every line has a passing check. |
 | sentence without a test; Wall copy or clause | One of Loki's own tests covers the sentence and lost its marker. |
 | Wall test not executed or discarded | The change is covered by the repository's own tests. |
-| check not run; not run | The check is about a part the change does not touch. |
+| check not run; not run | The check is about a part the change does not touch, or a lint or type tool the project asks for is not installed here and would have found nothing. |
 | suite or check timed out; suite aborted | The suite is slow on this machine and passes elsewhere. |
 | verify stopped at its time limit; verify stopped at the run cap; time ran out | What was left to run would have passed. |
 | quick re-verify only | The last fix changed a comment. |

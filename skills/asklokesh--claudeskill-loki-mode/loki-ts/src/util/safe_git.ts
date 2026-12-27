@@ -301,9 +301,10 @@ export const listProjectFiles = (root: string): string[] => gitFiles(root) ?? wa
 export async function ignoredPaths(repoDir: string, paths: string[], timeoutMs = 20000): Promise<Set<string> | null> {
   const out = new Set<string>(); if (!paths.length) return out;
   try { // stdin + -z: NUL-separated in and out, so unusual names are never quoted; a ./ prefix keeps a name like ":(exclude)x" from being read as pathspec magic (check-ignore rejects magic and --literal-pathspecs)
-    const proc = Bun.spawn({ cmd: ["git", ...safeGitArgs(["check-ignore", "--no-index", "--stdin", "-z"], false, repoDir)], cwd: repoDir, env: safeGitEnv() as Record<string, string>, stdin: Buffer.from(paths.map((p) => `./${p}`).join("\0") + "\0"), stdout: "pipe", stderr: "ignore" });
-    const timer = setTimeout(() => { try { proc.kill("SIGKILL"); } catch { /* exited */ } }, timeoutMs);
-    try { const txt = await new Response(proc.stdout as ReadableStream).text(), code = await proc.exited; if (code !== 0 && code !== 1) return null; for (const f of txt.split("\0").filter(Boolean)) out.add(f.startsWith("./") ? f.slice(2) : f); } finally { clearTimeout(timer); }
+    // A blocking read on purpose: now and then a short git run read through Bun.spawn's stream never reported its end (Bun 1.3.13, macOS), past the time limit too, and the run stood still.
+    const r = spawnSync("git", safeGitArgs(["check-ignore", "--no-index", "--stdin", "-z"], false, repoDir), { cwd: repoDir, env: safeGitEnv(), input: paths.map((p) => `./${p}`).join("\0") + "\0", encoding: "utf8", stdio: ["pipe", "pipe", "ignore"], timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: 1 << 30 });
+    if (r.error || (r.status !== 0 && r.status !== 1)) return null;
+    for (const f of r.stdout.split("\0").filter(Boolean)) out.add(f.startsWith("./") ? f.slice(2) : f);
   } catch { return null; }
   return out;
 }
@@ -390,3 +391,7 @@ export function diffAgainstBase(repoDir: string, base: string, ref: string, env:
   const plain = spawnSync("git", ["-C", repoDir, "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", ...args], { env: tokenFreeEnv(env), stdio: "ignore", timeout: 30_000 });
   return !plain.error && (plain.status === 0 || plain.status === 1) ? plain.status === 1 : null;
 }
+
+/** The one read of a commit's Loki-Run trailer in a `git log` format: the field this names, parsed by runTrailerIds. */
+export const RUN_TRAILER_FORMAT = "%(trailers:key=Loki-Run,valueonly,separator=%x2c)";
+export const runTrailerIds = (field: string | undefined): string[] => (field ?? "").split(",").map((t) => t.trim()).filter(Boolean);

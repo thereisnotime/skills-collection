@@ -9,15 +9,15 @@ Verified from vendor documentation, 2026-07-31:
 
 | Tool | Air-gapped |
 |---|---|
-| Devin | **No.** Single-tenant VPC via AWS PrivateLink, customer-managed KMS, a federal docs tree -- but "Devin's brain... always resides within Cognition's Cloud." |
+| Devin | **Yes, as a beta** (checked 2026-12-26). The [air-gapped build](https://docs.devin.ai/federal/air-gapped/overview.md) of Devin Desktop and the CLI uses model endpoints you host. The hosted product does not run disconnected: single-tenant VPC via AWS PrivateLink, customer-managed KMS, a federal docs tree -- but "Devin's brain... always resides within Cognition's Cloud." |
 | Cursor | No. Cloud service; embeddings are uploaded (obfuscated and encrypted). |
 | Claude Code | Partly. Runs against Bedrock / Vertex / Foundry in your own cloud, so data residency is yours -- but a model endpoint is still required. |
 | Lovable, Replit, Emergent | No. Browser products on their infrastructure. |
 | opencode | Structurally yes (MIT, self-hostable) -- but no SSO, audit logs, or support. |
 
-Devin's is the strongest enterprise packaging in the category and it still
-cannot run disconnected. That is a structural property of a hosted control
-plane, not an oversight.
+Devin's is the strongest enterprise packaging in the category. Its hosted
+product still cannot run disconnected, which is a structural property of a hosted
+control plane. Its air-gapped build, a beta, is a separate product.
 
 ## What we measured
 
@@ -119,7 +119,8 @@ The audit also lists the outside hosts that Loki's code names itself, under
 "Hosts written into Loki's code" (`fixed_hosts` in `--json`): what each is for,
 how to switch it off, and whether this environment has switched it off. A host
 is called only when its feature is used. `LOKI_AIRGAP=true` stops the update
-check, telemetry, the public hole lookups and the Sigstore key fetch. It does
+check, telemetry (the command line, the loki-seal hook and
+the welcome page; crash reports are still written on the machine), the public hole lookups and the Sigstore key fetch. It does
 not block the rest:
 
 - Code host reads and writes (`gh`, `git`) are listed, not blocked, because a

@@ -507,6 +507,18 @@ print(json.dumps({"code": code, "json": json.loads(out.getvalue()), "slept": sle
     if (!args.includes("main-red")) expect(sim(w, ["job", "--token", w.token, ...args]).json.reasons).toEqual([reason])
   })
 
+  test("a local follow-up on the run's own PR still counts that PR against the cap", () => {
+    const w = new World(HANDS_OFF + "autonomous_open_pr_cap: 1\n").begin()
+    const head = w.pr(7, { "app.rb": "two\n" }, { login: ME })
+    ledgerRow(w, { event: "job", at: ago(30), job: "first", motion: "stack", origin: "internal", opens_pr: true })
+    ledgerRow(w, { event: "adopt", at: ago(30), job: "first", pr: 7, head })
+    ledgerRow(w, { event: "park", item: "pr:7", needs: "fact" })
+    ledgerRow(w, { event: "job", job: "next", motion: "backlog", origin: "pr:7" })
+    ledgerRow(w, { event: "adopt", job: "next", sha: "b".repeat(40) })
+    expect(w.run(["job", "--token", w.token, ...PLAIN, "--opens-pr"]).json.reasons).toEqual(["open-pr-cap"])
+    expect(w.run(["digest", "--hours", "24"]).json.parked).toEqual([])
+  })
+
   test("reads the settings again, so what was turned off meanwhile does not start", () => {
     const w = new World().begin()
     const r = wait(w, `
@@ -1029,6 +1041,73 @@ describe("direct landing", () => {
     expect(d.go().json.landed).toBeUndefined()
   })
 
+  function movedBeforeAdoption(make: (w: World) => string) {
+    const w = new World(HANDS_OFF + "autonomous_landing: direct\nautonomous_ci: ignored\n").begin()
+    const job = w.run(["job", "--token", w.token, "--motion", "stack", "--what", "x"]).json.job
+    w.git(w.repo, "checkout", "-q", "-b", "work", "origin/main")
+    const sha = make(w)
+    w.git(w.repo, "checkout", "-q", "main")
+    w.write("other.rb", "x\n")
+    w.commit("base", ["other.rb"])
+    w.git(w.repo, "push", "-q", "origin", "main")
+    const before = readFileSync(store(w), "utf8")
+    const result = w.run(["adopt", "--token", w.token, "--job", job, "--sha", sha])
+    expect(readFileSync(store(w), "utf8")).toBe(before)
+    return { w, job, sha, before, result }
+  }
+
+  function ownCommit(w: World) {
+    w.write("app.rb", "two\n")
+    return w.commit("work", ["app.rb"])
+  }
+
+  function foreignCommit(w: World) {
+    w.write("app.rb", "two\n")
+    w.git(w.repo, "add", "-A", "--", "app.rb")
+    w.git(w.repo, "commit", "-q", "--author", "other <other@example.invalid>", "-m", "foreign")
+    return w.head()
+  }
+
+  test("initial adopt reports base-moved and accepts the work after rebase", () => {
+    const { w, job, sha, before, result } = movedBeforeAdoption(ownCommit)
+    expect(result).toEqual({ code: 1, json: { allowed: false, reasons: ["base-moved"] } })
+    expect(w.run(["test", "--token", w.token, "--sha", sha]).json.reasons).toEqual(["author-not-trusted"])
+    expect(readFileSync(store(w), "utf8")).toBe(before)
+    w.git(w.repo, "checkout", "-q", "work")
+    w.git(w.repo, "rebase", "-q", "origin/main")
+    const rebased = w.head()
+    w.git(w.repo, "checkout", "-q", "main")
+    expect(w.run(["adopt", "--token", w.token, "--job", job, "--sha", rebased])).toMatchObject({
+      code: 0,
+      json: { job, sha: rebased },
+    })
+  })
+
+  test.each<[string, (w: World) => string]>([
+    ["a foreign commit", foreignCommit],
+    ["an own commit stacked on a foreign commit", (w) => {
+      foreignCommit(w)
+      w.write("app.rb", "three\n")
+      return w.commit("own on foreign", ["app.rb"])
+    }],
+    ["a published commit", (w) => {
+      const sha = ownCommit(w)
+      w.w.published = [sha]
+      w.save()
+      return sha
+    }],
+    ["an own commit when GitHub cannot answer", (w) => {
+      w.w.commit_error = "HTTP 500"
+      w.save()
+      return ownCommit(w)
+    }],
+    ["the earlier tip itself", (w) => w.head()],
+    ["an unknown commit hash", () => "a".repeat(40)],
+  ])("initial adopt after main moves still refuses %s as author-not-trusted", (_name, make) => {
+    const { result } = movedBeforeAdoption(make)
+    expect(result).toEqual({ code: 1, json: { allowed: false, reasons: ["author-not-trusted"] } })
+  })
+
   test("a repository that lands directly merges no PR", () => {
     const w = new World(HANDS_OFF + "autonomous_landing: direct\nautonomous_ci: ignored\n")
     w.ready()
@@ -1272,8 +1351,8 @@ describe("what changed since a park", () => {
   const later = () => new Date(Date.now() + 60_000).toISOString().slice(0, 19) + "Z"
   const park = (w: World, item: string, ...more: string[]) =>
     w.run(["park", "--token", w.token, "--item", item, "--why", "x", "--recommend", "merge it", "--needs", "fact", "--tried", "z", ...more]).json
-  const parkedPr = () => {
-    const w = new World().begin()
+  const parkedPr = (config = HANDS_OFF) => {
+    const w = new World(config).begin()
     const head = w.pr(7, { "app.rb": "two\n" }, { login: "stranger" }, { statusCheckRollup: [{ name: "ci", status: "COMPLETED", conclusion: "SUCCESS" }] })
     expect(park(w, "pr:7", "--updated", w.w.prs[7].updatedAt).parked).toBe("pr:7")
     return { w, head, since: () => w.run(["since", "--item", "pr:7"]).json }
@@ -1283,6 +1362,29 @@ describe("what changed since a park", () => {
     const { since } = parkedPr()
     expect(since()).toMatchObject({ snapshot: "taken", changed: false, head: { moved: false }, checks: [], transitions: {}, landed: [],
       talk: { comments: { count: 0 }, reviews: { count: 0 }, review_comments: { count: 0 } }, parked: { recommend: "merge it" } })
+  })
+
+  test("adopting a local replacement keeps the external PR's owner question until answered", () => {
+    const { w, since } = parkedPr(HANDS_OFF + "autonomous_landing: direct\n")
+    const job = w.run(["job", "--token", w.token, "--motion", "backlog", "--what", "replace", "--origin", "pr:7"]).json.job
+    w.git(w.repo, "checkout", "-q", "-b", "replacement", "origin/main")
+    w.write("app.rb", "replacement\n")
+    const sha = w.commit("replacement")
+    expect(w.run(["adopt", "--token", w.token, "--job", job, "--sha", sha]).code).toBe(0)
+    expect(park(w, `commit:${sha}`).parked).toBe(`commit:${sha}`)
+
+    expect(w.run(["observe"]).json.prs[0]).toMatchObject({ number: 7, handling: "diff-only", parked: true })
+    expect(since()).toMatchObject({ snapshot: "taken", parked: { needs: "fact", recommend: "merge it" } })
+    expect(w.run(["direct", "--token", w.token, "--sha", sha, "--job", job, "--dry-run"]).json.reasons).toContain("origin-not-trusted")
+
+    w.w.prs[7].updatedAt = later()
+    w.save()
+    expect(w.run(["observe"]).json.prs[0].parked).toBe(false)
+    expect(since().changed).toBe(true)
+    expect(w.run(["answer", "--item", "pr:7", "--situation", "external", "--choice", "keep open",
+      "--reason-from", "none", "--scope", "once"]).code).toBe(0)
+    expect(since().reasons).toEqual(["not-parked"])
+    expect(w.run(["digest"]).json.parked).toMatchObject([{ item: `commit:${sha}` }])
   })
 
   test("a new commit is listed after the parked head", () => {
@@ -1676,6 +1778,20 @@ describe("recorded decisions", () => {
 
 const store = (w: World) => path.join(w.repo, ".context/compound-engineering/afg/ledger.jsonl")
 const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString().replace(/\.\d+Z/, "Z")
+
+test("adoption still takes up ordinary deferrals and PR-to-PR replacements", () => {
+  const w = new World().begin()
+  const rows = [
+    { event: "park", item: "pr:7", needs: "later" },
+    { event: "job", job: "local", motion: "backlog", origin: "pr:7" },
+    { event: "adopt", job: "local", sha: "a".repeat(40) },
+    { event: "park", item: "pr:8", needs: "authority" },
+    { event: "job", job: "remote", motion: "backlog", origin: "pr:8" },
+    { event: "adopt", job: "remote", pr: 9, head: "b".repeat(40) },
+  ]
+  appendFileSync(store(w), rows.map(r => JSON.stringify({ at: ago(1), ...r }) + "\n").join(""))
+  expect(w.run(["digest"]).json.parked).toEqual([])
+})
 
 test.each([["pull requests", true], ["commits", false]])("a busy day's digest of %s is short, counts what it leaves out, and keeps what the owner must see", (_n, prs) => {
   const w = new World().begin()

@@ -318,6 +318,13 @@ get_version() {
     fi
 }
 
+# One line per use of a command that makes no run (review, heal): version, seconds, dollars (null: not measured, never 0).
+# Written only into a .loki folder that is already there, so no command starts looking like a Loki project because of it.
+_loki_use_record() { # <dir> <use> <seconds> <usd|null>
+    [ -d "$1" ] || return 0
+    printf '{"v":1,"at":"%s","use":"%s","loki_version":"%s","seconds":%s,"usd":%s}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$(get_version | tr -d '[:space:]')" "$3" "$4" 2>/dev/null >> "$1/uses.jsonl" || true
+}
+
 # Stale-install nudge (bash route; mirrors loki-ts/src/util/update_check.ts).
 # Best-effort, fail-silent, and adds zero latency on the hot path:
 #   - skipped entirely on non-TTY / CI / LOKI_NO_UPDATE_CHECK=1;
@@ -931,6 +938,8 @@ cmd_start() {
                 echo "  --resume [RUN_ID]     Resume an interrupted run at the stage it stopped in"
                 echo "                        Exit 4 means the run cannot be resumed OR the resumed run ended BLOCKED; read the printed line to tell them apart."
                 echo "  --fresh               Skip the offer to resume an interrupted or cancelled run"
+                echo "  --no-follow           End when the run ends. A start you type at a terminal otherwise follows the GitHub pull request it opened"
+                echo "                        (each fix is another paid run) until it is merged or closed, for up to 7 days (also pr.follow: false in loki.yaml)"
                 echo "  --allow-unpinned-agent Run on an agent program other than the version and checksum Loki was tested with; the statement then says unpinned agent"
                 echo "                        (also LOKI_ALLOW_UNPINNED_AGENT=1)"
                 echo "  --dry-run             Validate flags, run the preflight and print the provider, model and cost cap without starting"
@@ -2491,6 +2500,7 @@ WELCOME_MARKER="${HOME}/.loki/.welcomed"
 # Falls back to "off" (no analytics) if the gate function is unavailable, which
 # keeps a default install from ever phoning home.
 _loki_welcome_analytics_on() {
+    [ "${LOKI_AIRGAP:-}" = "true" ] && return 1
     if type loki_collection_enabled &>/dev/null; then
         loki_collection_enabled && return 0
         return 1
@@ -5399,7 +5409,7 @@ _loki_airgap_audit() {
     # It is ON by default for an individual interactive install, so a
     # hardcoded "off" misreported the one egress this audit itself triggers.
     local tel_state="off"
-    if declare -f _loki_telemetry_enabled >/dev/null 2>&1 && _loki_telemetry_enabled; then
+    if [ "${LOKI_AIRGAP:-}" != "true" ] && declare -f _loki_telemetry_enabled >/dev/null 2>&1 && _loki_telemetry_enabled; then
         tel_state="on"
     fi
     local tel_host
@@ -7527,6 +7537,8 @@ Begin healing now. Follow the RARV cycle for each action."
 
     # Execute with the appropriate provider
     local heal_exit=0
+    local use_t0=$SECONDS use_usd=null use_cost="$heal_dir/.use-cost"
+    rm -f -- "$use_cost"
     # caveman ACTIVATION (free-form narration): heal execution writes its artifacts
     # (.loki/healing/*, characterization tests) via tools; stdout is piped to python
     # and only DISPLAYED, never captured/parsed for a verdict. Compress narration at
@@ -7542,10 +7554,12 @@ Begin healing now. Follow the RARV cycle for each action."
             _loki_no_ambient_mcp run_args
             (cd "$codebase_path" && env "SHELL=$_LOKI_CLAUDE_SHELL" ${_loki_heal_cm:+"CAVEMAN_DEFAULT_MODE=$_loki_heal_cm"} bash "$_LOKI_SCRIPT_DIR/lib/bun-entry.sh" internal model-call claude "${run_args[@]}" </dev/null 2>&1) | \
                 while IFS= read -r line; do
-                    if echo "$line" | _loki_py -c "
-import sys, json
+                    if echo "$line" | LOKI_USE_COST="$use_cost" _loki_py -c "
+import sys, json, os
 try:
     d = json.loads(sys.stdin.read())
+    if d.get('type') == 'result' and isinstance(d.get('total_cost_usd'), (int, float)):
+        open(os.environ['LOKI_USE_COST'], 'w').write(str(float(d['total_cost_usd'])))
     if d.get('type') == 'assistant':
         for item in d.get('message', {}).get('content', []):
             if item.get('type') == 'text':
@@ -7568,6 +7582,9 @@ except Exception: pass
     esac
 
     emit_event healing cli complete "phase=$phase" "exit=$heal_exit" 2>/dev/null || true
+    if [ -s "$use_cost" ]; then use_usd="$(cat "$use_cost")"; fi
+    rm -f -- "$use_cost"
+    _loki_use_record "$codebase_path/.loki" heal "$((SECONDS - use_t0))" "$use_usd"
 
     # RANK 4: populate .loki/healing/behavioral-baseline/ during archaeology.
     # The dir is mkdir'd above but was never populated; the modernize->validate
@@ -9527,6 +9544,7 @@ cmd_review() {
     local review_format="text"
     local review_severity="all"
     local review_risk=false
+    local use_t0=$SECONDS
 
     while [[ $# -gt 0 ]]; do
         case "$1" in
@@ -9624,10 +9642,11 @@ cmd_review() {
         else
             risk_diff=$(git diff 2>/dev/null) || { _loki_review_no_diff; return 1; }
         fi
-        local risk_args=()
+        local risk_args=() risk_rc=0
         [ "$review_format" = "json" ] && risk_args+=(--json)
-        printf '%s\n' "$risk_diff" | python3 "$_LOKI_SCRIPT_DIR/lib/review_risk.py" ${risk_args[@]+"${risk_args[@]}"} "$risk_src"
-        return $?
+        printf '%s\n' "$risk_diff" | python3 "$_LOKI_SCRIPT_DIR/lib/review_risk.py" ${risk_args[@]+"${risk_args[@]}"} "$risk_src" || risk_rc=$?
+        _loki_use_record "${LOKI_DIR:-.loki}" review "$((SECONDS - use_t0))" 0
+        return "$risk_rc"
     fi
 
     # Severity level ordering (higher number = more severe)
@@ -10017,6 +10036,7 @@ $(cat "$f" 2>/dev/null)
         fi
     fi
 
+    _loki_use_record "${LOKI_DIR:-.loki}" review "$((SECONDS - use_t0))" 0
     return "$exit_code"
 }
 
@@ -11498,7 +11518,7 @@ cmd_telemetry() {
             # ~/.loki/config, and until now NOTHING in this repo ever wrote that
             # key -- docs/PRIVACY.md told users to hand-edit the file. So the
             # first-run funnel (first_start_attempted / first_run_blocked /
-            # build_verified) could not fire for anyone, and drop-off was
+            # run_finished) could not fire for anyone, and drop-off was
             # structurally unmeasurable.
             #
             # Stays STRICTLY OPT-IN and default OFF: this only gives the existing
@@ -14293,6 +14313,7 @@ cmd_proof() {
             echo "  share <run-id>       Publish the receipt bundle as a GitHub Gist after a secret scan"
             echo "                       (--yes, --public, --private, --dry-run)"
             echo "  md <run-id>          Paste-able Markdown summary for a PR comment or Slack"
+            echo "  line <path>:<n>      Which run wrote this line of code: its request and acceptance lines"
             echo "  card <run-id>        Write the receipt as a card to share: card.svg, card-tall.svg, card.pdf and"
             echo "                       card.md (--out <dir>, --no-repo, --no-ask, --no-cost)"
             echo "  bundle <run-id>      Write a portable receipt bundle for offline verification"
@@ -14320,7 +14341,7 @@ cmd_proof() {
             echo "loki proof releases was removed in this version. Use: git tag --sort=-v:refname." >&2
             exit 2
             ;;
-        list|show|md|verify|open|share|card|badge|bundle|files)
+        list|show|md|verify|open|share|card|badge|bundle|files|line)
             # A receipt is named by its run id (.loki/runs/<run id>/receipt.json); the Bun CLI
             # (loki-ts/src/commands/proof.ts) is the one implementation of these.
             local _rc_rc=0

@@ -1,4 +1,4 @@
-// loki-ts/src/engine10/pr_body.ts -- AI marking and DRAFT helpers (ENGINE.md section 4 "Hard cap"). Pure but for readingInputs and undoLine, which read git. prBody renders the pull request: the result block, then everything else folded, each fact once.
+// loki-ts/src/engine10/pr_body.ts -- AI marking and DRAFT helpers (ENGINE.md section 4 "Hard cap"). Pure but for readingInputs, changedRows and undoLine, which read git. prBody renders the pull request: the result block, then everything else folded, each fact once.
 import { escapeRegex } from "../util/regex_escape.ts";
 import type { Verdict } from "./types.ts";
 import { safeGit } from "../util/safe_git.ts";
@@ -7,7 +7,7 @@ import { LOCKFILE_RE } from "../util/lock_ecosystems.ts";
 import { isTestFile } from "../util/test_file_text.ts"; import { isManifestPath } from "../supply/supply_guard.ts";
 import { plainHold, namesAndMore, noLocalPaths, quoteSafe, resultBlock, type RunResult } from "./hold_labels.ts";
 import { applyPrTemplate, type ReceiptProof } from "../util/reviewer_brief.ts";
-import { proofCardOf } from "../util/receipt_surface.ts";
+import { proofCardOf } from "../util/receipt_surface.ts"; import { COULD_NOT_RUN_LEAD } from "./closure.ts";
 import { clipWords } from "../util/term_width.ts";
 import { closedFindings, openFindings } from "../util/label_gate.ts";
 import { maskOutbound } from "../util/redact.ts";
@@ -81,6 +81,20 @@ export function readingInputs(repoDir: string, base: string, head: string, notPr
       generated: paths.filter((p) => LOCKFILE_RE.test(p) || isGeneratedSource(p)),
       moved,
     }];
+  } catch {
+    return null;
+  }
+}
+export interface ChangedRow { path: string; status: "added" | "modified" | "deleted"; from: string | null }
+/** Every path the pull request changes, against the run's base: a rename is one row that keeps the old name. Nothing is left out; null when git cannot say. */
+export function changedRows(repoDir: string, base: string, head: string): ChangedRow[] | null {
+  try {
+    const t = safeGit(repoDir, ["-c", "core.quotePath=false", "diff", "-M", "--name-status", "-z", base, head, "--"]).split("\0"), out: ChangedRow[] = [];
+    for (let i = 0; i + 1 < t.length; i++) {
+      const kind = t[i]![0], from = kind === "R" || kind === "C" ? t[++i]! : null;
+      out.push({ path: t[++i]!, status: kind === "A" || kind === "C" ? "added" : kind === "D" ? "deleted" : "modified", from: kind === "R" ? from : null });
+    }
+    return out;
   } catch {
     return null;
   }
@@ -169,9 +183,9 @@ export const signOffSay = (base: string): string => `This repository asks for a 
 /** What holds nothing, for a person: a reviewer's note in its own words, the files outside the request as one line, a known kind in its plain sentence. A
  *  line of the record that has no plain meaning is counted, never printed. */
 export function noteLines(rest: readonly string[], more: readonly string[] = []): string[] {
-  const outside = rest.filter((l) => l.startsWith("outside stated scope: ")).map((l) => l.slice(22)), out: string[] = []; let technical = 0;
+  const outside = rest.filter((l) => l.startsWith("outside stated scope: ")).map((l) => l.slice(22)), unrun = [...new Set(rest.filter((l) => l.startsWith(COULD_NOT_RUN_LEAD)).map((l) => l.slice(COULD_NOT_RUN_LEAD.length)))], out: string[] = unrun.length ? [`Could not run here, and not on the original code either, so nothing was learned from it: ${namesAndMore(unrun, 4)}`] : []; let technical = 0; // a check nobody ran is named, never only counted
   for (const l of rest) {
-    if (l.startsWith("outside stated scope: ")) continue;
+    if (l.startsWith("outside stated scope: ") || l.startsWith(COULD_NOT_RUN_LEAD)) continue;
     const open = /^a reviewer's finding is open \([^)]*\): ([\s\S]+)$/.exec(l);
     if (open) { const f = faultOf(open[1]!); out.push(`A reviewer found a fault and it is still open: ${f.place ? `${f.place}: ` : ""}${f.first}`); continue; } // it holds the label (util/label_gate.ts); the pull request holds the whole finding (faultSection)
     const note = /^reviewer (?:note|finding)[^:]*: (?:[A-Z]+: )?(.+)$/.exec(l), p = note ? null : plainHold(l, { verdict: null, heldByKinds: [] });
