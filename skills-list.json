@@ -11057,7 +11057,7 @@
       "path": "EveryInc--compound-engineering-plugin/skills/ce-babysit-pr/SKILL.md",
       "remote_path": "skills/ce-babysit-pr/SKILL.md",
       "lines": 61,
-      "words": 1121,
+      "words": 1128,
       "code_blocks": 0,
       "languages": []
     },
@@ -11593,7 +11593,7 @@
       "path": "Imbad0202--academic-research-skills/deep-research/SKILL.md",
       "remote_path": "deep-research/SKILL.md",
       "lines": 729,
-      "words": 6977,
+      "words": 6986,
       "code_blocks": 7,
       "languages": [
         "markdown"
@@ -11663,7 +11663,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper/SKILL.md",
       "remote_path": "academic-paper/SKILL.md",
       "lines": 726,
-      "words": 10749,
+      "words": 10879,
       "code_blocks": 4,
       "languages": []
     },
@@ -11672,8 +11672,8 @@
       "description": "\"Protocol-driven study screening for systematic, scoping and rapid reviews. Turns a proposal or PROSPERO protocol into confirmed eligibility rules, then screens titles/abstracts and full texts with tw",
       "path": "Imbad0202--academic-research-skills/sr-screener/SKILL.md",
       "remote_path": "sr-screener/SKILL.md",
-      "lines": 520,
-      "words": 5037,
+      "lines": 522,
+      "words": 5066,
       "code_blocks": 5,
       "languages": [
         "bash",
@@ -11686,7 +11686,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/SKILL.md",
       "remote_path": "academic-paper-reviewer/SKILL.md",
       "lines": 569,
-      "words": 8266,
+      "words": 8268,
       "code_blocks": 4,
       "languages": []
     },
@@ -11912,8 +11912,8 @@
       "description": "\"Guides researchers through Socratic questioning to clarify and sharpen their research thinking\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/socratic_mentor_agent.md",
       "remote_path": "deep-research/agents/socratic_mentor_agent.md",
-      "lines": 777,
-      "words": 8489,
+      "lines": 779,
+      "words": 8584,
       "code_blocks": 6,
       "languages": [
         "markdown"
@@ -11986,8 +11986,8 @@
       "description": "\"Grades evidence, detects predatory publications, and fact-checks claims entering the research pipeline\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/source_verification_agent.md",
       "remote_path": "deep-research/agents/source_verification_agent.md",
-      "lines": 313,
-      "words": 3582,
+      "lines": 314,
+      "words": 3589,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -12343,7 +12343,7 @@
       "path": "Imbad0202--academic-research-skills/academic-paper-reviewer/agents/eic_agent.md",
       "remote_path": "academic-paper-reviewer/agents/eic_agent.md",
       "lines": 350,
-      "words": 4207,
+      "words": 4209,
       "code_blocks": 2,
       "languages": [
         "markdown"
@@ -24769,7 +24769,7 @@
       "path": "neondatabase--agent-skills/skills/neon-postgres/SKILL.md",
       "remote_path": "skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3136,
+      "words": 3062,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24794,8 +24794,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "skills/neon-ai-gateway/SKILL.md",
-      "lines": 339,
-      "words": 2951,
+      "lines": 341,
+      "words": 3035,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -24929,7 +24929,7 @@
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3136,
+      "words": 3062,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -24954,8 +24954,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/neon-postgres/skills/neon-ai-gateway/SKILL.md",
-      "lines": 339,
-      "words": 2951,
+      "lines": 341,
+      "words": 3035,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25020,7 +25020,7 @@
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3136,
+      "words": 3062,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25045,8 +25045,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/minimax/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/minimax/skills/neon-ai-gateway/SKILL.md",
-      "lines": 339,
-      "words": 2951,
+      "lines": 341,
+      "words": 3035,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -25111,7 +25111,7 @@
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-postgres/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-postgres/SKILL.md",
       "lines": 339,
-      "words": 3136,
+      "words": 3062,
       "code_blocks": 4,
       "languages": [
         "bash",
@@ -25136,8 +25136,8 @@
       "description": ">-",
       "path": "neondatabase--agent-skills/plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
       "remote_path": "plugins/antigravity/skills/neon-ai-gateway/SKILL.md",
-      "lines": 339,
-      "words": 2951,
+      "lines": 341,
+      "words": 3035,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -26633,8 +26633,8 @@
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-captions/display-captions.md",
-      "lines": 142,
-      "words": 482,
+      "lines": 145,
+      "words": 539,
       "code_blocks": 2,
       "languages": [
         "tsx"
@@ -26651,7 +26651,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-license",
@@ -26664,7 +26664,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-elements",
@@ -26677,7 +26677,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-interactivity",
@@ -26691,7 +26691,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-upgrade",
@@ -26704,7 +26704,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "framework",
@@ -26725,7 +26725,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "rendering",
@@ -26762,7 +26762,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "get-audio-duration",
@@ -26785,7 +26785,7 @@
       "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "get-video-duration",
@@ -26832,7 +26832,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "transparent-videos",
@@ -26857,7 +26857,7 @@
       "words": 380,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-docs",
@@ -26868,7 +26868,7 @@
       "words": 163,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "transitions",
@@ -27007,7 +27007,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "parameters",
@@ -27172,7 +27172,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-maps",
@@ -27183,7 +27183,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-maps",
@@ -27194,7 +27194,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "maps-maplibre",
@@ -27254,8 +27254,8 @@
       "description": "Displaying captions in Remotion using the Basic Captions element",
       "path": "remotion-dev--skills/skills/remotion-best-practices/remotion-captions/display-captions.md",
       "remote_path": "skills/remotion-best-practices/remotion-captions/display-captions.md",
-      "lines": 142,
-      "words": 475,
+      "lines": 145,
+      "words": 532,
       "code_blocks": 2,
       "languages": [
         "tsx"
@@ -27272,7 +27272,7 @@
       "languages": [
         "ts"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-license",
@@ -27285,7 +27285,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-elements",
@@ -27298,7 +27298,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-interactivity",
@@ -27312,7 +27312,7 @@
         "sh",
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-upgrade",
@@ -27325,7 +27325,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "framework",
@@ -27346,7 +27346,7 @@
       "words": 155,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "rendering",
@@ -27383,7 +27383,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "get-audio-duration",
@@ -27406,7 +27406,7 @@
       "words": 78,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "get-video-duration",
@@ -27453,7 +27453,7 @@
       "languages": [
         "bash"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "transparent-videos",
@@ -27478,7 +27478,7 @@
       "words": 378,
       "code_blocks": 5,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-docs",
@@ -27489,7 +27489,7 @@
       "words": 161,
       "code_blocks": 2,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "transitions",
@@ -27628,7 +27628,7 @@
       "languages": [
         "tsx"
       ],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "parameters",
@@ -27791,7 +27791,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "remotion-maps",
@@ -27802,7 +27802,7 @@
       "words": 138,
       "code_blocks": 0,
       "languages": [],
-      "version": "4.0.551"
+      "version": "4.0.552"
     },
     {
       "name": "maps-maplibre",
@@ -33533,11 +33533,11 @@
   "asklokesh--claudeskill-loki-mode": [
     {
       "name": "loki-mode",
-      "description": "Runs an autonomous software factory that knows what it is supposed to deliver and proves it did, with a signed receipt. Use when the user says Loki Mode or asks to build, fix or verify software autono",
+      "description": "Runs a software factory that turns an issue, a spec or a task into a pull request with a signed receipt of what was checked. Use when the user says Loki Mode or asks to build, fix or verify software a",
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
       "lines": 16,
-      "words": 194,
+      "words": 198,
       "code_blocks": 0,
       "languages": []
     },
@@ -147078,8 +147078,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/twitter-reader/SKILL.md",
       "remote_path": "twitter-reader/SKILL.md",
-      "lines": 240,
-      "words": 1130,
+      "lines": 287,
+      "words": 1539,
       "code_blocks": 13,
       "languages": [
         "bash",
@@ -148179,7 +148179,7 @@
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/SKILL.md",
       "remote_path": "daymade-skill/skill-creator/SKILL.md",
       "lines": 315,
-      "words": 2676,
+      "words": 2689,
       "code_blocks": 2,
       "languages": [
         "bash"
@@ -148218,7 +148218,7 @@
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/authoring-and-reuse.md",
       "remote_path": "daymade-skill/skill-creator/references/authoring-and-reuse.md",
       "lines": 906,
-      "words": 13442,
+      "words": 13432,
       "code_blocks": 19,
       "languages": [
         "bash",
@@ -148384,8 +148384,8 @@
       "description": ">-",
       "path": "daymade--claude-code-skills/daymade-skill/skill-creator/references/context-inversion-and-state.md",
       "remote_path": "daymade-skill/skill-creator/references/context-inversion-and-state.md",
-      "lines": 191,
-      "words": 1731,
+      "lines": 285,
+      "words": 2716,
       "code_blocks": 0,
       "languages": []
     },
@@ -169887,6 +169887,16 @@
       ]
     },
     {
+      "name": "cognitive-toolkit",
+      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
+      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
+      "remote_path": "cognitive-toolkit/skill.md",
+      "lines": 115,
+      "words": 952,
+      "code_blocks": 1,
+      "languages": []
+    },
+    {
       "name": "cull-release-check",
       "description": "Use when assessing whether Cull is ready to release, auditing or dry-running a Cull release, identifying version blockers, or before any Cull prepare or publish operation.",
       "path": "glebis--claude-skills/cull-release-check/SKILL.md",
@@ -170295,7 +170305,7 @@
     },
     {
       "name": "transcript-analyzer",
-      "description": "This skill analyzes meeting transcripts to extract decisions, action items, opinions, questions, and terminology using Cerebras AI (llama-3.3-70b). Use this skill when the user asks to analyze a trans",
+      "description": "This skill analyzes meeting transcripts to extract decisions, action items, opinions, questions, and terminology using Cerebras AI (gpt-oss-120b). Use this skill when the user asks to analyze a transc",
       "path": "glebis--claude-skills/transcript-analyzer/SKILL.md",
       "remote_path": "transcript-analyzer/SKILL.md",
       "lines": 109,
@@ -170608,12 +170618,12 @@
     },
     {
       "name": "agency-docs-updater",
-      "description": "End-to-end pipeline for publishing Claude Code lab meetings. Accepts optional args: date (YYYYMMDD, \"yesterday\", \"today\") and lab number (e.g. \"04\"). Examples: \"yesterday 04\", \"20260420 05\", \"04\" (tod",
+      "description": "End-to-end pipeline for publishing Claude Code lab meetings. Accepts optional args: date (YYYYMMDD, \"yesterday\", \"today\") and lab number (e.g. \"04\"). Flags: no-edit (video editing is on by default), f",
       "path": "glebis--claude-skills/agency-docs-updater/SKILL.md",
       "remote_path": "agency-docs-updater/SKILL.md",
-      "lines": 346,
-      "words": 3545,
-      "code_blocks": 19,
+      "lines": 340,
+      "words": 3572,
+      "code_blocks": 20,
       "languages": [
         "bash"
       ]
@@ -170948,11 +170958,11 @@
     },
     {
       "name": "agent-roundtable",
-      "description": "Run a multi-agent audit of a feature, PR/diff, or task spec in which Codex, Command Code (cmd), Gemini, OpenCode and Claude debate over ACP for a configurable number of rounds and converge on a final ",
+      "description": "Have independent coding agents debate a feature, pull request, diff, or spec and produce a prioritized recommendation with explicit disagreements and a veto pass. Use for agent roundtables, multi-agen",
       "path": "glebis--claude-skills/agent-roundtable/SKILL.md",
       "remote_path": "agent-roundtable/SKILL.md",
-      "lines": 148,
-      "words": 1975,
+      "lines": 153,
+      "words": 2461,
       "code_blocks": 4,
       "languages": [
         "bash"
@@ -171179,8 +171189,8 @@
       "description": "'Scan and clean macOS caches, package-manager data, crash dumps, and app caches to reclaim disk space. Deterministic \u2014 a config registry (targets.json) plus two scripts (survey.py read-only, clean.py ",
       "path": "glebis--claude-skills/skills/disk-cleanup/SKILL.md",
       "remote_path": "skills/disk-cleanup/SKILL.md",
-      "lines": 114,
-      "words": 1095,
+      "lines": 118,
+      "words": 1141,
       "code_blocks": 1,
       "languages": [
         "bash"

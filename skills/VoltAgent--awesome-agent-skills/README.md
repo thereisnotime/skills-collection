@@ -1711,11 +1711,19 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[JasperLin2333/yuanxing](https://github.com/JasperLin2333/yuanxing)** - Interactive AI prototyping workbench with flow canvas and PRD
 - **[AlphaMao1/AlphaMao_Skills](https://github.com/AlphaMao1/AlphaMao_Skills)** - Agent workflows for creator research, course planning, and prototyping
 - **[huytieu/COG-second-brain](https://github.com/huytieu/COG-second-brain)** - Self-evolving Obsidian second brain with 49 skills and verification
+- **[qrcode-ai-com/qrcode-barcode-scanner](https://github.com/qrcode-ai-com/qrcode-barcode-scanner-rust/tree/main/skills/qrcode-barcode-scanner)** - Read QR codes and barcodes in image files, locally
+- **[airoasting/slide](https://github.com/airoasting/slide)** - Reusable HTML slide templates and charts for AI agents.
+- **[nishkarsh-shah/prompt-master](https://github.com/nishkarsh-shah/prompt-master)** - Improves rough prompts and suggests a model and effort level
+- **[JimmyLv/bibigpt-skill](https://github.com/JimmyLv/bibigpt-skill)** - Summarize YouTube, Bilibili and podcasts with timestamped notes
+- **[wondelai/skills](https://github.com/wondelai/skills)** - Wondel.ai Skills: product, marketing, design and code methods from books
+- **[saorsa-labs/x0x](https://github.com/saorsa-labs/x0x)** - Lets all your AIs talk to each other
 
 </details>
 
 <details>
 <summary><h3 style="display:inline">Development and Testing</h3></summary>
+
+- **[hyhmrright/brooks-review](https://github.com/hyhmrright/brooks-lint/tree/main/skills/brooks-review)** - Reviews code against architectural principles from classic engineering books
 
 - **[VoDaiLocz/kilo-kit-mcp](https://github.com/VoDaiLocz/kilo-kit-mcp)** - Comprehensive library of 177 curated skills paired with an MCP runtime enforcing protocol-level C4 workflow gates, hard-gated command execution with security guardrails, and 5 cognitive reasoning engines (Tree of Thoughts DAG, Adversarial Grilling, 5-Whys Root Cause Tracer, Context Compactor, Self-Evolution) for Claude Code, Cursor, Antigravity, and Codex
 
@@ -1935,6 +1943,10 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[komako-workshop/find-design-skills](https://github.com/komako-workshop/awesome-tested-design-skills/tree/main/skills/find-design-skills)** - Search and compare 800+ tested open-source design skills
 - **[Correr-Zhou/code2image-master](https://github.com/Correr-Zhou/code2image-master)** - Turn prompts into high-quality, editable artwork drawn with code
 - **[IvanRublev/qa-signoff](https://github.com/IvanRublev/qa-signoff)** - Playwright regression tests for heavy multi-role, multi-device web apps
+- **[Aboudjem/ui-ux-suite](https://github.com/Aboudjem/ui-ux-suite)** - Finds design bugs by file and line, with fixes
+- **[abhijeeth12/igotchu](https://github.com/abhijeeth12/igotchu)** - Evidence-gated security, SEO, and production-readiness audit skill
+- **[LumioGames/LumioAgentSpec](https://github.com/LumioGames/LumioAgentSpec)** - Spec-driven agent workflows with independent adversarial code review
+- **[pnetcloud/plex](https://github.com/pnetcloud/plex-ai)** - Coordinate coding agents across Codex, Claude Code and Antigravity
 
 </details>
 
@@ -1987,6 +1999,10 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[avalonreset/cto-legends](https://github.com/avalonreset/cto-legends/blob/main/cto_legends/SKILL.md)** - Single-skill CLI router loading isolated agent modules on demand
 - **[tinyfish-io/use-tinyfish](https://github.com/tinyfish-io/tinyfish-cookbook/tree/main/skills/use-tinyfish)** - Search the web, read pages, and automate websites
 - **[shifulegend/claude-ready](https://github.com/shifulegend/claude-ready/tree/main/skills/claude-ready)** - Audits a repo, then writes CLAUDE.md, rules, permissions, and hooks
+- **[memorax-ai/memorax-code](https://github.com/memorax-ai/memorax-code/tree/main/packages/ts/memorax-code-codex-adapter/skills/memorax-code)** - Save and recall project decisions across coding sessions.
+- **[398894496-arch/krouter](https://github.com/398894496-arch/KRouter/tree/main/skill/krouter)** - Local plain-Markdown agent memory that cites pages and refuses absence.
+- **[mem9-ai/drive9](https://github.com/mem9-ai/drive9/tree/main/skills/drive9)** - Persistent filesystem, FUSE mounts, and semantic search for agents
+- **[EverMind-AI/everos-memory](https://github.com/EverMind-AI/EverOS/tree/main/skills/everos-memory)** - Local-first Markdown persistent memory for AI agents via MCP
 
 </details>
 
@@ -2102,6 +2118,12 @@ Official skills published by Cypress to help create, maintain, understand, and f
 - **[auraflaa/yolf](https://github.com/auraflaa/yolf/tree/main/skills/yolf)** - Training-free adaptive small-object detection for high-resolution imagery
 - **[klingai-tech/skills](https://github.com/klingai-tech/skills)** - Official Kling AI skills for video, image, and audio generation
 - **[PlotPartyAI/screenplay-skills](https://github.com/PlotPartyAI/screenplay-skills)** - AI microdrama script writing and shot breakdown skills
+- **[brajendrak00068/levea-ai-video-editor](https://github.com/brajendrak00068/agentic-ai-video-production/tree/main/skills/levea-ai-video-editor)** - Edit, caption, reframe and export video from your agent
+- **[magichourhq/skills](https://github.com/magichourhq/skills)** - Official Magic Hour skills for image, video, and voice workflows
+- **[RoDesignerAI/roblox-skills](https://github.com/RoDesignerAI/roblox-skills)** - 27 skills for Roblox games: UI, effects, Luau, saves, release
+- **[kiselas/motion-kit](https://github.com/kiselas/every-frame-is-code)** - Code-drawn films, explainers and vertical shorts rendered to MP4
+- **[Dsadd4/AgentFigureGallery](https://github.com/Dsadd4/AgentFigureGallery)** - Self-evolving visual taste memory for scientific plotting
+- **[KINGSTON-115/pid-tuning](https://github.com/KINGSTON-115/llm-pid-tuner/tree/dev/skills/pid-tuning)** - Analyze PID response logs and check proposed gain changes
 
 </details>
 

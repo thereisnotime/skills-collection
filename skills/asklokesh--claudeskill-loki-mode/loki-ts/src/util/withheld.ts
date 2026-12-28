@@ -226,8 +226,17 @@ export function transcriptsOf(sessionId: string | null | undefined, env: NodeJS.
   return dirs.flatMap((d) => [join(root, d, `${sessionId}.jsonl`), join(root, d, sessionId)]).filter((p) => existsSync(p));
 }
 
+/** The folders Claude Code keeps the transcripts of a checkout's sessions in: it names one after the folder a session works in, each other character a hyphen. A session that must not know the change opens none of them. */
+export function transcriptFolders(checkout: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const root = join(env["CLAUDE_CONFIG_DIR"] || join(env["HOME"] || homedir(), ".claude"), "projects"), real = ((): string => { try { return realpathSync(checkout); } catch { return resolve(checkout); } })();
+  const starts = [...new Set([resolve(checkout), real])].map((p) => p.replace(/[^A-Za-z0-9]/g, "-").slice(0, 200)); // a longer name is cut there
+  try { return readdirSync(root).filter((n) => starts.some((s) => n.startsWith(s))).map((n) => join(root, n)); } catch { return []; }
+}
+
 /** How an independent check ended, in Loki's own words (stages/prove.ts headVerdict): what stands before the check's own output in a reason. */
 const ENDED = "exit \\d+|stopped after [^:]*|timed out after [^:]*|environment could not be built: setup failed \\([^)]*\\)|not run here";
+/** What the receipt says of a call the readers of the value ask do not agree on (engine10/stages/implement.ts thinProof). */
+export const READERS_LEAD = "the readers do not agree on a call of the program: ";
 const PROOF_SAID: readonly [RegExp, string][] = [
   [new RegExp(`(not proved: .*?: (?:${ENDED})): .*?(; not found on this machine \\(environment card\\): .*)?$`, "s"), "$1 (what it printed is withheld)$2"],
   [/(not proved: .*?): [^:]*: (port was not ours) \(.*$/s, "$1: $2 (what the check started is withheld)"],
@@ -236,6 +245,7 @@ const PROOF_SAID: readonly [RegExp, string][] = [
   [/(read nothing of the product or the tree when (?:it|they) ran) \(for example: .*$/s, "$1"],
   [/(Loki did not run the proof script): .*$/s, "$1"],
   [/(check not counted: it read nothing of the product or the tree when it ran): .*?( \(disclosed, [^)]*\))?$/s, "$1$2"],
+  [/^(the readers do not agree on a call of the program|value ask): .*$/s, "$1 (what it is and what it must give is withheld)"],
   [/(Wall assertion arbitrated \([^)]*\): \S+) test .*$/s, "$1"],
 ];
 /** A sentence about the independent proof or an independent test as a build session may read it: what came out, never what ran or what it printed. */

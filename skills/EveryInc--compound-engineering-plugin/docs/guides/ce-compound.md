@@ -152,6 +152,8 @@ If your docs live in a Git submodule, the script looks for repo-relative paths a
 
 Full mode always runs a cheap two-stage session-history probe. A discovery-and-metadata pass runs in parallel with the research subagents. It lists Claude sessions from `~/.claude/projects/` (or `CLAUDE_CONFIG_DIR/projects` when that env var is set) and keeps the ones whose recorded `cwd` is the repo root, a parent of it, or a path inside it, so sessions started from a parent directory count. Codex sessions come from `~/.codex/sessions/` (or `CODEX_HOME/sessions` when set) plus `~/.agents/sessions/`. It escalates to extraction and synthesis only when a candidate session clears a relevance bar: current-branch match or at least two topic-keyword hits. On a hit, findings fold into "What Didn't Work" (bug track) or "Context" (knowledge track). Lightweight skips all of this.
 
+That probe reads earlier sessions, not the one you are in. If the current session was compacted and the draft needs a result or a failure reason that is no longer in context, both modes look it up in this session's own file on disk. If a reason cannot be recovered, the learning says so instead of guessing.
+
 After capturing the new learning, `ce-compound` checks whether the learning suggests a specific older doc may now be stale. Only then does it recommend or run a refresh, with a narrow scope hint. It does not run refresh by default.
 
 Phrases like "that worked", "it's fixed", "working now", and "problem solved" identify the completion checkpoint. They do not establish that a lesson qualifies. Automatic capture still applies the non-obvious, durable, and material gate above, inside the skill. `/ce-compound [context]` requests immediate evaluation without waiting for a completion phrase; it does not lower the bar.
@@ -272,6 +274,19 @@ Two docs describing the same problem drift apart. The newer context is fresher, 
 
 **Can I capture several learnings in one run?**
 No. Grounding, overlap detection, and cross-referencing assume a single solved problem. Run the skill once per learning, sequentially.
+
+**Will `ce-compound` remember what a subagent tried before the fix?**
+Count on it only if the subagent reported it. The main agent drafts the learning from its own conversation, which holds the subagent's final report but not the steps behind it. The [session history](#session-history-refresh-and-the-capture-checkpoint) search may not fill that gap: it skips Claude Code's separate subagent transcripts, and Lightweight skips the search entirely.
+
+[`ce-work`](./ce-work.md) already asks its workers to report whatever did not go as briefed, and dropped approaches normally come back that way. When you brief a subagent yourself, ask it to report the failed approach, what ruled it out, and how it verified the fix. For example, "Increasing the timeout still produced duplicate charges. Replaying the same request with an idempotency key produced one charge."
+
+**What if the conversation was compacted before I ran it?**
+When the learning needs a result or a failure reason that is no longer in context, `ce-compound` looks for it in the session's own file on disk. If it can't find a reason there, the learning says the reason was not recovered. You can still paste the missing evidence into the session before you run it.
+
+**Do we need to work through tickets one at a time to share learnings?**
+Independent tickets can run in parallel. If your team tracks `docs/solutions/` in Git, commit the learning with the fix. Once other checkouts pick up that commit, [`ce-plan`](./ce-plan.md) can find it during research. Existing plans won't update automatically.
+
+If another ticket needs the lesson right away, share the handoff or the learning directly with its owner and ask them to check the affected plan step before implementing it.
 
 **Does it work in non-software contexts?**
 Knowledge track generalizes (conventions, decisions, workflow practices), but the skill assumes a code repo, a `docs/solutions/` directory, and YAML-frontmatter conventions. It is primarily a software-team tool.

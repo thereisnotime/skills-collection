@@ -90,7 +90,7 @@
 
 ## Git push
 - Only stage pipeline-created files — never `git add .`
-- If remote is ahead: `git stash push`, `git pull --rebase`, push, `git stash pop`
+- If remote is ahead: rebase inside the temp worktree (SKILL Steps 5–6). Never stash, rebase or switch branches in the shared checkout; the earlier stash-and-pull advice here is superseded (see "Wrong branch + push" above)
 
 ## Step 2/3 environment pitfalls (seen 2026-05-30, Lab 05 #08)
 - **Preflight catches the first three (seen 2026-06-13).** `scripts/preflight.sh` checks youtube-uploader Python deps, the Playwright/chromium render path, and Groq key validity up front and prints the exact fix command. Run it before the pipeline (SKILL Step 0a). The items below are what it detects.
@@ -188,3 +188,11 @@
 - **Glossary store format** is `{"TERM": {"definition": "...", "mentions": [...]}}`. Fill `definition` with a targeted text replace; `json.dump` reformats the whole file.
 - `transcribe_cut.py` output is `{"transcript": [{"timestamp", "end", "text"}]}`, not `segments`/`start`.
 - Timings: 121 min recording → analyze ~10 min, apply ~4 min, upload 550 MB ~12 min at 0.75 MB/s, Vercel 2 min per push, YouTube processing ~10 min.
+
+## Practicum video 02 (2026-12-04): a dead run with no record, resumed by luck
+- **The earlier run left no trace.** The night before, a run downloaded the Zoom MP4, rendered the cover and died while encoding the edit (disk at 100%). Result: a 295 MB `.edited.mp4` with no moov atom, nothing uploaded, no log. Now `scripts/run_state.py` (Step 0b) keeps `runs/<key>/state.json` + `run.log`, probes the video files with ffprobe and resumes at the failed step (`state_resumes_after_dead_encode`, `state_interrupted_step_and_vars`).
+- **Disk**: 1.9 GB free at start. The `npm-cache`/`uv-cache` command targets freed ~4 GB at once. The worktree (public/ is 285 MB) plus a 648 MB edit took it back down to 1.4 GB. Emptying the Trash (asked first, via cenno) freed another 2.8 GB. Budget ≥ 10 GB before the edit: raw 600 MB + edit 650 MB + worktree 300 MB + `.next` ~1.5 GB, plus headroom.
+- **Intro sound check**: the Zoom recording opened on 58 s of «через подушку… меня слышно?», and the host said «технические заминки вырежем» on camera. `edit_video analyze` cut only the silences inside it, so the intro cut is now an explicit Step 3-pre rule (editorial `[0, T]`, T in a silence, checked by transcribing 6 s from T).
+- **Fact-check gate**: the user turned off `claude-code-guide` for a non-Claude-subject practicum. Now `scripts/factcheck_gate.py` decides (subject in title/slug, or ≥ 3 mentions/1k words); user args override (`state_factcheck_gate`).
+- `update_meeting_doc.py` on a NEW page (no placeholder) writes the legacy layout: `[Название встречи]` placeholders, `## Видео` / `## Краткое содержание`, no managed blocks, and `--title/--description` are ignored. For labs whose earlier pages use managed blocks (practicum-video 01), write the page in that structure directly.
+- ASR this session: Raea (Rhea/Реа/Raya/R-A-I-A/Rye), GSAP (G-SAP/JSAP/джисап), Caveman plugin («Кеймэн/Cayman style»), GLM (JLM/джилм), Workroom (воркрум). Both ASRs agree on Astra and Sol (ChatGPT tiers) and Dots; left an unverified fine-tuned office model's name out.

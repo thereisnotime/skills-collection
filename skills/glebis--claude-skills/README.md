@@ -77,7 +77,7 @@ Per-skill setup (API keys, Python/Node deps) is documented in each skill's `SKIL
 | [zoom](./zoom/) | Create/manage Zoom meetings, access cloud recordings and transcripts |
 | [meeting-prep](./meeting-prep/) | Pull Cal.com bookings, research participants, audit past sessions, write prep notes |
 | [meeting-processor](./meeting-processor/) | Auto-detect meeting type and extract type-specific structured summaries |
-| [transcript-analyzer](./transcript-analyzer/) | Decisions, action items, opinions, terminology via Cerebras llama-3.3-70b |
+| [transcript-analyzer](./transcript-analyzer/) | Decisions, action items, opinions, terminology via Cerebras gpt-oss-120b |
 | [coaching-session-summarizer](./coaching-session-summarizer/) | Summarize coaching/therapy transcripts after a Fathom/Granola sync |
 | [session-anonymizer](./session-anonymizer/) | Three-layer PII anonymization (Natasha NER + privacy filter + local LLM) |
 | [youtube-transcript](./youtube-transcript/) | Transcript + metadata → Obsidian markdown, no video download |
@@ -224,7 +224,7 @@ Per-skill setup (API keys, Python/Node deps) is documented in each skill's `SKIL
 | Skill | What it does |
 | --- | --- |
 | [luma-event](./luma-event/) | Cover → Zoom → Lu.ma event → invites to calendar contacts → announcement draft |
-| [agency-docs-updater](./agency-docs-updater/) | Lab meeting pipeline: transcript → context-aware video edit → YouTube (verified; local copies trashed only after a full pass) → brand covers → summary → merged MDX → deploy → lab-bot announcement. Ships with evals |
+| [agency-docs-updater](./agency-docs-updater/) | Lab meeting pipeline: transcript → context-aware video edit (on by default, intro included) → YouTube (verified; local copies trashed only after a full pass) → brand covers → summary (Claude fact-check only when Claude matters) → merged MDX → deploy → lab-bot announcement. Logs every run and resumes a failed one where it stopped. Ships with evals |
 | [agency-meetup-publish](./agency-meetup-publish/) | Zoom recording → intro/outro, thumbnail, timecodes, YouTube, playlist |
 | [lab-retro](./lab-retro/) | Four-part retrospective and self-assessment for Lab participants |
 | [skills/library-sync](./skills/library-sync/) | Sync bilingual (EN/RU) library content for agency-docs |

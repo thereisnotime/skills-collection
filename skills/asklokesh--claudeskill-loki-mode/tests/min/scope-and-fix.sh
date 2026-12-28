@@ -1200,7 +1200,7 @@ res("HR-D2 another environment card, a fail, a not_run, a flaky check, a proof r
 const clo = (await import("$ROOT/loki-ts/src/engine10/closure.ts")) as Record<string, unknown>, gap = clo["fullPassGap"] as ((v: unknown, tree: string | null) => string | null) | undefined;
 res("HR-D3 a run cannot seal VERIFIED on a verify of scope round, of another tree, or on a verify with no tree and a round scope", typeof gap === "function" && gap({ verify_scope: "round", tree: "t1" }, "t1") !== null && gap({ verify_scope: "complete", tree: "t0" }, "t1") !== null && gap({ verify_scope: "complete", tree: "t1" }, "t1") === null);
 const items = ((await import("$ROOT/loki-ts/src/engine10/fix_in_run.ts")) as { openItemsOf: (r: unknown[]) => unknown[] }).openItemsOf, owed = [{ kind: "verify not proven", detail: gap?.({ verify_scope: "round", tree: "t1" }, "t1") ?? "", cause: "loki" }];
-res("HR-D3 the full pass still owed is no open item of a round, so a good fix is not undone for it", items(owed).length === 0 && ((r) => r.items.length === 0 && r.blocked === null)((clo["closurePlan"] as (r: unknown[]) => { items: unknown[]; blocked: string | null })(owed)));
+res("HR-D3 the full pass still owed is no open item of a round, so a good fix is not undone for it", items(owed).length === 0 && ((r) => r.items.length === 0 && r.waiting.length === 0)((clo["ordersOf"] as (r: unknown[]) => { items: unknown[]; waiting: string[] })(owed)));
 const pass = [{ name: "bun:a.test.ts", cmd: "bun test a.test.ts", result: "pass", duration_s: 0 }] as never;
 res("L025 a run whose last verify was a round-only verify never seals VERIFIED", verdictOf({ implement: { exit: "done" } }, pass, false, true, false, true) !== "VERIFIED" && verdictOf({ implement: { exit: "done" } }, pass, false, false, false, true) === "VERIFIED");
 res("C1 a killed build with a lean gap is never VERIFIED", verdictOf({ implement: { exit: "killed", limit_s: 60 } }, pass, false, false, false, true, true, [], ["sym"]) === "NOT_PROVEN" && verdictOf({ implement: { exit: "killed", limit_s: 60 } }, pass, false, false, false, true, true, [], []) === "VERIFIED");
@@ -1608,8 +1608,8 @@ FNC fn23 '[[1, "failed without the change"], [1, "failed without the change"], [
 FNC fn19 '[true, 2, 2, "", "TypeError: y is not a function boom", ""]' && ok "FN19 a MORE line never counts as a result and attaches only to the FAILED check before it, only when asked" || bad "FN19: $FNO"
 if [ -d "$FNS/repo" ]; then
     FNC fn17 '[8, "other,other,other,other,other,other,other,other"]' && ok "FN17 LOKI_E10_FN_STEPS=0: the 8 passing steps of the smoke script read other again, as on 11.197.0" || bad "FN17: $FNO"
-    FNC fn20head '[0, 8, 0, 7]' && FNC fn20 '[true, 3, "failed without the change,failed without the change,passed without the change,start failure,start failure,failed without the change,passed without the change,silent failure"]' && FNC fn20leak 'false' \
-        && ok "FN20 the smoke script for real: 7 of 8 steps count on the change; the own proof is ok with 3 steps, the two cli_out steps are start failures; the js_check steps' wider output names median missing, which the task asks for, so they count as on 11.245.0; proof-rerun.json has no MORE text" || bad "FN20: $FNO"
+    FNC fn20head '[0, 8, 0, 8]' && FNC fn20 '[true, 3, "failed without the change,failed without the change,passed without the change,start failure,start failure,failed without the change,passed without the change,silent failure"]' && FNC fn20leak 'false' \
+        && ok "FN20 the smoke script for real: all 8 steps are compared with the code before the change; the own proof is ok with 3 steps, the two cli_out steps are start failures; the js_check steps' wider output names median missing, which the task asks for, so they count as on 11.245.0; proof-rerun.json has no MORE text" || bad "FN20: $FNO"
 else
     echo "  SKIP: FN17 and FN20 (node or npm is not installed)"
 fi
