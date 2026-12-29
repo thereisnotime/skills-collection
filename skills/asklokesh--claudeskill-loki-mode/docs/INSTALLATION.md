@@ -2,7 +2,9 @@
 
 Loki Mode, by [Autonomi](https://www.autonomi.dev/), turns a spec or an issue into a verified pull request with a receipt you can check. This page covers installing it, a first run, and the options around it.
 
-**Version:** v13.103.1
+**Version:** v13.108.0
+
+For a first look without an account, [review an archive offline](#review-an-archive-offline). Before upgrading a delivery target, [check its rollback baseline](DEPLOYMENT.md#recover-after-an-upgrade-or-target-change).
 
 **Engine note:** `loki start` is the primary command. `loki start`, `loki "<task>"` and `loki owner/repo#N` all run the Loki 10 engine, whatever the flag order or input form (PRD file, issue ref, task or one-word brief). The previous loop was removed: `--engine legacy` and `LOKI_ENGINE=legacy` are refused with one line. See the [user guide](v10/GUIDE.md) and the [first-hour page](QUICKSTART.md).
 
@@ -18,7 +20,7 @@ Starting work:
 - Starting an issue with nothing left to do ends with exit code 0. It was 2. Change a script that tests for 2.
 - An issue whose work is already on the branch ends without a build. To build it anyway, use `--fresh`.
 - Large issues no longer start many agents by themselves. Set `LOKI_E10_ULTRACODE=1` when you want that.
-- A start stops when Loki cannot reserve the issue on GitHub. Add `--no-pr` to keep the work on your machine.
+- A start stops when Loki cannot reserve the issue on GitHub. Add `--no-pr` to skip opening a pull request. Network access and provider charges are still possible.
 - Going on with a stopped run is `loki start` again, and its exit code is the run's.
 
 What Loki publishes:
@@ -37,15 +39,25 @@ The Hub and the command line:
 - The dashboard asks for a token. Loki keeps its own in `~/.loki/control/token`, and `loki control open` opens a private page that signs your browser in. An old bookmark of the dashboard address asks you to sign in: open it with `loki control open` instead.
 - A script that calls the Hub with curl now gets 401 without the token. Send `Authorization: Bearer $(cat ~/.loki/control/token)`. `loki`, `loki mcp` and the SDKs do this for you.
 - The old `/api/*` paths and `/metrics` are gone. Use the `/v1` routes in [control-plane-migration.md](control-plane-migration.md); Prometheus text is `GET /v1/metrics` or `loki metrics prometheus`.
-- Loki sends no usage reports unless you turn them on. If you want to share them, run `loki telemetry on`; otherwise do nothing.
+- Usage and run reports are on by default. Set `DO_NOT_TRACK=1` before first use or run `loki telemetry off` first. See [privacy](PRIVACY.md) for upgrade details.
 - Actions you take in the Hub are recorded under a name. Under a token you set in `LOKI_CONTROL_TOKEN` the name is `owner`; set `LOKI_ACTOR` to your own name to have it recorded instead ([authentication.md](authentication.md)).
 - Some older commands were folded into others or removed, and settings that nothing read are gone. A removed command exits 2 and names its replacement, `loki help renamed` lists them, and [environment-variables.md](environment-variables.md) lists the settings that exist. Change any script that still uses one, then run `loki doctor --fix`.
 
 ---
 
+## Review an archive offline
+
+You can check a trusted npm archive without installing it or signing in. On macOS or Linux, use a trusted `PATH` with Bash, Bun, Git, Node.js 20+, Python 3, `tar` and `shasum`. Block external network access and allow loopback for the store example. Use a private temporary location that permits running scripts.
+
+Follow the [archive commands](DEPLOYMENT.md#check-an-extracted-archive) to compare the digest, verify the bundled sample and run the store example under a fresh home. Skip the global installation commands below for this review.
+
+The sample must return `VERIFIED` and exit 0. Keep `events.jsonl` beside the receipt. This checks a practice run with its bundled public key. For your own run, name the receipt and use a key you trust independently. Bare `loki verify` can check the current project instead. An intact signature can accompany a failed outcome. See [exit codes](exit-codes.md#loki-verify).
+
+The [store example](DEPLOYMENT.md#try-the-whole-flow-locally) uses disposable projects. Look for `"ok":true` and a final `complete` event with 18 health checks. Keep the output if you need it. Review [LICENSE](../LICENSE) and [COMMERCIAL-TERMS.md](../COMMERCIAL-TERMS.md) in the extracted package.
+
 ## Install
 
-Pick one. All three install the same `loki` CLI.
+The following commands install the CLI globally and can contact a package registry.
 
 ```bash
 npm install -g loki-mode                          # Node.js 20+ (Node 22 LTS is the CI target)
@@ -53,21 +65,21 @@ bun install -g loki-mode                          # Bun 1.3+
 brew tap asklokesh/tap && brew install loki-mode  # Homebrew
 ```
 
-Loki runs on Bun, and Bun is required. The npm package bundles a Bun binary for macOS and Linux (x64 and arm64) as an optional dependency, and the Homebrew formula depends on Bun, so either install needs nothing else.
+The CLI looks for a working Bun on `PATH` first. npm normally installs a platform-specific Bun as an optional dependency on macOS and Linux (x64 and arm64). The archive itself contains no Bun executable. Homebrew depends on Bun.
 
-The npm postinstall step repoints any stale skill links and installs shell completions (skipped in CI or with `LOKI_NO_COMPLETIONS=1`). It never fails the install. To install the Loki skill into each detected provider CLI (`~/.claude/skills/`, `~/.config/opencode/`), run:
+The npm postinstall step can repair existing Loki skill links and install shell completions. CI or `LOKI_NO_COMPLETIONS=1` skips completions only. A successful install does not confirm either step worked. To set up the Loki skill for detected provider CLIs, review the proposed fixes with `loki doctor`, then run
 
 ```bash
 loki doctor --fix
 ```
 
-### Slim install (no bundled Bun)
+### Slim install (bring your own Bun)
 
 ```bash
 npm install -g loki-mode --omit=optional
 ```
 
-Skips the bundled Bun binary (62 to 86 MB per platform) and the Claude Agent SDK. You then need Bun on `PATH` (`curl -fsSL https://bun.sh/install | bash`); without it every command exits with an error that says how to fix it.
+This skips the optional Bun packages. Supply a working Bun on `PATH`. A version check alone can succeed without Bun. Verify a signed receipt to check the runtime.
 
 ### Python SDK
 
@@ -98,9 +110,13 @@ Required (`loki doctor` fails without them):
 
 For issue refs and pull requests you also need the GitHub CLI (`gh`), logged in with `gh auth login`.
 
-Plus a way to reach a model. Claude Code (`claude`) is the default provider and the only one with every feature, so the default path needs it installed and logged in: `npm install -g @anthropic-ai/claude-code`, then `claude auth login`. With only `ANTHROPIC_API_KEY` set, `loki "<goal>"` runs on the bundled Claude Agent SDK with no CLI and no extra setting. `loki chat` calls the `claude` CLI directly. The other providers are `loki` (Loki's own loop: any model behind an API, your own server included, with no agent program; in a container, not yet proven on a real model: [coding-agents.md](coding-agents.md)), `codex` and `gemini` (optional, in a container, no case run on either yet: [coding-agents.md](coding-agents.md)) and `opencode` (optional and unproven: no opencode run has been finished and priced yet; any model, including OpenRouter via `OPENROUTER_API_KEY`). cline and aider were removed and exit 2 with a migration line.
+A live `loki start` needs a model. It can fetch from Git, install project dependencies, run repository code, contact a provider and push a branch or open a pull request. `--no-pr` skips the pull request. Use a network boundary for offline work. Review [cost controls](cost-controls.md) before starting.
 
-Required, besides the tools above: Bun 1.3+. Optional: Python 3.8+ (deep scans, Python repos and group runs; `loki "<goal>"` runs without it), jq (`loki status` and the bash fallback CLI), bash 4+ (recommended), Ollama or an OpenRouter key for non-Claude model routes.
+Claude Code (`claude`) is the default provider. `loki chat` calls its CLI directly. With only `ANTHROPIC_API_KEY` set, a build can use the Claude Agent SDK. Loki includes the SDK code. Without a compatible installed executable, first use can fetch a pinned platform binary through npm (about 400 MB), even after a slim install.
+
+The other providers are `loki` (Loki's own loop: any model behind an API, your own server included, with no agent program; in a container, not yet proven on a real model: [coding-agents.md](coding-agents.md)), `codex` and `gemini` (optional, in a container, no case run on either yet: [coding-agents.md](coding-agents.md)) and `opencode` (optional and unproven: no opencode run has been finished and priced yet; any model, including OpenRouter via `OPENROUTER_API_KEY`). cline and aider were removed and exit 2 with a migration line.
+
+Use Bun 1.3+ and Bash (4+ recommended). Python 3.8+ supports deep scans, Python projects, group runs and the delivery tour. A single brief can run without Python. Some status and fallback commands use `jq`.
 
 One command checks and configures all of this:
 
@@ -175,12 +191,16 @@ Exit codes are listed in [exit-codes.md](exit-codes.md). Receipt signing and thi
 
 ## Control Plane
 
-The Control Plane is the local UI for runs, work and cost. It needs Bun.
+Loki Hub is the browser interface for the Control Plane. It needs Bun. Run `loki control open` to start it and sign in, or use `serve` to keep the server in the foreground.
 
 ```bash
 loki control serve   # 127.0.0.1:47821 by default
 loki control open   # reuse a running Control Plane, or start one, and open it
 ```
+
+**Home** opens the Overview. If you can start work, enter a task in the empty Hub or select **Create** to open the task box. With work recorded, use **Focus** to review the next decision and **Metrics** to open the lists behind the counts. In **Workstream**, choose **Recent**, **In progress**, **Needs you** or **Merged**. **Pipeline** shows the distribution by state.
+
+On a wide screen, **Work**, **Repositories**, **Montrics**, **Live** and **Settings** are in the top bar. **More** offers recent work and compact navigation. On a phone, use **More** for repositories, metrics, deployments, settings and theme. Opening the Hub locally does not grant network access.
 
 See [control-plane-migration.md](control-plane-migration.md) and [control-plane-container.md](control-plane-container.md).
 
@@ -223,13 +243,13 @@ A CLI flag beats an environment variable, which beats the config file, which bea
 
 ## Privacy
 
-Anonymous diagnostics are on for an ordinary interactive install and off automatically in CI, non-interactive sessions, and when `LOKI_ENTERPRISE=true` or `LOKI_AIRGAP=true` is set. They never include code, prompts, file paths or keys. Turn them off with `loki telemetry off` or `DO_NOT_TRACK=1`. Details: [PRIVACY.md](PRIVACY.md).
+Usage and run reports are on by default, including in CI and containers. `loki telemetry off` or `DO_NOT_TRACK=1` disables them. Interactive update checks can contact the npm registry separately. `LOKI_NO_UPDATE_CHECK=1` disables those checks. `LOKI_AIRGAP=true` suppresses both, but cannot prevent network access by providers, package managers or project scripts. See [privacy](PRIVACY.md).
 
 ---
 
 ## Shell completions
 
-The npm install sets them up for you. To install them by hand:
+If automatic setup was skipped, install completions by hand.
 
 ```bash
 loki completions install          # detects bash or zsh
@@ -250,7 +270,7 @@ loki completions bash > ~/.loki-completion.bash   # or print the script
 
 Run state lives in `.loki/` inside each project and in `~/.loki/`. Uninstalling the CLI does not delete those directories. Receipts stay yours. Remove `.loki/` and `~/.loki/` yourself only when you want the history gone.
 
-`--session-model haiku` starts the build on Haiku. `--max-cost` and `budgets.per_run` stay the hard cap.
+`--session-model haiku` starts the build on Haiku. Use `--max-cost` or `budgets.per_run` to limit further work. A provider may still charge for a request in progress. See [cost controls](cost-controls.md).
 
 There is no importer that copies a Claude Code or OpenCode transcript into a Loki run. Inside one Loki run, the plan session resumes into implement unless `LOKI_E10_FIX_RESUME=0`. A rate limit stays a retry; a hard billing failure does not (`loki-ts/src/runner/retry_class.ts`). A stopped run continues with `loki start`. The handoff from another tool is the repo plus the task: `loki start --provider opencode` or the default Claude path, then `loki chat --attach` to watch. The MCP server and the Claude plugin return the same receipt-capable results as the CLI.
 

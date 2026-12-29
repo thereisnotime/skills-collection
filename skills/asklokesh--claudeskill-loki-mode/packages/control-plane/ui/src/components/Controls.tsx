@@ -421,19 +421,20 @@ export function SideBar({ quietNew = false, entries, current, onNew, recent = []
     </aside>
   );
 }
-export function TopBar({ crumbs, titled = false, onSearch, hint = "/", unfold }: { crumbs: readonly { label: string; href?: string }[]; /** the page draws its own heading: the last crumb is not said twice */ titled?: boolean; onSearch?: () => void; hint?: string; unfold?: () => void }) {
+export function TopBar({ crumbs, titled = false, onSearch, hint = "/", unfold, banner = true }: { banner?: boolean; crumbs: readonly { label: string; href?: string }[]; /** the page draws its own heading: the last crumb is not said twice */ titled?: boolean; onSearch?: () => void; hint?: string; unfold?: () => void }) {
   const last = crumbs.length - 1, up = crumbs[last - 1];
+  const Bar = banner ? "header" : "section";
   return (
-    <header className="lk-top" data-testid="top-bar">
+    <Bar aria-label={banner ? undefined : "Page context"} className="lk-top" data-testid="top-bar">
       {unfold ? <IconButton label="Open the side bar" icon="fold" small onClick={unfold} /> : null}
-      {last <= 0 ? (titled ? null : <h1 className="lk-toptitle lk-cut">{crumbs[0]?.label}</h1>) : (
+      {last <= 0 ? (titled ? <span className="lk-line lk-phoneonly"><Logo /><b>Autonomi</b></span> : <h1 className="lk-toptitle lk-cut">{crumbs[0]?.label}</h1>) : (
         <nav className="lk-crumb" aria-label="Where you are">
           {up?.href ? <a className="lk-phoneonly lk-line" href={up.href} aria-label={`Back to ${up.label}`}><Icon id="back" />{titled ? <span className="lk-cut">{up.label}</span> : null}</a> : null}
           {crumbs.map((c, i) => (i === last ? (titled ? null : <h1 key={i} className="lk-cut" title={c.label}>{c.label}</h1>) : <span key={i} className="lk-phonehide lk-line">{c.href ? <a href={c.href} title={c.label}>{c.label}</a> : c.label}{titled && i === last - 1 ? null : <span aria-hidden="true">/</span>}</span>))}
         </nav>)}
       <span className="lk-grow" />
       {onSearch ? <button type="button" className="lk-find gsearch" onClick={onSearch} aria-label="Search or do anything" aria-keyshortcuts="/ Shift+K Control+K Meta+K" data-testid="search-field"><Icon id="search" /><span className="lk-grow lk-phonehide">Search</span><kbd className="lk-kbd">{hint}</kbd></button> : null}
-    </header>
+    </Bar>
   );
 }
 /** The phone bar: two places, New work, and More, a sheet with the rest. */

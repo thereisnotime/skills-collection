@@ -65,7 +65,7 @@
 #   'collection failure' kept as the error -> E1b; the first output line -> E2; no cleaning -> E1b, E2-E4, E8; a quoted "No module named" counts, or
 #   the pull request's own files not looked at -> E4; FAILED dropped -> E5, E7; the check's words read from the error text -> E6; a suite error that
 #   is also on base -> E7; a saved first error trusted -> E8; LOKI_TELEMETRY_DISABLED removed from the reusable workflow -> NET3; CI no longer turns
-#   reports off in autonomy/telemetry.sh -> NET2; the queue's external_id dropped in one file -> Q5. NET1 is the control.
+#   reports off in autonomy/telemetry.sh -> NET2 (now the explicit workflow opt-out); the queue's external_id dropped in one file -> Q5. NET1 is the control.
 #   Its review, the same day, each planted alone and seen red: only the matcher's name shown -> E1c, E1e, E2b; values read from the stack -> E1c;
 #   pytest's first "E" line, or jest's "unexpected token" line, kept -> E1d; bun's first error, or another test's -> E1e; a usage banner, a package
 #   manager's closing line, tsc or "program: error:" read wrongly -> E2b; cut output read -> E2c; the end of the output called the first error -> E2;
@@ -218,7 +218,10 @@ if [ "$k1" = 0 ] && grep -qx '    with: { require-verified: true }' <<< "$keepf"
    && ! grep -q 'require-verified' "$kwf" && grep -q 'Kept from it: nothing' <<< "$keep2"
 then ok "L3f init --force carries require-verified and a server file's runner labels over, never a commented one, and says what it did not keep"; else bad "L3f $k1: $keep1 | $keep2 | $keepf"; fi
 has "L3b init says what to do next" "$init1" "git add .github/workflows/loki-verify.yml"
-has "L3c init says how to reach VERIFIED: a loki-test fence in the issue" "$init1" "loki-test path="
+has "L3c init names the optional test format" "$init1" "loki-test path="
+has "L3g init requires an existing test on the base" "$init1" "test already on the base commit"
+has "L3h init and the decision agree on tests supplied in the issue" "$init1" "A fence alone cannot give VERIFIED"
+has "L3i init names both timing and the independent check" "$init1" "Check line in the linked issue before the first commit"
 # FIT1-FIT9: init says what the check can run, read from the tracked files alone (nothing runs, no network).
 fitrepo() { local d="$T/fit/$1"; mkdir -p "$d" && git -C "$d" init -q; (cd "$d" && eval "$2"; git add -A; L verify-pr init 2>&1); }
 VT='{"name":"a","scripts":{"test":"vitest run"},"devDependencies":{"vitest":"^2"}}'
@@ -565,7 +568,7 @@ PY6
 )"
 [ "$w6" = ok ] && ok "W6 both jobs install Bun (oven-sh/setup-bun) before loki" || bad "W6 a job runs loki without Bun first: $w6"
 # NET1-NET4: what the check sends to Loki's makers. The real bin/loki runs as on a GitHub runner: CI set, a home folder never used before, the opt-outs
-# lib.sh sets taken away. curl, wget and the model CLIs are stand-ins that record their call, and every fetch of Bun goes to a recording proxy.
+# lib.sh sets replaced by the workflow setting. curl, wget and the model CLIs are stand-ins that record their call, and every fetch of Bun goes to a recording proxy.
 mkdir -p "$T/nbin"
 for c in curl wget claude opencode; do printf '#!/bin/bash\nprintf "%%s %%s\\n" "%s" "$*" >> "$NET_LOG"\nexit 0\n' "$c" > "$T/nbin/$c"; done; chmod +x "$T/nbin/"*
 cat > "$T/proxy.py" <<'PYN'
@@ -579,24 +582,27 @@ open(sys.argv[2], "w").write(str(s.server_address[1]) + "\n"); s.serve_forever()
 PYN
 : > "$T/net.proxy"; python3 -I "$T/proxy.py" "$T/net.proxy" "$T/net.port" & net_pid=$!
 for _ in $(seq 100); do [ -s "$T/net.port" ] && break; sleep 0.05; done; nport="$(cat "$T/net.port")"
+# Bun prefers lowercase proxy settings. Route all test requests, including the positive control, to the same local recorder.
+recorder="http://127.0.0.1:$nport"
+net_env=("HTTP_PROXY=$recorder" "HTTPS_PROXY=$recorder" "http_proxy=$recorder" "https_proxy=$recorder" NO_PROXY= no_proxy=)
 # netrun <name> [VAR=value...] -- <loki arguments>: sets nrc; calls go to $T/net-<name>.
 netrun() { local name="$1" v=(); shift; while [ "$1" != -- ]; do v+=("$1"); shift; done; shift
     export V_LOG="$T/v-net"; mkdir -p "$T/nh-$name" "$T/nw"; : > "$T/net-$name"
-    (cd "$T/nw" && env -u LOKI_TELEMETRY_DISABLED -u DO_NOT_TRACK -u LOKI_NO_UPDATE_CHECK HOME="$T/nh-$name" NET_LOG="$T/net-$name" PATH="$T/nbin:$T/gbin:$PATH" CI=true GITHUB_ACTIONS=true HTTP_PROXY="http://127.0.0.1:$nport" HTTPS_PROXY="http://127.0.0.1:$nport" \
+    (cd "$T/nw" && env -u LOKI_TELEMETRY_DISABLED -u DO_NOT_TRACK -u LOKI_NO_UPDATE_CHECK HOME="$T/nh-$name" NET_LOG="$T/net-$name" PATH="$T/nbin:$T/gbin:$PATH" CI=true GITHUB_ACTIONS=true "${net_env[@]}" \
         LOKI_TS_ENTRY="$ROOT/loki-ts/src/cli.ts" LOKI_VPR_DOCKER="$T/bin/docker" LOKI_VPR_IMAGE=img:1 "${v[@]+"${v[@]}"}" bash "$ROOT/bin/loki" "$@" > "$T/net-$name.out" 2>&1 < /dev/null); nrc=$?; }
-netrun help -- verify-pr --help; n1=$nrc
-netrun check -- verify-pr "o/r#7" --json --out "$T/nw/out"; n2=$nrc
-netrun post -- verify-pr reseal --from "$T/nw/out/verify-pr-result.json" --out "$T/nw/out" --post; n3=$nrc
+netrun help LOKI_TELEMETRY_DISABLED=true -- verify-pr --help; n1=$nrc
+netrun check LOKI_TELEMETRY_DISABLED=true -- verify-pr "o/r#7" --json --out "$T/nw/out"; n2=$nrc
+netrun post LOKI_TELEMETRY_DISABLED=true -- verify-pr reseal --from "$T/nw/out/verify-pr-result.json" --out "$T/nw/out" --post; n3=$nrc
 netrun homeon LOKI_TELEMETRY=on LOKI_TELEMETRY_DISABLED=true -- verify-pr --help; n4=$nrc
-# The same command with reports asked for, last: once its report is in the log, the earlier ones, sent the same way, had their time too.
-netrun control LOKI_TELEMETRY=on -- verify-pr --help
+# The same command with default reports, last: once its report is in the log, the earlier ones, sent the same way, had their time too.
+netrun control -- verify-pr --help
 for _ in $(seq 200); do grep -q '^curl ' "$T/net-control" && break; sleep 0.05; done
 [ ! -s "$T/net.proxy" ] && quiet=1 || quiet=0
-HTTPS_PROXY="http://127.0.0.1:$nport" bun --no-env-file --config=/dev/null -e 'await fetch("https://loki.invalid/").catch(() => {})' >/dev/null 2>&1
+env "${net_env[@]}" bun --no-env-file --config=/dev/null -e 'await fetch("https://loki.invalid/").catch(() => {})' >/dev/null 2>&1
 kill "$net_pid" 2>/dev/null; wait "$net_pid" 2>/dev/null
-if grep -q '^curl .*posthog' "$T/net-control" && grep -q '^proxy CONNECT loki.invalid' "$T/net.proxy"; then ok "NET1 the recorders see a usage report sent with curl and a fetch made by Bun"; else bad "NET1 control: $(head -c 300 "$T/net-control") / $(cat "$T/net.proxy")"; fi
+if grep -q '^curl .*posthog' "$T/net-control" && grep -q '^proxy CONNECT loki.invalid' "$T/net.proxy"; then ok "NET1 the recorders see a usage report sent with curl and a fetch made by Bun"; else bad "NET1 control: expected both the usage stub and the Bun recorder to receive a call"; fi
 if [ "$n1" = 0 ] && grep -q 'loki verify-pr init' "$T/net-help.out" && [ "$n2" != 2 ] && [ -s "$T/nw/out/verify-pr-result.json" ] && [ "$n3" = 0 ] && grep -q 'check-runs' "$V_LOG.gh" && [ "$quiet" = 1 ] && [ ! -s "$T/net-help" ] && [ ! -s "$T/net-check" ] && [ ! -s "$T/net-post" ]
-then ok "NET2 in CI the help, a whole check and posting its result make no call with curl, wget or Bun's fetch and start no model"; else bad "NET2 $n1/$n2/$n3 quiet=$quiet: $(head -c 130 "$T/net-help") $(head -c 130 "$T/net-check") $(head -c 130 "$T/net-post") $(head -c 300 "$T/net-check.out") $(head -c 200 "$T/net.proxy")"; fi
+then ok "NET2 with the workflow opt-out, help, a whole check and posting its result make no call with curl, wget or Bun's fetch and start no model"; else bad "NET2 $n1/$n2/$n3 quiet=$quiet: $(head -c 130 "$T/net-help") $(head -c 130 "$T/net-check") $(head -c 130 "$T/net-post") $(head -c 300 "$T/net-check.out") $(head -c 200 "$T/net.proxy")"; fi
 envres="$(python3 -I - "$WF" "$SWF" <<'PYE'
 import re, sys
 print(" ".join("ok" if re.search(r"^env:\n(?:  .*\n)*?  LOKI_TELEMETRY_DISABLED: 'true'\n", open(f).read(), re.M) else "bad" for f in sys.argv[1:3]))

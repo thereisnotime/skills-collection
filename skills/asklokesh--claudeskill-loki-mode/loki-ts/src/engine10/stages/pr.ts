@@ -15,6 +15,7 @@ import { aiMarkerLine, closedFindingRows, sinceSection, draftReason, faultSectio
 import { displayFactsOf, displayLabel, fourLines, labelOf, leftLine, noLocalPaths, quoteSafe, readMergeState, RESULT_BEGIN, runResultOf, withResultBlock, type ItemAdvice, type LastCheck, type RunResult } from "../hold_labels.ts"; import { findingKey, openFindings } from "../../util/label_gate.ts"; import { endOfRunAdvice } from "../../features/opus_consult.ts";
 import { specPrLine } from "../../util/spec_file.ts";
 import { REPO_ROOT } from "../../util/paths.ts";
+import { noteLabelResult, type LabelResult } from "../../util/funnel.ts";
 import { mergeHoldNote, mergeLine, mergeState, type PrScope, prScope, prScopeLine, prTargetRef, writeMergeFact } from "../../util/base_guard.ts";
 import { diffAgainstBase, safeGit } from "../../util/safe_git.ts"; import { collapseNotProven, pushErrLine, taskTitle } from "../../util/term_width.ts"; import { readConcerns, readJudgedSize } from "../sizing.ts";
 import { branchHeadProblem, parseSliceHead, receiptNumbers, stackBase, stackSection } from "../../util/run_outputs.ts"; import { publishFallback } from "../../util/engine_origin.ts"; import { ghHost, GITHUB, pageRe, tokenVars } from "../../util/code_host.ts";
@@ -354,7 +355,7 @@ export function decidedSection(implement: Record<string, unknown> | undefined): 
   return ["## Loki decided this for you", ...xs.flatMap((x) => [`- The question: ${one(x["conflict"])}`, x["assumption"] ? `- Loki chose: ${one(x["assumption"])}` : "- Loki did not say what it chose. Read the diff before merging.", ...files("Changed outside the plan scope", x["out_of_scope"]), ...files("Removed or put back to base", x["removed"])]),
     "", "If this is not what you want, close this pull request and run `loki start` again with the choice written in the task.", ""].join("\n") + "\n";
 }
-/** Each of the issue's own lines as met or not, with what proved it. "" when the receipt has no acceptance record. */
+/** Each acceptance line as met or not, with what proved it. "" when the receipt has no acceptance record. */
 export function acceptanceHead(verdict: Verdict, receipt: Record<string, unknown> | null, labelled = false): string { // labelled: the result block already names the label and counts the lines
   const rows = Array.isArray(receipt?.["issue_acceptance"]) ? (receipt!["issue_acceptance"] as { line?: unknown; status?: unknown; evidence?: unknown; reason?: unknown; optional?: unknown; note?: unknown; by?: unknown; disputed?: unknown; question?: unknown }[]) : [];
   if (rows.length === 0) return "";
@@ -362,7 +363,8 @@ export function acceptanceHead(verdict: Verdict, receipt: Record<string, unknown
   const clip = (s: unknown): string => { const t = String(s ?? "").replace(/[\r\n|]+/g, " ").trim(); return t.length > CELL ? `${t.slice(0, CELL - 3)}...` : t; }, CELL = labelled ? 120 : 220, proof = (e: unknown): string => { const m = labelled ? /^Loki's own run: (\d+) passing checks?; first: ([^|]*)/.exec(String(e ?? "")) : null; return m ? `${m[1]} check${m[1] === "1" ? "" : "s"}; first: ${m[2]!.trim()}` : labelled ? String(e ?? "").split(" | ")[0]! : String(e ?? ""); }; // the rows arrive masked (seal.ts maskRows, #682), so this display cut needs no mask of its own; a person reads the check's name, the signed record keeps its command
   const metRows = rows.filter((r) => r.status === "met"), met = metRows.length, safe = verdict === "VERIFIED", dis = metRows.filter((r) => r.disputed === true).length, und = metRows.filter((r) => r.disputed !== true), ch = und.filter((r) => r.by === "change").length, bf = und.filter((r) => r.by === "before").length, plain = met - dis - ch - bf, open = rows.length - met;
   const headline = dis > 0 ? [`${met - dis} of ${rows.length} acceptance lines ${met - dis === 1 ? "is" : "are"} met and undisputed`, ...(ch ? [`${ch} met by this change`] : []), ...(bf ? [`${bf} already met before it`] : []), ...(ch + bf > 0 && plain ? [`${plain} met, not compared with the code before the change`] : []), `${dis} disputed by the reviewer`, ...(open ? [`${open} not met (each says why)`] : [])].join("; ") + "." : ch + bf === 0 ? (safe ? `Every acceptance line is met (${met} of ${rows.length}), each with what proved it.` : `${met} of ${rows.length} acceptance lines are met. The ones that are not say why.`) : [`${ch} of ${rows.length} acceptance lines ${ch === 1 ? "is" : "are"} met by this change`, ...(bf ? [`${bf} already met before it`] : []), ...(plain ? [`${plain} met, not compared with the code before the change`] : []), ...(open ? [`${open} not met (each says why)`] : [])].join("; ") + ".";
-  return [...(labelled ? [] : [`## Loki: ${safe ? "checks passed, please review" : "needs you"}`, headline, ""]), receipt?.["issue_acceptance_source"] === "plan" ? "| Acceptance line (written by Loki from the issue, which has no checklist) | Status | Evidence or reason |" : "| Acceptance line (the issue's own words) | Status | Evidence or reason |", "|---|---|---|",
+  const source = receipt?.["issue_acceptance_source"], from = source === "spec" ? "from the specification" : source === "plan" ? "written by Loki from the issue, which has no checklist" : "the issue's own words";
+  return [...(labelled ? [] : [`## Loki: ${safe ? "checks passed, please review" : "needs you"}`, headline, ""]), `| Acceptance line (${from}) | Status | Evidence or reason |`, "|---|---|---|",
     ...rows.map((r) => `| ${clip(r.line)} | ${r.status === "met" ? (r.question ? "met by the checks, with a question for you" : r.disputed === true ? "met by Loki's checks; the reviewer says not met" : asked(r.line) ? "met by the checks, questioned by the reviewer (see the question)" : r.by === "change" ? "met by this change" : r.by === "before" ? "already met before this change" : "met") : r.optional === true ? "optional, not done" : r.status === "unmet" ? "NOT MET" : "not checked"} | ${clip(r.status === "met" && r.question ? `question: ${String(r.question)}; ${proof(r.evidence)}` : r.status === "met" ? `${proof(r.evidence)}${r.note ? ` (${String(r.note)})` : ""}` : r.reason ? proof(r.reason) : (r.status === "not_checked" ? "the check gave no answer for this line" : ""))} |`), ""].join("\n") + "\n";
 }
 /** What the reviewer found, in the reviewer's words (receipt review.findings): at most 12, then how many more the receipt holds; a finding that is still open is not repeated here (pr_body.ts faultSection). "" when there is none. */
@@ -387,14 +389,16 @@ export function applyLokiLabel(a: { label: string; url: string; runDir: string; 
   const repo = m[1]!, want = lokiLabelFor(a.label), others: string[] = [...Object.values(PR_LABELS).filter((l) => l !== want).map((l) => l.name), ...OLD_LABELS];
   const arg = (n: string): string => (n.includes(",") ? `"${n}"` : n); // gh reads --add-label and --remove-label as a comma list
   const gh = (args: string[]): string | null => { try { const r = spawnSync("gh", args, { env: a.env, encoding: "utf8", timeout: a.timeoutMs, killSignal: "SIGKILL" }); return r.status === 0 ? r.stdout ?? "" : null; } catch { return null; } };
-  const put = (kind: "pr" | "issue", n: string): boolean => {
-    const have = gh(["api", `repos/${repo}/issues/${n}/labels`, "--jq", ".[].name"])?.split("\n"); if (!have) return false;
-    const drops = others.filter((l) => have.includes(l)); if (have.includes(want.name) && !drops.length) return true;
-    return gh([kind, "edit", n, "--repo", repo, "--add-label", arg(want.name), ...drops.flatMap((l) => ["--remove-label", arg(l)])]) !== null;
+  const put = (kind: "pr" | "issue", n: string): LabelResult => {
+    const have = gh(["api", `repos/${repo}/issues/${n}/labels`, "--jq", ".[].name"])?.split("\n"); if (!have) return "read_failed";
+    const drops = others.filter((l) => have.includes(l)); if (have.includes(want.name) && !drops.length) return "unchanged";
+    return gh([kind, "edit", n, "--repo", repo, "--add-label", arg(want.name), ...drops.flatMap((l) => ["--remove-label", arg(l)])]) !== null ? "applied" : "edit_failed";
   };
-  gh(["label", "create", want.name, "--repo", repo, "--color", want.color, "--description", want.description, "--force"]);
+  const upsert = gh(["label", "create", want.name, "--repo", repo, "--color", want.color, "--description", want.description, "--force"]) !== null;
   let issue: string | null = null; try { const i = JSON.parse(readFileSync(join(a.runDir, "issue.json"), "utf8")) as { repo?: unknown; number?: unknown }; if (i.repo === repo && Number.isInteger(i.number)) issue = String(i.number); } catch { /* a text goal has no issue */ }
-  const missed = [...(put("pr", m[2]!) ? [] : ["the pull request"]), ...(issue === null || put("issue", issue) ? [] : ["the issue"])];
+  const pr = put("pr", m[2]!), linked = issue === null ? undefined : put("issue", issue);
+  noteLabelResult(a.runDir, labelOf(a.label).github, upsert, pr, linked);
+  const missed = [...(pr.endsWith("_failed") ? ["the pull request"] : []), ...(linked?.endsWith("_failed") ? ["the issue"] : [])];
   return missed.length ? `label "${want.name}" not set on ${missed.join(" and ")}` : null;
 }
 export { readingInputs } from "../pr_body.ts";

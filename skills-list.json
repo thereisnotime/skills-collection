@@ -11887,8 +11887,8 @@
       "description": "\"Systematic literature search and curation; identifies, annotates, and formats sources in APA 7.0\"",
       "path": "Imbad0202--academic-research-skills/deep-research/agents/bibliography_agent.md",
       "remote_path": "deep-research/agents/bibliography_agent.md",
-      "lines": 496,
-      "words": 4727,
+      "lines": 503,
+      "words": 4946,
       "code_blocks": 11,
       "languages": [
         "markdown",
@@ -12241,8 +12241,8 @@
       "description": "\"Designs the literature search strategy and manages source selection for the paper\"",
       "path": "Imbad0202--academic-research-skills/academic-paper/agents/literature_strategist_agent.md",
       "remote_path": "academic-paper/agents/literature_strategist_agent.md",
-      "lines": 664,
-      "words": 6678,
+      "lines": 671,
+      "words": 6913,
       "code_blocks": 14,
       "languages": [
         "markdown",
@@ -22375,7 +22375,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22389,7 +22389,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22401,7 +22401,7 @@
       "words": 32013,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22415,7 +22415,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22429,7 +22429,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22441,7 +22441,7 @@
       "words": 592,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22453,7 +22453,7 @@
       "words": 1040,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22465,7 +22465,7 @@
       "words": 809,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22480,7 +22480,7 @@
         "bash",
         "js"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22492,7 +22492,7 @@
       "words": 1060,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22506,7 +22506,7 @@
       "languages": [
         "bash"
       ],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     },
     {
@@ -22515,10 +22515,10 @@
       "path": "conorbronsdon--avoid-ai-writing/plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "remote_path": "plugins/avoid-ai-writing-directory/skills/avoid-ai-writing/SKILL.md",
       "lines": 341,
-      "words": 5703,
+      "words": 5650,
       "code_blocks": 0,
       "languages": [],
-      "version": "3.43.0",
+      "version": "3.44.1",
       "license": "MIT"
     }
   ],
@@ -22544,7 +22544,7 @@
       "path": "coreyhaines31--marketingskills/skills/prospecting/SKILL.md",
       "remote_path": "skills/prospecting/SKILL.md",
       "lines": 301,
-      "words": 3466,
+      "words": 3485,
       "code_blocks": 4,
       "languages": [
         "csv"
@@ -22798,7 +22798,7 @@
       "path": "coreyhaines31--marketingskills/skills/cold-email/SKILL.md",
       "remote_path": "skills/cold-email/SKILL.md",
       "lines": 327,
-      "words": 3773,
+      "words": 3818,
       "code_blocks": 0,
       "languages": []
     },
@@ -22860,7 +22860,7 @@
       "path": "coreyhaines31--marketingskills/skills/attribution/SKILL.md",
       "remote_path": "skills/attribution/SKILL.md",
       "lines": 237,
-      "words": 3550,
+      "words": 3566,
       "code_blocks": 1,
       "languages": [
         "markdown"
@@ -22903,8 +22903,8 @@
       "description": "\"When the user wants to reduce churn, or asks why customers cancel, whether to offer a discount or pause: cancellation flows, exit surveys, save offers, dunning and failed-payment recovery. For win-ba",
       "path": "coreyhaines31--marketingskills/skills/churn-prevention/SKILL.md",
       "remote_path": "skills/churn-prevention/SKILL.md",
-      "lines": 442,
-      "words": 3070,
+      "lines": 446,
+      "words": 3174,
       "code_blocks": 4,
       "languages": []
     },
@@ -22966,7 +22966,7 @@
       "path": "coreyhaines31--marketingskills/skills/analytics/SKILL.md",
       "remote_path": "skills/analytics/SKILL.md",
       "lines": 411,
-      "words": 2676,
+      "words": 2714,
       "code_blocks": 5,
       "languages": [
         "javascript",
@@ -22988,8 +22988,8 @@
       "description": "\"When the user wants to design revenue operations, or asks when a lead is ready for sales or why sales and marketing disagree on lead quality: lifecycle stages, MQL and SQL, scoring, routing, handoff,",
       "path": "coreyhaines31--marketingskills/skills/revops/SKILL.md",
       "remote_path": "skills/revops/SKILL.md",
-      "lines": 362,
-      "words": 2410,
+      "lines": 363,
+      "words": 2491,
       "code_blocks": 1,
       "languages": [
         "sql"
@@ -28313,7 +28313,7 @@
       "path": "sanity-io--agent-toolkit/commands/sanity-review.md",
       "remote_path": "commands/sanity-review.md",
       "lines": 76,
-      "words": 433,
+      "words": 440,
       "code_blocks": 0,
       "languages": []
     },
@@ -28471,8 +28471,8 @@
       "description": "Sanity development best practices for schema design, GROQ queries, TypeGen, Visual Editing, images, Portable Text, Studio structure, localization, migrations, Sanity Functions, webhooks, Blueprints, a",
       "path": "sanity-io--agent-toolkit/skills/sanity-best-practices/SKILL.md",
       "remote_path": "skills/sanity-best-practices/SKILL.md",
-      "lines": 120,
-      "words": 1723,
+      "lines": 132,
+      "words": 1864,
       "code_blocks": 1,
       "languages": []
     },
@@ -33536,8 +33536,8 @@
       "description": "Runs a software factory that turns an issue, a spec or a task into a pull request with a signed receipt of what was checked. Use when the user says Loki Mode or asks to build, fix or verify software a",
       "path": "asklokesh--claudeskill-loki-mode/SKILL.md",
       "remote_path": "SKILL.md",
-      "lines": 16,
-      "words": 198,
+      "lines": 20,
+      "words": 224,
       "code_blocks": 0,
       "languages": []
     },
@@ -63097,7 +63097,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -65001,7 +65001,7 @@
         "bash",
         "json"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -75907,7 +75907,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -80947,7 +80947,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -124583,7 +124583,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -124598,7 +124598,7 @@
         "bash",
         "json"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -124612,7 +124612,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -124626,7 +124626,7 @@
       "languages": [
         "bash"
       ],
-      "version": "2.0.0",
+      "version": "2.1.0",
       "license": "MIT"
     },
     {
@@ -169885,16 +169885,6 @@
         "bash",
         "markdown"
       ]
-    },
-    {
-      "name": "cognitive-toolkit",
-      "description": "Guided CBT and DBT practice exercises \u2014 thought record, opposite action, TIPP, DEAR MAN (with roleplay), wise mind, chain analysis and behavioral activation \u2014 with configurable Socratic pushback and o",
-      "path": "glebis--claude-skills/cognitive-toolkit/skill.md",
-      "remote_path": "cognitive-toolkit/skill.md",
-      "lines": 115,
-      "words": 952,
-      "code_blocks": 1,
-      "languages": []
     },
     {
       "name": "cull-release-check",

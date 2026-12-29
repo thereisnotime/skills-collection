@@ -13,10 +13,11 @@ import { baseMergeBriefBlock, finishBaseMerge, mergedIn, readAgainst } from "../
 import { fastTierModel } from "../../runner/model_downgrades.ts"; import { resolveClaudeModel, roleModel } from "../../util/claude_model.ts";
 import { untouchedSinceIntake, wordsOnly } from "../../e10ext/preexisting_dirty.ts";
 import { untouchedUntracked } from "../../features/untouched_untracked.ts";
+import { orderContextBlock } from "../../util/context_pack.ts";
 import { loadRepoMap, namedFiles, wallEnabled } from "../sizing.ts"; import { alreadyBlock, alreadyThere, settleClaim, type AlreadyStop } from "../already_done.ts";
 import { attemptModels, attemptsK, type ExtraAttemptsDeps } from "../../features/attempts.ts";
 import { selectRelevantFiles } from "./plan.ts"; import { changedFiles, commandFor, runCheck, type VerifyCheck } from "./verify.ts"; import { loadProjectApi } from "../../project_model/resolve.ts"; import { suiteCmdsOpt } from "../../project_model/package_suite.ts"; import { planStopChecks } from "../../runner/stop_checks.ts";
-import { treeFingerprint } from "../../util/anti_loop.ts"; import { projectGuidanceRead } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { baseFacts, gaugeProof, keepProofScript, labelAsks, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { ADJUDICATE_MIN_CONFIDENCE, ADJUDICATE_QUESTION, adjudicationOf, crossReview, declinedLines, disclosureLines, handBackReasons, linesNamed, rawFindings, issueLineCheck, modelReviewRan, type CrossReview, type FindingVerdict, type LineCheckRecord, type ReviewQuestion, checkedChange, buildReviewOf, mergeDefects, readLedger, readOn, sameFinding, saveLedger } from "./xreview.ts"; import type { Defect } from "../../util/label_gate.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { bothCleanups, PROVER_SCRATCH_RECORD, writeExitCleanup, cleanupSessionScratch, createSessionScratch, type ScratchCleanup, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, maskFilesIn } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
+import { treeFingerprint } from "../../util/anti_loop.ts"; import { projectGuidanceRead } from "../../runner/providers.ts"; import { CARD_BASE_ENV, CARD_RUN_DIR_ENV, compactCardOn, TASK_CARD_ENV, taskCardText } from "../../runner/compact_card.ts"; import { SPEC_EXAMPLE_CHECK, baseFacts, gaugeProof, keepProofScript, labelAsks, optionalAsk, ruleStatus, writeProofKit, PROOF_SCRIPT, PROVES_NOTHING_FIX, proofBaseCapOn, proofFacts, proofLoopMax, proofOnBase, proofRerunOn, provesNothing, provesNothingReason, rerunProof, unmetBrief, unusedNewFiles, worktreeTree, runSetupScript } from "../proof_rerun.ts"; import { ADJUDICATE_MIN_CONFIDENCE, ADJUDICATE_QUESTION, adjudicationOf, crossReview, declinedLines, disclosureLines, handBackReasons, linesNamed, rawFindings, issueLineCheck, modelReviewRan, type CrossReview, type FindingVerdict, type LineCheckRecord, type ReviewQuestion, checkedChange, buildReviewOf, mergeDefects, readLedger, readOn, sameFinding, saveLedger } from "./xreview.ts"; import type { Defect } from "../../util/label_gate.ts"; import { PROOF_SCRIPT_LINE } from "../../e10ext/context.ts"; import { bothCleanups, PROVER_SCRATCH_RECORD, writeExitCleanup, cleanupSessionScratch, createSessionScratch, type ScratchCleanup, scratchSessionEnv, type SessionScratch } from "../../runner/worker_proc.ts"; import { envCard } from "../../util/stack_tools.ts"; import { repoCardBrief, settleSetupCheck } from "../../e10ext/repomemory.ts"; import { capStopOf, classifyExitCause, maskFilesIn } from "../session.ts"; import { MAX_TURNS_EXIT } from "../../runner/worker_proc.ts"; // E-68 reuse: never re-classify exit codes here
 import { DECIDE_REFUSED, decideChanges, decideSnapshot, questionCard } from "../../util/conflict_resume.ts"; // #746
 import { type ContinueRecord, asUnfinishedConflict, compactionsOf, conflictNeedsTestOn, lacksFinishLine, resumeToFinish, watchdogKilled, resumeForPrecedence, adjudicateWallConflict, coverageFoldLines, coverageMode, coverageResumeEnabled, reaskFoldedClaims, resumeAfterAlreadyDone, resumeForProofScript, resumeForSelfReview, resumeNeverStop, resumeAfterConflict, resumeAfterEmptyDone, resumeForCoverage, runVerifiedFinish, namedSites, resumeForNamedSites, type NamedSitesRecord } from "../../util/conflict_resume.ts";
 import { loopEnded } from "../../runner/retry_class.ts"; import { INTERRUPTED_BRIEF, interruptedSession, planChain, readSessionId } from "../../runner/session_resume.ts"; import { FRESH_INSTALL_ASK, issueAcceptanceCapOn, issueAcceptanceOf, runNames } from "../../util/intent_card.ts";
@@ -25,7 +26,6 @@ import { defaultBudgetsOn, noProgressRounds, type ImplementExit, type RunContext
 import { resultTree, safeGit } from "../../util/safe_git.ts"; import { maskForModel } from "../../util/redact.ts"; import { runPickedChoice, sha256 } from "./seal.ts";
 import { adviceBlock, assumptionOf, consultEnabled, judge, neverStopActive, runConsult, type NeverStopRecord } from "../../features/opus_consult.ts"; import { currentDiff } from "../../runner/session_resume.ts";
 import { assumptionsBlock } from "../../features/spec_ambiguity.ts";
-import { loadSpecFile, specBriefBlock, type LoadedSpec } from "../../util/spec_file.ts";
 import { isTestFile, isTestSidePath } from "../../util/test_file_text.ts";
 import { type FinishRecord, guardReviewTurn, type ReviewItem, reviewTurnGuardOn, selfReviewBrief, verifiedFinishBrief, verifiedFinishMaxTurns, verifiedFinishOn, selfReviewChecks, selfReviewMaxTurns, selfReviewMode, selfReviewWanted, settleItems, stripInventedReleaseRefs, treeStaged, type TurnGuardRecord } from "../../features/self_review.ts";
 import { type DiffEntry, snapshotDiff } from "../../e10ext/treeswap.ts";
@@ -254,12 +254,6 @@ function treeIsEmpty(ctx: RunContext): boolean {
   } catch { return false; }
 }
 
-/** The supervisor snapshots the spec it hashed into the run dir; read that copy, never the live file the user may still be editing. */
-function specFor(ctx: RunContext): LoadedSpec | null {
-  if (!process.env.LOKI_E10_SPEC_SHA256) return null;
-  try { return loadSpecFile(join(ctx.runDir, "spec.snapshot.md")); } catch { return null; }
-}
-
 /** CW-12: the changes were made by an external client and arrive as a patch. Apply it to the tree the Wall already sealed against; no session runs and the exit is "external". */
 export function applyExternalPatch(ctx: RunContext, patchPath: string): StageResult {
   try { safeGit(ctx.repoDir, ["apply", "--binary", "--whitespace=nowarn", patchPath]); } catch (e) { return { status: "failed", data: { exit: "error", external: true }, reason: `external patch does not apply: ${(e as Error).message.split("\n")[0]}` }; }
@@ -351,7 +345,7 @@ async function measureProof(ctx: RunContext, signal: AbortSignal, rounds: ThinPr
   if (over && !(pr.failed > over.failed && !pr.not_run && !pr.refused && cachedRerun(ctx.repoDir, ctx.runDir)?.failed === pr.failed)) return { pr, pb: null }; // a run that was cut is not kept, so it is no result here either
   const pb = pr.exit === 0 && pr.failed === 0 ? await proofOnBase(ctx.repoDir, ctx.runDir, ownBase(ctx), pr, signal) : null;
   if (pb) ctx.emit("proof.base", "implement", { round: round + 1, available: pb.available, ...(pb.why ? { why: pb.why } : {}), seconds: pb.seconds, ...(pb.cached ? { cached: true } : {}), base_checks: pb.base_checks, base_proved: pb.base_proved, passing: pb.head_proved, also_pass_on_base: pb.same_total });
-  rounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.not_run ? { not_run: pr.not_run, not_run_names: pr.not_run_names } : {}), ...(pr.restored?.length ? { restored: pr.restored } : {}), ...entryMark(pr), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: unseen(s) } : {}) })) }); }
+  rounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, o.intake, o.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.not_run ? { not_run: pr.not_run, not_run_names: pr.not_run_names } : {}), ...(pr.restored?.length ? { restored: pr.restored } : {}), ...entryMark(pr), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null, undefined, o.intake?.spec_sha256).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: unseen(s) } : {}) })) }); }
   return { pr, pb };
 }
 /** A continued run whose open items need no change in the code: no session builds or writes a proof. The stored proof script of the earlier attempt runs on this
@@ -417,16 +411,30 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
   // CONTINUE-FIX: a fix run runs the previous attempt's proof script (its recorded hash checked) in place of a new prover session; one that cannot start falls back
   let reused = d.fresh ? null : reusePriorProof(ctx.runDir, sd.dir), reuseFailed: string | null = null, pr1: ProofRerun | null = null, pb1: ProofBase | null = null;
   if (reused && !signal.aborted) { ({ pr: pr1, pb: pb1 } = await measure()); if (reusedProofDidNotStart(pr1)) { rmSync(join(sd.dir, PROOF_SCRIPT), { force: true }); dropWithheld(ctx.runDir, PROOF_SCRIPT); reuseFailed = reused.from; reused = null; pr1 = null; pb1 = null; } }
-  const pa1: ProofAuthorRun | null = reused ? null : await runProofAuthor(ctx, { ...base, extra: "" }); if (pa1) note(pa1); let rounds = pa1 ? 1 : 0;
+  const specProof = ctx.outputs().intake?.spec_sha256
+    ? "For a specification, use a distinct command for each criterion. " + SPEC_EXAMPLE_CHECK + " Add boundary cases in their own steps."
+    : "";
+  const pa1: ProofAuthorRun | null = reused ? null : await runProofAuthor(ctx, { ...base, extra: specProof }); if (pa1) note(pa1); let rounds = pa1 ? 1 : 0;
   // T2: Loki keeps its own copy of the prover's script and runs it; the base comparison when it passes in full
-  if (pa1?.script && !signal.aborted && keepProofScript(sd.dir, ctx.runDir)) ({ pr: pr1, pb: pb1 } = await measure());
-  // T2b RUN-SPEED: a run with a check that could not run on this machine (its own shell could not find a command, or a throwaway service did not start) measures nothing of the change.
-  // The prover that wrote the script is resumed once with what is missing; Loki keeps the script and runs it again, and that run is the measurement. The author hears nothing from the first run (T4).
+  let independent = !!pa1?.script && !signal.aborted && keepProofScript(sd.dir, ctx.runDir);
+  if (independent) ({ pr: pr1, pb: pb1 } = await measure());
+  // T2b: share one recovery turn between a missing deliverable and a check that could not start.
+  // Only a completed independent session may repair an omission. A failed check is never an omission.
   let last1: ProofAuthorRun | null = pa1, pa1b: ProofAuthorRun | null = null;
-  if (pa1 && pr1?.not_run && !signal.aborted) {
-    try { copyFileSync(withheldFile(ctx.runDir, PROOF_SCRIPT), join(sd.dir, PROOF_SCRIPT)); } catch { /* the prover rewrites it */ }
-    pa1b = await runProofAuthor(ctx, { ...base, extra: notRunBrief(pr1), prior: { opts: pa1.opts, session: pa1.session }, suffix: "-rn" });
-    if (pa1b.ran) { note(pa1b); rounds++; last1 = pa1b; if (!signal.aborted && keepProofScript(sd.dir, ctx.runDir)) ({ pr: pr1, pb: pb1 } = await measure()); }
+  const cleanFinish = ({ session: { exit, killed, markers }, restored, created }: ProofAuthorRun): boolean =>
+    exit === 0 && !killed && markers.finishLine === "done" && markers.specConflict === null && markers.alreadyDone === null &&
+    !restored.length && !created.length;
+  const missing = !!pa1?.missing && cleanFinish(pa1);
+  if (pa1 && (missing || pr1?.not_run) && !signal.aborted) {
+    if (!missing) try { copyFileSync(withheldFile(ctx.runDir, PROOF_SCRIPT), join(sd.dir, PROOF_SCRIPT)); } catch { /* the prover rewrites it */ }
+    pa1b = await runProofAuthor(ctx, { ...base, extra: missing ? specProof : notRunBrief(pr1!), recoverMissing: missing, prior: { opts: pa1.opts, session: pa1.session }, suffix: "-rn" });
+    if (pa1b.ran) {
+      note(pa1b); rounds++; last1 = pa1b;
+      if (!signal.aborted && pa1b.script && (!missing || cleanFinish(pa1b)) && keepProofScript(sd.dir, ctx.runDir)) {
+        independent = true;
+        ({ pr: pr1, pb: pb1 } = await measure());
+      }
+    }
   }
   // T2c: a failed check is measured once more on the same tree, and the worse of the two runs is the tree's result
   // cachedRerun: the first run finished and is this tree's kept result. A run that was cut has none to put back, and a second run that passes would stand alone.
@@ -564,8 +572,8 @@ export async function thinProof(ctx: RunContext, signal: AbortSignal, d: ThinPro
   if (alike.length && tried) notes.push(`value ask: ${tried} call${tried === 1 ? " was" : "s were"} tried, and no answer to one tells this change from one that ${alike.join(", or from one that ")}`);
   const was = reused ? readReceiptJson(join(dirname(ctx.runDir), reused.from, "receipt.json")) as { tree?: unknown; not_proven?: unknown } | null : null; // the same change as the earlier attempt's: what its readers left open is not asked away
   const held = [...new Set([...told.held.map((h) => READERS_LEAD + h), ...lost, ...(was && was.tree === await worktreeTree(ctx.repoDir) ? readersHeld(was) : [])])]; notes.push(...told.notes.map((n) => `value ask: ${n}`));
-  if (reused ? reused.outside : pa1?.script) noteProverScript(ctx.runDir);
-  return { proof_author: { status: reused || pa1?.script ? "script" : "no script", ...(reused ? { reused_from: reused.from, ...(reused.outside ? { outside: true as const } : {}) } : {}), ...(reuseFailed ? { reuse_failed: reuseFailed } : {}), iteration_ids: ids, restored: [...new Set(restored)], created: [...new Set(created)], rounds, ...(told.undecided.length ? { undecided: told.undecided } : {}), ...(held.length ? { held } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}) }, fix_turn: fix, still_open: stillOpen, review_rounds: revRounds, ...(discarded ? { review_discarded: discarded } : {}), scratch: cleanupSessionScratch(sd) };
+  if (reused ? reused.outside : independent) noteProverScript(ctx.runDir);
+  return { proof_author: { status: reused || independent ? "script" : "no script", ...(reused ? { reused_from: reused.from, ...(reused.outside ? { outside: true as const } : {}) } : {}), ...(reuseFailed ? { reuse_failed: reuseFailed } : {}), iteration_ids: ids, restored: [...new Set(restored)], created: [...new Set(created)], rounds, ...(told.undecided.length ? { undecided: told.undecided } : {}), ...(held.length ? { held } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}) }, fix_turn: fix, still_open: stillOpen, review_rounds: revRounds, ...(discarded ? { review_discarded: discarded } : {}), scratch: cleanupSessionScratch(sd) };
   } finally {
     if (early) await early;
     if (existsSync(sd.dir)) cleanupSessionScratch(sd);
@@ -649,7 +657,6 @@ export const implementStage: Stage = {
     const startModel = buildModelNow(ctx); // the model policy's (runner/router/policy.ts)
     const bc = briefCtx(ctx, startModel);
 
-    const spec = specFor(ctx);
     // CH-03: resume plan's session on the same model. Wall, verify and seal never join the chain. planChain owns eligibility; `!plan` here only keeps plan_chain out of the data when plan was skipped.
     const chain = !plan ? null : devPin || planPin ? planChain(ctx, resolveClaudeModel(startModel), resolveClaudeModel(planPin ?? fastTierModel(process.env))) : planChain(ctx, startModel, fastTierModel(process.env)); // ROLE-MODELS: the plan session ran on the plan role, so the chain compares resolved ids
     const own = interruptedSession(ctx, `${ctx.runId}-impl`); // a rerun continues its own killed session before any plan link
@@ -682,8 +689,9 @@ export const implementStage: Stage = {
     const contractAsks = !issue || kitLabel?.source === "title" ? [] : kitAsks.length ? kitAsks.map((a) => (kitLabel?.source === "issue" || a === FRESH_INSTALL_ASK ? a : `${a} (added by Loki)`)) : issueAcceptanceOf(prior.intake), contract = contractBlock(contractAsks, process.env); // E10 FROZEN CONTRACT (LOKI_E10_CONTRACT=0 opts out): the same lines acceptance.txt numbers
     if (contract) ctx.emit("contract.frozen", "implement", { lines: Math.min(contractAsks.filter((a) => a.trim()).length, CONTRACT_MAX_LINES), total: contractAsks.filter((a) => a.trim()).length, thin, chars: contract.length });
     const seen = readUnderstand(ctx.runDir), left = alreadyBlock(alreadyThere(seen?.answer), seen?.reader); // little is missing: the session builds that and no more
+    const advisory = [...preflightBriefBlock(prior.intake), ...orderContextBlock(ctx.runDir, prior.intake)];
     const fullBrief = withMergeTask(
-      thin ? thinImplementBrief([...taskBlock(task), ...preflightBriefBlock(prior.intake), ...assumptionsBlock(prior.intake?.assumptions), rulesText].filter(Boolean).join("\n\n") + (stdBrief ? `\n\n${stdBrief}` : "") + (known?.text ? `\n\n${known.text}` : ""), card?.line ?? null, contract, process.env, prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...preflightBriefBlock(prior.intake), specBriefBlock(spec), ...adviceBlock(choiceAdvice), stdBrief, rulesText, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)) + (outcomesText ? `\n\n${outcomesText}` : "") + (left ? `\n\n${left}` : ""); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix
+      thin ? thinImplementBrief([...taskBlock(task), ...advisory, ...assumptionsBlock(prior.intake?.assumptions), rulesText].filter(Boolean).join("\n\n") + (stdBrief ? `\n\n${stdBrief}` : "") + (known?.text ? `\n\n${known.text}` : ""), card?.line ?? null, contract, process.env, prior.intake?.source === "text" ? TEXT_FINISH_LINE : ISSUE_FINISH_LINE) : buildImplementBrief(task, plan, impacted, known ? `${repoMap}${repoMap ? "\n\n" : ""}${known.text}` : repoMap, [...advisory, ...adviceBlock(choiceAdvice), stdBrief, rulesText, proveByRunningBlock(ctx.provider, prior.intake?.source, process.env, card?.line ?? null)].filter(Boolean).join("\n\n") || null, prior.intake?.assumptions, undefined, issue && prior.intake?.source === "text" ? "text" : issue, contract), baseMergeBriefBlock(prior.intake)) + (outcomesText ? `\n\n${outcomesText}` : "") + (left ? `\n\n${left}` : ""); // BASE-SYNC (#762): the conflict task is the first task, after the fixed rules // the advice joins the per-task part of the brief, never the cache-stable prefix
     try { mkdirSync(ctx.runDir, { recursive: true }); writeFileSync(join(ctx.runDir, ATTEMPT_BRIEF_FILE), maskForModel(fullBrief), "utf8"); } catch { /* best effort: without it the machine starts no extra attempt */ } // EXP-0010: the extra attempts after a red verify start from this exact brief
     const first: SessionRunOptions = {
       stage: "implement",
@@ -912,7 +920,7 @@ export const implementStage: Stage = {
       await gaugeProof(ctx.repoDir, ctx.runDir, ownBase(ctx), pr, labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir).asks, signal); // the session hears the reason the seal will give
       const pb = pr.exit === 0 && pr.failed === 0 ? await proofOnBase(ctx.repoDir, ctx.runDir, ownBase(ctx), pr, signal) : null; // PROVES THE CHANGE: the same script against the base commit; a check that also passes there proves nothing about this change (proof_rerun.ts proofOnBase)
       if (pb) ctx.emit("proof.base", "implement", { round: round + 1, available: pb.available, ...(pb.why ? { why: pb.why } : {}), seconds: pb.seconds, ...(pb.cached ? { cached: true } : {}), base_checks: pb.base_checks, base_proved: pb.base_proved, passing: pb.head_proved, also_pass_on_base: pb.same_total });
-      proofRounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.restored?.length ? { restored: pr.restored } : {}), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: s.reason } : {}) })) }); } // the live console turns each line green from this
+      proofRounds.push({ exit: pr.exit, failed: pr.failed, seconds: pr.seconds, ...(pb && !pb.cached ? { base_seconds: pb.seconds } : {}) }); { const la0 = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir); ctx.emit("proof.rerun", "implement", { round: round + 1, exit: pr.exit, proved: pr.proved, failed: pr.failed, seconds: pr.seconds, ...(pr.restored?.length ? { restored: pr.restored } : {}), source: la0.source, statuses: ruleStatus(la0.asks, pr, proofBaseCapOn() ? pb : null, undefined, prior.intake?.spec_sha256).map((s, i) => ({ line: s.line, status: s.status, checks: pr.lines[String(i + 1)]?.proved ?? 0, ...(s.reason ? { reason: s.reason } : {}) })) }); } // the live console turns each line green from this
       if (pr.exit === 0 && pr.failed === 0) { // the proof passes when Loki runs it: now check it against every acceptance line, and hand unmet lines back with the reason
         const la = labelAsks(ctx.provider, prior.intake, prior.plan, ctx.repoDir); if (!la.asks.length) break; if (noBudget ? proofStill >= noProgressRounds() : lineTurns >= LINE_TURNS_MAX) { const t = await worktreeTree(ctx.repoDir); if (t && await reviewRound(t)) continue; break; } // the acceptance turns are used up: the review still gets its one round (a run that spent both turns never reached it)
         const tree = await worktreeTree(ctx.repoDir); if (!tree) break;

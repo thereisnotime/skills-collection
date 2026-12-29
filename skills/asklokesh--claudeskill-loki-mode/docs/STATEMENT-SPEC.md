@@ -133,9 +133,10 @@ receipts sealed by Loki 13.0 or later.
 | `not_applicable` | Optional. What did not apply, in words. Never part of the outcome. |
 | `held_by` | Optional, below VERIFIED only. What held the label, each with its `kind`, `detail` and `cause`. |
 | `judged_from` | Optional, only when the run merged its target branch in. The two commits that were merged (`ours`, `theirs`), the tree git makes of them by itself (`auto_tree`), and `own_files`, the files the run changed beyond that tree. Only those are judged as the change. |
-| `verified_by` | Optional. What ran and what proved the result. |
+| `verified_by` | Optional summary. `ran` lists checks that ran, even on a held change. `proved_by` names the proof credited for `VERIFIED` or the evidence for `ALREADY_SATISFIED` on an unchanged tree. Otherwise it is `"none"`. Older receipts can name a passing check even when the verdict withheld verification. Always use the verdict and validated evidence for decisions. |
 | `failure_classes` | Optional. Failing tests sorted into `introduced`, `pre_existing` and `unknown`. |
 | `could_not_run` | Optional. Checks that could not run on either commit and did not hold the label. |
+| `prior_test` | Optional. The signed `loki.prior-test/1` record binds a separate `proof` to the receipt's `base_sha`, `head_sha` and `tree`. With `--require-prior-test`, the verifier requires an existing test whose assertion failed before the change and passed after it, with a matching executed check. This does not establish that the test covers every customer requirement. |
 | `own_proof` | Optional. The proof script run again with the change taken out: how many steps failed without it. |
 | `gauges` | Optional. One entry per number the task asks for: the line (`n`, `line`), what was measured (`name`, `command`, `unit`), what was asked (`asked`), for the base commit and for the change (`before`, `after`) the middle value, how far it moves by itself and how many times it ran (null: not measured), the outcome (`verdict`: `met`, `within_spread`, `not_met`, `not_measured`) and the same as one sentence (`said`). Only `met` lets the line count as met. |
 | `gauges_worse` | Optional. A sentence for each number this repository was measured on before that got worse with this change. It is a note and holds no label. |

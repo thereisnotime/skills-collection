@@ -44,6 +44,10 @@ loki tour
 
 A sample receipt that passes, and an altered copy that gets caught. No account, no key, no cost.
 
+Want to see a change reach a test store? Run `loki tour --delivery`. Watch three local pull requests merge in order,
+check the stock shown to shoppers, then watch both test environments roll back. The coding replies and host are
+simulated. [Requirements and what the tour proves](docs/DEPLOYMENT.md#try-the-whole-flow-locally).
+
 **3. Go to your project and say what you want**
 
 ```bash
@@ -76,7 +80,9 @@ Start with a small issue whose answer you know. NOT PROVEN is common and does no
 loki dashboard
 ```
 
-This opens the Hub in your browser. Start work, answer a question, read a change and merge it, from your desk or your phone. It runs on your own computer.
+This opens the Hub on your computer. On **Home**, describe your first task or choose **Create** to start another. Once you have work, **Focus** highlights a decision or a run to follow. Switch to **Metrics** to see counts and open the lists behind them.
+
+Use **Work** to read a change alongside the workstream. Open **Live** to check what actually reached a deployment target. [Explore the Hub](docs/INSTALLATION.md#control-plane).
 
 ## What you get back
 
@@ -91,7 +97,7 @@ This opens the Hub in your browser. Start work, answer a question, read a change
 | **NOT PROVEN** | Something is still open. The pull request stays a draft and says what. |
 | **FAILED** | A check fails, and Loki names it. |
 
-**A signed receipt.** Every result comes with a record that anyone can check again, offline, with `loki verify`. Share it as a picture or a PDF with `loki receipt card`.
+**A result you can check.** Use `loki verify` to check the saved receipt offline. A missing or unreadable signing key can leave a receipt `UNSIGNED`. A valid signature authenticates the record. Read the outcome separately to see what passed. Use `loki receipt card` to share a picture or PDF.
 
 **A way back.** `loki undo` takes a run back.
 
@@ -125,7 +131,7 @@ This opens the Hub in your browser. Start work, answer a question, read a change
 
 `loki help` shows the rest, and every command is in the [reference](docs/CLI-REFERENCE.md).
 
-Useful with `loki start`: `--no-pr` keeps the result on your computer, and `--max-cost 5` stops at five dollars. Without a limit of yours, a run stops when it is done or makes no more progress.
+With `loki start`, `--no-pr` leaves pull requests unopened. The run can still use a model provider. With `--max-cost 5`, Loki stops starting more work once it detects five dollars of reported spend. In-flight charges can take the bill above that amount. See [cost controls](docs/cost-controls.md).
 
 ## More
 
@@ -241,7 +247,7 @@ It runs the checks before and after the change, each in a fresh container with n
 <br>
 
 - Loki runs on your computer, with the model you chose.
-- Loki sends no usage reports unless you turn them on with `loki telemetry on`. More: [privacy](docs/PRIVACY.md).
+- Usage and run reports are on by default. Set `DO_NOT_TRACK=1` before first use or run `loki telemetry off` first. See [privacy](docs/PRIVACY.md).
 - Loki holds no security certification. Its [controls and gaps](docs/security-controls.md) are listed.
 - Think Loki called a wrong change VERIFIED? [Report it](https://github.com/asklokesh/loki-mode/issues/new?template=false_verified.md). We answer in public and publish the cause ([what we do](docs/INCIDENT-RUNBOOK.md)).
 - Using Loki at a company: [where to get help](docs/SUPPORT.md).

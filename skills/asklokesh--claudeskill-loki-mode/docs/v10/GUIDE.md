@@ -192,9 +192,16 @@ Flags, from the engine's own `--help`:
 `--no-pr`, `--deep` and `--provider` are parsed by the supervisor
 (`loki-ts/src/engine10/supervisor.ts`) and take effect on a real run.
 
-`loki status`, `loki verify` and `loki dashboard` are all built on main
- and route through cli.ts's
-table like any other subcommand.
+Use `loki status` to follow a run and `loki verify` to check its receipt.
+Open `loki dashboard` to see work in the [Hub](../INSTALLATION.md#control-plane).
+On **Home**, use **Focus** to inspect a decision or **Metrics** to open
+the records behind a count. The **Workstream** filters are part of the
+address, so a bookmark can reopen the same view.
+
+On wide screens **Work** keeps the list beside the selected change.
+Choose **Hide workstream** for more reading room, **Show workstream** to
+bring it back, or **Back to list** to return to your filters. Use **Live**
+to check deployment records separately from merged pull requests.
 
 The free-text and issue-ref run itself (the supervisor that plans, builds
 and verifies) is wired into the CLI on main: `loki "<task>"` and `loki
@@ -240,9 +247,14 @@ statement that showed it, what was asked of you, days and dollars.
 **Where to watch it.** Run `loki status` in the top folder of the repository, the one that holds `.git`; the goal's record is
 kept there, also when you started the goal from a folder inside it. It shows the parts with their receipts, each goal line as
 proven, open or dropped, any question that is waiting for you with the command that answers it, the cost so far, the pull
-request once there is one, and what to do next. In the Hub (`loki control open`), open Goals to follow it there.
+request once there is one, and what to do next. In the Hub (`loki control open`), select the goal in **Work** to follow it.
 
-Its first sentence says how the goal is doing:
+**Compare two runs.** In the same checkout, run `loki status --compare <first-run-id> <second-run-id>`
+with optional `--json`. The first difference follows the recorded order of stage outcomes and test results.
+Each completed run can contain up to 8 MiB and 50,000 events. An incomplete comparison exits with code 1. Names, commands and logs stay private. A match cannot
+establish correctness or authorize deployment, and the first difference alone cannot establish a cause.
+
+The first sentence of `loki status` says how the goal is doing:
 
 | It says | It means |
 |---------|----------|
@@ -295,11 +307,39 @@ this checkout and the others, with one pull request per repository. When a part
 changes an interface another repository uses, the work follows a fixed order:
 expand (add the new interface beside the old one), migrate each caller, contract
 (remove the old one). Which repository calls which is read from package
-manifests, OpenAPI and protobuf contracts, `catalog-info.yaml`, and a traces
-file connected with `loki knowledge add <folder> --traces <file>`; owners come
+manifests, OpenAPI and protobuf contracts, `catalog-info.yaml` and each trace
+file connected with `loki knowledge add <folder> --traces <file>`. Owners come
 from CODEOWNERS or the catalogue. The contract step gets a branch and a draft
 pull request of its own, because merging it before the callers are deployed
 would break them, and it waits while any caller has not migrated.
+
+Trace files are optional. Each file contains a JSON list of calls, for
+example `[{"parent":"shop/checkout","child":"price/api"}]`, or an object
+with the list in `data`. If both `price/api` and `stock/api` are connected,
+the short name `api` needs review. `loki knowledge sources` and the Hub's
+Service dependencies section show the evidence. Supply a qualified name or
+a unique catalogue name and check the map again. When a view or program
+includes only some connected repositories, use `owner/name` on both sides
+of the trace because an alias may also exist elsewhere. A configured file that
+cannot be read also needs review. An affected removal waits for the
+uncertainty to be resolved. An addition or an independent change can proceed
+through its usual checks.
+
+For an optional event report, use the same file with an array in
+`data` (empty for no calls) and an array in `events`. Each event describes a
+delivery already matched by your tracing system. Supply the `project` and
+`topic`, the exact repository names in `producer` and `consumer`, the full
+`producer_commit` and `consumer_commit` values, and `observed_at` in UTC with
+milliseconds. Connect the file to either endpoint. The export is operator
+input. Loki cannot authenticate it or confirm that other deliveries are absent.
+
+When a wide change is unsure, a recent report at both indexed commits can
+suggest which repositories to inspect. The request must include the entire
+topic as words, including any version and at least two meaningful terms.
+For example, “a cancelled order” matches `order.cancelled`. Check the event
+in Service dependencies or `loki knowledge sources`. A partial view, changed
+checkout, observation older than 24 hours or conflicting producer or project
+needs review. Event hints never select work, set order or authorize a release.
 
 Each repository keeps its own proof. A caller's lines are checked with the other
 repositories beside it, once with the old interface still there and once without
@@ -568,9 +608,9 @@ jobs:
       pull-requests: write
       issues: write
       statuses: write
-    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v13.103.1
+    uses: asklokesh/loki-mode/.github/workflows/loki-issue-to-pr.yml@v13.108.0
     with:
-      version: '13.103.1'
+      version: '13.108.0'
     secrets:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
 ```

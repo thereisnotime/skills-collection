@@ -84,6 +84,21 @@ for f in receipt.json events.jsonl pubkey.jwk; do
 done
 before="$(cat "$FX/receipt.json" "$FX/events.jsonl" "$FX/pubkey.jwk" | shasum -a 256 | cut -d' ' -f1)"
 
+for launcher in bin/loki autonomy/loki; do
+    for flag in --help -h; do
+        info="$(bash "$launcher" tour "$flag" 2>&1)"; rc=$?
+        if [ "$rc" = 0 ] && [[ "$info" == "Usage: loki tour"* ]] &&
+           [[ "$info" == *"offline"* && "$info" == *"VERIFIED"* && "$info" == *"TAMPERED"* &&
+              "$info" == *"loki tour --delivery"* && "$info" == *"scripted"* &&
+              "$info" == *"loki tour --live"* && "$info" == *"model charges"* &&
+              "$info" != *"loki demo"* && "$info" != *"Result: "* ]]; then
+            ok "$launcher tour $flag distinguishes the sample, store and paid model"
+        else
+            bad "$launcher tour $flag does not describe the offline tour first"
+        fi
+    done
+done
+
 out="$(bash bin/loki tour 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok "loki tour exits 0" || bad "loki tour exited $rc"
 v_line="$(printf '%s\n' "$out" | grep -n 'Result: VERIFIED' | head -1 | cut -d: -f1)"
@@ -215,7 +230,7 @@ ls "$FH"/.loki/agent-sdk/*/node_modules/@anthropic-ai/claude-agent-sdk-stubplat/
 fo="$(cd "$T" && "${fe[@]}" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && [ ! -s "$FLOG" ] && ok "L901 a second fetch finds the copy and downloads nothing" || bad "L901 the second fetch ran npm again (rc $rc): $(cat "$FLOG")"
 FH2="$T/fetch-home2"; mkdir -p "$FH2"; : > "$FLOG"
-fo="$(cd "$T" && env -i HOME="$FH2" PATH="$FB:$BARE" TERM=dumb CI=true FETCH_OFFLINE=1 FETCH_LOG="$FLOG" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
+fo="$(cd "$T" && env -i HOME="$FH2" PATH="$FB:$BARE" TERM=dumb CI=true LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 FETCH_OFFLINE=1 FETCH_LOG="$FLOG" bun "$ROOT/loki-ts/src/cli.ts" doctor --fetch-agent 2>&1)"; rc=$?
 [ "$rc" -ne 0 ] && [ "$(printf '%s\n' "$fo" | grep -c 'could not reach the network')" = 1 ] && has "L901 with no network it refuses in one line that says how to fetch" "$(printf '%s\n' "$fo" | tail -1)" 'run `loki doctor --fetch-agent`' || bad "L901 the offline refusal is not one line (rc $rc): $fo"
 ls "$FH2"/.loki/agent-sdk/ 2>/dev/null | grep -q . && bad "L901 a failed fetch left a folder behind: $(ls "$FH2"/.loki/agent-sdk)" || ok "L901 a failed fetch leaves nothing behind"
 # The same machine, key only, no claude CLI: ready while npm can fetch, not ready with no npm; the Claude Code CLI invoker never asks for the binary.
@@ -237,7 +252,7 @@ PATH="$NOBUN" command -v bun >/dev/null 2>&1 && bad "the no-Bun PATH still has b
 nb_out="$(cd "$T" && env -i HOME="$HOME" PATH="$NOBUN" TERM=dumb CI=true LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" "$BUNBIN" "$ROOT/loki-ts/src/cli.ts" doctor 2>&1)"; nb_rc=$?
 [ "$nb_rc" -eq 0 ] && ok "doctor exits 0 when Bun runs loki but is not on PATH" || { bad "doctor exited $nb_rc with Bun off PATH"; printf '%s\n' "$nb_out" | grep -E 'FAIL|Blocking|^  - ' | sed 's/^/    | /'; }
 case "$nb_out" in *"FAIL"*Bun*|*"Bun is not installed"*) bad "doctor says Bun is missing while it is running" ;; *) ok "doctor does not call the running Bun missing" ;; esac
-nb_req="$(cd "$T" && env -i HOME="$HOME" PATH="$NOBUN" TERM=dumb ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" "$BUNBIN" "$ROOT/loki-ts/src/cli.ts" doctor --requirements 2>&1)"
+nb_req="$(cd "$T" && env -i HOME="$HOME" PATH="$NOBUN" TERM=dumb LOKI_TELEMETRY_DISABLED=true LOKI_NO_UPDATE_CHECK=1 ANTHROPIC_API_KEY="$FAKEKEY" LOKI_SDK_NODE_MODULES="$SDKNM" "$BUNBIN" "$ROOT/loki-ts/src/cli.ts" doctor --requirements 2>&1)"
 grep -Eq '\[MISS\].*Bun' <<< "$nb_req" && bad "doctor --requirements calls the running Bun missing" || ok "doctor --requirements finds the running Bun"
 grep -q '"id": "bun", "path": "common", "level": "required"' "$ROOT/autonomy/lib/setup-requirements.json" && ok "the requirements table lists Bun as required" || bad "the requirements table does not list Bun as required"
 grep -q 'falls back to the slower bash' "$ROOT/autonomy/lib/setup-requirements.json" && bad "the requirements table still promises a bash fallback" || ok "the requirements table promises no bash fallback"
@@ -540,7 +555,7 @@ e10_receipt "$REPO" "LOKI_SDK_LOOP=1 start ./prd.md"; no_legacy "$REPO" "LOKI_SD
 # only a key and no claude CLI. --dry-run on a bigger PRD previews it with no size refusal.
 bigprd() { { printf '# PRD\n\nAdd a multiply(a, b) function to calc.ts.\n\n<!-- '; head -c "$2" /dev/zero | tr '\0' 'x'; printf ' -->\n'; } > "$1"; }
 SIZER="$T/size-claude"
-printf '#!/usr/bin/env bash\nm=0; for a in "$@"; do [ "${#a}" -gt "$m" ] && m=${#a}; done\nb=${LOKI_E10_BRIEF:-}; e=${#b}; [ -n "${LOKI_E10_BRIEF_FILE:-}" ] && b="$(cat "$LOKI_E10_BRIEF_FILE")"; echo "${#b} $m $e" >> "$E2E_SIZE_LOG"\nexec "%s" "$@"\n' "$E2E/bin/claude" > "$SIZER"; chmod +x "$SIZER"
+printf '#!/usr/bin/env bash\n[ "$1" != --help ] || exec "%s" --help\nm=0; for a in "$@"; do [ "${#a}" -gt "$m" ] && m=${#a}; done\nb=${LOKI_E10_BRIEF:-}; e=${#b}; [ -n "${LOKI_E10_BRIEF_FILE:-}" ] && b="$(cat "$LOKI_E10_BRIEF_FILE")"; echo "${#b} $m $e" >> "$E2E_SIZE_LOG"\nexec "%s" "$@"\n' "$E2E/bin/claude" "$E2E/bin/claude" > "$SIZER"; chmod +x "$SIZER"
 fixture_repo big-cli
 bigprd "$REPO/big.md" 98900
 [ "$(wc -c < "$REPO/big.md" | tr -d ' ')" -gt 98000 ] && [ "$(wc -c < "$REPO/big.md" | tr -d ' ')" -le 100000 ] && ok "big PRD fixture is $(wc -c < "$REPO/big.md" | tr -d ' ') bytes" || bad "big PRD fixture size is off"

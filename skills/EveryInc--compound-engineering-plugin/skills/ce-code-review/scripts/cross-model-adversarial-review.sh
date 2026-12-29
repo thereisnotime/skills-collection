@@ -188,7 +188,7 @@ route_available() {
 # Every route reaches its agent through acpx, which speaks the Agent Client
 # Protocol and prints the JSON-RPC stream, so one parser covers every CLI.
 # The calling worker supplies route_available, route_model, and log.
-ACPX_VERSION="0.27.1"
+ACPX_VERSION="0.27.4"
 # 0.18.0 fixes approve-reads allowing ambiguous destructive permission requests.
 ACPX_MIN_VERSION="0.18.0"
 ACPX_UNAVAILABLE=""   # pre-egress reason; ACPX_SCOPE says whether every route shares it
@@ -1195,6 +1195,11 @@ compose_prompt() {   # <route>
   # escalation request (e.g. to launch a browser) leaves no artifact (#1896).
   if [ "$1" = codex ]; then
     printf '\nYour sandbox is read-only and no approval is available: never request escalated or out-of-sandbox permissions (for example to launch a browser, use the network, or write outside the repository). Any permission request ends this review with no result. When a check needs more access than the sandbox gives, reason from the source instead and name the unrun check in residual_risks.\n' >> "$PROMPT_FILE"
+  fi
+  # Antigravity ends the turn with an empty reply when a shell command is
+  # refused, and its usual first step is `git status`.
+  if [ "$1" = antigravity ]; then
+    printf '\nNo shell is available and no approval is possible: never run a shell command, git included. A refused command ends this review with no result. Use only your file reading and search tools, and when a check needs a command, reason from the source instead and name the unrun check in residual_risks.\n' >> "$PROMPT_FILE"
   fi
   if [ "$LARGE_DIFF_MODE" = true ]; then
     printf '\nThis change is too large to inline safely (%s files; conservative estimate %s tokens).\n' \

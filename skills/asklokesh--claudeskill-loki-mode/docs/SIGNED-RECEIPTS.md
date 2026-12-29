@@ -12,7 +12,16 @@ Every `loki start` run seals `.loki/runs/<run id>/receipt.json`, and
 receipt hash, the event log it binds, any sealed file and the signature. Without
 a signature the hash proves nothing against a forger, who can rewrite the
 receipt and recompute it, so an unsigned receipt is refused by default (exit 3,
-UNSIGNED; `--allow-unsigned` accepts an intact one).
+UNSIGNED). For inspection, `loki verify --allow-unsigned` or
+`LOKI_VERIFY_ALLOW_UNSIGNED=1` can accept an intact unsigned receipt. Neither
+setting authorizes a deployment.
+
+When a repository lists public keys under `receipts.trusted_keys` in
+`loki.yaml`, Loki checks the builder against that list for merge coverage
+and deployment. A second machine can verify the receipt and its sealed log
+with the registered public key. The builder keeps its private key.
+Policy checks use the request recorded in the part of the event log covered
+by the receipt. Later observations cannot replace that request.
 
 **Signing is what closes that gap.** An Ed25519 signature over the receipt
 digest lets anyone who holds your public key confirm the receipt came from a
@@ -72,6 +81,14 @@ Both formats, and how to check each, are in [STATEMENT-SPEC.md](STATEMENT-SPEC.m
 The receipt is the statement of a run. Its format is published as a JSON schema, [schemas/statement.schema.json](../schemas/statement.schema.json), with a version field (`version`, today 3), so you can read and check a statement with your own tools: both commits, the label (`verdict`) and the version of the label definitions that decided it (`label_definition_version`), the adapter with its version and checksum (`adapter`), the model the building sessions were started with, by the name they were given, and the host the requests went to (`model_used`), the isolation tier the sessions ran in (`isolation`), the models of the checker's own roles with any override listed (`checker_roles`), each check with its source and its before and after results, and each acceptance line. A block that could not be filled says `{"unknown": "<reason>"}`; it is never left out. Receipts sealed before these blocks existed carry none of them and still verify.
 
 A change to the schema needs a version bump and a new line in `schemas/statement.schema.sha256`; a test compares the file's hash with the version. A receipt is signed with the local key named in `verification.kid`; what an outside identity signs is the pull request check above.
+
+## A signed workspace
+
+A workspace stores the statement in `.loki/milestones/<id>.composite/composite.json`. Keep the whole folder, including the child receipts. Verify it with `loki verify <path-to-composite.json>`. When transporting it, follow the public key instructions below. Check the signed business outcome as well as the integrity result. For example, a correctly signed report can say `NOT_PROVEN`. A library caller that checks only `verifyReceipt(...).verdict` has checked integrity and still needs the outcome and the deployment rules.
+
+The statement ties the goal and ordered changes to the participating commits and their individual receipts. For a configured workspace proof, it records the fixed script digest, named assertion, essential services and observations for each tested combination. Each observation includes the commit of every member and a digest of the output. Raw output and checkout locations are omitted from these observations. The proof must still match the current workspace settings before use in delivery.
+
+The statement records what the runner observed. It cannot establish that a test represents every customer need, that the runner was trustworthy or that these versions are serving customers. Use the [workspace exercise](WORKSPACES.md) to review the examples. For promotion, also check the [deployment result](DEPLOYMENT.md), including whether it was a rehearsal.
 
 ## Honest limits
 

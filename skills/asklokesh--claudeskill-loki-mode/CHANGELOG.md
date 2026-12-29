@@ -5,6 +5,132 @@ All notable changes to Loki Mode will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v13.108.0 - A new overview and workstream in Loki Hub
+
+### See what needs you
+
+- Open the Hub with `loki dashboard`. Home brings together pending decisions, running work, merged changes and the repositories behind them. Switch between Focus and Metrics or filter the workstream.
+- On desktop, open a task or a goal beside the list. Move to the next item, hide the list for more room or bring it back without closing the work. On smaller screens each item gets its own page.
+
+### Move through the Hub
+
+- Desktop navigation puts work, repositories, Montrics, live delivery and settings across the top. Use search to jump to a page or find work. Keyboard users can move through grouped results.
+- Light and dark themes share the same layout. Labels and symbols distinguish states. The Hub keeps existing access rules for starting work and reviewing decisions.
+
+## v13.107.0 - Usage and outcome reporting controls
+
+### Before you upgrade
+
+- Usage and run reports to PostHog are now on by default, including CI and containers. Set `DO_NOT_TRACK=1` before first use or run `loki telemetry off` first to prevent sending. Existing saved global opt-outs still apply.
+- To keep command counts without outcome reports, set `LOKI_ANALYTICS=off`. Older versions removed the setting when you disabled outcomes. If you used that command, set the variable before upgrading or run `loki telemetry analytics off` first. That command now saves an explicit off setting.
+- Inspect the settings with `loki telemetry status` and the field list with `loki telemetry show`. Reports use a random installation ID. They omit prompts, code, arguments, raw errors, repository names and private labels. Crash reports stay local. See [privacy](docs/PRIVACY.md).
+
+### Run outcomes and Hub metrics
+
+- Reports distinguish command exits from engine starts, receipt-matched results and missing evidence. They include execution context, broad project stack, checks, failure categories and GitHub result label operations when available.
+- The Hub reuses figures across its metrics summary and batches pull request history lookups.
+
+## v13.106.0 - Compare runs and see where the evidence ends
+
+### Run history
+
+- Compare two completed local runs (up to 8 MiB and 50,000 events each) with `loki status --compare <first-run-id> <second-run-id>`. Find the first recorded difference in stage outcomes or test results without sending logs to a model. Use `--json` for automation.
+- The Hub shows gaps in the event sequence and outcomes that were never recorded. When work resumes, the Hub timeline waits for a new recorded end.
+
+### Delivery
+
+- Before handing a build to the provider, `loki deploy --execute` checks the selected signed receipt again against the commit and the current checkout. A withdrawn or replaced receipt stops the handoff. Another machine can verify a sealed log using a trusted signer key.
+- Receipt summaries distinguish what was checked from what remains open.
+
+### GitHub intake
+
+- When you start one issue, Loki handles larger GitHub pull request lists and explains why it stopped when it cannot rule out duplicate work. A pull request number gets a direct suggestion to use `loki verify-pr`.
+
+## v13.105.0 - Check which orders arrived before advancing a rollout
+
+Two orders went out and two invoices came back. Did each customer get the right invoice? A local rehearsal can now check which operations arrived, catch a duplicate and stop the next step even when every service reports healthy.
+
+### Delivery across services
+- Set `phase_effects.match_operations` to `true` on every member before creating the rehearsal baselines. Loki compares private sender and receiver reports for the same move. Each expected operation needs exactly one settled result. Existing totals-only policies still work.
+- Both reports could leave out the same order. Use `loki deploy expectations FILE --json` on a separate list of expected operation IDs before the rehearsal. Set `phase_effects.expected_operations_sha256` to the resulting digest on every member to hold the rollout if the sender's list differs.
+- The Hub shows the counts and whether the IDs matched. Operation IDs and report paths stay out of the Hub response. If the accepted preview reports change during staging, Loki stops further steps and can reverse earlier ones. Rolling back code cannot undo payments or messages already sent.
+- These checks apply to phased local rehearsals. Your systems supply the reports. Loki cannot establish that the original list was complete. See `docs/DEPLOYMENT.md` for the report formats.
+
+### Customer journeys
+- Administrators can inspect the covered files, inputs and expected responses in the Hub's Checks tab. Use synthetic examples. If the check or its approval changed while the page was open, refresh before confirming or removing it.
+- On upgrade, Hub clients must send the current journey's `review` value with confirmation and removal requests. In the terminal, use `--review HASH` from `loki journeys list --json` for the same protection. Without it, terminal actions use the current definition.
+- Automatic delivery to a local rehearsal repeats the approved examples on preview before staging, and on staging before the production rehearsal. A wrong answer, missing response, redirect or changed deployment stops promotion. Production still requires a named approval.
+- During a rehearsal, automatic rollback requires a signed earlier pass for the matching deployment and journey. Reinstalling the same commit needs a fresh check. A manual check cannot establish rollback history.
+
+### Verification
+- If the independent verifier reports completion without saving its test, Loki can ask it once to save the missing file. This can cost an extra model call per verifier. If proof is still missing, the result stays unproven and identifies what Loki needs to do.
+- For some Go integer comparisons, either branch gives the same answer at equality. Loki now checks whether the tests catch both always applying the limit and never applying it.
+
+### Release downloads
+- The release workflow collects available npm and Linux image component lists in SPDX format before publishing the GitHub release. An unavailable list produces a warning and can be absent from the downloads.
+
+## v13.104.0 - Check the change across repositories and follow it to staging
+
+Try `loki tour --delivery`. A scripted store change goes through real local Git merges, preview, staging, a production plan held for review and rollback. The example uses no provider account or remote code host. Add `--json` to inspect the steps.
+
+### Workspaces
+- One goal can carry a shared test across services. The test must fail on the original commits, pass on the final commits and fail again with each essential change removed. The signed record names the commits at each step. Try the cancellation example in `docs/WORKSPACES.md`.
+- A workspace that adds an interface, moves its callers and then removes the old interface needs a second test under `integration.compatibility`. Run it from the starting versions through every change and back. The Hub shows which versions ran together and where a test failed.
+- Explicit UI label lists can use quoted phrases such as "Out of stock" without naming a new integration. Product names elsewhere in the request still need evidence.
+- A service name shared by two owners can no longer silently pick the first match in the service map. The Hub shows uncertain links. An interface change can wait for an unresolved caller.
+- A matching HTTP call in JavaScript or TypeScript and a uniquely declared OpenAPI route can suggest an additional caller. Review the match before including that service.
+- `loki workspace infer` can flag a caller whose latest commit removed an OpenAPI client configuration. Review the prior settings and the matching service before changing the plan. This hint is advisory.
+- An optional event report can suggest which service relies on another. The Hub shows who reported it and whether it is current. These suggestions do not authorize changes.
+- Independent services can work on matching file paths at the same time. A stopped worker stays stopped when a sibling finishes at the same instant. A restart checks the saved request, repository identities and spending record. The result counts changes separately from pull requests.
+- On a local restart an untouched home service can check a new note outside the planned files with its own change. A worker that already started keeps its original evidence. Ctrl+C and a stop request can cancel a worker during startup.
+
+### Verification and cost
+- Repository context stays separate from the requested outcome. An identifier in a handoff cannot silently become part of the acceptance criteria. A mismatched attachment is left out on resume. An inherited Git common directory from another checkout can no longer redirect the command to that repository.
+- The receipt records which command and working directory ran a check. Checks with the same title need a distinct recorded command to support the comparison. A help screen or a setup failure cannot stand in for a test that failed on the original change. Missing evidence for a required boundary can hold the result.
+- `loki verify` checks the outcome of a signed group of changes as well as its integrity. An intact record may still describe an unfinished goal.
+- For a repair whose whole request is one existing test, name the file and case in `[check: file > case]`. An unchanged assertion that fails before the fix and passes afterward can supply independent evidence on a signed run. Duplicate or edited cases do not qualify.
+- Use `LOKI_RECORD_PRIOR_TEST=1` when starting a single change and `loki verify RUN_ID --require-prior-test` to require a signed comparison with an unchanged test. A successful comparison covers the recorded case.
+- For simple integer limits and some changes that replace an input with a number, Loki checks whether tests distinguish the proposed result from plausible alternatives. A test process crashing on an alternative cannot establish that an assertion caught it.
+- For small, single-purpose changes, Loki can flag missing checks for explicitly listed character inputs and unused numeric arguments in simple Rust functions. It can use a short project description from the original commit. This does not establish coverage of arbitrary requirements.
+- A passing file can hide a skipped or replaced case. Supported test runners now check the original failing case and hold uncertain comparisons. Changing a helper that supplies inputs or expected answers can invalidate a test. Direct Rust integration tests with literal examples can provide evidence in simple root packages.
+- A fix can turn a test green by skipping the comparison. For supported checks in Python, JavaScript and Go, Loki can now replay the comparison in a separate checkout. A value used only for a failure message cannot stand in for the result. A weak test can still accept the wrong value.
+- With `loki start --spec FILE`, planning and independent verification now receive the edited criteria. The dry run shows the lines and file hash. A missing or incomplete independent check can hold a change even when the ordinary suite passes.
+- `loki spec lock` now records the full requirements file, including prose and shared API definitions. A local diff check holds when it cannot read a lock or reproduce the comparison. `loki verify --check-fresh` checks the locked source and record as well as Git.
+- In a standalone Node check, a passing project test can no longer cover a confirmed new failure in a supported package test that directly imports the change. Missing cases or an incomplete comparison can hold the result.
+- A standalone check can now hold a change that drops an existing test, rewrites its expected result or returns before an original comparison. Loki replays supported original tests on the changed code. If a requirement changed, review it separately and keep an independent check of the fix.
+- Use `loki verify --base main --no-llm --explain` to see how far test discovery reached. A fresh report requires the recorded base and head and a clean checkout during and after grading. Freshness alone says nothing about the outcome.
+- Browser checks keep trying the assigned port while looking for other listeners. The browser worker closes both debugging pipes after an early exit.
+- The first graceful stop of an interrupted run can now use the local signer before a receipt exists. A completed stop without a signed checkpoint cannot resume. Keep the work on its original branch and review it before starting again.
+- On restart, a named run must match the requested ID. A typo or a replacement `--spec` could previously release another pause. A refused recovery now returns a failure status to the caller. Use a new run to change the specification. `--no-pr` also prevents an attempt to open a pull request for work that already finished.
+- Resuming a run checks the original model selection and provider settings before starting another worker. A conflicting selection can stop a resume. Start a new run to change models. A recorded request cannot establish which weights a model service used.
+- A measured dollar stop counts toward a retry even when the worker saved a partial result. Previously measured charges remain visible when another call has no price. Verification calls now count toward a shared workspace budget. A missing price can stop new work. Active calls and provider estimates can still put the bill above the requested amount.
+- Checks for a moved function now consider whether existing callers still work. Only a narrowly defined move that preserves the earlier entry point can use the forwarding exception.
+- The release checks reject incomplete test schedules, inconsistent evaluation counts and replay data from a different engine. Cost comparisons keep missing prices and interrupted attempts visible.
+
+### Delivery and the Hub
+- `loki deploy program ID --plan --target NAME --environment preview` reviews signed steps and local blockers before a move. It never authorizes a release. It flags an interrupted start even if the pointer matches the expected build.
+- Automatic merging stays off by default. Unattended GitHub requests require a signed policy naming the expected GitHub App and a matching required check. A draft, a changed head or a failed status update holds the request. Repeated records cannot count as distinct successes. The Hub distinguishes a request from a confirmed merge.
+- A production decision identifies the target and the complete staged batch. A changed build, destination or policy can block promotion. Group recovery rechecks services already restored, including on retry. A service that remains unhealthy holds the rollback.
+- The runner checks who may continue a conversation after a restart. A reassigned ticket, withdrawn access or a missing connection can pause replies. Recover older conversations without an access record in their original Hub. See `docs/runner.md` before upgrading.
+- The Hub checks access again when someone acts. The browser cancels a pending export if it learns the session or access has changed before saving. Restoring a backup keeps work stopped and requires new sessions. A repeated click while an action is pending no longer sends the same form twice. Rollback records distinguish a defect, a policy change and an unknown cause.
+- An emergency stop still tries to cancel known requests when another delivery record cannot be read. Incomplete cancellation now produces a warning and blocks reactivation. Check the host directly before restarting.
+- An automatic rollback requires two distinct, dated failures of the same journey and deployment. A changed target, redeployment or changed check needs fresh observations. Confirm each recovery action separately.
+- The local workspace coordinator admits one service at a time. It rechecks earlier merges and holds a staging handoff if a recorded step is missing, repeated or out of order. This requires the local test host. Live workspace auto-merge is unavailable.
+- A local rehearsal can take a phased change through preview and staging and back in reverse. Start each service on its signed base and use a separate local health URL for every location. Retrying a complete sequence keeps its deployment IDs. This is unavailable for real providers, hosted previews and production.
+- The Hub and CLI distinguish returning to a build from restoring data. A failed restore check leaves recovery unconfirmed. Check pending messages and actions already taken by outside systems before retrying.
+- Phased local rehearsals can now wait for an application report before retrying or advancing. In Live, the owner can check unresolved requests separately from service health. Recovery remains available. The counts come from the operator and cannot authorize production.
+- A staged rehearsal checks the preview report again before admitting further work. A change can stop staging and reverse earlier steps. Dedicated phased locations reject direct moves that could break older callers. A confirmed refusal before activation is recorded separately from an unknown result.
+- The Hub history shows the shared move as well as the individual services. The source exercise `bash tests/min/delivery.sh --journey` follows two local merges through staging, a missing approval and rollback. It uses a scripted coding session, a simulated host and simulated production decisions.
+
+### Before upgrading
+- The package includes the commercial terms referenced by its license. See `docs/DEPLOYMENT.md` for an isolated local preview using the archive.
+- Repeat earlier local diff checks to record the requirements used. Older locks cover only named requirements. Review the complete source before running `loki spec sync` to upgrade a lock. Commit any required lock on the reviewed base. If an ignored lock is absent on another machine, a new standalone comparison can skip the check.
+- Before an automatic merge of runtime code, map the changed files to signed customer examples and confirm the journey again. Existing scripts still work for monitoring. See `docs/DEPLOYMENT.md` for the required HTTP examples and rollout limits.
+- Review pending merges at the host. A category allowed without an App ID needs a new signed decision with `--github-app-id` for unattended use. A matching name alone is insufficient.
+- Keep the existing history. An older workspace record without a signed goal outcome or the required transition checks needs fresh verification. Review the cost period before using `--fresh`.
+- Review each target again. For a rehearsal, check the owner and signed deployment record as well as the target settings. Older switches and approvals can lack the information needed for promotion or rollback. Establish a healthy baseline on the intended target, then stage the candidate. Read `docs/DEPLOYMENT.md` before changing an existing database or signing a new policy.
+- A signed result covers the behavior and commits it names. Keep automatic merging off for changes your policy cannot verify.
+
 ## v13.103.1 - A good check started through another program now counts
 
 ### Fixed

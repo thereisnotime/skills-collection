@@ -6,7 +6,16 @@ const ROOT = process.argv[2]!;
 const ui = join(ROOT, "packages/control-plane/ui/src");
 const model = await import(join(ui, "lib/model.ts"));
 const nw = await import(join(ui, "components/StartBox.tsx")).catch(() => null);
-const { createApp } = await import(join(ROOT, "packages/control-plane/src/server/app.ts"));
+const { createApp: openHub } = await import(join(ROOT, "packages/control-plane/src/server/app.ts"));
+// Every app owns a reconcile timer. A completed fixture must stop reading its repository before another one changes HOME.
+const hubs = new Set<() => void>();
+const createApp = (options: Parameters<typeof openHub>[0]) => {
+  const hub = openHub(options);
+  const close = () => { if (hubs.delete(close)) hub.close(); };
+  hubs.add(close);
+  return { ...hub, close };
+};
+const closeHubs = () => { for (const close of hubs) close(); };
 
 const out: string[] = [];
 const leg = (name: string, f: () => void | Promise<void>) => Promise.resolve().then(f).then(() => out.push(`PASS ${name}`), (e: Error) => out.push(`FAIL ${name}: ${e.message}`));
@@ -34,6 +43,18 @@ await leg("S2: nothing in the pages decides a list, counts one or keeps what was
   const { readdirSync } = require("node:fs") as typeof import("node:fs");
   const src = ["App.tsx", "api.ts", ...["lib", "components"].flatMap((d) => readdirSync(join(ui, d)).map((f) => `${d}/${f}`))].map((f) => [f, readFileSync(join(ui, f), "utf8")] as const);
   for (const [f, t] of src) { ok0(!/shelfOf|workCounts|goalShelf|goalNeedsYou|partOfGoal|countsWithGoals|loki-control-seen/.test(t), `${f} decides a list`); if (/getPrState\(/.test(t)) ok0(["lib/data.ts", "components/Goals.tsx"].includes(f), `${f} asks the route only this machine may`); }
+});
+await leg("A run trace explains gaps and the source of tool calls without inferring their exits", async () => {
+  const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js")), { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
+  const { TraceView } = await import(join(ui, "components/Run.tsx")), { traceOf } = await import(join(ROOT, "packages/control-plane/src/server/routes/safety.ts"));
+  const ts = "2026-01-01T00:00:01Z", run = "r1", session = "s1", what = "private-command";
+  const events = [{ run, ts, seq: 0, type: "run.started", data: {} }, { run, ts, seq: 2, type: "session.commands", data: { session_id: session, total: 7, commands: [{ what, tool: "Bash", seconds: 1 }] } }];
+  const draw = (t: unknown) => renderToStaticMarkup(createElement(TraceView, { t, runId: run }));
+  const partial = draw(traceOf(events));
+  for (const word of ["sequence has gaps", "No run end recorded", "Session summaries only", "Sessions reported 7", "outcome unknown"]) ok0(partial.includes(word), word);
+  const logged = draw(traceOf(events, undefined, undefined, {}, [], [], [{ run, ts, session, kind: "command", tool: "Bash", what, n: 1 }]));
+  ok0(logged.includes("Outside log") && logged.includes("Tool exits were not recorded") && !logged.includes("summaries only") && !(partial + logged).includes(what), "outside log is still not a tool exit");
+  ok0(draw(traceOf([])).includes("No events available"), "no recording is unknown");
 });
 await leg("S3: Mark as seen names the attempt on screen; a newer attempt is said and opened, nothing is hidden; once marked, who and when with a way back; nothing is drawn for work that waits on nobody", async () => {
   const { renderToStaticMarkup } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react-dom/server.js")), { createElement } = await import(join(ROOT, "packages/control-plane/ui/node_modules/react/index.js"));
@@ -224,7 +245,7 @@ await leg("roles: a workspace run refuses role models", async () => {
   eq(calls.length, n, "spawn count");
 });
 await leg("start: a repository named by its folder name resolves when the server folder is also a registered project", async () => {
-  const { planStart } = await import("../../../packages/control-plane/src/server/spawn.ts");
+  const { planStart } = await import(join(ROOT, "packages/control-plane/src/server/spawn.ts"));
   const name = ROOT.split("/").pop()!;
   const one = planStart({ target: "acme/api#42", repo: name }, [ROOT, ROOT, ROOT + "/"]);
   eq(one.ok && one.cwd, ROOT, "the same folder listed twice is one match");
@@ -471,6 +492,20 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const NP = ["one reviewer", "no passing check references a changed symbol in this change: alpha, beta, gamma", "pre red: 2 tests already failing on base", "a thing no rule knows about. It has a second sentence."];
     await seed("e10-q746partial", { exit: "done" }, { verdict: "NOT_PROVEN", not_proven: NP });
     await seed("e10-q746verified", { exit: "done" }, { verdict: "VERIFIED", not_proven: ["one reviewer", "full suite", "security scan", "a thing no rule knows about."] });
+
+    await leg("answer: a stale browser cannot answer a new attempt even if the question reads the same", async () => {
+      const run = "e10-q746again", same = { exit: "spec_conflict", spec_conflict_reason: CALC }, done = { verdict: "SPEC_CONFLICT" };
+      await seed(run, same, done);
+      const first = (await detail(run)).question.revision;
+      const events = [env(run, 4, "run.resumed", null, {}), env(run, 5, "stage.completed", "implement", same), env(run, 6, "run.completed", null, done)];
+      const r = await t.app.request("http://127.0.0.1/v1/ingest", { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1" }, body: JSON.stringify({ source: "q", run_id: run, events }) }, peer);
+      eq(r.status, 200, "second attempt");
+      const second = (await detail(run)).question.revision;
+      if (!first || !second || first === second) throw new Error("the question does not identify this attempt");
+      const late = await answer(run, { revision: first, answer: "Old answer" });
+      eq([late.status, (await late.json()).code, existsSync(join(adir, "q", run + ".answer.txt"))], [409, "question_changed", false], "no stale file");
+      eq((await answer(run, { revision: second, answer: "Current answer" })).status, 200, "fresh answer");
+    });
 
     await leg("question card (#746 C1): a stored model card is served through ingest; an old run gets its first sentence whole, never cut at calc.test.ts:7 or v1.2", async () => {
       const m = await detail("e10-q746model"), o = await detail("e10-q746old");
@@ -864,12 +899,64 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
       if (/<img|<script|href="javascript/i.test(h) || /<[^>]*\sonerror=/i.test(h.replace(/="[^"]*"/g, '=""')) || !h.includes("&lt;img src=x onerror=alert(1)&gt;")) throw new Error(`${w}: server text became markup or a link, or was not shown as text`);
     }
   });
+  await leg("teams: a file is saved only under the sign-in and access that asked for it", async () => {
+    const api = await import(join(ui, "api.ts")), detail = await import(join(ui, "lib/detail.ts")), card = await import(join(ui, "lib/card.ts"));
+    const g = globalThis as { localStorage?: unknown; document?: unknown }, real = globalThis.fetch, kept = [g.localStorage, g.document], saved: string[] = [];
+    let user = "first";
+    try {
+      g.localStorage = { getItem: () => user };
+      g.document = { createElement: () => ({ download: "", click() { saved.push(this.download); }, remove() {} }), body: { appendChild() {} } };
+      globalThis.fetch = Object.assign(async () => new Response("Title\nOrder\n"), { preconnect() {} });
+      const files: [string, () => Promise<void>][] = [
+        ["loki-audit.jsonl", () => api.downloadAudit("jsonl")],
+        ["montrics.csv", () => api.downloadMontricsCsv("/v1/montrics.csv")],
+        ["receipt-run.json", () => detail.downloadReceipt("shop", "run")],
+        ["loki-receipt-run.pdf", () => card.saveCardPdf("shop", "run", { repo: true, ask: true, cost: true })],
+        ["work.csv", () => api.downloadWorkCsv({}, ["ready", "merged"])],
+      ];
+      for (const [name, read] of files) {
+        await read(); eq(saved.splice(0), [name], "one file while allowed");
+        for (const change of [() => api.forgetAnswers(), () => { user += "x"; }]) {
+          const pending = read();
+          change();
+          eq([await pending.then(() => "saved", (e: Error) => e.message), saved], ["Your access changed. Reload your work before exporting again.", []], name);
+        }
+      }
+    } finally { globalThis.fetch = real; [g.localStorage, g.document] = kept; }
+  });
+  await leg("teams: opening a run asks for local files only as the Hub owner, and still reads an allowed runner check", async () => {
+    const ten = await import(join(ROOT, "packages/control-plane/src/db/tenancy.ts")), api = await import(join(ui, "api.ts"));
+    const g = globalThis as { localStorage?: unknown }, kept = g.localStorage, real = globalThis.fetch;
+    const paths = ["previews", "app-proof", "app-proof/run", "checks", "result"];
+    try {
+      for (const mode of ["owner", "here", "shared", "older"]) {
+        const hub = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: mode !== "shared", tenancy: true, token: "test-owner-files" });
+        ten.createOrg(hub.db, { id: "shop" });
+        ten.createUser(hub.db, { id: "reader" });
+        ten.setMembership(hub.db, { orgId: "shop", userId: "reader", role: "viewer" });
+        const token = mode === "owner" ? "test-owner-files" : ten.createToken(hub.db, { orgId: "shop", userId: "reader", name: "reader" }).token;
+        g.localStorage = { getItem: () => token };
+        const sent: string[] = [];
+        globalThis.fetch = (async (url: string) => {
+          if (url.endsWith("/v1/whoami")) {
+            if (mode === "older") return Response.json({ kind: "user", role: "viewer", scopes: ["runs:read"] });
+            return hub.app.request("http://127.0.0.1/v1/whoami", { headers: { host: "127.0.0.1", authorization: "Bearer " + token } }, peer);
+          }
+          sent.push(url.split("/sample/run/")[1]!);
+          return Response.json({});
+        }) as typeof fetch;
+        for (const part of paths) await api.get("/v1/runs/sample/run/" + part).catch((e: unknown) => { if (!(e instanceof Error && e instanceof api.HttpError && "status" in e && e.status === 403)) throw e; });
+        eq(sent, paths.slice(mode === "owner" ? 0 : mode === "here" ? 3 : 2), mode);
+        hub.close();
+      }
+    } finally { g.localStorage = kept; globalThis.fetch = real; }
+  });
   await leg("stream (E1): a tenancy-guard 403 on /v1/stream stops the stream and never shows the service as down; a 403 with no code still counts", async () => {
     const stream = await import(join(ui, "lib/stream.ts"));
     const real = globalThis.fetch;
     const run = async (body: string): Promise<{ calls: number; down: number }> => {
       let calls = 0, down = 0;
-      globalThis.fetch = (async () => { calls++; return new Response(body, { status: 403, headers: { "content-type": "application/json" } }); }) as typeof fetch;
+      globalThis.fetch = Object.assign(async () => { calls++; return new Response(body, { status: 403, headers: { "content-type": "application/json" } }); }, { preconnect() {} });
       const stop = stream.watchHub({ run: () => {}, down: () => { down++; } }, 5);
       await new Promise((r) => setTimeout(r, 80)); stop(); await new Promise((r) => setTimeout(r, 10));
       return { calls, down };
@@ -1083,7 +1170,7 @@ await leg("missing: an uncoded 404 says out of date only when /health shows a di
     const failed = page("overview", { verdict: "FAILED", effective_verdict: "FAILED", display_label: "FAILED" });
     if (/>Open the pull request<\/button>/.test(failed) || !failed.includes("Loki opens a pull request only for work labelled")) throw new Error("a FAILED run offers to open a pull request, or does not say why it cannot");
     // One story (2026-12-23): the page reads the server's one answer. Red if the to check button comes back when nothing is left to do, or if an unmeasured run counts zero proven.
-    const told = (delivery: object, more: object = {}, over2: object = {}) => page("overview", over2, { result: { ...result, actions: [], lines: { ...result.lines, delivery: { url: null, at: null, can_open: false, say: "", ...delivery }, ...more } } });
+    const told = (delivery: object, more: object = {}, over2: Record<string, unknown> = {}) => page("overview", over2, { result: { ...result, actions: [], lines: { ...result.lines, delivery: { url: null, at: null, can_open: false, say: "", ...delivery }, ...more } } });
     const merged = told({ state: "merged", url: "https://github.com/o/r/pull/112", at: "2026-12-23T22:09:37Z", say: "Pull request #112 was merged." }, { nothing: true, next: "Nothing to do: the pull request was merged", done: "all 5 things asked for are proven. Checked again 2026-12-24T03:35:26.516Z: nothing needed to change" }, { acceptance: ["a", "b"].map((line) => ({ line, status: "waiting", checks: 0, reason: null })) });
     for (const no of ["things to check</a>", "No pull request was opened.", ">Open the pull request<", "lk-btn lk-main", "0 of 2", "2026-12-24T03:35", "It is fair</button>", "draft pull request"]) ok0(!merged.includes(no), `a merged piece still says: ${no}`);
     for (const yes of ["https://github.com/o/r/pull/112", 'data-state="merged">Merged</span>', ">See the pull request</a>", "Not checked line by line", "Checked again ", "What was not proven when it ended"]) ok0(merged.includes(yes), `a merged piece does not say: ${yes}`);
@@ -1677,8 +1764,8 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
   });
   await leg("GAP TESTED: the decisions list draws the three groups, every item keeps its posting buttons, and the fix button counts only helpable items", () => {
     const dec = { source_id: "s", run_id: "r", display_label: "TESTED", decidable: true, receipt_sha256: "f".repeat(64), pr_url: null, all_fair: false, decisions: [], ready: null,
-      items: [finding(), finding({ id: "f2", raw: "reviewer finding still open after the fix: DEFECT: needs a secret.", advice: { next: "Add the key.", can_another_run_help: false, why: "it needs a secret" } }), question(), note()].map((c) => ({ id: c.id, kind: c.kind, plain: c.plain, file: c.file, raw: c.raw, decision: null, decided_by: null, decided_at: null, note: null, ...(c.advice ? { advice: c.advice } : {}) })) };
-    const checks = [finding(), finding({ id: "f2", raw: dec.items[1].raw }), question(), note()];
+      items: [finding(), finding({ id: "f2", raw: "reviewer finding still open after the fix: DEFECT: needs a secret.", advice: { next: "Add the key.", can_another_run_help: false, why: "it needs a secret" } }), question(), note()].map((c) => ({ id: c.id, kind: c.kind, plain: c.plain, file: c.file, raw: c.raw, decision: null, decided_by: null, decided_at: null, note: null, ...("advice" in c && c.advice ? { advice: c.advice } : {}) })) };
+    const checks = [finding(), finding({ id: "f2", raw: dec.items[1]!.raw }), question(), note()];
     const fix = { can: true, whyNot: null, busy: false, onFix: () => {}, note: "This continues the draft." };
     const h = renderToStaticMarkup(createElement(ci.DecisionsView, { dec, checks, busy: false, msg: null, onDecide: () => {}, onReady: () => {}, onSendBack: () => {}, fix }));
     const t = text(h), a = t.indexOf("Loki can fix 1"), b = t.indexOf("Needs your decision 2"), c = t.indexOf("Notes: 1, 1 not decided yet");
@@ -1778,12 +1865,12 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     ok(shell({ title: "Pull request checks", canStart: false }).includes("Pull request checks</h1>"), "page title");
   });
   await leg("frame D7: the palette opens Pull request checks, Get started and What is real today once each, Changes and Goals are not in it, and every row that goes somewhere opens a page of its own", () => {
-    const a = pal.paletteActions({ repos: [], org: false, onNew: () => {}, onToggleTheme: () => {} }) as { label: string }[];
+    const a = pal.paletteActions({ repos: [], org: false, onNew: () => {}, onToggleTheme: () => {} }) as { label: string; group?: string; go: () => void }[];
     eq(["Pull request checks", "Changes", "Changes overview", "Get started", "Deploy and connect", "What is real today", "Goals"].map((l) => a.filter((x) => x.label === l).length), [1, 0, 0, 0, 0, 1, 0], "rows");
     const g = globalThis as { location?: { hash: string } }, was = g.location, at: string[] = [];
-    try { for (const x of a as { group?: string; go: () => void }[]) if (x.group === "Go to") { g.location = { hash: "" }; x.go(); at.push(g.location.hash); } } finally { g.location = was; }
+    try { for (const x of a) if (x.group === "Go to") { g.location = { hash: "" }; x.go(); at.push(g.location.hash); } } finally { g.location = was; }
     eq([new Set(at).size === at.length, at.filter((h) => h !== "#home" && router.parse(h).view === "needs")], [true, []], "an address twice, or one that opens no page");
-    ok(["Keys"].every((g) => a.some((x) => (x as { group?: string }).group === g)) && a.filter((x) => (x as { group?: string }).group === "Keys").length >= 5, "the keys are listed in the palette");
+    ok(["Keys"].every((g) => a.some((x) => x.group === g)) && a.filter((x) => x.group === "Keys").length >= 5, "the keys are listed in the palette");
     const st = readFileSync(join(ui, "components/Settings.tsx"), "utf8"); ok(st.includes("<Connect />") && st.includes("<Real />"), "Connections and What is real today are in Settings, not pages");
   });
   await leg("frame D9: Settings shows the process ids only under Details", () => {
@@ -2016,6 +2103,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
 
   // The Hub's own server with work in it: a folder with no remote, a repository, four pieces of work of which three share one change, and a repository
   // known only from its record. HOME is a folder of this fixture's own, so no real record is read or written.
+  closeHubs();
   const { mkdtempSync, realpathSync, rmSync, writeFileSync } = await import("node:fs");
   const { sourceId } = await import(join(ROOT, "packages/control-plane/src/shipper/ship.ts"));
   const box = realpathSync(mkdtempSync(join((await import("node:os")).tmpdir(), "loki-d-"))), plain = join(box, "plain-folder"), was = { home: process.env.HOME, tmp: process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES };
@@ -2047,12 +2135,14 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
   });
 
   await leg("needs: ?repo=owner/name keeps the cards stored as github.com/owner/name", async () => {
-    const t = createApp({ dbPath: ":memory:", repoDir: ROOT, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
+    const t = createApp({ dbPath: ":memory:", repoDir: plain, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
+    try {
     const call = async (path: string, body?: unknown) => (await t.app.request(`http://127.0.0.1${path}`, { method: body ? "POST" : "GET", headers: { host: "127.0.0.1", "content-type": "application/json" }, ...(body ? { body: JSON.stringify(body) } : {}) }, peer)).json();
     const ev = (seq: number, type: string, d: Record<string, unknown>) => ({ v: 1, seq, ts: new Date().toISOString(), run: "w1", type, stage: null, data: d });
     await call("/v1/ingest", { source: "s1", run_id: "w1", events: [ev(0, "run.started", { provider: "claude", model: "haiku", task_source: "text", origin_repo: "github.com/acme/shop" }), ev(1, "watch.paused", { why: "it read a key" })] });
     const cards = async (q: string) => ((await call(`/v1/needs${q}`)) as { items: { id: string }[] }).items.filter((i) => i.id.startsWith("watch:")).length;
     eq([await cards(""), await cards("?repo=github.com%2Facme%2Fshop"), await cards("?repo=acme%2Fshop"), await cards("?repo=ACME%2FShop"), await cards("?repo=shop"), await cards("?repo=other%2Fshop")], [1, 1, 1, 1, 1, 0], "both forms of the repository's name");
+    } finally { t.close(); }
   });
   await leg("frame D12b: the repository filter of the work index finds work in a folder with no git remote by the folder's name, only for a reader who may see it", async () => {
     const total = async (repo: string): Promise<number> => { const a = await ask(`/v1/work?state=all&repo=${repo}`); if (typeof a.total !== "number") throw new Error(`no list: ${JSON.stringify(a).slice(0, 200)}`); return a.total; };
@@ -2150,7 +2240,6 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       return { ...g, states: { queued: 0, running: 0, waiting: 1, ready: 1, merged: 0, closed: 0, all: 2 }, work: listed, total: listed.length, runs: work.length, results: { ...g.results, pieces: 2, ended: 2, verified: 0, unchecked: 1, spend_usd: 2.5, unpriced: 0 }, facets: q.state ? { repos: ["acme/api", "acme/web"].map((value) => ({ value, n: 1 })), people: [] } : { actors: one(), models: one("a-model"), runners: one(), repos: one("acme/api", "acme/web") } }; // asked by state it is the work index, whose facets are plain lists
     };
     const one = (...v: string[]) => ({ values: v.map((value) => ({ value, n: 1 })), more: false });
-    const file = (p: string): Response => new Response(Bun.file(join(dist, p === "/" ? "index.html" : p)));
     const json = (x: unknown, status = 200): Response => new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json" } });
     // Montrics from fixed data: six numbers, each with exactly as many rows as it counts. `montricsPlant` drops one delivered row so a number and its list differ.
     const MON: [string, string, number, string, string][] = [["delivered", "Delivered", 11, "11", "work"], ["kept", "Kept: reviewed or checked, and still standing", 2, "Not enough yet: 2 of 3 settled (10 are needed)", "work"], ["waiting", "Waiting now", 4, "4", "work"],
@@ -2180,7 +2269,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       return null;
     };
     let learnReads = 0, learnRefuse = false; const learnPosts: string[] = [];
-    const fixed = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (q) => {
+    const fixed = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: (q) => {
       const u = new URL(q.url);
       const mon = montricsAs(u); if (mon) return mon;
       if (u.pathname === "/v1/learning") { learnReads++; return json(learnAnswer()); }
@@ -2189,10 +2278,11 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
       if (u.pathname === "/v1/verify-pr/setup") return json({ repo: u.searchParams.get("repo"), default_branch: "main", installed: u.searchParams.get("repo") === "acme/web" ? { version: "11.249.0", no_action: false, runs_on: null, require_verified: false } : null, version: "11.250.0", file: vp.initWorkflow("11.250.0"), file_no_action: vp.initWorkflow("11.250.0", { runsOn: "ubuntu-latest" }), link: vp.newFileLink("github.com", "acme/api", "main", vp.initWorkflow("11.250.0")), fit: null });
       if (u.pathname === "/v1/stream") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(": open\n\n")) }), { headers: { "content-type": "text/event-stream" } });
       if (u.pathname === "/v1/work") return json(workAs(u));
-      return u.pathname in answers ? json(answers[u.pathname]) : u.pathname.startsWith("/v1/") ? json({ error: "not found" }, 404) : file(u.pathname);
+      return u.pathname in answers ? json(answers[u.pathname]) : newer.hubAsset(dist, u.pathname);
     } });
-    // The empty Hub is the real server on an empty store, started in this checkout's own folder: the state a new person opens.
-    const empty = createApp({ dbPath: ":memory:", uiDir: dist, repoDir: ROOT, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
+    // A separate, empty folder. Opening a real GitHub checkout here would create a machine record for it in the other Hub's repository list.
+    const fresh = join(box, "fresh-checkout"); mkdirSync(fresh);
+    const empty = createApp({ dbPath: ":memory:", uiDir: dist, repoDir: fresh, loopbackOnly: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
     const real = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: empty.app.fetch });
     const busy = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: worked.app.fetch });
     // The same fixed answers, except that the goals read never answers: the rest of the Hub must draw without it.
@@ -2231,6 +2321,262 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
     };
     const snap = async (p: { screenshot: (o: unknown) => Promise<unknown> }, name: string): Promise<void> => { if (shots) { mkdirSync(shots, { recursive: true }); await p.screenshot({ path: join(shots, `${name}.png`) }); } };
     try {
+      await leg("knowledge: the repository, including a phone reload, only asks for its own facts and separates ambiguous trace evidence", async () => {
+        const p = await b.newPage({ viewport: { width: 1280, height: 900 }, hasTouch: true, reducedMotion: "reduce" });
+        p.setDefaultTimeout(10_000);
+        const reads: string[] = [];
+        const sources = ["other/api", "acme/api"].map((name) => ({ name, id: name, kind: "code", synced_at: null, commit: "abc", items: { current: 1, stale: 0, retired: 0 }, behind: false, note: null }));
+        const risk = { from: "acme/cart", to: "acme/api", kind: "unresolved", name: "Ambiguous trace service name", path: "checkout.json", line: 4 };
+        try {
+          await p.route("**/v1/knowledge", (r: any) => r.fulfill({ json: { sources, edges: [], unresolved: [risk] } }));
+          await p.route("**/v1/knowledge/facts*", (r: any) => {
+            const source = new URL(r.request().url()).searchParams.get("source") ?? "all";
+            reads.push(source);
+            const title = source === "acme/api" ? "Reservations expire after 15 minutes" : "Price discounts include VAT";
+            return r.fulfill({ json: { facts: [{ id: "a", state: "current", kind: "decision", source, title, text: title, date: "2026-01-01", commit: null, url: null, path: null }], total: 1, measured: null, next_cursor: null } });
+          });
+          for (const width of [1280, 375]) {
+            if (width === 1280) await p.goto(`${F}#repo/acme%2Fapi/knowledge`);
+            else { await p.setViewportSize({ width, height: 812 }); await p.reload(); }
+            await p.getByText("Reservations expire after 15 minutes", { exact: true }).first().waitFor();
+            await p.getByRole("button", { name: /Service dependencies/ }).first().click();
+            await p.getByText(/checkout\.json:4/).first().waitFor();
+            await p.getByText("Needs review", { exact: true }).first().evaluate((e: HTMLElement) => e.scrollIntoView({ block: "center" }));
+            ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `service map fits ${width}`);
+            await snap(p, `service-map-${width}`);
+          }
+          // No warning between adjacent controls. A larger touch target for the second used to cover the center of the first.
+          await p.route("**/v1/knowledge", (r: any) => r.fulfill({ json: { sources, edges: [], unresolved: [] } }));
+          await p.reload();
+          await p.getByText("Reservations expire after 15 minutes", { exact: true }).first().waitFor();
+          const dependencies = p.getByRole("button", { name: /Service dependencies/ }).first();
+          const sourcesButton = p.getByRole("button", { name: /Where it comes from/ }).first();
+          await dependencies.tap();
+          eq(await dependencies.getAttribute("aria-expanded"), "true", "touch opens the dependency map");
+          eq(await sourcesButton.getAttribute("aria-expanded"), "false", "the source list stays closed");
+          await dependencies.tap();
+          await sourcesButton.tap();
+          eq(await sourcesButton.getAttribute("aria-expanded"), "true", "the source list opens separately");
+          eq(reads, ["acme/api", "acme/api", "acme/api"], "never asks for every source or a different owner");
+        } finally { await p.close(); }
+      });
+      await leg("journeys: the phone sends the displayed review, drops stale controls and takes the next review only after a successful read", async () => {
+        const page = await open(`${F}#repo/acme%2Fapi/checks`, 375, "light", "[data-testid=journey]");
+        const section = page.locator("[data-testid=journeys]"), sent: unknown[] = [];
+        const press = (name: string) => section.getByRole("button", { name, exact: true }).click();
+        const next = journeysFixed() as any;
+        const body = "x".repeat(4096);
+        next.journeys[0].review = "c".repeat(64);
+        next.journeys[0].coverage.cases[0].body = body;
+        let unavailable = true;
+        try {
+          await page.route(/\/v1\/ship\/journeys[?/]/, (r: any) => {
+            const req = r.request();
+            if (req.method() === "GET") return r.fulfill(unavailable ? { status: 503, json: { error: "Read failed." } } : { json: next });
+            sent.push([new URL(req.url()).pathname, req.postDataJSON()]);
+            return r.fulfill({ json: { ok: true, say: "Done." } });
+          });
+          await press("Confirm");
+          await section.getByRole("button", { name: "Try again" }).waitFor();
+          eq(await section.locator("[data-testid=journey]").count(), 0, "a failed refresh hides the old review");
+          unavailable = false;
+          await press("Try again");
+          await section.locator("pre").first().waitFor();
+          eq(await section.locator("pre").first().textContent(), body, "the complete response");
+          eq(await section.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth), true, "the review fits a phone");
+          await press("Remove");
+          await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+          await section.getByText("Done.", { exact: false }).first().waitFor();
+          eq(sent, ["confirm", "remove"].map((verb, i) => ["/v1/ship/journeys/" + verb, { repo: "acme/api", id: "export", review: (i ? "c" : "b").repeat(64) }]), "the exact review for each action");
+        } finally { await page.close(); }
+      });
+      await leg("delivery: a later PR follows its revision through merge, staging, a failed refresh and recovery without an external request", async () => {
+        const page = await b.newPage({ viewport: { width: 1280, height: 920 }, reducedMotion: "reduce" });
+        page.setDefaultTimeout(4_000);
+        const errors: string[] = [], sent: string[] = [], pr = "https://github.com/acme/shop/pull/7";
+        const head = "1".repeat(40), merged = "2".repeat(40), staged = "3".repeat(40);
+        const view = deliveryFixed() as any, change = view.changes[0];
+        Object.assign(view, { repo: "github.com/acme/shop", can: ["off"], state: { ...view.state, on: true } });
+        Object.assign(change, { pr_url: pr, head, armed_head: head, run_id: "rounds", steps: change.steps.slice(0, 1) });
+        const { needsOfDelivery } = await import(join(ROOT, "packages/control-plane/src/server/routes/needs.ts"));
+        let unavailable = false, approver = "ana", denied = false;
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        try {
+          await page.route("**/*", (r: any) => {
+            const u = new URL(r.request().url());
+            if (u.origin !== new URL(standIn.url).origin || r.request().method() === "POST") { sent.push(u.pathname); return r.abort(); }
+            if (u.pathname === "/v1/runs/s/rounds/result") return r.fulfill({ json: { odd: null, actions: [], lines: {
+              label: "VERIFIED", done: "The totals are rounded.", left: "", left_items: [], left_raw: null, left_count: 0, ended: "finished", can_rerun: false,
+              command: null, who: "you", next: "Review and merge the pull request", delivery: { state: change.merged_at ? "merged" : "open", url: pr, at: change.merged_at ?? null, can_open: false, say: "Pull request #7." },
+            } } });
+            if (u.pathname === "/v1/ship/delivery" && u.searchParams.get("repo") === "acme/shop") return r.fulfill(unavailable ? { status: 503, json: { error: "Delivery read failed.", code: "unreadable" } } : { json: view });
+            if (u.pathname === "/v1/needs" && view.batches[0]) {
+              if (denied) return r.fulfill({ status: 403, json: { error: "Approval access ended." } });
+              const queue = needsOfDelivery("acme/shop", { ...view, failing: [], taken_back: [], batches: view.batches.slice(0, 1) }, approver).map((n: any) => ({ ...n, group: "yes" }));
+              return r.fulfill({ json: { total: 1, count: 1, items: [], queue, next_cursor: null, can: { answer: true } } });
+            }
+            return r.continue();
+          });
+          await page.goto(`${standIn.url}#run/s/rounds`);
+          await page.getByText("Loki requested automatic merge.", { exact: false }).first().waitFor();
+          const body = () => page.locator("body").innerText();
+          const text = await body();
+          ok0(!/Waiting for a person to review|Review and merge the pull request|Ready to merge|Put it live|Put it in staging/.test(text) && text.includes(head.slice(0, 7)), text);
+          await page.locator("[data-testid=delivery-steps] button").click();
+          await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+          await snap(page, "delivery-requested");
+          Object.assign(change, { state: "waiting_for_yes", armed_head: null, merge_commit: merged, merged_at: ago(1), say: "Waiting for a yes.", steps: [] });
+          view.state.targets = ["shop"];
+          view.batches = [{ commit: staged, target_sha256: "d".repeat(64), changes: ["7"], target: "shop", approvers: ["ana"], say: "Waiting for a yes." }, { commit: head, changes: ["8"], target: "other", approvers: [], say: "Unrelated." }];
+          await page.setViewportSize({ width: 390, height: 844 });
+          await page.reload();
+          const link = page.getByRole("link", { name: "Review this build for production" });
+          await link.waitFor();
+          const mobile = await body();
+          ok0(mobile.includes(merged.slice(0, 7)) && mobile.includes(staged.slice(0, 7)) && mobile.includes("Production needs approval") && !mobile.includes("Unrelated."), mobile);
+          eq(decodeURIComponent(await link.getAttribute("href")), `#home?open=delivery:acme/shop:shop:${staged}`, "the actual batch, which can contain later changes");
+          eq(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, "fits the phone");
+          await link.scrollIntoViewIfNeeded(); await snap(page, "delivery-staged-phone");
+          unavailable = true;
+          await page.getByRole("button", { name: "Read again", exact: true }).first().click();
+          await page.getByText("Delivery could not be read", { exact: false }).first().waitFor();
+          eq(await link.count(), 0, "a failed refresh cannot leave approval available");
+          unavailable = false;
+          await page.getByRole("button", { name: "Try again", exact: true }).first().click();
+          await link.waitFor();
+          await link.click();
+          const panel = page.locator("aside").filter({ hasText: "Target shop, build 333333333333." });
+          const press = (name: string) => panel.getByRole("button", { name, exact: true }).first().click();
+          const box = panel.getByRole("textbox", { name: "Type production to confirm" });
+          const refresh = () => page.evaluate(() => window.dispatchEvent(new Event("loki-hub-changed")));
+          await press("Put it live");
+          await box.fill("prod");
+          eq(await panel.locator("form button[type=submit]").isDisabled(), true, "full confirmation required");
+          await box.fill("production");
+          eq(await panel.locator("form button[type=submit]").isEnabled(), true, "ready");
+          view.batches[0].rehearsal = true;
+          view.batches[0].target_sha256 = "a".repeat(64);
+          await refresh();
+          await panel.getByText("Rehearse production locally?", { exact: false }).first().waitFor();
+          eq(await box.count(), 0, "new policy dismisses the previous confirmation");
+          await press("Rehearse production");
+          eq(await box.inputValue(), "", "rehearsal starts with no typed approval");
+          await snap(page, "delivery-rehearse-phone");
+          await box.fill("production");
+          approver = "other";
+          await refresh();
+          await panel.getByText("The yes to production comes from ana.", { exact: true }).waitFor();
+          eq(await box.count(), 0, "a changed sign-in cannot submit a previous approval");
+          denied = true;
+          await refresh();
+          await page.getByText("Could not refresh:", { exact: false }).first().waitFor();
+          eq([await panel.count(), (await body()).includes("Staging rehearsal passed for shop")], [0, false], "a refused read drops the old inbox");
+          eq([errors, sent], [[], []], "no browser errors, mutations or external requests");
+        } finally { await page.close(); }
+      });
+      await leg("production: a refreshed plan has its own confirmation and a read-only plan never submits", async () => {
+        const page = await b.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+        page.setDefaultTimeout(4_000);
+        const requests: any[] = [], errors: string[] = [];
+        let can = true;
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        try {
+          await page.route("**/v1/ship/plan?*", async (r: any) => {
+            const got = await r.fetch(), plan = await got.json();
+            if (requests.length) { plan.digest = "a".repeat(64); plan.plans[0].commit = "b".repeat(40); }
+            plan.can_decide = can;
+            return r.fulfill({ json: plan });
+          });
+          await page.route("**/v1/ship/to", (r: any) => {
+            requests.push(r.request().postDataJSON());
+            return r.fulfill({ status: 409, json: { code: "plan_changed", error: "The plan changed since you looked. Read it again." } });
+          });
+          await page.goto(`${standIn.url}#deploys?open=github.com%2Facme%2Fshop%7Cweb&at=production`);
+          const start = page.getByRole("button", { name: "Put it live", exact: true });
+          await start.click();
+          const box = page.getByRole("textbox", { name: "Type production to confirm" }), yes = page.locator("[data-testid=put] form button[type=submit]");
+          await box.fill("production"); await yes.click();
+          await page.getByText("bbbbbbbbbbbb", { exact: true }).waitFor();
+          eq([requests.length, requests[0].environment, await box.inputValue(), await yes.isDisabled()], [1, "production", "", true], "a decision cannot carry over to another build");
+          await snap(page, "production-changed");
+          can = false;
+          await page.reload(); await start.click();
+          await page.getByText("Only the owner of this Hub can move a build here.", { exact: true }).waitFor();
+          eq([await box.count(), await yes.count(), requests.length, errors], [0, 0, 1, []], "owner required");
+        } finally { await page.unrouteAll({ behavior: "wait" }); await page.close(); }
+      });
+      await leg("workspace: a signed goal shows the exact commits of each check, a hold, and no old evidence after a refused read", async () => {
+        const page = await b.newPage({ viewport: { width: 1280, height: 920 }, reducedMotion: "reduce" });
+        page.setDefaultTimeout(6_000);
+        const errors: string[] = [];
+        const members = [{ id: "acme/api", base: "a".repeat(40), head: "b".repeat(40) }, { id: "acme/shop", base: "c".repeat(40), head: "d".repeat(40) }];
+        const see = (phase: string, without?: string) => {
+          const red = phase === "base" || !!without;
+          return { phase, without, commits: Object.fromEntries(members.map((m) => [m.id, phase === "base" || m.id === without ? m.base : m.head])), exit: red ? 1 : 0, result: red ? "assertion" : "pass" };
+        };
+        const observations = [see("base"), see("final"), ...members.map((m) => see("without", m.id))];
+        let checks: any = { checked: true, name: "Checkout", held: null, members, observations };
+        page.on("pageerror", (e: Error) => errors.push(e.message));
+        try {
+          await page.route(`**/v1/programs/${newer.GOAL}*`, async (r: any) => {
+            if (new URL(r.request().url()).pathname.endsWith("/plan")) return r.continue();
+            const goal = await (await r.fetch()).json();
+            return r.fulfill({ json: { ...goal, workspace_checks: checks } });
+          });
+          await page.goto(`${standIn.url}#goal/${newer.GOAL}`);
+          const box = page.locator("[data-testid=goal-workspace]");
+          await box.getByText("Without the change in acme/api", { exact: true }).click();
+          const text = await box.innerText();
+          ok0(text.includes("Signed record checked") && text.includes("Failed as expected") && text.includes(members[0]!.base) && text.includes(members[1]!.head), text);
+          await box.evaluate((el: HTMLElement) => el.scrollIntoView({ block: "center" }));
+          await snap(page, "workspace-checked");
+          const held = "The candidate did not pass the named assertion on the final commits.";
+          checks = { ...checks, held, observations: [observations[0], { ...observations[1], result: "assertion", exit: 1 }] };
+          await page.setViewportSize({ width: 390, height: 844 }); await page.reload();
+          await box.getByText(held, { exact: false }).waitFor();
+          await box.getByText("Final", { exact: true }).first().click();
+          eq((await box.innerText()).includes("Passed"), false, "no pass for a failed final check");
+          await box.evaluate((el: HTMLElement) => el.scrollIntoView({ block: "center" }));
+          eq(await box.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), true, "commits fit on a phone");
+          await snap(page, "workspace-held-phone");
+          const [api, shop] = members, expansion = "e".repeat(40);
+          const stages = [
+            [undefined, undefined, api!.base, shop!.base], [api!.id, "expand", expansion, shop!.base],
+            [shop!.id, "update", expansion, shop!.head], [api!.id, "retire", api!.head, shop!.head],
+          ];
+          const both = [...stages, ...stages.toReversed().slice(1)].map(([, , version, web], i) => {
+            const [service, change] = stages[i <= 3 ? i : 7 - i]!;
+            return { phase: i <= 3 ? "forward" : "reverse", service, change, exit: 0, result: "pass",
+              commits: { [api!.id]: version, [shop!.id]: web } };
+          });
+          checks = { checked: true, name: "Checkout", held: null, members: [{ ...api, expanded: expansion }, shop], steps: 3,
+            observations: [observations[0], { ...see("expanded"), commits: both[2]!.commits }, ...observations.slice(1), ...both] };
+          await page.reload();
+          const forward = box.getByRole("list", { name: "Upgrade" }), reverse = box.getByRole("list", { name: "Rollback" });
+          await forward.getByText("Update acme/shop", { exact: true }).click();
+          ok0((await forward.innerText()).includes(expansion), "the caller used the expanded service");
+          eq([await forward.locator("li").count(), await reverse.locator("li").count()], [4, 3], "every starting, intermediate and reversed state");
+          await reverse.getByText("Restore the old interface in acme/api", { exact: true }).click();
+          await page.setViewportSize({ width: 320, height: 768 });
+          await reverse.getByText("Restore the old interface in acme/api", { exact: true }).focus();
+          eq(await box.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), true, "expanded rows fit a narrow screen");
+          await page.setViewportSize({ width: 390, height: 844 });
+          ok0((await reverse.innerText()).includes(expansion), "undoing retirement restores the expanded service");
+          eq(await box.evaluate((el: HTMLElement) => el.scrollWidth <= el.clientWidth + 1), true, "the rollout fits on a phone");
+          await reverse.evaluate((el: HTMLElement) => el.scrollIntoView({ block: "center" }));
+          await snap(page, "workspace-rollback-phone");
+          checks = { ...checks, held: "The checkout total changed.", observations: [...checks.observations.slice(0, -2), { ...both[5], exit: 1, result: "assertion" }] };
+          await page.setViewportSize({ width: 1280, height: 920 }); await page.reload();
+          await reverse.getByText("Failed", { exact: true }).waitFor();
+          eq(await reverse.locator("li").count(), 2, "no invented later result");
+          await box.getByText("1 step was not checked.", { exact: false }).waitFor();
+          await reverse.evaluate((el: HTMLElement) => el.scrollIntoView({ block: "center" }));
+          await snap(page, "workspace-rollback-held");
+          checks = { checked: false, held: "The signed record does not match this goal." };
+          await page.reload(); await box.getByText(checks.held).waitFor();
+          eq([await box.locator("code").count(), errors], [0, []], "no stale heads or browser errors");
+        } finally { await page.unrouteAll({ behavior: "wait" }); await page.close(); }
+      });
       await leg("frame D1b: the real empty Hub, opened in a browser, lists no repository, shows no error and no tile, and opens on one start box with lines to try", async () => {
         const worn = process.env.HOME; process.env.HOME = join(box, "new-person"); // no record either
         try {
@@ -2245,12 +2591,214 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
         } finally { process.env.HOME = worn; }
       });
       await leg("frame D2b: the page of the folder the server was started in says this Hub has no work there, with no red text", async () => {
-        const p = await open(`${E}#repo/${encodeURIComponent(ROOT.split("/").pop()!)}`, 1280, "light", "text=This Hub has no work under this repository name.");
+        const p = await open(`${E}#repo/fresh-checkout`, 1280, "light", "text=This Hub has no work under this repository name.");
         eq(await p.evaluate(() => document.querySelectorAll(".lk-note.lk-bad").length), 0, "red text"); await p.close();
+      });
+      // Two separate sessions with real roles, work, CSV exports and a shared decision. The Hub has no remote or runner.
+      await leg("teams: only visible work can be exported, an old click cannot outvote a decision, and narrowed or ended sessions close in both browsers", async () => {
+        const cp = join(ROOT, "packages/control-plane/src");
+        const ten = await import(join(cp, "db/tenancy.ts")), { holdTo } = await import(join(cp, "db/company.ts"));
+        const { localRepos } = await import(join(cp, "db/schema.ts"));
+        const dir = join(box, "teams"), orgId = "shop", owner = "test-owner-2teams", repo = "shop/orders";
+        mkdirSync(dir, { recursive: true });
+        const instance = (dbPath: string) => createApp({ dbPath, uiDir: dist, repoDir: dir, answerDir: join(dir, "answers"), loopbackOnly: true,
+          token: owner, tenancy: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "offline" }),
+          spawnImpl: () => { throw new Error("the operator example must never start a process"); } });
+        const t = instance(join(dir, "teams.db")), disconnect = new AbortController();
+        let serving: ReturnType<typeof instance> | null = t;
+        const db = t.db, srv = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0,
+          fetch: (req, s) => !serving ? new Response(null, { status: 503 }) : serving.app.fetch(!disconnect.signal.aborted && new URL(req.url).pathname === "/v1/stream"
+            ? new Request(req, { signal: AbortSignal.any([req.signal, disconnect.signal]) }) : req, s),
+        }), url = "http://127.0.0.1:" + srv.port;
+        const clients = [await b.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" }), await b.newContext({ viewport: { width: 375, height: 812 }, hasTouch: true, reducedMotion: "reduce" })];
+        const orig = process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES, priorStore = process.env.LOKI_SECRET_STORE;
+        process.env.LOKI_SECRET_STORE = "file"; // never ask a real system keychain when making this throwaway copy
+        try {
+          ten.createOrg(db, { id: orgId }); ten.addProjectRepos(db, { orgId, repos: [repo, "shop/store", "shop/fulfillment"] });
+          const member = (id: string, userId: string, role: string) => {
+            ten.createTeam(db, { orgId, id });
+            ten.addTeamRepos(db, { orgId, teamId: id, repos: [repo, "shop/" + id] });
+            ten.createUser(db, { id: userId }); ten.setMembership(db, { orgId, userId, role });
+            holdTo(db, { org: orgId, userId, teams: [id], repos: [], by: "fixture" });
+            return ten.createToken(db, { orgId, userId, name: userId });
+          };
+          const alice = member("store", "alice", "operator"), ben = member("fulfillment", "ben", "member");
+          const at = Date.now() - 360000;
+          const seed = async (source: string, title: string, summary: string) => {
+            const origin_repo = "shop/" + source, run = "e10-" + source, local = join(dir, source);
+            mkdirSync(local);
+            db.insert(localRepos).values({ sourceId: source, realpath: local, name: source, discoveredAt: new Date(at).toISOString() }).run();
+            const spec_conflict_question = { summary, choices: ["Keep the original", "Use the latest"], details: "Two people can cancel the same order.", source: "model", decidable: true };
+            const events = [{ type: "run.started", data: { origin_repo, task_source: "text" } },
+              { type: "stage.completed", stage: "intake", data: { title } },
+              { type: "stage.completed", stage: "implement", data: { exit: "spec_conflict", spec_conflict_reason: "Two answers are possible.", spec_conflict_question } },
+              { type: "run.completed", data: { verdict: "SPEC_CONFLICT", not_proven: [] } }];
+            const r = await fetch(url + "/v1/ingest", { method: "POST", headers: { authorization: "Bearer " + owner, "content-type": "application/json" },
+              body: JSON.stringify({ source, run_id: run, events: events.map((e, i) => ({ v: 1, seq: i, ts: new Date(at + i * 60000).toISOString(), run, stage: null, ...e })) }) });
+            eq(r.status, 200, "ingest " + source + " " + (r.ok ? "" : (await r.text()).slice(0, 180)));
+          };
+          process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = "1";
+          await seed("orders", "Cancel an order once", "Which cancellation should appear in the audit history?");
+          await seed("store", "Update the storefront banner", "Which banner should the store show after a refund?");
+          await seed("fulfillment", "Update the warehouse slip", "Which slip should go to the warehouse?");
+          const errors: string[] = [], denied: string[] = [];
+          const signIn = async (ix: number, token: string) => {
+            const p = await clients[ix]!.newPage();
+            p.setDefaultTimeout(10000);
+            p.on("response", (r: any) => { if (r.status() === 403) denied.push(new URL(r.url()).pathname); });
+            p.on("pageerror", (e: Error) => errors.push(e.message));
+            await p.route("**/*", (r: any) => new URL(r.request().url()).origin === url ? r.continue() : r.abort());
+            await p.goto(url + "/#token=" + token);
+            await p.locator("main").getByText("Cancel an order once", { exact: true }).first().waitFor();
+            return p;
+          };
+          const start = performance.now();
+          const [one, two] = await Promise.all([signIn(0, alice.token), signIn(1, ben.token)]);
+
+          const elapsed = (since: number) => Math.round(performance.now() - since);
+          const first = elapsed(start);
+          const call = (token: string, path: string, body?: object) => fetch(url + "/v1/" + path, {
+            method: body === undefined ? "GET" : "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+            ...(body ? { body: JSON.stringify(body) } : {}),
+          });
+          for (const [p, person, mine, other] of [[one, alice, "store", "fulfillment"], [two, ben, "fulfillment", "store"]] as const) {
+            const text = await p.locator("body").innerText();
+            ok(text.includes("shop/" + mine) && !text.includes("shop/" + other) && !text.includes("could not be read"), "only the team's work");
+            eq(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, "fits");
+            for (const path of ["montrics/rows.csv?measure=sessions", "work?state=all&format=csv"]) {
+              const csv = await call(person.token, path), report = await csv.text();
+              eq([csv.status, report.includes("shop/" + mine), report.includes(repo), report.includes("shop/" + other)], [200, true, true, false], "team export " + path);
+            }
+            eq((await call(person.token, "audit/export")).status, 403, "no audit export");
+            for (const part of ["events", "receipt", "answers", "checks", "result", "trace"]) eq((await call(person.token, "runs/" + other + "/e10-" + other + "/" + part)).status, 404, "no other team's " + part);
+            await snap(p, "teams-" + mine);
+          }
+
+          const card = (p: any) => p.locator('[data-testid="question-card"]');
+          const show = async (p: any, title: string) => {
+            const row = p.locator('main [data-testid="list-row"]').filter({ hasText: title }).first();
+            await row.getByRole("button").last().click();
+            await card(p).waitFor();
+          };
+          await Promise.all([one, two].map(p => show(p, "Cancel an order once")));
+
+          const post = async (p: any, press: string | RegExp) => {
+            const answer = p.waitForResponse((r: any) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith("/answer"));
+            await card(p).getByRole("button", { name: press }).click();
+            return (await answer).status();
+          };
+          const answer = join(dir, "answers/orders/e10-orders.answer.txt");
+          const wrote = performance.now();
+          eq(await post(one, "Keep the original"), 200, "the operator answered");
+          await card(one).getByText(/Answer saved/).waitFor();
+          const latency = elapsed(wrote);
+          eq(await post(two, "Use the latest"), 409, "the member cannot replace another person's answer");
+          eq(existsSync(answer), false, "neither answer remains for a runner");
+          await Promise.all([one, two].map(p => card(p).getByText(/Two people answered differently/).waitFor()));
+          for (const p of [one, two]) eq(await card(p).getByRole("button").count(), 2, "only two choices to resolve the conflict");
+          eq(await two.getByText("Which cancellation should appear in the audit history?", { exact: false }).filter({ visible: true }).count(), 1, "the question is not repeated as a promise");
+          eq(await card(two).getByRole("button").evaluateAll((buttons: Element[]) => buttons.every((btn) => btn.getBoundingClientRect().height >= 44)), true, "touch targets on the phone");
+          eq(denied, [], "no background requests outside the roles");
+          await snap(one, "teams-conflict-wide"); await snap(two, "teams-conflict-phone");
+          // Hold one actual click in transit. Let the other person choose before the held request reaches the Hub.
+          let resume!: () => void;
+          const withheld = new Promise<void>(resolve => { resume = resolve; });
+          await one.route("**/e10-orders/answer", async (route: any) => { await withheld; await route.continue(); }, { times: 1 });
+          const sending = one.waitForRequest("**/e10-orders/answer"), old = post(one, /Use the answer of user:ben/);
+          try {
+            await sending;
+            eq(await post(two, /Use the answer of user:alice/), 200, "the member chose Alice's answer");
+          } finally { resume(); }
+          eq(await old, 409, "the stale choice was refused");
+          await card(one).getByText(/Your choice was not saved/).waitFor();
+          await card(one).getByRole("button", { name: "Reload question" }).waitFor();
+          await card(two).getByText(/Chosen by user:ben/).waitFor();
+          eq(readFileSync(answer, "utf8").trim(), "Keep the original", "only the chosen answer survived");
+          const saved = join(dir, "backup.db");
+          eq((await call(alice.token, "backup", { to: saved })).status, 403, "a team operator cannot copy the whole Hub");
+          eq((await call(owner, "backup", { to: saved })).status, 200, "the owner saved the Hub while both readers were signed in");
+          await snap(one, "teams-resolved");
+
+          await one.goto(url + "/#home");
+          await show(one, "Update the storefront banner");
+          await card(one).getByRole("button", { name: "Write your own answer" }).click();
+          await card(one).getByLabel("Your answer").fill("Keep my draft private");
+          const before = performance.now();
+          // Delay a write across the role change, after the first guard but before JSON is consumed.
+          const late = new Request(url + "/v1/runs/store/e10-store/answer", { method: "POST", headers: { authorization: "Bearer " + alice.token, "content-type": "application/json", host: "127.0.0.1" }, body: JSON.stringify({ answer: "Keep my draft private" }) });
+          const read = late.text.bind(late);
+          late.text = async () => { ten.setMembership(db, { orgId, userId: "alice", role: "viewer" }); return read(); };
+          const result = await t.app.fetch(late, { requestIP: () => ({ address: "127.0.0.1" }) });
+          eq([result.status, existsSync(join(dir, "answers/store/e10-store.answer.txt"))], [403, false], "demotion during the request rejected the edit");
+          holdTo(db, { org: orgId, userId: "ben", teams: [], repos: ["shop/fulfillment"], by: "fixture" });
+          await Promise.all([one, two].map(p => p.getByRole("heading", { name: "Your access changed" }).waitFor()));
+          const stale = elapsed(before);
+          for (const p of [one, two]) {
+            eq(await card(p).count(), 0, "the stale answer panel is gone");
+            eq(await p.evaluate(() => Object.keys(localStorage).some(k => k.startsWith("loki.kept."))), false, "no stale work in storage");
+          }
+          await snap(two, "teams-access-phone");
+          eq((await call(alice.token, "runs/store/e10-store/answer", { answer: "Late edit" })).status, 403, "demoted operator");
+          eq((await call(ben.token, "runs/orders/e10-orders/answers")).status, 404, "removed repository");
+          await Promise.all([one, two].map(p => p.getByRole("button", { name: "Reload my work" }).click()));
+          await two.locator("main").getByText("Update the warehouse slip", { exact: true }).first().waitFor();
+          await one.locator(".nav").waitFor();
+          eq((await two.locator("body").innerText()).includes("Cancel an order once"), false, "removed repository stays gone");
+          await one.goto(url + "/#run/store/e10-store/open");
+          await card(one).getByText(/You can read this question/).waitFor();
+          eq(await card(one).getByRole("button").count(), 0, "viewers cannot answer");
+          await snap(one, "teams-viewer");
+          eq(denied.filter((path) => /\/(previews|app-proof(?:\/run)?)$/.test(path)), [], "a scoped viewer does not ask for machine-only evidence");
+          await show(two, "Update the warehouse slip");
+          const revoke = performance.now();
+          ten.revokeToken(db, { orgId, ref: ben.id });
+          await two.getByText(/Your sign-in ended/).waitFor();
+          const ended = elapsed(revoke);
+          eq((await call(ben.token, "runs/fulfillment/e10-fulfillment/answer", { answer: "Late edit" })).status, 401, "revoked sign-in");
+          await snap(two, "teams-ended");
+          eq(await card(one).count(), 1, "the other user is still signed in");
+          await two.reload();
+          await two.getByText(/Your sign-in ended/).waitFor();
+          // Disconnect before narrowing Alice's team. The new stream has no reason to send a change event.
+          const lost = performance.now();
+          disconnect.abort();
+          holdTo(db, { org: orgId, userId: "alice", teams: [], repos: [repo], by: "fixture" });
+          await one.getByRole("heading", { name: "Your access changed" }).waitFor();
+          const reconnect = elapsed(lost);
+          await one.getByRole("button", { name: "Reload my work" }).click();
+          await one.locator(".nav").waitFor();
+          eq(await card(one).count(), 0, "the disconnected view stayed closed after reload");
+          // Restore the copy taken before revocation, behind the same loopback origin. A restored token must not regain access.
+          const { restoreCmd } = await import(join(ROOT, "loki-ts/src/commands/backup.ts"));
+          const file = join(dir, "restored.db");
+          await Promise.all([one.goto("about:blank"), two.goto("about:blank")]);
+          serving = null;
+          const restore = () => restoreCmd([saved], { HOME: dir, LOKI_CONTROL_URL: url, LOKI_CONTROL_PORT: String(srv.port), LOKI_CONTROL_DB: file });
+          eq(await restore(), 0, "restore into the test store");
+          serving = instance(file);
+          eq(await restore(), 1, "a second restore cannot replace a live Hub");
+          const { queueSettings } = await import(join(cp, "server/routes/queue.ts")), { stoppedFor } = await import(join(cp, "server/stopper.ts"));
+          const stored = serving.db.$client;
+          eq([!!stoppedFor(stored, {}), queueSettings(stored).halted], [true, true], "restored work and queue remain stopped");
+          eq(stored.query("select count(*) n from runs where origin_repo = ?").get(repo)?.n > 0, true, "restored work survived");
+          await Promise.all([one.goto(url + "/#home"), two.goto(url + "/#token=" + ben.token)]);
+          await two.getByRole("heading", { name: /Open your Loki Hub|Sign in to Loki Hub/ }).waitFor();
+          eq((await call(ben.token, "whoami")).status, 401, "the copy never revives a token revoked after backup");
+          await one.getByText(/Your sign-in ended/).waitFor();
+          eq((await call(alice.token, "whoami")).status, 401, "a restored copy refused the old token");
+          out.push("INFO two local browsers, milliseconds " + JSON.stringify({ first, latency, stale, ended, reconnect }));
+
+          eq(errors, [], "browser errors");
+        } finally {
+          if (orig === undefined) delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; else process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = orig;
+          if (priorStore === undefined) delete process.env.LOKI_SECRET_STORE; else process.env.LOKI_SECRET_STORE = priorStore;
+          await Promise.all(clients.map(c => c.close())); srv.stop(true); if (serving && serving !== t) serving.close(); t.close();
+        }
+
       });
       await leg("frame D2d: a person of an organisation who opens a repository outside it is told there is none they can see, with no tile and no zero", async () => {
         const ten = await import(join(ROOT, "packages/control-plane/src/db/tenancy.ts"));
-        const t = createApp({ dbPath: join(box, "tenant.db"), uiDir: dist, repoDir: ROOT, loopbackOnly: true, token: "d2d-owner", tenancy: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
+        const t = createApp({ dbPath: join(box, "tenant.db"), uiDir: dist, repoDir: fresh, loopbackOnly: true, token: "d2d-owner", tenancy: true, ghImpl: async () => ({ code: 1, stdout: "", stderr: "stub" }) });
         ten.createOrg(t.db, { id: "acme" }); ten.createOrg(t.db, { id: "beta" }); ten.addProjectRepos(t.db, { orgId: "acme", repos: ["acme/api"] }); ten.addProjectRepos(t.db, { orgId: "beta", repos: ["beta/web"] });
         ten.createUser(t.db, { id: "alice" }); ten.setMembership(t.db, { orgId: "acme", userId: "alice", role: "member" });
         const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", idleTimeout: 0, fetch: t.app.fetch });
@@ -2317,8 +2865,8 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
         eq(await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-testid=list-row] .lk-row1-t")].map((x) => x.innerText)), ["Round the totals on the invoice page"], "its work");
         ok(!/has not worked|None seen yet|no work under|knows \(give/.test(await text()), "a denial"); eq(await p.evaluate(() => document.querySelectorAll(".lk-note.lk-bad").length), 0, "red text");
         await snap(p, "folder-1280-light"); await p.evaluate(() => { location.hash = "#work?repo=plain-folder"; });
-        await p.waitForFunction(() => document.querySelectorAll("[data-testid=list-row]").length === 1 && document.body.innerText.includes("plain-folder"));
-        await p.evaluate(() => { location.hash = "#repos"; }); await p.waitForFunction(() => document.querySelectorAll("[data-testid=list-row]").length === 3);
+        await p.waitForFunction(() => document.querySelectorAll("[data-testid=list-row]").length === 1 && document.body.innerText.includes("plain-folder")).catch(async () => { throw new Error("folder filter showed " + (await text()).slice(0, 300)); });
+        await p.evaluate(() => { location.hash = "#repos"; }); await p.waitForFunction(() => document.querySelectorAll("[data-testid=list-row]").length === 3).catch(async () => { throw new Error("repository list showed " + (await text()).slice(0, 300)); });
         eq(await p.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-testid=list-row]")].map((r) => [r.querySelector<HTMLElement>(".lk-row1-t")!.innerText, r.getAttribute("href")]).sort()),
           [["Acme/Recorded", "#repo/Acme%2FRecorded"], ["acme/api", "#repo/acme%2Fapi"], ["plain-folder", "#repo/plain-folder"]], "each repository with its page"); await p.close();
       });
@@ -2332,15 +2880,18 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
           if (sent) asked++;
           return r.fulfill({ json: sent === 0 ? plan("The export is a table", true) : asked <= 2 ? plan("The export is a file", false) : plan("The export is a file", true) });
         });
-        await p.goto(`${standIn.url}#goal/${newer.GOAL}`);
-        await p.waitForSelector("text=The export is a table");
-        await p.click('button[aria-label^="Change line L1"]');
-        await p.getByLabel("New words for L1").fill("The export is a file");
-        await p.keyboard.press("Enter");
-        await p.waitForSelector("text=Loki is planning again with your change.");
-        await p.waitForSelector("text=The export is a file");
-        ok(await p.locator('button:text-is("Go")').isVisible(), "the new plan has its Go");
-        eq(sent, 1, "one change was sent"); await p.close();
+        try {
+          await p.goto(`${standIn.url}#goal/${newer.GOAL}`);
+          await p.bringToFront(); // a hidden tab intentionally does not poll
+          await p.waitForSelector("text=The export is a table");
+          await p.click('button[aria-label^="Change line L1"]');
+          await p.getByLabel("New words for L1").fill("The export is a file");
+          await p.keyboard.press("Enter");
+          await p.waitForSelector("text=Loki is planning again with your change.");
+          await p.waitForSelector("text=The export is a file");
+          ok(await p.locator('button:text-is("Go")').isVisible(), "the new plan has its Go");
+          eq(sent, 1, "one change was sent");
+        } finally { await p.close(); }
       });
       // Plant: StopPanel.tsx clears the refusal when it reads the stops again, or the typed reason when the stop was refused: this leg goes red.
       await leg("a refused Stop everything keeps its reason on the page and the words that were typed; one that went through closes the box", async () => {
@@ -2378,6 +2929,26 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
         const p = await open(`${F}#home`, 1280, "light", "section[aria-label=\"Needs you\"] [data-testid=list-row]");
         eq([await badge(p), await p.evaluate(() => ({ rows: document.querySelectorAll("section[aria-label=\"Needs you\"] [data-testid=list-row]").length, text: document.querySelector("section[aria-label=\"Needs you\"] h2")!.textContent!.replace(/\s+/g, " ") }))], [2, { rows: 2, text: "Needs you 2" }], "count and rows");
         await snap(p, "needs-goal-1280-light"); await p.close();
+      });
+      await leg("overview: switch decisions and layouts, then inspect a goal without losing the workstream", async () => {
+        const p = await open(`${F}#home`, 1280, "light", "[data-focus] h2");
+        try {
+          const focus = p.locator("[data-focus] h2"), first = await focus.innerText();
+          await p.getByRole("button", { name: "Next decision" }).click();
+          ok0(await focus.innerText() !== first, "the next decision did not change");
+          await p.getByRole("button", { name: "Previous decision" }).click();
+          eq(await focus.innerText(), first, "previous decision");
+          await p.getByText("Metrics", { exact: true }).first().click();
+          await p.waitForSelector("[data-focus]", { state: "detached" });
+          await p.getByText("Focus", { exact: true }).first().click();
+          await p.waitForSelector("[data-focus] h2");
+          await p.goto(`${F}#goal/${gid}`);
+          await p.waitForSelector("[data-workstream]");
+          await p.getByLabel("Hide workstream").click();
+          eq(await p.locator("[data-workstream]").isVisible(), false, "expanded goal");
+          await p.getByLabel("Show workstream").click();
+          eq(await p.locator("[data-workstream]").isVisible(), true, "restored list");
+        } finally { await p.close(); }
       });
       await leg("goals H1d: the pill's number, the line above the list and the rows agree on the goals and the pieces of work, and j and k keep the list on screen", async () => {
         const p = await open(`${F}#all?table=1`, 1280, "light", 'tr[data-row] a[href^="#goal/"]');
@@ -2855,7 +3426,7 @@ await leg("JUDGE advice on Hub items: items[].advice {next, can_another_run_help
           } finally { await ctx.close(); hub.stop(); }
         }
       });
-    } finally { await b.close(); fixed.stop(true); standIn.stop(); real.stop(true); busy.stop(true); slow.stop(true); }
+    } finally { await b.close(); fixed.stop(true); standIn.stop(); real.stop(true); busy.stop(true); slow.stop(true); closeHubs(); }
   }
   worked.close?.(); process.env.HOME = was.home; if (was.tmp === undefined) delete process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES; else process.env.LOKI_CONTROL_ALLOW_TEMP_SOURCES = was.tmp; rmSync(box, { recursive: true, force: true });
 }
@@ -2875,6 +3446,11 @@ function learnAnswer(can: string[] | null = null, act = true): Record<string, un
 await leg("learning U1 to U4 and U7: the kept number leads with its sentence and the cost line; the three sections; no button that the server did not offer; loading, empty, error and no checkout", async () => {
   const L = await import(join(ui, "components/Learning.tsx")), m = await import(join(ui, "components/Montrics.tsx"));
   const view = (data: unknown, err: unknown = null): string => renderToStaticMarkup(createElement(L.LearningView, { data, err, busy: false, said: null, onRetry() {}, onAct() {} }));
+  for (const complete of [false, true]) {
+    const line = L.learningMessage({ ok: true, say: complete ? "Reached" : "Check the host", reach_complete: complete });
+    const html = renderToStaticMarkup(createElement(L.LearningView, { data: learnAnswer(), err: null, busy: false, said: { ...line, bad: false }, onRetry() {}, onAct() {} }));
+    ok0(html.includes(`class="lk-note${complete ? " lk-ok" : ""}" data-testid="note" role="status"><span>${line.t}</span></div>`), "show incomplete cancellation as a warning");
+  }
   const h = view(learnAnswer());
   for (const t of ["What Loki learned here", "What Loki may do alone here", "What people&#x27;s own changes show", "Run the linter first (c1)", "Loki never applies it", "taken back", "People, not Loki", ">Try it<", ">Allow<", "your branch rule merges it", "https://github.com/acme/api/pull/4"]) ok0(h.includes(t), `the tab lacks: ${t}`);
   for (const [why, a] of [["can is empty", learnAnswer([])], ["can_act is false", learnAnswer(null, false)]] as const) ok0(!/>(Try it|Take it back|Allow|Take back)</.test(view(a)), `a button while ${why}`);
@@ -2909,13 +3485,16 @@ await leg("learning U1 to U4 and U7: the kept number leads with its sentence and
 // as $0 in place of limit_say (V2: "the limit is not said as not set"); WorkDetail.tsx draws Undo where can_undo is false (V3: "Undo buttons: got 2 want 1").
 function journeysFixed(can: string[] | null = null): Record<string, unknown> {
   const res = (ok: boolean) => ({ ok, say: ok ? "It did what was expected." : "The list was empty.", at: "2026-12-22T09:00:00Z", commit: "a".repeat(40) });
-  const j = (id: string, state: string, c: string[]) => ({ id, words: `A customer can export invoices (${id})`, expected: "A file with every invoice.", wrong: ["The file is empty."], kind: "http", routes: ["/export"], check: `.loki/journeys/${id}.mjs`, sha256: "0".repeat(64),
+  const j = (id: string, state: string, c: string[]) => ({ id, review: "b".repeat(64), words: `A customer can export invoices (${id})`, expected: "A file with every invoice.", wrong: ["The file is empty."], kind: "http", routes: ["/export"], check: `.loki/journeys/${id}.mjs`, sha256: "0".repeat(64),
     state, by: "ana", at: "2026-12-21T00:00:00Z", shown_to_fail: res(true), head: res(true), live: null, flaky: false, counts: state === "confirmed", can: can ?? c, say: "It counts when it is confirmed." });
-  return { repo: "acme/api", journeys: [j("export", "proposed", ["confirm", "remove"]), j("login", "changed", ["confirm", "check"])], confirmed: 0, shown_to_fail: 2, can: can ?? ["propose"], say: "Proposing them costs about what one change costs here." };
+  return { repo: "acme/api", journeys: [{ ...j("export", "proposed", ["confirm", "remove"]), coverage: {
+    files: ["src/invoices.ts", "src/exports.ts"], path: "/export?kind=pdf", input: "count", limit: 10,
+    cases: [{ value: 10, status: 200, body: "<script>invoice</script>" }, { value: 11, status: 422, body: "Too many invoices" }],
+  } }, j("login", "changed", ["confirm", "check"])], confirmed: 0, shown_to_fail: 2, can: can ?? ["propose"], say: "Proposing them costs about what one change costs here." };
 }
 function deliveryFixed(can: string[] | null = null, undo = [true, false]): Record<string, unknown> {
   const step = (n: number, say: string, by: string | null) => ({ n, at: "2026-12-22T09:00:00Z", state: "armed", act: "arm", by, say, ok: true, undo: "disarm", undone: false, ids: {}, trace_id: null, can_undo: undo[n - 1] === true });
-  return { repo: "acme/api", state: { on: false, by: null, targets: [], until: null, limit_usd: null, spent_usd: 0 }, say: "Delivery was never turned on for this repository.", will: ["Arm your host's own merge"], still_yours: ["The yes for production"],
+  return { repo: "acme/api", available_targets: [{ name: "web", target_sha256: "a".repeat(64), rehearsal: true }], state: { on: false, by: null, targets: [], until: null, limit_usd: null, spent_usd: 0 }, say: "Delivery was never turned on for this repository.", will: ["Arm your host's own merge"], still_yours: ["The yes for production"],
     price: { per_change_usd: null, say: "The price of a change here is not measured." }, limit_say: "not set", journeys: { confirmed: 0, shown_to_fail: 0, say: "No journey is confirmed." }, host: { can_arm: true, say: "The host can merge when the checks pass." },
     changes: [{ change: "7", pr_url: "https://github.com/acme/api/pull/7", title: "Add an export", state: "armed", say: "Waiting for the host to merge it.", waits: null, run_id: "r2", trace_id: null, steps: [step(1, "Asked the host to merge it.", null), step(2, "Sent it to a person.", "ana")] }], batches: [], taken_back: [], can: can ?? ["on"] };
 }
@@ -2926,6 +3505,23 @@ await leg("delivers V1: the journeys in their four states, their words and facts
   const h = view(journeysFixed());
   for (const t of ["Journeys this repository must not break", "None are confirmed. Until one is, a person merges every change.", "Proposing them costs about", ">Propose them<", "It passes on the app", "It fails when the feature is taken away", ">Confirm<", ">Confirm again<", "changed since ana confirmed it", ".loki/journeys/export.mjs"]) ok0(h.includes(t), `the part lacks: ${t}`);
   ok0(!/>(Propose them|Confirm|Confirm again|Remove|Check again)</.test(view(journeysFixed([]))), "a button while can is empty");
+  for (const t of ["Customer examples", "src/invoices.ts", "src/exports.ts", "/export?kind=pdf", "The limit is <strong>10</strong>", "count=10", "HTTP 200", "&lt;script&gt;invoice&lt;/script&gt;", "count=11", "HTTP 422", "Too many invoices"]) ok0(h.includes(t), `review lacks ${t}`);
+  ok0(!h.includes("<script>invoice") && h.indexOf("Too many invoices") < h.indexOf(">Confirm<"), "examples are shown as text before confirmation");
+  for (const review of [undefined, "", "no", "f".repeat(63)]) {
+    const data = journeysFixed() as { journeys: { review?: string }[] };
+    for (const j of data.journeys) j.review = review;
+    ok0(!/>(Confirm|Confirm again|Remove)</.test(view(data)), "no signing without a review");
+  }
+  const stale = view(journeysFixed(), { status: 409, message: "Read again." });
+  ok0(stale.includes("Try again") && !/Customer examples|>Confirm<|>Remove<|>Propose them<|>Check again</.test(stale), "no stale examples or actions after a failed refresh");
+  const api = await import(join(ui, "api.ts")), was = globalThis.fetch, sent: unknown[] = [];
+  globalThis.fetch = (async (path: string, init: RequestInit) => { sent.push([init.method, path, JSON.parse(String(init.body))]); return Response.json({ ok: true }); }) as never;
+  try {
+    const repo = "acme/api", id = "export", review = "b".repeat(64);
+    await api.journeysConfirm(repo, id, review);
+    await api.journeysRemove(repo, id, review);
+    eq(sent, ["confirm", "remove"].map((verb) => ["POST", "/v1/ship/journeys/" + verb, { repo, id, review }]), "sign the journey that was reviewed");
+  } finally { globalThis.fetch = was; }
   ok0(view(null).includes('data-testid="loading"'), "loading");
   ok0(view(null, { status: 500, message: "The record is locked." }).includes("The record is locked."), "error");
   ok0(view(null, { status: 403, message: "no" }).includes('data-testid="not-allowed"'), "not allowed here");
@@ -2938,6 +3534,13 @@ await leg("delivers V2: the switch is drawn only when the server offers it, and 
   for (const t of ["Delivery was never turned on for this repository.", "Arm your host", "The yes for production", "not measured", 'role="switch"', "Money limit in dollars (optional)"]) ok0(h.includes(t), `the part lacks: ${t}`);
   ok0(!view(deliveryFixed([])).includes('role="switch"'), "a switch while can is empty");
   eq([L.onAsk("", "", ""), L.onAsk("20", "2027-01-01", "web, api"), L.onAsk("-1", "", "")], [{}, { targets: ["web", "api"], until: "2027-01-01", limit_usd: 20 }, {}], "what is asked");
+  const names = [{ name: "web", target_sha256: "a".repeat(64), rehearsal: true }, { name: "api", target_sha256: "b".repeat(64), rehearsal: false }];
+  eq(L.reviewedTargets(names, {}), { targets: ["web", "api"], target_sha256: ["a".repeat(64), "b".repeat(64)] }, "blank selects only the displayed settings");
+  eq(L.reviewedTargets(names, { targets: ["api"] }), { targets: ["api"], target_sha256: ["b".repeat(64)] }, "subset");
+  eq(L.reviewedTargets([], {}), { merge_only: true }, "no targets");
+  for (const ask of [L.onAsk("", "", ",,"), L.onAsk("", "", "web,"), { targets: [] }, { targets: ["new"] }, { targets: ["api", "api"] }]) eq(typeof L.reviewedTargets(names, ask), "string", "invalid target");
+  const unreadable = view({ ...deliveryFixed(), available_targets: undefined });
+  ok0(h.includes("rehearsal only") && unreadable.includes("Refresh targets") && /<button[^>]*role="switch"[^>]*disabled/.test(unreadable), "unknown targets kept delivery off");
 });
 await leg("delivers V3: one line a step with who did it, and Undo only where can_undo is true", async () => {
   const W = await import(join(ui, "components/WorkDetail.tsx"));
@@ -2945,6 +3548,28 @@ await leg("delivers V3: one line a step with who did it, and Undo only where can
   const h = view([true, false]);
   for (const t of ["Waiting for the host to merge it.", "Asked the host to merge it.", "Loki", "ana"]) ok0(h.includes(t), `the steps lack: ${t}`);
   eq([(h.match(/>Undo</g) ?? []).length, (view([false, false]).match(/>Undo</g) ?? []).length], [1, 0], "Undo buttons");
+});
+await leg("delivery: no permission inferred from a verdict, an obsolete merge request, a rehearsal or missing deployment evidence", async () => {
+  const { deliveryLine } = await import(join(ui, "lib/ship.ts"));
+  const change = (deliveryFixed() as any).changes[0];
+  const say = (o: any) => deliveryLine({ ...change, ...o });
+  eq(say({ state: "answered", waits: "Required status is missing." }), "Required status is missing.", "hold reason");
+  ok0(say({ head: "a", armed_head: "b" }).includes("cannot be matched"), "another head was armed");
+  ok0(say({ state: "stayed", live_at: null }).includes("No production deployment"), "merge without a production target");
+  ok0(say({ state: "live", live_at: "2026-12-22", rehearsal: true }).includes("local rehearsal"), "rehearsal alone");
+  const W = await import(join(ui, "components/WorkDetail.tsx"));
+  const step = change.steps[0];
+  eq(W.sameSteps([step, { ...step, state: "stopped" }, { ...step, act: "disarm" }]).length, 3, "distinct state transitions with identical words");
+});
+await leg("live checks: a skipped line or a missing measurement is never counted as a pass", async () => {
+  const D = await import(join(ui, "components/Deploys.tsx"));
+  const view = (states: string[]) => renderToStaticMarkup(createElement(D.Checks, { c: {
+    health: { status: "unchecked", note: "No address" }, scripts: [], errors: { state: "watched", note: "No count" },
+    lines: { note: "Run checks", lines: states.map((state, i) => ({ n: i + 1, line: "Check", state, reason: state === "shown" ? "" : "Route missing" })) },
+  } }));
+  const partial = view(["shown", "not_run"]);
+  ok0(!partial.includes(">Passed<") && partial.includes(">Incomplete<") && partial.includes("Route missing"), partial);
+  eq([(view(["shown"]).match(/>Passed</g) ?? []).length, view(["not_shown"]).includes(">Failed<"), view([]).includes(">Passed<")], [1, true, false], "complete, failed and empty");
 });
 
 // Montrics (the page of numbers): its addresses, its filters and its states. The numbers are the Hub's (the montrics legs of control-hub.ts); the page prints them as sent.
@@ -3264,5 +3889,6 @@ await leg("imported: the repository page's answer lists an imported record apart
   } finally { rmSync(base, { recursive: true, force: true }); if (rec) rmSync(rec, { recursive: true, force: true }); }
 });
 
+closeHubs();
 console.log(out.join("\n"));
 process.exit(out.some((l) => l.startsWith("FAIL")) ? 1 : 0);

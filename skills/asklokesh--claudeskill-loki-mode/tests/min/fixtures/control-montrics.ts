@@ -394,7 +394,7 @@ for (const [who, token] of askers) {
 // ---- counts-since: a lowered run is counted by the word every page uses, and the count says from which day ----
 // Planted fault: a reader in computeStats that drops `reread` -> "counts-since one word" fails on rule.lowered.
 {
-  const { a: h } = hub(), sql = h.db.$client, stats = await import(`${cp}/server/routes/stats.ts`), { readFileSync } = await import("node:fs");
+  const { a: h, tokens } = hub(), sql = h.db.$client, stats = await import(`${cp}/server/routes/stats.ts`), { readFileSync } = await import("node:fs");
   await ingest(h, "src-since", "since-1", eventsOf("since-1", "red/api", "verified_no_pr", 1));
   await call(h, "GET", "/v1/work", "owner-token"); // the work index makes work_meta
   const quiet = (await call(h, "GET", "/v1/stats", "owner-token")).body;
@@ -402,6 +402,12 @@ for (const [who, token] of askers) {
   sql.query("update runs set verdict = 'NOT_PROVEN', reread = 'sealed VERIFIED; its receipt says NOT_PROVEN: a reviewer finding is still open' where run_id = 'since-1'").run(); // as underReceipt leaves it
   sql.query("insert into work_meta (k, v) values ('receipts_lowered_since', '2026-12-24') on conflict(k) do update set v = excluded.v").run();
   const got = (await call(h, "GET", "/v1/stats", "owner-token")).body;
+  const ended = sql.query("select ended_at from runs where run_id = 'since-1'").get() as { ended_at: string };
+  const lowered = async (token: string, query = "") => (await call(h, "GET", "/v1/montrics" + query, token)).body.rule?.lowered;
+  const visible = [await lowered(tokens.ann!, "?from=" + ended.ended_at), await lowered(tokens.ann!, "?to=" + ended.ended_at), await lowered(tokens.cat!)];
+  sql.query("update runs set tampered = 1 where run_id = 'since-1'").run();
+  visible.push(await lowered(tokens.ann!));
+  say("counts-since respects tenant, time boundaries and tamper evidence", JSON.stringify(visible) === "[1,0,0,0]", visible);
   const want = "A run with an open reviewer finding, or without a check that stands, no longer counts as verified, a rule since 2026-12-24. 1 earlier run reads lower because of it.";
   say("counts-since one word: a lowered run is in no VERIFIED count and is named with its day", !Object.keys(got.by_verdict).some((k) => k.startsWith("VERIFIED")) && got.rule?.lowered === 1 && got.rule?.since === "2026-12-24" && stats.ruleSay(got.rule) === want, [got.by_verdict, got.rule]);
   const text = (f: string): string => readFileSync(join(root, f), "utf8"), SERVER = "packages/control-plane/src/server";
@@ -457,6 +463,7 @@ for (const [who, token] of askers) {
   const { traceOf } = await import(`${root}/packages/control-plane/src/server/routes/safety.ts`), paid = (costUsd: number | null): string => traceOf([], { sourceId: "s", runId: "r", costUsd, traceId: tid, changeId: null, originRepo: null, issueRef: null, taskSource: "text" } as any, "r", {}).missing.join(" ");
   say("M9 a run whose cost is known is not said to have called no model", paid(1.2).includes("its cost is known, but its calls were not recorded one by one") && paid(null).endsWith("No model calls were recorded for this run."), [paid(1.2), paid(null)]);
   say("M9 the run's trace on its page ends with the deploy of its build", tr.trace_id === tid && tr.spans.filter((x: any) => x.name === "Deploy (production)").length === 1 && !JSON.stringify(tr).includes("ship-2"), tr);
+  say("M9 the trace reports event continuity separately from tool coverage", tr.recording?.sequence === "continuous" && tr.recording.ended && tr.recording.tool_source === "none" && tr.recording.tools_reported === null, tr.recording);
   const local = await import(`${root}/loki-ts/src/measures/local.ts`), comp = await import(`${root}/loki-ts/src/measures/compute.ts`), lf = local.localFacts(red.dir, NOW), per = { from: at(30), to: at(-1) };
   say("M9 this checkout with no Hub counts the same ship record", JSON.stringify(["deploys", "rollbacks", "deploys_held"].map((x) => comp.rowsOf(x, lf, {}, per).length)) === JSON.stringify([5, 2, 1]), lf.deploys);
 }
@@ -486,6 +493,8 @@ for (const [who, token] of askers) {
   await call(big.a, "GET", "/v1/montrics", "owner-token");
   console.log(`TIME GET /v1/montrics on 10000 runs: ${ms} ms first answer, ${Math.round(performance.now() - t1)} ms with the facts kept`);
   say("M5 the page answers a store of 10,000 runs under its 300 ms target (the time is printed above)", page.status === 200 && ms < 300, { status: page.status, ms });
+  say("M5 the timed response retains all sessions and their known cost", page.body.activity?.sessions?.n === rows.length &&
+    page.body.weeks?.reduce((sum: number, w: { spent_usd: number }) => sum + w.spent_usd, 0).toFixed(2) === "4000.00");
 }
 // patch 13.23.1: the sentence over the tiles and the Needs you tile are one number
 {
@@ -531,4 +540,18 @@ for (const [who, token] of askers) {
 
   const src = (f: string): string => readFileSync(`${cp}/server/${f}`, "utf8"), files = ["routes/work.ts", "montrics_facts.ts", "work_index.ts"];
   say("ends one-story 5 one rule picks the run a piece is told by, and no sentence gives up", files.every((f) => src(f).includes("shownOf(") && !src(f).includes("does not say why")) && !src("routes/work.ts").includes("? prRun! : latest"));
+}
+
+// A single ledger read supplies both the Work list and Montrics, even beyond the usual query parameter limit.
+{
+  const { prSnapshot } = await import(`${cp}/server/routes/work.ts`);
+  const h = hub(), urls = Array.from({ length: 1200 }, (_, i) => `https://github.com/red/api/pull/${i + 1}`);
+  const first = urls[0]!, last = urls[1199]!;
+  h.a.db.insert(schema.prState).values({ prUrl: first, state: "open", draft: 1, mergedAt: null, checkedAt: at(0) }).run();
+  for (const prUrl of [first, last, "https://github.com/blue/other/pull/1"]) {
+    h.a.db.insert(schema.prOutcomes).values({ prUrl, repo: "red/api", state: "merged", mergedAt: at(4), revert: null, checkedAt: at(1) }).run();
+  }
+  const { prs, outcomes } = prSnapshot(h.a.db, [...urls, first]), empty = prSnapshot(h.a.db, []);
+  say("M5 PR state wins over history, a missing merge date and a missing PR both use history", prs.size === 2 && prs.get(first)?.state === "open" && prs.get(first)?.draft && prs.get(first)?.merged_at === at(4) && prs.get(last)?.state === "merged");
+  say("M5 the ledger contains each requested URL once and never widens an empty selection", outcomes.length === 2 && outcomes.every((o: any) => urls.includes(o.prUrl)) && !empty.prs.size && !empty.outcomes.length);
 }

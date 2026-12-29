@@ -33,7 +33,8 @@ newcomer PRs. Please leave `good first issue`s for new contributors.
 | `references/patterns.md` | Canonical pattern catalog, word tiers, context and voice profiles. |
 | `detector/patterns.js` | The deterministic engine — the executable subset of the rules. |
 | `detector/CATEGORIES.md` | The map between references/patterns.md rules and detector `type`s. Keep it current. |
-| `README.md` | The pitch and the numbered prose-pattern list. |
+| `README.md` | The pitch, install steps, and usage. |
+| `docs/pattern-examples.md` | The numbered before and after examples. |
 | [`GLOSSARY.md`](GLOSSARY.md) | One-line definitions of the project's terms, each linked to its canonical source. |
 | `cursor-rules/`, `plugins/` | Editor and tool integrations. |
 | `skills/` | The seven ChatGPT/Codex Skills and their validated connection graph. See [`OPENAI_PLUGIN.md`](OPENAI_PLUGIN.md); changes to `SKILL.md` modes or output can break them. |
@@ -293,8 +294,8 @@ the version bump only when the release is ready.
 3. Run `bash scripts/sync-plugin-skill.sh && bash scripts/sync-cursor-rules.sh`.
    The first script fails when a manifest or `package.json` version differs
    from `SKILL.md`. It also rebuilds `plugins/avoid-ai-writing-directory/`,
-   the copy submitted to Anthropic's plugin directory, and copies the Claude
-   manifest into it, so that copy's version follows step 2 without a separate
+   the copy submitted to Anthropic's plugin directory, and builds its
+   manifest from the Claude one, so that copy's version follows step 2 without a separate
    edit.
 4. Run `npm test` and `python3 scripts/validate-openai-plugin.py . --json`.
    `scripts/directory-plugin.test.js` fails if the directory copy drifts or
